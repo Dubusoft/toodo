@@ -103,4 +103,14 @@ export const chat: Partial<Messages["chat"]> = {
   },
   taskMenu: "태스크",
   noMatchingTasks: "일치하는 태스크가 없습니다",
+  doriGuide: {
+    open: "Dori 연결하기",
+    title: "Dori 연결하기",
+    body: "Dori는 이 채팅에서 답하고, 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. 이 서버에는 아직 설정되지 않았습니다. 설정 > Dori 설정하기에서 방법을 볼 수 있습니다.",
+    openSettings: "설정 열기",
+    dismiss: "다시 보지 않기",
+    hidden: "이 기기에서는 이 버튼을 더 보여 주지 않습니다. Dori는 언제든 설정 > Dori 설정하기에서 연결할 수 있습니다.",
+    ok: "확인",
+    close: "닫기",
+  },
 };

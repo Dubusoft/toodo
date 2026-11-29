@@ -102,4 +102,14 @@ export const chat = {
   },
   taskMenu: "Tasks",
   noMatchingTasks: "No matching tasks",
+  doriGuide: {
+    open: "Connect Dori",
+    title: "Connect Dori",
+    body: "Dori answers in this chat and works on your tasks with coding agents on your computers. It is not set up on this server yet. Settings > Set up Dori shows how.",
+    openSettings: "Open Settings",
+    dismiss: "Don't show again",
+    hidden: "This button stays hidden on this device. You can connect Dori any time in Settings > Set up Dori.",
+    ok: "OK",
+    close: "Close",
+  },
 };

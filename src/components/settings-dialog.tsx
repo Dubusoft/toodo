@@ -154,10 +154,13 @@ const panelId = (id: SettingsSection) => `settings-panel-${id}`;
  */
 export function SettingsDialog({
   open,
+  openAt = null,
   onClose,
   returnFocus,
 }: {
   open: boolean;
+  /** The section an opening shows first; null starts at the list, or General from `md` up. */
+  openAt?: SettingsSection | null;
   onClose: () => void;
   returnFocus: () => HTMLElement | null | undefined;
 }) {
@@ -169,7 +172,7 @@ export function SettingsDialog({
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setSection(null);
+    if (open) setSection(openAt);
   }
   const groups = groupsFor(useDoriConnected());
   const sections = groups.flatMap((group) => group.sections);

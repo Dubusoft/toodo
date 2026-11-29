@@ -22,13 +22,15 @@ import {
 import { BackupStatusLabel } from "@/components/backup-panel";
 import { Chat } from "@/components/chat-panel";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import { DoriConnectGuide } from "@/components/dori-connect-guide";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { InstallBanner } from "@/components/install-banner";
 import { LoneLane, type DetailLane } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { EmptyState, TaskList, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { useServerDown } from "@/components/task-common";
-import { SettingsDialog } from "@/components/settings-dialog";
+import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList } from "@/components/workspace-list";
 import type { Task, TaskId, WorkspaceId } from "@/lib/bindings";
@@ -89,11 +91,18 @@ export default function App() {
   const settingsButton = useRef<HTMLButtonElement>(null);
   // Opened from the drawer, which closes, they give the focus back to the menu button.
   const settingsFromDrawer = useRef(false);
-  const showSettings = () => {
+  // The section they open at, when something opens them for one.
+  const [settingsAt, setSettingsAt] = useState<SettingsSection | null>(null);
+  const openSettings = (at: SettingsSection | null) => {
     if (!settingsOpen) settingsFromDrawer.current = menuOpen;
+    setSettingsAt(at);
     setSettingsOpen(true);
     setMenuOpen(false);
   };
+  const showSettings = () => openSettings(null);
+  // Without Dori the chat's button opens how to set it up instead of a chat nobody answers; a
+  // decision, a notification, or `?chat` still opens the chat.
+  const doriConnected = useDoriConnected();
   useEffect(() => {
     if (menuOpen) closeMenuButton.current?.focus();
     else if (menuWasOpen.current && !settingsOpen) openMenuButton.current?.focus();
@@ -439,6 +448,7 @@ export default function App() {
       </div>
       <SettingsDialog
         open={settingsOpen}
+        openAt={settingsAt}
         onClose={() => setSettingsOpen(false)}
         returnFocus={() => (settingsFromDrawer.current ? openMenuButton.current : settingsButton.current)}
       />
@@ -454,7 +464,8 @@ export default function App() {
           }}
         />
       )}
-      {!settingsOpen && (
+      {!settingsOpen && doriConnected === false && !chatOpen && <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />}
+      {!settingsOpen && (doriConnected !== false || chatOpen) && (
         <ErrorBoundary label="the chat">
           <Chat
             open={chatOpen}
