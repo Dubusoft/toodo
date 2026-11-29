@@ -1,21 +1,94 @@
-import { api, canonical, deviceCode, element, notice, run, ServiceError, validCode } from "/remote-access.js";
+import { api, canonical, deviceCode, element, notice, run, validCode } from "/remote-access.js";
 
-const auth = element("auth-form");
 const reserve = element("reserve");
 const dialog = element("release-dialog");
 const connect = new URL("/connect/", location.origin);
 if (validCode) connect.searchParams.set("code", deviceCode);
 element("connect-link").href = connect.href;
-let signup = false;
-let handle = null;
+const names = { google: "Google", apple: "Apple" };
+const refusals = {
+  cancelled: "Sign-in was cancelled.",
+  expired: "That sign-in took too long or was already used. Try again.",
+  taken: "That account already signs in to another Toodo account, so it was not connected.",
+  connected: "This Toodo account already has a sign-in of that kind. Disconnect it first.",
+  failed: "Sign-in did not complete. Try again.",
+};
+const query = new URLSearchParams(location.search);
+const refusal = refusals[query.get("error")] ?? "";
+if (query.has("error")) history.replaceState(null, "", location.pathname + (validCode ? `?code=${deviceCode}` : ""));
+let account = null;
+let providers = [];
 
-function show(data) {
-  element("authentication").hidden = Boolean(data);
-  element("account").hidden = !data;
-  notice();
-  if (!data) return;
-  handle = data.handles[0] ?? null;
-  element("email").textContent = data.email;
+function showSignIn() {
+  const signup = query.get("mode") === "signup";
+  element("title").textContent = signup ? "Create your Toodo account" : "Sign in to Toodo";
+  element("lede").textContent = signup
+    ? "Sign up with your Google or Apple account. Toodo keeps no password."
+    : "Sign in to manage the public address your machine uses for remote access.";
+  element("auth-title").textContent = signup ? "Sign up" : "Sign in";
+  element("auth-help").textContent = signup
+    ? "Your first sign-in creates the account. Each Google or Apple account makes its own Toodo account."
+    : "Use the Google or Apple account you signed up with.";
+  element("switch-text").textContent = signup ? "Already have an account?" : "New to Toodo?";
+  const other = new URL(location.href);
+  other.searchParams.set("mode", signup ? "signin" : "signup");
+  element("auth-switch").href = other.pathname + other.search;
+  element("auth-switch").textContent = signup ? "Sign in" : "Create an account";
+  for (const form of document.querySelectorAll("#authentication form[data-provider]")) {
+    form.hidden = !providers.includes(form.dataset.provider);
+    form.elements.code.value = validCode ? deviceCode : "";
+  }
+  element("no-providers").hidden = providers.length > 0;
+}
+
+function methodItem(provider) {
+  const item = document.createElement("li");
+  const identity = account.identities.find(entry => entry.provider === provider);
+  const label = document.createElement("span");
+  label.textContent = identity ? `${names[provider]}${identity.email ? ` · ${identity.email}` : ""}` : names[provider];
+  item.append(label);
+  if (identity) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn--ghost";
+    remove.textContent = "Disconnect";
+    remove.disabled = account.identities.length < 2;
+    remove.title = remove.disabled ? "Connect another sign-in method before you disconnect this one." : "";
+    remove.addEventListener("click", () => void run(async () => {
+      await api(`/account/identities/${provider}`, "DELETE");
+      await load();
+      notice(`${names[provider]} disconnected.`);
+    }));
+    item.append(remove);
+  } else if (providers.includes(provider)) {
+    const form = document.createElement("form");
+    form.method = "post";
+    form.action = `/api/v1/auth/${provider}`;
+    const intent = Object.assign(document.createElement("input"), { type: "hidden", name: "intent", value: "link" });
+    const button = Object.assign(document.createElement("button"), { className: "btn btn--ghost", textContent: "Connect" });
+    form.append(intent, button);
+    item.append(form);
+  } else {
+    return null;
+  }
+  return item;
+}
+
+function show() {
+  element("authentication").hidden = Boolean(account);
+  element("account").hidden = !account;
+  notice(refusal, Boolean(refusal));
+  if (!account) {
+    showSignIn();
+    return;
+  }
+  element("title").textContent = "Your account";
+  element("lede").textContent = "Manage the public address your machine uses for remote access.";
+  const handle = account.handles[0] ?? null;
+  const first = account.identities[0];
+  element("signed-in").textContent = first
+    ? `Signed in with ${names[first.provider]}${first.email ? ` as ${first.email}` : ""}.`
+    : "Signed in.";
   reserve.hidden = Boolean(handle);
   element("handle-details").hidden = !handle;
   if (handle) {
@@ -23,45 +96,21 @@ function show(data) {
     element("state").textContent = handle.status === "suspended" ? "Suspended" : handle.enabled ? "Remote access on" : "Remote access off";
     element("machine").textContent = handle.machine ?? "No machine connected";
   }
+  element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
 }
 
 async function load() {
-  try {
-    show(await api("/account"));
-  } catch (error) {
-    if (!(error instanceof ServiceError) || error.status !== 401) throw error;
-    show(null);
-  }
+  ({ account, providers } = await api("/account/session"));
+  show();
 }
-
-element("auth-switch").addEventListener("click", () => {
-  signup = !signup;
-  element("auth-title").textContent = signup ? "Create an account" : "Sign in with email";
-  element("auth-submit").textContent = signup ? "Create account" : "Sign in";
-  element("auth-switch").textContent = signup ? "Sign in instead" : "Create account instead";
-  auth.elements.password.autocomplete = signup ? "new-password" : "current-password";
-  auth.elements.password.minLength = signup ? 10 : 1;
-  element("password-help").hidden = !signup;
-  notice();
-});
-
-auth.addEventListener("submit", event => {
-  event.preventDefault();
-  const credentials = Object.fromEntries(new FormData(auth));
-  void run(async () => {
-    await api(signup ? "/account/signup" : "/account/login", "POST", credentials);
-    auth.reset();
-    if (validCode) location.assign(connect);
-    else show(await api("/account"));
-  });
-});
 
 reserve.addEventListener("submit", event => {
   event.preventDefault();
   const input = Object.fromEntries(new FormData(reserve));
   void run(async () => {
     const saved = await api("/handles", "POST", input);
-    show({ email: element("email").textContent, handles: [{ ...saved, machine: null }] });
+    account = { ...account, handles: [{ ...saved, machine: null }] };
+    show();
     reserve.reset();
   });
 });
@@ -71,16 +120,19 @@ element("release").addEventListener("click", () => {
   dialog.showModal();
 });
 dialog.addEventListener("close", () => {
+  const handle = account?.handles[0];
   if (dialog.returnValue !== "release" || !handle) return;
   void run(async () => {
     await api(`/handles/${encodeURIComponent(handle.handle)}`, "DELETE");
-    show({ email: element("email").textContent, handles: [] });
+    account = { ...account, handles: [] };
+    show();
     notice("Handle released. The address is quarantined for 30 days.");
   });
 });
 element("logout").addEventListener("click", () => void run(async () => {
   await api("/account/logout", "POST");
-  show(null);
+  account = null;
+  show();
 }));
 element("retry").addEventListener("click", () => void run(load, { retry: true }));
 if (canonical()) void run(load, { retry: true });

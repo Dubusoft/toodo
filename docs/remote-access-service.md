@@ -18,10 +18,12 @@ with no documented result return `{ "ok": true }`.
 
 | Method and path | Access | Input and result |
 | --- | --- | --- |
-| `POST /account/signup` | Browser | `email`, `password`; creates an account and sets a session (201). |
-| `POST /account/login` | Browser | `email`, `password`; sets a session. |
+| `POST /auth/:provider` | Browser form | `provider` is `google` or `apple`. A URL-encoded form with optional `code` (a device user code to approve after signing in) and `intent=link` (connect the provider to the signed-in account instead of signing in). Answers `303` to the provider with a `__Host-toodo_oauth` state cookie (`SameSite=None`, 10 minutes). 404 when the provider is not configured. |
+| `GET /auth/google/callback`, `POST /auth/apple/callback` | Provider | The provider's answer (Apple posts it as a form). Trades the code for an ID token, then answers `303` to `/account/`, or `/connect/?code=` when the sign-in carried one, setting a session; a link keeps the session it has. A failure goes to `/account/?error=` with `cancelled`, `expired`, `taken`, `connected`, or `failed`. |
+| `GET /account/session` | Anyone | `account` (as `GET /account`, or `null` when signed out) and `providers`, the configured providers. Renews a live session. |
 | `POST /account/logout` | Account | Revokes the current session and expires its cookie. |
-| `GET /account` | Account | `email`, `handles` (zero or one entry); each entry has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). Renews the session. |
+| `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `handles` (zero or one entry); each handle has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). Renews the session. |
+| `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. |
 | `POST /handles` | Account | `handle`; returns `handle`, `hostname`, `status`, `enabled` (201). |
 | `DELETE /handles/:handle` | Account owner | Removes remote access and revokes the machine authorization; quarantines the name for 30 days. |
 | `POST /connect` | Machine, no bearer yet | `machine`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. |
@@ -52,8 +54,21 @@ responses containing connector or machine tokens outside the host's credential s
 
 ## Data model
 
-- `users`: normalized unique email and salted PBKDF2-SHA256 hash (100,000 iterations).
-  Signup requires at least 10 password characters.
+- `users`: one row per account, with no credentials of its own. Accounts sign in only
+  with Google or Apple.
+- `identities`: the provider and the stable subject it gives the account (one account
+  per provider account, at most one identity per provider in an account), with the
+  email only when the provider marks it verified (Apple may give a private relay
+  address) and the name, which Apple sends only on the first sign-in. A sign-in finds an
+  identity by provider and subject, never by email: a provider account seen for the
+  first time makes a new account, even when another account has the same email, unless
+  a signed-in account asked to connect it.
+- `oauth_states`: one pending sign-in per round trip, keyed by the state's digest, with
+  its nonce, PKCE verifier (Google), the account a link connects to, and the device code
+  it carries; used once and expired after 10 minutes. The ID token comes straight from
+  the provider's token endpoint over TLS, so its issuer, audience, expiry, and nonce are
+  checked rather than its signature. Apple's client secret is an ES256 JWT signed with
+  the Sign in with Apple key for each exchange.
 - `sessions`: SHA-256 token digest and a 30-day expiry that slides: `/` and
   `GET /account` extend it, and the cookie's `Max-Age`, to 30 days at most once a day,
   so a browser in use stays signed in. Logout deletes the session. Browser tokens are 32 random
@@ -64,9 +79,8 @@ responses containing connector or machine tokens outside the host's credential s
   A new transport adapter can preserve account, machine, and hostname identity.
 - `machines`: one machine per handle, with a token digest once the machine claims it.
   `connect_requests`: pending and terminal device requests, keyed by device-code hash.
-- `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP` (and normalized email
-  for logins). Five failed logins per 15 minutes, five signup attempts per hour,
-  30 connect starts per 10 minutes, and ten admin failures per 15 minutes.
+- `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP`. 20 sign-in starts per
+  15 minutes, 30 connect starts per 10 minutes, and ten admin failures per 15 minutes.
 - `audit_log`: handle, action, optional reason, and Unix timestamp.
 
 ## Deployment
@@ -85,6 +99,11 @@ create or configure anything.
    write on the configured account and DNS write on the configured zone. Use a
    separate random admin token (at least 32 random bytes) and keep it in the
    operators' secret store. Do not store secrets in `wrangler.jsonc`.
+   Sign-in takes `GOOGLE_CLIENT_SECRET` (the Google OAuth web client's secret) and
+   `APPLE_PRIVATE_KEY` (the Sign in with Apple key, as the `.p8` PEM) as secrets, and
+   `GOOGLE_CLIENT_ID`, `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, and
+   `APPLE_KEY_ID` as vars. A provider whose settings are incomplete is not offered.
+   Both providers redirect only to `https://toodo.dev/api/v1/auth/<provider>/callback`.
 4. Handles are first-level names (`<handle>.toodo.dev`, `REMOTE_SUFFIX`), which the
    zone's free Universal SSL certificate already covers. A deeper suffix such as
    `r.toodo.dev` would need an
