@@ -152,8 +152,8 @@ test.each(["disable", "forget", "release", "suspend"] as const)("%s deletes DNS 
     ? f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader)
     : f.post(`/remote/${action}`, undefined, auth));
   expect(response.status).toBe(200);
-  expect(f.cf.calls.filter(call => call.method === "DELETE").map(call => call.path)).toEqual([
-    `${f.cf.dns}/dns-1`, `${f.cf.tunnels}/tunnel-1/connections`, `${f.cf.tunnels}/tunnel-1`,
+  expect(f.cf.calls.filter(call => call.method === "DELETE" || call.method === "PATCH").map(call => `${call.method} ${call.path}`)).toEqual([
+    `DELETE ${f.cf.dns}/dns-1`, `PATCH ${f.cf.tunnels}/tunnel-1`, `DELETE ${f.cf.tunnels}/tunnel-1/connections`, `DELETE ${f.cf.tunnels}/tunnel-1`,
   ]);
   const remote = await f.request("/remote", { headers: auth });
   if (action === "forget" || action === "release") {

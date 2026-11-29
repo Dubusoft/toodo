@@ -40,6 +40,10 @@ type Call = { readonly method: string; readonly path: string; readonly body: unk
 function fakeCloudflare() {
   const calls: Call[] = [];
   let tunnel: { readonly id: string; readonly name: string } | null = null;
+  // The connector on the machine holds the tunnel's token and reconnects as soon as its connections are dropped,
+  // until a new secret invalidates that token; Cloudflare refuses to delete a tunnel with connections (code 1022).
+  let tokenValid = true;
+  let connected = false;
   let dns: { readonly id: string; readonly name: string; readonly type: string; readonly content: string; readonly proxied: boolean } | null = null;
   let fail: { readonly method: string; readonly path: string } | null = null;
   let serial = 0;
@@ -61,6 +65,8 @@ function fakeCloudflare() {
     if (path === t && method === "POST" && body && typeof body === "object" && "name" in body && typeof body.name === "string") {
       if (tunnel) return new Response(null, { status: 409 });
       tunnel = { id: `tunnel-${++serial}`, name: body.name };
+      tokenValid = true;
+      connected = true;
       return success(tunnel);
     }
     if (path === `${t}/${tunnel?.id}/token` && method === "GET") return success(`connector-${tunnel?.id}`);
@@ -80,10 +86,18 @@ function fakeCloudflare() {
       dns = null;
       return success({});
     }
+    if (path === `${t}/${tunnel?.id}` && method === "PATCH" && body && typeof body === "object" && "tunnel_secret" in body) {
+      tokenValid = false;
+      return success(tunnel);
+    }
     if (path.startsWith(t + "/") && method === "DELETE") {
       if (!tunnel) return missing();
-      if (path === `${t}/${tunnel.id}/connections`) return success({});
+      if (path === `${t}/${tunnel.id}/connections`) {
+        connected = tokenValid;
+        return success({});
+      }
       if (path === `${t}/${tunnel.id}`) {
+        if (connected) return Response.json({ success: false, errors: [{ code: 1022, message: "This tunnel has active connections." }] }, { status: 400 });
         tunnel = null;
         return success({});
       }

@@ -30,26 +30,31 @@ export function cloudflare(config: CloudflareConfig, send: CloudflareFetch): Tra
       const init: RequestInit = {
         method,
         signal: AbortSignal.timeout(10_000),
-        redirect: "error",
+        // Workers take only "follow" and "manual"; with "manual" a redirect is a non-OK answer and is refused below.
+        redirect: "manual",
         headers: { Authorization: `Bearer ${config.CF_API_TOKEN}`, "Content-Type": "application/json" },
       };
       const response = await send(`https://api.cloudflare.com/client/v4${path}`,
         payload === undefined ? init : { ...init, body: JSON.stringify(payload) });
-      if (!response.ok) throw new CloudflareError(response.status);
       if (response.status === 204) return null;
-      const envelope: unknown = await response.json();
-      if (!isObject(envelope) || envelope["success"] !== true) throw new CloudflareError(502);
+      const envelope: unknown = await response.json().catch(() => null);
+      if (!response.ok || !isObject(envelope) || envelope["success"] !== true) {
+        const errors = isObject(envelope) && Array.isArray(envelope["errors"]) ? JSON.stringify(envelope["errors"]) : "";
+        console.error(`cloudflare ${method} ${path.split("?")[0]} answered ${response.status} ${errors}`);
+        throw new CloudflareError(response.ok ? 502 : response.status);
+      }
       return envelope["result"];
     } catch (error) {
       if (error instanceof CloudflareError) throw error;
+      console.error(`cloudflare ${method} ${path.split("?")[0]} failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
       if (error instanceof TypeError || error instanceof SyntaxError || error instanceof DOMException) throw new CloudflareError(502);
       throw error;
     }
   }
 
-  async function optional(path: string, method: "GET" | "DELETE"): Promise<unknown> {
+  async function optional(path: string, method: "GET" | "PATCH" | "DELETE", payload?: object): Promise<unknown> {
     try {
-      return await api(path, method);
+      return await api(path, method, payload);
     } catch (error) {
       if (error instanceof CloudflareError && error.status === 404) return null;
       throw error;
@@ -137,6 +142,10 @@ export function cloudflare(config: CloudflareConfig, send: CloudflareFetch): Tra
       const dnsId = operation.resources.dnsId ?? (tunnelId && await findDns(operation, tunnelId));
       if (dnsId) await optional(`${dnsRecords}/${dnsId}`, "DELETE");
       if (tunnelId) {
+        // A running connector reconnects at once and Cloudflare refuses to delete a tunnel with connections
+        // (code 1022), so a new secret first invalidates the token the machine holds.
+        const secret = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+        await optional(`${tunnels}/${tunnelId}`, "PATCH", { tunnel_secret: secret });
         await optional(`${tunnels}/${tunnelId}/connections`, "DELETE");
         await optional(`${tunnels}/${tunnelId}`, "DELETE");
       }
