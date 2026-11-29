@@ -119,7 +119,8 @@ export const scanBriefPaths = (text: string, platform: NodeJS.Platform = process
       let end = i;
       while (end < body.length && !/[\s'"`<>()\[\]{};]/.test(body[end]!)) end++;
       const path = body.slice(i, end).replace(/[.,!?]+$/, "").replace(suffix, "");
-      if (path) out.push(found(i, path));
+      // A path cut by a placeholder (`~/.dori/research/<key>/report.md`, `/x/{name}`) is a template, not its parent directory.
+      if (path && !"<{".includes(body[end] ?? " ")) out.push(found(i, path));
       i = end;
     } else i++;
   }
@@ -153,6 +154,8 @@ const boundedRead = (path: string, size: number): Buffer => {
     return buf.subarray(0, n);
   } finally { closeSync(fd); }
 };
+/** The caps one attachment can exceed without failing the launch: that reference stays literal with a note instead. */
+const SOFT_LIMITS: ReadonlySet<string> = new Set(["LANE_FILES_LIMIT", "LANE_FILE_TOO_LARGE", "LANE_FILES_TOO_LARGE"]);
 export const prepareLaneBrief = (input: {
   readonly key: string; readonly stateDir: string; readonly briefText: string; readonly requiredReport: boolean;
   readonly rawBriefText?: string;
@@ -161,7 +164,11 @@ export const prepareLaneBrief = (input: {
   readonly home?: string;
   /** Real source paths a recovery may ship (the launch pin); unset on a fresh launch, which may ship any in-root path. */
   readonly allowed?: readonly string[];
-}): { readonly files: LaneBriefFiles; readonly notes: readonly string[]; readonly sources: readonly string[] } => {
+}): {
+  readonly files: LaneBriefFiles; readonly notes: readonly string[]; readonly sources: readonly string[];
+  /** References, as the brief spells them, left literal because their attachment exceeded a cap. */
+  readonly skipped: readonly string[];
+} => {
   const { key, stateDir, briefText, requiredReport } = input;
   validateFileKey(key);
   limit(key, "briefBytes", bytes(input.rawBriefText ?? briefBody(briefText)));
@@ -180,6 +187,11 @@ export const prepareLaneBrief = (input: {
   });
   const source = new Map<string, string>();
   const notes: string[] = [], noted = new Set<string>();
+  const note = (path: string, why: string): void => {
+    if (noted.has(path)) return;
+    noted.add(path);
+    notes.push(`LANE_FILE_NOT_SHIPPED ${key}: ${JSON.stringify(path)} ${why} and stays literal`);
+  };
   const occurrences = scanBriefPaths(briefText, process.platform, input.home);
   for (const occurrence of occurrences) {
     const path = resolve(occurrence.path);
@@ -192,16 +204,8 @@ export const prepareLaneBrief = (input: {
       continue;
     }
     const pinned = (real: string): boolean => !input.allowed || input.allowed.some((a) => inside(a, real));
-    const notPinned = (): void => {
-      if (noted.has(occurrence.path)) return;
-      noted.add(occurrence.path);
-      notes.push(`LANE_FILE_NOT_SHIPPED ${key}: ${JSON.stringify(occurrence.path)} was not attached at launch and stays literal`);
-    };
-    const missingNote = (why: string): void => {
-      if (noted.has(occurrence.path)) return;
-      noted.add(occurrence.path);
-      notes.push(`LANE_FILE_NOT_SHIPPED ${key}: ${JSON.stringify(occurrence.path)} ${why} and stays literal`);
-    };
+    const notPinned = (): void => note(occurrence.path, "was not attached at launch");
+    const missingNote = (why: string): void => note(occurrence.path, why);
     const rootReal = root.real;
     if (rootReal === undefined) {
       if (input.allowed && !input.allowed.some((a) => inside(a, path))) notPinned();
@@ -210,7 +214,9 @@ export const prepareLaneBrief = (input: {
     }
     // Checked before any stat, so a reference the launch never attached can neither ship nor refuse the recovery.
     if (!pinned(inside(root.path, path) ? join(rootReal, relative(root.path, path)) : path)) { notPinned(); continue; }
-    limit(key, "sourcePathBytes", bytes(occurrence.path));
+    // The root holds every lane's research or brief: naming it is never a request to ship all of it.
+    if (path === root.path || path === rootReal) { missingNote("is an attachment root itself, not a file or directory under it"); continue; }
+    if (bytes(occurrence.path) > FILE_LIMITS.sourcePathBytes) { missingNote(`was not attached (sourcePathBytes is ${bytes(occurrence.path)}, above ${FILE_LIMITS.sourcePathBytes})`); continue; }
     const base = inside(root.path, path) ? root.path : rootReal;
     let cursor = base, missing = false;
     for (const component of relative(base, path).split(sep).filter(Boolean)) {
@@ -257,11 +263,24 @@ export const prepareLaneBrief = (input: {
       files.push({ path: target, bytes: data.length, sha256: hash(data), base64: data.toString("base64") });
     } else unsafe(path, "special-file");
   };
+  const shipped: string[] = [], skipped: string[] = [];
   try {
     top.forEach((path, i) => {
       const group = `r${String(i).padStart(4, "0")}`, target = `${group}/${basename(path)}`;
-      directories.add(group);
-      walk(path, target, path);
+      const before = { directories: [...directories], files: files.length, total };
+      try {
+        directories.add(group);
+        walk(path, target, path);
+      } catch (e) {
+        // Over a cap, this reference alone stays literal and the launch goes on; safety and read failures still refuse it.
+        if (!(e instanceof LaneFileError) || !SOFT_LIMITS.has(e.code)) throw e;
+        directories.clear(); for (const d of before.directories) directories.add(d);
+        files.length = before.files; total = before.total;
+        const why = `was not attached (${e.message.slice(e.message.indexOf(": ") + 2).split("; ")[0]})`;
+        for (const o of occurrences) { const real = source.get(o.path); if (real && inside(path, real) && !skipped.includes(o.path)) { skipped.push(o.path); note(o.path, why); } }
+        return;
+      }
+      shipped.push(path);
       for (const child of unique.filter((p) => inside(path, p))) targets.set(child, [target, relative(path, child).split(sep).join("/")].filter(Boolean).join("/"));
     });
   } catch (e) {
@@ -275,7 +294,7 @@ export const prepareLaneBrief = (input: {
   validateLaneTree(key, tree);
   const run = { id: input.runId ?? randomUUID(), requiredReport };
   if (!runValid(run)) throw invalidFiles(key, "run-id");
-  const result = { files: { run, tree, references }, notes, sources: top };
+  const result = { files: { run, tree, references }, notes, sources: shipped, skipped };
   checkLaneFilesBody(key, { briefText, files: result.files });
   return result;
 };
