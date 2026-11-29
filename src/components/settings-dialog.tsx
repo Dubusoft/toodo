@@ -18,6 +18,7 @@ import { Button, IconButton } from "@/components/button";
 import { commands, type UpdateCheck } from "@/lib/bindings";
 import { fill, useMessages } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
 import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
@@ -181,6 +182,9 @@ export function SettingsDialog({
   restore.current = returnFocus;
   // Below `md` either the list or one section fills the screen.
   const narrow = useNarrow();
+  // Back closes them, and below `md` it first returns from a section to the list.
+  useCloseOnBack(open, onClose);
+  useCloseOnBack(open && narrow && section !== null, () => setSection(null));
 
   useLayoutEffect(() => {
     if (!open) return;

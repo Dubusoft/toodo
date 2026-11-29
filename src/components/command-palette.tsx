@@ -7,6 +7,7 @@ import {
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { shortcuts } from "@/lib/shortcuts";
 
@@ -39,6 +40,7 @@ function matchCommands(commands: PaletteCommand[], query: string): PaletteComman
 function useModal(onClose: () => void) {
   const close = useRef(onClose);
   close.current = onClose;
+  useCloseOnBack(true, () => close.current());
 
   useLayoutEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;

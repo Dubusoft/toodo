@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import {
   chooseOption,
@@ -333,5 +333,51 @@ describe("App: search, command palette, and navigation", () => {
     details = await screen.findByRole("complementary", { name: "Task details" });
     expect(within(details).getByRole("heading", { name: "Fix redirect" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "toodo" })).toBeInTheDocument();
+  });
+
+  it("closes the topmost open window on back before leaving the page, and leaves no entry behind when one is closed", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage"), task(2, 1, "Fix redirect")] });
+    await renderWorkspace();
+    const page = window.history.length;
+    const settings = () => screen.queryByRole("dialog", { name: "Settings" });
+    const details = () => screen.queryByRole("complementary", { name: "Task details" });
+    /** Runs `action`, which closes a window, and waits for the back it takes the window's entry off with. */
+    const closeBy = (action: () => void) =>
+      act(async () => {
+        const popped = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        action();
+        await popped;
+      });
+
+    // Back closes the settings opened over a task's details, then the details, on the same page.
+    await openDetails("Fix redirect");
+    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    await waitFor(() => expect(window.history.length).toBe(page + 2));
+    await goBack();
+    expect(settings()).not.toBeInTheDocument();
+    expect(details()).toBeInTheDocument();
+    expect(window.location.search).toBe("?workspace=1&task=2");
+    await goBack();
+    await waitFor(() => expect(details()).not.toBeInTheDocument());
+    expect(window.location.search).toBe("?workspace=1");
+
+    // Closed with their close buttons, they take their entries back off, however often they open.
+    for (let round = 0; round < 2; round++) {
+      fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+      await waitFor(() => expect(window.history.length).toBe(page + 1));
+      await closeBy(() => fireEvent.click(within(settings()!).getAllByRole("button", { name: "Close settings" })[0]));
+      expect(settings()).not.toBeInTheDocument();
+      await openDetails("Add storage");
+      await closeBy(() => fireEvent.click(screen.getByRole("button", { name: "Close details" })));
+      expect(details()).not.toBeInTheDocument();
+      expect(window.location.search).toBe("?workspace=1");
+    }
+    expect(window.history.length).toBe(page + 1);
+
+    // With nothing open, back leaves the workspace for the page before it.
+    await goBack();
+    expect(window.location.search).toBe("");
+    expect(await screen.findByRole("heading", { name: "All workspaces" })).toBeInTheDocument();
   });
 });

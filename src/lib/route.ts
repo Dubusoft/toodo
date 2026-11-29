@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { TaskId, WorkspaceId } from "@/lib/bindings";
+import { entryState } from "@/lib/close-on-back";
 
 /**
  * What the main area shows, kept in the address so a copied link, a reload, and the
@@ -56,8 +57,15 @@ export function routeSearch(route: Route): string {
   return search === "" ? "" : `?${search}`;
 }
 
+/** The history state of a route's entry: the address it was opened from. */
+interface RouteState {
+  routeFrom?: string;
+}
+
 /**
  * The route of the address, and the function that moves to another one as a new history entry.
+ * Closing the task a route entry opened goes back to the entry it was opened from instead, so
+ * closing details leaves no entry behind that back would open them again from.
  * `onEnter` is called with the route the page opened at and with each one back or forward
  * returns to, but not for routes passed to `navigate`.
  */
@@ -65,9 +73,13 @@ export function useRoute(onEnter: (route: Route) => void): [Route, (next: Route)
   const [route, setRoute] = useState(() => parseRoute(location.search));
   const enter = useRef(onEnter);
   enter.current = onEnter;
+  // The address shown, which back past a window's history entry leaves as it is.
+  const shown = useRef(location.search);
   useEffect(() => {
     enter.current(parseRoute(location.search));
     const onPopState = () => {
+      if (location.search === shown.current) return;
+      shown.current = location.search;
       const next = parseRoute(location.search);
       setRoute(next);
       enter.current(next);
@@ -77,9 +89,14 @@ export function useRoute(onEnter: (route: Route) => void): [Route, (next: Route)
   }, []);
   const navigate = (next: Route) => {
     const search = routeSearch(next);
-    if (search !== location.search) {
-      history.pushState(null, "", `${location.pathname}${search}${location.hash}`);
+    const closingTask = next.page !== "review" && next.task === null && route.page !== "review" && route.task !== null;
+    if (closingTask && (history.state as RouteState | null)?.routeFrom === search) {
+      history.back();
+    } else if (search !== location.search) {
+      const state: RouteState = { ...entryState(), routeFrom: location.search };
+      history.pushState(state, "", `${location.pathname}${search}${location.hash}`);
     }
+    shown.current = search;
     setRoute(next);
   };
   return [route, navigate];
