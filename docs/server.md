@@ -289,6 +289,17 @@ task. Task notifications come from changes agents make over MCP, not from your o
 in the app. While notifications are on, the app shows no notifications of its own on that
 device for what the server pushes, so nothing arrives twice.
 
+While you use Toodo on one device, your other devices stay quiet for chat: the open app
+tells the server (`PUT /api/push/activity`) whether it is shown, focused, and used in the
+last three minutes, and repeats it every 30 seconds while it is. Meanwhile a chat
+notification goes only to the device in use, and waits on the others. It goes to them once
+no other device is in use (the app stops being used, is hidden, or stops reporting for 75
+seconds) or it has waited long enough, three minutes for a message and one minute for one
+that waits on you, unless you read the message in the meantime. Task notifications never
+wait. A browser signed in without a device of its own counts as another device for every
+device. The server keeps this in memory: after a restart every device gets its
+notifications until the apps report again, and stopping the server sends what still waits.
+
 Subscriptions belong to devices: a browser signed in with the shared `web-token` or by
 Cloudflare Access alone has no device token, so turning notifications on registers it as
 a device first (named as the sign-in form would name it, with a number added when a
