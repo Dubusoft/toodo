@@ -234,6 +234,9 @@ Layout:
   `dori/install.sh` installs both from a clone of this repository.
 - `site/`: toodo.dev static pages and Cloudflare Worker for remote-access issuance, with
   the D1 migrations in `site/migrations/`.
+- `app/`: `app.toodo.dev`, a Cloudflare Worker that serves only the web app built with
+  `VITE_TOODO_RELAY`, which reaches its host through the relay (`src/web/server.ts`,
+  `docs/relay.md`); see `app/README.md`.
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
   per host that carries end-to-end encrypted sessions between clients and a host's uplink
   under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.

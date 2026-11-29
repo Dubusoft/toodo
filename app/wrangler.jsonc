@@ -1,0 +1,12 @@
+{
+  "name": "toodo-app",
+  "compatibility_date": "2026-11-01",
+  // The web app built for the relay (VITE_TOODO_RELAY), as static files only: it reaches each host through
+  // relay.toodo.dev, so the Worker runs no code and sees no request of a host.
+  "assets": {
+    "directory": "../dist-web",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [{ "pattern": "app.toodo.dev", "custom_domain": true }],
+  "workers_dev": false
+}
