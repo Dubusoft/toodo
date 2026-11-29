@@ -262,6 +262,22 @@ describe("App: workspaces and settings", () => {
     expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument();
   });
 
+  it("keeps the chat open while the settings are open, and Escape in them closes only them", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
+    const chat = await screen.findByRole("dialog", { name: "Chat" });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    const general = within(screen.getByRole("dialog", { name: "Settings" })).getByRole("tab", { name: "General" });
+    expect(chat).toBeInTheDocument();
+    expect(chat).toHaveAttribute("data-state", "open");
+
+    fireEvent.keyDown(general, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
+  });
+
   it("groups the settings in a dialog that Escape and a click beside it close", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();

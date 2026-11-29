@@ -27,6 +27,12 @@
  */
 @custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
+/*
+ * The chat also stays open over Settings (`settings-dialog.tsx`). From `lg` up it floats above their
+ * backdrop at the right edge, narrowed to `--chat-beside-settings`, and Settings move just left of
+ * it at `--settings-beside-chat`; narrower, Settings cover the chat until they close.
+ */
+@custom-variant settings-open (&:where(body:has([data-settings]:not([hidden])) *));
 
 :root {
     --details-beside-chat: min(var(--details-width, 0px), max(22.5rem, 30vw));
@@ -63,6 +69,11 @@
                 var(--details-alone-width, var(--details-width, 0px)),
                 calc(var(--beside-room) - var(--chat-beside-details))
             )
+        );
+        --settings-beside-chat: min(52rem, calc(100vw - 3rem - 20rem));
+        --chat-beside-settings: max(
+            20rem,
+            min(var(--chat-width, 46rem), calc(100vw - 3rem - var(--settings-beside-chat)))
         );
     }
 }

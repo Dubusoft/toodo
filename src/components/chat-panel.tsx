@@ -52,6 +52,7 @@ import {
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
 import { detailsSheet } from "@/components/details-sheet";
+import { settingsShown } from "@/components/settings-dialog";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useReorderDrag } from "@/components/use-reorder-drag";
 import { Markdown, StatusBadge } from "@/components/task-common";
@@ -1725,9 +1726,11 @@ function ChatPanel({
 
   useEffect(() => {
     if (!open) return;
-    // Beside a task's details, Escape outside the chat is theirs; in the chat it is the chat's.
+    // Beside a task's details or Settings, Escape outside the chat is theirs; in the chat it is the chat's.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && document.querySelector(detailsSheet) === null) onClose();
+      if (event.key === "Escape" && !event.defaultPrevented && document.querySelector(`${detailsSheet}, ${settingsShown}`) === null) {
+        onClose();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -1809,6 +1812,8 @@ function ChatPanel({
         "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,46rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
         // Beside a task's details, which float just left of it, it narrows to leave the list in view.
         "md:details-open:w-(--chat-beside-details)",
+        // Over Settings it floats above their backdrop, and from `lg` up they move left of it.
+        "lg:settings-open:z-50 lg:settings-open:w-(--chat-beside-settings)",
         // It grows from and shrinks into the floating button's center.
         "origin-[calc(100%-2.5rem)_calc(100%-2.5rem)] md:origin-[calc(100%-1.5rem)_calc(100%+2.5rem)]",
         open ? "motion-safe:animate-chat-in" : "motion-safe:animate-chat-out",
@@ -1963,7 +1968,7 @@ export function Chat({
           onTargetShown={onTargetShown}
         />
       )}
-      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden", open && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden lg:settings-open:z-50", open && "max-md:hidden")}>
         <button
           ref={button}
           type="button"
