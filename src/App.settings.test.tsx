@@ -246,6 +246,25 @@ describe("App: workspaces and settings", () => {
     expect(within(dialog).getByRole("tab", { name: /^Backup & restore.*Backup failed/ })).toBeInTheDocument();
   });
 
+  it("opens how to set Dori up from the chat's button on a server without Dori, until hidden for good", async () => {
+    onTestFinished(() => localStorage.clear());
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Dori" }));
+    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Connect Dori" })).getByRole("button", { name: "Open Settings" }));
+    expect(await screen.findByRole("tab", { name: "Set up Dori", selected: true })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Connect Dori" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Connect Dori" })).getByRole("button", { name: "Don't show again" }));
+    expect(screen.getByText(/You can connect Dori any time in Settings > Set up Dori\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    expect(screen.queryByRole("button", { name: "Connect Dori" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument();
+  });
+
   it("groups the settings in a dialog that Escape and a click beside it close", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
