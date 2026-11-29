@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { type Env, numberVar } from "./env.ts";
-import { DEFAULT_PASS_REQUEST_S, DEFAULT_PASS_TTL_S, issuePass, readPassKeys, u64 } from "./pass.ts";
+import { DEFAULT_PASS_REQUEST_S, DEFAULT_PASS_TTL_S, issuePass, passKeys, u64 } from "./pass.ts";
 import type { SlotRecord } from "./slot.ts";
 import {
   ascii,
@@ -393,12 +393,12 @@ export class HostRelay extends DurableObject<Env> {
   }
 
   async #sendPass(ws: WebSocket, uplink: Uplink): Promise<void> {
-    const passes = await readPassKeys(this.env.PASS_KEYS);
-    if (passes.state !== "on") return;
+    const passes = await passKeys(this.env);
+    if (passes.state === "off" || passes.state === "misconfigured") return;
     const now = Date.now();
     const signPub = uplink.signPub === undefined ? undefined : fromBase64Url(uplink.signPub);
     const pass =
-      this.env.PASS_KEYS_UNAVAILABLE === "1" || signPub === undefined
+      passes.state === "unavailable" || signPub === undefined
         ? new Uint8Array()
         : await issuePass(passes.keys, uplink.origin, signPub, now, numberVar(this.env.PASS_TTL_S, DEFAULT_PASS_TTL_S, true));
     uplink.passServedAt = now;

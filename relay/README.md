@@ -15,15 +15,16 @@ splices ciphertext and never decrypts, logs, or keeps a payload.
   budget. Socket state lives in the sockets' attachments, so it survives hibernation.
 - `src/slot.ts`: `PairSlot`, one Durable Object per typed-code slot: which host holds it,
   and its lookup budget.
-- `src/pass.ts`: relay passes (HMAC-SHA256, 30 days) and the proofs hosts present with them.
+- `src/pass.ts`: relay passes (HMAC-SHA256, 30 days), the proofs hosts present with them,
+  and `PassKeyStore`, the Durable Object that makes and keeps the relay's own pass key.
 
 ## Configuration
 
 - `PASS_KEYS` (secret): `kid:base64url-key` entries separated by commas, each key at least
   32 bytes; a lone key without a kid is kid 1. The first signs new passes; every listed key is accepted, so a key is rotated
   by putting the new one first and dropping the old one 30 days later. Without it the
-  relay serves no passes and `/healthz` says `"passes":"off"`; hosts then behave as against
-  a v1.5 relay.
+  relay signs with a key `PassKeyStore` makes on first use and keeps, so passes are on in
+  every deployment and in `wrangler dev`.
 - The `--var` overrides the contract lists for stand-ins: `PENDING_TIMEOUT_MS`,
   `IDLE_TIMEOUT_MS`, `AUTH_TIMEOUT_MS`, `PASS_TTL_S`, `PROOF_WINDOW_S`, `PASS_REQUEST_S`,
   and `PASS_KEYS_UNAVAILABLE`.
@@ -35,7 +36,6 @@ splices ciphertext and never decrypts, logs, or keeps a payload.
 
 ```sh
 npm install
-printf 'PASS_KEYS=1:%s\n' "$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')" > .dev.vars
 npx wrangler dev
 ```
 
@@ -43,7 +43,7 @@ npx wrangler dev
 
 Doriterm's relay suites in `tests/relay` start a relay under `wrangler dev` from
 `DORIFACE_RELAY_DIR`. From a Doriterm checkout with `bun install` done, and this
-directory installed with a `.dev.vars` as above:
+directory installed as above:
 
 ```sh
 DORIFACE_RELAY_DIR=<toodo checkout>/relay bun test --path-ignore-patterns '.relay/**' ./tests/relay
@@ -54,8 +54,8 @@ DORIFACE_RELAY_DIR=<toodo checkout>/relay bun test --path-ignore-patterns '.rela
 The `Relay` workflow (`.github/workflows/relay.yml`) deploys on a push to `dev` that
 touches `relay/`, or when dispatched, with the `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` repository secrets. `wrangler deploy` attaches the
-`relay.toodo.dev` custom domain. Set the pass keys once with
-`npx wrangler secret put PASS_KEYS`. The relay runs on the Workers Paid plan, whose limits a relay
+`relay.toodo.dev` custom domain. `npx wrangler secret put PASS_KEYS` sets keys of your
+own in place of the stored one. The relay runs on the Workers Paid plan, whose limits a relay
 with steady traffic stays within, unlike the free plan's daily ones; keep the account's usage
 notifications on for Workers and Durable Objects so a relay whose objects
 stop hibernating shows up before the bill does.

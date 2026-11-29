@@ -9,10 +9,14 @@
   "durable_objects": {
     "bindings": [
       { "name": "HOSTS", "class_name": "HostRelay" },
-      { "name": "SLOTS", "class_name": "PairSlot" }
+      { "name": "SLOTS", "class_name": "PairSlot" },
+      { "name": "PASS_STORE", "class_name": "PassKeyStore" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HostRelay", "PairSlot"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["HostRelay", "PairSlot"] },
+    { "tag": "v2", "new_sqlite_classes": ["PassKeyStore"] }
+  ],
   "ratelimits": [
     { "name": "CONNECT_LIMIT", "namespace_id": "18651", "simple": { "limit": 60, "period": 60 } },
     { "name": "KEY_LIMIT", "namespace_id": "18652", "simple": { "limit": 60, "period": 60 } },

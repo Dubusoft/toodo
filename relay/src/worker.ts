@@ -1,9 +1,10 @@
 import { type Env, numberVar } from "./env.ts";
 import { UpgradeHeader } from "./host.ts";
-import { DEFAULT_PROOF_WINDOW_S, readPassKeys, verifyProof } from "./pass.ts";
+import { DEFAULT_PROOF_WINDOW_S, passKeys, verifyProof } from "./pass.ts";
 import { CloseCode, HOST_ID_PATTERN, PAIR_SLOT_PATTERN, refuse, relayOriginOf, sourceKey } from "./wire.ts";
 
 export { HostRelay } from "./host.ts";
+export { PassKeyStore } from "./pass.ts";
 export { PairSlot } from "./slot.ts";
 
 /** Kept equal to `version` in package.json. */
@@ -15,7 +16,8 @@ const json = (body: unknown, status = 200, headers: Record<string, string> = {})
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
 async function healthz(env: Env): Promise<Response> {
-  const passes = await readPassKeys(env.PASS_KEYS);
+  const passes = await passKeys(env);
+  if (passes.state === "unavailable") return json({ ok: true, version: VERSION, passes: "on" });
   if (passes.state !== "on") return json({ ok: true, version: VERSION, passes: passes.state });
   return json({ ok: true, version: VERSION, passes: "on", kid: passes.keys.current, accepted: [...passes.keys.keys.keys()] });
 }
@@ -35,8 +37,8 @@ async function upgrade(request: Request, env: Env, role: "host" | "client", host
   const url = new URL(request.url);
   const origin = relayOriginOf(url);
   const proof = url.searchParams.get("proof");
-  const passes = await readPassKeys(env.PASS_KEYS);
-  const usable = passes.state === "on" && env.PASS_KEYS_UNAVAILABLE !== "1";
+  const passes = await passKeys(env);
+  const usable = passes.state === "on";
   const proven =
     proof === null || !usable
       ? undefined

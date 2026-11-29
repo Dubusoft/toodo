@@ -1,4 +1,6 @@
-import { ascii, concat, fromBase64Url, hostIdOf, sha256, verifyEd25519 } from "./wire.ts";
+import { DurableObject } from "cloudflare:workers";
+import type { Env } from "./env.ts";
+import { ascii, concat, fromBase64Url, hostIdOf, sha256, toBase64Url, verifyEd25519 } from "./wire.ts";
 
 /**
  * Relay passes (contract "Relay passes"): a pass is this relay's HMAC over a host key that answered its uplink
@@ -23,7 +25,41 @@ export interface PassKeys {
 export type PassState =
   | { readonly state: "off" }
   | { readonly state: "misconfigured" }
+  /** The key store did not answer: passes are served as the clock alone, and proofs count as absent. */
+  | { readonly state: "unavailable" }
   | { readonly state: "on"; readonly keys: PassKeys };
+
+/** The relay's own pass key, made on first use and kept, for a deployment without `PASS_KEYS`. */
+export class PassKeyStore extends DurableObject<Env> {
+  async key(): Promise<string> {
+    const kept = await this.ctx.storage.get<string>("key");
+    if (kept !== undefined) return kept;
+    const made = toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    await this.ctx.storage.put("key", made);
+    return made;
+  }
+}
+
+const parsed = new Map<string, Promise<PassState>>();
+
+/** The pass keys: `PASS_KEYS` when it is set, else the key store's key as kid 1. Parsed once per isolate. */
+export async function passKeys(env: Env): Promise<PassState> {
+  if (env.PASS_KEYS_UNAVAILABLE === "1") return { state: "unavailable" };
+  let text = env.PASS_KEYS;
+  if (text === undefined || text.trim() === "") {
+    try {
+      text = `1:${await env.PASS_STORE.get(env.PASS_STORE.idFromName("pass-keys")).key()}`;
+    } catch {
+      return { state: "unavailable" };
+    }
+  }
+  let state = parsed.get(text);
+  if (state === undefined) {
+    state = readPassKeys(text);
+    parsed.set(text, state);
+  }
+  return state;
+}
 
 /**
  * `PASS_KEYS` is `kid:base64url-key` entries separated by commas; the first one signs new passes, every one listed is
