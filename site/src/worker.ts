@@ -58,7 +58,7 @@ function signInProvider(name: string): SignInProvider | null {
 }
 
 /** `GET /api/v1/account/session`: answers signed out as well, so a page can draw its header without an error. */
-async function accountSession(store: Store, request: Request, env: Env): Promise<Response> {
+async function accountSession(store: Store, handles: Handles, request: Request, env: Env): Promise<Response> {
   let user: User | null = null;
   if (signedIn(request)) {
     try {
@@ -67,7 +67,7 @@ async function accountSession(store: Store, request: Request, env: Env): Promise
       if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
     }
   }
-  const reply: AccountSessionReply = { account: user && await account(store, user), providers: providers(env) };
+  const reply: AccountSessionReply = { account: user && await account(store, handles, user), providers: providers(env) };
   return json(reply, 200, user ? await renew(store, request) : new Headers());
 }
 
@@ -95,7 +95,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           case "POST /connect/token":
             return json(await poll(store, text(await body(request), "deviceCode", 64)));
           case "GET /account/session":
-            return await accountSession(store, request, env);
+            return await accountSession(store, handles, request, env);
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);
@@ -159,7 +159,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           if (method !== "GET") origin(request, env.SERVICE_ORIGIN);
           const user = await session(store, request);
           switch (`${method} ${route}`) {
-            case "GET /account": return json(await account(store, user), 200, await renew(store, request));
+            case "GET /account": return json(await account(store, handles, user), 200, await renew(store, request));
             case "POST /account/logout":
               await emptyBody(request);
               return await logout(store, request);

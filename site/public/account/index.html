@@ -14,6 +14,8 @@
   <svg class="sprite" aria-hidden="true" focusable="false">
     <symbol id="logo-google" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.3a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z"/></symbol>
     <symbol id="logo-apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   </svg>
   <div class="container access-shell">
     <header class="access-header"><a class="brand" href="/?home">Toodo</a></header>
@@ -65,6 +67,20 @@
           <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
         </div>
       </div>
+      <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
+        <h2 id="setup-title">Connect your machine</h2>
+        <p id="setup-intro"></p>
+        <ol class="steps">
+          <li><b>Install Toodo</b><div><p>On the Linux or macOS machine that will run Toodo, run the install command:</p>
+            <div class="install-panel">
+              <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash</code></pre>
+              <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+            </div>
+            <p>Remote access comes with the next Toodo release. Until then, install from the dev channel with <code>npx @dubusoft/toodo@dev init</code>.</p></div></li>
+          <li><b>Turn on remote access</b><p>Open the web app the install prints. In <b>Settings &gt; Machines &amp; accounts &gt; Remote access</b> (under <b>Set up Dori</b> until Dori is set up), choose <b>Turn on remote access</b>. Toodo shows a code and a link to toodo.dev.</p></li>
+          <li><b>Approve the machine</b><p>Open that link, or choose <b>Approve a machine</b> on this page and enter the code. Check that toodo.dev shows the same code, then approve. Your Toodo is then online at <span id="setup-address">your handle's address</span>.</p></li>
+        </ol>
+      </section>
       <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
         <h2 id="release-title">Release this handle?</h2>
         <p>Remote access will stop and the machine will be signed out. No one can reserve this address for 30 days.</p>

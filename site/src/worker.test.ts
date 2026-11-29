@@ -196,7 +196,9 @@ test("the home page sends a signed-in account to its online handle and shows the
   await landed(await f.page("/"), "public, max-age=0, must-revalidate");
   const { cookie, auth } = await machine(f);
   await landed(await f.page("/", cookie), "private, no-cache");
+  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ handle: "workshop", machine: "Workshop", online: false }] });
   expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
+  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ online: true }] });
   const redirect = await f.page("/", cookie);
   expect(redirect.status).toBe(302);
   expect(redirect.headers.get("Location")).toBe("https://workshop.toodo.dev/");
@@ -205,6 +207,8 @@ test("the home page sends a signed-in account to its online handle and shows the
   await landed(await f.page("/?home", cookie), "private, no-cache");
   f.cf.disconnect();
   await landed(await f.page("/", cookie), "private, no-cache");
+  expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>())
+    .toMatchObject({ account: { handles: [{ online: false }] } });
   await landed(await f.page("/", { Cookie: `__Host-toodo_session=${"0".repeat(64)}` }), "private, no-cache");
   expect((await f.post("/account/logout", undefined, cookie)).status).toBe(200);
   await landed(await f.page("/", cookie), "private, no-cache");
