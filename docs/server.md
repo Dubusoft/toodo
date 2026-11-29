@@ -21,273 +21,83 @@ with `toodo-server import`; see [migrate-desktop-data.md](migrate-desktop-data.m
 
 ## Versions and Releases
 
-Releases are paused. The versions published so far carry the Rust `toodo-server`, which
-this repository no longer contains; when distribution is prepared again, a Bun-compiled
-binary of `server/` replaces it (see "Releases" in the README). The install sections below
-describe those published versions; from a checkout, see [From a Checkout](#from-a-checkout).
+Every GitHub release `vX.Y.Z` from 2.0.0 on carries `toodo-vX.Y.Z-<platform>.tar.gz` with
+its `.sha256` for `linux-x86_64`, `linux-aarch64` (glibc), `linux-x86_64-musl`,
+`linux-aarch64-musl` (Alpine and other musl distributions), `darwin-x86_64`, and
+`darwin-aarch64`, plus `install.sh`. Each tarball holds the one `toodo` binary (`bin/toodo`,
+compiled with Bun from `host/src/bin.ts`), the web app (`web/`), `LICENSE`, and Dori's
+`NOTICE.md`. `toodo --version` prints the version. The release notes are
+`docs/releases/vX.Y.Z.md`; see [v2.0.0](releases/v2.0.0.md) for the changes from 1.x and how
+to move a 1.x install over.
 
-Every GitHub release `vX.Y.Z` carries
-`toodo-server-vX.Y.Z-linux-x86_64.tar.gz` (the `toodo-server` binary for x86_64 Linux and,
-under `web/`, the web app) with its `.sha256`, built from the same commit. `toodo-server --version` prints the
-version, so an installed server compares directly with a release, and the commit it was built from (`toodo-server 0.12.0 (commit
-1c78b7a1a2b3)`), so a build of a later commit is told apart from the release it reports.
-The server prints the same line when it starts. See "Releases and Updates" in the README for how a release is made.
-
-### npm Packages
-
-The same version is published to npm as `@dubusoft/toodo` (the `toodo` launcher) with
-one platform package per target, each carrying `toodo`, `toodo-server`, and the web app:
-`@dubusoft/toodo-linux-x64` and `@dubusoft/toodo-linux-arm64` (glibc),
-`@dubusoft/toodo-linux-x64-musl` and `@dubusoft/toodo-linux-arm64-musl` (statically linked
-against musl, for Alpine and other musl distributions), and `@dubusoft/toodo-darwin-x64`
-and `@dubusoft/toodo-darwin-arm64` (macOS). npm installs the package whose `os`, `cpu`,
-and `libc` match the machine, and the launcher runs it.
-The `npm` workflow published them, until it was removed with the Rust server:
+The `npm` workflow builds them (`scripts/build-binary.sh`, `scripts/package-release.sh`):
 
 - On every push to `dev`, a prerelease `X.Y.Z-dev.N` (the next patch version of
-  `package.json`, `N` the run number) under the dist-tag `dev`.
-- In a run on `main` with dist-tag `latest`, the release version under the dist-tag
-  `latest`, skipped when that version is on npm already. The `Release` workflow starts
-  this run; a failed or skipped publish is retried by running the `npm` workflow by hand
-  on `main` with dist-tag `latest`.
+  `package.json`, `N` the run number): the GitHub prerelease and the npm dist-tag `dev`. The
+  dev prereleases before the newest 10 are deleted, except those of 1.x.
+- On `main`, the release version: the `Release` workflow starts the run after a push to
+  `main`. The release stays a draft until every asset is uploaded, then is published as the
+  latest release, and the npm dist-tag `latest` follows.
 
-It publishes with the `NPM_TOKEN` secret when that is set, else through npm trusted
-publishing (OIDC). With neither set up it skips publishing with a notice instead of
-failing. Under trusted publishing the musl and macOS packages are published only once
-trusted publishing is configured for them on npmjs.com, which npm allows only for a
-package that exists: publish the first version of a new platform package by hand, then
-configure it. Until then the workflow leaves that package out with a notice, and
-`@dubusoft/toodo` does not list it. Packages are staged with `scripts/package-npm.mjs`.
+### npm
 
-## Install with npm
-
-This is the recommended way to install and update Toodo. On Linux x64 or arm64 (glibc or
-musl) or macOS x64 or arm64 (Node.js 18 or later):
-
-```sh
-npm i -g @dubusoft/toodo
-toodo init
-toodo service install
-```
-
-`toodo update` updates it later. `npx @dubusoft/toodo init` works too: run through `npx`,
-`init` first installs the same version globally with
-`npm i -g @dubusoft/toodo@<version> --include=optional` and goes on from that install, so the
-server does not run from npm's npx cache (which npm may clean) and the `toodo` command stays
-on `PATH`. When npm cannot install globally (`EACCES`), nothing is set up; give npm a prefix
-you own (`npm config set prefix ~/.local`, with `~/.local/bin` on `PATH`) and rerun it. The
-other ways, [from a release without npm](#install-and-update) and
-[from a checkout](#from-a-checkout), are for machines without Node.js and for development.
-
-`init` creates the data directory with its database and access tokens, saves the listen
-address in `cli.json` there, and starts `toodo-server` in the background. It prints the web
-app URL and the file that holds the web access token (`cat` it to sign in), and the MCP
-URL with its token file. Where `claude` is on `PATH` it registers the MCP endpoint with
-`claude mcp add-json` in the user scope, with a `headersHelper` that reads `mcp-token`
-each time Claude Code connects; where `codex` is on `PATH` it writes the endpoint and the
-token to `$CODEX_HOME/config.toml` (else `~/.codex/config.toml`), readable by the owner
-only. The token never appears on a command line. `toodo start` and `toodo update`
-register the endpoint again with the agents that have it registered already, so they
-pick up a replaced token. Running `init` again keeps the database and tokens; a server
-that `toodo start` left running from another install (such as the npx cache) is restarted
-on this one. The next steps it prints name `toodo` when the `toodo` on `PATH` is this
-install, else the full path of the CLI. `claude` and `codex` are looked for only to
-register the MCP endpoint with them.
-
-- `--port N`: port to listen on, keeping the saved host (default `47616`).
-- `--listen HOST:PORT`: address to listen on (default `127.0.0.1:47616`). On an address
-  other than loopback (such as `0.0.0.0`), other machines can reach the server over plain
-  HTTP, and `init` and `service install` print a warning; keep it on loopback and reach it
-  through a tunnel instead (see [Off the Machine](#off-the-machine-cloudflare-tunnel-and-access)).
-- `--data-dir DIR`: data directory (default `$TOODO_DATA_DIR`, else the directory `init`
-  recorded, else `$XDG_DATA_HOME/toodo-server` or `~/.local/share/toodo-server`). `init`
-  records the absolute path in `$XDG_CONFIG_HOME/toodo/data-dir` (`~/.config/toodo/data-dir`),
-  so the other commands find it without the option; they take `--data-dir` too, and the
-  option beats `$TOODO_DATA_DIR`, which beats the record.
-- `--no-mcp`: register the MCP endpoint with no agent.
-
-The commands of a global install (`toodo COMMAND --help` shows the options of each):
-
-- `toodo start`, `toodo stop`: start or stop the server, through systemd or launchd once
-  the service is installed, else as a background process with `server.pid` and
-  `server.log` in the data directory. On macOS `toodo stop` unloads the launchd job; it
-  loads again at the next login or `toodo start`. On SIGTERM or Ctrl+C the server stops
-  accepting connections and gives the requests in flight up to 5 seconds to finish;
-  open event streams of the web app are cut after that and reconnect once it is back.
-- `toodo restart`: stop the server and start it again the same way, then register its MCP
-  endpoint again like `toodo start`.
-- `toodo status`: whether the server runs and where its files are; exits `0` when it runs
-  and `3` when it is stopped.
-- `toodo doctor`: the versions of `toodo` and of the running server (asked with the web
-  access token of the data directory), whether the server runs and answers, the database
-  and tokens in the data directory. Each problem is printed with the command that fixes
-  it; it exits `0` when it finds none and `1` when it does. It checks no other programs.
-- `toodo logs [--lines N] [--follow]`: print the last 50 (or `N`) lines of the server log,
-  and with `--follow` new lines until interrupted: through `journalctl --user -u
-  toodo-server` for the systemd service, else with `tail` of
-  `~/Library/Logs/toodo-server.log` for the launchd agent or of `server.log` in the data
-  directory.
-- `toodo uninstall [--delete-data]`: stop the server and remove what `toodo` set up for
-  it: the systemd service (disabled, its unit removed) or the launchd agent, the copies
-  of the server and web app they run, the MCP registrations of the server's URL with
-  Claude Code and Codex (a registration of another server stays), and the record of the
-  data directory in `~/.config/toodo/data-dir` when it names this one. The data directory
-  stays unless `--delete-data`, which deletes it only when it holds a Toodo database. The
-  `toodo` command itself stays; `npm rm -g @dubusoft/toodo` removes it.
-- `toodo service install`: run the server as the systemd user service
-  `toodo-server.service`, in the same layout as `scripts/install-server.sh`
-  (`~/.local/bin/toodo-server`, the web app in `~/.local/share/toodo-server-web`, see
-  [systemd](#systemd)). It enables and restarts the service and turns on lingering with
-  `loginctl enable-linger`, noting the `sudo` command when that is not allowed. With
-  `--port N` or `--listen HOST:PORT` it saves a new listen address first, like `init`.
-  On macOS it installs the same files and writes the launchd agent
-  `~/Library/LaunchAgents/toodo-server.plist` instead, which runs the server in the
-  logged-in user's session (`gui/<uid>`), starts it at login, restarts it after a crash,
-  and logs to `~/Library/Logs/toodo-server.log`; it loads the job with
-  `launchctl bootstrap` and waits until the server accepts connections.
-- `toodo update [--channel dev|latest] [--source npm|github] [--allow-downgrade |
-  --check]`: update a global npm install, or a release install from GitHub releases (see
-  [Update from GitHub Releases](#update-from-github-releases)), and restart the server on
-  it, see below. With `--check` it only prints whether
-  the channel has a newer version than the installed one, and changes nothing.
-- `toodo review [--period week|month|quarter|year|custom] [--date DAY] [--from DAY]
-  [--to DAY] [--format markdown|csv] [--workspace ID] [--label LABEL] [--time-zone ZONE]`:
-  print the review of a period as the web app's Review exports it, rendered by the
-  running server with the web access token of the data directory; days and times are in
-  the server's review time zone (see the Review section of
-  [architecture.md](architecture.md)) unless `--time-zone` names another. For example
-  `toodo review --period year --format csv > review.csv`.
-- `toodo --version`, `toodo --help`. `--version` prints the version of the installed npm
-  package (`toodo 1.3.2-dev.9 (commit 1c78b7a1a2b3)`). `toodo-server --version` and the
-  server's start log line report the same version: the npm workflow builds both binaries
-  with `TOODO_VERSION` set to the version it publishes; other builds report the version of
-  `package.json`.
-
-`@dubusoft/toodo` follows releases; `@dubusoft/toodo@dev` follows the `dev` branch
-(`X.Y.Z-dev.N` prereleases), for example `npx @dubusoft/toodo@dev init`.
-
-To update a global install, run `toodo update`. It:
-
-1. Picks the channel: `--channel dev` or `--channel latest`, else `dev` when the installed
-   version is a prerelease and `latest` when it is a release.
-2. Resolves the channel to a version with `npm view` and stops when that version is
-   installed already. When it is older than the installed version by semver precedence
-   (`1.3.2-dev.1` is older than `1.3.2-dev.8`, and `1.3.2-dev.11` older than `1.3.2`), it
-   installs nothing and prints the command to install it anyway:
-   `toodo update --channel <channel> --allow-downgrade`. It checks that npm's global root (`npm root -g`) holds this `toodo`,
-   so it never updates another copy, and that the platform package of the version
-   (`@dubusoft/toodo-linux-x64`, ...) is on npm, which is published shortly after
-   `@dubusoft/toodo`. Then it runs `npm i -g @dubusoft/toodo@<version> --include=optional`.
-3. Restarts the server of the data directory (`--data-dir` as for the other commands) on
-   the new version, the way it runs: for the systemd user service `toodo-server.service`
-   it copies the new `toodo-server` and web app over `~/.local/bin/toodo-server` and
-   `~/.local/share/toodo-server-web` and runs `systemctl --user restart`; a server started
-   by `toodo start` is stopped and started again; on macOS the launchd agent `toodo-server`
-   (`~/Library/LaunchAgents/toodo-server.plist`) gets the same copies and is restarted with
-   `launchctl kickstart -k`. A server that is not running is left stopped; for the systemd
-   service and the launchd agent the new server and web app are still copied, so the next
-   `toodo start` runs the new version.
-4. Checks that the server answers (`POST /api/rpc/list_tasks` without a token is `401`).
-5. Prints the old and new version and the result.
-
-When npm fails, nothing is restarted and the running server keeps its version. When the
-server does not answer after the restart, `toodo update` goes back by itself: it installs
-the previous version with `npm i -g @dubusoft/toodo@<previous> --include=optional`,
-restarts the server on it the same way, and checks that it answers. It then exits `1` with
-the cause and `toodo logs` to find out why; when going back fails too, it prints the
-commands to restart the server or go back by hand.
-
-The web app shows a newer version too: Settings > General shows a card for it, and
-Settings > About names it under the version of the server with how to update. The server asks the npm registry for the dist-tags of `@dubusoft/toodo` (the
-`check_update` command), from `https://registry.npmjs.org` unless `TOODO_NPM_REGISTRY`
-names another registry, and compares the version on its own channel.
-
-Without `toodo update`, run `npm i -g @dubusoft/toodo` again, then `toodo service install`
-or `toodo stop` and `toodo start`.
-
-### Update from GitHub Releases
-
-`toodo update --source github` installs from the GitHub releases of the repository instead
-of npm, so it needs neither Node.js nor the npm registry, and with a token it reads a
-private repository. Every push to `dev` publishes the prerelease `vX.Y.Z-dev.N` (the same
-version the npm `dev` channel gets), and every release `vX.Y.Z` carries the same assets:
-`toodo-server-v<version>-<platform>.tar.gz` and its `.sha256` for `linux-x86_64`,
-`linux-aarch64`, `linux-x86_64-musl`, `linux-aarch64-musl`, `darwin-x86_64`, and
-`darwin-aarch64` (the npm workflow builds and uploads them, `scripts/package-server.sh`
-packages them; only the newest 10 dev prereleases are kept).
-
-- The repository is `$TOODO_RELEASE_REPO` (`owner/name`), else the one the install came
-  from, else `Dubusoft/toodo`.
-- The token is `$GH_TOKEN`, else `$GITHUB_TOKEN`; it needs read access to the contents of
-  the repository, for example `GH_TOKEN=$(gh auth token) toodo update`. Without one only
-  a public repository works.
-- The channel works as for npm: `dev` takes the newest prerelease, `latest` the newest
-  release, and a release without the asset of this platform (still uploading, or a
-  platform it was not built for) is skipped.
-
-It downloads the asset, checks its sha256 and that its `toodo-server` runs and reports the
-version of the release, and installs it as a release install: `~/.local/lib/toodo` holds
-`bin/toodo`, `bin/toodo-server`, the web app in `web/`, and `toodo-release.json` (the
-repository it updates from), and `~/.local/bin/toodo` links to its `toodo`. The install it
-replaces is kept beside it until the server answers on the new version. The server is
-restarted as with npm (steps 3 and 4 above); when it does not answer, the previous files
-are put back and the server is restarted on them.
-
-Once `toodo` is a release install, a plain `toodo update` (and `toodo update --check`)
-uses GitHub releases. To move an npm install over, run it once with the source:
-
-```sh
-GH_TOKEN=$(gh auth token) toodo update --source github
-toodo --version          # from ~/.local/bin/toodo, the release install
-npm rm -g @dubusoft/toodo
-```
-
-This installs the newest version of the channel even when npm has the same one, and
-restarts the server on it. Put `~/.local/bin` before npm's bin directory on `PATH` if
-`toodo` still runs the npm copy. On a machine without `toodo`, download the asset of its
-platform (`gh release download --repo Dubusoft/toodo --pattern
-'toodo-server-*-darwin-aarch64.tar.gz'` for the newest release), unpack it, and run
-`./toodo update --source github` from it, then `toodo init` or `toodo service install`.
-
-The web app still looks for a newer version on the npm registry (Settings > General and
-Settings > About).
+`@dubusoft/toodo` is a launcher, not a second build: on install (or on first use, when npm
+skips install scripts) it downloads the release asset of its platform from the GitHub
+release of its version, checks it against the SHA-256 it was published with
+(`checksums.json`, staged by `scripts/package-npm.mjs`), and unpacks it into its own
+`vendor/`. It publishes with the `NPM_TOKEN` secret when that is set, else through npm
+trusted publishing (OIDC) for `@dubusoft/toodo` (repository Dubusoft/toodo, workflow
+`npm.yml`); with neither, the release assets are uploaded and the publish is skipped with a
+notice. `node scripts/smoke-npm.mjs <staged dir> --assets <assets dir>` installs a staged
+package against the staged assets in a scratch HOME and checks that `toodo init` brings up
+a working server.
 
 ## Install and Update
 
-Without Node.js, install and update from releases instead of npm. The script needs curl,
-tar, and sha256sum; no Rust toolchain, gh, or GitHub login is needed. Releases carry a Linux
-x86_64 (glibc) build only: on arm64, musl, or macOS, [install with npm](#install-with-npm)
-instead, or [build from a checkout](#from-a-checkout).
-
 ```sh
-scripts/install-server.sh --release latest
+curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
 ```
 
-The script needs no checkout in this mode; fetch it alone with
-`curl -fsSLO https://raw.githubusercontent.com/Dubusoft/toodo/main/scripts/install-server.sh`
-if there is none, and run it with `bash install-server.sh --release latest`. It downloads
-the server asset of the release and its checksum from GitHub with `curl`, checks its
-sha256 and that the binary reports the release's version, installs it to
-`~/.local/bin/toodo-server` and the web app to `~/.local/share/toodo-server-web`, writes the
-systemd user service `toodo-server.service` (see [systemd](#systemd)), restarts it, and
-checks that it answers (`/api` without a token is `401`, `/` is the web app), retrying for
-up to 30 s. It prints where the tokens are, never the tokens. When the new version does
-not come up (`toodo service install` fails or the check keeps failing), the script puts
-back the server, web app, unit, and listen setting it replaced, restarts the service,
-lists what it restored, and exits `1`; `journalctl --user -u toodo-server` shows why the
-new version failed.
+To read the script before running it:
 
-- `--release latest|vX.Y.Z|vX.Y.Z-dev.N`: the release to install; `latest` is the newest
-  stable release, `vX.Y.Z` pins a version, and `vX.Y.Z-dev.N` installs a dev pre-release.
-- `--listen ADDR`: listen address of the service (default `127.0.0.1:47616`).
-- `--no-service`: install only; leave the service alone.
+```sh
+curl -fsSLO https://github.com/Dubusoft/toodo/releases/latest/download/install.sh
+less install.sh
+bash install.sh
+```
 
-To update, run it again with the same options; the database and tokens in the data
-directory are kept.
+`install.sh` (`scripts/install.sh`) picks the asset of the machine, downloads it with its
+`.sha256`, refuses it when the checksum does not match, and runs `toodo init` from it.
+`toodo init` copies the release to `~/.local/lib/toodo`, records the data directory, and
+starts `toodo serve` as the systemd user service `toodo.service` on Linux, or as the launchd
+agent `dev.toodo.server` on macOS (log in `<data dir>/server.log`); where neither is
+available, or with `--no-service`, it starts a background process with `server.pid` in the
+data directory. It waits until the server answers, then prints the web app URL, the file
+holding the web access token, and the commands that connect Claude Code and Codex over MCP.
+`~/.local/bin/toodo` links to the installed binary.
 
-Releases before the server was published (0.9.3 and older) have no server asset; build
-those from a checkout. Releases before the web app was published carry the binary only;
-the script then serves the API and MCP only.
+Options after the script's own `--version vX.Y.Z` go to `toodo init`: `--port N` or
+`--listen HOST:PORT` (default `127.0.0.1:47616`), `--data-dir DIR` (default
+`~/.local/share/toodo-server`), `--no-service`, and `--no-mcp`. With npm:
+
+```sh
+npx @dubusoft/toodo init         # or: npm i -g @dubusoft/toodo && toodo init
+```
+
+`toodo status` prints whether the server runs and answers (exit `0`, else `3`), and
+`toodo start`, `toodo stop`, and `toodo restart` control it. To update, run `install.sh`
+again (or `toodo init` of a newer npm package); the data directory stays. `toodo init`
+refuses a `toodo.service` it did not write (a checkout's, see [host.md](host.md)), a 1.x
+`toodo-server.service` or `toodo-server` agent that is still installed, and an address a
+server already answers on.
+
+On Linux a systemd user service stops when its user logs out unless lingering is on;
+`toodo init` prints `loginctl enable-linger $USER` when it is off.
+
+Dori is not part of a release install: the binary runs Toodo, its web app, and remote
+access, with the supervisor off, and the Dori panels stay empty. Dori runs from a source
+checkout of this repository with omo and hc installed (see
+[dori/README.md](../dori/README.md)), which runs Toodo as well ([host.md](host.md)).
 
 ### From a Checkout
 
@@ -301,14 +111,14 @@ TOODO_WEB_DIR=dist-web bun server/src/main.ts
 ```
 
 It takes the environment of [Run](#run), creates the database of a new data directory, and
-migrates an existing one from the schema of the last Rust release. `install-server.sh`
-installs published releases only. On the owner host the checkout runs as `toodo.service`
+migrates an existing one from the schema of the last Rust release. On the owner host the checkout runs as `toodo.service`
 instead; see [host.md](host.md).
 
 ## Run
 
 ```sh
-toodo-server
+toodo serve              # a release install, as its service runs it
+bun host/src/main.ts     # a checkout
 ```
 
 | Variable | Default | Meaning |
@@ -796,27 +606,22 @@ To publish the server through Cloudflare, see
 ### systemd
 
 On the owner's host, Toodo and Dori run as the one service `toodo.service` from a checkout
-instead; see [host.md](host.md). The rest of this section is the released Rust server.
-
-`toodo service install` (which `scripts/install-server.sh` runs) writes
-`~/.config/systemd/user/toodo-server.service` like this. The unit doesn't depend on any
-other service, and its `PATH` holds only the directory the server is installed in and
-the system directories `/usr/local/bin:/usr/bin:/bin`, since the server runs no other
-programs. `TOODO_WEB_DIR` is added when it installs the web app.
+instead; see [host.md](host.md). A release install's `toodo init` writes
+`~/.config/systemd/user/toodo.service` like this (the first line marks it as its own, so it
+never replaces a checkout's unit):
 
 ```ini
+# Written by toodo init; run toodo init again to change it.
 [Unit]
-Description=Toodo server
-After=network.target
-StartLimitIntervalSec=300
-StartLimitBurst=5
+Description=Toodo
+Wants=network-online.target
+After=network-online.target
 
 [Service]
-ExecStart=/home/me/.local/bin/toodo-server
-Environment=TOODO_LISTEN=127.0.0.1:47616
 Environment=TOODO_DATA_DIR=/home/me/.local/share/toodo-server
-# Environment=TOODO_PUBLIC_URL=https://toodo.example.com   (public mode, off by default)
-Environment=PATH=/home/me/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TOODO_LISTEN=127.0.0.1:47616
+Environment=TOODO_WEB_DIR=/home/me/.local/lib/toodo/web
+ExecStart=/home/me/.local/lib/toodo/bin/toodo serve
 Restart=on-failure
 RestartSec=5
 
@@ -824,18 +629,15 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-Rerun `toodo service install` to rewrite a unit an earlier version wrote, which ordered
-the server after another service and put the directories of other programs on its
-`PATH`. A server that fails to start is restarted every 5 s, at most 5
-times in 5 minutes; then the unit stays failed until
-`systemctl --user reset-failed toodo-server` and `systemctl --user restart toodo-server`.
-To set the service up by hand, run `systemctl --user enable --now toodo-server`, and
-`loginctl enable-linger $USER` to keep it running without a login session.
+Run `toodo init` again to change the address or data directory; it rewrites the unit and
+restarts the service. Settings such as `TOODO_PUBLIC_URL` go in a drop-in,
+`~/.config/systemd/user/toodo.service.d/override.conf`, which `toodo init` leaves alone.
+`loginctl enable-linger $USER` keeps the service running without a login session.
 
 ## Web App
 
-The web build of the frontend uses the server from a browser. A release install serves it
-(`scripts/install-server.sh --release ...`); from a checkout, build it with
+The web build of the frontend uses the server from a browser. A release install serves the copy it
+carries (`~/.local/lib/toodo/web`); from a checkout, build it with
 `npm ci && npm run build` into `dist-web/` and point `TOODO_WEB_DIR` at it. The
 browser asks for `web-token` and a device name once, registers itself as a device, and
 keeps its device token in local storage.
@@ -852,7 +654,7 @@ shows comes from the server. Each build has its own cache, which replaces the pr
 one once no window uses it any more.
 
 Each build names itself in `/version.json` (a hash of its `index.html`). An open window
-asks for it when it starts, when it reconnects to the server (as after `toodo update`
+asks for it when it starts, when it reconnects to the server (as after an update
 restarts it), and when it is shown again; when the server serves another build than the
 window runs, a banner offers to reload. *Reload* lets the new build's service worker take
 over and loads the new build; *Later* hides the banner until the server serves yet
@@ -1010,7 +812,7 @@ You need a domain on Cloudflare and a Zero Trust organization (the free plan doe
    record for the hostname.
 3. **Run the connector as the server's user.** Save the tunnel's token to a file only you
    can read, and run `cloudflared` with it from a systemd user service next to
-   `toodo-server.service`:
+   `toodo.service`:
 
    ```sh
    mkdir -p -m 700 ~/.config/toodo-tunnel
@@ -1020,8 +822,8 @@ You need a domain on Cloudflare and a Zero Trust organization (the free plan doe
    ```ini
    # ~/.config/systemd/user/toodo-tunnel.service
    [Unit]
-   Description=Cloudflare tunnel for toodo-server
-   After=network-online.target toodo-server.service
+   Description=Cloudflare tunnel for Toodo
+   After=network-online.target toodo.service
    Wants=network-online.target
 
    [Service]

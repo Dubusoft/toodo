@@ -166,7 +166,8 @@ build, so no Rust toolchain is needed:
 2. Install that build in place of the old one; the service restarts on it and migrates
    the database when it opens it:
    ```sh
-   cd ~/.dori/src && scripts/install-server.sh --release vX.Y.Z-dev.N
+   curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/v1.11.1-dev.215/scripts/install-server.sh \
+     | bash -s -- --release v1.11.1-dev.215
    ```
    A drop-in that sets `ExecStart=` (such as `toodo-server.service.d/npm.conf`, which runs
    the server from the npm package) keeps the service on the old binary: move it out of
@@ -241,5 +242,5 @@ tokens, and backups that `toodo.service` serves.
    Keep `~/.config/host-healthcheck.env`; `toodo.service` reads it.
 7. `systemctl --user daemon-reload`, then `toodo doctor` and `dori doctor` once more.
 
-`scripts/install-server.sh` stays in the repository for installs of the released Rust
-server elsewhere; this host no longer uses it.
+`scripts/install-server.sh` became `scripts/install.sh`, which installs 2.0 releases; the
+script that installs the Rust server is kept at the tag `v1.11.1-dev.215`.
