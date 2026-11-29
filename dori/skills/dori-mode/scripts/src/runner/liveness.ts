@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { replaceFileAtomic } from "../durable-write.ts";
 import { machineBackoffMs, machineKind, sshArgv, type GuardMachine, type KindResult, type MachineKind } from "../remote-guard.ts";
-import { RUN_TIMEOUT_CODE, type Runner } from "../run.ts";
+import { doriBun, RUN_TIMEOUT_CODE, type Runner } from "../run.ts";
 import { plan, settleOperation, type OperationStore } from "../operations.ts";
 import { RUNNER_OFFLINE_MS, RUNNER_STALE_MS } from "./hub.ts";
 import { remoteRunnerCli, remoteRunnerService } from "./service.ts";
@@ -166,7 +166,7 @@ export const livenessIo = (
   };
   return {
     probe: async (label) => {
-      const r = await on(label, [process.execPath, join(import.meta.dir, "..", "cli.ts"), "runner", "probe", "--json"], REMOTE_PROBE, PROBE_TIMEOUT_MS);
+      const r = await on(label, [doriBun(), join(import.meta.dir, "..", "cli.ts"), "runner", "probe", "--json"], REMOTE_PROBE, PROBE_TIMEOUT_MS);
       if (typeof r === "string") return { kind: "unreachable", detail: r };
       if (r.timedOut || r.code === RUN_TIMEOUT_CODE || r.code === 255) return { kind: "unreachable", detail: (r.err.trim().split("\n").at(-1) ?? "") || `exit ${r.code}` };
       let verdict: unknown;

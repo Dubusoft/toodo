@@ -134,6 +134,13 @@ export const hostGitEnv = (base: Readonly<Record<string, string | undefined>>): 
 /** The host's runner: every command it starts gets hostGitEnv, so no repo config a lane wrote runs here. */
 export const run: Runner = makeRunner({ os: process.platform, spawn: (argv, options) => Bun.spawn(argv, { ...options, env: hostGitEnv(process.env) }) });
 
+/**
+ * The bun that runs dori's own CLI (`<bun> cli.ts ...`): this process's, unless `DORI_BUN` names one. The supervisor
+ * Worker of a Toodo release runs inside the `toodo` binary, which is no bun, so `toodo init --with-dori` installs bun
+ * and puts its path there (host/src/dori-install.ts).
+ */
+export const doriBun = (): string => process.env.DORI_BUN || process.execPath;
+
 export type Clock = { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> };
 export const realClock: Clock = { now: () => Date.now(), sleep: (ms) => Bun.sleep(ms) };
 

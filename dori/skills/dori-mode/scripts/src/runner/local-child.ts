@@ -1,4 +1,4 @@
-import type { Clock } from "../run.ts";
+import { type Clock, doriBun } from "../run.ts";
 import { backoffMs, RECONNECT_MAX_MS } from "./transport.ts";
 
 /**
@@ -30,8 +30,8 @@ export type LocalChildDeps = {
 
 export type LocalChild = { restart(): Promise<void>; stop(): Promise<void>; readonly pid: () => number | undefined };
 
-/** The production argv of the local runner child: this bun running `<cliPath> runner serve`. */
-export const localRunnerArgv = (cliPath: string, execPath: string = process.execPath): string[] => [execPath, cliPath, "runner", "serve"];
+/** The production argv of the local runner child: dori's bun running `<cliPath> runner serve`. */
+export const localRunnerArgv = (cliPath: string, execPath: string = doriBun()): string[] => [execPath, cliPath, "runner", "serve"];
 
 /** The production `spawn`: Bun.spawn with stdin closed and the child's output on the supervisor's own. */
 export const spawnProcess: LocalChildDeps["spawn"] = (argv, env) => {
