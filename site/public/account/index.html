@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Remote access account | Toodo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/remote-access.css">
+  <script type="module" src="/account/account.js"></script>
+</head>
+<body>
+  <div class="container access-shell">
+    <header class="access-header"><a class="brand" href="/">Toodo</a></header>
+    <main>
+      <h1 class="h2">Remote access account</h1>
+      <p class="lede">Manage the public address your machine uses for remote access.</p>
+      <noscript><p>Enable JavaScript to manage your account.</p></noscript>
+      <p id="status" role="status">Checking your session…</p>
+      <button id="retry" class="btn btn--ghost" type="button" hidden>Retry</button>
+      <div class="card access-card" hidden id="authentication">
+        <h2 id="auth-title">Sign in with email</h2>
+        <form id="auth-form">
+          <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" maxlength="512" required></label>
+          <p id="password-help" hidden>Use at least 10 characters.</p>
+          <div class="access-actions">
+            <button class="btn btn--primary" id="auth-submit">Sign in</button>
+            <button class="btn btn--ghost" id="auth-switch" type="button">Create account instead</button>
+          </div>
+        </form>
+      </div>
+      <div class="card access-card" hidden id="account">
+        <h2>Your handle</h2>
+        <p>Signed in as <strong id="email"></strong></p>
+        <form id="reserve" hidden>
+          <label>Handle <input name="handle" required minlength="3" maxlength="32" autocapitalize="none" spellcheck="false"
+            pattern="[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]" aria-describedby="handle-help"></label>
+          <p id="handle-help">Use 3 to 32 lowercase letters, digits or single hyphens. Start with a letter and end with a letter or digit.</p>
+          <button class="btn btn--primary">Reserve handle</button>
+        </form>
+        <section id="handle-details" aria-label="Handle details" hidden>
+          <dl>
+            <dt>Public address</dt><dd id="hostname"></dd>
+            <dt>Status</dt><dd id="state"></dd>
+            <dt>Machine</dt><dd id="machine"></dd>
+          </dl>
+          <button class="btn btn--ghost danger" id="release" type="button">Release handle…</button>
+        </section>
+        <div class="access-actions">
+          <a class="btn btn--ghost" id="connect-link" href="/connect/">Approve a machine</a>
+          <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
+        </div>
+      </div>
+      <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
+        <h2 id="release-title">Release this handle?</h2>
+        <p>Remote access will stop and the machine will be signed out. No one can reserve this address for 30 days.</p>
+        <form method="dialog" class="access-actions">
+          <button class="btn btn--ghost" autofocus value="cancel">Cancel</button>
+          <button class="btn btn--ghost danger" value="release">Release handle</button>
+        </form>
+      </dialog>
+    </main>
+  </div>
+</body>
+</html>

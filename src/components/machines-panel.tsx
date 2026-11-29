@@ -4,6 +4,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { AddMachine, ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
+import { RemoteAccessPanel } from "@/components/remote-access-panel";
 import { escapeCloses } from "@/components/workspace-list";
 import { fill, useMessages } from "@/lib/i18n";
 import {
@@ -351,6 +352,7 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
   return (
     <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
+      <RemoteAccessPanel active={active} />
       {!setup && (
         <>
           {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}

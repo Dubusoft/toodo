@@ -1,0 +1,163 @@
+# Remote access issuance service
+
+The Worker at `https://toodo.dev` owns accounts, handle reservations, and machine
+authorization. It does not proxy customer requests. An authorized Toodo host asks
+it for a connector, then runs that connector on the machine. For Cloudflare, the
+Worker sets a remotely managed tunnel ingress for `<handle>.toodo.dev` to
+`http://127.0.0.1:<port>` on the connector's machine and sets a proxied CNAME to
+`<tunnel-id>.cfargotunnel.com`. The host's application must enforce its own access
+controls; this service does not sign visitors in to it.
+
+## API
+
+All paths below start with `/api/v1`. Send JSON with `Content-Type: application/json`
+where a body is shown. Browser writes require `Origin: https://toodo.dev`. Account
+authentication uses the `__Host-toodo_session` cookie. Machines and admins use
+`Authorization: Bearer <token>` with their respective tokens. Mutation endpoints
+with no documented result return `{ "ok": true }`.
+
+| Method and path | Access | Input and result |
+| --- | --- | --- |
+| `POST /account/signup` | Browser | `email`, `password`; creates an account and sets a session (201). |
+| `POST /account/login` | Browser | `email`, `password`; sets a session. |
+| `POST /account/logout` | Account | Revokes the current session and expires its cookie. |
+| `GET /account` | Account | `email`, `handles` (zero or one entry); each entry has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). |
+| `POST /handles` | Account | `handle`; returns `handle`, `hostname`, `status`, `enabled` (201). |
+| `DELETE /handles/:handle` | Account owner | Removes remote access and revokes the machine authorization; quarantines the name for 30 days. |
+| `POST /connect` | Machine, no bearer yet | `machine`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. |
+| `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname`. |
+| `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
+| `POST /connect/approve` | Account owner | `userCode`, `handle`; assigns the machine and revokes any prior machine bearer and connector. |
+| `POST /connect/deny` | Account | `userCode`; denies the pending request. |
+| `GET /remote` | Machine | `handle`, `hostname`, `status`, `enabled`. |
+| `POST /remote/enable` | Machine | `port`; returns `handle`, `hostname`, `connector: { kind, token }`. Reuses the tunnel, updates a changed port, and repairs missing DNS. |
+| `POST /remote/disable` | Machine | Removes DNS and tunnel; keeps the handle and machine bearer. |
+| `POST /remote/forget` | Machine | Disables remote access and revokes the machine bearer; keeps the handle. |
+| `GET /admin/handles/:handle` | Admin | `handle`, `hostname`, `status` (including `released`), `enabled`, `quarantineUntil`, `reason`, `transport`. |
+| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and tears down remote access. |
+| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not provision the tunnel. |
+
+Errors use `{ "error": "<stable code>", "message": "<description>" }`. Invalid
+input (including JSON bodies over 4 KiB) returns 400, absent or invalid auth 401,
+disallowed browser origins and suspended enables 403, missing resources 404,
+conflicts 409, rate limits 429, and Cloudflare failures 502. Do not log or save
+responses containing connector or machine tokens outside the host's credential store.
+
+## Data model
+
+- `users`: normalized unique email and salted PBKDF2-SHA256 hash (100,000 iterations).
+  Signup requires at least 10 password characters.
+- `sessions`: SHA-256 token digest and a 30-day expiry. Browser tokens are 32 random
+  bytes, as are device codes and machine tokens. Plaintext tokens are not stored in D1.
+- `handles`: unique name and immutable hostname, owner, status, quarantine expiry,
+  suspend reason, transport kind and provider resource IDs. A D1 lease serializes
+  changes to a handle; the service keeps IDs needed to retry interrupted operations.
+  A new transport adapter can preserve account, machine, and hostname identity.
+- `machines`: one machine per handle, with a token digest once the machine claims it.
+  `connect_requests`: pending and terminal device requests, keyed by device-code hash.
+- `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP` (and normalized email
+  for logins). Five failed logins per 15 minutes, five signup attempts per hour,
+  30 connect starts per 10 minutes, and ten admin failures per 15 minutes.
+- `audit_log`: handle, action, optional reason, and Unix timestamp.
+
+## Deployment
+
+Run the following from `site/` with an authenticated Wrangler CLI in the Dubusoft
+account. The production operator performs these steps; `--dry-run` does not
+create or configure anything.
+
+1. Run `npx --yes wrangler@4 d1 create toodo-remote` and replace
+   `REPLACE_WITH_D1_ID` in `wrangler.jsonc` with the returned database ID.
+2. Apply migrations with `npx --yes wrangler@4 d1 migrations apply toodo-remote --remote`
+   before deploying code that requires the new schema. The Site workflow does not
+   run migrations.
+3. Set the secrets using `npx --yes wrangler@4 secret put CF_API_TOKEN` and
+   `npx --yes wrangler@4 secret put ADMIN_TOKEN`. Scope `CF_API_TOKEN` to Tunnel
+   write on the configured account and DNS write on the configured zone. Use a
+   separate random admin token (at least 32 random bytes) and keep it in the
+   operators' secret store. Do not store secrets in `wrangler.jsonc`.
+4. Handles are first-level names (`<handle>.toodo.dev`, `REMOTE_SUFFIX`), which the
+   zone's free Universal SSL certificate already covers. A deeper suffix such as
+   `r.toodo.dev` would need an
+   [edge certificate covering deeper names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)
+   (Advanced Certificate Manager); the Worker does not issue certificates.
+5. Deploy through the Site workflow or `npx --yes wrangler@4 deploy`. With a
+   controlled handle, verify end-to-end issuance, HTTPS, and teardown before launch.
+
+## Capacity and browser isolation
+
+Budget 200 total records for a Cloudflare Free DNS zone created on or after
+September 1, 2024, including pre-existing records. Each enabled handle uses one
+record. The default account limit is 1,000 tunnels; additional tunnels are
+available through [Tunnels for Platforms](https://developers.cloudflare.com/tunnel/features/tunnels-for-platforms/).
+Check the actual zone and account quotas before setting a launch cap. There are
+no billing hooks.
+
+Remote hostnames share the registrable domain `toodo.dev` with the account site, and
+`toodo.dev` is not on the [Public Suffix List](https://publicsuffix.org/): a remote host
+is same-site with `toodo.dev` and with every other remote host, and can set cookies for
+`Domain=toodo.dev`. The service is built not to rely on cookie isolation between them:
+
+- The account session is the `__Host-toodo_session` cookie: host-only, `Secure`, `Path=/`,
+  so no remote host can set, overwrite, or read it. A cookie a remote host sets for
+  `Domain=toodo.dev` may still reach `toodo.dev`, but the Worker reads only that cookie.
+- Every cookie-authenticated write requires `Origin: https://toodo.dev` exactly, since
+  `SameSite` does not stop requests from a same-site remote host.
+- Names the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`,
+  `connect`, `docs`, `status`, ...) are reserved and cannot be taken as handles
+  (`site/src/handles.ts`).
+- Toodo itself signs browsers in with tokens in `localStorage` and request headers,
+  not cookies, so cookies another remote host tosses do not sign anyone in.
+
+Moving remote hosts to a suffix of their own (with a PSL entry and a certificate for
+the deeper names) is a later change of `REMOTE_SUFFIX`; existing handles would get new
+hostnames, so their PWA installs and push subscriptions would start over.
+
+## Abuse runbook
+
+1. Record the report ID, timestamp, and reported hostname. Parse the hostname
+   without opening the reported URL. Require exactly one handle label before
+   `.toodo.dev`; look up that handle and confirm the returned hostname matches.
+   A released name may have been reassigned, so compare report time with the audit.
+2. Retrieve `ADMIN_TOKEN` from the operator secret store and use a shell without
+   tracing. Use a case reference and short reason, not sensitive report contents:
+
+   ```sh
+   endpoint=https://toodo.dev/api/v1/admin/handles/example
+   curl --fail-with-body -H "Authorization: Bearer $ADMIN_TOKEN" "$endpoint"
+   curl --fail-with-body -H "Authorization: Bearer $ADMIN_TOKEN" \
+     --json '{"reason":"Abuse report CASE-123: confirmed phishing"}' "$endpoint/suspend"
+   ```
+
+3. Suspend blocks new enables first. Teardown deletes the proxied CNAME, clears
+   Cloudflare tunnel connections, and deletes the named tunnel. If it fails,
+   repeat the suspend call to finish cleanup; a `409` means a conflicting operation
+   may be in progress. Check `status: suspended`, `enabled: false`, and `transport:
+   null` before treating the removal as complete. Cached DNS answers can outlive
+   DNS removal; they do not make a deleted tunnel usable.
+4. From `site/`, inspect the audit trail using a verified handle in the SQL
+   literal (never interpolate an untrusted URL):
+
+   ```sh
+   npx --yes wrangler@4 d1 execute toodo-remote --remote \
+     --command "SELECT datetime(created_at, 'unixepoch') AS utc, action, reason FROM audit_log WHERE handle = 'example' ORDER BY id DESC"
+   ```
+
+5. Require operator approval to restore access. Unsuspend does not recreate a
+   route; the retained machine must enable it again. Release is an account-owner
+   action, not an admin restore operation: it revokes the machine bearer and
+   quarantines the origin for 30 days. Do not shorten quarantine or reuse a
+   reported origin as a remediation step.
+
+   ```sh
+   curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \
+     "$endpoint/unsuspend"
+   unset ADMIN_TOKEN
+   ```
+
+6. Escalate repeated teardown errors, evasion, severe reports, or possible
+   credential exposure to Dubusoft operations/security. Preserve the report and
+   relevant audit times, and share only necessary, redacted evidence. If the
+   service cannot remove an active route, an authorized operator must verify
+   ownership and remove the identified resources at Cloudflare, then retry suspend
+   to reconcile D1. Rotate credentials if exposed.

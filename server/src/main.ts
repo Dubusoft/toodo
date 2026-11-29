@@ -15,6 +15,7 @@ import { EventLog } from "./http/event-log.ts";
 import { isLoopback, peerAddress, tunnelClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
+import type { RemoteBridge } from "./http/remote.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
@@ -140,10 +141,15 @@ export async function stopServing(server: Server<undefined>, name: string): Prom
 }
 
 /**
- * What the host adds to the core it serves: the supervisor's scheduled jobs and its Machines & accounts requests, and
- * Dori's config file for the Settings page.
+ * What the host adds to the core it serves: the supervisor's scheduled jobs and its Machines & accounts requests,
+ * Dori's config file for the Settings page, and remote access through toodo.dev.
  */
-export type CoreOptions = { readonly schedules?: ScheduleBridge; readonly machines?: MachineBridge; readonly doriConfig?: DoriConfigStore };
+export type CoreOptions = {
+  readonly schedules?: ScheduleBridge;
+  readonly machines?: MachineBridge;
+  readonly doriConfig?: DoriConfigStore;
+  readonly remote?: RemoteBridge;
+};
 
 export async function openCore(config: Config, options: CoreOptions = {}): Promise<Core> {
   createPrivateDir(config.dataDir);
@@ -199,6 +205,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.schedules ? { schedules: options.schedules } : {}),
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
+    ...(options.remote ? { remote: options.remote } : {}),
   });
   return {
     machineJob: (job) => { machineJobs.push(job); },

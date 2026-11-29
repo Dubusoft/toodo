@@ -1,9 +1,13 @@
 // The Toodo host: the core serves HTTP on the main thread and the Dori supervisor runs in a Worker, in one process.
 // The host's own code on this thread must not block it, so it makes no *Sync calls (host/src/sync-check.test.ts checks).
 import type { Server } from "bun";
+import { hostname } from "node:os";
+import { join } from "node:path";
 
-import { type Config, configFromEnv } from "../../server/src/http/config.ts";
+import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/http/config.ts";
 import { type Core, openCore, SERVE_OPTIONS, serveTunnel, stopServing } from "../../server/src/main.ts";
+import { DEFAULT_REMOTE_SERVICE } from "../../src/lib/remote-access.ts";
+import { cloudflaredStarter, RemoteAccess } from "./remote/remote-access.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
@@ -97,9 +101,11 @@ if (import.meta.main) {
   // The core reads the same TOODO_* environment as toodo-server (server/src/http/config.ts).
   let config: Config;
   let mode: "on" | "off";
+  let service: string;
   try {
     config = configFromEnv((name) => process.env[name]);
     mode = parseSupervisorSwitch(process.env.TOODO_SUPERVISOR);
+    service = parsePublicUrl(process.env.TOODO_REMOTE_SERVICE ?? DEFAULT_REMOTE_SERVICE);
   } catch (e) {
     console.error(`toodo: ${message(e)}`);
     process.exit(2);
@@ -107,8 +113,22 @@ if (import.meta.main) {
   let core: Core;
   // The core is served before the host starts the supervisor; its scheduled-jobs requests reach the Worker once it runs.
   let supervisor: SupervisorHost | undefined;
+  // The tunnel port of TOODO_TUNNEL_LISTEN, else one on a free loopback port that remote access opens when it starts.
+  let tunnel: Server<undefined> | null = null;
+  const tunnelPort = async () => {
+    tunnel ??= Bun.serve({ hostname: "127.0.0.1", port: 0, ...SERVE_OPTIONS, fetch: core.tunnelFetch });
+    return tunnel.port!;
+  };
+  const remote = await RemoteAccess.load({
+    dataDir: config.dataDir,
+    service,
+    machine: hostname(),
+    tunnelPort,
+    startConnector: cloudflaredStarter(join(config.dataDir, "connector")),
+  });
   try {
     core = await openCore(config, {
+      remote,
       ...(mode === "off" ? {} : {
         schedules: (request) => supervisor?.schedules(request) ?? Promise.reject(new Error("the supervisor has not started")),
         machines: (request) => supervisor?.machines(request) ?? Promise.reject(new Error("the supervisor has not started")),
@@ -124,7 +144,8 @@ if (import.meta.main) {
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
   // The tunnel port goes to the core alone: the host's own `/api/host` stays on the main port.
-  const tunnel = serveTunnel(config, core);
+  tunnel = serveTunnel(config, core);
+  void remote.resume();
   const paths = healthcheckPaths(process.env);
   const urls = await readPingFile(paths.pingFile);
   // The core is probed over loopback, whatever address it listens on.
@@ -146,7 +167,7 @@ if (import.meta.main) {
     console.log("HOST_STOPPING");
     // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
     void health?.stop();
-    void Promise.all([host.stop(), tunnel && stopServing(tunnel, "toodo tunnel port")]).then(() => core.close()).then(() => {
+    void Promise.all([host.stop(), remote.stop(), tunnel && stopServing(tunnel, "toodo tunnel port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
       process.exit(0);
     });

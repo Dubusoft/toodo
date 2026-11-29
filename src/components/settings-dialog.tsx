@@ -353,7 +353,7 @@ export function SettingsDialog({
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
                   ) : item.id === "dori-setup" ? (
-                    <MachinesPanel setup />
+                    <MachinesPanel setup active={open && shown === "dori-setup"} />
                   ) : item.id === "dori" ? (
                     <DoriPanel active={open && shown === "dori"} />
                   ) : item.id === "machines" ? (

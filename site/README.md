@@ -1,19 +1,33 @@
 # toodo.dev
 
-This folder contains the toodo.dev landing page: plain static HTML and CSS with no build step. The files served by Cloudflare Workers are in `public/`.
+The `toodo-dev` Cloudflare Worker serves the landing, account, and device approval
+pages from `public/`, with no frontend build. Requests under `/api/*` go to
+`src/worker.ts`. The `DB` binding uses the `toodo-remote` D1 database, with migrations
+in `migrations/`.
 
 ## Preview locally
 
-From `site/public/`, run:
+From `site/`, apply the migration to local D1 and start Wrangler:
 
 ```sh
-python3 -m http.server
+npx --yes wrangler@4 d1 migrations apply toodo-remote --local
+npx --yes wrangler@4 dev --infer-origin-from-routes=false --var SERVICE_ORIGIN:http://localhost:8787
 ```
 
-Or run `npx wrangler dev` from `site/`.
+Open `http://localhost:8787/account/` (use the exact same origin as the override).
+Wrangler uses local D1 by default. Do not give local dev a production `CF_API_TOKEN`.
+Account and device approval do not require it; enable returns an upstream error without
+it. `npm run test:site` from the repository root exercises provisioning and teardown
+with a fake Cloudflare API and SQLite running the D1 migration.
 
 ## Deploy
 
-The `Site` workflow (`.github/workflows/site.yml`) deploys on every push to `dev` that touches `site/`, and can be run by hand from the Actions tab. It reads the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets; the token needs Workers Scripts edit on the account and Workers Routes and DNS edit on the `toodo.dev` zone.
+The `Site` workflow (`.github/workflows/site.yml`) deploys on a push to `dev` that
+touches `site/`, or when dispatched. It uses the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` repository secrets. The deploy token is separate from the
+Worker's `CF_API_TOKEN` (tunnel and DNS management) and `ADMIN_TOKEN` (abuse response).
 
-For a manual deploy, run `npx wrangler login` once (or set `CLOUDFLARE_API_TOKEN`), then `npx wrangler deploy` from `site/`. This deploys the static assets and binds the `toodo.dev` and `www.toodo.dev` custom domains.
+Before the first deployment, replace `REPLACE_WITH_D1_ID`, apply the remote D1
+migration, set both Worker secrets, and verify edge TLS coverage for remote
+hostnames. For all deployment and abuse-response steps, see
+[Remote access service](../docs/remote-access-service.md).
