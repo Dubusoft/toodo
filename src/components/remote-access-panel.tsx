@@ -1,47 +1,20 @@
 import { renderSVG } from "uqr";
-import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/button";
 import { useI18n, useMessages } from "@/lib/i18n";
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { formatFull } from "@/lib/timeline";
-import { pairingLink, showPairingCode } from "@/web/devices";
 import { useRemoteAccess, useRemoteAccessChange } from "@/web/remote-access";
 
-/** A QR code of `<url>/#pair=<code>`: the phone opens the public address and signs in with a one-time code. */
-function PairPhone({ url }: { url: string }) {
-  const { locale, m } = useI18n();
-  const t = m.settings.remoteAccess;
-  const show = useMutation({ mutationFn: showPairingCode });
-  const link = show.data ? pairingLink({ ...show.data, publicUrl: url }, url) : null;
-  if (show.data && link) {
-    return (
-      <div role="group" aria-label={t.pairTitle} className="flex flex-col items-start gap-1.5 rounded-md border p-2">
-        <div
-          role="img"
-          aria-label={t.pairQr}
-          className="size-44 rounded-md bg-white p-2 [&>svg]:size-full"
-          dangerouslySetInnerHTML={{ __html: renderSVG(link, { border: 0 }) }}
-        />
-        <p className="text-muted-foreground">{t.pairScan}</p>
-        <code className="rounded bg-muted px-2 py-1 font-mono text-base tracking-wider">{show.data.code}</code>
-        <p className="text-muted-foreground">{m.settings.devicesPanel.pairExpires(formatFull(show.data.expiresAt, locale))}</p>
-        <Button size="sm" variant="secondary" label={m.settings.devicesPanel.pairDone} onClick={() => show.reset()} />
-      </div>
-    );
-  }
+/** A QR code of the remote address: the phone opens it and shows the command that signs it in. */
+function AddressCode({ url }: { url: string }) {
+  const t = useMessages().settings.remoteAccess;
   return (
-    <div className="flex flex-col gap-1">
-      <Button
-        changesData
-        size="sm"
-        variant="secondary"
-        className="self-start"
-        label={show.isPending ? m.settings.devicesPanel.pairing : t.pair}
-        isDisabled={show.isPending}
-        onClick={() => show.mutate()}
-      />
-      {show.error && <p role="alert" className="break-words text-destructive">{show.error.message}</p>}
-    </div>
+    <div
+      role="img"
+      aria-label={t.addressQr}
+      className="size-44 rounded-md bg-white p-2 [&>svg]:size-full"
+      dangerouslySetInnerHTML={{ __html: renderSVG(url, { border: 0 }) }}
+    />
   );
 }
 
@@ -77,7 +50,7 @@ function Status({ view }: { view: RemoteAccessView }) {
             <a className="font-medium text-primary underline break-all" href={view.url} target="_blank" rel="noreferrer">{view.url}</a>
           </p>
           <p className="text-muted-foreground">{t.phoneSteps}</p>
-          <PairPhone url={view.url} />
+          <AddressCode url={view.url} />
         </div>
       );
     case "failed":

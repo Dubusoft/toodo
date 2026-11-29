@@ -1,10 +1,11 @@
 // Per-device access tokens for `/api`, and the gate every `/api` request passes.
 //
 // Every request bears either the shared web token (`web-token` in the data directory) or
-// the token of a device that is not revoked. The shared token registers devices: a browser
-// signs in with it once and then keeps a token of its own, which can be revoked alone. A
-// device token cannot register more devices, so a lost device's token cannot outlive its
-// revocation through another one. A device token expires on its own after the lifetime it
+// the token of a device that is not revoked. A browser signs in by command (`sign-in.ts`):
+// someone on the server's machine approves its code with the shared token, and the browser
+// then keeps a token of its own, which can be revoked alone. Neither the shared token nor a
+// device token registers a device directly, so a lost device's token cannot outlive its
+// revocation through another one, and the shared token never has to leave the machine. A device token expires on its own after the lifetime it
 // was registered with, and a read-only one may only read. With Cloudflare Access
 // configured, a request with a valid Access JWT needs no token: it counts as the device
 // whose token it bears, else as the `access` caller. A token that works decides alone, so
@@ -12,15 +13,18 @@
 //
 // - `GET /api/devices` lists every device, marking the one that asks.
 // - `POST /api/devices` with `{ "label": string, "scope"?: "full" | "read",
-//   "expiresInDays"?: number | null }` registers a device and returns
-//   `{ "device": ..., "token": string }`; the token is shown only this once.
+//   "expiresInDays"?: number | null }` registers a device for a browser that Cloudflare Access
+//   signs in and returns `{ "device": ..., "token": string }`; the token is shown only this once.
 // - `POST /api/devices/{id}/revoke` revokes a device for good.
 // - `GET /api/session` tells how the request signed in: `{ "via": "token" | "access" }`.
-// - `POST /api/pairing` shows a one-time pairing code, `{ "code": string, "expiresAt":
-//   number, "publicUrl": string | null }`, to the shared token, Access, or a full-access device
-//   on this machine's main port; `publicUrl` is where a phone opens the app, when it is set.
-// - `POST /api/pairing/redeem` with `{ "code": string, "label": string }`, which needs no
-//   token, trades a pending code for a new full-access device, answering as a registration.
+// - `POST /api/sign-in` with the body of a registration, which needs no token, starts a
+//   sign-in: `{ "request": string, "code": string, "expiresAt": number, "platform": ...,
+//   "commands": { "linux", "macos", "windows" } }`.
+// - `POST /api/sign-in/approve/{code}` with the shared token approves the sign-in of `code`.
+// - `POST /api/sign-in/wait` with `{ "request": string }`, which needs no token, answers `202`
+//   while the sign-in waits, then once as a registration, and `410` once it expired or was used.
+// - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
+//   answer `410`.
 
 import { commandError, invalidInput, rejected } from "../commands/errors.ts";
 import {
@@ -50,7 +54,7 @@ import {
   tooMany,
   unauthorized,
 } from "./auth.ts";
-import type { PairingCodes } from "./pairing.ts";
+import { type DeviceRequest, type SignInCommands, type SignInPlatform, type SignIns } from "./sign-in.ts";
 import { badArguments, READ_COMMANDS } from "./rpc.ts";
 import type { Services } from "./services.ts";
 import { randomToken } from "./tokens.ts";
@@ -182,15 +186,10 @@ function newDevice(body: string): NewDevice | string {
   return { label, scope, expiresInDays: expiresInDays as number | null };
 }
 
-export function register(services: Services, caller: Caller, body: string): Response {
+/** The device a registration body asks for, or the answer refusing it. */
+function deviceRequest(body: string): DeviceRequest | Response {
   const asked = newDevice(body);
   if (typeof asked === "string") return badArguments(asked);
-  if (caller.kind === "device") {
-    return json(
-      403,
-      rejected("only the shared web token or Cloudflare Access can register a device; sign in with it on the new device"),
-    );
-  }
   const label = deviceLabel(asked.label);
   if (label instanceof Response) return label;
   const lifetime = asked.expiresInDays;
@@ -199,7 +198,21 @@ export function register(services: Services, caller: Caller, body: string): Resp
       invalidInput(`expiresInDays must be from 1 to ${MAX_LIFETIME_DAYS}; send null for a token that does not expire`),
     );
   }
-  return issueDevice(services, label, asked.scope === "read" ? "read_only" : "full", lifetime, () => caller);
+  return { label, scope: asked.scope === "read" ? "read_only" : "full", lifetimeDays: lifetime };
+}
+
+export function register(services: Services, caller: Caller, body: string): Response {
+  const asked = deviceRequest(body);
+  if (asked instanceof Response) return asked;
+  if (caller.kind !== "access") {
+    return json(
+      403,
+      rejected(
+        "only Cloudflare Access can register a device; open Toodo on the new device and run the command its sign-in screen shows on the server's machine",
+      ),
+    );
+  }
+  return issueDevice(services, asked.label, asked.scope, asked.lifetimeDays, () => caller);
 }
 
 function deviceLabel(label: string): DeviceLabel | Response {
@@ -231,44 +244,71 @@ function issueDevice(
   });
 }
 
-/**
- * A pairing code for a new device. Like a registration it needs the shared token or Access,
- * except that a full-access device may show one from this machine's main port: that is the
- * desktop the owner sits at, which could read `web-token` anyway, while a device token taken
- * elsewhere cannot mint devices through the tunnel.
- */
-export function pair(codes: PairingCodes, caller: Caller, local: boolean, publicUrl: string | null): Response {
-  if (caller.kind === "device" && !local) {
-    return json(
-      403,
-      rejected(
-        "only the shared web token, Cloudflare Access, or a device on the server's own machine can show a pairing code; show it from there",
-      ),
-    );
-  }
-  return json(201, { ...codes.issue(), publicUrl });
+/** Starts the sign-in of a browser without a token: its code and the commands that approve it. */
+export function startSignIn(
+  signIns: SignIns,
+  body: string,
+  platform: SignInPlatform,
+  commands: (code: string) => SignInCommands,
+): Response {
+  const asked = deviceRequest(body);
+  if (asked instanceof Response) return asked;
+  const issued = signIns.issue(asked);
+  return json(201, { ...issued, platform, commands: commands(issued.code) });
 }
 
-const WRONG_CODE =
-  "Toodo API: the pairing code is wrong, already used, or expired; codes work once, for 5 minutes. Show a new one under Settings > Devices & sign-in on a signed-in device, or sign in with the token in `web-token` in the server's data directory.\n";
+const NO_SIGN_IN =
+  "Toodo API: no sign-in waits for this code; it is wrong, already used, or expired. Codes work once, for 5 minutes: copy the command again from the browser's sign-in screen.\n";
 
-/** Trades a pending pairing code for a new full-access device with the default lifetime. A
- * wrong code counts towards the lockout of `peer`, like a wrong token. */
-export function redeemPairing(gate: Gate, codes: PairingCodes, body: string, peer: string): Response {
-  const wait = gate.attempts.lockedOut(peer);
-  if (wait !== null) return tooMany("API", wait);
-  const value = objectBody(body, "PairingRedemption");
-  if (typeof value === "string") return badArguments(value);
-  const { code, label } = value;
-  if (typeof code !== "string") return badArguments(code === undefined ? "missing field `code`" : "invalid type, expected a string");
-  if (typeof label !== "string") return badArguments(label === undefined ? "missing field `label`" : "invalid type, expected a string");
-  const parsed = deviceLabel(label);
-  if (parsed instanceof Response) return parsed;
-  if (!codes.redeem(code)) {
-    gate.attempts.record(peer);
-    return text(401, WRONG_CODE);
+/** Approves the sign-in of `code`. Only the shared token approves: the command that sends it
+ * reads `web-token` on the server's machine, so running it proves what pasting it did. */
+export function approveSignIn(signIns: SignIns, caller: Caller, code: string | null): Response {
+  if (caller.kind !== "shared") {
+    return json(
+      403,
+      rejected("only the server's web token approves a sign-in; run the command the sign-in screen shows on the server's machine"),
+    );
   }
-  return issueDevice(gate.services, parsed, "full", DEFAULT_LIFETIME_DAYS, (device) => ({ kind: "device", id: device.id }));
+  const device = code === null ? null : signIns.approve(code);
+  if (device === null) return text(404, NO_SIGN_IN);
+  const access = device.scope === "read_only" ? "read-only" : "full access";
+  const lifetime = device.lifetimeDays === null ? "a token that does not expire" : `a token for ${device.lifetimeDays} days`;
+  return text(
+    200,
+    `Toodo: signed in "${device.label.value}" with ${access} and ${lifetime}. The browser opens Toodo within a few seconds; revoke it under Settings > Devices.\n`,
+  );
+}
+
+const SIGN_IN_OVER =
+  "Toodo API: this sign-in expired or was already used; show a new command on the sign-in screen.\n";
+
+/** What became of a browser's sign-in: `202` while it waits, then once its new device. */
+export function collectSignIn(services: Services, signIns: SignIns, body: string): Response {
+  const value = objectBody(body, "SignInWait");
+  if (typeof value === "string") return badArguments(value);
+  const { request } = value;
+  if (typeof request !== "string") {
+    return badArguments(request === undefined ? "missing field `request`" : "invalid type, expected a string");
+  }
+  const collected = signIns.collect(request);
+  switch (collected.kind) {
+    case "pending":
+      return json(202, { expiresAt: collected.expiresAt });
+    case "unknown":
+      return text(410, SIGN_IN_OVER);
+    case "approved": {
+      const { label, scope, lifetimeDays } = collected.device;
+      return issueDevice(services, label, scope, lifetimeDays, (device) => ({ kind: "device", id: device.id }));
+    }
+  }
+}
+
+const PAIRING_GONE =
+  "Toodo API: pairing codes no longer sign devices in. Open Toodo on the new device and run the command its sign-in screen shows on the server's machine.\n";
+
+/** The answer of the pairing routes sign-in by command replaced. */
+export function pairingGone(): Response {
+  return text(410, PAIRING_GONE);
 }
 
 export function revoke(services: Services, caller: Caller, id: DeviceId): Response {

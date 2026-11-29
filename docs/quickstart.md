@@ -42,13 +42,10 @@ another device, put the server behind a tunnel first; see
 [Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access) in
 `docs/server.md`.
 
-The sign-in form asks for the access token. Print it on the server and paste it:
-
-```sh
-cat ~/.local/share/toodo-server/web-token
-```
-
-The browser then gets a device token of its own, which Settings > Devices & sign-in lists.
+The sign-in screen shows a command for Linux, macOS, and Windows. Copy the one for the
+server's system and run it in a terminal on the server; it reads the server's access token
+there, and the waiting browser signs in on its own within a few seconds. The browser then
+gets a device token of its own, which Settings > Devices & sign-in lists.
 
 ## 4. Create a Workspace
 

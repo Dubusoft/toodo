@@ -382,7 +382,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const lines = [
     "",
     `Toodo ${VERSION} is running on ${url}`,
-    `  Web app: ${url}/ (sign in with the token in ${join(install.dataDir, "web-token")})`,
+    `  Web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
     `  Remote access from your phone: "Turn on remote access" in the web app's Settings (Set up Dori)`,
     `  Data: ${install.dataDir}`,
     install.dori

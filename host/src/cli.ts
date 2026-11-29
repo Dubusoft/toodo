@@ -12,6 +12,7 @@ import type * as B from "../../src/lib/api.ts";
 import { CommandError } from "../../server/src/commands/errors.ts";
 import { reviewReport } from "../../server/src/commands/review.ts";
 import { type Config, configFromEnv } from "../../server/src/http/config.ts";
+import { loopbackOrigin } from "../../server/src/http/sign-in.ts";
 import { MCP_TOKEN_FILE, WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
@@ -212,9 +213,7 @@ const units = async (d: DoctorDeps): Promise<{ checks: Check[]; active: boolean 
 };
 
 const server = async (d: DoctorDeps): Promise<Check[]> => {
-  const { hostname, port } = d.config.listen;
-  const host = hostname === "0.0.0.0" ? "127.0.0.1" : hostname === "::" ? "[::1]" : hostname.includes(":") ? `[${hostname}]` : hostname;
-  const base = `http://${host}:${port}`;
+  const base = loopbackOrigin(d.config.listen);
   let state: string;
   try {
     const reply = await d.fetch(`${base}/api/host`, { signal: AbortSignal.timeout(5_000) });

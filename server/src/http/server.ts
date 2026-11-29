@@ -17,7 +17,7 @@ import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
 import type { AccessVerifier } from "./access.ts";
 import * as devices from "./devices.ts";
 import { DoriConfigRoutes } from "./dori-config.ts";
-import { PairingCodes } from "./pairing.ts";
+import { serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
 import * as machines from "./machines.ts";
 import * as remote from "./remote.ts";
@@ -47,6 +47,9 @@ export type RouterOptions = {
   readonly machineJobs?: machines.MachineJobFeed;
   /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
   readonly remote?: remote.RemoteBridge;
+  /** What the sign-in commands name: the file holding the web token and the main port's
+   * address on loopback, known once the server listens. */
+  readonly signIn: { readonly webTokenFile: string; readonly origin: () => string };
 };
 
 /** What the server tells a request about itself: its address, whether it came from this
@@ -72,8 +75,8 @@ type ApiRoute = (
 
 const NOT_FOUND = (): Response => new Response(null, { status: 404 });
 
-/** The largest body of the one `/api` request served without a token. */
-const PAIRING_BODY_LIMIT = 4096;
+/** The largest body of the `/api` requests served without a token. */
+const SIGN_IN_BODY_LIMIT = 4096;
 
 /** The body as text, or `null` once it runs past `limit` bytes, which are all it reads. */
 async function smallBody(request: Request, limit: number): Promise<string | null> {
@@ -138,7 +141,9 @@ export function createHandler(options: RouterOptions): Handler {
     attempts: new FailedAttempts(),
     access: options.access,
   };
-  const pairing = new PairingCodes();
+  const signIns = new SignIns();
+  const platform = serverPlatform();
+  const commands = (code: string) => signInCommands(code, options.signIn.origin(), options.signIn.webTokenFile);
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
@@ -196,7 +201,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/devices\/([^/]+)\/revoke$/, (_request, caller, [id]) =>
       int(id!, (value) => devices.revoke(services, caller, deviceId(value)))],
     ["GET", /^\/api\/session$/, (_request, caller) => devices.session(caller)],
-    ["POST", /^\/api\/pairing$/, (_request, caller, _params, connection) => devices.pair(pairing, caller, connection.local, services.publicUrl)],
+    ["POST", /^\/api\/sign-in\/approve\/([^/]+)$/, (_request, caller, [code]) => devices.approveSignIn(signIns, caller, segment(code!))],
     ["GET", /^\/api\/push$/, (_request, caller) => push.state(services, caller)],
     ["PUT", /^\/api\/push\/subscription$/, async (request, caller) => push.subscribe(services, caller, await request.text())],
     ["DELETE", /^\/api\/push\/subscription$/, (_request, caller) => push.unsubscribe(services, caller)],
@@ -207,14 +212,18 @@ export function createHandler(options: RouterOptions): Handler {
 
   async function api(request: Request, pathname: string, connection: Connection): Promise<Response> {
     // The gate guards every `/api` path: other paths stay 404 (or the web app) rather than
-    // 401, and unknown API paths are 404 behind the token instead of the web app. Redeeming a
-    // pairing code is how a device without a token gets one, so it alone is open.
-    if (pathname === "/api/pairing/redeem") {
+    // 401, and unknown API paths are 404 behind the token instead of the web app. Starting a
+    // sign-in and waiting for it are how a browser without a token gets one, so they alone are
+    // open; approving it takes the shared token.
+    if (pathname === "/api/sign-in" || pathname === "/api/sign-in/wait") {
       if (request.method !== "POST") return methodNotAllowed(["POST"]);
-      const body = await smallBody(request, PAIRING_BODY_LIMIT);
-      if (body === null) return text(413, `Toodo API: a pairing request is at most ${PAIRING_BODY_LIMIT} bytes.\n`);
-      return devices.redeemPairing(gate, pairing, body, connection.peer);
+      const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
+      if (body === null) return text(413, `Toodo API: a sign-in request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
+      return pathname === "/api/sign-in"
+        ? devices.startSignIn(signIns, body, platform, commands)
+        : devices.collectSignIn(services, signIns, body);
     }
+    if (pathname === "/api/pairing" || pathname === "/api/pairing/redeem") return devices.pairingGone();
     const caller = await devices.requireAccess(gate, request, pathname, connection.peer);
     if (caller instanceof Response) return caller;
     const allowed: string[] = [];

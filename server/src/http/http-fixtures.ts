@@ -57,6 +57,28 @@ export type TestServerOptions = {
   remote?: RemoteBridge;
 };
 
+/** Signs a browser in by command as the sign-in screen and the command on the server's machine
+ * do: starts a sign-in asking for `device`, approves its code with the web token, and collects
+ * the registration. A refused start answers as it is. */
+export async function signInDevice(server: TestServer, device: unknown): Promise<{ status: number; body: any }> {
+  const post = (path: string, body: unknown) =>
+    server.fetch("POST", path, { body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+  const answer = async (response: Response) => {
+    const text = await response.text();
+    try {
+      return { status: response.status, body: JSON.parse(text) };
+    } catch {
+      return { status: response.status, body: text };
+    }
+  };
+  const started = await post("/api/sign-in", device);
+  if (started.status !== 201) return answer(started);
+  const { request, code } = (await started.json()) as { request: string; code: string };
+  const approved = await server.fetch("POST", `/api/sign-in/approve/${code}`, { token: WEB });
+  if (approved.status !== 200) throw new Error(`approving ${code} answered ${approved.status}: ${await approved.text()}`);
+  return answer(await post("/api/sign-in/wait", { request }));
+}
+
 const noClientMetadata: ClientMetadataFetcher = async (url) => {
   throw new Error(`the test server fetches no client metadata, such as ${url}`);
 };
@@ -67,6 +89,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
   createDatabase(database);
   const connections = openConnections(database);
   const transport = new FakeTransport();
+  let url = "";
   const services = new Services({
     storage: new Storage(connections.writer),
     reader: new Storage(connections.reader),
@@ -93,6 +116,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.machineJobs ? { machineJobs: options.machineJobs } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
+    signIn: { webTokenFile: join(dir, "web-token"), origin: () => url },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -110,7 +134,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     fetch: (request, server) =>
       handle(request, { peer: tunnelClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
   });
-  const url = `http://127.0.0.1:${server.port}`;
+  url = `http://127.0.0.1:${server.port}`;
   const fetchFrom: TestServer["fetch"] = (method, path, init = {}) =>
     fetch(`${url}${path}`, {
       method,

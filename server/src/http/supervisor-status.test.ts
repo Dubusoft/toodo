@@ -72,6 +72,7 @@ describe("supervisor status", () => {
       access: null,
       webDir: null,
       clientMetadata: async () => { throw new Error("none"); },
+      signIn: { webTokenFile: "/nonexistent/web-token", origin: () => "http://127.0.0.1:0" },
     });
     const request = (peer: string) =>
       handle(

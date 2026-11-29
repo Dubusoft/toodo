@@ -16,6 +16,7 @@ import { isLoopback, peerAddress, tunnelClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
 import { publicOrigin, type RemoteBridge } from "./http/remote.ts";
+import { loopbackOrigin } from "./http/sign-in.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
@@ -194,6 +195,8 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     access = new AccessVerifier(config.access, httpKeySource());
   }
   const machineJobs = new MachineJobFeed();
+  // Port 0 listens on a free port, which the sign-in commands name once it is known.
+  let origin = loopbackOrigin(config.listen);
   const handle = createHandler({
     services,
     machineJobs,
@@ -206,6 +209,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
+    signIn: { webTokenFile: webTokenPath, origin: () => origin },
   });
   return {
     machineJob: (job) => { machineJobs.push(job); },
@@ -217,6 +221,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       handle(request, { peer: tunnelClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
     listening: (port) => {
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;
+      origin = loopbackOrigin(config.listen, port);
       console.log(
         `${programVersion()}: listening on http://${address(config.listen)} (data in ${config.dataDir}, web access token in ${webTokenPath}, MCP token for agents in ${mcpTokenPath}, instance ${instance})`,
       );

@@ -150,8 +150,9 @@ Layout:
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with
     replay and resync (`event-log.ts`), the `/api` gate of the shared web token, device
-    tokens, read-only devices, the lockout of wrong tokens, one-time pairing codes, and
-    Cloudflare Access JWTs (`auth.ts`, `devices.ts`, `pairing.ts`, `access.ts`), the same
+    tokens, read-only devices, the lockout of wrong tokens, sign-in by command (a browser's
+    one-time code, approved on the server's machine with the shared token), and
+    Cloudflare Access JWTs (`auth.ts`, `devices.ts`, `sign-in.ts`, `access.ts`), the same
     routes on the tunnel port of `TOODO_TUNNEL_LISTEN`, where no request is local and the
     client address is the one the connector forwards, backup export, download, and restore
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the

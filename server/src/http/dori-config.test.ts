@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { DoriConfigEdit, DoriConfigSaved, DoriConfigStore, DoriConfigView } from "../../../src/lib/dori-config.ts";
-import { startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
+import { signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
 let servers: TestServer[] = [];
 
@@ -77,7 +77,7 @@ describe("dori config", () => {
   test("a read-only device sees the config but cannot change it", async () => {
     const memory = memoryStore();
     const server = await start(memory.store);
-    const reader = (await server.send("POST", "/api/devices", WEB, { label: "Reader", scope: "read" })).body.token as string;
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
     expect((await server.fetch("GET", "/api/dori/config", { token: reader })).status).toBe(200);
     expect((await put(server, { key: "ownerLanguage", value: "English" }, reader)).status).toBe(403);
     expect(memory.edits).toEqual([]);

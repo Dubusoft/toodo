@@ -57,18 +57,22 @@ lost. When *Settings > Backup & restore* names another directory, the backups ar
 start, after a pre-migration backup of it. The damaged files stay in `damaged-<time>/`;
 delete them once the restored data looks right.
 
-### Sign-in says the token is wrong
+### The sign-in command does not sign the browser in
 
-The access token is the content of `web-token` in the data directory:
+Run the command on the server's own machine, as the user the server runs as: it reads
+`web-token` from the data directory there and talks to the server over loopback. Its answer
+says what happened:
 
-```sh
-cat ~/.local/share/toodo-server/web-token
-```
+- `No such file` from `cat` or `Get-Content`: the data directory is not the default one.
+  Put the path of `web-token` in the data directory (`toodo init` prints the directory)
+  in place of the one in the command.
+- `no sign-in waits for this code`: the code was used or is older than 5 minutes. Show a
+  new command on the sign-in screen and run that.
+- `Connection refused`: the server does not listen there; check `toodo status`.
 
-Do not paste the MCP token (`mcp-token`): it is for agents and is rejected at `/api`.
 After 20 wrong tokens within a minute, the server answers `429` to that address for the
 rest of the minute, even with the right token; wait for it. A device token that expired
-asks you to sign in again with `web-token`.
+asks you to sign in again by command.
 
 ### `toodo init` refuses to start
 
