@@ -352,9 +352,9 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
   return (
     <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
+      <RemoteAccessPanel active={active} />
       {!setup && (
         <>
-          <RemoteAccessPanel active={active} />
           {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
           {machines.error && <p role="alert" className="break-words text-destructive">{machines.error.message}</p>}
           {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
