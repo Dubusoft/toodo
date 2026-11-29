@@ -1,14 +1,11 @@
 'use strict';
 
-// postinstall: fails the install when npm left out the platform package. npm skips an
-// optional dependency it cannot download (for example while the registry does not serve its
-// tarball yet) with only a warning, which would leave a toodo with no binary to run; failing
-// here makes npm report the error and keep the previous install.
+// postinstall: fetches the binary now, so an install that cannot reach the release fails
+// with npm's error instead of on first use. With --ignore-scripts the launcher fetches it.
 
-const { findPlatformPackage } = require('./lib/platform');
+const { ensureBinary } = require('./lib/platform');
 
-const found = findPlatformPackage();
-if (found.error) {
-  console.error(`@dubusoft/toodo: ${found.error}`);
+ensureBinary().catch((error) => {
+  console.error(`@dubusoft/toodo: ${error.message}`);
   process.exit(1);
-}
+});
