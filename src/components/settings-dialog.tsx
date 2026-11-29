@@ -24,6 +24,9 @@ import { useNarrow } from "@/lib/narrow";
 import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 
+/** Matches the Settings dialog while it is open. */
+export const settingsShown = "[data-settings]:not([hidden])";
+
 export type SettingsSection =
   | "general"
   | "notifications"
@@ -209,7 +212,10 @@ export function SettingsDialog({
         event.preventDefault();
         close.current();
       }
-      if (event.key === "Tab") keepFocusIn(dialog.current, event);
+      // The chat open beside them keeps its own Tab order.
+      if (event.key === "Tab" && !(event.target instanceof Element && event.target.closest("[data-chat]"))) {
+        keepFocusIn(dialog.current, event);
+      }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -247,7 +253,7 @@ export function SettingsDialog({
   const current = sections.find((item) => item.id === shown) ?? sections[0];
 
   return (
-    <div hidden={!open} className="fixed inset-0 z-50">
+    <div hidden={!open} data-settings="" className="fixed inset-0 z-50">
       <div aria-hidden className="absolute inset-0 bg-black/40 max-md:hidden" onClick={() => onClose()} />
       <div
         ref={dialog}
@@ -258,6 +264,8 @@ export function SettingsDialog({
           "relative flex overflow-hidden bg-background text-foreground",
           "max-md:h-full max-md:flex-col max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
           "md:absolute md:top-1/2 md:left-1/2 md:h-[min(40rem,calc(100dvh-4rem))] md:w-[min(52rem,calc(100vw-4rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border md:shadow-xl",
+          // Beside the open chat (`src/index.css`) they move left of it, so both stay in view.
+          "lg:chat-open:right-[calc(var(--chat-beside-settings)+2rem)] lg:chat-open:left-auto lg:chat-open:w-(--settings-beside-chat) lg:chat-open:translate-x-0",
         )}
       >
         <div
