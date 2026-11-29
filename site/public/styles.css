@@ -364,7 +364,6 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   .nav-actions { gap: var(--space-1); }
   .nav-actions .btn--sm:not(.btn--icon) { padding: 0 0.625rem; }
   .account-label { max-width: 6rem; }
-  .account-menu-list { right: auto; left: 0; }
 }
 
 /* Shared type */

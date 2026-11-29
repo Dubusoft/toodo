@@ -17,7 +17,9 @@ function menu(account) {
   summary.append(initial, Object.assign(document.createElement("span"), { className: "account-label", textContent: label }));
   const list = Object.assign(document.createElement("div"), { className: "account-menu-list" });
   list.setAttribute("role", "menu");
-  if (handle) list.append(link(`https://${handle.hostname}/`, `Open ${handle.hostname}`));
+  // A handle that does not answer would open a dead address, so the menu offers the steps that bring it online instead.
+  if (handle?.online) list.append(link(`https://${handle.hostname}/`, `Open ${handle.hostname}`));
+  else list.append(link("/account/#setup", "Set up remote access"));
   list.append(link("/account/", "Account"));
   const signOut = Object.assign(document.createElement("button"), { type: "button", textContent: "Sign out", role: "menuitem" });
   signOut.addEventListener("click", async () => {

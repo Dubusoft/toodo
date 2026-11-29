@@ -97,6 +97,22 @@ function show() {
     element("machine").textContent = handle.machine ?? "No machine connected";
   }
   element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
+  showSetup(handle);
+}
+
+// The steps that bring the handle online, shown until it answers: install, turn remote access on, approve.
+function showSetup(handle) {
+  const setup = element("setup");
+  setup.hidden = !account || Boolean(handle?.online);
+  if (setup.hidden) return;
+  element("setup-title").textContent = handle?.machine ? "Bring your machine online" : "Connect your machine";
+  element("setup-intro").textContent = !handle
+    ? "No machine is connected yet. Reserve a handle above, or pick one when you approve, then follow these steps."
+    : handle.machine
+      ? `${handle.machine} is connected, but ${handle.hostname} is not answering. Check that Toodo is running there and that remote access is on (step 2).`
+      : `No machine is connected yet, so ${handle.hostname} does not answer. These steps bring it online.`;
+  element("setup-address").textContent = handle?.hostname ?? "your handle's address";
+  if (location.hash === "#setup") setup.scrollIntoView();
 }
 
 async function load() {
@@ -109,7 +125,7 @@ reserve.addEventListener("submit", event => {
   const input = Object.fromEntries(new FormData(reserve));
   void run(async () => {
     const saved = await api("/handles", "POST", input);
-    account = { ...account, handles: [{ ...saved, machine: null }] };
+    account = { ...account, handles: [{ ...saved, machine: null, online: false }] };
     show();
     reserve.reset();
   });
@@ -134,5 +150,19 @@ element("logout").addEventListener("click", () => void run(async () => {
   account = null;
   show();
 }));
+element("setup").addEventListener("click", async event => {
+  const button = event.target.closest("[data-copy-target]");
+  if (!button) return;
+  const source = element(button.dataset.copyTarget);
+  const text = [...source.childNodes].filter(node => !node.classList?.contains("p")).map(node => node.textContent).join("").trim();
+  try {
+    await navigator.clipboard.writeText(text);
+    button.dataset.state = "copied";
+    setTimeout(() => { delete button.dataset.state; }, 2000);
+  } catch {
+    getSelection().selectAllChildren(source);
+    notice("Could not copy. The command is selected; press Ctrl+C or Command+C to copy it.", true);
+  }
+});
 element("retry").addEventListener("click", () => void run(load, { retry: true }));
 if (canonical()) void run(load, { retry: true });

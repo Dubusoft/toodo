@@ -58,7 +58,11 @@ export const SIGN_IN_PROVIDERS = ["google", "apple"] as const;
 export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 /** A provider account that signs an account in; `email` only when the provider verified it. */
 export type AccountIdentity = { readonly provider: SignInProvider; readonly email: string | null; readonly name: string | null };
-export type AccountHandle = RemoteStatus & { readonly machine: string | null };
+export type AccountHandle = RemoteStatus & {
+  readonly machine: string | null;
+  /** Whether the handle's address answers now: remote access is on and the machine's connector is connected. */
+  readonly online: boolean;
+};
 export type AccountReply = { readonly identities: readonly AccountIdentity[]; readonly handles: readonly AccountHandle[] };
 /** `GET /api/v1/account/session`: the signed-in account, if any, and the providers this service offers. */
 export type AccountSessionReply = { readonly account: AccountReply | null; readonly providers: readonly SignInProvider[] };

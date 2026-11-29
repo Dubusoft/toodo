@@ -1,5 +1,6 @@
 import type { AccountIdentity, AccountReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { hash, secret, secretPattern } from "./crypto.ts";
+import type { Handles } from "./handles.ts";
 import { ApiError, json, ok } from "./http.ts";
 import { status } from "./store.ts";
 import type { HandleRow, Store } from "./store.ts";
@@ -66,7 +67,17 @@ export async function logout(store: Store, request: Request): Promise<Response> 
   return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
 }
 
-export async function account(store: Store, user: User): Promise<AccountReply> {
+/** Whether the handle answers, read as offline when the transport cannot tell, so the account still shows. */
+async function online(handles: Handles, row: HandleRow): Promise<boolean> {
+  try {
+    return await handles.online(row);
+  } catch (error) { // no-excuse-ok: catch (the account page and its menu answer even when the connector cannot be checked)
+    console.error(`account: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+    return false;
+  }
+}
+
+export async function account(store: Store, service: Handles, user: User): Promise<AccountReply> {
   const [handles, identities] = await store.db.batch([
     store.sql(`SELECT handles.*, machines.name AS machine
       FROM handles LEFT JOIN machines USING (handle) WHERE user_id = ?`, user.id),
@@ -75,7 +86,7 @@ export async function account(store: Store, user: User): Promise<AccountReply> {
   const rows = (handles?.results ?? []) as (HandleRow & { readonly status: "active" | "suspended"; readonly machine: string | null })[];
   return {
     identities: (identities?.results ?? []) as AccountIdentity[],
-    handles: rows.map(row => ({ ...status(row), machine: row.machine })),
+    handles: await Promise.all(rows.map(async row => ({ ...status(row), machine: row.machine, online: await online(service, row) }))),
   };
 }
 
