@@ -142,7 +142,11 @@ const GOALS = oneOf(["confirmed", "unconfirmed", "failed"]);
 const CLOSED = oneOf(["tab", "pane", "none"]);
 const DELIVERIES = oneOf<Delivery>(["delivered", "unconfirmed", "failed", "sent"]);
 const isPane = (v: unknown): boolean => isObj(v) && isStr(v.pane_id) && isStr(v.workspace_id);
-const isProviderLogin = (v: unknown): boolean => isObj(v) && isBool(v.signedIn) && isNum(v.accounts);
+const isProviderAccount = (v: unknown): boolean => isObj(v) && isStr(v.id) && isStr(v.name) && oneOf(["oauth", "api_key"])(v.authType)
+  && isBool(v.configured) && (v.source === null || isStr(v.source)) && (v.envName === null || isStr(v.envName))
+  && (v.accounts === null || isNum(v.accounts)) && (v.blocked === null || oneOf(["device-code-hidden", "browser-only"])(v.blocked));
+const isSignIn = (v: unknown): boolean => isObj(v) && (v.url === null || isStr(v.url)) && (v.ask === null || isStr(v.ask))
+  && (v.options === null || listOf(v.options, isStr)) && isBool(v.secret);
 const isStartup = (v: unknown): boolean => isObj(v) && oneOf(["ok", "error", "unconfirmed"])(v.verdict) && isStr(v.detail);
 const isCheck = (v: unknown): boolean => isObj(v) && isStr(v.signal) && isBool(v.ok) && isStr(v.detail);
 const isWorktree = (v: unknown): boolean => isObj(v) && isStr(v.path) && isBool(v.exists);
@@ -166,10 +170,10 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
     && (v.profiles === undefined || listOf(v.profiles, isStr))
     && (v.tools === undefined || (isObj(v.tools) && [v.tools.hc, v.tools.omo].every((t) => t === null || isStr(t))))
     && (v.toolJobs === undefined || v.toolJobs === true)
-    && (v.logins === undefined || v.logins === null || (isObj(v.logins) && [v.logins.claude, v.logins.codex].every(isProviderLogin))),
+    && (v.accounts === undefined || v.accounts === null || listOf(v.accounts, isProviderAccount)),
   "q.tool.job": (v) => isObj(v) && oneOf(["running", "succeeded", "failed", "cancelled"])(v.state) && isStr(v.log)
     && (v.exitCode === null || isNum(v.exitCode)) && (v.version === null || isStr(v.version))
-    && (v.signIn === null || (isObj(v.signIn) && (v.signIn.url === null || isStr(v.signIn.url)) && (v.signIn.ask === null || isStr(v.signIn.ask)))),
+    && (v.signIn === null || isSignIn(v.signIn)),
 };
 
 export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) => boolean } = {

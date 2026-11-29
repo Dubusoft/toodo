@@ -8,14 +8,13 @@ import { escapeCloses } from "@/components/workspace-list";
 import { fill, useMessages } from "@/lib/i18n";
 import {
   HOST_MACHINE,
-  MACHINE_PROVIDERS,
   MACHINE_TOOLS,
+  type MachineAccount,
   type MachineJob,
-  type MachineProvider,
   type MachineRow,
   type MachineTool,
-  type ProviderLogin,
   type RunnerConfigView,
+  type SignInPrompt,
 } from "@/lib/machines";
 import type { Messages } from "@/locales/en";
 import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useSaveRunnerConfig } from "@/web/machines";
@@ -75,41 +74,75 @@ function InstallButton({ machine, tool, installed, busy, t }: { machine: string;
   );
 }
 
-/** One agent account omo uses on a machine: whether it is signed in, and the sign-in that (re)signs it in there. */
-function ProviderRow({ machine, provider, login, busy, t }: { machine: string; provider: MachineProvider; login: ProviderLogin; busy: boolean; t: Texts }) {
+const accountKey = (account: MachineAccount) => `${account.authType}:${account.id}`;
+
+function accountState(account: MachineAccount, t: Texts): string {
+  if (!account.configured) return t.signedOut;
+  return account.source === "environment" ? t.fromEnvironment(account.envName) : t.signedIn(account.accounts);
+}
+
+/**
+ * One provider omo signs in on a machine: how it signs in, whether it is signed in, and the
+ * sign-in (or API key) that signs it in there; a provider omo cannot sign in from here says why.
+ */
+function AccountRow({ machine, account, replacesOAuth, busy, t }: {
+  machine: string; account: MachineAccount; replacesOAuth: boolean; busy: boolean; t: Texts;
+}) {
   const action = useMachineJobAction();
-  const name = t.providers[provider];
+  const { name, authType, configured } = account;
+  const label = authType === "api_key" ? (configured ? t.replaceKey(name) : t.enterKey(name)) : configured ? t.signInAgain(name) : t.signIn(name);
   return (
-    <li aria-label={name} className="flex flex-col gap-1">
+    <li aria-label={`${name} (${t.authTypes[authType]})`} className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-24">{name}</span>
-        <Badge variant={login.signedIn ? "success" : "neutral"} label={login.signedIn ? t.signedIn(login.accounts) : t.signedOut} />
-        <Button
-          changesData
-          size="sm"
-          variant="secondary"
-          label={login.signedIn ? t.signInAgain(name) : t.signIn(name)}
-          isDisabled={busy || action.isPending}
-          onClick={() => action.mutate({ op: "login", machine, provider })}
-        />
+        <span className="text-xs text-muted-foreground">{t.authTypes[authType]}</span>
+        <Badge variant={configured ? "success" : "neutral"} label={accountState(account, t)} />
+        {account.blocked === null && (
+          <Button
+            changesData
+            size="sm"
+            variant="secondary"
+            label={label}
+            isDisabled={busy || action.isPending}
+            onClick={() => action.mutate({ op: "login", machine, provider: account.id, authType })}
+          />
+        )}
       </div>
+      {account.blocked !== null && <p className="text-muted-foreground">{t.blocked[account.blocked]}</p>}
+      {replacesOAuth && <p className="text-muted-foreground">{t.keyReplacesOAuth}</p>}
       {action.error && <p role="alert" className="break-words text-destructive">{action.error.message}</p>}
     </li>
   );
 }
 
-/** The Claude and Codex accounts omo signs in on a machine. */
+/** The providers omo signs in on a machine, as omo lists them: the signed-in ones, then every other one. */
 function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Texts }) {
-  const logins = row.logins;
-  if (logins === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
+  const accounts = row.accounts;
+  if (accounts === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
+  const oauthSignedIn = new Set(accounts.filter((a) => a.authType === "oauth" && a.configured).map((a) => a.id));
+  const item = (account: MachineAccount) => (
+    <AccountRow
+      key={accountKey(account)}
+      machine={row.label}
+      account={account}
+      replacesOAuth={account.authType === "api_key" && oauthSignedIn.has(account.id)}
+      busy={busy}
+      t={t}
+    />
+  );
+  const signedIn = accounts.filter((a) => a.configured);
+  const others = accounts.filter((a) => !a.configured);
   return (
     <div className="flex flex-col gap-2">
       <span className="text-muted-foreground">{t.accounts}</span>
-      <ul aria-label={t.accountsOf(machineName(row.label, t))} className="flex flex-col gap-2">
-        {MACHINE_PROVIDERS.map((provider) => (
-          <ProviderRow key={provider} machine={row.label} provider={provider} login={logins[provider]} busy={busy} t={t} />
-        ))}
-      </ul>
+      {signedIn.length === 0 && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
+      <ul aria-label={t.accountsOf(machineName(row.label, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>
+      {others.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t.otherProviders(others.length)}</summary>
+          <ul aria-label={t.otherProvidersOf(machineName(row.label, t))} className="flex flex-col gap-2 pt-2">{others.map(item)}</ul>
+        </details>
+      )}
     </div>
   );
 }
@@ -185,29 +218,52 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
 }
 
 /**
- * A running sign-in: the provider's sign-in page, opened on any device, and the field that
- * sends omo what the page gives back. The answer goes to omo once and is not kept here.
+ * A running sign-in: the provider's sign-in page, opened on any device, and what omo asks the
+ * owner: a choice (one button per answer), or a field for what the page gives back or for an API
+ * key (hidden as it is typed). The answer goes to omo once and is not kept here.
  */
-function SignInBox({ job, provider, t }: { job: MachineJob; provider: MachineProvider; t: Texts }) {
+function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; t: Texts }) {
   const [value, setValue] = useState("");
   const answer = useMachineJobAction();
-  const signIn = job.signIn!;
-  if (signIn.url === null) return <p role="status" className="text-muted-foreground">{t.signInPreparing}</p>;
+  if (signIn.url === null && signIn.ask === null) return <p role="status" className="text-muted-foreground">{t.signInPreparing}</p>;
+  const reply = (text: string) => answer.mutate({ op: "login-answer", job: job.id, value: text }, { onSuccess: () => setValue("") });
   const send = (event: FormEvent) => {
     event.preventDefault();
-    answer.mutate({ op: "login-answer", job: job.id, value }, { onSuccess: () => setValue("") });
+    reply(value);
   };
   return (
     <div className="flex flex-col gap-2 rounded-md border border-primary/40 p-3">
-      <p>{t.signInSteps[provider]}</p>
-      <a href={signIn.url} target="_blank" rel="noreferrer" className="self-start font-medium text-primary underline underline-offset-2 break-all">
-        {t.openSignIn}
-      </a>
+      {signIn.url !== null && (
+        <>
+          <p>{signIn.ask === null ? t.signInApprove : t.signInOpen}</p>
+          <a href={signIn.url} target="_blank" rel="noreferrer" className="self-start font-medium text-primary underline underline-offset-2 break-all">
+            {t.openSignIn}
+          </a>
+        </>
+      )}
       {signIn.ask === null ? (
         <p role="status" className="text-muted-foreground">{t.signInWaiting}</p>
+      ) : signIn.options !== null ? (
+        <div role="group" aria-label={signIn.ask} className="flex flex-col gap-2">
+          <p>{signIn.ask}</p>
+          <div className="flex flex-wrap gap-2">
+            {signIn.options.map((option) => (
+              <Button key={option} changesData size="sm" variant="secondary" label={option} isDisabled={answer.isPending} onClick={() => reply(option)} />
+            ))}
+          </div>
+        </div>
       ) : (
         <form aria-label={t.answerForm} className="flex flex-col gap-2" onSubmit={send}>
-          <TextInput size="sm" label={t.answerLabel[provider]} hasSpellCheck={false} autoComplete="off" value={value} onChange={setValue} />
+          {signIn.secret && <p className="text-muted-foreground">{t.keyNote}</p>}
+          <TextInput
+            size="sm"
+            type={signIn.secret ? "password" : "text"}
+            label={signIn.ask}
+            hasSpellCheck={false}
+            autoComplete="off"
+            value={value}
+            onChange={setValue}
+          />
           <Button
             changesData
             type="submit"
@@ -226,7 +282,7 @@ function SignInBox({ job, provider, t }: { job: MachineJob; provider: MachinePro
 
 function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
   const title =
-    job.kind === "login" ? t.jobTitle.login(t.providers[job.provider ?? "claude"])
+    job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? "omo")
     : job.kind === "runner" ? t.jobTitle.runner(job.machine)
     : t.jobTitle.install(job.tool ?? "");
   const cancel = useMachineJobAction();
@@ -254,8 +310,8 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
           />
         )}
       </div>
-      {job.state === "running" && job.signIn && job.provider && <SignInBox job={job} provider={job.provider} t={t} />}
-      {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{t.signedInNow(t.providers[job.provider])}</p>}
+      {job.state === "running" && job.signIn && <SignInBox job={job} signIn={job.signIn} t={t} />}
+      {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{t.signedInNow(job.provider.name)}</p>}
       {job.state === "succeeded" && job.kind === "install" && job.tool && job.version && <p role="status">{t.nowVersion(job.tool, job.version)}</p>}
       {job.state === "succeeded" && job.kind === "runner" && <p role="status">{t.runnerAdded(job.machine)}</p>}
       {job.state === "failed" && job.problem && (
@@ -277,7 +333,7 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
 
 /**
  * Settings > Machines & accounts: the server host and every runner Dori knows, with their state
- * and hc's and omo's versions, the Claude and Codex accounts omo uses there, each runner's settings,
+ * and hc's and omo's versions, the provider accounts omo signs in there, each runner's settings,
  * the jobs that install or update hc and omo or sign those accounts in on the host or a runner,
  * their logs streamed while they run, and adding another
  * computer as a runner (AddMachine). On a server without Dori

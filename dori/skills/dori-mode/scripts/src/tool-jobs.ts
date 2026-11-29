@@ -32,7 +32,9 @@ export const withLocalBin = (env: Readonly<Record<string, string | undefined>>, 
 
 /** A Runner over Bun.spawn in `env` (the shared run.ts Runner takes the process's own environment). */
 export const envRunner = (env: Record<string, string>): Runner => async (argv, opts = {}): Promise<Ran> => {
-  const proc = Bun.spawn([...argv], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe", ...(opts.cwd ? { cwd: opts.cwd } : {}) });
+  const proc = Bun.spawn([...argv], {
+    env, stdin: opts.stdin === undefined ? "ignore" : new Blob([opts.stdin]), stdout: "pipe", stderr: "pipe", ...(opts.cwd ? { cwd: opts.cwd } : {}),
+  });
   const timer = setTimeout(() => { proc.kill(); }, opts.timeoutMs ?? VERSION_TIMEOUT_MS);
   try {
     const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
