@@ -12,7 +12,7 @@
 // waiting for a write in progress.
 
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
+import BASELINE_SCHEMA from "./schema.sql" with { type: "text" };
 
 /** The schema `schema.sql` creates: the last version the Rust server migrated to. */
 export const BASELINE_SCHEMA_VERSION = 56;
@@ -68,8 +68,6 @@ export const SCHEMA_VERSION = BASELINE_SCHEMA_VERSION + MIGRATIONS.length;
 
 /** How long a statement waits for a lock held by another connection or process. */
 export const BUSY_TIMEOUT_MS = 5000;
-
-const BASELINE_SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
 /** The rows a new database starts with: the `general` chat channel, created at `now`. */
 const SEED = "INSERT INTO chat_channels (id, name, read_id, created_at) VALUES (1, 'general', 0, ?)";
