@@ -791,6 +791,11 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 }
 
 .install-panel code { font-size: inherit; }
+
+/* A phone shows the whole command over two lines rather than scrolling it under the copy button. */
+@media (max-width: 480px) {
+  .install-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}
 .install-panel .p { color: var(--accent); user-select: none; -webkit-user-select: none; }
 .install-panel .copy { position: absolute; top: 0.625rem; right: 0.625rem; color: var(--ink-soft); }
 

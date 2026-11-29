@@ -69,7 +69,7 @@
         <div class="hero-cta rise" style="--delay: 180ms">
           <div class="cmd">
             <span class="cmd-prompt" aria-hidden="true">$</span>
-            <code id="hero-command">npx @dubusoft/toodo init</code>
+            <code id="hero-command">curl -fsSL https://toodo.dev/install.sh | bash</code>
             <button class="copy" type="button" data-copy-target="hero-command" aria-label="Copy the install command" title="Copy">
               <svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg>
             </button>
@@ -162,8 +162,8 @@
       <div class="aside-head">
         <p class="kicker rise"><span class="num">05</span><span class="rule"></span>Dori<span class="dot"></span></p>
         <h2 id="dori-title" class="h2 rise">Tell Dori the job. <span class="soft">It follows the work to the merge.</span></h2>
-        <p class="lede rise">Dori is the always-on agent that ships with Toodo. You write to it in the Toodo chat; it opens a lane for each job, a coding-agent session in its own worktree, links the lane to a task, and posts progress in that task's thread. A lane closes only when the work is actually done: the pull request merged, the issue closed, the version published.</p>
-        <p class="release-note rise"><span class="pill">Next release</span>Coming with the next Toodo release. Try it now on the dev channel, <code>npx @dubusoft/toodo@dev init</code>.</p>
+        <p class="lede rise">Dori is the always-on agent that works beside Toodo. You write to it in the Toodo chat; it opens a lane for each job, a coding-agent session in its own worktree, links the lane to a task, and posts progress in that task's thread. A lane closes only when the work is actually done: the pull request merged, the issue closed, the version published.</p>
+        <p class="release-note rise"><span class="pill">From source</span>Dori runs from a source checkout of Toodo, with omo and hc installed; the one-command install runs Toodo without it.</p>
         <p class="caption rise"><a href="https://github.com/Dubusoft/toodo/tree/dev/dori">Read about Dori</a></p>
       </div>
       <div class="dori-col">
@@ -189,12 +189,12 @@
         <p class="kicker rise"><span class="num">06</span><span class="rule"></span>Remote access<span class="dot"></span></p>
         <h2 id="remote-title" class="h2 rise">Your Toodo, away from home. <span class="soft">At an address of your own.</span></h2>
         <p class="lede rise">Turn on remote access on the machine that runs Toodo and its web app answers at <code>https://&lt;handle&gt;.toodo.dev</code>, on your phone or any other browser. You need no domain or Cloudflare account of your own: a Toodo account on toodo.dev holds the handle and approves the machine.</p>
-        <p class="release-note rise"><span class="pill">Next release</span>Turning it on from the server comes with the next Toodo release, and works on the dev channel now. You can create your account today.</p>
+        <p class="release-note rise">Turn it on in the web app's Settings, under Remote access.</p>
       </div>
       <div class="card remote-card rise" style="--delay: 80ms">
         <ol class="steps">
           <li><b>Create an account</b><p>Sign up on toodo.dev and reserve a handle, one per account.</p></li>
-          <li><b>Turn it on</b><p>In Settings &gt; Machines &amp; accounts, turn on remote access; Toodo shows a code.</p></li>
+          <li><b>Turn it on</b><p>In the web app's Settings, turn on remote access; Toodo shows a code.</p></li>
           <li><b>Approve the machine</b><p>Check that toodo.dev shows the same code and approve. Your web app is then online at your handle's address.</p></li>
         </ol>
         <div class="remote-cta">
@@ -241,23 +241,21 @@
     <section id="install" class="closing" aria-labelledby="install-title">
       <div class="container closing-inner">
         <h2 id="install-title" class="h2 rise">One command.</h2>
-        <p class="lede rise">Install the server, open the web app it prints, and plan your first task. Your coding agents are registered on the way.</p>
+        <p class="lede rise">Install the server, open the web app it prints, and plan your first task. It also prints the commands that connect your coding agents.</p>
         <div class="install rise" data-tabs>
           <div class="install-tabs" role="tablist" aria-label="Install method">
-            <button type="button" role="tab" id="tab-npx" aria-controls="panel-npx" aria-selected="true">npx</button>
-            <button type="button" role="tab" id="tab-global" aria-controls="panel-global" aria-selected="false" tabindex="-1">npm, as a service</button>
+            <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="true">Install script</button>
+            <button type="button" role="tab" id="tab-npx" aria-controls="panel-npx" aria-selected="false" tabindex="-1">npm</button>
           </div>
-          <div class="install-panel" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx">
+          <div class="install-panel" role="tabpanel" id="panel-script" aria-labelledby="tab-script">
+            <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://toodo.dev/install.sh | bash</code></pre>
+            <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          </div>
+          <div class="install-panel" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx" hidden>
             <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo init</code></pre>
             <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the npx command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
-          <div class="install-panel" role="tabpanel" id="panel-global" aria-labelledby="tab-global" hidden>
-            <pre><code id="install-global"><span class="p" aria-hidden="true">$ </span>npm i -g @dubusoft/toodo
-<span class="p" aria-hidden="true">$ </span>toodo init
-<span class="p" aria-hidden="true">$ </span>toodo service install</code></pre>
-            <button class="copy" type="button" data-copy-target="install-global" aria-label="Copy the npm commands" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
-          </div>
-          <p class="install-meta">Linux (x64, arm64) or macOS, with Node.js 18 or later. <code>toodo service install</code> keeps the server running with systemd or launchd.</p>
+          <p class="install-meta">Linux (x86_64, aarch64, glibc or musl) or macOS. The script checks the download's SHA-256 and keeps the server running with systemd or launchd. To read it first: <code>curl -fsSLO https://toodo.dev/install.sh</code>, then <code>bash install.sh</code>.</p>
         </div>
         <div class="hero-cta closing-cta rise">
           <a class="btn btn--primary" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Read the quickstart</a>
