@@ -1,17 +1,21 @@
-import { account, authenticate, logout, renew, session, signedIn } from "./accounts.ts";
+import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
+import type { AccountSessionReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
+import type { User } from "./accounts.ts";
 import { cloudflare } from "./cloudflare.ts";
 import type { CloudflareConfig, CloudflareFetch } from "./cloudflare.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { adminView, checkMachine, handleName, Handles, machineHandle, owned, reserve } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
+import { begin, finish, providers } from "./oauth.ts";
+import type { OAuthConfig } from "./oauth.ts";
 import { status, Store } from "./store.ts";
 import type { D1, HandleRow } from "./store.ts";
 
-type Env = CloudflareConfig & {
+type Env = CloudflareConfig & OAuthConfig & {
   readonly DB: D1;
   readonly ASSETS: Pick<Fetcher, "fetch">;
-  readonly SERVICE_ORIGIN: string;
   readonly REMOTE_SUFFIX: string;
   readonly ADMIN_TOKEN?: string;
 };
@@ -49,6 +53,24 @@ async function home(request: Request, env: Env, store: Store, handles: Handles):
   return new Response(page.body, { status: page.status, statusText: page.statusText, headers: reply });
 }
 
+function signInProvider(name: string): SignInProvider | null {
+  return SIGN_IN_PROVIDERS.find(provider => provider === name) ?? null;
+}
+
+/** `GET /api/v1/account/session`: answers signed out as well, so a page can draw its header without an error. */
+async function accountSession(store: Store, request: Request, env: Env): Promise<Response> {
+  let user: User | null = null;
+  if (signedIn(request)) {
+    try {
+      user = await session(store, request);
+    } catch (error) { // no-excuse-ok: catch (an expired session reads as signed out)
+      if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
+    }
+  }
+  const reply: AccountSessionReply = { account: user && await account(store, user), providers: providers(env) };
+  return json(reply, 200, user ? await renew(store, request) : new Headers());
+}
+
 export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000) }: {
   readonly send?: CloudflareFetch;
   readonly now?: () => number;
@@ -72,10 +94,21 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             }));
           case "POST /connect/token":
             return json(await poll(store, text(await body(request), "deviceCode", 64)));
-          case "POST /account/signup":
-          case "POST /account/login":
+          case "GET /account/session":
+            return await accountSession(store, request, env);
+        }
+
+        const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);
+        const provider = signInProvider(auth?.[1] ?? "");
+        if (auth) {
+          if (provider && !auth[2] && method === "POST") {
             origin(request, env.SERVICE_ORIGIN);
-            return await authenticate(store, request, { signup: route === "/account/signup", ip });
+            return await begin(store, request, env, provider, ip);
+          }
+          if (provider && auth[2] && method === (provider === "apple" ? "POST" : "GET")) {
+            return await finish(store, request, env, provider, send);
+          }
+          throw new ApiError("not_found", "Endpoint not found.");
         }
 
         if (route.startsWith("/remote/") || route === "/remote") {
@@ -130,6 +163,12 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             case "POST /account/logout":
               await emptyBody(request);
               return await logout(store, request);
+            case "DELETE /account/identities/google":
+            case "DELETE /account/identities/apple": {
+              await emptyBody(request);
+              await disconnect(store, user, route.endsWith("/apple") ? "apple" : "google");
+              return json(ok);
+            }
             case "POST /handles":
               return json(await reserve(store, {
                 name: handleName(text(await body(request), "handle", 32)), userId: user.id, suffix: env.REMOTE_SUFFIX,

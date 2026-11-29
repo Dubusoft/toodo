@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy | Toodo</title>
+  <meta name="description" content="What toodo.dev keeps about your Toodo account and why.">
+  <link rel="canonical" href="https://toodo.dev/privacy/">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/remote-access.css">
+</head>
+<body>
+  <div class="container access-shell privacy">
+    <header class="access-header"><a class="brand" href="/?home">Toodo</a></header>
+    <main>
+      <h1 class="h2">Privacy</h1>
+      <p class="lede">toodo.dev runs Toodo accounts for remote access. This page says what it keeps and why. Toodo itself runs on your own machine, and your tasks never pass through toodo.dev except as traffic your machine serves at your handle's address.</p>
+
+      <h2>What we keep</h2>
+      <ul>
+        <li><b>Your sign-in.</b> When you sign in with Google or Apple, we keep the account identifier the provider gives us, the email address it has verified, and your name if it sends one. Apple can give us a private relay address instead of your email. We never receive or keep a password.</li>
+        <li><b>Your session.</b> A cookie keeps your browser signed in for up to 30 days of inactivity. We keep only a digest of it, and signing out deletes it.</li>
+        <li><b>Your handle and machine.</b> The handle you reserve, its public address, whether remote access is on, the name of the machine you approved, and a digest of that machine's token.</li>
+        <li><b>Abuse limits.</b> Your IP address counts sign-in attempts and other requests for up to an hour, so that one address cannot flood the service.</li>
+      </ul>
+
+      <h2>How we use it</h2>
+      <p>Only to sign you in, route your handle's address to your machine, and keep the service safe. We do not sell it, show you ads, or share it with anyone beyond the services below.</p>
+
+      <h2>Services we rely on</h2>
+      <ul>
+        <li><b>Google and Apple</b> confirm who you are when you sign in with them, under their own privacy policies.</li>
+        <li><b>Cloudflare</b> hosts toodo.dev and its database and carries your handle's traffic through a tunnel to your machine.</li>
+      </ul>
+
+      <h2>Your choices</h2>
+      <p>You can disconnect a sign-in method while another one remains, release your handle, or sign out at any time from your account page. To delete your account and everything above, write to <a href="mailto:contact@dubusoft.com">contact@dubusoft.com</a> from the email address of your sign-in.</p>
+
+      <p class="access-legal">Toodo is made by <a href="https://dubusoft.com">Dubusoft</a>. Last updated November 29, 2026.</p>
+    </main>
+  </div>
+</body>
+</html>

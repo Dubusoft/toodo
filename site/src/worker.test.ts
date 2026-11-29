@@ -1,6 +1,7 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import type { ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
-import { admin, creds, fixture, landing } from "./test-fixture.ts";
+import type { AccountSessionReply, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
+import { admin, fixture, landing, migrations, origin } from "./test-fixture.ts";
 
 type Fixture = ReturnType<typeof fixture>;
 const adminHeader = { Authorization: `Bearer ${admin}` };
@@ -26,17 +27,162 @@ async function machine(f: Fixture) {
   return { cookie, auth: await authorize(f, cookie, "workshop") };
 }
 
-test("signup normalizes email and sets a protected session, which logout revokes", async () => {
+const accountOf = async (f: Fixture, cookie: Record<string, string>) => (await f.request("/account", { headers: cookie })).json();
+
+test("Google sign-in creates an account with a protected session, which logout revokes", async () => {
   using f = fixture();
-  const signup = await f.post("/account/signup", { ...creds, email: " Owner@EXAMPLE.COM " });
-  expect(signup.status).toBe(201);
-  const header = signup.headers.get("Set-Cookie") ?? "";
-  expect(header).toMatch(/^__Host-toodo_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=2592000$/);
-  const cookie = { Cookie: header.split(";")[0] ?? "" };
-  expect(await (await f.request("/account", { headers: cookie })).json()).toEqual({ email: creds.email, handles: [] });
+  const { query, location, response, state } = await f.begin("google");
+  expect(response.status).toBe(303);
+  expect(location.origin + location.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+  expect(Object.fromEntries(query)).toMatchObject({ client_id: "google-client", response_type: "code", scope: "openid email profile",
+    redirect_uri: `${origin}/api/v1/auth/google/callback`, code_challenge_method: "S256", state });
+  expect(response.headers.getSetCookie()).toEqual([
+    `__Host-toodo_oauth=${state}; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=600`,
+  ]);
+  const signed = await f.signIn({ email: "Owner@Example.com", name: "Owner" });
+  expect(signed.response.status).toBe(303);
+  expect(signed.location).toBe(`${origin}/account/`);
+  expect(signed.response.headers.getSetCookie()).toEqual([
+    "__Host-toodo_oauth=; HttpOnly; Secure; SameSite=None; Path=/; Max-Age=0",
+    expect.stringMatching(/^__Host-toodo_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=2592000$/),
+  ]);
+  const cookie = signed.cookie ?? {};
+  expect(await accountOf(f, cookie)).toEqual({
+    identities: [{ provider: "google", email: "owner@example.com", name: "Owner" }], handles: [],
+  });
   expect((await f.post("/account/logout", undefined, cookie)).headers.get("Set-Cookie")).toContain("Max-Age=0");
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
-  expect((await f.post("/account/login", creds)).headers.get("Set-Cookie")).toMatch(/^__Host-toodo_session=/);
+  const again = await f.signIn();
+  expect(await accountOf(f, again.cookie ?? {})).toMatchObject({ identities: [{ provider: "google" }] });
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
+});
+
+test("the session endpoint answers signed out too and lists only configured providers", async () => {
+  using f = fixture();
+  const signedOut = await f.request("/account/session");
+  expect(signedOut.status).toBe(200);
+  expect(await signedOut.json<AccountSessionReply>()).toEqual({ account: null, providers: ["google", "apple"] });
+  const cookie = await f.signUp();
+  expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>()).toEqual({
+    account: { identities: [{ provider: "google", email: "owner@example.com", name: null }], handles: [] },
+    providers: ["google", "apple"],
+  });
+  expect(await (await f.request("/account/session", { headers: { Cookie: `__Host-toodo_session=${"0".repeat(64)}` } })).json())
+    .toMatchObject({ account: null });
+});
+
+test("Apple signs in with a signed client secret, keeps the first name it sends, and private relay addresses", async () => {
+  using f = fixture();
+  const { query, location } = await f.begin("apple");
+  expect(location.origin + location.pathname).toBe("https://appleid.apple.com/auth/authorize");
+  expect(Object.fromEntries(query)).toMatchObject({ client_id: "dev.toodo.test", scope: "name email", response_mode: "form_post" });
+  expect(query.has("code_challenge")).toBe(false);
+  const relay = { provider: "apple", subject: "001234.apple", email: "x7k2@privaterelay.appleid.com" } as const;
+  const first = await f.signIn(relay, { user: JSON.stringify({ name: { firstName: "Ada", lastName: "Lovelace" }, email: relay.email }) });
+  expect(first.location).toBe(`${origin}/account/`);
+  expect(f.providers.exchanges).toEqual(["apple"]);
+  const later = await f.signIn(relay);
+  expect(await accountOf(f, later.cookie ?? {})).toEqual({
+    identities: [{ provider: "apple", email: relay.email, name: "Ada Lovelace" }], handles: [],
+  });
+  expect((await f.post("/handles", { handle: "workshop" }, later.cookie ?? {})).status).toBe(201);
+});
+
+test("the same email from another provider makes a separate account, and an unverified email is not kept", async () => {
+  using f = fixture();
+  const google = await f.signIn({ subject: "g-1", email: "shared@example.com" });
+  const apple = await f.signIn({ provider: "apple", subject: "a-1", email: "shared@example.com" });
+  expect(await accountOf(f, google.cookie ?? {})).toMatchObject({ identities: [{ provider: "google" }] });
+  expect(await accountOf(f, apple.cookie ?? {})).toMatchObject({ identities: [{ provider: "apple", email: "shared@example.com" }] });
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 2 });
+  expect((await f.post("/handles", { handle: "workshop" }, google.cookie ?? {})).status).toBe(201);
+  expect(await accountOf(f, apple.cookie ?? {})).toMatchObject({ handles: [] });
+  const unverified = await f.signIn({ subject: "g-2", email: "someone@example.com", verified: false });
+  expect(await accountOf(f, unverified.cookie ?? {})).toMatchObject({ identities: [{ provider: "google", email: null }] });
+});
+
+test("a signed-in account connects another provider only on request and always keeps one to sign in with", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("owner");
+  // Apple posts its answer cross-site, so the session cookie does not come along: the state names the account.
+  const linked = await f.signIn({ provider: "apple", subject: "a-owner" }, { cookie, fields: { intent: "link" } });
+  expect(linked.location).toBe(`${origin}/account/`);
+  expect(linked.cookie).toBeNull();
+  expect(await accountOf(f, cookie)).toMatchObject({ identities: [{ provider: "google" }, { provider: "apple" }] });
+  const viaApple = await f.signIn({ provider: "apple", subject: "a-owner" });
+  expect(await accountOf(f, viaApple.cookie ?? {})).toMatchObject({ identities: [{ provider: "google" }, { provider: "apple" }] });
+
+  const other = await f.signUp("other");
+  const taken = await f.signIn({ provider: "apple", subject: "a-owner" }, { cookie: other, fields: { intent: "link" } });
+  expect(taken.location).toBe(`${origin}/account/?error=taken`);
+  const second = await f.signIn({ subject: "another-google" }, { cookie, fields: { intent: "link" } });
+  expect(second.location).toBe(`${origin}/account/?error=connected`);
+  expect((await f.form("/auth/apple", { intent: "link" })).status).toBe(401);
+
+  const remove = (provider: string, headers: Record<string, string>) => f.request(`/account/identities/${provider}`, { method: "DELETE", headers });
+  expect((await remove("apple", cookie)).status).toBe(200);
+  expect((await remove("apple", cookie)).status).toBe(404);
+  expect((await remove("google", cookie)).status).toBe(409);
+  expect(await accountOf(f, cookie)).toMatchObject({ identities: [{ provider: "google" }] });
+});
+
+test("a sign-in is refused without its browser's state, once used, when cancelled, or with a wrong ID token", async () => {
+  using f = fixture();
+  const started = await f.begin("google");
+  const state = started.query.get("state") ?? "";
+  const answer = (code: string, cookie = `__Host-toodo_oauth=${state}`) => f.callback("google", { state, code }, { Cookie: cookie });
+  const claims = { iss: "https://accounts.google.com", aud: "google-client", sub: "x", exp: f.now() + 600,
+    nonce: started.query.get("nonce") };
+  const challenge = started.query.get("code_challenge");
+  const refused = async (response: Response, reason: string) => {
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe(`${origin}/account/?error=${reason}`);
+    expect(response.headers.getSetCookie().some(line => line.startsWith("__Host-toodo_session="))).toBe(false);
+  };
+  await refused(await answer(f.grant("google", claims, challenge), `__Host-toodo_oauth=${"1".repeat(64)}`), "expired");
+  await refused(await answer(f.grant("google", { ...claims, nonce: "forged" }, challenge)), "failed");
+  await refused(await answer(f.grant("google", claims, challenge)), "expired");
+
+  for (const wrong of [{ aud: "another-client" }, { iss: "https://evil.example" }, { exp: f.now() }]) {
+    const next = await f.begin("google");
+    const code = f.grant("google", { ...claims, nonce: next.query.get("nonce"), ...wrong }, next.query.get("code_challenge"));
+    await refused(await f.callback("google", { state: next.state, code }, { Cookie: `__Host-toodo_oauth=${next.state}` }), "failed");
+  }
+  const cancelled = await f.begin("apple");
+  await refused(await f.callback("apple", { state: cancelled.state, error: "user_cancelled_authorize" },
+    { Cookie: `__Host-toodo_oauth=${cancelled.state}` }), "cancelled");
+  const expired = await f.begin("google");
+  f.advance(600);
+  await refused(await f.callback("google", { state: expired.state, code: "x" }, { Cookie: `__Host-toodo_oauth=${expired.state}` }), "expired");
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 0 });
+});
+
+test("sign-in starts only from the service origin, for a configured provider, and carries a device code through", async () => {
+  using f = fixture();
+  expect((await f.form("/auth/google", {}, { Origin: "https://elsewhere.test" })).status).toBe(403);
+  expect((await f.form("/auth/github", {})).status).toBe(404);
+  expect((await f.request("/auth/google/callback", { method: "POST", input: {} })).status).toBe(404);
+  const request = await device(f);
+  const signed = await f.signIn({}, { fields: { code: request.userCode.toLowerCase() } });
+  expect(signed.location).toBe(`${origin}/connect/?code=${request.userCode}`);
+  const ignored = await f.signIn({ subject: "b" }, { fields: { code: "../../evil" } });
+  expect(ignored.location).toBe(`${origin}/account/`);
+});
+
+test("the sign-in migration keeps accounts and their handles and signs browsers out", () => {
+  const db = new Database(":memory:");
+  db.run("PRAGMA foreign_keys = ON");
+  db.exec(migrations[0] ?? "");
+  db.run("INSERT INTO users (id, email, salt, password_hash) VALUES (7, 'old@example.com', 's', 'h')");
+  db.run("INSERT INTO sessions VALUES ('t', 7, 99)");
+  db.run("INSERT INTO handles (handle, hostname, user_id, status) VALUES ('workshop', 'workshop.toodo.dev', 7, 'active')");
+  // D1 applies a migration in one transaction.
+  db.transaction(() => db.exec(migrations[1] ?? ""))();
+  expect(db.query("SELECT * FROM users").all()).toEqual([{ id: 7 }]);
+  expect(db.query("SELECT user_id FROM sessions").all()).toEqual([]);
+  expect(db.query("SELECT user_id FROM handles").all()).toEqual([{ user_id: 7 }]);
+  expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  db.close();
 });
 
 test("the home page sends a signed-in account to its online handle and shows the landing page otherwise", async () => {
@@ -78,17 +224,11 @@ test("a session in use slides to 30 days from its last day of use", async () => 
   expect((await f.page("/", cookie)).headers.get("Set-Cookie")).toBeNull();
 });
 
-test("failed logins block the correct password in the same IP and email window", async () => {
+test("sign-in starts are limited per address", async () => {
   using f = fixture();
-  await f.signUp();
-  for (let i = 0; i < 5; i++) {
-    const wrong = await f.post("/account/login", { ...creds, password: "wrong password" });
-    expect(wrong.status).toBe(401);
-  }
-  expect((await f.post("/account/login", creds)).status).toBe(429);
-  expect((await f.post("/account/login", creds, { "CF-Connecting-IP": "192.0.2.2" })).status).toBe(200);
-  f.advance(900);
-  expect((await f.post("/account/login", creds)).status).toBe(200);
+  for (let i = 0; i < 20; i++) expect((await f.begin("google")).response.status).toBe(303);
+  expect((await f.begin("google")).response.status).toBe(429);
+  expect((await f.begin("google", {}, { "CF-Connecting-IP": "192.0.2.2" })).response.status).toBe(303);
 });
 
 test("cross-origin cookie writes and oversized or malformed inputs are refused", async () => {
@@ -98,13 +238,13 @@ test("cross-origin cookie writes and oversized or malformed inputs are refused",
   expect((await f.post("/account/logout", undefined, { ...cookie, Origin: "null" })).status).toBe(403);
   expect((await f.post("/connect", { machine: "a".repeat(4096) })).status).toBe(400);
   expect((await f.post("/connect", ["Workshop"])).status).toBe(400);
-  expect(await (await f.request("/account", { headers: cookie })).json()).toEqual({ email: creds.email, handles: [] });
+  expect(await accountOf(f, cookie)).toMatchObject({ handles: [] });
 });
 
 test("reservation rejects invalid and reserved names, enforces uniqueness and quarantines the released origin", async () => {
   using f = fixture();
   const owner = await f.signUp();
-  const other = await f.signUp("other@example.com");
+  const other = await f.signUp("other");
   for (const handle of ["a--b", "www"]) expect((await f.post("/handles", { handle }, owner)).status).toBe(400);
   expect((await f.post("/handles", { handle: "workshop" }, owner)).status).toBe(201);
   expect((await f.post("/handles", { handle: "another" }, owner)).status).toBe(409);
@@ -112,8 +252,7 @@ test("reservation rejects invalid and reserved names, enforces uniqueness and qu
   expect((await f.request("/handles/workshop", { method: "DELETE", headers: owner })).status).toBe(200);
   f.advance(30 * 86400 - 1);
   // The browser session expires with the quarantine; start a new one.
-  const login = await f.post("/account/login", { ...creds, email: "other@example.com" });
-  const renewed = { Cookie: login.headers.get("Set-Cookie")?.split(";")[0] ?? "" };
+  const renewed = await f.signUp("other");
   expect((await f.post("/handles", { handle: "workshop" }, renewed)).status).toBe(409);
   f.advance(1);
   expect((await f.post("/handles", { handle: "workshop" }, renewed)).status).toBe(201);

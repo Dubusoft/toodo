@@ -48,3 +48,20 @@
 #status[data-error] { color: var(--st-blocked); }
 .access-shell dialog { margin: auto; width: min(calc(100% - 2 * var(--gutter)), var(--measure)); color: var(--ink); }
 .access-shell dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.provider-buttons { display: grid; gap: var(--space-3); margin-bottom: var(--space-4); }
+.provider-buttons form { display: block; }
+.access-shell .provider-button { width: 100%; min-height: 3rem; justify-content: center; font-weight: 600; }
+.provider-logo { width: 1.25rem; height: 1.25rem; flex: none; }
+.access-card .auth-switch { margin: 0; color: var(--ink-soft); }
+.sign-in-methods { margin-top: var(--space-6); }
+.sign-in-methods h3 { margin: 0 0 var(--space-3); font-size: 1.0625rem; }
+.sign-in-methods ul { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; width: 100%; }
+.sign-in-methods li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3);
+  padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+.sign-in-methods li form { display: block; }
+.access-legal { margin-top: var(--space-8); font-size: var(--text-sm); }
+.privacy h2 { margin: var(--space-7) 0 var(--space-3); font-size: 1.25rem; }
+.privacy ul { padding-left: 1.25rem; }
+.privacy li { margin-bottom: var(--space-3); color: var(--ink-mid); }
+.privacy main > p:not(.lede) { color: var(--ink-mid); }
+.access-legal a { color: var(--ink-soft); }

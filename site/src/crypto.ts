@@ -26,13 +26,3 @@ export function equalDigest(first: string, second: string): boolean {
   for (let index = 0; index < 64; index++) difference |= first.charCodeAt(index) ^ second.charCodeAt(index);
   return difference === 0;
 }
-
-export async function passwordHash(password: string, salt: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", encode.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", iterations: 100_000, salt: encode.encode(salt) },
-    key,
-    256,
-  );
-  return hex(new Uint8Array(bits));
-}

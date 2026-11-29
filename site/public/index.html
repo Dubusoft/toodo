@@ -13,6 +13,7 @@
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
   <script>document.documentElement.classList.add("js")</script>
+  <script type="module" src="/account-nav.js"></script>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Toodo">
   <meta property="og:url" content="https://toodo.dev/">
@@ -52,7 +53,10 @@
         <a href="https://github.com/Dubusoft/toodo/tree/main/docs">Docs</a>
       </nav>
       <div class="nav-actions">
-        <a class="btn btn--ghost btn--sm" href="/account/" aria-label="Remote access account">Account</a>
+        <div class="account-nav" id="account-nav">
+          <a class="btn btn--quiet btn--sm" href="/account/?mode=signin">Sign in</a>
+          <a class="btn btn--ghost btn--sm" href="/account/?mode=signup">Sign up</a>
+        </div>
         <a class="btn btn--ghost btn--sm btn--icon" href="https://github.com/Dubusoft/toodo" aria-label="Toodo on GitHub"><svg class="icon"><use href="#icon-github"/></svg><span class="nav-gh-label">GitHub</span></a>
         <a class="btn btn--primary btn--sm" href="#install">Install</a>
       </div>
@@ -277,6 +281,7 @@
         <a href="https://github.com/Dubusoft/toodo/tree/main/docs">Docs</a>
         <a href="/account/">Account</a>
         <a href="https://github.com/Dubusoft/toodo/releases">Releases</a>
+        <a href="/privacy/">Privacy</a>
         <a href="https://github.com/Dubusoft/toodo">GitHub</a>
         <a href="https://github.com/Dubusoft/toodo/blob/main/LICENSE">License</a>
       </nav>

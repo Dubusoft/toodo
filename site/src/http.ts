@@ -25,21 +25,22 @@ export const ok = { ok: true } satisfies OkReply;
 
 const bodyLimit = 4096;
 
-export async function body(request: Request): Promise<Record<string, unknown>> {
-  if (request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
-    throw new ApiError("bad_request", "Send a JSON object.");
-  }
-  if (Number(request.headers.get("Content-Length")) > bodyLimit || !request.body) {
+function contentType(request: Request): string | undefined {
+  return request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
+}
+
+async function read(request: Request, limit: number): Promise<Uint8Array> {
+  if (Number(request.headers.get("Content-Length")) > limit || !request.body) {
     throw new ApiError("bad_request", "Missing or oversized body.");
   }
   const reader = request.body.getReader();
-  const bytes = new Uint8Array(bodyLimit);
+  const bytes = new Uint8Array(limit);
   let length = 0;
   try {
     while (true) {
       const next = await reader.read();
       if (next.done) break;
-      if (length + next.value.byteLength > bodyLimit) {
+      if (length + next.value.byteLength > limit) {
         await reader.cancel();
         throw new ApiError("bad_request", "The body is too large.");
       }
@@ -49,13 +50,25 @@ export async function body(request: Request): Promise<Record<string, unknown>> {
   } finally {
     reader.releaseLock();
   }
+  return bytes.subarray(0, length);
+}
+
+export async function body(request: Request): Promise<Record<string, unknown>> {
+  if (contentType(request) !== "application/json") throw new ApiError("bad_request", "Send a JSON object.");
+  const bytes = await read(request, bodyLimit);
   try {
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes.subarray(0, length)));
+    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
     if (isObject(value)) return value;
   } catch (error) {
     if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error;
   }
   throw new ApiError("bad_request", "Send a valid JSON object.");
+}
+
+/** A URL-encoded form, as a browser posts it (a sign-in button, or a provider's `form_post` callback). */
+export async function form(request: Request, limit = bodyLimit): Promise<URLSearchParams> {
+  if (contentType(request) !== "application/x-www-form-urlencoded") throw new ApiError("bad_request", "Send a form.");
+  return new URLSearchParams(new TextDecoder().decode(await read(request, limit)));
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {

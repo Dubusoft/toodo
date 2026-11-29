@@ -1,7 +1,8 @@
 # toodo.dev
 
-The `toodo-dev` Cloudflare Worker serves the landing, account, and device approval
-pages from `public/`, with no frontend build. Requests under `/api/*` and for `/` go to
+The `toodo-dev` Cloudflare Worker serves the landing, account, privacy, and device
+approval pages from `public/`, with no frontend build. Accounts sign in with Google or
+Apple (`src/oauth.ts`); the header shows Sign in and Sign up, or the account's menu. Requests under `/api/*` and for `/` go to
 `src/worker.ts`: `/` sends a signed-in account whose handle is online to that handle,
 and serves the landing page through the `ASSETS` binding otherwise (`/?home` always
 shows it). The `DB` binding uses the `toodo-remote` D1 database, with migrations
@@ -19,7 +20,8 @@ npx --yes wrangler@4 dev --infer-origin-from-routes=false --var SERVICE_ORIGIN:h
 Open `http://localhost:8787/account/` (use the exact same origin as the override).
 Wrangler uses local D1 by default. Do not give local dev a production `CF_API_TOKEN`.
 Account and device approval do not require it; enable returns an upstream error without
-it. `npm run test:site` from the repository root exercises provisioning and teardown
+it. The providers redirect only to toodo.dev, so a local sign-in cannot finish; pass
+`--var GOOGLE_CLIENT_SECRET:x --var APPLE_PRIVATE_KEY:x` to show the sign-in buttons. `npm run test:site` from the repository root exercises provisioning and teardown
 with a fake Cloudflare API and SQLite running the D1 migration.
 
 ## Deploy

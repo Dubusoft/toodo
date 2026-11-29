@@ -53,10 +53,15 @@ export type EnableReply = { readonly handle: string; readonly hostname: string; 
 export type HandleStatus = "active" | "suspended";
 export type RemoteStatus = { readonly handle: string; readonly hostname: string; readonly status: HandleStatus; readonly enabled: boolean };
 
-/** Account credentials for `POST /api/v1/account/signup` and `/account/login`. */
-export type AccountCredentials = { readonly email: string; readonly password: string };
+/** The providers a browser signs in with: `POST /api/v1/auth/<provider>` starts the round trip. */
+export const SIGN_IN_PROVIDERS = ["google", "apple"] as const;
+export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
+/** A provider account that signs an account in; `email` only when the provider verified it. */
+export type AccountIdentity = { readonly provider: SignInProvider; readonly email: string | null; readonly name: string | null };
 export type AccountHandle = RemoteStatus & { readonly machine: string | null };
-export type AccountReply = { readonly email: string; readonly handles: readonly AccountHandle[] };
+export type AccountReply = { readonly identities: readonly AccountIdentity[]; readonly handles: readonly AccountHandle[] };
+/** `GET /api/v1/account/session`: the signed-in account, if any, and the providers this service offers. */
+export type AccountSessionReply = { readonly account: AccountReply | null; readonly providers: readonly SignInProvider[] };
 export type ReserveHandleRequest = { readonly handle: string };
 export type ConnectDetails = { readonly machine: string; readonly expiresAt: number };
 export type ConnectDeny = { readonly userCode: string };
