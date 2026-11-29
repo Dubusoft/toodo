@@ -4,6 +4,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { AddMachine, ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
+import { RemoteAccessPanel } from "@/components/remote-access-panel";
 import { escapeCloses } from "@/components/workspace-list";
 import { fill, useMessages } from "@/lib/i18n";
 import {
@@ -353,6 +354,7 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
       {!setup && (
         <>
+          <RemoteAccessPanel active={active} />
           {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
           {machines.error && <p role="alert" className="break-words text-destructive">{machines.error.message}</p>}
           {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}

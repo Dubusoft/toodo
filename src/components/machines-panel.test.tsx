@@ -56,6 +56,8 @@ function serve(
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
     if (path === "/api/machines/jobs") return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
+    // A server without the host has no remote access.
+    if (path === "/api/remote") return new Response(null, { status: 404 });
     expect(path).toBe("/api/machines");
     if (init?.method !== "POST") return Response.json({ ok: true, machines, jobs });
     const request = JSON.parse(String(init.body)) as MachineRequest;

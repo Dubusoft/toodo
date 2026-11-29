@@ -20,6 +20,7 @@ import { DoriConfigRoutes } from "./dori-config.ts";
 import { PairingCodes } from "./pairing.ts";
 import * as files from "./files.ts";
 import * as machines from "./machines.ts";
+import * as remote from "./remote.ts";
 import * as runnerEnroll from "./runner-enroll.ts";
 import * as push from "./push.ts";
 import * as rpc from "./rpc.ts";
@@ -44,6 +45,8 @@ export type RouterOptions = {
   readonly machines?: machines.MachineBridge;
   /** The machines jobs the supervisor sends; without it the job stream stays empty. */
   readonly machineJobs?: machines.MachineJobFeed;
+  /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
+  readonly remote?: remote.RemoteBridge;
 };
 
 /** What the server tells a request about itself: its address, whether it came from this
@@ -141,6 +144,7 @@ export function createHandler(options: RouterOptions): Handler {
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
   const machineBridge = options.machines ?? null;
   const machineJobs = options.machineJobs ?? new machines.MachineJobFeed();
+  const remoteBridge = options.remote ?? null;
 
   // Routes behind the gate, by method and path pattern.
   const routes: Array<[string, RegExp, ApiRoute]> = [
@@ -173,6 +177,8 @@ export function createHandler(options: RouterOptions): Handler {
       const decoded = segment(label!);
       return decoded === null ? NOT_FOUND() : machines.config(machineBridge, decoded);
     }],
+    ["GET", /^\/api\/remote$/, () => remote.state(remoteBridge)],
+    ["POST", /^\/api\/remote$/, (request, caller, _params, connection) => remote.change(remoteBridge, caller, connection.local, request)],
     ["GET", /^\/api\/dori\/config$/, () => doriConfig?.get() ?? NOT_FOUND()],
     ["PUT", /^\/api\/dori\/config$/, async (request) => doriConfig ? doriConfig.put(await request.text()) : NOT_FOUND()],
     ["GET", /^\/api\/backups\/export$/, () => files.exportDatabase(services)],
