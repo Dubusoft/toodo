@@ -14,7 +14,7 @@ import { doneRepos, doneSyntaxErrors } from "./signals.ts";
 import { acquireStateLock } from "./state-lock.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { briefBody, FILE_FOOTER_HEADING, prepareLaneAttachment, prepareLaneBrief, readLaneAttachmentPin, writeLaneAttachmentPin } from "./lane-files.ts";
-import { LaneFileError } from "./lane-file-contract.ts";
+import { checkLaneFilesBody, LaneFileError } from "./lane-file-contract.ts";
 import { runnerJournalHead } from "./runner/lanes-hub.ts";
 import type { LaneBriefFiles } from "./runner/protocol.ts";
 import type { RecoveryLane } from "./recover.ts";
@@ -182,19 +182,26 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
   const forFooter = { ...lane, autoClose, fileRun: { id: runId ?? deps.newFileRunId?.() ?? randomUUID(), requiredReport } };
   const worktreeRoot = (deps.runnerWorktreeRoot ?? ((label) => runnerWorktreeRoot(deps.config.stateDir, label)))(machineRunner(lane.machine));
   const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot)}`;
-  const prepare = (allowed?: readonly string[]) => prepareLaneBrief({
-    key: lane.key, stateDir: deps.config.stateDir, briefText, rawBriefText: body, requiredReport, runId: forFooter.fileRun.id, ...(allowed ? { allowed } : {}),
-  });
+  const prepare = (allowed?: readonly string[]) => {
+    const { files, notes, sources, skipped } = prepareLaneBrief({
+      key: lane.key, stateDir: deps.config.stateDir, briefText, rawBriefText: body, requiredReport, runId: forFooter.fileRun.id, ...(allowed ? { allowed } : {}),
+    });
+    if (skipped.length === 0) return { briefText, files, notes, sources };
+    // The lane learns which references stayed literal; the footer sits after every reference range, so none moves.
+    const told = `${briefText.replace(/\s*$/, "")}\n- Not attached at launch because they exceed the lane file caps, so they stay literal: ${skipped.map((p) => JSON.stringify(p)).join(", ")}. Ask the lead to attach the parts you need (\`dori attach\`) instead of working without them.\n`;
+    checkLaneFilesBody(lane.key, { briefText: told, files });
+    return { briefText: told, files, notes, sources };
+  };
   try {
-    if (!existing) return { briefText, ...prepare(), autoClose, ghIssue };
+    if (!existing) return { ...prepare(), autoClose, ghIssue };
     const pinned = readLaneAttachmentPin(deps.config.stateDir, lane.key);
     try {
-      return { briefText, ...prepare(pinned), autoClose, ghIssue };
+      return { ...prepare(pinned), autoClose, ghIssue };
     } catch (e) {
-      // Attachments that no longer pass the caps or safety checks must not keep a running lane from coming back.
+      // Attachments that no longer pass the safety checks must not keep a running lane from coming back.
       if (!(e instanceof LaneFileError) || pinned.length === 0) throw e;
       const bare = prepare([]);
-      return { briefText, ...bare, notes: [`LANE_FILES_SKIPPED ${lane.key}: relaunched without attachments (${e.message})`, ...bare.notes], autoClose, ghIssue };
+      return { ...bare, notes: [`LANE_FILES_SKIPPED ${lane.key}: relaunched without attachments (${e.message})`, ...bare.notes], autoClose, ghIssue };
     }
   } catch (e) {
     if (e instanceof LaneFileError) throw new LaunchError(e.message);

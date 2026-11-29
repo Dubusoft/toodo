@@ -116,16 +116,35 @@ test("a lane with no launch pin recovers without attachments and without re-read
   expect((await prepareLeadLaneBrief(deps, { ...f.lane, fileRun: { ...run, requiredReport: true } }, run.id, true)).files.run.requiredReport).toBe(true);
 });
 
-test("pinned attachments that outgrew the caps relaunch the lane without them, while a fresh launch still refuses", async () => {
-  const f = fixture(), deps = depsFor(newWorld(), fakeClock(0), f.stateDir), data = join(f.research, "data.md");
-  writeFileSync(data, "small"); writeFileSync(f.lane.brief, `use ${data}`);
-  writeLaneAttachmentPin(f.stateDir, f.lane.key, [realpathSync(data)]);
+test("an attachment over a cap stays literal with a note to the lead and the lane, at launch and on recovery, and the rest still ships", async () => {
+  const f = fixture(), deps = depsFor(newWorld(), fakeClock(0), f.stateDir), data = join(f.research, "data.md"), kept = join(f.research, "kept.md");
+  writeFileSync(data, "small"); writeFileSync(kept, "kept"); writeFileSync(f.lane.brief, `use ${data} and ${kept}`);
+  writeLaneAttachmentPin(f.stateDir, f.lane.key, [realpathSync(data), realpathSync(kept)]);
   writeFileSync(data, Buffer.alloc(FILE_LIMITS.fileBytes + 1));
-  const recovered = await prepareLeadLaneBrief(deps, f.lane, run.id, true);
-  expect(recovered.files.tree).toEqual({ directories: [], files: [] });
-  expect(recovered.notes[0]).toStartWith("LANE_FILES_SKIPPED lane-a: relaunched without attachments (LANE_FILE_TOO_LARGE lane-a:");
-  expect(recovered.notes.slice(1)).toEqual([notAttached(data)]);
-  await expect(prepareLeadLaneBrief(deps, f.lane, run.id)).rejects.toThrow("LANE_FILE_TOO_LARGE");
+  const skipped = `LANE_FILE_NOT_SHIPPED lane-a: ${JSON.stringify(data)} was not attached (attachment ${JSON.stringify(realpathSync(data))} is ${FILE_LIMITS.fileBytes + 1} bytes) and stays literal`;
+  for (const existing of [true, false]) {
+    const prepared = await prepareLeadLaneBrief(deps, f.lane, run.id, existing);
+    expect(prepared.files.tree.files).toEqual([file("r0001/kept.md", "kept")]);
+    expect(prepared.notes).toEqual([skipped]);
+    expect(prepared.sources).toEqual([realpathSync(kept)]);
+    expect(prepared.briefText).toEndWith(`- Not attached at launch because they exceed the lane file caps, so they stay literal: ${JSON.stringify(data)}. Ask the lead to attach the parts you need (\`dori attach\`) instead of working without them.\n`);
+  }
+});
+
+test("a directory over the file count cap stays literal instead of failing the launch, and a root or placeholder path never ships a directory", () => {
+  const f = fixture(), home = dirname(f.stateDir), many = join(f.research, "many"), small = join(f.research, "small.md");
+  mkdirSync(many); for (let i = 0; i <= FILE_LIMITS.files; i++) writeFileSync(join(many, `f${String(i).padStart(3, "0")}`), "x");
+  writeFileSync(small, "small");
+  const prepared = prepareLaneBrief({ key: "lane-a", stateDir: f.stateDir, briefText: `${many} ${small}`, requiredReport: false, runId: run.id });
+  expect(prepared.files.tree).toEqual({ directories: ["r0001"], files: [file("r0001/small.md", "small")] });
+  expect(prepared.skipped).toEqual([many]);
+  expect(prepared.notes).toEqual([`LANE_FILE_NOT_SHIPPED lane-a: ${JSON.stringify(many)} was not attached (files is ${FILE_LIMITS.files + 1}, above ${FILE_LIMITS.files}) and stays literal`]);
+  // The Toodo #1857 brief: a `<key>` placeholder once cut the reference down to the research root, every lane's output.
+  const briefText = `Hand-offs stay in ~/research/<key>/ for the lead; see ${f.research} and ${join(f.stateDir, "briefs")}/{key}.md.`;
+  mkdirSync(join(f.stateDir, "briefs"));
+  const root = prepareLaneBrief({ key: "lane-a", stateDir: f.stateDir, briefText, requiredReport: false, runId: run.id, home });
+  expect(root.files.tree).toEqual({ directories: [], files: [] });
+  expect(root.notes).toEqual([`LANE_FILE_NOT_SHIPPED lane-a: ${JSON.stringify(f.research)} is an attachment root itself, not a file or directory under it and stays literal`]);
 });
 
 test("preparation ships binary and empty directories, deduplicates overlapping references, and preserves lead spelling", () => {
@@ -182,7 +201,7 @@ test("bounded readers deterministically detect mutation and enforce exact file/t
     .toThrow(`LANE_FILE_CHANGED lane-a: attachment ${JSON.stringify(real)} changed while being read; finish writing it and launch again`);
   expect(() => two((path, n) => { if (path === real) throw new Error("EIO"); return readFileSync(path).subarray(0, n); }))
     .toThrow(`LANE_FILE_READ_FAILED lane-a: cannot read attachment ${JSON.stringify(real)}; make it readable or remove its reference and launch again`);
-  writeFileSync(source, Buffer.alloc(FILE_LIMITS.fileBytes + 1)); expect(prepare).toThrow("LANE_FILE_TOO_LARGE");
+  writeFileSync(source, Buffer.alloc(FILE_LIMITS.fileBytes + 1)); expect(prepare().files.tree.files).toEqual([]);
   validateLaneTree("lane-a", { directories: [], files: [file("a", Buffer.alloc(FILE_LIMITS.fileBytes)), file("b", Buffer.alloc(FILE_LIMITS.totalBytes - FILE_LIMITS.fileBytes))] });
   expect(() => validateLaneTree("lane-a", { directories: [], files: [file("a", Buffer.alloc(FILE_LIMITS.fileBytes)), file("b", Buffer.alloc(FILE_LIMITS.totalBytes - FILE_LIMITS.fileBytes + 1))] })).toThrow("LANE_FILES_TOO_LARGE");
 });
@@ -351,7 +370,8 @@ test("raw brief, references, and source spelling limits are measured before foot
   const missing = Object.assign(new Error("missing"), { code: "ENOENT" });
   const options = { key: f.lane.key, stateDir: f.stateDir, requiredReport: false, readers: { lstat: () => { throw missing; } } };
   expect(prepareLaneBrief({ ...options, briefText: path }).files.references).toEqual([]);
-  expect(() => prepareLaneBrief({ ...options, briefText: path + "x" })).toThrow("sourcePathBytes is 4097");
+  expect(prepareLaneBrief({ ...options, briefText: path + "x" }).notes)
+    .toEqual([`LANE_FILE_NOT_SHIPPED lane-a: ${JSON.stringify(path + "x")} was not attached (sourcePathBytes is 4097, above 4096) and stays literal`]);
 });
 
 test("required report checks recorded requirements and counts zero-byte regular files", () => {
