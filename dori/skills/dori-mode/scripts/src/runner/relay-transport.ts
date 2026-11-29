@@ -4,7 +4,7 @@ import { DEFAULT_RELAY, type Forward, loadRelayKey, RelayUplink } from "../../..
 import { type ClientSession, connectSession } from "../../../../../../src/lib/relay/session.ts";
 import { CloseCode, HOST_ID_PATTERN } from "../../../../../../src/lib/relay/wire.ts";
 import type { ConnectPollReply, ConnectRequest } from "../../../../../../src/lib/remote-access.ts";
-import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
+import { ensureRunnerDir, ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
 import { LineTransport, type Listener, type Transport } from "./transport.ts";
 
@@ -203,6 +203,9 @@ export type RelayLinkDeps = {
 export const linkRelayRunner = async (
   runnerDir: string, service: string, machine: string, deps: RelayLinkDeps,
 ): Promise<{ readonly handle: string; readonly hostId: string }> => {
+  // A machine without a runner directory yet gets it first: once approved, the token has to land somewhere.
+  ensureRunnerDir(runnerDir);
+  const dir = ensureRunnerSubdir(runnerDir, RUNNER_PATHS.relay);
   const send = deps.fetch ?? fetch;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }));
   const call = async <T>(path: string, body: unknown): Promise<T> => {
@@ -223,7 +226,6 @@ export const linkRelayRunner = async (
     const reply = await call<ConnectPollReply>("/api/v1/connect/token", { deviceCode: request.deviceCode });
     if (reply.status === "pending") continue;
     if (reply.status !== "approved") throw new Error(`RUNNER_RELAY_LINK_FAILED the sign-in was ${reply.status}`);
-    const dir = ensureRunnerSubdir(runnerDir, RUNNER_PATHS.relay);
     const link: RelayLink = { service, machineToken: reply.machineToken, handle: reply.handle };
     writeRunnerFile(join(dir, LINK_FILE), `${JSON.stringify(link, null, 2)}\n`);
     const { hostId } = await loadRelayKey(dir);

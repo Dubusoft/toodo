@@ -1,10 +1,13 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { generateKeyPair } from "../../../../../src/lib/relay/noise.ts";
 import { ClientSession, HostSession, hostIdentity, type Link, type SessionHandler } from "../../../../../src/lib/relay/session.ts";
 import { hostIdOf } from "../../../../../src/lib/relay/wire.ts";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
-import { connectRelay, parseRelayEndpoint, RELAY_LINK_PATH, relayListener } from "../src/runner/relay-transport.ts";
+import { connectRelay, linkRelayRunner, parseRelayEndpoint, readRelayLink, RELAY_LINK_PATH, relayListener } from "../src/runner/relay-transport.ts";
 import type { Transport } from "../src/runner/transport.ts";
 import { acceptOne, isRunnerEndpoint } from "../src/runner/ws-transport.ts";
 
@@ -57,6 +60,34 @@ describe("relay endpoints", () => {
   test("the endpoints file takes a private address or a relay host id, nothing else", () => {
     expect([`relay:${HOST}`, "100.101.1.2:7411", "8.8.8.8:7411", "relay:nope"].map(isRunnerEndpoint)).toEqual([true, true, false, false]);
   });
+});
+
+test("relay-link on a machine with no runner directory yet keeps the approved token, readable by the owner only", async () => {
+  const home = mkdtempSync(join(tmpdir(), "relay-link-"));
+  const runnerDir = join(home, ".dori", "runner");
+  const polls = [{ status: "pending" }, { status: "approved", machineToken: "t".repeat(64), handle: "ada-k3x9", hostname: "ada-k3x9.toodo.dev" }];
+  const asked: string[] = [];
+  const fake = (async (input: string | URL | Request) => {
+    const path = new URL(String(input)).pathname;
+    asked.push(path);
+    return Response.json(path === "/api/v1/connect"
+      ? { deviceCode: "d", userCode: "ABCD-EFGH", verificationUrl: "https://toodo.dev/connect/?code=ABCD-EFGH", expiresAt: 0, interval: 5 }
+      : polls.shift());
+  }) as typeof fetch;
+  const lines: string[] = [];
+  try {
+    const linked = await linkRelayRunner(runnerDir, "https://toodo.dev", "relay-qa", { fetch: fake, log: (line) => { lines.push(line); }, sleep: async () => {} });
+    expect(asked).toEqual(["/api/v1/connect", "/api/v1/connect/token", "/api/v1/connect/token"]);
+    expect(readRelayLink(runnerDir)).toEqual({ service: "https://toodo.dev", machineToken: "t".repeat(64), handle: "ada-k3x9" });
+    expect(statSync(join(runnerDir, "relay", "link.json")).mode & 0o777).toBe(0o600);
+    expect(lines).toEqual([
+      "RUNNER_RELAY_APPROVE code=ABCD-EFGH url=https://toodo.dev/connect/?code=ABCD-EFGH",
+      `RUNNER_RELAY_LINKED handle=ada-k3x9 hostId=${linked.hostId} endpoint=relay:${linked.hostId}`,
+    ]);
+    expect(JSON.parse(readFileSync(join(runnerDir, "relay", "relay-identity.json"), "utf8"))).toHaveProperty("signSecret");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 describe("the runner link over a relay session", () => {
