@@ -70,7 +70,7 @@ describe("machines", () => {
       { op: "login-answer", job: "job-1", value: "x".repeat(4097) },
       { op: "cancel" },
       { op: "precheck", target: "" },
-      { op: "enroll-code", label: "studio" },
+      { op: "enroll-code", label: "studio", address: "" },
       { op: "enroll-script", label: "studio", shell: "posix", token: "a".repeat(64) },
       [],
     ]) {
@@ -98,7 +98,7 @@ describe("machines", () => {
     expect((await server.fetch("GET", "/runner-enroll/script?label=studio&shell=posix")).status).toBe(401);
     const wrong = await fetch(`${server.url}/runner-enroll/script?label=studio&shell=posix`, { headers: { "x-dori-enroll": "d".repeat(64) } });
     expect(wrong.status).toBe(403);
-    const script = await fetch(`${server.url}/runner-enroll/script?label=studio&shell=posix`, { headers: { "x-dori-enroll": token } });
+    const script = await fetch(`${server.url}/runner-enroll/script?label=studio&shell=posix&address=192.168.1.30`, { headers: { "x-dori-enroll": token } });
     expect(script.status).toBe(200);
     expect(await script.text()).toBe("F='sha256:ab'\n");
     const exchange = await fetch(`${server.url}/runner-enroll/exchange?label=studio`, { method: "POST", headers: { "x-dori-enroll": token }, body: "FRAME" });
@@ -107,7 +107,7 @@ describe("machines", () => {
     expect(seen).toEqual([
       { op: "enroll-bootstrap", shell: "posix" },
       { op: "enroll-script", label: "studio", shell: "posix", token: "d".repeat(64) },
-      { op: "enroll-script", label: "studio", shell: "posix", token },
+      { op: "enroll-script", label: "studio", shell: "posix", token, address: "192.168.1.30" },
       { op: "enroll-exchange", label: "studio", token, request: "FRAME" },
     ]);
   });

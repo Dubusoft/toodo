@@ -71,7 +71,9 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
         ? { op, target: value.target, label: value.label }
         : null;
     case "enroll-code":
-      return isName(value.label) && isName(value.address) ? { op, label: value.label, address: value.address } : null;
+      if (!isName(value.label)) return null;
+      if (value.address === undefined) return { op, label: value.label };
+      return isName(value.address) ? { op, label: value.label, address: value.address } : null;
   }
 }
 

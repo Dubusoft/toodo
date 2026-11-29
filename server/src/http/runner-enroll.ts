@@ -1,6 +1,7 @@
 // `/runner-enroll/` on the core: what a computer enrolled by a pasted command (Settings > Machines & accounts > Add a
 // computer) downloads and sends. `GET /runner-enroll/install.sh` and `install.ps1` are the bootstrap scripts, which hold
-// no secret; `GET /runner-enroll/script?label=&shell=` is the runner's installer and `POST /runner-enroll/exchange?label=`
+// no secret; `GET /runner-enroll/script?label=&shell=&address=` is the runner's installer (`address`: the private IP the
+// new computer found for itself) and `POST /runner-enroll/exchange?label=`
 // its enrollment request, both behind the download token in `X-Dori-Enroll` that only the holder of the one-time code
 // can make. These routes sit outside the `/api` gate, since the new computer has no web token. The core runs nothing and
 // checks only the shape of each request: the supervisor Worker matches the token against its live codes (a mismatch is
@@ -14,6 +15,7 @@ export const ENROLL_PREFIX = "/runner-enroll/";
 
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TOKEN = /^[0-9a-f]{64}$/;
+const ADDRESS_LIMIT = 64;
 const BOOTSTRAPS: Record<string, EnrollShell> = { "install.sh": "posix", "install.ps1": "windows" };
 
 const failure = (status: number, error: string, refused = false): Response =>
@@ -51,7 +53,9 @@ export async function route(bridge: MachineBridge | null, request: Request, path
   if (name === "script") {
     const wanted = url.searchParams.get("shell");
     if (!(ENROLL_SHELLS as readonly (string | null)[]).includes(wanted)) return failure(400, "shell must be posix or windows");
-    return scriptResponse(await ask(bridge, { op: "enroll-script", ...who, shell: wanted as EnrollShell }));
+    const address = url.searchParams.get("address") ?? "";
+    if (address.length > ADDRESS_LIMIT) return failure(400, `address is longer than ${ADDRESS_LIMIT} characters`);
+    return scriptResponse(await ask(bridge, { op: "enroll-script", ...who, shell: wanted as EnrollShell, ...(address === "" ? {} : { address }) }));
   }
   const body = await request.text();
   if (new TextEncoder().encode(body).length > REQUEST_LIMIT) return failure(413, `the request is larger than ${REQUEST_LIMIT} bytes`);

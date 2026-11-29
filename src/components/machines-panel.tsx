@@ -349,6 +349,8 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
   const machines = useMachines(active && !setup);
   const jobs = useMachineJobs(active && !setup, machines.data?.jobs ?? []);
   const rows = machines.data?.machines ?? [];
+  // Add a computer makes its command when it first opens, not whenever this section shows.
+  const [adding, setAdding] = useState(false);
   return (
     <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
@@ -379,9 +381,9 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
           <p className="pt-2">{fill(t.how, { init: <code>toodo init --with-dori</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
         </details>
       ) : (
-        <details>
+        <details onToggle={(event) => event.currentTarget.open && setAdding(true)}>
           <summary className="cursor-pointer font-medium">{t.addMachine}</summary>
-          <AddMachine />
+          {adding && <AddMachine />}
         </details>
       )}
     </section>

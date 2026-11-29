@@ -54,6 +54,55 @@ test("a pasted enrollment downloads with the code's token, enrolls once, and the
   expect(runner.supervisorKey()).toBe(auth.publicKey);
 });
 
+test("a code made without an address takes the private one the first installer download sends, and keeps it", async () => {
+  const { enrollments, runner, root } = setup();
+  const enrollment = enrollments.issue("studio");
+  expect(enrollment.listen).toBeNull();
+  const token = downloadToken("studio", enrollment.code);
+  const params = { auth: runner, code: enrollment.code, label: "studio", hostId: "studio-host", expectedFingerprint: enrollment.fingerprint };
+  const request = enrollOverStdio(params) as string;
+
+  expect(() => enrollments.exchange("studio", token, request)).toThrow(EnrollRefused);
+  const missing = enrollments.script("studio", "posix", token);
+  await expect(missing).rejects.toThrow("set DORI_ADDRESS");
+  await expect(missing).rejects.not.toBeInstanceOf(EnrollRefused);
+  await expect(enrollments.script("studio", "posix", token, "8.8.8.8")).rejects.toThrow("RUNNER_LISTEN_REFUSED 8.8.8.8");
+  expect(await enrollments.script("studio", "posix", token, "192.168.1.30")).toContain("192.168.1.30:7411");
+  const again = await enrollments.script("studio", "posix", token, "10.0.0.9");
+  expect(again).toContain("192.168.1.30:7411");
+  expect(again).not.toContain("10.0.0.9");
+  expect(enrollments.exchange("studio", token, request)).toBe("studio");
+  expect(readRunnerEndpoints(join(root, "state"))).toEqual({ studio: "192.168.1.30:7411" });
+});
+
+test("the POSIX bootstrap sends DORI_ADDRESS with its installer download", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paste-enroll-boot-"));
+  dirs.push(root);
+  writeFileSync(join(root, "enroll.sh"), bootstrapScript("posix"));
+  const asked: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (request) => {
+      asked.push(new URL(request.url).search);
+      return new Response("no live enrollment code of studio matches", { status: 403 });
+    },
+  });
+  try {
+    const run = Bun.spawn(["sh", join(root, "enroll.sh")], {
+      env: { PATH: process.env.PATH, DORI_SERVER: `http://127.0.0.1:${server.port}`, DORI_LABEL: "studio", DORI_CODE: "code", DORI_FINGERPRINT: "sha256:ab", DORI_ADDRESS: "192.168.7.7" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(await run.exited).toBe(1);
+    expect(await new Response(run.stdout).text()).toContain("the supervisor reaches it at 192.168.7.7");
+    expect(await new Response(run.stderr).text()).toContain("HTTP 403");
+    expect(asked).toEqual(["?label=studio&shell=posix&address=192.168.7.7"]);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("refuses a public or empty address and the host's own label, and a code past its 10 minutes", async () => {
   const { enrollments, clock } = setup();
   expect(() => enrollments.issue("far", "8.8.8.8")).toThrow("RUNNER_LISTEN_REFUSED 8.8.8.8 is not a private IP address");
