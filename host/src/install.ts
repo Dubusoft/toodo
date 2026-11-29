@@ -1,0 +1,403 @@
+// The commands of a Toodo release install (`toodo init`, `start`, `stop`, `restart`, `status`): the release bundle, the
+// `toodo` binary in `bin/` with the web app in `web/`, is copied to ~/.local/lib/toodo and runs `toodo serve` as a
+// systemd user service on Linux, a launchd agent on macOS, or a background process with a pid file where neither is
+// available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
+// directory in ~/.config/toodo/data-dir, which `toodo` of a checkout reads as well.
+import { spawn } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import { configFromEnv, type Listen } from "../../server/src/http/config.ts";
+import { VERSION } from "../../server/src/http/version.ts";
+
+export type Env = Readonly<Record<string, string | undefined>>;
+export type Ran = { readonly code: number; readonly out: string };
+export type Run = (argv: readonly string[]) => Promise<Ran>;
+export type Manager = "systemd" | "launchd" | "process";
+
+export const UNIT = "toodo.service";
+export const LAUNCHD_LABEL = "dev.toodo.server";
+/** The first line of the files `toodo init` writes, so it never replaces a unit of a checkout (host/toodo.service). */
+export const MARKER = "# Written by toodo init; run toodo init again to change it.";
+const HEALTH_SECONDS = 30;
+
+export type Paths = {
+  readonly config: string;
+  readonly lib: string;
+  readonly unit: string;
+  readonly plist: string;
+};
+
+export const paths = (env: Env): Paths => {
+  const home = env.HOME || homedir();
+  const config = env.XDG_CONFIG_HOME || join(home, ".config");
+  return {
+    config: join(config, "toodo"),
+    lib: join(home, ".local", "lib", "toodo"),
+    unit: join(config, "systemd", "user", UNIT),
+    plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
+  };
+};
+
+export type Install = { readonly manager: Manager; readonly listen: string; readonly dataDir: string; readonly lib: string };
+
+const readText = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
+
+const writeAtomic = (path: string, text: string, mode = 0o644): void => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(`${path}.tmp`, text, { mode });
+  renameSync(`${path}.tmp`, path);
+};
+
+export const readInstall = (p: Paths): Install | undefined => {
+  const text = readText(join(p.config, "install.json"));
+  return text === undefined ? undefined : (JSON.parse(text) as Install);
+};
+
+const listenText = (listen: Listen): string => (listen.hostname.includes(":") ? `[${listen.hostname}]:${listen.port}` : `${listen.hostname}:${listen.port}`);
+
+/** The loopback URL the server answers on: a wildcard address is reached through loopback. */
+export const localUrl = (listen: string): string => {
+  const at = listen.lastIndexOf(":");
+  const host = listen.slice(0, at);
+  const local = host === "0.0.0.0" ? "127.0.0.1" : host === "[::]" ? "[::1]" : host;
+  return `http://${local}:${listen.slice(at + 1)}`;
+};
+
+const environment = (install: Install): [string, string][] => [
+  ["TOODO_DATA_DIR", install.dataDir],
+  ["TOODO_LISTEN", install.listen],
+  ["TOODO_WEB_DIR", join(install.lib, "web")],
+];
+
+const quoteUnit = (value: string): string => (/[\s"\\]/.test(value) ? `"${value.replace(/["\\]/g, "\\$&")}"` : value);
+
+export const renderUnit = (install: Install): string =>
+  [
+    MARKER,
+    "[Unit]",
+    "Description=Toodo",
+    "Wants=network-online.target",
+    "After=network-online.target",
+    "",
+    "[Service]",
+    ...environment(install).map(([name, value]) => `Environment=${quoteUnit(`${name}=${value}`)}`),
+    `ExecStart=${quoteUnit(join(install.lib, "bin", "toodo"))} serve`,
+    "Restart=on-failure",
+    "RestartSec=5",
+    "",
+    "[Install]",
+    "WantedBy=default.target",
+    "",
+  ].join("\n");
+
+const xml = (value: string): string => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+export const renderPlist = (install: Install): string => {
+  const log = xml(join(install.dataDir, "server.log"));
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<!-- ${MARKER.slice(2)} -->`,
+    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
+    `<plist version="1.0">`,
+    `<dict>`,
+    `  <key>Label</key><string>${LAUNCHD_LABEL}</string>`,
+    `  <key>ProgramArguments</key><array><string>${xml(join(install.lib, "bin", "toodo"))}</string><string>serve</string></array>`,
+    `  <key>EnvironmentVariables</key><dict>`,
+    ...environment(install).map(([name, value]) => `    <key>${name}</key><string>${xml(value)}</string>`),
+    `  </dict>`,
+    `  <key>RunAtLoad</key><true/>`,
+    `  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>`,
+    `  <key>StandardOutPath</key><string>${log}</string>`,
+    `  <key>StandardErrorPath</key><string>${log}</string>`,
+    `</dict>`,
+    `</plist>`,
+    ``,
+  ].join("\n");
+};
+
+export type Deps = {
+  readonly env: Env;
+  readonly run: Run;
+  readonly platform: string;
+  /** The running `toodo` binary; its bundle is the directory above it. */
+  readonly exe: string;
+  readonly log: (line: string) => void;
+  readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly uid: number;
+};
+
+/** The service manager `init` uses: systemd when a user manager answers, launchd on macOS, else a background process. */
+export const pickManager = async (d: Deps, noService: boolean): Promise<Manager> => {
+  if (noService) return "process";
+  if (d.platform === "darwin") return "launchd";
+  if (d.platform === "linux" && (await d.run(["systemctl", "--user", "show-environment"])).code === 0) return "systemd";
+  return "process";
+};
+
+/** Copies the bundle of the running binary to `lib`, unless it runs from there; the previous copy is replaced whole. */
+export const copyBundle = (exe: string, lib: string): void => {
+  const bundle = resolve(dirname(exe), "..");
+  if (bundle === resolve(lib)) return;
+  if (!existsSync(join(bundle, "web", "index.html"))) {
+    throw new Error(`${bundle} is not a Toodo release bundle (no web/index.html beside bin/toodo); install Toodo with its install script or npm`);
+  }
+  const staged = `${lib}.new`;
+  rmSync(staged, { recursive: true, force: true });
+  mkdirSync(join(staged, "bin"), { recursive: true });
+  cpSync(exe, join(staged, "bin", "toodo"));
+  chmodSync(join(staged, "bin", "toodo"), 0o755);
+  cpSync(join(bundle, "web"), join(staged, "web"), { recursive: true });
+  for (const file of ["LICENSE", "NOTICE.md"]) if (existsSync(join(bundle, file))) cpSync(join(bundle, file), join(staged, file));
+  const old = `${lib}.old`;
+  rmSync(old, { recursive: true, force: true });
+  if (existsSync(lib)) renameSync(lib, old);
+  renameSync(staged, lib);
+  rmSync(old, { recursive: true, force: true });
+};
+
+const pidFile = (install: Install): string => join(install.dataDir, "server.pid");
+
+const runningPid = (install: Install): number | undefined => {
+  const pid = Number(readText(pidFile(install))?.trim());
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  try {
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return undefined;
+  }
+};
+
+const must = async (d: Deps, argv: readonly string[]): Promise<void> => {
+  const ran = await d.run(argv);
+  if (ran.code !== 0) throw new Error(`${argv.join(" ")} failed (exit ${ran.code}): ${ran.out.trim()}`);
+};
+
+export const start = async (d: Deps, install: Install): Promise<void> => {
+  const p = paths(d.env);
+  switch (install.manager) {
+    case "systemd":
+      await must(d, ["systemctl", "--user", "daemon-reload"]);
+      await must(d, ["systemctl", "--user", "enable", UNIT]);
+      await must(d, ["systemctl", "--user", "restart", UNIT]);
+      return;
+    case "launchd":
+      await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
+      await must(d, ["launchctl", "bootstrap", `gui/${d.uid}`, p.plist]);
+      return;
+    case "process": {
+      if (runningPid(install) !== undefined) await stop(d, install);
+      mkdirSync(install.dataDir, { recursive: true });
+      const log = openSync(join(install.dataDir, "server.log"), "a");
+      // Its own session, so the server outlives the terminal init ran in.
+      const child = spawn(join(install.lib, "bin", "toodo"), ["serve"], {
+        env: { ...d.env, ...Object.fromEntries(environment(install)) },
+        stdio: ["ignore", log, log],
+        detached: true,
+      });
+      child.unref();
+      if (child.pid === undefined) throw new Error(`could not start ${join(install.lib, "bin", "toodo")}`);
+      writeAtomic(pidFile(install), `${child.pid}\n`);
+      return;
+    }
+  }
+};
+
+export const stop = async (d: Deps, install: Install): Promise<void> => {
+  switch (install.manager) {
+    case "systemd":
+      await must(d, ["systemctl", "--user", "stop", UNIT]);
+      return;
+    case "launchd":
+      await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
+      return;
+    case "process": {
+      const pid = runningPid(install);
+      if (pid !== undefined) {
+        process.kill(pid, "SIGTERM");
+        for (let i = 0; i < 100 && runningPid(install) !== undefined; i++) await d.sleep(100);
+        if (runningPid(install) !== undefined) throw new Error(`the server (pid ${pid}) did not stop within 10 s`);
+      }
+      rmSync(pidFile(install), { force: true });
+      return;
+    }
+  }
+};
+
+/** What the server answers wrongly, or undefined when `/api` asks for a token and `/` serves the web app. */
+export const healthProblem = async (d: Deps, base: string): Promise<string | undefined> => {
+  try {
+    const api = await d.fetch(`${base}/api/rpc/list_tasks`, { method: "POST", body: "{}", headers: { "content-type": "application/json" } });
+    if (api.status !== 401) return `POST ${base}/api/rpc/list_tasks without a token returned ${api.status}, expected 401`;
+    const page = await d.fetch(`${base}/`);
+    if (page.status !== 200) return `GET ${base}/ returned ${page.status}, expected 200 (the web app)`;
+    return undefined;
+  } catch (e) {
+    return `${base} does not answer: ${e instanceof Error ? e.message : String(e)}`;
+  }
+};
+
+const waitHealthy = async (d: Deps, base: string): Promise<string | undefined> => {
+  let problem = await healthProblem(d, base);
+  for (let i = 0; problem !== undefined && i < HEALTH_SECONDS * 2; i++) {
+    await d.sleep(500);
+    problem = await healthProblem(d, base);
+  }
+  return problem;
+};
+
+const logHint = (install: Install): string =>
+  install.manager === "systemd" ? `journalctl --user -u ${UNIT}` : `the log ${join(install.dataDir, "server.log")}`;
+
+const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
+       toodo start | stop | restart | status
+       toodo serve
+       toodo --version | --help
+
+Toodo ${VERSION}: a task tracker for planned work, used by people and coding agents.
+
+Commands:
+  init     install this release to ~/.local/lib/toodo and run it as a service: a systemd user
+           service on Linux, a launchd agent on macOS, or a background process (--no-service,
+           or where neither is available); then wait until it answers and print where to
+           open it. Run it again to update or change the address; the data stays.
+             --port N            listen on 127.0.0.1:N (default 47616)
+             --listen HOST:PORT  listen on HOST:PORT; anything beyond loopback reaches the
+                                 sign-in page from the network
+             --data-dir DIR      database, backups, and tokens (default
+                                 $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
+             --no-mcp            do not print how to connect coding agents over MCP
+  start    start the installed server
+  stop     stop it
+  restart  restart it
+  status   print whether it runs and answers; exits 0 when it does, 3 when it does not
+  serve    run the server in the foreground (what the service runs)`;
+
+const mcpHint = (base: string, dataDir: string): string[] => [
+  "Connect coding agents over MCP (the token is in the file named below):",
+  `  claude mcp add --transport http toodo ${base}/mcp --header "Authorization: Bearer $(cat ${join(dataDir, "mcp-token")})"`,
+  `  codex mcp add toodo --url ${base}/mcp --bearer-token-env-var TOODO_MCP_TOKEN   # with TOODO_MCP_TOKEN=$(cat ${join(dataDir, "mcp-token")})`,
+];
+
+export const init = async (d: Deps, argv: readonly string[]): Promise<number> => {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: {
+      port: { type: "string" },
+      listen: { type: "string" },
+      "data-dir": { type: "string" },
+      "no-service": { type: "boolean", default: false },
+      "no-mcp": { type: "boolean", default: false },
+    },
+    strict: true,
+  });
+  if (values.port !== undefined && values.listen !== undefined) throw new Error("use either --port or --listen");
+  if (values.port !== undefined && !/^\d+$/.test(values.port)) throw new Error(`--port takes a port number, got ${JSON.stringify(values.port)}`);
+  const p = paths(d.env);
+  const previous = readInstall(p);
+  const recorded = readText(join(p.config, "data-dir"))?.trim();
+  const listenValue = values.listen ?? (values.port !== undefined ? `127.0.0.1:${values.port}` : previous?.listen);
+  const config = configFromEnv((name) => {
+    if (name === "TOODO_LISTEN") return listenValue ?? d.env.TOODO_LISTEN;
+    if (name === "TOODO_DATA_DIR") return values["data-dir"] ?? d.env.TOODO_DATA_DIR ?? previous?.dataDir ?? (recorded || undefined);
+    return d.env[name];
+  });
+  const manager = await pickManager(d, values["no-service"]);
+  const install: Install = { manager, listen: listenText(config.listen), dataDir: resolve(config.dataDir), lib: p.lib };
+
+  for (const file of [p.unit, p.plist]) {
+    const text = readText(file);
+    if (text !== undefined && !text.includes(MARKER.slice(2))) {
+      throw new Error(`${file} was not written by toodo init (a checkout's toodo.service?); remove it or run Toodo from that checkout instead`);
+    }
+  }
+  const legacy = [join(dirname(p.unit), "toodo-server.service"), join(dirname(p.plist), "toodo-server.plist")].find(existsSync);
+  if (legacy) {
+    throw new Error(`${legacy} runs Toodo 1.x; move its data over and remove it first (docs/releases/v2.0.0.md, "Upgrading from 1.x")`);
+  }
+  if (previous) await stop(d, previous).catch((e: unknown) => { d.log(`toodo: stopping the previous server: ${e instanceof Error ? e.message : String(e)}`); });
+  const base = localUrl(install.listen);
+  if ((await healthProblem(d, base)) === undefined) {
+    throw new Error(`a server already answers on ${base}; stop it, or pick another address with --port or --listen`);
+  }
+
+  d.log(`Installing Toodo ${VERSION} to ${p.lib}`);
+  copyBundle(d.exe, p.lib);
+  mkdirSync(install.dataDir, { recursive: true, mode: 0o700 });
+  writeAtomic(join(p.config, "data-dir"), `${install.dataDir}\n`);
+  writeAtomic(join(p.config, "install.json"), `${JSON.stringify(install, null, 2)}\n`);
+  if (manager === "systemd") writeAtomic(p.unit, renderUnit(install));
+  if (manager === "launchd") writeAtomic(p.plist, renderPlist(install));
+  if (previous?.manager === "systemd" && manager !== "systemd") rmSync(p.unit, { force: true });
+  if (previous?.manager === "launchd" && manager !== "launchd") rmSync(p.plist, { force: true });
+
+  const how = manager === "systemd" ? `the systemd user service ${UNIT}` : manager === "launchd" ? `the launchd agent ${LAUNCHD_LABEL}` : "a background process";
+  d.log(`Starting it as ${how}`);
+  await start(d, install);
+  const problem = await waitHealthy(d, base);
+  if (problem !== undefined) {
+    d.log(`toodo: the server did not come up: ${problem}; see ${logHint(install)}`);
+    return 1;
+  }
+  const lines = [
+    "",
+    `Toodo ${VERSION} is running on ${base}`,
+    `  Web app: ${base}/ (sign in with the token in ${join(install.dataDir, "web-token")})`,
+    `  Remote access from your phone: "Turn on remote access" in the web app's Settings (Set up Dori)`,
+    `  Data: ${install.dataDir}`,
+  ];
+  if (manager === "systemd" && (await d.run(["loginctl", "show-user", d.env.USER ?? "", "--property=Linger"])).out.trim() !== "Linger=yes") {
+    lines.push(`  The service stops when you log out; keep it running with: loginctl enable-linger ${d.env.USER ?? "$USER"}`);
+  }
+  if (!values["no-mcp"]) lines.push("", ...mcpHint(base, install.dataDir));
+  for (const line of lines) d.log(line);
+  return 0;
+};
+
+const installed = (d: Deps): Install => {
+  const install = readInstall(paths(d.env));
+  if (!install) throw new Error("Toodo is not installed for this user; run toodo init first");
+  return install;
+};
+
+export const status = async (d: Deps): Promise<number> => {
+  const install = installed(d);
+  const base = localUrl(install.listen);
+  const problem = await healthProblem(d, base);
+  d.log(`Toodo ${VERSION}, run by ${install.manager === "process" ? "a background process" : install.manager}`);
+  d.log(`  ${problem === undefined ? `running on ${base}` : `not answering: ${problem}`}`);
+  d.log(`  data: ${install.dataDir}`);
+  return problem === undefined ? 0 : 3;
+};
+
+export const installCommand = async (d: Deps, command: string, argv: readonly string[]): Promise<number> => {
+  switch (command) {
+    case "init":
+      return init(d, argv);
+    case "start":
+    case "restart": {
+      const install = installed(d);
+      await start(d, install);
+      const problem = await waitHealthy(d, localUrl(install.listen));
+      if (problem !== undefined) {
+        d.log(`toodo: the server did not come up: ${problem}; see ${logHint(install)}`);
+        return 1;
+      }
+      d.log(`Toodo is running on ${localUrl(install.listen)}`);
+      return 0;
+    }
+    case "stop":
+      await stop(d, installed(d));
+      d.log("Toodo is stopped");
+      return 0;
+    case "status":
+      return status(d);
+    default:
+      d.log(USAGE);
+      return command === "--help" || command === "-h" || command === "help" ? 0 : 2;
+  }
+};

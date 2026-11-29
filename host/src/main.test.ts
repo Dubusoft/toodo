@@ -137,4 +137,10 @@ describe("environment", () => {
     expect(parseSupervisorSwitch("off")).toBe("off");
     expect(() => parseSupervisorSwitch("0")).toThrow("TOODO_SUPERVISOR must be on or off");
   });
+
+  test("a compiled binary runs without the supervisor and refuses TOODO_SUPERVISOR=on", () => {
+    expect(parseSupervisorSwitch(undefined, true)).toBe("off");
+    expect(parseSupervisorSwitch("off", true)).toBe("off");
+    expect(() => parseSupervisorSwitch("on", true)).toThrow("needs Toodo run from a checkout");
+  });
 });

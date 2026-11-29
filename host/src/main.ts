@@ -12,9 +12,16 @@ import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
 
-export const SUPERVISOR_ENTRY = new URL("../../dori/skills/dori-mode/scripts/src/supervise-worker.ts", import.meta.url);
+/** Whether this runs as the binary `bun build --compile` made rather than from a checkout. */
+export const COMPILED = import.meta.url.startsWith("file:///$bunfs/");
+
+/** A file of the repository by its path from the root. `bun build --compile` puts the bundle at the binary's root
+ * and the extra entry points under it by their path from the repository root (scripts/build-binary.sh). */
+const repositoryFile = (path: string): URL => new URL(COMPILED ? `./${path}` : `../../${path}`, import.meta.url);
+
+export const SUPERVISOR_ENTRY = repositoryFile("dori/skills/dori-mode/scripts/src/supervise-worker.ts");
 /** Dori's config file for the Settings page, loaded by URL like the Worker entry so Dori's code stays out of the host's. */
-export const DORI_CONFIG_EDIT = new URL("../../dori/skills/dori-mode/scripts/src/config-edit.ts", import.meta.url);
+export const DORI_CONFIG_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/config-edit.ts");
 
 /** The config file Dori reads (`DORI_CONFIG`, else `~/.dori/config.json`), as the core serves it. */
 export const loadDoriConfigStore = async (entry: URL = DORI_CONFIG_EDIT): Promise<DoriConfigStore> => {
@@ -90,13 +97,19 @@ export const startHost = (options: HostOptions): Host => {
   };
 };
 
-export const parseSupervisorSwitch = (value: string | undefined): "on" | "off" => {
-  if (value === undefined || value === "" || value === "on") return "on";
+/** The supervisor starts Dori's CLI from its source, which a compiled binary does not carry, so there it is off. */
+export const parseSupervisorSwitch = (value: string | undefined, compiled = false): "on" | "off" => {
+  if (value === undefined || value === "") return compiled ? "off" : "on";
+  if (value === "on" && compiled) {
+    throw new Error("TOODO_SUPERVISOR=on needs Toodo run from a checkout: the supervisor starts Dori's CLI from its source, which this binary does not carry (see dori/install.sh)");
+  }
+  if (value === "on") return "on";
   if (value === "off") return "off";
   throw new Error(`TOODO_SUPERVISOR must be on or off, got ${JSON.stringify(value)}`);
 };
 
-if (import.meta.main) {
+/** Runs the host until SIGTERM or SIGINT: `bun host/src/main.ts` in a checkout, `toodo serve` in a release. */
+export const runHost = async (): Promise<void> => {
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   // The core reads the same TOODO_* environment as toodo-server (server/src/http/config.ts).
   let config: Config;
@@ -104,7 +117,7 @@ if (import.meta.main) {
   let service: string;
   try {
     config = configFromEnv((name) => process.env[name]);
-    mode = parseSupervisorSwitch(process.env.TOODO_SUPERVISOR);
+    mode = parseSupervisorSwitch(process.env.TOODO_SUPERVISOR, COMPILED);
     service = parsePublicUrl(process.env.TOODO_REMOTE_SERVICE ?? DEFAULT_REMOTE_SERVICE);
   } catch (e) {
     console.error(`toodo: ${message(e)}`);
@@ -174,4 +187,6 @@ if (import.meta.main) {
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
-}
+};
+
+if (import.meta.main) await runHost();
