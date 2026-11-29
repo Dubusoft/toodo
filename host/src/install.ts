@@ -337,6 +337,11 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   if (legacy) {
     throw new Error(`${legacy} runs Toodo 1.x; move its data over and remove it first (docs/releases/v2.0.0.md, "Upgrading from 1.x")`);
   }
+  // The standalone dori-mode's supervisor takes the same supervisor lock in ~/.dori/state that the service's supervisor needs.
+  const standalone = join(dirname(p.unit), "dori-supervisor.service");
+  if (existsSync(standalone)) {
+    throw new Error(`${standalone} runs a standalone Dori supervisor, which Toodo's service replaces; remove it first: systemctl --user disable --now dori-supervisor.service && rm ${standalone} (docs/releases/v2.0.0.md, "From standalone dori-mode")`);
+  }
   if (!existsSync(join(resolve(dirname(d.exe), ".."), DORI_SRC)) && !existsSync(join(p.lib, DORI_SRC))) {
     throw new Error(`this release carries no Dori (no ${DORI_SRC}/ beside bin/toodo); install Toodo with its install script or npm`);
   }

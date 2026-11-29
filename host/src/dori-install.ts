@@ -5,7 +5,7 @@
 // - hc and omo with their own installers, at least the versions below; neither is shipped with Toodo
 // - Dori's dependencies in dori-src, the `dori` command in ~/.local/bin and the dori-mode skill in ~/.agents/skills
 // - this server's MCP endpoint in omo's mcp.json, so the lead and the lanes reach Toodo with no setup of their own
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { Deps } from "./install.ts";
@@ -114,6 +114,24 @@ const writeOwned = (d: Deps, path: string, text: string, mode: number): boolean 
   return true;
 };
 
+/** The package name Dori's CLI has in a checkout (dori-mode, or dori/ of this repository), as `bun link` registers it. */
+const CHECKOUT_PACKAGE = "dori-mode-scripts";
+
+/**
+ * Removes the `dori` that `bun link` put in bun's bin directory for a checkout (the standalone dori-mode installer, or
+ * dori/install.sh), with its registration: that directory often comes before ~/.local/bin on PATH, so the shell would
+ * keep running the checkout's dori instead of `command`. The checkout itself is left alone.
+ */
+const unlinkCheckoutDori = (d: Deps, home: string, command: string): void => {
+  const bunHome = d.env.BUN_INSTALL || join(home, ".bun");
+  const linked = join(bunHome, "bin", "dori");
+  if (!lstatSync(linked, { throwIfNoEntry: false })?.isSymbolicLink() || !readlinkSync(linked).includes(`/node_modules/${CHECKOUT_PACKAGE}/`)) return;
+  rmSync(linked);
+  const registered = join(bunHome, "install", "global", "node_modules", CHECKOUT_PACKAGE);
+  if (lstatSync(registered, { throwIfNoEntry: false })?.isSymbolicLink()) rmSync(registered);
+  d.log(`Removed ${linked}, the dori a checkout linked with bun link; ${command} is Dori's command now`);
+};
+
 /**
  * Sets Dori up for the bundle copied to `lib`: bun, hc, omo, Dori's dependencies, the `dori` command and the skill.
  * Returns what the service runs Dori with.
@@ -131,6 +149,7 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   await must(d, [bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"], "bun install of Dori's dependencies");
   const command = join(home, ".local", "bin", "dori");
   if (writeOwned(d, command, `#!/bin/sh\n${MARKER}\nexec ${shellWord(bun)} ${shellWord(join(scripts, "src", "cli.ts"))} "$@"\n`, 0o755)) d.log(`Linked ${command}`);
+  unlinkCheckoutDori(d, home, command);
   const skills = join(home, ".agents", "skills");
   const skill = join(skills, "dori-mode");
   if (existsSync(skill) && !lstatSync(skill).isSymbolicLink()) {
