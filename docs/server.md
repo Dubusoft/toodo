@@ -349,11 +349,25 @@ contents of `mcp-token`):
 }
 ```
 
+Claude Code and Codex take it on the command line; `toodo init` prints these with its own
+address and token file:
+
+```sh
+claude mcp add --scope user --transport http toodo http://127.0.0.1:47616/mcp --header "Authorization: Bearer $(cat ~/.local/share/toodo-server/mcp-token)"
+codex mcp add toodo --url http://127.0.0.1:47616/mcp --bearer-token-env-var TOODO_MCP_TOKEN
+export TOODO_MCP_TOKEN=$(cat ~/.local/share/toodo-server/mcp-token)   # in the shell profile Codex starts from
+```
+
+Without `--scope user`, Claude Code sees Toodo only in the directory the command ran in.
+`codex exec` refuses MCP tools that need an approval nobody can give; allow Toodo's with
+`-c mcp_servers.toodo.default_tools_approval_mode="approve"`, or the same key under
+`[mcp_servers.toodo]` in `~/.codex/config.toml`.
+
 An agent on another machine reaches the server the way a browser does: over an SSH
 tunnel to the loopback port (`ssh -L 47616:127.0.0.1:47616 <server>`). Don't point local
 agents at a public hostname; see [Off the Machine](#off-the-machine-cloudflare-tunnel-and-access).
 
-Settings > AI app connections in the web app copies this config or the MCP token alone
+Settings > AI app connections in the web app copies these commands, this config, or the MCP token alone
 ("Copy MCP token for agents"; it is not the web sign-in token), checks with **Test
 connection** that the server accepts the token it shows, and shows the server instance
 and the last request `/mcp` turned away, with its

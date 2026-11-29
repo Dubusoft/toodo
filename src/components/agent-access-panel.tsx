@@ -17,6 +17,16 @@ export function mcpConfig(info: McpServerInfo): string {
   return JSON.stringify({ mcpServers: { toodo: server } }, null, 2);
 }
 
+/** The command that adds Toodo to Claude Code for every project, as `toodo init` prints it. */
+export function claudeCommand(info: McpServerInfo): string {
+  return `claude mcp add --scope user --transport http toodo ${info.url} --header "Authorization: Bearer ${info.token ?? ""}"`;
+}
+
+/** The commands that add Toodo to Codex, which reads the token from `TOODO_MCP_TOKEN`. */
+export function codexCommand(info: McpServerInfo): string {
+  return `codex mcp add toodo --url ${info.url} --bearer-token-env-var TOODO_MCP_TOKEN\nexport TOODO_MCP_TOKEN=${info.token ?? ""}`;
+}
+
 export type ConnectionTest = { ok: boolean; message: string };
 
 /**
@@ -118,6 +128,18 @@ export function CodingAgentsCard() {
                   variant="primary"
                   label={t.copyConfig}
                   onClick={() => void copy(mcpConfig(data), t.copiedConfig)}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={t.copyClaude}
+                  onClick={() => void copy(claudeCommand(data), t.copiedClaude)}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={t.copyCodex}
+                  onClick={() => void copy(codexCommand(data), t.copiedCodex)}
                 />
                 <Button
                   size="sm"
