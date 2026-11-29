@@ -45,9 +45,21 @@ export type ConnectPollReply =
   | { readonly status: "denied" | "expired" };
 
 /** `POST /api/v1/remote/enable` with the machine token as a bearer token: the hostname's
- * connector, created or reused, carrying traffic to `http://127.0.0.1:<port>`. */
+ * connector, created or reused, carrying traffic to `http://127.0.0.1:<port>`. A handle links
+ * several machines and only its primary one serves the hostname: any other machine gets no
+ * connector (`null`) and is reached through the relay alone. */
 export type EnableRequest = { readonly port: number };
-export type EnableReply = { readonly handle: string; readonly hostname: string; readonly connector: Connector };
+export type EnableReply = { readonly handle: string; readonly hostname: string; readonly connector: Connector | null };
+
+/** One machine linked to a handle; `hostId` is its relay host id, known once it has uplinked. */
+export type LinkedMachine = { readonly id: number; readonly name: string; readonly hostId: string | null; readonly primary: boolean };
+
+/** `GET /api/v1/relay/machines` with a machine token: the machines of that machine's handle,
+ * the way one machine finds another's relay host id. `self` marks the asking machine. */
+export type RelayMachinesReply = {
+  readonly handle: string;
+  readonly machines: readonly (LinkedMachine & { readonly self: boolean })[];
+};
 
 /** `GET /api/v1/remote` with the machine token: the handle as the service sees it. */
 export type HandleStatus = "active" | "suspended";
@@ -59,7 +71,9 @@ export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 /** A provider account that signs an account in; `email` only when the provider verified it. */
 export type AccountIdentity = { readonly provider: SignInProvider; readonly email: string | null; readonly name: string | null };
 export type AccountHandle = RemoteStatus & {
+  /** The primary machine's name. */
   readonly machine: string | null;
+  readonly machines: readonly LinkedMachine[];
   /** Whether the handle's address answers now: remote access is on and the machine's connector is connected. */
   readonly online: boolean;
 };
@@ -105,6 +119,8 @@ export type RemoteAccessState =
   /** Signed in with a handle; the connector does not run. */
   | { readonly state: "stopped"; readonly handle: string; readonly url: string }
   | { readonly state: "starting" | "online"; readonly handle: string; readonly url: string }
+  /** Remote access is on, but another machine of the handle serves its address: this one is reached through the relay. */
+  | { readonly state: "relay"; readonly handle: string; readonly url: string }
   | { readonly state: "failed"; readonly handle: string | null; readonly url: string | null; readonly error: string };
 
 export type RemoteAccessView = RemoteAccessState & {

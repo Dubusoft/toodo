@@ -64,19 +64,33 @@ function active(row: HandleRow): void {
   if (!registered(row)) throw new ApiError("not_found", "Handle not found.");
 }
 
+/** A machine linked to a handle, as the handle's lock reads it. */
+export type Machine = { readonly id: number; readonly primary: boolean };
+type MachineRow = { readonly id: number; readonly is_primary: number };
+
 export async function machineHandle(store: Store, token: string) {
   if (!secretPattern.test(token)) throw new ApiError("unauthorized", "A valid machine token is required.");
   const digest = await hash(token);
-  const row = await store.sql(`SELECT handles.* FROM handles JOIN machines USING (handle) WHERE token_hash = ?`,
+  const row = await store.sql(`SELECT handles.* FROM handles JOIN machine_links USING (handle) WHERE token_hash = ?`,
     digest).first<HandleRow>();
   if (!row || !registered(row)) throw new ApiError("unauthorized", "A valid machine token is required.");
   return { row, digest };
 }
 
-export async function checkMachine(store: Store, name: string, digest: string): Promise<void> {
-  if (!await store.sql("SELECT 1 FROM machines WHERE handle = ? AND token_hash = ?", name, digest).first()) {
-    throw new ApiError("unauthorized", "A valid machine token is required.");
-  }
+/** The machine of the handle that holds the token digest, read again under the handle's lock. */
+export async function checkMachine(store: Store, name: string, digest: string): Promise<Machine> {
+  const machine = await store.sql("SELECT id, is_primary FROM machine_links WHERE handle = ? AND token_hash = ?", name, digest)
+    .first<MachineRow>();
+  if (!machine) throw new ApiError("unauthorized", "A valid machine token is required.");
+  return { id: machine.id, primary: machine.is_primary === 1 };
+}
+
+/** A machine of the handle by its id, for the owner's account page. */
+export async function ownedMachine(store: Store, name: string, id: number): Promise<Machine> {
+  const machine = await store.sql("SELECT id, is_primary FROM machine_links WHERE handle = ? AND id = ? AND token_hash IS NOT NULL",
+    name, id).first<MachineRow>();
+  if (!machine) throw new ApiError("not_found", "Machine not found.");
+  return { id: machine.id, primary: machine.is_primary === 1 };
 }
 
 export function adminView(row: HandleRow): AdminHandleReply {
@@ -100,8 +114,10 @@ export class Handles {
     return { handle: row.handle, hostname: row.hostname, resources: { tunnelId: row.tunnel_id, dnsId: row.dns_id }, save };
   }
 
-  async enable(row: HandleRow, port: number): Promise<EnableReply> {
+  /** Serves the hostname from the primary machine; any other machine of the handle gets no connector. */
+  async enable(row: HandleRow, port: number, machine: Machine): Promise<EnableReply> {
     active(row);
+    if (!machine.primary) return { handle: row.handle, hostname: row.hostname, connector: null };
     const operation = this.operation(row);
     const { store } = this;
     await store.sql("UPDATE handles SET transport = ? WHERE handle = ?", this.transport.kind, row.handle).run();
@@ -112,11 +128,48 @@ export class Handles {
     return { handle: row.handle, hostname: row.hostname, connector };
   }
 
-  async disable(row: HandleRow, options: { readonly forget?: boolean; readonly replacement?: boolean } = {}) {
+  /** Takes the hostname's route down; only the primary machine's switch reaches the route. */
+  async disable(row: HandleRow, machine: Machine): Promise<void> {
+    if (!machine.primary) return;
     const changes = await this.removeTransport(row);
-    if (row.transport) changes.push(this.store.audit(row.handle, "disable", options.replacement ? "Machine replaced" : null));
-    if (options.forget) changes.push(this.store.sql("DELETE FROM machines WHERE handle = ?", row.handle));
+    if (row.transport) changes.push(this.store.audit(row.handle, "disable"));
     if (changes.length) await this.store.db.batch(changes);
+  }
+
+  /**
+   * Signs one machine out of the handle. When it was the primary one its route goes with it, and the machine linked
+   * longest since becomes the primary; it takes the hostname the next time it turns remote access on.
+   */
+  async unlink(row: HandleRow, machine: Machine): Promise<void> {
+    const { store } = this;
+    const changes = machine.primary ? await this.removeTransport(row) : [];
+    if (machine.primary && row.transport) changes.push(store.audit(row.handle, "disable", "Primary machine unlinked"));
+    changes.push(store.sql("DELETE FROM machine_links WHERE id = ?", machine.id));
+    if (machine.primary) changes.push(this.promote(row.handle));
+    await store.db.batch(changes);
+  }
+
+  /**
+   * Makes another machine of the handle the one that serves the hostname: the old primary's route is taken down, and
+   * the new primary brings it up the next time it turns remote access on.
+   */
+  async makePrimary(row: HandleRow, machine: Machine): Promise<void> {
+    if (machine.primary) return;
+    const { store } = this;
+    const changes = await this.removeTransport(row);
+    if (row.transport) changes.push(store.audit(row.handle, "disable", "Primary machine changed"));
+    changes.push(
+      store.sql("UPDATE machine_links SET is_primary = 0 WHERE handle = ? AND is_primary = 1", row.handle),
+      store.sql("UPDATE machine_links SET is_primary = 1 WHERE id = ?", machine.id),
+    );
+    await store.db.batch(changes);
+  }
+
+  /** Makes the earliest linked machine the primary one when the handle has none. */
+  promote(name: string): D1PreparedStatement {
+    return this.store.sql(`UPDATE machine_links SET is_primary = 1
+      WHERE id = (SELECT MIN(id) FROM machine_links WHERE handle = ?)
+      AND NOT EXISTS (SELECT 1 FROM machine_links WHERE handle = ? AND is_primary = 1)`, name, name);
   }
 
   private async removeTransport(row: HandleRow): Promise<D1PreparedStatement[]> {
@@ -142,7 +195,7 @@ export class Handles {
     const { store } = this;
     await store.db.batch([
       ...await this.removeTransport(row),
-      store.sql("DELETE FROM machines WHERE handle = ?", row.handle),
+      store.sql("DELETE FROM machine_links WHERE handle = ?", row.handle),
       store.sql(`UPDATE handles SET user_id = NULL, status = 'released', quarantine_until = ?, reason = NULL
         WHERE handle = ?`, store.now() + quarantine, row.handle),
       store.audit(row.handle, "release"),

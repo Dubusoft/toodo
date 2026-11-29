@@ -73,7 +73,7 @@ test("Google sign-in creates an account with a protected session, which logout r
   expect(assigned).toEqual({
     identities: [{ provider: "google", email: "owner@example.com", name: "Owner" }],
     handles: [{ handle: expect.stringMatching(/^owner-[a-z0-9]{4}$/), hostname: `${assigned.handles[0]?.handle}.toodo.dev`,
-      status: "active", enabled: false, machine: null, online: false }],
+      status: "active", enabled: false, machine: null, machines: [], online: false }],
   });
   expect((await f.post("/account/logout", undefined, cookie)).headers.get("Set-Cookie")).toContain("Max-Age=0");
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
@@ -229,6 +229,22 @@ test("the sign-in migration keeps accounts and their handles and signs browsers 
   expect(db.query("SELECT user_id FROM sessions").all()).toEqual([]);
   expect(db.query("SELECT user_id FROM handles").all()).toEqual([{ user_id: 7 }]);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  db.close();
+});
+
+test("the machine links migration keeps a linked machine signed in as its handle's primary", () => {
+  const db = new Database(":memory:");
+  db.run("PRAGMA foreign_keys = ON");
+  for (const migration of migrations.slice(0, 2)) db.exec(migration);
+  db.run("INSERT INTO users (id) VALUES (7)");
+  db.run("INSERT INTO handles (handle, hostname, user_id, status) VALUES ('workshop', 'workshop.toodo.dev', 7, 'active')");
+  db.run("INSERT INTO machines (handle, name, token_hash, request_id) VALUES ('workshop', 'Workshop', 'digest', 'request')");
+  db.transaction(() => db.exec(migrations[2] ?? ""))();
+  expect(db.query("SELECT handle, name, token_hash, request_id, host_id, is_primary FROM machine_links").all()).toEqual([
+    { handle: "workshop", name: "Workshop", token_hash: "digest", request_id: "request", host_id: null, is_primary: 1 },
+  ]);
+  expect(() => db.run("INSERT INTO machine_links (handle, name, request_id, is_primary) VALUES ('workshop', 'Runner', 'r2', 1)"))
+    .toThrow(/UNIQUE/);
   db.close();
 });
 
@@ -436,15 +452,108 @@ test("the relay's link check names the handle of a linked machine and refuses th
   expect((await check(auth)).status).toBe(403);
 });
 
-test("replacing a machine revokes its bearer and destroys the old connector", async () => {
+const hostA = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
+const hostB = "bbbbbbbbbbbbbbbbbbbbbbbbba";
+const tunnelChanges = (f: Fixture) => f.cf.calls.filter(call => call.method !== "GET" && call.method !== "PUT")
+  .map(call => `${call.method} ${call.path}`);
+
+test("a second machine links next to the first: both keep their tokens and only the primary serves the hostname", async () => {
   using f = fixture();
-  const { cookie, auth } = await machine(f);
-  await f.post("/remote/enable", { port: 8765 }, auth);
-  const replacement = await authorize(f, cookie);
-  expect((await f.request("/remote", { headers: auth })).status).toBe(401);
-  expect((await (await f.post("/remote/enable", { port: 8765 }, replacement)).json())).toMatchObject({
+  const { cookie, handle, auth: first } = await machine(f);
+  expect(await (await f.post("/remote/enable", { port: 8765 }, first)).json()).toMatchObject({
+    connector: { token: "connector-tunnel-1" },
+  });
+  const second = await authorize(f, cookie);
+  for (const auth of [first, second]) expect((await f.request("/remote", { headers: auth })).status).toBe(200);
+  expect(await (await f.post("/remote/enable", { port: 8765 }, second)).json()).toEqual({
+    handle, hostname: `${handle}.toodo.dev`, connector: null,
+  });
+  // The second machine's switch never touches the primary's route.
+  expect((await f.post("/remote/disable", undefined, second)).status).toBe(200);
+  expect(tunnelChanges(f)).toEqual([`POST ${f.cf.tunnels}`, `POST ${f.cf.dns}`]);
+  expect(await (await f.post("/remote/enable", { port: 8765 }, first)).json()).toMatchObject({
+    connector: { token: "connector-tunnel-1" },
+  });
+  // Each machine uplinks under its own host id, and either finds the other's through toodo.dev.
+  for (const [auth, hostId] of [[first, hostA], [second, hostB]] as const) {
+    expect(await (await f.post("/relay/host", { hostId }, auth)).json()).toEqual({ handle });
+  }
+  const found = await f.request("/relay/machines", { headers: second });
+  expect(await found.json()).toEqual({ handle, machines: [
+    { id: expect.any(Number), name: "Workshop", hostId: hostA, primary: true, self: false },
+    { id: expect.any(Number), name: "Workshop", hostId: hostB, primary: false, self: true },
+  ] });
+  expect((await f.request("/relay/machines", { headers: { Authorization: `Bearer ${"0".repeat(64)}` } })).status).toBe(401);
+  expect((await accountOf(f, cookie)).handles).toMatchObject([{ machine: "Workshop", online: true, machines: [
+    { name: "Workshop", hostId: hostA, primary: true }, { name: "Workshop", hostId: hostB, primary: false },
+  ] }]);
+});
+
+test("a host id moves to the machine that last proved it", async () => {
+  using f = fixture();
+  const { cookie, auth: first } = await machine(f);
+  const second = await authorize(f, cookie);
+  await f.post("/relay/host", { hostId: hostA }, first);
+  await f.post("/relay/host", { hostId: hostA }, second);
+  expect((await accountOf(f, cookie)).handles[0]?.machines.map(linked => linked.hostId)).toEqual([null, hostA]);
+});
+
+test("forgetting the primary machine takes its route down and the next machine becomes the primary", async () => {
+  using f = fixture();
+  const { cookie, auth: first } = await machine(f);
+  await f.post("/remote/enable", { port: 8765 }, first);
+  const second = await authorize(f, cookie);
+  expect((await f.post("/remote/forget", undefined, first)).status).toBe(200);
+  expect(tunnelChanges(f)).toEqual([`POST ${f.cf.tunnels}`, `POST ${f.cf.dns}`, `DELETE ${f.cf.dns}/dns-1`,
+    `PATCH ${f.cf.tunnels}/tunnel-1`, `DELETE ${f.cf.tunnels}/tunnel-1/connections`, `DELETE ${f.cf.tunnels}/tunnel-1`]);
+  expect((await f.request("/remote", { headers: first })).status).toBe(401);
+  expect(await (await f.post("/remote/enable", { port: 8765 }, second)).json()).toMatchObject({
     connector: { token: "connector-tunnel-2" },
   });
+  // A machine that is not the primary signs out without touching the route.
+  const third = await authorize(f, cookie);
+  expect((await f.post("/remote/forget", undefined, third)).status).toBe(200);
+  expect(await (await f.request("/remote", { headers: second })).json()).toMatchObject({ enabled: true });
+});
+
+test("the owner makes another machine the primary or removes one, and no one else can", async () => {
+  using f = fixture();
+  const { cookie, auth: first } = await machine(f);
+  await f.post("/remote/enable", { port: 8765 }, first);
+  const second = await authorize(f, cookie);
+  const [primary, other] = (await accountOf(f, cookie)).handles[0]?.machines ?? [];
+  const stranger = await f.signUp("stranger");
+  expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, stranger)).status).toBe(404);
+  expect((await f.request(`/account/machines/${other?.id}`, { method: "DELETE", headers: stranger })).status).toBe(404);
+  expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, cookie)).status).toBe(200);
+  expect(tunnelChanges(f).slice(-1)).toEqual([`DELETE ${f.cf.tunnels}/tunnel-1`]);
+  expect(await (await f.post("/remote/enable", { port: 8765 }, first)).json()).toMatchObject({ connector: null });
+  expect(await (await f.post("/remote/enable", { port: 8765 }, second)).json()).toMatchObject({
+    connector: { token: "connector-tunnel-2" },
+  });
+  expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
+  expect((await f.request("/remote", { headers: first })).status).toBe(401);
+  expect((await accountOf(f, cookie)).handles[0]?.machines).toEqual([{ id: other?.id ?? -1, name: "Workshop", hostId: null, primary: true }]);
+  expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(404);
+});
+
+test("a handle links at most 16 machines, and an approval whose token was never collected does not count", async () => {
+  using f = fixture();
+  const { cookie } = await machine(f);
+  for (let linked = 1; linked < 16; linked++) await authorize(f, cookie);
+  const refused = await device(f);
+  const full = await f.post("/connect/approve", { userCode: refused.userCode }, cookie);
+  expect(full.status).toBe(409);
+  expect(await full.json()).toMatchObject({ error: "conflict" });
+  const [, oldest] = (await accountOf(f, cookie)).handles[0]?.machines ?? [];
+  expect((await f.request(`/account/machines/${oldest?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
+  // Approved but never collected: once its request expires the slot is free again.
+  const abandoned = await device(f);
+  expect((await f.post("/connect/approve", { userCode: abandoned.userCode }, cookie)).status).toBe(200);
+  expect((await accountOf(f, cookie)).handles[0]?.machines).toHaveLength(15);
+  f.advance(600);
+  await authorize(f, cookie);
+  expect((await accountOf(f, cookie)).handles[0]?.machines).toHaveLength(16);
 });
 
 test("suspension blocks enable even when Cloudflare fails, and its teardown can be retried", async () => {

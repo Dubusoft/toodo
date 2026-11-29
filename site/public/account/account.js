@@ -73,6 +73,39 @@ function methodItem(provider) {
   return item;
 }
 
+function machineItem(handle, machine) {
+  const item = document.createElement("li");
+  const label = document.createElement("span");
+  const name = document.createElement("strong");
+  name.textContent = machine.name;
+  const detail = document.createElement("small");
+  detail.className = "machine-detail";
+  detail.textContent = [machine.primary ? `Serves ${handle.hostname}` : "Relay only", machine.hostId && `host ${machine.hostId}`]
+    .filter(Boolean).join(" · ");
+  label.append(name, detail);
+  item.append(label);
+  const actions = document.createElement("span");
+  actions.className = "machine-actions";
+  if (!machine.primary) {
+    const primary = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--ghost", textContent: "Serve address here" });
+    primary.addEventListener("click", () => void run(async () => {
+      await api(`/account/machines/${machine.id}/primary`, "POST");
+      await load();
+      notice(`${machine.name} serves ${handle.hostname} once remote access is turned on there again.`);
+    }));
+    actions.append(primary);
+  }
+  const remove = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--ghost danger", textContent: "Remove" });
+  remove.addEventListener("click", () => void run(async () => {
+    await api(`/account/machines/${machine.id}`, "DELETE");
+    await load();
+    notice(`${machine.name} was signed out of this account.`);
+  }));
+  actions.append(remove);
+  item.append(actions);
+  return item;
+}
+
 function show() {
   element("authentication").hidden = Boolean(account);
   element("account").hidden = !account;
@@ -94,6 +127,7 @@ function show() {
     element("hostname").textContent = handle.hostname;
     element("state").textContent = handle.status === "suspended" ? "Suspended" : handle.enabled ? "Remote access on" : "Remote access off";
     element("machine").textContent = handle.machine ?? "No machine connected";
+    element("machines").replaceChildren(...handle.machines.map(machine => machineItem(handle, machine)));
   }
   element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
   showSetup(handle);

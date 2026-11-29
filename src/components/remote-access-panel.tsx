@@ -67,6 +67,8 @@ function Status({ view }: { view: RemoteAccessView }) {
       return <p className="text-muted-foreground">{t.stopped(view.url)}</p>;
     case "starting":
       return <p className="text-muted-foreground">{t.starting(view.url)}</p>;
+    case "relay":
+      return <p className="text-muted-foreground">{t.relayOnly(view.url)}</p>;
     case "online":
       return (
         <div className="flex flex-col items-start gap-2">
@@ -93,7 +95,7 @@ export function RemoteAccessPanel({ active }: { active: boolean }) {
     return remote.error ? <p role="alert" className="break-words text-destructive">{remote.error.message}</p> : null;
   }
   const signedIn = view.state !== "off" && view.state !== "connecting";
-  const running = view.state === "starting" || view.state === "online";
+  const running = view.state === "starting" || view.state === "online" || view.state === "relay";
   return (
     <section aria-label={t.title} className="flex flex-col gap-2 rounded-md border p-3">
       <h4 className="font-medium">{t.title}</h4>

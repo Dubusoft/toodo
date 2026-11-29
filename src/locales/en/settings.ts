@@ -312,6 +312,8 @@ export const settings = {
     cancel: "Cancel",
     stopped: (url: string) => `Remote access is off. Turn it on to serve this server at ${url} again.`,
     starting: (url: string) => `Starting the connection to ${url}...`,
+    relayOnly: (url: string) =>
+      `Remote access is on. Another machine of your account serves ${url}; this one is reached through the relay. Choose it on the account page to serve the address from here.`,
     onlineAt: "This server is online at",
     phoneSteps: "On a phone: scan the code below, add Toodo to the home screen, and allow notifications.",
     pair: "Show a QR code for a phone",

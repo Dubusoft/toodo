@@ -22,18 +22,22 @@ with no documented result return `{ "ok": true }`.
 | `GET /auth/google/callback`, `POST /auth/apple/callback` | Provider | The provider's answer (Apple posts it as a form). Trades the code for an ID token, then answers `303` to `/connect/?code=` when the sign-in carried one, else to `https://<hostname>/` while the account's handle is online, else to `/account/`, setting a session; a link keeps the session it has. A sign-in gives an account without a handle one: the email's local part (without a `+tag`) in handle characters, cut to 27, or `toodo` when nothing is left, then `-` and 4 random lowercase letters or digits, drawn again while the name is taken or quarantined. A handle is never renamed. A failure goes to `/account/?error=` with `cancelled`, `expired`, `taken`, `connected`, or `failed`. |
 | `GET /account/session` | Anyone | `account` (as `GET /account`, or `null` when signed out) and `providers`, the configured providers. Renews a live session. |
 | `POST /account/logout` | Account | Revokes the current session and expires its cookie. |
-| `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `handles` (zero or one entry); each handle has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). Renews the session. |
+| `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `handles` (zero or one entry); each handle has `handle`, `hostname`, `status`, `enabled`, `machine` (the primary machine's name or `null`), and `machines` (each `id`, `name`, `hostId` or `null`, `primary`). Renews the session. |
+| `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. When it was the primary one, its route goes and the machine linked longest since becomes the primary. |
+| `POST /account/machines/:id/primary` | Account owner | Makes that machine the one that serves the hostname: the old primary's route is taken down, and the new primary brings it up the next time it turns remote access on. |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. |
-| `DELETE /handles/:handle` | Account owner | Removes remote access and revokes the machine authorization; quarantines the name for 30 days. |
+| `DELETE /handles/:handle` | Account owner | Removes remote access and revokes every machine's authorization; quarantines the name for 30 days. |
 | `POST /connect` | Machine, no bearer yet | `machine`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname`. |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
-| `POST /connect/approve` | Account | `userCode`; assigns the machine to the account's handle, assigning the account one first as a sign-in does when it has none, and revokes any prior machine bearer and connector. |
+| `POST /connect/approve` | Account | `userCode`; links the machine to the account's handle next to the machines it already links, assigning the account one first as a sign-in does when it has none. The first machine of a handle becomes its primary. A handle links at most 16 machines (409 past that); an approval whose machine never collected its token stops counting once its request expires. |
 | `POST /connect/deny` | Account | `userCode`; denies the pending request. |
 | `GET /remote` | Machine | `handle`, `hostname`, `status`, `enabled`. |
-| `POST /remote/enable` | Machine | `port`; returns `handle`, `hostname`, `connector: { kind, token }`. Reuses the tunnel, updates a changed port, and repairs missing DNS. |
-| `POST /remote/disable` | Machine | Removes DNS and tunnel; keeps the handle and machine bearer. |
-| `POST /remote/forget` | Machine | Disables remote access and revokes the machine bearer; keeps the handle. |
+| `POST /remote/enable` | Machine | `port`; returns `handle`, `hostname`, `connector: { kind, token }` to the primary machine, which reuses the tunnel, updates a changed port, and repairs missing DNS. Any other machine gets `connector: null`: it is reached through the relay only. |
+| `POST /remote/disable` | Machine | From the primary machine, removes DNS and tunnel; keeps the handle and machine bearer. From another machine it changes nothing here. |
+| `POST /remote/forget` | Machine | Revokes this machine's bearer; keeps the handle and the other machines. When it was the primary one, its route goes as with `DELETE /account/machines/:id`. |
+| `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, 403 for a suspended handle. |
+| `GET /relay/machines` | Machine | `handle` and `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `self`): how a machine finds the relay host id of another machine of its handle. |
 | `GET /admin/handles/:handle` | Admin | `handle`, `hostname`, `status` (including `released`), `enabled`, `quarantineUntil`, `reason`, `transport`. |
 | `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and tears down remote access. |
 | `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not provision the tunnel. |
@@ -76,7 +80,11 @@ responses containing connector or machine tokens outside the host's credential s
   suspend reason, transport kind and provider resource IDs. A D1 lease serializes
   changes to a handle; the service keeps IDs needed to retry interrupted operations.
   A new transport adapter can preserve account, machine, and hostname identity.
-- `machines`: one machine per handle, with a token digest once the machine claims it.
+- `machine_links`: the machines of a handle, each with a token digest once the machine
+  claims it, its relay host id once it has uplinked, and whether it is the primary one
+  (at most one per handle, by a partial unique index). Migration `0003` copied the rows of
+  `machines`, which held one machine per handle, as primaries; `machines` is no longer
+  read and can be dropped by a later migration.
   `connect_requests`: pending and terminal device requests, keyed by device-code hash.
 - `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP`. 20 sign-in starts per
   15 minutes, 30 connect starts per 10 minutes, and ten admin failures per 15 minutes.

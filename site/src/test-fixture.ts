@@ -4,7 +4,7 @@ import type { CloudflareFetch } from "./cloudflare.ts";
 import type { D1 } from "./store.ts";
 import { worker } from "./worker.ts";
 
-export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql"]
+export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql"]
   .map(name => Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text()));
 
 function binding(value: unknown): SQLQueryBindings {
