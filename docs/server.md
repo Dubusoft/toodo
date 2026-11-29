@@ -933,7 +933,8 @@ carrying the id to resume from.
 
 The host (`toodo.service`, `bun host/src/main.ts`; see [host.md](host.md)) can publish the
 web app at an address of its own, `https://<handle>.toodo.dev`, with no domain, Cloudflare
-account, or connector setup of yours. **Settings > Machines & accounts > Remote access**:
+account, or connector setup of yours. **Settings > Machines & accounts > Remote access**
+(under **Set up Dori** until Dori is set up):
 
 1. **Turn on remote access.** The host asks toodo.dev for a sign-in request and shows a
    code and a link to the approval page.
