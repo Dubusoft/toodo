@@ -1457,7 +1457,10 @@ function ChannelActions({
   );
 }
 
-/** The name of the shown channel or thread, with what can be done to it. */
+/**
+ * The conversation's header, one row: back to the list (narrow), the name of the shown channel or
+ * thread, what can be done to it, and the chat's close button.
+ */
 function PlaceHeader({
   channel,
   thread,
@@ -1465,6 +1468,7 @@ function PlaceHeader({
   defaultRoom,
   waiting,
   onBack,
+  onClose,
   onOpenWaiting,
   onShowTask,
 }: {
@@ -1475,33 +1479,38 @@ function PlaceHeader({
   /** The threads other than the shown one that wait on an answer, the longest waiting first. */
   waiting: readonly ChatThread[];
   onBack: () => void;
+  onClose: () => void;
   onOpenWaiting: (thread: ChatThread) => void;
   onShowTask: (id: TaskId) => void;
 }) {
   const m = useMessages();
   const rename = useUpdateChatChannel();
   const [renaming, setRenaming] = useState(false);
+  const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
   if (renaming && channel !== undefined && thread === undefined) {
     return (
-      <div className="border-b px-1 py-1">
-        <NameForm
-          key={channel.id}
-          label={m.chat.channelName}
-          submitLabel={m.chat.rename}
-          initial={channel.name}
-          pending={rename.isPending}
-          error={rename.error?.message ?? null}
-          onCancel={() => setRenaming(false)}
-          onSubmit={(name) =>
-            rename.mutate({ id: channel.id, edit: { name } }, { onSuccess: () => setRenaming(false) })
-          }
-        />
+      <div className="flex shrink-0 items-center gap-1 border-b px-1 py-1">
+        <div className="min-w-0 flex-1">
+          <NameForm
+            key={channel.id}
+            label={m.chat.channelName}
+            submitLabel={m.chat.rename}
+            initial={channel.name}
+            pending={rename.isPending}
+            error={rename.error?.message ?? null}
+            onCancel={() => setRenaming(false)}
+            onSubmit={(name) =>
+              rename.mutate({ id: channel.id, edit: { name } }, { onSuccess: () => setRenaming(false) })
+            }
+          />
+        </div>
+        {close}
       </div>
     );
   }
   const taskId = thread?.taskId ?? null;
   return (
-    <div className="flex min-h-11 items-center gap-1 border-b px-2 py-1">
+    <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
       {/* Narrow, back to the list carries the count of decisions waiting elsewhere; beside the list, the count opens the longest waiting one. */}
       <span className={cn("relative @2xl:hidden", waiting.length > 0 && "mr-2.5")}>
         <IconButton
@@ -1539,13 +1548,14 @@ function PlaceHeader({
           {waiting.length > 9 ? "9+" : waiting.length}
         </button>
       )}
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* Where the thread is takes at most part of the row, so a long name leaves its task link in reach. */}
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
           <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : `#${channel?.name ?? ""}`}</span>
           {thread !== undefined && <ThreadStatusBadge status={thread.status} />}
         </h3>
         {thread !== undefined && channel !== undefined && (
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
             {taskId === null
               ? m.chat.inChannel(channel.name)
               : fill(m.chat.inChannelWithTask, {
@@ -1573,6 +1583,7 @@ function PlaceHeader({
           />
         )
       )}
+      {close}
     </div>
   );
 }
@@ -1728,6 +1739,28 @@ function ChatPanel({
     if (!open && !panel.current?.getAnimations?.().length) onClosed();
   }, [open]);
 
+  // On a phone the on-screen keyboard shrinks only the visual viewport, which the browser then
+  // scrolls within the page to keep the caret in view, so the full-screen chat would slide under
+  // the keyboard and its header off the top. There the chat follows the visual viewport instead.
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = panel.current;
+    if (!narrow || !viewport || element === null) return;
+    const follow = () => {
+      element.style.setProperty("--chat-viewport-top", `${viewport.offsetTop}px`);
+      element.style.setProperty("--chat-viewport-height", `${viewport.height}px`);
+    };
+    follow();
+    viewport.addEventListener("resize", follow);
+    viewport.addEventListener("scroll", follow);
+    return () => {
+      viewport.removeEventListener("resize", follow);
+      viewport.removeEventListener("scroll", follow);
+      element.style.removeProperty("--chat-viewport-top");
+      element.style.removeProperty("--chat-viewport-height");
+    };
+  }, [narrow]);
+
   // A listed task without a thread gets one in the default room.
   const openTask = ({ task, thread: taskThread }: TaskChat) => {
     if (taskThread !== null) {
@@ -1749,6 +1782,7 @@ function ChatPanel({
     const found = allThreads.data?.find((candidate) => candidate.id === id);
     return found === undefined ? title : threadName(found, taskList);
   };
+  const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
 
   return (
     <section
@@ -1770,7 +1804,9 @@ function ChatPanel({
       className={cn(
         "fixed z-40 flex flex-col overflow-hidden bg-background shadow-xl print:hidden",
         // On desktop widths the owner's size, if any (`src/index.css`), replaces the default.
-        "inset-0 md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,46rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+        // On a phone it fills the visual viewport, which the keyboard shrinks (see above).
+        "inset-x-0 top-[var(--chat-viewport-top,0px)] h-[var(--chat-viewport-height,100dvh)]",
+        "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,46rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
         // Beside a task's details, which float just left of it, it narrows to leave the list in view.
         "md:details-open:w-(--chat-beside-details)",
         // It grows from and shrinks into the floating button's center.
@@ -1781,48 +1817,67 @@ function ChatPanel({
       <ResizeHandle label={m.chat.resize} width="chat-width" />
       <ResizeHandle label={m.chat.resizeHeight} height="chat-height" />
       <ResizeHandle label={m.chat.resizeBoth} width="chat-width" height="chat-height" />
-      <header className="flex items-center gap-2 border-b px-3 py-2">
-        <h2 className="text-sm font-semibold">{m.chat.title}</h2>
-        <IconButton
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          label={searching ? m.chat.closeSearch : m.chat.searchMessages}
-          icon={<Search />}
-          aria-pressed={searching}
-          onClick={() => {
-            setSearching(!searching);
-            setListShown(false);
-          }}
-        />
-        <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />
-      </header>
+      {/* Each column heads itself, so the list and a conversation share one header row. */}
       <div className="@container flex min-h-0 flex-1">
-        <nav
-          aria-label={m.chat.chatChannels}
-          className={cn("w-full shrink-0 overflow-y-auto @2xl:w-56 @2xl:border-r", !listShown && "@max-2xl:hidden")}
-        >
-          {channels.isError ? (
-            <p role="alert" className="p-3 text-sm text-destructive">
-              {m.chat.channelsFailed(channels.error.message)}
-            </p>
-          ) : (
-            <PlaceList
-              channels={channelList}
-              threads={threads.data ?? []}
-              waiting={waiting}
-              tasks={listed}
-              past={past}
-              nameOf={(candidate) => threadName(candidate, taskList)}
-              selection={selection}
-              onSelect={select}
-              onOpenTask={openTask}
+        <div className={cn("flex w-full shrink-0 flex-col @2xl:w-56 @2xl:border-r", !listShown && "@max-2xl:hidden")}>
+          <header className="flex h-11 shrink-0 items-center gap-1 border-b pl-3 pr-2">
+            <h2 className="text-sm font-semibold">{m.chat.title}</h2>
+            <IconButton
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              label={searching ? m.chat.closeSearch : m.chat.searchMessages}
+              icon={<Search />}
+              aria-pressed={searching}
+              onClick={() => {
+                setSearching(!searching);
+                setListShown(false);
+              }}
             />
-          )}
-        </nav>
+            {/* Beside a conversation its header has the close button. */}
+            <span className="flex @2xl:hidden">{close}</span>
+          </header>
+          <nav aria-label={m.chat.chatChannels} className="min-h-0 flex-1 overflow-y-auto">
+            {channels.isError ? (
+              <p role="alert" className="p-3 text-sm text-destructive">
+                {m.chat.channelsFailed(channels.error.message)}
+              </p>
+            ) : (
+              <PlaceList
+                channels={channelList}
+                threads={threads.data ?? []}
+                waiting={waiting}
+                tasks={listed}
+                past={past}
+                nameOf={(candidate) => threadName(candidate, taskList)}
+                selection={selection}
+                onSelect={select}
+                onOpenTask={openTask}
+              />
+            )}
+          </nav>
+        </div>
         <div className={cn("flex min-w-0 flex-1 flex-col", listShown && "@max-2xl:hidden")}>
           {searching ? (
-            <ChatSearch onOpen={select} threadLabel={searchLabel} />
+            <>
+              <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
+                <span className="flex @2xl:hidden">
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    label={m.chat.closeSearch}
+                    icon={<ArrowLeft />}
+                    onClick={() => {
+                      setSearching(false);
+                      setListShown(true);
+                    }}
+                  />
+                </span>
+                <h3 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold">{m.chat.searchMessages}</h3>
+                {close}
+              </div>
+              <ChatSearch onOpen={select} threadLabel={searchLabel} />
+            </>
           ) : (
             <>
               <PlaceHeader
@@ -1833,6 +1888,7 @@ function ChatPanel({
                 defaultRoom={defaultRoom}
                 waiting={waiting.filter((candidate) => candidate.id !== selection.thread)}
                 onBack={() => setListShown(true)}
+                onClose={onClose}
                 onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
                 onShowTask={onShowTask}
               />
