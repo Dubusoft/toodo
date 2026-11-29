@@ -33,6 +33,9 @@ else
 fi
 
 (cd "$dori/skills/dori-mode/scripts" && bun install --silent && bun link --silent)
+# The files from outside dori/ that Dori runs (the relay's src/lib/relay) import its dependencies too: a checkout
+# without node_modules of its own finds Dori's.
+[ -e "$src/node_modules" ] || [ -L "$src/node_modules" ] || ln -s dori/skills/dori-mode/scripts/node_modules "$src/node_modules"
 
 mkdir -p "$HOME/.dori"
 cli="$(command -v dori || echo "$HOME/.bun/bin/dori")"

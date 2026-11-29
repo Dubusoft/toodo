@@ -172,6 +172,29 @@ resolved on the supervisor to one private address: 127.0.0.0/8, 10.0.0.0/8, 172.
 100.64.0.0/10 (tailnet), fd00::/8 or ::1. A wildcard or public result fails with `RUNNER_LISTEN_REFUSED`, a lookup
 failure with `RUNNER_LISTEN_RESOLVE_FAILED`. The port is 7411. There is no `runners` config section any more.
 
+### Relay link
+
+A worker the supervisor cannot reach on a private address (no shared tailnet or LAN) is reached through Toodo's relay
+(`relay.toodo.dev`, [docs/relay.md](../../../../docs/relay.md)) instead (`src/runner/relay-transport.ts`):
+
+1. On the worker, `dori runner relay-link [--label <label>] [--service https://toodo.dev]` links the machine to the
+   owner's toodo.dev account with the device flow: it prints `RUNNER_RELAY_APPROVE code=<code> url=<url>`, waits for
+   the approval on toodo.dev, keeps the machine token in `<runnerDir>/relay/link.json` (0600) and the relay key in
+   `<runnerDir>/relay/relay-identity.json`, and prints `RUNNER_RELAY_LINKED handle=<handle> hostId=<hostId>
+   endpoint=relay:<hostId>`. The machine appears on the toodo.dev account page next to the account's other machines;
+   any machine of the account finds its host id with `GET /api/v1/relay/machines`.
+2. The worker runs `dori runner serve --label <label> --relay wss://relay.toodo.dev`, which keeps an uplink to the
+   relay under that host id (it logs `HOST_RELAY_ONLINE` and `HOST_RELAY_OFFLINE` and dials again with the host's
+   backoff) instead of listening on a port.
+3. On the supervisor host, `dori runner relay --machine <label> <hostId>` writes `relay:<hostId>` as the label's
+   endpoint in `runner-endpoints.json` (`relay:<hostId>@<ws or wss origin>` names another relay).
+
+The supervisor dials a `relay:` endpoint by opening a relay session to the host id, which checks that the far end
+holds the host id's key, and running one exchange on it: `POST /dori/runner-link`, whose request body carries the
+supervisor's frames and whose response body the runner's, one line each. The session is encrypted end to end; the
+handshake, frame MACs, the one-connection rule, the 10 s handshake bound and the redial backoff above apply inside
+it unchanged. Enrollment (`serve --enroll --relay ...`) runs over the same link.
+
 ## Command policy
 
 The runner checks every command against `<runnerDir>/runner-config.json` before it records or runs anything. The

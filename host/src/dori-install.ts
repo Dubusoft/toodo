@@ -147,6 +147,9 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   await installTool(d, home, "omo", OMO_VERSION, `curl -fsSL ${OMO_INSTALL_URL} | bash -s -- ${OMO_VERSION}`);
   d.log("Installing Dori's dependencies");
   await must(d, [bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"], "bun install of Dori's dependencies");
+  // The files from outside dori/ that Dori runs (the relay's src/lib/relay) import its dependencies too, from here.
+  const modules = join(lib, DORI_SRC, "node_modules");
+  if (!lstatSync(modules, { throwIfNoEntry: false })) symlinkSync(join(scripts, "node_modules"), modules);
   const command = join(home, ".local", "bin", "dori");
   if (writeOwned(d, command, `#!/bin/sh\n${MARKER}\nexec ${shellWord(bun)} ${shellWord(join(scripts, "src", "cli.ts"))} "$@"\n`, 0o755)) d.log(`Linked ${command}`);
   unlinkCheckoutDori(d, home, command);

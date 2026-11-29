@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import { realTimers, type Timers } from "./call.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
+import { connectRelay, parseRelayEndpoint } from "./relay-transport.ts";
 import { backoffMs, type Connector, LineTransport, type Listener, type Transport } from "./transport.ts";
 
 /**
@@ -47,6 +48,9 @@ export const isPrivateListen = (hostPort: string): boolean => {
   const parsed = splitHostPort(hostPort);
   return parsed !== undefined && parsed.host !== "" && isPrivateHost(parsed.host);
 };
+
+/** A worker endpoint the supervisor may dial: a private `host:port`, or `relay:<hostId>` through the Toodo relay. */
+export const isRunnerEndpoint = (endpoint: string): boolean => isPrivateListen(endpoint) || parseRelayEndpoint(endpoint) !== undefined;
 
 /**
  * `send` returns Bun's `ServerWebSocketSendStatus` on the accepting side: the byte count when written, -1 when queued
@@ -215,6 +219,14 @@ export type AcceptingConnector = {
 /** A worker owns the listening socket. Keep one early inbound connection for its next connectOnce(). */
 export const acceptWs = (hostPort: string): AcceptingConnector => {
   const listener = listenWs(hostPort);
+  return { host: listener.host, port: listener.port, ...acceptOne(listener) };
+};
+
+/**
+ * The runner's side of a listener it is dialed on (a WebSocket port, or the relay): one connection at a time, a second
+ * one closed while the first is open, and one early connection kept for the next `connect`.
+ */
+export const acceptOne = (listener: Listener): Pick<AcceptingConnector, "connect" | "close"> => {
   let closed = false;
   let held: Transport | undefined;
   let active: Transport | undefined;
@@ -232,7 +244,6 @@ export const acceptWs = (hostPort: string): AcceptingConnector => {
     } else held = transport;
   });
   return {
-    host: listener.host, port: listener.port,
     connect: () => {
       if (closed) return Promise.reject(new Error("runner listener closed"));
       if (waiting || active?.open) return Promise.reject(new Error("runner already connecting"));
@@ -267,7 +278,7 @@ export type DialingListener = Listener & { refresh(): void };
 export const dialWs = (options: DialingOptions): DialingListener => {
   const timers = options.timers ?? realTimers;
   const random = options.random ?? Math.random;
-  const dial = options.dial ?? ((url: string) => connectWs(url)());
+  const dial = options.dial ?? ((url: string) => (parseRelayEndpoint(url) ? connectRelay(url) : connectWs(url)()));
   const handlers = new Set<(transport: Transport) => void>();
   type Peer = { endpoint: string; attempt: number; transport?: Transport; timer?: unknown };
   const peers = new Map<string, Peer>();
@@ -280,7 +291,7 @@ export const dialWs = (options: DialingOptions): DialingListener => {
       if (!current(label, peer)) return;
       peer.timer = timers.set(() => { peer.timer = undefined; connect(label, peer); }, backoffMs(peer.attempt++, random));
     };
-    void dial(`ws://${peer.endpoint}`).then((transport) => {
+    void dial(parseRelayEndpoint(peer.endpoint) ? peer.endpoint : `ws://${peer.endpoint}`).then((transport) => {
       if (!current(label, peer)) { transport.close("endpoint removed"); return; }
       peer.transport = transport;
       if (!transport.open) { retry(); return; }
@@ -304,8 +315,8 @@ export const dialWs = (options: DialingOptions): DialingListener => {
     for (const [label, peer] of peers) if (endpoints[label] !== peer.endpoint) remove(label, peer);
     for (const [label, endpoint] of Object.entries(endpoints)) {
       if (peers.has(label)) continue;
-      if (!isPrivateListen(endpoint)) {
-        options.log?.(`RUNNER_LISTEN_REFUSED runner=${label} endpoint=${endpoint} is not a private host:port`);
+      if (!isRunnerEndpoint(endpoint)) {
+        options.log?.(`RUNNER_LISTEN_REFUSED runner=${label} endpoint=${endpoint} is not a private host:port or relay:<hostId>`);
         continue;
       }
       const peer: Peer = { endpoint, attempt: 0 };

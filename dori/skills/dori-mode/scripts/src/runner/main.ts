@@ -51,7 +51,9 @@ import { POLICY_FILE } from "./policy.ts";
 import { commandDispatcher, type DispatchDeps, LOCAL_RUNNER, loadIdentity, parseEnrollInput, realEvery, serveRunner, trackedConnector } from "./serve.ts";
 import { RunnerState } from "./state.ts";
 import { connectUnix, controlSocketPath } from "./unix-transport.ts";
-import { acceptWs } from "./ws-transport.ts";
+import { acceptOne, acceptWs } from "./ws-transport.ts";
+import { linkRelayRunner, startRelayRunner } from "./relay-transport.ts";
+import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.ts";
 
 /**
  * The commands a runner host runs: `runner serve` and `runner probe`. `dori runner ...` hands these two to this module,
@@ -59,12 +61,13 @@ import { acceptWs } from "./ws-transport.ts";
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] | runner probe [--json] | runner omo-profile";
+export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT | --relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] | runner probe [--json] | runner omo-profile";
 
 class Exit extends Error {
   constructor(readonly code: number, message: string) { super(message); }
 }
 const fail = (message: string, code = 1): never => { throw new Exit(code, message); };
+const failWith = (error: unknown): never => fail(error instanceof Error ? error.message : String(error));
 
 const probeMain = async (json: boolean): Promise<number> => {
   const result = probe({ runnerDir: defaultRunnerDir(), now: realClock.now });
@@ -118,7 +121,7 @@ export const runnerEffects = (deps: {
   };
 };
 
-const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-only"?: boolean; listen?: string }): Promise<number> => {
+const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-only"?: boolean; listen?: string; relay?: string }): Promise<number> => {
   const runnerDir = defaultRunnerDir();
   // RUNNER_DIR_UNSAFE on stderr and exit 1 before anything is opened.
   let exitCode: number | undefined;
@@ -143,9 +146,12 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     console.log(`RUNNER_ENROLLED runner=${identity.label} supervisor=${input.fingerprint}`);
     return 0;
   }
-  const accepting = values.listen ? acceptWs(values.listen) : undefined;
+  if (values.listen !== undefined && values.relay !== undefined) return fail(RUNNER_HOST_USAGE, 2);
+  // A worker the supervisor cannot dial on a private address is reached through the relay (relay-transport.ts).
+  const relayed = values.relay === undefined ? undefined : await startRelayRunner(runnerDir, values.relay, (line) => { console.log(line); }).catch(failWith);
+  const accepting = values.listen ? acceptWs(values.listen) : relayed ? acceptOne(relayed.listener) : undefined;
   const connector = accepting?.connect ?? connectUnix(controlSocketPath(runnerDir));
-  const endpoint = values.listen ?? controlSocketPath(runnerDir);
+  const endpoint = values.listen ?? (relayed ? `relay:${relayed.hostId}` : controlSocketPath(runnerDir));
   try {
     if (values.enroll) {
       // The one-time code and the supervisor fingerprint arrive on stdin (`dori runner enroll` output), never in argv.
@@ -159,7 +165,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       console.log(`RUNNER_ENROLLED runner=${identity.label} supervisor=${enrolled.ok ? enrolled.supervisorFingerprint : ""}`);
     }
     if (!auth.enrolled) fail(`RUNNER_NOT_ENROLLED runner=${identity.label}: start once with --enroll (the local runner is enrolled by the supervisor)`);
-    const remote = values.listen !== undefined;
+    const remote = values.listen !== undefined || relayed !== undefined;
     // The runner's own copy: a config reload rewrites it in place, so every part below that holds it sees the change.
     const policy = structuredClone(runnerPolicy(runnerDir, remote, cfg, (line) => { console.log(line); }));
     // Before the gen bump: a second serve on this directory exits here and leaves the running one's gen alone.
@@ -444,6 +450,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     return 0;
   } finally {
     accepting?.close();
+    relayed?.close();
   }
 };
 
@@ -459,7 +466,10 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
   try {
     const parsed = parseArgs({
       args: [...args], allowPositionals: true,
-      options: { label: { type: "string" }, enroll: { type: "boolean" }, "enroll-only": { type: "boolean" }, listen: { type: "string" }, json: { type: "boolean" } },
+      options: {
+        label: { type: "string" }, enroll: { type: "boolean" }, "enroll-only": { type: "boolean" }, listen: { type: "string" },
+        relay: { type: "string" }, service: { type: "string" }, json: { type: "boolean" },
+      },
     });
     const [sub, ...extra] = parsed.positionals;
     if (extra.length) fail(RUNNER_HOST_USAGE, 2);
@@ -482,6 +492,14 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
       } finally {
         outbox.close();
       }
+      return 0;
+    }
+    if (sub === "relay-link") {
+      // Links this runner machine to the owner's toodo.dev account, so `serve --relay` can uplink (relay-transport.ts).
+      const label = parsed.values.label ?? LOCAL_RUNNER;
+      await linkRelayRunner(defaultRunnerDir(), parsed.values.service ?? DEFAULT_REMOTE_SERVICE, `${label} (Dori runner on ${hostname()})`, {
+        log: (line) => { console.log(line); },
+      }).catch(failWith);
       return 0;
     }
     if (sub === "serve") return await serveMain(parsed.values);
