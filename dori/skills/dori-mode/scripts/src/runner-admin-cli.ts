@@ -113,7 +113,7 @@ export type RunnerAdminDeps = { readonly die: (message: string, code?: number) =
  */
 export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number> => {
   // enroll, install, revoke, rotate, reset-gen and upgrade run on the supervisor host against <stateDir>.
-  const usage = "usage: dori runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] | probe [--json] | enroll --machine LABEL | install (TARGET [--label LABEL] | --machine LABEL) [--hc] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] | setup [--machine LABEL] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] [--new] | remove LABEL | revoke LABEL | rotate LABEL | reset-gen LABEL | upgrade";
+  const usage = "usage: dori runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT | --relay WSS_ORIGIN] | relay-link [--label LABEL] [--service URL] | probe [--json] | enroll --machine LABEL | relay --machine LABEL HOST_ID | install (TARGET [--label LABEL] | --machine LABEL) [--hc] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] | setup [--machine LABEL] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] [--new] | remove LABEL | revoke LABEL | rotate LABEL | reset-gen LABEL | upgrade";
   const parsed = parseArgs({
     args: process.argv.slice(3), allowPositionals: true,
     options: {
@@ -183,6 +183,17 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     } finally {
       auth.close();
     }
+    process.exit(0);
+  }
+  if (sub === "relay") {
+    // The supervisor dials this worker through the relay, under the host id `dori runner relay-link` printed there.
+    const label = labelArg(parsed.values.machine);
+    const endpoint = target?.startsWith("relay:") ? target : `relay:${target ?? ""}`;
+    const { parseRelayEndpoint } = await import("./runner/relay-transport.ts");
+    if (parseRelayEndpoint(endpoint) === undefined) die(usage);
+    const { writeRunnerEndpoint } = await import("./runner/endpoints.ts");
+    writeRunnerEndpoint((await loadConfig()).stateDir, label, endpoint);
+    console.log(`RUNNER_RELAY_ENDPOINT runner=${label} endpoint=${endpoint}`);
     process.exit(0);
   }
   if (sub === "install") {

@@ -36,6 +36,8 @@ export const RUNNER_PATHS = {
   bin: "bin",
   bun: "bun",
   lanes: "lanes",
+  /** The relay key and toodo.dev link of a runner reached through the relay (relay-transport.ts). */
+  relay: "relay",
 } as const;
 
 /** The lock `runner serve` holds for its whole life (0600, inside the runner directory). */

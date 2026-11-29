@@ -13,6 +13,8 @@ type RequestRow = {
   readonly status: "pending" | "approved" | "denied" | "consumed";
 };
 const expiry = 600;
+/** The machines one handle links: its Toodo server and the runner machines that work for it. */
+export const MAX_MACHINES = 16;
 
 export function parseUserCode(value: string): string {
   const upper = value.toUpperCase();
@@ -65,15 +67,23 @@ export async function approve(handles: Handles, request: { readonly code: string
     owned(row, request.userId);
     if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
     const device = await pending(store, request.code);
-    // A previous connector token must stop working when control passes to the new machine.
-    if (row.transport) await handles.disable(row, { replacement: true });
+    // An approval whose machine never collected its token holds no link; it goes before the new one is counted.
+    await store.sql(`DELETE FROM machine_links WHERE handle = ? AND token_hash IS NULL
+      AND NOT EXISTS (SELECT 1 FROM connect_requests WHERE id = request_id AND status = 'approved' AND expires_at > ?)`,
+    row.handle, store.now()).run();
+    const linked = await store.sql("SELECT COUNT(*) AS count FROM machine_links WHERE handle = ?", row.handle)
+      .first<{ readonly count: number }>();
+    if ((linked?.count ?? 0) >= MAX_MACHINES) {
+      throw new ApiError("conflict", `This handle already links ${MAX_MACHINES} machines. Remove one on the account page first.`);
+    }
+    // The machine is added next to the ones the handle links; the first one becomes the primary.
     const [approved] = await store.db.batch([
       store.sql(`UPDATE connect_requests SET status = 'approved', handle = ?
         WHERE id = ? AND expires_at > ? AND status = 'pending' RETURNING id`, row.handle, device.id, store.now()),
-      store.sql(`INSERT INTO machines (handle, name, token_hash, request_id)
-        SELECT handle, machine, NULL, id FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'
-        ON CONFLICT (handle) DO UPDATE SET name = excluded.name, token_hash = NULL, request_id = excluded.request_id`,
+      store.sql(`INSERT INTO machine_links (handle, name, token_hash, request_id)
+        SELECT handle, machine, NULL, id FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'`,
       device.id, row.handle),
+      handles.promote(row.handle),
     ]);
     if (!approved?.results.length) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
   });
@@ -91,9 +101,9 @@ export async function poll(store: Store, deviceCode: string): Promise<ConnectPol
     case "approved": {
       const token = secret();
       const [issued] = await store.db.batch<{ readonly handle: string }>([
-        store.sql(`UPDATE machines SET token_hash = ? WHERE request_id = ? AND token_hash IS NULL
+        store.sql(`UPDATE machine_links SET token_hash = ? WHERE request_id = ? AND token_hash IS NULL
           AND EXISTS (SELECT 1 FROM connect_requests WHERE id = ? AND status = 'approved' AND expires_at > ?)
-          AND EXISTS (SELECT 1 FROM handles WHERE handles.handle = machines.handle AND status = 'active')
+          AND EXISTS (SELECT 1 FROM handles WHERE handles.handle = machine_links.handle AND status = 'active')
           RETURNING handle`, await hash(token), id, id, store.now()),
         store.sql("UPDATE connect_requests SET status = 'consumed' WHERE id = ? AND status = 'approved'", id),
       ]);

@@ -1,4 +1,4 @@
-import type { AccountIdentity, AccountReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import type { AccountIdentity, AccountReply, LinkedMachine, SignInProvider } from "../../src/lib/remote-access.ts";
 import { hash, secret, secretPattern } from "./crypto.ts";
 import type { Handles } from "./handles.ts";
 import { ApiError, json, ok } from "./http.ts";
@@ -78,15 +78,24 @@ async function online(handles: Handles, row: HandleRow): Promise<boolean> {
 }
 
 export async function account(store: Store, service: Handles, user: User): Promise<AccountReply> {
-  const [handles, identities] = await store.db.batch([
-    store.sql(`SELECT handles.*, machines.name AS machine
-      FROM handles LEFT JOIN machines USING (handle) WHERE user_id = ?`, user.id),
+  const [handles, identities, linked] = await store.db.batch([
+    store.sql("SELECT * FROM handles WHERE user_id = ?", user.id),
     store.sql("SELECT provider, email, name FROM identities WHERE user_id = ? ORDER BY provider DESC", user.id),
+    store.sql(`SELECT machine_links.id, machine_links.handle, name, host_id, is_primary FROM machine_links
+      JOIN handles USING (handle) WHERE user_id = ? AND token_hash IS NOT NULL ORDER BY machine_links.id`, user.id),
   ]);
-  const rows = (handles?.results ?? []) as (HandleRow & { readonly status: "active" | "suspended"; readonly machine: string | null })[];
+  const rows = (handles?.results ?? []) as (HandleRow & { readonly status: "active" | "suspended" })[];
+  const machineRows = (linked?.results ?? []) as {
+    readonly id: number; readonly handle: string; readonly name: string; readonly host_id: string | null; readonly is_primary: number;
+  }[];
   return {
     identities: (identities?.results ?? []) as AccountIdentity[],
-    handles: await Promise.all(rows.map(async row => ({ ...status(row), machine: row.machine, online: await online(service, row) }))),
+    handles: await Promise.all(rows.map(async row => {
+      const machines: LinkedMachine[] = machineRows.filter(machine => machine.handle === row.handle)
+        .map(machine => ({ id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1 }));
+      const machine = machines.find(linkedMachine => linkedMachine.primary)?.name ?? null;
+      return { ...status(row), machine, machines, online: await online(service, row) };
+    })),
   };
 }
 

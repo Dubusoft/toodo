@@ -312,6 +312,8 @@ export const settings: Partial<Messages["settings"]> = {
     cancel: "취소",
     stopped: (url: string) => `원격 접속이 꺼져 있습니다. 켜면 다시 ${url}에서 이 서버를 엽니다.`,
     starting: (url: string) => `${url} 연결을 시작하는 중...`,
+    relayOnly: (url: string) =>
+      `원격 접속이 켜져 있습니다. ${url}은 계정의 다른 컴퓨터가 열고, 이 컴퓨터는 릴레이로 연결됩니다. 이 컴퓨터에서 주소를 열려면 계정 페이지에서 고르세요.`,
     onlineAt: "이 서버의 원격 주소:",
     phoneSteps: "폰에서: 아래 코드를 스캔하고, Toodo를 홈 화면에 추가한 뒤, 알림을 허용하세요.",
     pair: "폰용 QR 코드 보기",

@@ -239,9 +239,16 @@ export class RemoteAccess {
     const enabled: Saved = { ...saved, handle: reply.handle, hostname: reply.hostname, enabled: true };
     await this.#save(enabled);
     const live = `https://${reply.hostname}`;
+    const { connector } = reply;
+    if (connector === null) {
+      // Another machine of the handle serves the address; the relay uplink still runs on this machine's token.
+      this.#set({ state: "relay", handle: reply.handle, url: live });
+      this.#log(`REMOTE_ACCESS_RELAY_ONLY ${live} is served by another machine of ${reply.handle}`);
+      return;
+    }
     this.#set({ state: "starting", handle: reply.handle, url: live });
     try {
-      this.#connector = await this.options.startConnector(reply.connector, (event) => {
+      this.#connector = await this.options.startConnector(connector, (event) => {
         if (generation !== this.#generation) return;
         if (event.kind === "online") {
           // cloudflared registers several edge connections; the first one brings the address online.

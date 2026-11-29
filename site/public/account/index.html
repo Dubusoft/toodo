@@ -49,8 +49,13 @@
           <dl>
             <dt>Public address</dt><dd id="hostname"></dd>
             <dt>Status</dt><dd id="state"></dd>
-            <dt>Machine</dt><dd id="machine"></dd>
+            <dt>Served by</dt><dd id="machine"></dd>
           </dl>
+          <section class="sign-in-methods" aria-labelledby="machines-title">
+            <h3 id="machines-title">Machines</h3>
+            <p class="machines-help">Every machine you approve stays linked and reaches you through the relay. One of them serves the public address.</p>
+            <ul id="machines"></ul>
+          </section>
           <button class="btn btn--ghost danger" id="release" type="button">Release handle…</button>
         </section>
         <section class="sign-in-methods" aria-labelledby="methods-title">
@@ -78,7 +83,7 @@
       </section>
       <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
         <h2 id="release-title">Release this handle?</h2>
-        <p>Remote access will stop and the machine will be signed out. No one can get this address for 30 days.</p>
+        <p>Remote access will stop and every machine will be signed out. No one can get this address for 30 days.</p>
         <form method="dialog" class="access-actions">
           <button class="btn btn--ghost" autofocus value="cancel">Cancel</button>
           <button class="btn btn--ghost danger" value="release">Release handle</button>

@@ -12,6 +12,9 @@
     "types": [
       "bun"
     ],
+    "paths": {
+      "@noble/*": ["./node_modules/@noble/*"]
+    },
     "lib": [
       "ESNext"
     ]

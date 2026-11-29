@@ -189,6 +189,11 @@ always does; a phone only registers its subscription with the host, which is an 
   `HOST_RELAY_ONLINE` and `HOST_RELAY_OFFLINE` lines, and dials again after a drop with a backoff from 1 s to a
   minute (5 minutes after `4401` or `4403`).
 - The relay: see [`relay/README.md`](../relay/README.md) for configuration, local runs, and deployment.
+- Dori's runner link: a worker runner that the supervisor cannot reach on a private address links itself to the
+  owner's account and uplinks under its own host id, and the supervisor dials it through a session; see "Relay link"
+  in [`runner-protocol.md`](../dori/skills/dori-mode/references/runner-protocol.md). One account links any number of
+  machines, each with its own host id (`GET /api/v1/relay/machines` on toodo.dev lists them for a machine of the
+  account).
 
 ### Measuring a host
 

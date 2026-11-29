@@ -1,13 +1,13 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
-import type { AccountSessionReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { User } from "./accounts.ts";
 import { cloudflare } from "./cloudflare.ts";
 import type { CloudflareConfig, CloudflareFetch } from "./cloudflare.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
-import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned } from "./handles.ts";
+import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { begin, finish, providers } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
@@ -114,10 +114,30 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
 
         if (method === "POST" && route === "/relay/host") {
           // relay.toodo.dev asks this for each host uplink: only a machine linked to an active handle may use the relay.
-          const { row } = await machineHandle(store, bearer(request));
+          // The relay checked the host's key proof first, so the host id it names is the machine's own.
+          const { row, digest } = await machineHandle(store, bearer(request));
           if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
-          if (!HOST_ID_PATTERN.test(text(await body(request), "hostId", 26))) throw new ApiError("bad_request", "Invalid hostId.");
+          const hostId = text(await body(request), "hostId", 26);
+          if (!HOST_ID_PATTERN.test(hostId)) throw new ApiError("bad_request", "Invalid hostId.");
+          await store.db.batch([
+            store.sql("UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ?", hostId, digest),
+            store.sql("UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ?", hostId, digest, hostId),
+          ]);
           return json({ handle: row.handle });
+        }
+
+        if (method === "GET" && route === "/relay/machines") {
+          const { row, digest } = await machineHandle(store, bearer(request));
+          const machines = await store.sql(`SELECT id, name, host_id, is_primary, token_hash = ? AS self FROM machine_links
+            WHERE handle = ? AND token_hash IS NOT NULL ORDER BY id`, digest, row.handle)
+            .all<{ readonly id: number; readonly name: string; readonly host_id: string | null; readonly is_primary: number; readonly self: number }>();
+          const reply: RelayMachinesReply = {
+            handle: row.handle,
+            machines: machines.results.map(machine => ({
+              id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1, self: machine.self === 1,
+            })),
+          };
+          return json(reply);
         }
 
         if (route.startsWith("/remote/") || route === "/remote") {
@@ -130,16 +150,16 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
                 throw new ApiError("bad_request", "Enter a port between 1 and 65535.");
               }
               return json(await store.lock(row.handle, async locked => {
-                await checkMachine(store, locked.handle, digest);
-                return handles.enable(locked, port);
+                return handles.enable(locked, port, await checkMachine(store, locked.handle, digest));
               }));
             }
             case "POST /remote/disable":
             case "POST /remote/forget":
               await emptyBody(request);
               await store.lock(row.handle, async locked => {
-                await checkMachine(store, locked.handle, digest);
-                await handles.disable(locked, { forget: route === "/remote/forget" });
+                const machine = await checkMachine(store, locked.handle, digest);
+                if (route === "/remote/forget") await handles.unlink(locked, machine);
+                else await handles.disable(locked, machine);
               });
               return json(ok);
           }
@@ -196,6 +216,19 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             await store.lock(name, async row => {
               owned(row, user.id);
               await handles.release(row);
+            });
+            return json(ok);
+          }
+          const machine = /^\/account\/machines\/(\d{1,15})(\/primary)?$/.exec(route);
+          if (machine?.[1] && ((method === "DELETE" && !machine[2]) || (method === "POST" && machine[2]))) {
+            await emptyBody(request);
+            const held = await store.sql("SELECT handle FROM handles WHERE user_id = ?", user.id).first<{ readonly handle: string }>();
+            if (!held) throw new ApiError("not_found", "Machine not found.");
+            await store.lock(held.handle, async row => {
+              owned(row, user.id);
+              const target = await ownedMachine(store, row.handle, Number(machine[1]));
+              if (machine[2]) await handles.makePrimary(row, target);
+              else await handles.unlink(row, target);
             });
             return json(ok);
           }

@@ -86,6 +86,19 @@ describe("RemoteAccess", () => {
     expect(JSON.parse(await readFile(saved, "utf8"))).toMatchObject({ machineToken: "machine-token", handle: "alice", enabled: true });
   });
 
+  test("a machine whose handle another machine serves starts no connector and keeps its relay token", async () => {
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: false }));
+    const service = fakeService({ "/api/v1/remote/enable": [{ body: { ...ENABLED, connector: null } }] });
+    const connector = fakeConnector();
+    const access = await open(service.fetcher, connector.start);
+    expect(access.relayToken()).toBeNull();
+
+    expect(await access.change("connect")).toEqual({ state: "relay", handle: "alice", url: "https://alice.r.toodo.example", service: SERVICE });
+    expect(connector.started).toEqual([]);
+    expect(access.relayToken()).toBe("machine-token");
+    expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: true });
+  });
+
   test("comes back on after a restart, and turning it off stops the connector and keeps the sign-in", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
     const service = fakeService({ "/api/v1/remote/enable": [{ body: ENABLED }], "/api/v1/remote/disable": [{ body: { ok: true } }] });
