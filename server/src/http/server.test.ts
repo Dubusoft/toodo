@@ -515,7 +515,10 @@ test("devices subscribe to push notifications and get a test one", async () => {
 
   const state = await server.send("GET", "/api/push", token, undefined);
   expect(state.status).toBe(200);
+  expect(state.body.device).toBe(true);
   expect(state.body.subscription).toBeNull();
+  // The shared token is no device: the web app registers one before it subscribes.
+  expect((await server.send("GET", "/api/push", WEB, undefined)).body.device).toBe(false);
   expect((await server.send("PUT", "/api/push/subscription", WEB, subscription)).status).toBe(403);
   for (const endpoint of ["http://push.example/send/1", "https://127.0.0.1/send/1", "https://10.0.0.5:8443/send/1", "https://private.example/send/1"]) {
     expect((await server.send("PUT", "/api/push/subscription", token, { ...subscription, endpoint })).status).toBe(422);

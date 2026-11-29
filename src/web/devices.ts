@@ -90,6 +90,21 @@ export async function registerDevice(label: string, access: DeviceAccess = DEFAU
   return ((await response.json()) as { token: string }).token;
 }
 
+/**
+ * `label`, or `label (2)`, `label (3)`, ... when a device whose token still works has it: a
+ * registration under its name would take that device over and drop its notifications.
+ */
+export function unusedLabel(label: string, devices: Device[], now: number = Date.now() / 1000): string {
+  const taken = new Set(
+    devices
+      .filter((device) => device.revokedAt === null && (device.expiresAt === null || device.expiresAt > now))
+      .map((device) => device.label),
+  );
+  let name = label;
+  for (let n = 2; taken.has(name); n++) name = `${label} (${n})`;
+  return name;
+}
+
 /** A one-time code a new device trades for a token of its own, within 5 minutes. */
 export interface PairingCode {
   code: string;

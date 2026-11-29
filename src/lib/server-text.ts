@@ -6,11 +6,13 @@ import type { Messages } from "@/locales/en";
 /**
  * A sentence the server wrote, in the app's language. The server writes the notes and status
  * reasons it records on its own (`Paused: ...`, `Waiting until ...`), why the latest automatic
- * backup failed, and why a push notification did not reach a device in English, for agents and
+ * backup failed, why a push notification did not reach a device, and why a browser that is not
+ * a device cannot subscribe to them in English, for agents and
  * its log, and stores them as text. This knows those sentences by their fixed wording (see
  * `server/src/mcp/tools/lifecycle.ts`, `server/src/storage/task-waits.ts`,
  * `server/src/storage/task-dependencies.ts`, `server/src/commands/tasks.ts`,
- * `server/src/commands/backup.ts`, and `describeSendError` in `server/src/push/push.ts`) and
+ * `server/src/commands/backup.ts`, `describeSendError` in `server/src/push/push.ts`, and `device`
+ * in `server/src/http/push.ts`) and
  * shows them from the catalog. Any other text, such as a note an agent wrote, stays as it is.
  */
 export function serverText(text: string, m: Messages, locale: Locale): string {
@@ -48,6 +50,7 @@ export function serverText(text: string, m: Messages, locale: Locale): string {
     return copy.pushRefused(match[1], match[2]);
   }
   if ((match = text.match(/^cannot reach the push service: ([\s\S]+)$/))) return copy.pushUnreachable(match[1]);
+  if (text.startsWith("notifications belong to a device, and this browser is signed in without one")) return copy.pushNeedsDevice;
   return text;
 }
 

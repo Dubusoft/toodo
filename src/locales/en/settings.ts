@@ -367,6 +367,7 @@ export const settings = {
     disabled: "Notifications are off for this device.",
     enableDevice: "Enable notifications on this device",
     enable: "Enable notifications",
+    registersDevice: "This browser is not registered as a device yet. Turning notifications on registers it, and it then shows under Devices & sign-in.",
     sent: "Test notification sent.",
     supported: "Alerts reach this device even while Toodo is closed.",
     checking: "Checking this device...",

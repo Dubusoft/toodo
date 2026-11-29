@@ -148,6 +148,8 @@ export const app = {
     pushRefused: (status: string, body: string) =>
       body === "" ? `The push service refused the notification (${status}).` : `The push service refused the notification (${status}): ${body}`,
     pushUnreachable: (cause: string) => `Cannot reach the push service: ${cause}`,
+    pushNeedsDevice:
+      "Notifications belong to a device, and this browser is signed in without one. Turn notifications on again to register it as a device, or register it under Settings > Devices & sign-in.",
   },
   workspace: {
     title: "Workspaces",

@@ -479,8 +479,11 @@ task. Task notifications come from changes agents make over MCP, not from your o
 in the app. While notifications are on, the app shows no notifications of its own on that
 device for what the server pushes, so nothing arrives twice.
 
-Subscriptions belong to devices: a browser signed in with the shared `web-token` signs
-in again to get a device token first. Revoking a device ends its subscription, a device
+Subscriptions belong to devices: a browser signed in with the shared `web-token` or by
+Cloudflare Access alone has no device token, so turning notifications on registers it as
+a device first (named as the sign-in form would name it, with a number added when a
+device whose token still works has that name, full access, 90 days) and keeps that
+device's token; it then shows under **Devices & sign-in**. Revoking a device ends its subscription, a device
 whose token expired gets no notifications, and a subscription the push service reports
 gone is dropped.
 
@@ -1117,7 +1120,8 @@ port directly, goes through the token rules as before.
 
 The web app asks the server (`GET /api/session`) whether Access signed it in before it
 asks for a token, and skips the token form when it did. A browser that already has a
-device token keeps using it, which notifications need: they belong to devices (see
+device token keeps using it, which notifications need: they belong to devices, and a
+browser Access signed in without one is registered as a device when it turns them on (see
 [Notifications](#notifications)). Whatever the setting, the web app forgets its token only
 when the server itself rejects it, not when a proxy in front of it, such as Access with an
 expired session, answers `401`.
@@ -1305,6 +1309,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
   `{ "via": "token" }`.
 - `GET /api/push`, `PUT /api/push/settings`, and `POST /api/push/test`: the notification
   state, settings, and test notification of the device (see [Notifications](#notifications)).
+  `GET /api/push` also tells whether the caller is a device (`device`); the shared token and
+  Access alone are not, and get `403` from the routes that change a subscription.
 
 Reports are downloaded in the browser, and backups go over the endpoints above and the
 `restore_backup { name }` command.
