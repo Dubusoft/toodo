@@ -224,12 +224,17 @@ Layout:
 - `site/`: toodo.dev static pages and Cloudflare Worker for remote-access issuance, with
   the D1 migrations in `site/migrations/`.
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
-- `scripts/package-npm.mjs`: stages the npm packages (main and per-platform) for
-  publishing; `scripts/smoke-npm.mjs` installs the staged packages from a local registry
-  and checks that `toodo init` brings up a working server. Like
-  `scripts/package-server.sh` and `scripts/install-server.sh`, they package and install
-  the published releases, which carry the Rust server; releases are paused until a
-  Bun-compiled binary replaces it (see the "Releases" section of `README.md`).
+- `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
+  `scripts/build-binary.sh`: `serve` runs the host (with the supervisor off: Dori runs from
+  a checkout), and `init`, `start`, `stop`, `restart`, and `status` (`host/src/install.ts`)
+  install it as a systemd user service, a launchd agent, or a background process.
+  `scripts/package-release.sh` packages it with the web app as the release asset of a
+  platform, and `scripts/install.sh` installs that asset (the `install.sh` of a release).
+- `scripts/package-npm.mjs`: stages `@dubusoft/toodo`, which fetches the release asset of
+  its platform and checks it against the SHA-256 in its `checksums.json`;
+  `scripts/smoke-npm.mjs` installs the staged package from a local registry against the
+  staged assets and checks that `toodo init` brings up a working server (see the
+  "Releases" section of `README.md`).
 
 ## Commands
 

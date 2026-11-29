@@ -3,15 +3,22 @@
 // connected over OAuth get. Rules they share are kept once in `shared/` and put where a
 // template says `{{name}}`.
 
-const MCP_DIR = new URL("./", import.meta.url);
+import completion from "./shared/completion.md" with { type: "text" };
+import guidelines from "./shared/guidelines.md" with { type: "text" };
+import mergePolicy from "./shared/merge-policy.md" with { type: "text" };
+import otherTasks from "./shared/other-tasks.md" with { type: "text" };
+import reviewTiming from "./shared/review-timing.md" with { type: "text" };
+import taskDescription from "./shared/task-description.md" with { type: "text" };
+import toodoSkill from "./toodo-skill.md" with { type: "text" };
 
-const read = (path: string) => Bun.file(new URL(path, MCP_DIR)).text();
-
-const SHARED: ReadonlyArray<readonly [string, string]> = await Promise.all(
-  ["completion", "other-tasks", "task-description", "review-timing", "merge-policy", "guidelines"].map(
-    async (name) => [name, await read(`shared/${name}.md`)] as const,
-  ),
-);
+const SHARED: ReadonlyArray<readonly [string, string]> = [
+  ["completion", completion],
+  ["other-tasks", otherTasks],
+  ["task-description", taskDescription],
+  ["review-timing", reviewTiming],
+  ["merge-policy", mergePolicy],
+  ["guidelines", guidelines],
+];
 
 /** `template` with every `{{name}}` replaced by the shared fragment `name`, without its
  * trailing whitespace. */
@@ -29,7 +36,7 @@ const CHAT_TEMPLATE =
 export const INSTRUCTIONS = render(INSTRUCTIONS_TEMPLATE);
 
 /** The skill `read_toodo_skill` returns. */
-export const SKILL = render(await read("toodo-skill.md"));
+export const SKILL = render(toodoSkill);
 
 /** The instructions for chat apps connected over OAuth, which `read_toodo_skill` returns to
  * them too. */

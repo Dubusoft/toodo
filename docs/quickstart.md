@@ -8,28 +8,29 @@ and record its start, progress, and completion in Toodo.
 
 ## 1. Check the Prerequisites
 
-On the machine that will run the server (Linux x64 or arm64 with glibc or musl, or macOS x64
-or arm64):
-
-- Node.js 18 or later with npm.
-
-`claude` (Claude Code) or `codex` on `PATH` is optional. When they're there, `toodo init`
-registers Toodo's MCP server with them.
+A machine to run the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
+arm64, with `curl` and `tar`. Nothing else: the release is one binary with the web app.
+Node.js is needed only to install through npm instead.
 
 ## 2. Install and Start the Server
 
 ```sh
-npm i -g @dubusoft/toodo
-toodo init
-toodo service install
+curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
 ```
 
-`toodo init` creates the data directory (`~/.local/share/toodo-server` by default),
-starts the server on `127.0.0.1:47616`, and registers its MCP endpoint with Claude Code
-and Codex where they are installed. It prints the web app URL and the file that holds the
-web access token. `toodo service install` keeps the server running as the systemd user
-service `toodo-server.service` (on macOS, the launchd agent `toodo-server`), also after a
-reboot. `toodo status` shows whether it runs.
+To read the script first, download it with `curl -fsSLO` (same URL), read it, then run
+`bash install.sh`. With npm, `npx @dubusoft/toodo init` does the same.
+
+The script checks the SHA-256 of the download and runs `toodo init`, which installs Toodo to
+`~/.local/lib/toodo`, creates the data directory (`~/.local/share/toodo-server` by default),
+and starts the server on `127.0.0.1:47616` as the systemd user service `toodo.service` (on
+macOS, the launchd agent `dev.toodo.server`), also after a reboot. It prints the web app
+URL, the file that holds the web access token, and the commands that connect Claude Code
+and Codex over MCP. `toodo status` shows whether it runs; running the script again updates
+it.
+
+Dori, the agent that runs coding agents for you, is not part of this install: it runs from
+a source checkout with omo and hc (see [dori/README.md](../dori/README.md)).
 
 ## 3. Sign In
 

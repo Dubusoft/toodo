@@ -102,26 +102,22 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 
 ## Requirements
 
-- A machine for `toodo-server`: Linux x64 or arm64 (glibc or musl) or macOS x64 or arm64
-  for the npm packages, with Node.js 18 or later; Linux x86_64 (glibc) for the release
-  archive
+- A machine for the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
+  arm64
 - A current browser to use the web app
-- Optional: Claude Code (`claude`) or Codex (`codex`) on `PATH` when `toodo init` runs, to
-  register the MCP endpoint with them
+- For Dori: a source checkout of this repository with omo and hc (see
+  [dori/README.md](dori/README.md)); a release install runs Toodo without Dori
 
-The recommended install, on Linux x64 or arm64 (glibc or musl) or macOS with Node.js 18 or
-later:
+Install the latest release:
 
 ```sh
-npm i -g @dubusoft/toodo
-toodo init
-toodo service install
+curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
 ```
 
-`toodo update` installs the newest version later and restarts the server on it. See
-[Install with npm](docs/server.md#install-with-npm), and [docs/server.md](docs/server.md)
-for installing without Node.js or from a checkout. Continue with
-[docs/quickstart.md](docs/quickstart.md) to sign in and plan a first task.
+To read the script before it runs: `curl -fsSLO <same URL>`, read `install.sh`, then
+`bash install.sh`. npm installs the same binary: `npx @dubusoft/toodo init`. Run the
+script again to update. See [Install and Update](docs/server.md#install-and-update), and
+continue with [docs/quickstart.md](docs/quickstart.md) to sign in and plan a first task.
 
 ## End-to-End Tests
 
@@ -153,24 +149,25 @@ SQLite. See [AGENTS.md](AGENTS.md#platform-and-stack) for details.
 
 ## Releases
 
-Releases are paused. The versions published so far, on npm (`@dubusoft/toodo`) and as
-GitHub release assets, carry the Rust `toodo-server` this repository no longer contains,
-so the `npm` and `Release` workflows that built and published them are gone. When
-distribution is prepared again, a Bun-compiled binary of `server/` replaces the Rust
-binaries in both channels, and the workflows return around it. Until then:
+A push to `main` releases the version in `package.json`: the `Release` workflow starts the
+`npm` workflow, which compiles the `toodo` binary of every platform with Bun, uploads the
+release assets with their SHA-256 and `install.sh` to the GitHub release, and publishes
+`@dubusoft/toodo` to npm; every push to `dev` publishes a `-dev.N` prerelease the same way.
+See [Versions and Releases](docs/server.md#versions-and-releases) and the release notes in
+[docs/releases/](docs/releases/).
 
-- The published versions stay installable as described above and in
-  [docs/server.md](docs/server.md) (`toodo update`, or `scripts/install-server.sh --release
-  latest` without npm), and the packaging scripts they were built with
-  (`scripts/package-npm.mjs`, `scripts/smoke-npm.mjs`, `scripts/package-server.sh`) stay
-  for the Bun binary to reuse.
+- `npm run bump <major|minor|patch|X.Y.Z>` sets the same version in `package.json` and
+  `package-lock.json`, and `npm run check-version` checks that they agree.
+- Before a release: `npm audit` at the root and `bun audit` in
+  `dori/skills/dori-mode/scripts`, then build and smoke-test the packages:
+  `scripts/build-binary.sh <platform> <dir>`, `scripts/package-release.sh`,
+  `node scripts/package-npm.mjs`, and `node scripts/smoke-npm.mjs` (see
+  [docs/server.md](docs/server.md#npm)).
 - The owner host runs the server from a checkout as `toodo.service` (see
   [docs/host.md](docs/host.md)). There `toodo` is the command for people (`toodo update`,
   `status`, `quota`, `doctor`, `logs`, `restart`, `review`), and `dori` is the internal
   command of the Dori lead, its lanes, and runners; `toodo` runs `dori`'s code for the
   commands both need.
-- `npm run bump <major|minor|patch|X.Y.Z>` sets the same version in `package.json` and
-  `package-lock.json`, and `npm run check-version` checks that they agree.
 
 ## Language Policy
 

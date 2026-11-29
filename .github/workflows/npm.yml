@@ -1,0 +1,263 @@
+name: npm
+
+# Builds the `toodo` binary of every platform with Bun (scripts/build-binary.sh), uploads
+# each as the release asset toodo-v<version>-<platform>.tar.gz with its .sha256
+# (scripts/package-release.sh) and scripts/install.sh as install.sh, then publishes
+# @dubusoft/toodo, the npm launcher that fetches the asset of its platform and checks it
+# against the SHA-256 it was published with (scripts/package-npm.mjs).
+#
+# Two channels:
+# - dev: every push to dev publishes a prerelease "<next patch>-dev.<run number>": the
+#   GitHub prerelease v<version> and the npm dist-tag "dev" (npm install -g @dubusoft/toodo@dev).
+#   The dev prereleases before the newest 10 are deleted; the v1.x ones stay, since 1.x
+#   installs migrate their database through the last of them.
+# - latest: a run of this workflow on main with dist-tag latest (the Release workflow starts
+#   it after a push to main) uploads the assets to the draft release v<version> the run
+#   creates, publishes the release once every asset is there, and publishes the package.json
+#   version under the npm dist-tag "latest". Assets and versions already published are
+#   skipped, so a re-run finishes a half-done release.
+#
+# Trusted publishing checks the workflow file that starts the run, so Release dispatches
+# this workflow instead of calling it. Publishing authenticates with the NPM_TOKEN secret
+# when it is set, otherwise with npm trusted publishing (OIDC) when it is configured on
+# npmjs.com for @dubusoft/toodo (repository Dubusoft/toodo, workflow npm.yml). With neither,
+# the release assets are still uploaded and the npm publish is skipped with a notice.
+on:
+  push:
+    branches:
+      - dev
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "site/**"
+  workflow_dispatch:
+    inputs:
+      dist-tag:
+        description: Channel to publish to, dev or latest
+        type: choice
+        options:
+          - dev
+          - latest
+        default: dev
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      dist-tag: ${{ steps.plan.outputs.dist-tag }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute the version, dist-tag, and publish mode
+        id: plan
+        env:
+          INPUT_TAG: ${{ inputs.dist-tag }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -u
+          tag="${INPUT_TAG:-dev}"
+          case "$tag" in
+            dev|latest) ;;
+            *) echo "::error::dist-tag must be dev or latest, got '$tag'"; exit 1 ;;
+          esac
+          if [ "$tag" = latest ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::the latest channel publishes from main; rerun this workflow on main with dist-tag latest"
+            exit 1
+          fi
+          base=$(jq -r .version package.json)
+          if [ "$tag" = latest ]; then
+            version="$base"
+          else
+            IFS=. read -r major minor patch <<<"${base%%[-+]*}"
+            version="$major.$minor.$((patch + 1))-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          mode=skip
+          if [ -n "$NPM_TOKEN" ]; then
+            mode=token
+          elif [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            id_token=$(curl -fsS "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r .value || true)
+            if [ -n "$id_token" ] && [ "$id_token" != null ]; then
+              code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+                "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@dubusoft%2Ftoodo" \
+                -H "Authorization: Bearer $id_token" || true)
+              case "$code" in
+                2??) mode=oidc ;;
+                *) echo "trusted publishing check for @dubusoft/toodo returned HTTP ${code:-none}" ;;
+              esac
+            fi
+          fi
+          if [ "$mode" = skip ]; then
+            echo "::notice::Publishing to npm is skipped: set the NPM_TOKEN secret, or configure trusted publishing on npmjs.com for @dubusoft/toodo (repository Dubusoft/toodo, workflow npm.yml). The release assets are uploaded all the same."
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "dist-tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "mode=$mode" >>"$GITHUB_OUTPUT"
+          echo "version=$version dist-tag=$tag mode=$mode"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # Bun cross-compiles the Linux binaries; the macOS ones are built on macOS, which
+          # signs them as Apple silicon requires.
+          - runner: ubuntu-latest
+            platforms: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl
+          - runner: macos-15
+            platforms: darwin-x86_64 darwin-aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Dori's dependencies
+        working-directory: dori/skills/dori-mode/scripts
+        run: bun install --frozen-lockfile
+
+      - name: Build the web app
+        run: npm run build
+
+      - name: Build and package the binaries
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+          PLATFORMS: ${{ matrix.platforms }}
+        run: |
+          for platform in $PLATFORMS; do
+            scripts/build-binary.sh "$platform" "dist-bin/$platform"
+            scripts/package-release.sh "dist-bin/$platform/toodo" dist-web dist-release "$platform"
+          done
+          ls -l dist-release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.runner }}
+          path: dist-release
+          if-no-files-found: error
+
+  release:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Upload the assets to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+        run: |
+          tag="v$VERSION"
+          cp scripts/install.sh dist-release/install.sh
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            if [ "$DIST_TAG" = latest ]; then
+              notes=docs/releases/$tag.md
+              [ -f "$notes" ] || notes=$(mktemp)
+              # A draft has no tag yet and is not the latest release, so nothing installs
+              # from it before every asset is there.
+              gh release create "$tag" --draft --title "Toodo $tag" --target "$GITHUB_SHA" --notes-file "$notes"
+            else
+              gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+                --title "Toodo $tag" --notes "Prerelease of the dev branch at $GITHUB_SHA."
+            fi
+          fi
+          assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          # Each tarball goes before its checksum, and install.sh last: an installer only
+          # takes an asset that has both.
+          for file in dist-release/*.tar.gz dist-release/*.tar.gz.sha256 dist-release/install.sh; do
+            if grep -qxF "$(basename "$file")" <<<"$assets"; then
+              echo "$(basename "$file") is already on $tag; skipping"
+            else
+              gh release upload "$tag" "$file"
+            fi
+          done
+          if [ "$DIST_TAG" = latest ]; then
+            gh release edit "$tag" --draft=false --latest
+          fi
+
+      - name: Delete older dev prereleases
+        if: needs.plan.outputs.dist-tag == 'dev'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # The newest 10 stay, so an install can still go back a few versions; v1.x stays
+          # whole (see the top of this file).
+          gh release list --limit 1000 --json tagName,isPrerelease,createdAt --jq '
+            [.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+-dev[.][0-9]+$")) and (.tagName | startswith("v1.") | not))]
+            | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" --cleanup-tag --yes
+            done
+
+  publish:
+    needs: [plan, build, release]
+    if: needs.plan.outputs.mode != 'skip'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: Ensure npm supports trusted publishing
+        run: |
+          current=$(npm --version)
+          if [ "$(printf '%s\n' 11.5.1 "$current" | sort -V | head -n1)" != 11.5.1 ]; then
+            npm install -g npm@latest
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Stage and publish @dubusoft/toodo
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+          NODE_AUTH_TOKEN: ${{ needs.plan.outputs.mode == 'token' && secrets.NPM_TOKEN || '' }}
+        run: |
+          dir=$(node scripts/package-npm.mjs --version "$VERSION" --assets dist-release --out dist-npm)
+          if [ "$(npm view "@dubusoft/toodo@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "@dubusoft/toodo@$VERSION is already published; skipping"
+            exit 0
+          fi
+          npm publish "$dir" --access public --provenance --tag "$DIST_TAG"

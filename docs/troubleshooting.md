@@ -17,7 +17,7 @@ toodo start
 ```
 
 Read the server log with `toodo logs` (`--follow` keeps printing new lines); it reads
-`journalctl --user -u toodo-server` for the systemd user service and `server.log` in the
+`journalctl --user -u toodo.service` for the systemd user service and `server.log` in the
 data directory for a server started by `toodo start`. `toodo restart` starts the server
 again. `toodo start` and `toodo init` stop with
 `127.0.0.1:47616 is already in use by another program; pick another port with: toodo init --port <port>`
@@ -70,17 +70,15 @@ After 20 wrong tokens within a minute, the server answers `429` to that address 
 rest of the minute, even with the right token; wait for it. A device token that expired
 asks you to sign in again with `web-token`.
 
-### `toodo update` installs nothing
+### `toodo init` refuses to start
 
-`toodo update` stays on the channel of the installed version: `dev` for a prerelease,
-`latest` for a release. When the newest version of that channel is older than the
-installed one, it prints the command that installs it anyway,
-`toodo update --channel <channel> --allow-downgrade`. `toodo update --check` shows what
-the channel has without installing it. When the server does not answer after an update,
-`toodo update` goes back to the previous version by itself and exits `1`; `toodo logs`
-shows why the new version did not start. `scripts/install-server.sh` does the same for a
-release or checkout install: it lists what it restored and exits `1`, and
-`journalctl --user -u toodo-server` shows why.
+`toodo init` stops before it changes anything when the service it would write is in the
+way: a `toodo.service` it did not write (a checkout's; run Toodo from that checkout
+instead), a 1.x `toodo-server.service` or `toodo-server` launchd agent (move it over as
+[the 2.0.0 release notes](releases/v2.0.0.md#upgrading-from-1x) describe), or a server that
+already answers on the address (stop it, or pass `--port`). When the server it started does
+not answer within 30 s, it exits `1` and names the log: `journalctl --user -u toodo.service`
+on Linux, `server.log` in the data directory on macOS or without a service.
 
 ## Tasks
 

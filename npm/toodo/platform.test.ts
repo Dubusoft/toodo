@@ -25,20 +25,20 @@ afterEach(() => {
 });
 
 describe("platformSuffix", () => {
-  it("names the macOS package by architecture", () => {
+  it("names the macOS asset by architecture", () => {
     runOn("darwin", "arm64");
-    expect(platformSuffix()).toBe("darwin-arm64");
+    expect(platformSuffix()).toBe("darwin-aarch64");
     runOn("darwin", "x64");
-    expect(platformSuffix()).toBe("darwin-x64");
+    expect(platformSuffix()).toBe("darwin-x86_64");
   });
 
-  it("names the glibc and musl Linux packages from the process report", () => {
+  it("names the glibc and musl Linux assets from the process report", () => {
     runOn("linux", "x64");
     libc("2.39");
-    expect(platformSuffix()).toBe("linux-x64");
+    expect(platformSuffix()).toBe("linux-x86_64");
     runOn("linux", "arm64");
     libc(undefined);
-    expect(platformSuffix()).toBe("linux-arm64-musl");
+    expect(platformSuffix()).toBe("linux-aarch64-musl");
   });
 
   it("falls back to ldd when the process report fails", () => {
@@ -47,13 +47,13 @@ describe("platformSuffix", () => {
       throw new Error("no report");
     });
     const readFileSync = vi.spyOn(fs, "readFileSync").mockReturnValue("musl libc (x86_64)");
-    expect(platformSuffix()).toBe("linux-x64-musl");
+    expect(platformSuffix()).toBe("linux-x86_64-musl");
     expect(readFileSync).toHaveBeenCalledWith("/usr/bin/ldd", "utf8");
     readFileSync.mockReturnValue("ldd (GNU libc) 2.39");
-    expect(platformSuffix()).toBe("linux-x64");
+    expect(platformSuffix()).toBe("linux-x86_64");
   });
 
-  it("has no package for other systems or architectures", () => {
+  it("has no asset for other systems or architectures", () => {
     for (const [os, arch] of [["win32", "x64"], ["freebsd", "x64"], ["linux", "ia32"], ["darwin", "ppc64"]]) {
       runOn(os, arch);
       expect(platformSuffix(), `${os}/${arch}`).toBeNull();

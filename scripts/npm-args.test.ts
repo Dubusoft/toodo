@@ -17,19 +17,19 @@ describe("SEMVER", () => {
 });
 
 describe("parseArgs", () => {
-  const required = ["--version", "1.0.0", "--web", "dist-web", "--out", "dist-npm"];
-
-  it("reads flag and value pairs and collects every --binaries", () => {
-    expect(
-      parseArgs([...required, "--binaries", "linux-x64=a", "--binaries", "darwin-arm64=b"]),
-    ).toEqual({ version: "1.0.0", web: "dist-web", out: "dist-npm", binaries: ["linux-x64=a", "darwin-arm64=b"] });
+  it("reads flag and value pairs", () => {
+    expect(parseArgs(["--version", "1.0.0", "--assets", "dist-release", "--out", "dist-npm"])).toEqual({
+      version: "1.0.0",
+      assets: "dist-release",
+      out: "dist-npm",
+    });
   });
 
   it("rejects an unknown flag, a flag without a value, and missing flags", () => {
     expect(() => parseArgs(["--bogus", "x"])).toThrow('unknown argument "--bogus"');
-    expect(() => parseArgs(["--version", "--web", "w"])).toThrow("--version needs a value");
-    expect(() => parseArgs([...required, "--binaries"])).toThrow("--binaries needs a value");
-    expect(() => parseArgs(["--web", "w", "--out", "o", "--binaries", "b"])).toThrow("missing --version");
-    expect(() => parseArgs(required)).toThrow("missing --binaries");
+    expect(() => parseArgs(["--version", "--assets", "a"])).toThrow("--version needs a value");
+    expect(() => parseArgs(["--version", "1.0.0", "--out"])).toThrow("--out needs a value");
+    expect(() => parseArgs(["--assets", "a", "--out", "o"])).toThrow("missing --version");
+    expect(() => parseArgs(["--version", "1.0.0", "--out", "o"])).toThrow("missing --assets");
   });
 });

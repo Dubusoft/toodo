@@ -14,5 +14,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "../server/src/web-bindings.d.ts"]
+  "include": ["src", "../server/src/web-bindings.d.ts", "../server/src/text-modules.d.ts"]
 }
