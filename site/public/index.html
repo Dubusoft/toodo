@@ -47,9 +47,12 @@
         <a href="#criteria">Criteria</a>
         <a href="#agents">Agents</a>
         <a href="#autopilot">Autopilot</a>
+        <a href="#dori">Dori</a>
+        <a href="#remote">Remote access</a>
         <a href="https://github.com/Dubusoft/toodo/tree/main/docs">Docs</a>
       </nav>
       <div class="nav-actions">
+        <a class="btn btn--ghost btn--sm" href="/account/" aria-label="Remote access account">Account</a>
         <a class="btn btn--ghost btn--sm btn--icon" href="https://github.com/Dubusoft/toodo" aria-label="Toodo on GitHub"><svg class="icon"><use href="#icon-github"/></svg><span class="nav-gh-label">GitHub</span></a>
         <a class="btn btn--primary btn--sm" href="#install">Install</a>
       </div>
@@ -90,8 +93,10 @@
         <li class="rise" style="--delay: 40ms"><a href="#criteria"><span class="n">02</span>Criteria<span class="d">Done means checked</span></a></li>
         <li class="rise" style="--delay: 80ms"><a href="#agents"><span class="n">03</span>Agents<span class="d">MCP for Claude Code and Codex</span></a></li>
         <li class="rise" style="--delay: 120ms"><a href="#autopilot"><span class="n">04</span>Autopilot<span class="d">Marked work an executor may take</span></a></li>
-        <li class="rise" style="--delay: 160ms"><a href="#timeline"><span class="n">05</span>Timeline<span class="d">Every status change, with its reason</span></a></li>
-        <li class="rise" style="--delay: 200ms"><a href="#install"><span class="n">06</span>Install<span class="d">One command on your machine</span></a></li>
+        <li class="rise" style="--delay: 160ms"><a href="#dori"><span class="n">05</span>Dori<span class="d">An agent you message, lanes it follows</span></a></li>
+        <li class="rise" style="--delay: 200ms"><a href="#remote"><span class="n">06</span>Remote access<span class="d">Your server at a toodo.dev address</span></a></li>
+        <li class="rise" style="--delay: 240ms"><a href="#timeline"><span class="n">07</span>Timeline<span class="d">Every status change, with its reason</span></a></li>
+        <li class="rise" style="--delay: 280ms"><a href="#install"><span class="n">08</span>Install<span class="d">One command on your machine</span></a></li>
       </ol>
     </nav>
 
@@ -153,8 +158,54 @@
       </div>
     </section>
 
+    <section id="dori" class="section container aside" aria-labelledby="dori-title">
+      <div class="aside-head">
+        <p class="kicker rise"><span class="num">05</span><span class="rule"></span>Dori<span class="dot"></span></p>
+        <h2 id="dori-title" class="h2 rise">Tell Dori the job. <span class="soft">It follows the work to the merge.</span></h2>
+        <p class="lede rise">Dori is the always-on agent that ships with Toodo. You write to it in the Toodo chat; it opens a lane for each job, a coding-agent session in its own worktree, links the lane to a task, and posts progress in that task's thread. A lane closes only when the work is actually done: the pull request merged, the issue closed, the version published.</p>
+        <p class="release-note rise"><span class="pill">Next release</span>Coming with the next Toodo release. Try it now on the dev channel, <code>npx @dubusoft/toodo@dev init</code>.</p>
+        <p class="caption rise"><a href="https://github.com/Dubusoft/toodo/tree/dev/dori">Read about Dori</a></p>
+      </div>
+      <div class="dori-col">
+        <figure class="win term rise" style="--delay: 80ms">
+          <div class="win-bar" aria-hidden="true"><span class="dots"><i></i><i></i><i></i></span><span class="win-title">Toodo chat · #1 web-shop</span></div>
+          <ol class="term-lines">
+            <li style="--i: 0"><span class="t-call">you</span><span class="t-note">Add cursor pagination to the orders API and open a PR.</span></li>
+            <li style="--i: 1"><span class="t-call">Dori</span> <span class="t-kind">lane</span><span class="t-note">On it. Opened a lane for task #12 in acme/web-shop; updates go to its thread.</span></li>
+            <li style="--i: 2"><span class="t-call">Dori</span> <span class="t-kind">pr</span><span class="t-note">PR #58 is open and CI is green.</span></li>
+            <li style="--i: 3"><span class="t-call">Dori</span> <span class="t-ok">✓ merged</span><span class="t-note">PR #58 merged, task #12 completed, lane closed.</span></li>
+          </ol>
+        </figure>
+        <aside class="card origin rise" style="--delay: 120ms" aria-labelledby="origin-title">
+          <h3 id="origin-title">Where the name comes from</h3>
+          <p>Toodo's Dori is inspired by <a href="https://sisyphuslabs.ai/">Dori from Sisyphus Labs</a>, and keeps its name. It started from the Dori mode skill Sisyphus Labs published under the MIT License in <a href="https://github.com/sisyphuslabs/dori-superagent">dori-superagent</a>, and has since been rebuilt around the Toodo chat and tasks.</p>
+          <p class="origin-foot">Toodo and Dubusoft are not affiliated with Sisyphus Labs.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="remote" class="section container aside" aria-labelledby="remote-title">
+      <div class="aside-head">
+        <p class="kicker rise"><span class="num">06</span><span class="rule"></span>Remote access<span class="dot"></span></p>
+        <h2 id="remote-title" class="h2 rise">Your Toodo, away from home. <span class="soft">At an address of your own.</span></h2>
+        <p class="lede rise">Turn on remote access on the machine that runs Toodo and its web app answers at <code>https://&lt;handle&gt;.toodo.dev</code>, on your phone or any other browser. You need no domain or Cloudflare account of your own: a Toodo account on toodo.dev holds the handle and approves the machine.</p>
+        <p class="release-note rise"><span class="pill">Next release</span>Turning it on from the server comes with the next Toodo release, and works on the dev channel now. You can create your account today.</p>
+      </div>
+      <div class="card remote-card rise" style="--delay: 80ms">
+        <ol class="steps">
+          <li><b>Create an account</b><p>Sign up on toodo.dev and reserve a handle, one per account.</p></li>
+          <li><b>Turn it on</b><p>In Settings &gt; Machines &amp; accounts, turn on remote access; Toodo shows a code.</p></li>
+          <li><b>Approve the machine</b><p>Check that toodo.dev shows the same code and approve. Your web app is then online at your handle's address.</p></li>
+        </ol>
+        <div class="remote-cta">
+          <a class="btn btn--primary" href="/account/">Open your account <svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+          <a class="btn btn--ghost" href="https://github.com/Dubusoft/toodo/blob/dev/docs/server.md#remote-access-through-toododev">How it works</a>
+        </div>
+      </div>
+    </section>
+
     <section id="timeline" class="section container" aria-labelledby="timeline-title">
-      <p class="kicker rise"><span class="num">05</span><span class="rule"></span>Timeline<span class="dot"></span></p>
+      <p class="kicker rise"><span class="num">07</span><span class="rule"></span>Timeline<span class="dot"></span></p>
       <h2 id="timeline-title" class="h2 rise">Every task remembers why. <span class="soft">Your year, from recorded facts.</span></h2>
       <p class="lede rise">Starting, pausing, reviewing, and completing a task each leave a timestamp and a reason. The timeline draws the graph on a time axis, and the review report turns the same history into a week, a month, or a year of work you can export as Markdown or CSV.</p>
       <figure class="shot shot--main rise">
@@ -224,6 +275,7 @@
       <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt=""><span>Toodo</span></a>
       <nav aria-label="Footer">
         <a href="https://github.com/Dubusoft/toodo/tree/main/docs">Docs</a>
+        <a href="/account/">Account</a>
         <a href="https://github.com/Dubusoft/toodo/releases">Releases</a>
         <a href="https://github.com/Dubusoft/toodo">GitHub</a>
         <a href="https://github.com/Dubusoft/toodo/blob/main/LICENSE">License</a>
