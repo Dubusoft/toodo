@@ -9,7 +9,7 @@ import { laneOutputFiles } from "../src/lane-toodo.ts";
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-test("a lane's output attaches its real files but not dori's receipt or other dot files", () => {
+test("a lane's output attaches only its images, GIFs and videos, never its report, secrets, data or dot files", () => {
   const root = mkdtempSync(join(tmpdir(), "lane-toodo-"));
   dirs.push(root);
   const stateDir = join(root, "state"), out = laneOutputDir(stateDir, "ap-1-1");
@@ -19,6 +19,14 @@ test("a lane's output attaches its real files but not dori's receipt or other do
   writeFileSync(join(out, ".DS_Store"), "x");
   writeFileSync(join(out, ".cache", "blob"), "x");
   writeFileSync(join(out, "report.md"), "# report");
+  writeFileSync(join(out, "not-adopted.md"), "# not adopted");
+  writeFileSync(join(out, "app-password"), "secret");
+  writeFileSync(join(out, "data.json"), "{}");
+  writeFileSync(join(out, "notes.txt"), "x");
+  writeFileSync(join(out, "demo.mp4"), "mp4");
   writeFileSync(join(out, "shots", "a.png"), "png");
-  expect(laneOutputFiles(stateDir, "ap-1-1").map((f) => f.name)).toEqual(["report.md", "a.png"]);
+  writeFileSync(join(out, "shots", "b.gif"), "gif");
+  expect(laneOutputFiles(stateDir, "ap-1-1").map((f) => [f.name, f.contentType])).toEqual([
+    ["demo.mp4", "video/mp4"], ["a.png", "image/png"], ["b.gif", "image/gif"],
+  ]);
 });

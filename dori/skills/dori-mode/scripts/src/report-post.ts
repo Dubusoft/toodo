@@ -7,7 +7,7 @@ import type { Lane } from "./registry.ts";
 /**
  * A lane's outcome report to the owner, posted and recorded the one way both `dori reported <key> --text` (the lead) and
  * the supervisor's auto report of a clean done claim (done-flow.ts) do it: into the lane's Toodo task thread with the
- * files the lane left in DORI_LANE_OUT attached (lane-toodo.ts postLaneReportToodo), then the receipt that closes the
+ * review files (images, GIFs, videos) the lane left in DORI_LANE_OUT attached (lane-toodo.ts postLaneReportToodo), then the receipt that closes the
  * lane's report obligation (lane-outcomes.ts recordReported). A failed post records nothing, so the obligation stays open.
  */
 

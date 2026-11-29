@@ -99,16 +99,22 @@ export const postLaneToodo = async (
   }
 };
 
+/** A review file the owner looks at in the task thread: an image (GIFs included) or a video, by its extension's MIME type. */
+const isReviewMedia = (contentType: string): boolean => contentType.startsWith("image/") || contentType.startsWith("video/");
+
 /**
- * The files lane `key` left in DORI_LANE_OUT, as installed on the lead (lane-files.ts laneOutputDir), in path order:
- * its report.md or not-adopted.md and any other output, which the task thread shows as attachments. Dot files and
- * dot directories stay out: dori's receipt (lane-file-contract.ts MARKER) and other hidden files are not outputs.
+ * The review files lane `key` left in DORI_LANE_OUT, as installed on the lead (lane-files.ts laneOutputDir), in path
+ * order: its images, GIFs and videos, which the task thread shows as attachments. Nothing else is attached or named:
+ * report.md and not-adopted.md are the report's text already, and any other file (a secret, data, a hand-off for the
+ * lead) stays in the lane's research directory. Dot files and dot directories stay out too: dori's receipt
+ * (lane-file-contract.ts MARKER) and other hidden files are not outputs.
  */
 export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] => {
   const dir = laneOutputDir(stateDir, key);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()
-    .filter((path) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && statSync(join(dir, path)).isFile())
+    .filter((path) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && isReviewMedia(Bun.file(join(dir, path)).type)
+      && statSync(join(dir, path)).isFile())
     .map((path) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, path))), contentType: Bun.file(join(dir, path)).type }));
 };
 
@@ -127,6 +133,6 @@ export const appendLaneToodo = async (
   return { appended: true, message: posted.message, target: posted.target };
 };
 
-/** A lane's outcome report (report-post.ts) into its task thread, with the files of its output attached. */
+/** A lane's outcome report (report-post.ts) into its task thread, with the review files of its output attached. */
 export const postLaneReportToodo = (deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane, text: string): Promise<ToodoPosted | undefined> =>
   postLaneToodo(deps, lane, "report", text, lane.task !== undefined ? laneOutputFiles(deps.config.stateDir, lane.key) : []);
