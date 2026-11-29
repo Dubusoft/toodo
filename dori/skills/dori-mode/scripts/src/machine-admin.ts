@@ -2,17 +2,17 @@
 // Toodo web app here, so every command runs on this thread and none on the core's. It lists the server host and the
 // runners the hub knows with hc's and omo's versions, reads and edits a runner's runner-config.json (the local one, or
 // a worker's over ssh; the runner's own file watch applies a saved change without a restart), and runs the jobs that
-// install or update hc and omo (tool-jobs.ts) and sign omo's Claude and Codex accounts in (provider-login.ts), publishing
+// install or update hc and omo (tool-jobs.ts) and sign in the providers omo lists (provider-login.ts), publishing
 // each job's state as it changes: on the host itself, and on a runner's machine through that runner (`tool.job`, whose
-// state and log it reads with `q.tool.job`, and `tool.answer` for a sign-in's pasted code). It adds
+// state and log it reads with `q.tool.job`, and `tool.answer` for what a sign-in asks the owner). It adds
 // another computer as a runner: over ssh, after the checks of runner/precheck.ts, as a job running `dori runner install`;
 // or by a pasted command, whose enrollment code, installer download and enrollment exchange runner/paste-enroll.ts answers.
 
 import { join } from "node:path";
 
 import {
-  HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineJob, type MachineJobsUnavailable, type MachineLogins, type MachineProvider, type MachineReply,
-  type MachineRequest, type MachineRow, type MachineTool, type RunnerConfigView,
+  HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
+  type MachineRequest, type MachineRow, type MachineTool, type ProviderAuthType, type RunnerConfigView,
 } from "../../../../../src/lib/machines.ts";
 import type { DoriConfigEntry } from "../../../../../src/lib/dori-config.ts";
 import { ConfigKeyError, formatValue, type Json, parseValue, RUNNER_CONFIG_KEYS } from "./config-keys.ts";
@@ -28,7 +28,7 @@ import { labelFromHost, parseInstallTarget } from "./runner/machines.ts";
 import { bootstrapScript, EnrollRefused, PasteEnrollments } from "./runner/paste-enroll.ts";
 import { installProblem, precheckRunner } from "./runner/precheck.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
-import { loginCommand, type ProviderLoginHandle, readProviderLogins, startProviderLogin } from "./provider-login.ts";
+import { loginCommand, type ProviderLoginHandle, readProviderAccounts, startProviderLogin } from "./provider-login.ts";
 import { localRunnerConfigIO, remoteRunnerConfigIO, type RunnerConfigIO, runRunnerSetup } from "./runner/runner-setup.ts";
 import { defaultsPrompter } from "./setup-cli.ts";
 import { runnerViews } from "./status.ts";
@@ -68,7 +68,7 @@ export type MachineAdminDeps = {
   readonly agentCommand: readonly string[];
   readonly now: () => number;
   /**
-   * A connected worker's runner: hc's and omo's versions, its Claude and Codex sign-ins and whether it runs tool jobs
+   * A connected worker's runner: hc's and omo's versions, the providers omo signs in there and whether it runs tool jobs
    * (`q.machine.observe` with `tools`), and its tool jobs (`tool.job`, `q.tool.job`, `tool.answer`, `tool.cancel`).
    */
   readonly runners: Pick<LaneOps, "observeMachine" | "toolJob" | "toolJobState" | "toolAnswer" | "toolCancel">;
@@ -125,7 +125,7 @@ export class MachineAdmin {
         case "config": return { ok: true, config: await this.#config(request.machine) };
         case "config-set": return { ok: true, config: await this.#configSet(request.machine, request.key, request.value) };
         case "install": return { ok: true, job: await this.#install(request.machine, request.tool) };
-        case "login": return { ok: true, job: await this.#login(request.machine, request.provider) };
+        case "login": return { ok: true, job: await this.#login(request.machine, request.provider, request.authType) };
         case "login-answer": return { ok: true, job: await this.#loginAnswer(request.job, request.value) };
         case "cancel": return { ok: true, job: await this.#cancel(request.job) };
         case "precheck": return { ok: true, precheck: await precheckRunner(this.#deps, request) };
@@ -155,9 +155,9 @@ export class MachineAdmin {
       let tools: ToolVersions | null = null;
       let toolsError: string | null = null;
       let jobsUnavailable: MachineJobsUnavailable | null = null;
-      let logins: MachineLogins | null = null;
+      let accounts: readonly MachineAccount[] | null = null;
       if (host) {
-        [tools, logins] = await Promise.all([toolVersions(this.#run), readProviderLogins(this.#run)]);
+        [tools, accounts] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run)]);
         jobsUnavailable = unavailable(process.platform, true);
       } else if (view.state !== "connected") toolsError = `the runner is ${view.state}`;
       else {
@@ -165,7 +165,7 @@ export class MachineAdmin {
           const seen = await this.#deps.runners.observeMachine(view.label, { tools: true });
           os = seen.os;
           tools = seen.tools ?? null;
-          logins = seen.logins ?? null;
+          accounts = seen.accounts ?? null;
           if (tools === null) toolsError = "the runner does not report tool versions yet; update it (dori update)";
           jobsUnavailable = unavailable(seen.os, seen.toolJobs === true);
         } catch (e) {
@@ -173,7 +173,7 @@ export class MachineAdmin {
         }
       }
       return {
-        label: view.label, state: view.state, version: view.version ?? null, os, tools, toolsError, jobsUnavailable, logins,
+        label: view.label, state: view.state, version: view.version ?? null, os, tools, toolsError, jobsUnavailable, accounts,
         config: host || ssh.has(view.label),
       };
     }));
@@ -263,15 +263,24 @@ export class MachineAdmin {
   }
 
   /**
-   * Signs `provider`'s account in inside omo on the host or on runner `machine`'s host. It runs in omo, so it waits for
-   * no other omo job there; a runner older than provider sign-in (no `logins` in its observation) is refused.
+   * Signs omo provider `id` in the way `authType` names on the host or on runner `machine`'s host, once omo there lists
+   * it and it can be signed in from here. It runs in omo, so it waits for no other omo job there; a runner older than
+   * this list (no `accounts` in its observation) is refused.
    */
-  async #login(machine: string, provider: MachineProvider): Promise<MachineJob> {
-    if (machine !== HOST_MACHINE) {
-      const seen = await this.#deps.runners.observeMachine(machine, { tools: true });
-      if (seen.logins === undefined) throw new Error(`the runner on ${machine} cannot sign Claude and Codex in yet; update it on that machine (dori update)`);
-      return this.#runnerToolJob(machine, { tool: "omo", kind: "login", provider });
+  async #login(machine: string, id: string, authType: ProviderAuthType): Promise<MachineJob> {
+    const host = machine === HOST_MACHINE;
+    let accounts: readonly MachineAccount[] | null | undefined;
+    if (host) accounts = await readProviderAccounts(this.#run);
+    else {
+      accounts = (await this.#deps.runners.observeMachine(machine, { tools: true })).accounts;
+      if (accounts === undefined) throw new Error(`the runner on ${machine} cannot sign omo's providers in yet; update it on that machine (dori update)`);
     }
+    if (accounts === null) throw new Error(`omo on ${machine} could not list its providers`);
+    const listed = accounts.find((a) => a.id === id && a.authType === authType);
+    if (listed === undefined) throw new Error(`omo on ${machine} does not sign ${id} in with ${authType === "oauth" ? "OAuth" : "an API key"}`);
+    if (listed.blocked !== null) throw new Error(`${listed.name} cannot be signed in from the web app (${listed.blocked})`);
+    const provider: MachineProvider = { id: listed.id, name: listed.name, authType: listed.authType };
+    if (!host) return this.#runnerToolJob(machine, { tool: "omo", kind: "login", provider });
     const busy = this.#runningFor(machine, "omo");
     if (busy) throw new Error(`an omo job is already running (${busy.job.id})`);
     const command = loginCommand(provider);
@@ -313,7 +322,10 @@ export class MachineAdmin {
     const busy = this.#runningFor(machine, body.tool);
     if (busy) throw new Error(`a ${body.tool} job is already running on ${machine} (${busy.job.id})`);
     const id = this.#newId();
-    const { command } = await this.#deps.runners.toolJob(machine, { job: id, ...body });
+    const { provider, ...rest } = body;
+    const { command } = await this.#deps.runners.toolJob(machine, {
+      job: id, ...rest, ...(provider ? { provider: provider.id, auth: provider.authType } : {}),
+    });
     const { running, update } = this.#track(
       id, body.kind, body.tool, body.provider ?? null, machine, command, () => this.#deps.runners.toolCancel(machine, id),
     );
@@ -385,7 +397,7 @@ export class MachineAdmin {
     const running: Running = {
       job: {
         id, kind, tool, provider, machine, state: "running", command, startedAt: this.#deps.now(), endedAt: null,
-        log: `$ ${command}\n`, exitCode: null, version: null, signIn: kind === "login" ? { url: null, ask: null } : null, problem: null,
+        log: `$ ${command}\n`, exitCode: null, version: null, signIn: kind === "login" ? { url: null, ask: null, options: null, secret: false } : null, problem: null,
       },
       kill,
     };

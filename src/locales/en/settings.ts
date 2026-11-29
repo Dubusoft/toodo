@@ -398,15 +398,28 @@ export const settings = {
     },
     run: "Run",
     back: "Back",
-    accounts: "Agent accounts in omo",
-    accountsOf: (machine: string) => `Agent accounts on ${machine}`,
-    providers: { claude: "Claude", codex: "Codex (ChatGPT)" },
-    signedIn: (accounts: number) => (accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
+    accounts: "Provider accounts in omo",
+    accountsOf: (machine: string) => `Provider accounts on ${machine}`,
+    noneSignedIn: "No provider is signed in here yet.",
+    otherProviders: (count: number) => `Other providers omo can sign in (${count})`,
+    otherProvidersOf: (machine: string) => `Other providers on ${machine}`,
+    authTypes: { oauth: "Sign-in", api_key: "API key" },
+    signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
+    fromEnvironment: (name: string | null) => (name ? `Set by ${name}` : "Set by the environment"),
     signedOut: "Not signed in",
     signIn: (provider: string) => `Sign in to ${provider}`,
     signInAgain: (provider: string) => `Sign in to ${provider} again`,
+    enterKey: (provider: string) => `Enter an API key for ${provider}`,
+    replaceKey: (provider: string) => `Replace the API key for ${provider}`,
+    keyReplacesOAuth: "omo keeps one kind of sign-in per provider: a key replaces this provider's sign-in (omo backs it up first).",
+    blocked: {
+      "device-code-hidden":
+        "Cannot be signed in from here: omo passes on its device-code page without the code to enter there. Sign in on that machine with omo itself.",
+      "browser-only":
+        "Cannot be signed in from here: this sign-in returns only to a browser on that machine. Sign in on that machine with omo itself.",
+    },
     loginsUnknown:
-      "The Claude and Codex sign-ins here are unknown: omo did not answer, or this runner needs an update (dori update on that machine).",
+      "The providers omo signs in here are unknown: omo did not answer, or this runner needs an update (dori update on that machine).",
     jobs: "Recent jobs",
     jobTitle: {
       install: (tool: string) => `Install or update ${tool}`,
@@ -420,14 +433,12 @@ export const settings = {
     exitCode: (code: number) => `exit code ${code}`,
     nowVersion: (tool: string, version: string) => `${tool} is now ${version}.`,
     signInPreparing: "omo is preparing the sign-in...",
-    signInSteps: {
-      claude: "Open the sign-in page on any device and sign in to Claude. Copy the code the page shows, paste it below, and send it.",
-      codex:
-        "Open the sign-in page on any device and sign in to ChatGPT. The page then moves to a localhost address that does not load: copy that whole address from the address bar, paste it below, and send it.",
-    },
+    signInOpen:
+      "Open the sign-in page on any device and sign in. If the page then shows a code, or moves to a localhost address that does not load, copy the code or that whole address from the address bar, paste it below, and send it.",
+    signInApprove: "Open the sign-in page on any device and approve the sign-in there; omo notices it by itself.",
     openSignIn: "Open the sign-in page",
     answerForm: "Finish the sign-in",
-    answerLabel: { claude: "Code from Claude", codex: "Address the page ended on" },
+    keyNote: "The key goes to omo on that machine only. It is not shown, logged or kept here.",
     sendAnswer: "Send",
     signInWaiting: "Waiting for omo...",
     signedInNow: (provider: string) => `${provider} is signed in.`,

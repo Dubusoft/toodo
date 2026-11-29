@@ -19,6 +19,7 @@
 import type { GuardThresholds } from "../config.ts";
 import type { HostSample } from "../host-guard.ts";
 import type { Pane } from "../panes.ts";
+import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 
 /**
@@ -286,10 +287,11 @@ export type MachineObservation = {
   /** With `tools`: `true` from a runner that installs and updates hc and omo (`tool.job`); absent from an older one. */
   readonly toolJobs?: true;
   /**
-   * With `tools`, from a runner that signs omo's Claude and Codex accounts in (`tool.job` `login`): each one's sign-in
-   * (`null`: omo could not be asked); absent from an older runner.
+   * With `tools`, from a runner that signs in any provider omo lists (`tool.job` `login` with `auth`): those providers
+   * and their sign-ins (`null`: omo could not be asked); absent from an older runner, which signed in Claude and Codex
+   * only and reported them as `logins`.
    */
-  readonly logins?: { readonly [P in "claude" | "codex"]: { readonly signedIn: boolean; readonly accounts: number } } | null;
+  readonly accounts?: readonly ProviderAccount[] | null;
 };
 
 /**
@@ -299,7 +301,7 @@ export type MachineObservation = {
 export type ToolJobView = {
   readonly state: "running" | "succeeded" | "failed" | "cancelled";
   readonly log: string;
-  readonly signIn: { readonly url: string | null; readonly ask: string | null } | null;
+  readonly signIn: SignIn | null;
   readonly exitCode: number | null;
   readonly version: string | null;
 };
@@ -537,15 +539,19 @@ const COMMAND_SCHEMAS = {
   }),
   "guard.kill": cmd({ keys: req("string[]") }),
   /**
-   * Installs or updates hc or omo (`install`), or signs omo's `provider` account in (`login`, tool `omo`), on the
-   * runner's host (Settings > Machines & accounts), as job `job`; its state and log are read with `q.tool.job`. A runner
-   * reports it can with `q.machine.observe` `toolJobs` (and `logins` for sign-in), so no proto bump: an older runner
-   * refuses it `RUNNER_CMD_REJECTED unknown-type`.
+   * Installs or updates hc or omo (`install`), or signs omo provider `provider` in the way `auth` names (`login`, tool
+   * `omo`), on the runner's host (Settings > Machines & accounts), as job `job`; its state and log are read with
+   * `q.tool.job`. A runner reports it can with `q.machine.observe` `toolJobs` (and `accounts` for sign-in), so no proto
+   * bump: an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
    */
   "tool.job": cmd({
-    job: req("string"), tool: req({ enum: ["hc", "omo"] }), kind: req({ enum: ["install", "login"] }), provider: opt({ enum: ["claude", "codex"] }),
+    job: req("string"), tool: req({ enum: ["hc", "omo"] }), kind: req({ enum: ["install", "login"] }), provider: opt("string"),
+    auth: opt({ enum: ["oauth", "api_key"] }),
   }),
-  /** Passes the owner's answer (a pasted code or address) to the question sign-in `job` waits on; never logged or kept. */
+  /**
+   * Passes the owner's answer (a pasted code or address, a choice, an API key) to the question sign-in `job` waits on;
+   * never logged or kept.
+   */
   "tool.answer": cmd({ job: req("string"), value: req("string") }),
   /** Stops the runner's running tool job `job`. */
   "tool.cancel": cmd({ job: req("string") }),

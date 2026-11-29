@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import type { MachineJob, MachineReply } from "../../../../../src/lib/machines.ts";
 import { MachineAdmin } from "../src/machine-admin.ts";
+import { readProviderAccounts } from "../src/provider-login.ts";
+import { envRunner } from "../src/tool-jobs.ts";
 import { RunnerToolJobs } from "../src/runner/tool-jobs.ts";
 
 const dirs: string[] = [];
@@ -15,7 +17,8 @@ afterEach(() => {
 /**
  * omo's RPC mode as a Claude sign-in meets it: the first `login_start` is cancelled because the session was still
  * starting, the next one asks for the account name, the login method, then the code, and only `the-code` signs in.
- * Every answer it gets is noted in `$FAKE_RPC_LOG`.
+ * It lists Claude (signed in), ChatGPT, GitHub Copilot and an OpenAI key, and takes only the key `sk-good`. Every
+ * answer it gets is noted in `$FAKE_RPC_LOG`.
  */
 const FAKE_RPC = `
 import { appendFileSync } from "node:fs";
@@ -29,7 +32,18 @@ for await (const chunk of Bun.stdin.stream()) {
   for (let i = buffer.indexOf("\\n"); i >= 0; i = buffer.indexOf("\\n")) {
     const f = JSON.parse(buffer.slice(0, i));
     buffer = buffer.slice(i + 1);
-    if (f.type === "get_auth_providers") out({ id: f.id, type: "response", command: f.type, success: true, data: { providers: [] } });
+    if (f.type === "get_auth_providers") out({ id: f.id, type: "response", command: f.type, success: true, data: { providers: [
+      { id: provider, name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", status: { configured: true, source: "stored" } },
+      { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth", status: { configured: false } },
+      { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", status: { configured: false } },
+      { id: "openai", name: "OpenAI", authType: "api_key", status: { configured: false } },
+    ] } });
+    else if (f.type === "verify_api_key") {
+      out({ id: f.id, type: "response", command: f.type, success: true, data: f.key === "sk-good" ? { ok: true } : { ok: false, reason: "rejected", status: 401 } });
+    } else if (f.type === "login_api_key") {
+      appendFileSync(process.env.FAKE_RPC_LOG, "key " + f.provider + "=" + f.key + "\\n");
+      out({ id: f.id, type: "response", command: f.type, success: true });
+    }
     else if (f.type === "login_start") {
       out({ id: f.id, type: "response", command: f.type, success: true });
       starts += 1;
@@ -55,9 +69,9 @@ for await (const chunk of Bun.stdin.stream()) {
 /**
  * A host whose PATH holds fake `hc` and `omo` scripts (`omo update` given as a shell body, `omo auth check` with a
  * signed-in Claude account and no Codex one, `omo --mode rpc` the FAKE_RPC sign-in), and a runner `mac-mini` whose
- * tool jobs run with the same scripts.
+ * tool jobs run with the same scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`).
  */
-const world = (omo: { readonly update?: string } = {}) => {
+const world = (omo: { readonly update?: string; readonly oldRunner?: boolean } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "machine-admin-"));
   dirs.push(root);
   const bin = join(root, "bin");
@@ -92,7 +106,7 @@ const world = (omo: { readonly update?: string } = {}) => {
     runners: {
       observeMachine: async () => ({
         os: "darwin", sampledAt: 0, sample: {} as never, panes: [], tools: { hc: "0.1.22", omo: "5.1.84" }, toolJobs: true,
-        logins: { claude: { signedIn: true, accounts: 1 }, codex: { signedIn: false, accounts: 0 } },
+        ...(omo.oldRunner ? {} : { accounts: await readProviderAccounts(envRunner(env)) }),
       }),
       toolJob: async (_machine, body) => (await runnerJobs.start(body)).result,
       toolJobState: async (_machine, job) => runnerJobs.read(job),
@@ -123,15 +137,19 @@ const ok = <T extends MachineReply>(reply: T): Extract<T, { ok: true }> => {
   return reply as Extract<T, { ok: true }>;
 };
 
-test("lists the server host with hc's and omo's versions, its Claude and Codex sign-ins and its runner settings", async () => {
+test("lists the server host with hc's and omo's versions, the providers omo signs in there and its runner settings", async () => {
   const { admin } = world();
   const { machines, jobs } = ok(await admin.handle({ op: "list" }));
   expect(jobs).toEqual([]);
   expect(machines).toHaveLength(1);
-  expect(machines[0]).toMatchObject({
-    label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true,
-    logins: { claude: { signedIn: true, accounts: 1 }, codex: { signedIn: false, accounts: 0 } },
-  });
+  expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true });
+  const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
+  expect(machines[0]?.accounts).toEqual([
+    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1 },
+    { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth", ...none },
+    { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", ...none, blocked: "device-code-hidden" },
+    { id: "openai", name: "OpenAI", authType: "api_key", ...none },
+  ]);
 });
 
 test("edits only the placement keys of the host's runner-config.json, and refuses the rest unwritten", async () => {
@@ -169,17 +187,20 @@ test("updates an installed omo as a job whose output and new version are publish
 
 test("signs Claude in inside omo: shows its sign-in page, passes the pasted code to omo alone, and ends signed in", async () => {
   const { admin, next, answers } = world();
-  const started = ok(await admin.handle({ op: "login", machine: "local", provider: "claude" })).job;
+  const started = ok(await admin.handle({ op: "login", machine: "local", provider: "anthropic-subscription", authType: "oauth" })).job;
   expect(started).toMatchObject({
-    kind: "login", tool: "omo", provider: "claude", state: "running", command: "omo --mode rpc (sign in anthropic-subscription)",
-    signIn: { url: null, ask: null },
+    kind: "login", tool: "omo", state: "running", command: "omo --mode rpc (sign in anthropic-subscription)",
+    provider: { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth" },
+    signIn: { url: null, ask: null, options: null, secret: false },
   });
   expect((await admin.handle({ op: "login-answer", job: started.id, value: "too-early" })).ok).toBe(false);
   const waiting = await next(started.id, (job) => job.signIn?.ask != null);
-  expect(waiting.signIn).toEqual({ url: "https://claude.com/cai/oauth/authorize?code=true", ask: "Paste the code Anthropic shows after you sign in:" });
+  expect(waiting.signIn).toEqual({
+    url: "https://claude.com/cai/oauth/authorize?code=true", ask: "Paste the code Anthropic shows after you sign in:", options: null, secret: false,
+  });
   // The existing account is signed in again through the copy-code login, after omo's restarted session.
   expect(answers()).toBe("name=default\nmethod=Copy code login (headless)\n");
-  expect((await admin.handle({ op: "login", machine: "local", provider: "codex" })).ok).toBe(false);
+  expect((await admin.handle({ op: "login", machine: "local", provider: "chatgpt-subscription", authType: "oauth" })).ok).toBe(false);
   ok(await admin.handle({ op: "login-answer", job: started.id, value: " the-code " }));
   const done = await next(started.id, (job) => job.state !== "running");
   expect(done).toMatchObject({ state: "succeeded", signIn: null });
@@ -190,8 +211,8 @@ test("signs Claude in inside omo: shows its sign-in page, passes the pasted code
 
 test("runs a runner's sign-in and update through that runner, following its sign-in page, answer and end", async () => {
   const { admin, next, answers } = world({ update: 'echo "downloading omo"; echo "omo updated"' });
-  const login = ok(await admin.handle({ op: "login", machine: "mac-mini", provider: "claude" })).job;
-  expect(login).toMatchObject({ kind: "login", tool: "omo", provider: "claude", machine: "mac-mini", state: "running" });
+  const login = ok(await admin.handle({ op: "login", machine: "mac-mini", provider: "anthropic-subscription", authType: "oauth" })).job;
+  expect(login).toMatchObject({ kind: "login", tool: "omo", provider: { id: "anthropic-subscription" }, machine: "mac-mini", state: "running" });
   const waiting = await next(login.id, (job) => job.signIn?.ask != null);
   expect(waiting.signIn?.url).toBe("https://claude.com/cai/oauth/authorize?code=true");
   expect((await admin.handle({ op: "install", machine: "mac-mini", tool: "omo" })).ok).toBe(false);
@@ -201,7 +222,7 @@ test("runs a runner's sign-in and update through that runner, following its sign
   expect(failed.log).toContain("invalid code");
   expect(answers()).toEndWith("code=wrong\n");
 
-  const again = ok(await admin.handle({ op: "login", machine: "mac-mini", provider: "claude" })).job;
+  const again = ok(await admin.handle({ op: "login", machine: "mac-mini", provider: "anthropic-subscription", authType: "oauth" })).job;
   await next(again.id, (job) => job.signIn?.ask != null);
   ok(await admin.handle({ op: "cancel", job: again.id }));
   expect(await next(again.id, (job) => job.state !== "running")).toMatchObject({ state: "cancelled" });
@@ -211,4 +232,33 @@ test("runs a runner's sign-in and update through that runner, following its sign
   const done = await next(update.id, (job) => job.state !== "running");
   expect(done).toMatchObject({ machine: "mac-mini", state: "succeeded", exitCode: 0, version: "5.1.84" });
   expect(done.log).toBe("$ omo update\ndownloading omo\nomo updated\n");
+});
+
+test("stores an API key only once the provider accepts it, never logging it, and refuses what cannot be signed in here", async () => {
+  const { admin, next, answers } = world();
+  const rejected = ok(await admin.handle({ op: "login", machine: "mac-mini", provider: "openai", authType: "api_key" })).job;
+  expect(rejected.command).toBe("omo --mode rpc (sign in openai with an API key)");
+  const asking = await next(rejected.id, (job) => job.signIn?.ask != null);
+  expect(asking.signIn).toEqual({ url: null, ask: "API key for OpenAI", options: null, secret: true });
+  ok(await admin.handle({ op: "login-answer", job: rejected.id, value: "sk-bad" }));
+  expect(await next(rejected.id, (job) => job.state !== "running")).toMatchObject({ state: "failed" });
+
+  const stored = ok(await admin.handle({ op: "login", machine: "local", provider: "openai", authType: "api_key" })).job;
+  await next(stored.id, (job) => job.signIn?.ask != null);
+  ok(await admin.handle({ op: "login-answer", job: stored.id, value: " sk-good " }));
+  const done = await next(stored.id, (job) => job.state !== "running");
+  expect(done).toMatchObject({ state: "succeeded", signIn: null });
+  expect(answers()).toBe("key openai=sk-good\n");
+  expect(done.log).toContain("Key stored.");
+  expect(`${done.log}${(await next(rejected.id, (job) => job.state !== "running")).log}`).not.toContain("sk-");
+
+  for (const [machine, provider, authType] of [
+    ["local", "github-copilot", "oauth"], ["mac-mini", "github-copilot", "oauth"], ["local", "openai", "oauth"], ["local", "nope", "api_key"],
+  ] as const) {
+    expect((await admin.handle({ op: "login", machine, provider, authType })).ok).toBe(false);
+  }
+  const old = world({ oldRunner: true }).admin;
+  expect(await old.handle({ op: "login", machine: "mac-mini", provider: "openai", authType: "api_key" })).toEqual({
+    ok: false, error: "the runner on mac-mini cannot sign omo's providers in yet; update it on that machine (dori update)",
+  });
 });

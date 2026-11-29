@@ -9,13 +9,14 @@
 import {
   MACHINE_JOB_EVENT,
   MACHINE_OPS,
-  MACHINE_PROVIDERS,
   MACHINE_TOOLS,
   type MachineJob,
-  type MachineProvider,
   type MachineReply,
   type MachineRequest,
   type MachineTool,
+  PROVIDER_AUTH_TYPES,
+  PROVIDER_ID_PATTERN,
+  type ProviderAuthType,
   SIGN_IN_ANSWER_LIMIT,
 } from "../../../src/lib/machines.ts";
 import { json } from "./auth.ts";
@@ -54,8 +55,9 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
         ? { op, machine: value.machine, tool: value.tool as MachineTool }
         : null;
     case "login":
-      return isName(value.machine) && (MACHINE_PROVIDERS as readonly unknown[]).includes(value.provider)
-        ? { op, machine: value.machine, provider: value.provider as MachineProvider }
+      return isName(value.machine) && typeof value.provider === "string" && PROVIDER_ID_PATTERN.test(value.provider)
+        && (PROVIDER_AUTH_TYPES as readonly unknown[]).includes(value.authType)
+        ? { op, machine: value.machine, provider: value.provider, authType: value.authType as ProviderAuthType }
         : null;
     case "login-answer":
       return isName(value.job) && typeof value.value === "string" && value.value.trim() !== "" && value.value.length <= SIGN_IN_ANSWER_LIMIT

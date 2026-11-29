@@ -4,7 +4,7 @@ import { platform } from "node:os";
 import { omoSessionsDir } from "../config.ts";
 import { type HostSample, sampleHost } from "../host-guard.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
-import { readProviderLogins } from "../provider-login.ts";
+import { readProviderAccounts } from "../provider-login.ts";
 import type { Clock, Runner } from "../run.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import { procTable, resolveSession } from "../session-id.ts";
@@ -129,8 +129,9 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
 /**
  * `q.machine.observe`: this host's guard sample (its `panes` filled from the pane list, -1 when unreadable), pane list,
  * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
- * hc's and omo's versions when the query asks for `tools` (Settings > Machines & accounts), with `toolJobs` and omo's
- * Claude and Codex sign-ins (`logins`) when this runner can install, update and sign in through `tool.job`.
+ * hc's and omo's versions when the query asks for `tools` (Settings > Machines & accounts), with `toolJobs` and the
+ * providers omo signs in with their sign-ins (`accounts`) when this runner can install, update and sign in through
+ * `tool.job`.
  */
 export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.observe"> = {}): Promise<MachineObservation> => {
   let panes: Pane[] | undefined;
@@ -141,7 +142,7 @@ export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.obse
   const tools = body.tools
     ? {
       tools: await toolVersions(deps.run),
-      ...(deps.toolJobs ? { toolJobs: true as const, logins: await readProviderLogins(deps.run) } : {}),
+      ...(deps.toolJobs ? { toolJobs: true as const, accounts: await readProviderAccounts(deps.run) } : {}),
     }
     : {};
   return { os: deps.os ?? platform(), sampledAt: deps.clock.now(), sample, panes: listed ?? [], ...guard, ...(deps.profiles ? { profiles: deps.profiles } : {}), ...tools };

@@ -1,4 +1,4 @@
-import { loginCommand, type Provider, startProviderLogin } from "../provider-login.ts";
+import { type AuthType, loginCommand, type Provider, PROVIDER_ID, readProviderAccounts, startProviderLogin } from "../provider-login.ts";
 import type { Runner } from "../run.ts";
 import {
   envRunner, installCommand, jobLog, runStreamedJob, type Tool, type ToolJobKind, toolJobsUnsupported, withLocalBin,
@@ -8,7 +8,7 @@ import type { CommandResults, ToolJobView } from "./protocol.ts";
 
 /**
  * The runner's tool jobs (`tool.job`, `tool.answer`, `tool.cancel`, `q.tool.job`): Settings > Machines & accounts
- * installs or updates hc and omo, and signs omo's Claude and Codex accounts in, on this host through them, the same way
+ * installs or updates hc and omo, and signs in the providers omo lists, on this host through them, the same way
  * the supervisor does on its own host (tool-jobs.ts, provider-login.ts). The supervisor names each job and reads its
  * state and log while it runs; a replayed `tool.job` for a job this runner already holds answers it again instead of
  * starting a second one. Jobs live in memory only, so a restarted runner no longer knows them and the supervisor ends
@@ -39,16 +39,22 @@ export class RunnerToolJobs {
   }
 
   async start(body: {
-    readonly job: string; readonly tool: Tool; readonly kind: ToolJobKind; readonly provider?: Provider;
+    readonly job: string; readonly tool: Tool; readonly kind: ToolJobKind; readonly provider?: string; readonly auth?: AuthType;
   }): Promise<{ detail: string; result: CommandResults["tool.job"] }> {
     const held = this.#jobs.get(body.job);
     if (held) return { detail: `already ${held.view.state}`, result: { command: held.command } };
     const unsupported = toolJobsUnsupported(this.#platform);
     if (unsupported) throw new Error(unsupported);
     if (body.kind === "login") {
-      if (body.provider === undefined) throw new Error("a sign-in names its provider (claude or codex)");
+      const { provider, auth } = body;
+      if (provider === undefined || !PROVIDER_ID.test(provider) || auth === undefined) {
+        throw new Error("a sign-in names omo's provider id and how it signs in (oauth or api_key)");
+      }
+      const listed = (await readProviderAccounts(this.#run))?.find((a) => a.id === provider && a.authType === auth);
+      if (listed === undefined) throw new Error(`omo here does not sign ${provider} in with ${auth === "oauth" ? "OAuth" : "an API key"}`);
+      if (listed.blocked !== null) throw new Error(`${listed.name} cannot be signed in from the web app (${listed.blocked})`);
       this.#refuseBusy(body.tool);
-      return this.#login(body.job, body.provider);
+      return this.#login(body.job, listed);
     }
     const installed = (await toolVersions(this.#run))[body.tool] !== null;
     // Checked after the version read, so two jobs that arrive together cannot both start.
@@ -108,7 +114,7 @@ export class RunnerToolJobs {
       },
     });
     entry = {
-      view: { state: "running", log: log(), signIn: { url: null, ask: null }, exitCode: null, version: null },
+      view: { state: "running", log: log(), signIn: { url: null, ask: null, options: null, secret: false }, exitCode: null, version: null },
       tool: "omo", command, kill: login.cancel, answer: login.answer,
     };
     this.#hold(job, entry);

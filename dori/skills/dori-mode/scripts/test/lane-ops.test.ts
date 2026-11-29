@@ -48,7 +48,7 @@ const PANE = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", agent_stat
 const INSPECTION = { status: "working", cwd: "/repo/demo", cwdExists: true };
 const OBSERVATION = { os: "linux", sampledAt: 5, sample: { load1: 0.1, memFreePct: 50, diskFreeGb: 10, swapFreeGb: 0, swapTotalGb: 0, panes: 1 }, panes: [PANE] };
 const TOOL_JOB = {
-  state: "running", log: "$ omo --mode rpc (sign in anthropic-subscription)\n", signIn: { url: "https://claude.com/cai/oauth/authorize", ask: "Paste the code" },
+  state: "running", log: "$ omo --mode rpc (sign in anthropic-subscription)\n", signIn: { url: "https://claude.com/cai/oauth/authorize", ask: "Paste the code", options: null, secret: false },
   exitCode: null, version: null,
 };
 

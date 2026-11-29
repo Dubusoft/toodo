@@ -41,14 +41,14 @@ describe("machines", () => {
     expect(await server.send("POST", "/api/machines", WEB, { op: "install", machine: "local", tool: "hc" })).toEqual({ status: 200, body: { ok: true, job } });
     const refused = await server.send("POST", "/api/machines", WEB, { op: "config-set", machine: "local", key: "agents", value: "{}" });
     expect(refused).toEqual({ status: 400, body: { ok: false, error: "agents is changed only on that machine (dori runner setup)" } });
-    expect((await server.send("POST", "/api/machines", WEB, { op: "login", machine: "mac-mini", provider: "codex" })).status).toBe(200);
+    expect((await server.send("POST", "/api/machines", WEB, { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" })).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "login-answer", job: "job-1", value: "code" })).status).toBe(200);
     expect(seen).toEqual([
       { op: "list" },
       { op: "config", machine: "mac-mini" },
       { op: "install", machine: "local", tool: "hc" },
       { op: "config-set", machine: "local", key: "agents", value: "{}" },
-      { op: "login", machine: "mac-mini", provider: "codex" },
+      { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" },
       { op: "login-answer", job: "job-1", value: "code" },
     ]);
   });
@@ -64,6 +64,8 @@ describe("machines", () => {
       { op: "config", machine: "" },
       { op: "login", machine: "local" },
       { op: "login", machine: "local", provider: "gemini" },
+      { op: "login", machine: "local", provider: "gemini", authType: "password" },
+      { op: "login", machine: "local", provider: "../auth", authType: "oauth" },
       { op: "login-answer", job: "job-1", value: " " },
       { op: "login-answer", job: "job-1", value: "x".repeat(4097) },
       { op: "cancel" },

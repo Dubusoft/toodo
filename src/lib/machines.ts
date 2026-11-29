@@ -1,6 +1,6 @@
 // Settings > Machines & accounts: the server host and the runner machines Dori knows, each
 // runner's runner-config.json, the jobs that install or update hc and omo on the host or a
-// runner or sign the agent accounts omo uses (Claude, Codex) in there, and adding another computer as a runner: over ssh from the host, or by a
+// runner or sign the provider accounts omo uses in there, and adding another computer as a runner: over ssh from the host, or by a
 // one-line command pasted on the new computer (`/runner-enroll/...`). The web app calls the core (`GET /api/machines`, `GET
 // /api/machines/<label>/config`, `POST /api/machines`, and the job stream `GET
 // /api/machines/jobs`); the core hands each request to the host and the host to the supervisor
@@ -21,23 +21,52 @@ export const HOST_MACHINE = "local";
 /** A tool's version on a machine; `null` when it is not installed there. */
 export type MachineTools = { readonly hc: string | null; readonly omo: string | null };
 
-/**
- * The agent accounts omo signs in on a machine: a Claude subscription (omo's
- * `anthropic-subscription`) and a ChatGPT subscription for Codex (`chatgpt-subscription`).
- */
-export const MACHINE_PROVIDERS = ["claude", "codex"] as const;
-export type MachineProvider = (typeof MACHINE_PROVIDERS)[number];
+/** How omo signs a provider in: an OAuth sign-in on the provider's page, or an API key. */
+export const PROVIDER_AUTH_TYPES = ["oauth", "api_key"] as const;
+export type ProviderAuthType = (typeof PROVIDER_AUTH_TYPES)[number];
 
-/** One provider's sign-in on a machine, as `omo auth check` reports it: whether an account works, and how many omo keeps. */
-export type ProviderLogin = { readonly signedIn: boolean; readonly accounts: number };
-export type MachineLogins = { readonly [P in MachineProvider]: ProviderLogin };
+/** An omo provider id (`anthropic-subscription`, `openrouter`, ...). */
+export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+/**
+ * Why an OAuth sign-in cannot be finished from the web app: omo passes on the device-code
+ * page without the code to enter there (`device-code-hidden`), or the sign-in returns only to
+ * a browser on that machine and offers no field to paste its address into (`browser-only`).
+ */
+export const SIGN_IN_BLOCKS = ["device-code-hidden", "browser-only"] as const;
+export type SignInBlock = (typeof SIGN_IN_BLOCKS)[number];
+
+/** The provider account a sign-in is for: omo's provider id, its name, and how it signs in. */
+export type MachineProvider = { readonly id: string; readonly name: string; readonly authType: ProviderAuthType };
+
+/**
+ * One provider omo can sign in on a machine, as omo lists it (`get_auth_providers`): whether it
+ * is signed in (`configured`) and from where (`source`: `stored` for a sign-in omo keeps,
+ * `environment` for a key in its environment, named by `envName`), how many accounts
+ * `omo auth check` reports for it (`null` while it is not signed in), and why it cannot be
+ * signed in from here (`blocked`, `null` when it can).
+ */
+export type MachineAccount = MachineProvider & {
+  readonly configured: boolean;
+  readonly source: string | null;
+  readonly envName: string | null;
+  readonly accounts: number | null;
+  readonly blocked: SignInBlock | null;
+};
 
 /**
  * What a running sign-in waits on: the provider's sign-in page to open (`url`, once omo has
- * one) and the question whose answer it needs from there (`ask`: paste the code or the address
- * the page ends on); `ask` is `null` while omo prepares or checks an answer.
+ * one) and the question whose answer it needs (`ask`: paste the code or the address the page
+ * ends on, a value such as a region or an API key); `options` lists the answers a choice takes
+ * (`null` for a typed answer), and `secret` marks an answer the field hides (an API key).
+ * `ask` is `null` while omo prepares or checks an answer.
  */
-export type SignInPrompt = { readonly url: string | null; readonly ask: string | null };
+export type SignInPrompt = {
+  readonly url: string | null;
+  readonly ask: string | null;
+  readonly options: readonly string[] | null;
+  readonly secret: boolean;
+};
 
 /**
  * Why hc and omo cannot be installed, updated or signed in on a machine from the web app:
@@ -60,10 +89,10 @@ export type MachineRow = {
   /** Why its tools cannot be installed or updated from here; `null` when they can (once `tools` is known). */
   readonly jobsUnavailable: MachineJobsUnavailable | null;
   /**
-   * Its Claude and Codex sign-ins; `null` when omo is not installed there, could not be asked, or
-   * the runner predates provider sign-in (its tools can still be shown).
+   * The providers omo there can sign in, as omo lists them; `null` when omo is not installed there,
+   * could not be asked, or the runner predates this list (its tools can still be shown).
    */
-  readonly logins: MachineLogins | null;
+  readonly accounts: readonly MachineAccount[] | null;
   /** Whether the host can read its runner-config.json: the host's own, or a runner it reaches over ssh. */
   readonly config: boolean;
 };
@@ -151,7 +180,7 @@ export type MachineJob = {
   readonly id: string;
   /**
    * `install` installs a missing tool or updates an installed one; `login` signs a provider's
-   * account in inside omo; `runner` adds a computer over ssh.
+   * account in inside omo (with an OAuth sign-in or an API key); `runner` adds a computer over ssh.
    */
   readonly kind: "install" | "login" | "runner";
   /** The tool an install is for (`omo` for a sign-in, which runs in it); `null` for a runner install. */
@@ -187,7 +216,7 @@ export const MACHINE_OPS = [
   "list", "config", "config-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code",
 ] as const;
 
-/** The longest answer a sign-in takes: a pasted code or the address the sign-in page ended on. */
+/** The longest answer a sign-in takes: a pasted code, the address the sign-in page ended on, or an API key. */
 export const SIGN_IN_ANSWER_LIMIT = 4096;
 
 /**
@@ -209,8 +238,11 @@ export type MachineRequest =
   | { readonly op: "config-set"; readonly machine: string; readonly key: string; readonly value: string }
   /** `machine`: the host (`HOST_MACHINE`) or a runner's label. */
   | { readonly op: "install"; readonly machine: string; readonly tool: MachineTool }
-  /** Signs `provider`'s account in inside omo on `machine` (its first account, or a new one when it has none). */
-  | { readonly op: "login"; readonly machine: string; readonly provider: MachineProvider }
+  /**
+   * Signs omo provider `provider` in on `machine` the way `authType` names: an OAuth sign-in
+   * (Claude signs its first account in again, or a first one), or an API key the job then asks for.
+   */
+  | { readonly op: "login"; readonly machine: string; readonly provider: string; readonly authType: ProviderAuthType }
   /** Answers what sign-in `job` asks (`SignInPrompt.ask`); the answer is passed on to omo and never kept or logged. */
   | { readonly op: "login-answer"; readonly job: string; readonly value: string }
   | { readonly op: "cancel"; readonly job: string }
