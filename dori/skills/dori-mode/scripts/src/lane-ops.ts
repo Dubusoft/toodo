@@ -77,6 +77,8 @@ export type LaneOps = {
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
   readonly screen: (ref: PaneRef, lines?: number) => Promise<string>;
+  /** The last `lines` lines with their colors in `styled` too, read as a watch-only viewer; plain alone from a runner older than that. */
+  readonly styledScreen: (ref: PaneRef, lines: number) => Promise<QueryResults["q.screen"]>;
   /** The pane's process info as JSON in `out` (`{result:{process_info}}`), code 1 and `err` when the runner could not read it: keeps the existing parsers. */
   readonly processInfo: (ref: PaneRef) => Promise<Ran>;
   /** From `panes()`; never throws. */
@@ -158,7 +160,7 @@ const isTurn = (v: unknown): boolean => isObj(v) && isNum(v.gen) && isNum(v.stop
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
-  "q.screen": (v) => isObj(v) && isStr(v.text),
+  "q.screen": (v) => isObj(v) && isStr(v.text) && optStr(v.styled),
   "q.process": (v) => isObj(v) && (v.info === undefined || isObj(v.info)) && optStr(v.error),
   "q.stat": (v) => isObj(v) && listOf(v.exists, isBool),
   "q.lane.inspect": (v) => isObj(v) && LANE_STATUSES(v.status) && isStr(v.cwd) && isBool(v.cwdExists)
@@ -273,6 +275,16 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
       if (!ref.pane) throw new LaneOpsError("LANE_OP_FAILED", label, "screen: no pane");
       const body = lines === undefined ? { pane: ref.pane, lines: 0, source: "visible" as const } : { pane: ref.pane, lines, source: "recent" as const };
       return (await query(label, "q.screen", body)).text;
+    },
+    styledScreen: async (ref, lines) => {
+      const label = machineRunner(ref.machine);
+      if (!ref.pane) throw new LaneOpsError("LANE_OP_FAILED", label, "screen: no pane");
+      try {
+        return await query(label, "q.screen", { pane: ref.pane, lines, source: "styled" });
+      } catch (e) {
+        if (!(e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED")) throw e;
+        return { text: (await query(label, "q.screen", { pane: ref.pane, lines, source: "recent" })).text };
+      }
     },
     processInfo: async (ref) => {
       const label = machineRunner(ref.machine);

@@ -25,15 +25,18 @@ import type { Check } from "../signals.ts";
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
- * proto 11 the heartbeat's `cmdAck`, so the supervisor must be upgraded before its runners.
+ * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, so the supervisor must be upgraded
+ * before its runners.
  */
-export const PROTO = 11;
+export const PROTO = 12;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
 export const MIN_PROTO = PROTO - 1;
 /** The first protocol version with `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). */
 export const CLOSED_LANES_PROTO = 9;
 /** The first protocol version with `toodo.read` / `toodo.read.result` (a lane's read-only Toodo view, toodo-lane-read.ts). */
 export const TOODO_READ_PROTO = 10;
+/** The first protocol version whose `q.screen` takes the `styled` source (the screen with its colors, runtime/hc.ts). */
+export const STYLED_SCREEN_PROTO = 12;
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -309,7 +312,8 @@ export type ToolJobView = {
 /** The `result` of an `ok` `q.result`, per query type. */
 export type QueryResults = {
   readonly "q.panes": { readonly panes: readonly Pane[] };
-  readonly "q.screen": { readonly text: string };
+  /** `styled` (only for the `styled` source): the same lines with their SGR colors and styles, one row per line. */
+  readonly "q.screen": { readonly text: string; readonly styled?: string };
   readonly "q.process": { readonly info?: ProcessInfo; readonly error?: string };
   readonly "q.stat": { readonly exists: readonly boolean[] };
   readonly "q.lane.inspect": LaneInspection;
@@ -612,8 +616,11 @@ const query = <const S extends Shape>(shape: S) => ({ qid: req("string"), ...sha
 const QUERY_SCHEMAS = {
   /** The pane list (hc terminals) of the runner's host. */
   "q.panes": query({}),
-  /** A pane's screen: the visible screen, or its last `lines` lines of scrollback and screen (`recent`). */
-  "q.screen": query({ pane: req("string"), lines: req("int"), source: req({ enum: ["visible", "recent"] }) }),
+  /**
+   * A pane's screen: the visible screen, or its last `lines` lines of scrollback and screen (`recent`), or since proto 12
+   * those lines with their colors too (`styled`), read as a watch-only viewer that never types into or resizes the pane.
+   */
+  "q.screen": query({ pane: req("string"), lines: req("int"), source: req({ enum: ["visible", "recent", "styled"] }) }),
   /** A pane's shell and foreground processes. */
   "q.process": query({ pane: req("string") }),
   /** Whether each path exists on the runner's host. */

@@ -1003,7 +1003,7 @@ export const supervise = async (
         screen: async (key) => {
           const lane = (await deps.registry.open()).find((open) => open.key === key);
           if (!lane) throw new Error(`lane ${key} is not open`);
-          return deps.ops.screen(lane, STATUS_PANEL_SCREEN_LINES);
+          return deps.ops.styledScreen(lane, STATUS_PANEL_SCREEN_LINES);
         },
       })),
     ]);

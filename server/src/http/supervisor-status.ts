@@ -33,7 +33,8 @@ const isQuota = (value: unknown): boolean =>
 /** A link the panel opens: only `https`, so a snapshot cannot hand the app a script URL. */
 const isOptionalLink = (value: unknown): boolean => value === undefined || (isText(value) && /^https:\/\/[^\s]+$/.test(value));
 
-const isScreen = (value: unknown): boolean => value === null || (isObject(value) && (isText(value.text) || isText(value.error)));
+const isScreen = (value: unknown): boolean =>
+  value === null || (isObject(value) && ((isText(value.text) && (value.styled === undefined || isText(value.styled))) || isText(value.error)));
 
 const LANE_STATUSES: ReadonlySet<unknown> = new Set<SupervisorLaneStatus>([
   "working",

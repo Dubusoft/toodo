@@ -99,6 +99,7 @@ describe("laneOps: one runner call per method", () => {
     ["panes", (o) => o.panes("box"), { fn: "query", label: "box", type: "q.panes", body: {} }, [PANE]],
     ["screen", (o) => o.screen({ pane: "w1:p1" }), { fn: "query", label: LOCAL_RUNNER, type: "q.screen", body: { pane: "w1:p1", lines: 0, source: "visible" } }, "screen text"],
     ["screen", (o) => o.screen({ machine: "box", pane: "w9:p2" }, 200), { fn: "query", label: "box", type: "q.screen", body: { pane: "w9:p2", lines: 200, source: "recent" } }, "screen text"],
+    ["styledScreen", (o) => o.styledScreen({ machine: "box", pane: "w9:p2" }, 40), { fn: "query", label: "box", type: "q.screen", body: { pane: "w9:p2", lines: 40, source: "styled" } }, { text: "screen text" }],
     ["processInfo", (o) => o.processInfo({ pane: "w1:p1" }), { fn: "query", label: LOCAL_RUNNER, type: "q.process", body: { pane: "w1:p1" } },
       { code: 0, out: JSON.stringify({ result: { process_info: { shell_pid: 7 } } }), err: "" }],
     ["status", (o) => o.status({ pane: "w1:p1" }), { fn: "query", label: LOCAL_RUNNER, type: "q.panes", body: {} }, { status: "working" }],
@@ -285,6 +286,15 @@ describe("laneOps failures", () => {
     expect(await codeOf(off.close(remote))).toBe("RUNNER_UNAVAILABLE box");
     expect(await codeOf(old.screen({ machine: "box", pane: "p" }))).toBe("RUNNER_OUTDATED box");
     expect(await codeOf(old.pause(remote))).toBe("RUNNER_OUTDATED box");
+  });
+
+  test("a styled screen from a runner too old for it is its plain recent screen; any other failure still throws", async () => {
+    let asked = 0;
+    const call = recording({ queries: { "q.screen": () => (asked++ === 0 ? down("box", "outdated")() : { text: "plain" }) } });
+    expect(await laneOps(call, clock()).styledScreen({ machine: "box", pane: "p" }, 40)).toEqual({ text: "plain" });
+    expect(call.seen.map((seen) => (seen.body as { source?: string }).source)).toEqual(["styled", "recent"]);
+    const off = laneOps(recording({ queries: { "q.screen": down("box") } }), clock());
+    await expect(off.styledScreen({ machine: "box", pane: "p" }, 40)).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE" });
   });
 
   test("an effect that failed throws LANE_OP_FAILED with the runner's detail; an ambiguous close throws LANE_OP_AMBIGUOUS", async () => {

@@ -6,6 +6,7 @@ import { type HostSample, sampleHost } from "../host-guard.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
 import { readProviderAccounts } from "../provider-login.ts";
 import type { Clock, Runner } from "../run.ts";
+import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import { procTable, resolveSession } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
@@ -36,6 +37,8 @@ export type QueryDeps = {
   readonly files?: (key: string) => LaneOutputFiles | undefined;
   readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
   readonly run: Runner;
+  /** Starts the watch-only viewer a `styled` screen is read from (default: `hc attach --observe`). */
+  readonly observe?: ObserveSpawn;
   readonly clock: Clock;
   /** The runner's own record of lane `key`, if it owns one. */
   readonly lane: (key: string) => QueryLane | undefined;
@@ -65,10 +68,17 @@ type Body<T extends QueryType> = Omit<QueryBodies[T], "qid">;
 /** `q.panes`: hc's pane list of this host. */
 export const queryPanes = async (deps: Pick<QueryDeps, "run">): Promise<QueryResults["q.panes"]> => ({ panes: await listPanes(deps.run) });
 
-/** `q.screen`: the visible screen, or the last `lines` (at most SCREEN_MAX_LINES) of scrollback and screen. */
-export const queryScreen = async (deps: Pick<QueryDeps, "run">, body: Body<"q.screen">): Promise<QueryResults["q.screen"]> => {
+/**
+ * `q.screen`: the visible screen, or the last `lines` (at most SCREEN_MAX_LINES) of scrollback and screen; `styled` adds
+ * those lines with their colors, and gives the plain ones alone when the viewer painted none.
+ */
+export const queryScreen = async (deps: Pick<QueryDeps, "run" | "observe">, body: Body<"q.screen">): Promise<QueryResults["q.screen"]> => {
   const lines = Math.min(Math.max(1, body.lines), SCREEN_MAX_LINES);
-  return { text: await readScreen(deps.run, body.pane, body.source === "recent" ? lines : undefined) };
+  if (body.source === "styled") {
+    const styled = await readStyled(deps.observe ?? spawnObserve, body.pane, lines);
+    if (styled !== undefined) return { text: styled.split("\n").map((row) => plainRow(row).trimEnd()).join("\n"), styled };
+  }
+  return { text: await readScreen(deps.run, body.pane, body.source === "visible" ? undefined : lines) };
 };
 
 /** The process-info of `pane` from the runtime holding it, or that runtime's error text. */

@@ -6,6 +6,12 @@
 /** Where a lane is in its life, as Dori's lane registry names it. */
 export type SupervisorLaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
 
+/**
+ * The last lines of a lane's terminal; `styled`, from a runner that reads it, holds the same lines with their SGR
+ * colors and styles, one row per line, each row starting from the default style.
+ */
+export type SupervisorScreen = { readonly text: string; readonly styled?: string };
+
 /** One open lane as the panel shows it. */
 export type SupervisorLane = {
   readonly key: string;
@@ -26,7 +32,7 @@ export type SupervisorLane = {
    * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
    * nobody was watching the panel then, an error when the screen could not be read.
    */
-  readonly screen: { readonly text: string } | { readonly error: string } | null;
+  readonly screen: SupervisorScreen | { readonly error: string } | null;
 };
 
 /** One runner machine Dori knows, connected or not, `local` (this host) first. */

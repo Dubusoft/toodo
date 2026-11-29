@@ -44,7 +44,7 @@ const deps = (over: Partial<StatusPanelDeps> = {}): StatusPanelDeps => ({
   timeZone: "Asia/Seoul",
   status: async () => status,
   quota,
-  screen: async (key) => `screen of ${key}`,
+  screen: async (key) => ({ text: `screen of ${key}` }),
   log: () => {},
   ...over,
 });
@@ -74,7 +74,7 @@ test("every open lane comes with its status, only working lanes' screens are rea
         { label: "mac-mini", state: "offline", gen: 2, cmds: 0 },
       ],
     }),
-    screen: async (key) => { screens.push(key); return ""; },
+    screen: async (key) => { screens.push(key); return { text: "" }; },
   }), true);
   expect(snapshot.lanes.map((lane) => [lane.key, lane.status, lane.screen])).toEqual([
     ["ap-1-1", "working", { text: "" }],
@@ -108,7 +108,7 @@ test("an unwatched snapshot reads neither the quota nor any screen", async () =>
   let reads = 0;
   const snapshot = await collectPanel(deps({
     quota: async (signal) => { reads += 1; return quota(signal); },
-    screen: async () => { reads += 1; return ""; },
+    screen: async () => { reads += 1; return { text: "" }; },
   }), false);
   expect(reads).toBe(0);
   expect(snapshot.quota).toBeNull();
@@ -119,7 +119,7 @@ test("an unwatched snapshot reads neither the quota nor any screen", async () =>
 test("a failed quota read or screen is shown as its error, not dropped", async () => {
   const snapshot = await collectPanel(deps({
     quota: async () => { throw new Error("usage endpoint down"); },
-    screen: async (key) => { if (key === "ap-2-1") throw new Error("RUNNER_UNAVAILABLE runner=mac-mini"); return "ok"; },
+    screen: async (key) => { if (key === "ap-2-1") throw new Error("RUNNER_UNAVAILABLE runner=mac-mini"); return { text: "ok" }; },
   }), true);
   expect(snapshot.quota).toEqual({ error: "usage endpoint down" });
   expect(snapshot.lanes.map((lane) => lane.screen)).toEqual([{ text: "ok" }, { error: "RUNNER_UNAVAILABLE runner=mac-mini" }]);
