@@ -157,8 +157,9 @@ Layout:
     scheduled jobs panel's requests, which the host hands to the supervisor
     (`supervisor-schedules.ts`), Settings > Machines & accounts' requests and job stream, which
     the host hands to and relays from the supervisor (`machines.ts`), the downloads and the
-    enrollment exchange of a computer added by a pasted command (`runner-enroll.ts`), and the
-    web build. `services.ts` holds what the routes share and announces changes;
+    enrollment exchange of a computer added by a pasted command (`runner-enroll.ts`), remote
+    access through toodo.dev, which the host runs and only this machine may switch
+    (`remote.ts`), and the web build. `services.ts` holds what the routes share and announces changes;
     `config.ts` reads the `TOODO_*` environment. `/mcp` and `/mcp/attachments` are served
     from `server/src/mcp/`, and `/oauth` and `/.well-known` from `server/src/oauth/` in
     public mode.
@@ -206,7 +207,12 @@ Layout:
   supervisor's state. `host/src/healthcheck.ts` pings the healthchecks.io URLs of
   `~/.config/host-healthcheck.env` every minute. The host's own code on the main thread
   makes no `*Sync` calls (`host/src/sync-check.test.ts` walks its imports, stopping at the
-  core). `host/src/protocol.ts` holds the messages both threads exchange. `host/src/cli.ts`
+  core). `host/src/protocol.ts` holds the messages both threads exchange. `host/src/remote/`
+  is remote access (Settings > Machines & accounts): it signs the machine in to toodo.dev with
+  the device flow, keeps the sign-in in the data directory's `remote-access.json`, serves the
+  tunnel port, and downloads, checks (pinned SHA-256), and supervises the `cloudflared`
+  connector; `src/lib/remote-access.ts` is the contract it, the core, the web app, and the
+  toodo.dev Worker share. `host/src/cli.ts`
   is the `toodo` command, the owner's one command on the host (`update`, `status`, `quota`,
   `doctor`, `logs`, `restart`, `review`, `service install`), linked from `package.json`;
   `update`, `status`, `quota`, and `doctor` run dori's CLI in the same checkout rather than
@@ -215,6 +221,8 @@ Layout:
   here from `Dubusoft/dori-mode` with its history (`git subtree`). The skill is
   `dori/skills/dori-mode/` and the `dori` CLI (Bun) is `dori/skills/dori-mode/scripts/`;
   `dori/install.sh` installs both from a clone of this repository.
+- `site/`: toodo.dev static pages and Cloudflare Worker for remote-access issuance, with
+  the D1 migrations in `site/migrations/`.
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
 - `scripts/package-npm.mjs`: stages the npm packages (main and per-platform) for
   publishing; `scripts/smoke-npm.mjs` installs the staged packages from a local registry
@@ -232,9 +240,11 @@ Run from the repository root unless noted. Package manager is npm.
   server at `TOODO_SERVER`, default `http://127.0.0.1:47616`)
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
 - Test (frontend): `npm test`
-- Typecheck (frontend, `server/`, and `host/`): `npm run typecheck`
+- Typecheck (frontend, `server/`, `host/`, and `site/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`
 - Test (host): `npm run test:host`
+- Test (site Worker): `npm run test:site`
+- Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
 - Host: `bun host/src/main.ts` (`TOODO_LISTEN`, `TOODO_SUPERVISOR=off` for safe mode)
 - Typecheck and test (`dori`): `bun install`, then `bun run typecheck` and `bun test` in
   `dori/skills/dori-mode/scripts/`
@@ -250,7 +260,7 @@ After changing a command signature, change `src/lib/api.ts` with the server; `np
 typecheck` fails while the two disagree, and `server/src/http/rpc.test.ts` checks that the
 server serves every command of the API with the arguments it sends.
 
-CI only typechecks (`npm run typecheck` for the frontend, `server/`, and `host/`,
+CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, and `site/`,
 `bun run typecheck` for `dori/`); it runs no tests, lints, or format checks. Run the tests
 locally before opening a pull request.
 

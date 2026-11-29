@@ -30,6 +30,11 @@ in a new data directory.
 - `systemctl --user reload toodo.service` (`SIGHUP`) replaces only the Worker with the code
   on disk. `TOODO_SUPERVISOR=off` in the unit runs the core alone (safe mode).
 - Every minute the host pings healthchecks.io (see [Health Checks](#health-checks)).
+- With remote access on (Settings > Machines & accounts), the host runs the `cloudflared`
+  connector for `https://<handle>.toodo.dev` and serves the tunnel port it points at (see
+  [Remote Access through toodo.dev](server.md#remote-access-through-toododev)). The
+  journal shows `REMOTE_ACCESS_CONNECTING`, `REMOTE_ACCESS_ONLINE`, and
+  `REMOTE_ACCESS_FAILED` lines.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
 `toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.dori/env`,

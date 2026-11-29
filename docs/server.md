@@ -929,6 +929,48 @@ server restarted or more than 256 events went by); read the current state with
 `Last-Event-ID` starts with a `ready` event (not to be confused with `task-ready`)
 carrying the id to resume from.
 
+### Remote Access through toodo.dev
+
+The host (`toodo.service`, `bun host/src/main.ts`; see [host.md](host.md)) can publish the
+web app at an address of its own, `https://<handle>.toodo.dev`, with no domain, Cloudflare
+account, or connector setup of yours. **Settings > Machines & accounts > Remote access**:
+
+1. **Turn on remote access.** The host asks toodo.dev for a sign-in request and shows a
+   code and a link to the approval page.
+2. **Approve this machine** on toodo.dev: sign up or sign in with a Toodo account there,
+   pick the handle (one per account), check that the page shows the same code, and approve.
+3. The host picks up the approval by itself, downloads the connector, and shows
+   `https://<handle>.toodo.dev` once it is online, with **Show a QR code for a phone**.
+
+On the phone, scan the code (it opens the remote address with a one-time
+[pairing code](#devices), so the phone signs in without `web-token`), add Toodo to the
+home screen, and allow notifications. The event stream, Web Push, and the installed app
+work as through any tunnel.
+
+What the host does:
+
+- It serves the [tunnel port](#the-tunnel-port) itself, on `TOODO_TUNNEL_LISTEN` or else a
+  free loopback port, and asks toodo.dev to route the handle's hostname there. Requests
+  through it are never local.
+- The connector is a pinned `cloudflared` release, downloaded into `connector/` in the data
+  directory and run only when its SHA-256 matches the one pinned in
+  `host/src/remote/cloudflared.ts`. It runs as `cloudflared tunnel run` with the tunnel
+  token in its environment, and is restarted with a backoff when it exits.
+- `remote-access.json` in the data directory (mode 600) keeps the machine's sign-in, its
+  handle, and whether remote access is on, so it comes back on after a restart.
+- **Turn off** stops the connector and drops the hostname's route; the handle stays
+  yours. **Sign this machine out** also ends the machine's sign-in on toodo.dev.
+  Releasing the handle on toodo.dev (or a suspension for abuse) takes the address down
+  and signs the machine out.
+
+Only the server's own machine, the shared token, or Access can turn remote access on or
+off (`POST /api/remote`); a device that comes in through the tunnel cannot. Anyone on the
+internet reaches the address, so the server's own sign-in (device tokens, pairing codes,
+the lockout of the tunnel port) is the only gate in front of it; for a second gate, use
+the Access setup below instead. `TOODO_REMOTE_SERVICE` points the host at another issuing
+service (default `https://toodo.dev`). The service itself is described in
+[remote-access-service.md](remote-access-service.md).
+
 ### Off the Machine: Cloudflare Tunnel and Access
 
 To use the web app from a phone or another computer without an SSH tunnel, publish it
