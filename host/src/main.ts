@@ -23,7 +23,7 @@ const repositoryFile = (path: string): URL => new URL(COMPILED ? `./${path}` : `
 const SUPERVISOR_WORKER = "dori/skills/dori-mode/scripts/src/supervise-worker.ts";
 /**
  * The supervisor Worker's entry. A release loads it from Dori's source in the bundle's dori-src/, with the dependencies
- * `toodo init --with-dori` installed there (host/src/dori-install.ts); the binary itself does not carry it.
+ * `toodo init` installed there (host/src/dori-install.ts); the binary itself does not carry it.
  */
 export const SUPERVISOR_ENTRY = COMPILED
   ? pathToFileURL(join(dirname(process.execPath), "..", "dori-src", SUPERVISOR_WORKER))
@@ -106,13 +106,13 @@ export const startHost = (options: HostOptions): Host => {
 };
 
 /**
- * Whether the supervisor runs. A checkout runs it. A release runs it once `toodo init --with-dori` set Dori up, which
- * gives the service the bun Dori's CLI runs with as `DORI_BUN` (`dori`); without Dori a release is off.
+ * Whether the supervisor runs. A checkout runs it. A release runs it once `toodo init` set Dori up, which gives the
+ * service the bun Dori's CLI runs with as `DORI_BUN` (`dori`); until then (its setup failed) a release is off.
  */
 export const parseSupervisorSwitch = (value: string | undefined, compiled = false, dori = false): "on" | "off" => {
   if (value === undefined || value === "") return compiled && !dori ? "off" : "on";
   if (value === "on" && compiled && !dori) {
-    throw new Error("TOODO_SUPERVISOR=on needs Dori set up with this release: run toodo init --with-dori");
+    throw new Error("TOODO_SUPERVISOR=on needs Dori set up with this release: run toodo init");
   }
   if (value === "on") return "on";
   if (value === "off") return "off";

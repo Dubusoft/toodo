@@ -58,7 +58,8 @@ See [`docs/architecture.md`](docs/architecture.md) for the domain model and
 
 - **Target**: `toodo-server` on Linux, used through the web app (PWA) it serves to
   browsers on any device; see `docs/server.md`. There is no native app.
-- **Prerequisite**: none beyond the server itself; it calls no other program.
+- **Prerequisite**: none beyond the server itself, which calls no other program. Dori is
+  part of every install: `toodo init` sets it up with the server (`host/src/dori-install.ts`).
 - **Backend**: TypeScript on Bun (`server/`): commands over HTTP, events over server-sent
   events, MCP, and Web Push. The web app and the server share the API's types
   (`src/lib/api.ts`).
@@ -228,8 +229,8 @@ Layout:
   the D1 migrations in `site/migrations/`.
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
 - `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
-  `scripts/build-binary.sh`: `serve` runs the host (with the supervisor off: Dori runs from
-  a checkout), and `init`, `start`, `stop`, `restart`, and `status` (`host/src/install.ts`)
+  `scripts/build-binary.sh`: `serve` runs the host (with the supervisor from the bundle's
+  `dori-src/` that `toodo init` sets up), and `init`, `start`, `stop`, `restart`, and `status` (`host/src/install.ts`)
   install it as a systemd user service, a launchd agent, or a background process.
   `scripts/package-release.sh` packages it with the web app as the release asset of a
   platform, and `scripts/install.sh` installs that asset (the `install.sh` of a release).

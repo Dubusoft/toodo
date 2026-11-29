@@ -12,7 +12,7 @@ It ships as a skill (`skills/dori-mode/SKILL.md` plus references) and a small bu
 
 ## Install
 
-With Toodo's install script, Dori comes along: it asks whether to set Dori up (Enter is yes) and installs omo, hc, and the bun Dori runs on, connects omo to the Toodo server over MCP, and starts Dori with the server. `toodo init --with-dori` does the same for an install made without it, and `dori update` then updates Toodo and Dori from the newest release. See [Dori in docs/server.md](../docs/server.md#dori).
+Dori is part of Toodo: Toodo's install script (`toodo init`) sets it up with the server, installs omo, hc, and the bun Dori runs on, connects omo to the Toodo server over MCP, and starts Dori with the server. `toodo init` again finishes a setup that stopped, and `dori update` updates Toodo and Dori from the newest release. See [Dori in docs/server.md](../docs/server.md#dori).
 
 To run Dori from a source checkout instead:
 

@@ -24,7 +24,7 @@ Greet the owner on the Toodo chat before doing anything else.
 
 ## 3. Scripts and `dori setup`
 
-On a Toodo release install, Toodo's install script (or `toodo init --with-dori`) already did this step and step 1: it installed hc, omo and the bun Dori runs on, Dori's dependencies, the `dori` command and the skill, ran `dori setup --yes`, and connected omo to the server over MCP (docs/server.md, Dori). Run `dori setup` again only to answer its questions, and skip to step 4. From a source checkout:
+On a Toodo release install, Toodo's install script (`toodo init`) already did this step and step 1: it installed hc, omo and the bun Dori runs on, Dori's dependencies, the `dori` command and the skill, ran `dori setup --yes`, and connected omo to the server over MCP (docs/server.md, Dori). Run `dori setup` again only to answer its questions, and skip to step 4. From a source checkout:
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"

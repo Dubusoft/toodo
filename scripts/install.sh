@@ -12,31 +12,26 @@
 # updates Toodo and keeps the data. Supported: Linux x86_64 and aarch64 (glibc or musl),
 # macOS x86_64 and arm64.
 #
-# It also sets up Dori, Toodo's executor (`toodo init --with-dori`: bun, hc, and omo from
-# their own installers, omo connected to this server over MCP). On a terminal it asks first,
-# Enter meaning yes; without one a first install sets Dori up and an update keeps the
-# previous choice. --with-dori and --without-dori answer for it.
+# `toodo init` also sets up Dori, Toodo's executor, which is part of every install: bun, hc,
+# and omo from their own installers, omo connected to this server over MCP (needs git).
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--version latest|vX.Y.Z[-dev.N]] [--from-file TARBALL]
-                  [--with-dori | --without-dori] [toodo init options]
+Usage: install.sh [--version latest|vX.Y.Z[-dev.N]] [--from-file TARBALL] [toodo init options]
 
   --version VER       the release to install (default latest, the newest stable release)
   --from-file TARBALL install a packaged release asset (TARBALL.sha256 beside it) instead
                       of downloading one, for testing scripts/package-release.sh output
-  --with-dori         also set up Dori, Toodo's executor, with bun, hc, and omo (needs git)
-  --without-dori      install Toodo alone; Settings > Set up Dori tells how to add Dori later
-                      (without either, a terminal is asked, Enter meaning yes)
   toodo init options  --port N, --listen HOST:PORT, --data-dir DIR, --no-service, --no-mcp
+
+Toodo is installed with Dori, its executor: bun, hc, and omo are set up too (needs git).
 EOF
 }
 
 release_url=${TOODO_RELEASE_URL:-https://github.com/Dubusoft/toodo/releases}
 version=latest
 from_file=
-dori=
 init_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -54,9 +49,13 @@ while [ $# -gt 0 ]; do
       from_file=$2
       shift 2
       ;;
-    --with-dori | --without-dori)
-      dori=$1
+    --with-dori)
+      # Dori is always set up; an older `dori update` still passes this.
       shift
+      ;;
+    --without-dori)
+      printf 'error: Dori is part of Toodo and is always set up; --without-dori was removed\n' >&2
+      exit 2
       ;;
     -h | --help)
       usage
@@ -139,24 +138,7 @@ toodo=$work/unpacked/bin/toodo
 reported=$("$toodo" --version) || die "the downloaded toodo does not run on this machine"
 [ "$reported" = "toodo ${tag#v}" ] || die "$asset contains '$reported', expected toodo ${tag#v}"
 
-# Piped into bash, stdin is this script: the question is asked on the terminal, if there is one.
-if [ -z "$dori" ]; then
-  install_json=${XDG_CONFIG_HOME:-$HOME/.config}/toodo/install.json
-  if grep -q '"dori"' "$install_json" 2>/dev/null; then
-    dori=--with-dori
-  elif { : </dev/tty; } 2>/dev/null; then
-    printf 'Also install Dori, the agent that runs your tasks? It installs bun, hc, and omo too. [Y/n] ' >/dev/tty
-    read -r answer </dev/tty || answer=
-    case "$answer" in
-      [nN]*) dori=--without-dori ;;
-      *) dori=--with-dori ;;
-    esac
-  elif ! [ -e "$install_json" ]; then
-    dori=--with-dori
-  fi
-fi
-
-"$toodo" init ${dori:+"$dori"} ${init_args[@]+"${init_args[@]}"}
+"$toodo" init ${init_args[@]+"${init_args[@]}"}
 
 bin_dir=$HOME/.local/bin
 mkdir -p "$bin_dir"

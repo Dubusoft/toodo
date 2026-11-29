@@ -105,11 +105,8 @@ export const chat = {
   doriGuide: {
     open: "Connect Dori",
     title: "Connect Dori",
-    body: "Dori answers in this chat and works on your tasks with coding agents on your computers. It is not set up on this server yet. Settings > Set up Dori shows how.",
+    body: "Dori answers in this chat and works on your tasks with coding agents on your computers. It comes with Toodo, but its setup has not finished on this server. Settings > Set up Dori shows how to finish it.",
     openSettings: "Open Settings",
-    dismiss: "Don't show again",
-    hidden: "This button stays hidden on this device. You can connect Dori any time in Settings > Set up Dori.",
-    ok: "OK",
     close: "Close",
   },
 };

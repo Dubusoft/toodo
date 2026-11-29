@@ -415,8 +415,8 @@ export const settings: Partial<Messages["settings"]> = {
   },
   machines: {
     intro: "Toodo 서버가 실행 중인 컴퓨터와 Dori가 에이전트를 돌리는 각 컴퓨터, 그리고 필요한 도구와 러너 설정입니다.",
-    setupIntro: "Dori는 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. 이 서버에는 아직 설정되지 않았습니다.",
-    how: "Toodo 서버가 실행 중인 컴퓨터에서 {init}를 실행하세요(설치 스크립트를 다시 실행해 예라고 답해도 됩니다). omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup}를 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner}를 실행하세요.",
+    setupIntro: "Dori는 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. Toodo와 함께 설치되지만 이 서버에서는 아직 설정이 끝나지 않았습니다.",
+    how: "Toodo 서버가 실행 중인 컴퓨터에서 {init}를 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup}를 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner}를 실행하세요.",
     addMachine: "컴퓨터 추가하기",
     noToken: "Toodo 서버 접근 토큰이 없습니다.",
     requestFailed: (status: number, detail: string) => `머신 요청이 실패했습니다: HTTP ${status}${detail}`,
@@ -558,7 +558,7 @@ export const settings: Partial<Messages["settings"]> = {
     readingScreen: "화면을 불러오는 중...",
     waiting: "슈퍼바이저의 첫 보고를 기다리는 중...",
     notConnected: "Dori가 연결되어 있지 않습니다. 이 서버는 Dori 슈퍼바이저 없이 실행 중입니다. Dori는 호스트 서비스 toodo.service에서 실행됩니다(docs/host.md 참고).",
-    off: "이 서버에서 Dori가 꺼져 있습니다. 릴리스 설치본은 toodo init --with-dori로 켭니다. 체크아웃은 toodo.service에 TOODO_SUPERVISOR=off(안전 모드)가 없으면 Dori를 실행하므로, 이 설정을 지우고 서비스를 다시 시작하세요.",
+    off: "이 서버에서 Dori가 꺼져 있습니다. 릴리스 설치본은 toodo init으로 켭니다. 체크아웃은 toodo.service에 TOODO_SUPERVISOR=off(안전 모드)가 없으면 Dori를 실행하므로, 이 설정을 지우고 서비스를 다시 시작하세요.",
     notResponding: (state: string, retryMinutes: number | null) =>
       `Dori 슈퍼바이저가 응답하지 않습니다(${state}${retryMinutes === null ? "" : `, ${retryMinutes}분 뒤 다시 시도`}). journalctl --user -u toodo.service를 확인하거나 toodo doctor를 실행하세요.`,
     quota: "사용량 한도",

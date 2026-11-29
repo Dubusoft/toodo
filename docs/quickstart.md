@@ -29,10 +29,10 @@ URL, the file that holds the web access token, and the commands that connect Cla
 and Codex over MCP. `toodo status` shows whether it runs; running the script again updates
 it.
 
-The script also asks whether to set up Dori, the agent that runs coding agents for you;
-Enter says yes. It installs omo and hc (and the bun Dori runs on), connects omo to this
-server over MCP, and starts Dori with the server. It needs git. Answer no, or pass
-`--without-dori`, to install Toodo alone; `toodo init --with-dori` adds Dori later. See
+The script also sets up Dori, the agent that runs coding agents for you and part of every
+Toodo install. It installs omo and hc (and the bun Dori runs on), connects omo to this
+server over MCP, and starts Dori with the server. It needs git. If Dori's setup stops,
+`toodo init` prints why and running it again finishes it. See
 [docs/server.md](server.md#dori) and [dori/README.md](../dori/README.md).
 
 ## 3. Sign In

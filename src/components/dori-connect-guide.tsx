@@ -5,27 +5,20 @@ import { useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import doriAvatar from "@/web/dori-avatar.png";
 
-/** Set once the guide is dismissed; this browser shows no floating button again until Dori is set up. */
-const DISMISSED_KEY = "toodo-dori-guide-dismissed";
-
 /**
- * The floating button of a server without Dori: in place of a chat nobody answers, it opens how
- * to set Dori up. "Don't show again" says where that stays, in Settings, and hides the button.
+ * The floating button of a server whose Dori is not set up yet (Dori is part of every install, so
+ * its setup did not finish): in place of a chat nobody answers, it opens how to finish it.
  */
 export function DoriConnectGuide({ onOpenSettings }: { onOpenSettings: () => void }) {
   const t = useMessages().chat.doriGuide;
   const titleId = useId();
-  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) !== null);
   const [open, setOpen] = useState(false);
-  // Set by "Don't show again": the guide says where Dori is set up later, then goes away.
-  const [hiding, setHiding] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
 
   const close = () => {
     setOpen(false);
-    if (hiding) setDismissed(true);
-    else button.current?.focus();
+    button.current?.focus();
   };
   useEffect(() => {
     if (!open) return;
@@ -35,13 +28,7 @@ export function DoriConnectGuide({ onOpenSettings }: { onOpenSettings: () => voi
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, hiding]);
-
-  if (dismissed) return null;
-  const dismiss = () => {
-    localStorage.setItem(DISMISSED_KEY, "1");
-    setHiding(true);
-  };
+  }, [open]);
 
   return (
     <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-3 print:hidden">
@@ -59,28 +46,17 @@ export function DoriConnectGuide({ onOpenSettings }: { onOpenSettings: () => voi
             </h2>
             <IconButton variant="ghost" size="sm" className="-mt-1 -mr-1 ml-auto" label={t.close} icon={<X />} onClick={close} />
           </div>
-          {hiding ? (
-            <>
-              <p role="status">{t.hidden}</p>
-              <Button size="sm" variant="primary" className="self-end" label={t.ok} autoFocus onClick={close} />
-            </>
-          ) : (
-            <>
-              <p className="text-muted-foreground">{t.body}</p>
-              <div className="flex flex-wrap justify-end gap-2">
-                <Button size="sm" variant="secondary" label={t.dismiss} onClick={dismiss} />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  label={t.openSettings}
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenSettings();
-                  }}
-                />
-              </div>
-            </>
-          )}
+          <p className="text-muted-foreground">{t.body}</p>
+          <Button
+            size="sm"
+            variant="primary"
+            className="self-end"
+            label={t.openSettings}
+            onClick={() => {
+              setOpen(false);
+              onOpenSettings();
+            }}
+          />
         </div>
       )}
       <button

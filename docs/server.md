@@ -96,10 +96,9 @@ On Linux a systemd user service stops when its user logs out unless lingering is
 
 ### Dori
 
-A release carries Dori's source in `dori-src/`. `toodo init --with-dori` sets Dori up from
-it, and install.sh asks whether to (Enter is yes; without a terminal a first install says
-yes and an update keeps the previous choice; `--with-dori` and `--without-dori` answer for
-it). Setting Dori up needs git and:
+Dori is part of every Toodo install. A release carries Dori's source in `dori-src/`, and
+`toodo init` (which install.sh and npx run) sets Dori up from it with no option to leave it
+out. Setting Dori up needs git and:
 
 - installs bun of the version the `toodo` binary embeds into `~/.local/lib/toodo-bun`,
   checked against the `SHASUMS256.txt` of bun's release: Dori's CLI runs on it;
@@ -114,10 +113,10 @@ it). Setting Dori up needs git and:
   the supervisor from `dori-src/`.
 
 Dori talks to the server on `127.0.0.1:47616` with the tokens of the default data directory,
-so keep both for an install with Dori. Sign in an AI account in Settings > Machines &
-accounts, then write to Dori in the chat. If Dori cannot be set up, init starts Toodo
-alone, prints why, and exits 1. Without Dori the binary runs Toodo, its web app, and remote
-access with the supervisor off; Settings > Set up Dori shows how to add it later.
+so keep both. Sign in an AI account in Settings > Machines & accounts, then write to Dori
+in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and exits 1;
+until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
+remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
 `dori update` on a release install installs the newest release with its install.sh
 (`--dev` takes prereleases too).
 
