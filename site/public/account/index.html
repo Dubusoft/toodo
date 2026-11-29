@@ -41,6 +41,20 @@
         <p id="no-providers" hidden>Sign-in is unavailable right now. Try again later.</p>
         <p class="auth-switch"><span id="switch-text">New to Toodo?</span> <a id="auth-switch" href="/account/?mode=signup">Create an account</a></p>
       </div>
+      <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
+        <h2 id="setup-title">Connect your machine</h2>
+        <p id="setup-intro"></p>
+        <ol class="steps">
+          <li><b>Install Toodo</b><div><p>On the Linux or macOS machine that will run Toodo (x86_64 or arm64, with Node.js 18 or later), run:</p>
+            <div class="install-panel">
+              <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo@dev init</code></pre>
+              <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+            </div>
+            <p>It installs Toodo with Dori, starts it, and prints the web app's address. Remote access needs Toodo 2, which is on the dev channel until its release; to install without Node.js, use the <a href="/#install">install script</a>. Toodo does not run on Windows.</p></div></li>
+          <li><b>Turn on remote access</b><p>Open the web app the install prints. In <b>Settings &gt; Machines &amp; accounts &gt; Remote access</b> (under <b>Set up Dori</b> until Dori is set up), choose <b>Turn on remote access</b>. Toodo shows a code and a link to toodo.dev.</p></li>
+          <li><b>Approve the machine</b><p>Open that link, or choose <b>Approve a machine</b> on this page and enter the code. Check that toodo.dev shows the same code, then approve. Your Toodo is then online at <span id="setup-address">your handle's address</span>.</p></li>
+        </ol>
+      </section>
       <div class="card access-card" hidden id="account">
         <h2>Your handle</h2>
         <p id="signed-in"></p>
@@ -67,20 +81,6 @@
           <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
         </div>
       </div>
-      <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
-        <h2 id="setup-title">Connect your machine</h2>
-        <p id="setup-intro"></p>
-        <ol class="steps">
-          <li><b>Install Toodo</b><div><p>On the Linux or macOS machine that will run Toodo, run the install command:</p>
-            <div class="install-panel">
-              <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash</code></pre>
-              <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
-            </div>
-            <p>Remote access comes with the next Toodo release. Until then, install from the dev channel with <code>npx @dubusoft/toodo@dev init</code>.</p></div></li>
-          <li><b>Turn on remote access</b><p>Open the web app the install prints. In <b>Settings &gt; Machines &amp; accounts &gt; Remote access</b> (under <b>Set up Dori</b> until Dori is set up), choose <b>Turn on remote access</b>. Toodo shows a code and a link to toodo.dev.</p></li>
-          <li><b>Approve the machine</b><p>Open that link, or choose <b>Approve a machine</b> on this page and enter the code. Check that toodo.dev shows the same code, then approve. Your Toodo is then online at <span id="setup-address">your handle's address</span>.</p></li>
-        </ol>
-      </section>
       <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
         <h2 id="release-title">Release this handle?</h2>
         <p>Remote access will stop and every machine will be signed out. No one can get this address for 30 days.</p>
