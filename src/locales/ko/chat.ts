@@ -8,6 +8,8 @@ export const chat: Partial<Messages["chat"]> = {
   resizeHeight: "채팅 높이 조절",
   resizeBoth: "채팅 너비와 높이 조절",
   decisionCount: (count) => `결정 대기 ${count}건`,
+  decisionsElsewhere: (count) => `다른 스레드에서 결정 대기 ${count}건`,
+  openWaiting: (count) => `가장 오래 기다린 결정 열기 (다른 스레드에서 대기 ${count}건)`,
   unreadCount: (count) => `읽지 않은 메시지 ${count}개`,
   waitingForAnswer: "답변 대기 중",
   outboxWaiting: "아직 보내지 않았습니다. 서버에 연결되면 전송합니다.",

@@ -7,6 +7,8 @@ export const chat = {
   resizeHeight: "Resize the chat's height",
   resizeBoth: "Resize the chat's width and height",
   decisionCount: (count: number) => `${count} waiting on your decision`,
+  decisionsElsewhere: (count: number) => `${count} waiting on your decision in other threads`,
+  openWaiting: (count: number) => `Open the longest waiting decision (${count} waiting in other threads)`,
   unreadCount: (count: number) => `${count} unread`,
   waitingForAnswer: "Waiting for an answer",
   outboxWaiting: "Not sent yet: it goes out once the server answers.",

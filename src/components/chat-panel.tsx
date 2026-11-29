@@ -1046,6 +1046,7 @@ function TaskGroup({
 function PlaceList({
   channels,
   threads,
+  waiting,
   tasks,
   past,
   nameOf,
@@ -1055,6 +1056,8 @@ function PlaceList({
 }: {
   channels: readonly ChatChannel[];
   threads: readonly ChatThread[];
+  /** Every thread waiting on an answer, in any channel. */
+  waiting: readonly ChatThread[];
   tasks: TaskChats;
   past: readonly ChatThread[];
   nameOf: (thread: ChatThread) => string;
@@ -1088,6 +1091,9 @@ function PlaceList({
   const place = (channel: ChatChannel) => {
     const current = channel.id === selection.channel;
     const dragged = drag.dragging === channel.id;
+    // A folded channel shows that a thread of its own waits; task threads wait under Needs answer.
+    const waitsHere =
+      !current && waiting.some((thread) => thread.channelId === channel.id && thread.taskId === null);
     return (
       <li
         key={channel.id}
@@ -1104,7 +1110,7 @@ function PlaceList({
         <div {...drag.handleProps(channel.id)} className="select-none [-webkit-touch-callout:none]">
           <PlaceButton
             title={`#${channel.name}`}
-            className={placeItem(current && selection.thread === null, { unread: channel.unread > 0 })}
+            className={placeItem(current && selection.thread === null, { waiting: waitsHere, unread: channel.unread > 0 })}
             current={current && selection.thread === null}
             describedBy={channels.length > 1 ? reorderHint : undefined}
             onClick={() => onSelect({ channel: channel.id, thread: null })}
@@ -1114,7 +1120,10 @@ function PlaceList({
               {channel.name}
             </span>
             {!channel.push && <BellOff aria-label={m.chat.notificationsOff} className="size-3 shrink-0 text-muted-foreground" />}
-            <UnreadBadge count={channel.unread} />
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              {waitsHere && <DecisionMark />}
+              <UnreadBadge count={channel.unread} />
+            </span>
           </PlaceButton>
         </div>
         {current && (
@@ -1453,14 +1462,19 @@ function PlaceHeader({
   thread,
   threadLabel,
   defaultRoom,
+  waiting,
   onBack,
+  onOpenWaiting,
   onShowTask,
 }: {
   channel: ChatChannel | undefined;
   thread: ChatThread | undefined;
   threadLabel: string;
   defaultRoom: string;
+  /** The threads other than the shown one that wait on an answer, the longest waiting first. */
+  waiting: readonly ChatThread[];
   onBack: () => void;
+  onOpenWaiting: (thread: ChatThread) => void;
   onShowTask: (id: TaskId) => void;
 }) {
   const m = useMessages();
@@ -1487,7 +1501,43 @@ function PlaceHeader({
   const taskId = thread?.taskId ?? null;
   return (
     <div className="flex min-h-11 items-center gap-1 border-b px-2 py-1">
-      <IconButton variant="ghost" size="sm" className="@2xl:hidden" label={m.chat.channels} icon={<ArrowLeft />} onClick={onBack} />
+      {/* Narrow, back to the list carries the count of decisions waiting elsewhere; beside the list, the count opens the longest waiting one. */}
+      <span className={cn("relative @2xl:hidden", waiting.length > 0 && "mr-2.5")}>
+        <IconButton
+          variant="ghost"
+          size="sm"
+          label={waiting.length > 0 ? `${m.chat.channels}, ${m.chat.decisionsElsewhere(waiting.length)}` : m.chat.channels}
+          icon={<ArrowLeft />}
+          onClick={onBack}
+        />
+        {waiting.length > 0 && (
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute -right-3 -top-2 flex h-4 items-center gap-0.5 rounded-full border border-background px-1 text-[10px] font-bold shadow",
+              decisionFill,
+            )}
+          >
+            <DecisionFlag className="size-2.5" />
+            {waiting.length > 9 ? "9+" : waiting.length}
+          </span>
+        )}
+      </span>
+      {waiting.length > 0 && (
+        <button
+          type="button"
+          title={m.chat.openWaiting(waiting.length)}
+          aria-label={m.chat.openWaiting(waiting.length)}
+          className={cn(
+            "hidden shrink-0 cursor-pointer items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-bold hover:brightness-95 @2xl:flex",
+            decisionFill,
+          )}
+          onClick={() => onOpenWaiting(waiting[0])}
+        >
+          <DecisionFlag />
+          {waiting.length > 9 ? "9+" : waiting.length}
+        </button>
+      )}
       <div className="flex min-w-0 flex-1 flex-col">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
           <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : `#${channel?.name ?? ""}`}</span>
@@ -1628,6 +1678,7 @@ function ChatPanel({
   const createThread = useCreateChatThread();
   const listed = taskChats(tasks.data ?? [], allThreads.data ?? []);
   const past = pastThreads(allThreads.data ?? [], tasks.data ?? []);
+  const waiting = waitingThreads(allThreads.data ?? []);
   // A narrow panel shows either the channels or one conversation.
   const [listShown, setListShown] = useState(false);
   // On a phone back steps out as in a messenger: from a conversation to the list, then out of the chat.
@@ -1758,6 +1809,7 @@ function ChatPanel({
             <PlaceList
               channels={channelList}
               threads={threads.data ?? []}
+              waiting={waiting}
               tasks={listed}
               past={past}
               nameOf={(candidate) => threadName(candidate, taskList)}
@@ -1778,7 +1830,9 @@ function ChatPanel({
                 thread={thread}
                 threadLabel={threadLabel}
                 defaultRoom={defaultRoom}
+                waiting={waiting.filter((candidate) => candidate.id !== selection.thread)}
                 onBack={() => setListShown(true)}
+                onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
                 onShowTask={onShowTask}
               />
               <Conversation
