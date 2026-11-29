@@ -61,6 +61,7 @@ test("the auto report attaches lane review files and names any file the Toodo se
   writeFileSync(join(out, "sheet.webp"), "webp");
   writeFileSync(join(out, "shots", "preview.gif"), "gif");
   writeFileSync(join(out, "report.md"), "# report");
+  writeFileSync(join(out, "app-password"), "secret");
   writeFileSync(join(out, "huge.mp4"), "too large");
   const tokenFile = join(state.dir, "mcp-token");
   writeFileSync(tokenFile, "mcp-1\n");
@@ -91,6 +92,6 @@ test("the auto report attaches lane review files and names any file the Toodo se
   } });
   const deps = depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: { url: server.url.href, tokenFile } });
   expect(await poster(stateDir, (target, text) => postLaneReportToodo(deps, target, text))(lane, claim)).toBe("toodo:31");
-  expect(uploads).toEqual(["huge.mp4", "report.md", "sheet.webp", "preview.gif"]);
-  expect(posts).toEqual([{ thread_id: 7, body: `[report]\n${report}\nNot attached: huge.mp4`, handles: [], attachments: [2, 3, 4] }]);
+  expect(uploads).toEqual(["huge.mp4", "sheet.webp", "preview.gif"]);
+  expect(posts).toEqual([{ thread_id: 7, body: `[report]\n${report}\nNot attached: huge.mp4`, handles: [], attachments: [2, 3] }]);
 });
