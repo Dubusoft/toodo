@@ -1,0 +1,110 @@
+import type { ConnectDetails, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
+import { hash, secret, secretPattern, userCode, userCodePattern } from "./crypto.ts";
+import { owned } from "./handles.ts";
+import type { Handles } from "./handles.ts";
+import { ApiError } from "./http.ts";
+import type { Store } from "./store.ts";
+
+type RequestRow = {
+  readonly id: string;
+  readonly machine: string;
+  readonly expires_at: number;
+  readonly handle: string | null;
+  readonly status: "pending" | "approved" | "denied" | "consumed";
+};
+const expiry = 600;
+
+export function parseUserCode(value: string): string {
+  const upper = value.toUpperCase();
+  if (!userCodePattern.test(upper)) throw new ApiError("bad_request", "Enter a code in XXXX-XXXX format.");
+  return upper;
+}
+
+export async function start(store: Store, options: { readonly machine: string; readonly origin: string; readonly ip: string }): Promise<ConnectRequest> {
+  await store.limit(`connect:${options.ip}`, 30, 600);
+  const deviceCode = secret();
+  const id = await hash(deviceCode);
+  const now = store.now();
+  const expiresAt = now + expiry;
+  await store.sql("DELETE FROM connect_requests WHERE expires_at <= ?", now - expiry).run();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = userCode();
+    const inserted = await store.sql(`INSERT INTO connect_requests (id, user_code, machine, expires_at, status)
+      VALUES (?, ?, ?, ?, 'pending') ON CONFLICT (user_code) DO NOTHING RETURNING id`,
+    id, code, options.machine, expiresAt).first();
+    if (inserted) {
+      const link = new URL("/connect/", options.origin);
+      link.searchParams.set("code", code);
+      return { deviceCode, userCode: code, verificationUrl: link.href, expiresAt, interval: 5 };
+    }
+  }
+  throw new ApiError("upstream", "Could not allocate a device code. Try again.");
+}
+
+async function pending(store: Store, code: string): Promise<RequestRow> {
+  const row = await store.sql(`SELECT * FROM connect_requests WHERE user_code = ? AND status = 'pending'
+    AND expires_at > ?`, code, store.now()).first<RequestRow>();
+  if (!row) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
+  return row;
+}
+
+export async function details(store: Store, code: string): Promise<ConnectDetails> {
+  const row = await pending(store, code);
+  return { machine: row.machine, expiresAt: row.expires_at };
+}
+
+export async function deny(store: Store, code: string): Promise<void> {
+  const updated = await store.sql(`UPDATE connect_requests SET status = 'denied'
+    WHERE user_code = ? AND expires_at > ? AND status = 'pending' RETURNING id`, code, store.now()).first();
+  if (!updated) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
+}
+
+export async function approve(handles: Handles, request: { readonly code: string; readonly name: string; readonly userId: number }): Promise<void> {
+  const { store } = handles;
+  await store.lock(request.name, async row => {
+    owned(row, request.userId);
+    if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
+    const device = await pending(store, request.code);
+    // A previous connector token must stop working when control passes to the new machine.
+    if (row.transport) await handles.disable(row, { replacement: true });
+    const [approved] = await store.db.batch([
+      store.sql(`UPDATE connect_requests SET status = 'approved', handle = ?
+        WHERE id = ? AND expires_at > ? AND status = 'pending' RETURNING id`, row.handle, device.id, store.now()),
+      store.sql(`INSERT INTO machines (handle, name, token_hash, request_id)
+        SELECT handle, machine, NULL, id FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'
+        ON CONFLICT (handle) DO UPDATE SET name = excluded.name, token_hash = NULL, request_id = excluded.request_id`,
+      device.id, row.handle),
+    ]);
+    if (!approved?.results.length) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
+  });
+}
+
+export async function poll(store: Store, deviceCode: string): Promise<ConnectPollReply> {
+  if (!secretPattern.test(deviceCode)) throw new ApiError("bad_request", "Invalid device code.");
+  const id = await hash(deviceCode);
+  const row = await store.sql("SELECT * FROM connect_requests WHERE id = ?", id).first<RequestRow>();
+  if (!row || row.expires_at <= store.now()) return { status: "expired" };
+  switch (row.status) {
+    case "pending": return { status: "pending" };
+    case "denied": return { status: "denied" };
+    case "consumed": return { status: "expired" };
+    case "approved": {
+      const token = secret();
+      const [issued] = await store.db.batch<{ readonly handle: string }>([
+        store.sql(`UPDATE machines SET token_hash = ? WHERE request_id = ? AND token_hash IS NULL
+          AND EXISTS (SELECT 1 FROM connect_requests WHERE id = ? AND status = 'approved' AND expires_at > ?)
+          AND EXISTS (SELECT 1 FROM handles WHERE handles.handle = machines.handle AND status = 'active')
+          RETURNING handle`, await hash(token), id, id, store.now()),
+        store.sql("UPDATE connect_requests SET status = 'consumed' WHERE id = ? AND status = 'approved'", id),
+      ]);
+      const result = issued?.results[0];
+      if (!result) return { status: "expired" };
+      const handle = await store.handle(result.handle);
+      return { status: "approved", machineToken: token, handle: handle.handle, hostname: handle.hostname };
+    }
+    default: {
+      const unexpected: never = row.status;
+      throw new ApiError("upstream", `Unknown device state: ${unexpected}.`);
+    }
+  }
+}

@@ -1,0 +1,137 @@
+import { account, authenticate, logout, session } from "./accounts.ts";
+import { cloudflare } from "./cloudflare.ts";
+import type { CloudflareConfig, CloudflareFetch } from "./cloudflare.ts";
+import { equalDigest, hash } from "./crypto.ts";
+import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
+import { adminView, checkMachine, handleName, Handles, machineHandle, owned, reserve } from "./handles.ts";
+import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
+import { status, Store } from "./store.ts";
+import type { D1 } from "./store.ts";
+
+type Env = CloudflareConfig & {
+  readonly DB: D1;
+  readonly SERVICE_ORIGIN: string;
+  readonly REMOTE_SUFFIX: string;
+  readonly ADMIN_TOKEN?: string;
+};
+
+export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000) }: {
+  readonly send?: CloudflareFetch;
+  readonly now?: () => number;
+} = {}) {
+  return {
+    async fetch(request: Request, env: Env): Promise<Response> {
+      try {
+        const path = new URL(request.url).pathname;
+        if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
+        const route = path.slice("/api/v1".length);
+        const store = new Store(env.DB, now);
+        const handles = new Handles(store, cloudflare(env, send));
+        const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
+        const { method } = request;
+
+        switch (`${method} ${route}`) {
+          case "POST /connect":
+            return json(await start(store, {
+              machine: text(await body(request), "machine", 120), origin: env.SERVICE_ORIGIN, ip,
+            }));
+          case "POST /connect/token":
+            return json(await poll(store, text(await body(request), "deviceCode", 64)));
+          case "POST /account/signup":
+          case "POST /account/login":
+            origin(request, env.SERVICE_ORIGIN);
+            return await authenticate(store, request, { signup: route === "/account/signup", ip });
+        }
+
+        if (route.startsWith("/remote/") || route === "/remote") {
+          const { row, digest } = await machineHandle(store, bearer(request));
+          switch (`${method} ${route}`) {
+            case "GET /remote": return json(status(row));
+            case "POST /remote/enable": {
+              const port = (await body(request))["port"];
+              if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+                throw new ApiError("bad_request", "Enter a port between 1 and 65535.");
+              }
+              return json(await store.lock(row.handle, async locked => {
+                await checkMachine(store, locked.handle, digest);
+                return handles.enable(locked, port);
+              }));
+            }
+            case "POST /remote/disable":
+            case "POST /remote/forget":
+              await emptyBody(request);
+              await store.lock(row.handle, async locked => {
+                await checkMachine(store, locked.handle, digest);
+                await handles.disable(locked, { forget: route === "/remote/forget" });
+              });
+              return json(ok);
+          }
+        } else if (route.startsWith("/admin/")) {
+          if (!env.ADMIN_TOKEN || !equalDigest(await hash(bearer(request)), await hash(env.ADMIN_TOKEN))) {
+            await store.limit(`admin:${ip}`, 10, 900);
+            throw new ApiError("unauthorized", "A valid admin token is required.");
+          }
+          const admin = /^\/admin\/handles\/([^/]+)(\/suspend|\/unsuspend)?$/.exec(route);
+          if (admin?.[1]) {
+            const name = handleName(admin[1]);
+            switch (`${method} ${admin[2] ?? ""}`) {
+              case "GET ": return json(adminView(await store.handle(name)));
+              case "POST /suspend": {
+                const reason = text(await body(request), "reason", 512);
+                await store.lock(name, row => handles.suspend(row, reason));
+                return json(ok);
+              }
+              case "POST /unsuspend":
+                await emptyBody(request);
+                await store.lock(name, row => handles.unsuspend(row));
+                return json(ok);
+            }
+          }
+        } else {
+          if (method !== "GET") origin(request, env.SERVICE_ORIGIN);
+          const user = await session(store, request);
+          switch (`${method} ${route}`) {
+            case "GET /account": return json(await account(store, user));
+            case "POST /account/logout":
+              await emptyBody(request);
+              return await logout(store, request);
+            case "POST /handles":
+              return json(await reserve(store, {
+                name: handleName(text(await body(request), "handle", 32)), userId: user.id, suffix: env.REMOTE_SUFFIX,
+              }), 201);
+            case "POST /connect/approve": {
+              const input = await body(request);
+              await approve(handles, {
+                code: parseUserCode(text(input, "userCode", 9)),
+                name: handleName(text(input, "handle", 32)),
+                userId: user.id,
+              });
+              return json(ok);
+            }
+            case "POST /connect/deny":
+              await deny(store, parseUserCode(text(await body(request), "userCode", 9)));
+              return json(ok);
+          }
+          const release = /^\/handles\/([^/]+)$/.exec(route)?.[1];
+          if (method === "DELETE" && release) {
+            const name = handleName(release);
+            await emptyBody(request);
+            await store.lock(name, async row => {
+              owned(row, user.id);
+              await handles.release(row);
+            });
+            return json(ok);
+          }
+          const code = /^\/connect\/([^/]+)$/.exec(route)?.[1];
+          if (method === "GET" && code) return json(await details(store, parseUserCode(code)));
+        }
+        throw new ApiError("not_found", "Endpoint not found.");
+      } catch (error) { // no-excuse-ok: catch (sanitize unexpected errors at the HTTP boundary)
+        if (error instanceof ApiError) return error.response();
+        return json({ error: "upstream", message: "The service could not complete the request. Try again." }, 500);
+      }
+    },
+  };
+}
+
+export default worker();

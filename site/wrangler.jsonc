@@ -1,8 +1,10 @@
 {
   "name": "toodo-dev",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./public",
+    "run_worker_first": ["/api/*"],
     "not_found_handling": "404-page"
   },
   "routes": [
@@ -15,5 +17,17 @@
       "custom_domain": true
     }
   ],
-  "workers_dev": false
+  "workers_dev": false,
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "toodo-remote",
+    "database_id": "REPLACE_WITH_D1_ID",
+    "migrations_dir": "./migrations"
+  }],
+  "vars": {
+    "SERVICE_ORIGIN": "https://toodo.dev",
+    "REMOTE_SUFFIX": "toodo.dev",
+    "CF_ACCOUNT_ID": "9b52714f7b0d6151134a31ba18f49ee7",
+    "CF_ZONE_ID": "aaf188b54d0a633b2735a6e99c0ac46d"
+  }
 }

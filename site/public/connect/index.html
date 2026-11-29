@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <title>Connect a machine | Toodo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/remote-access.css">
+  <script type="module" src="/connect/connect.js"></script>
+</head>
+<body>
+  <div class="container access-shell">
+    <header class="access-header"><a class="brand" href="/">Toodo</a><a href="/account/">Your account</a></header>
+    <main>
+      <h1 class="h2">Connect a machine</h1>
+      <p class="lede">Only approve a machine you recognize. Check that the code matches the one shown on that machine.</p>
+      <noscript><p>Enable JavaScript to approve or deny a machine.</p></noscript>
+      <p id="status" role="status"></p>
+      <button id="retry" class="btn btn--ghost" type="button" hidden>Retry</button>
+      <div class="card access-card" id="lookup" hidden>
+        <form method="get" action="/connect/">
+          <label>Device code <input name="code" required placeholder="XXXX-XXXX" maxlength="9"
+            pattern="[A-Za-z2-9]{4}-[A-Za-z2-9]{4}" autocapitalize="characters" spellcheck="false"></label>
+          <button class="btn btn--primary">Find machine</button>
+        </form>
+      </div>
+      <div class="card access-card" id="review" hidden>
+        <h2>Device request</h2>
+        <dl>
+          <dt>Device code</dt><dd><code id="code"></code></dd>
+          <dt>Machine name</dt><dd id="machine"></dd>
+          <dt>Expires at</dt><dd><time id="expiry"></time></dd>
+        </dl>
+        <form id="approve">
+          <label id="choose" hidden>Handle <select name="handle"></select></label>
+          <label id="reserve" hidden>Reserve a handle
+            <input name="newHandle" required minlength="3" maxlength="32" autocapitalize="none" spellcheck="false"
+              pattern="[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]" aria-describedby="handle-help"></label>
+          <p id="handle-help" hidden>Use 3 to 32 lowercase letters, digits or single hyphens. Start with a letter and end with a letter or digit.</p>
+          <p id="replacement">If another machine is connected to this handle, approval signs it out and stops its remote access.</p>
+          <div class="access-actions">
+            <button class="btn btn--primary" id="approve-button" type="button">Approve machine</button>
+            <button class="btn btn--ghost danger" id="deny" type="button">Deny request</button>
+          </div>
+        </form>
+      </div>
+      <div class="card access-card" id="signin" hidden>
+        <h2>Sign in to review this request</h2>
+        <p>After signing in, you’ll return here to review the machine and choose its handle.</p>
+        <a id="signin-link" class="btn btn--primary" href="/account/">Sign in or create account</a>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

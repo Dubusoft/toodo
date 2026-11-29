@@ -1,0 +1,50 @@
+.access-shell {
+  --measure: 42rem;
+  --field-line: var(--ink-soft);
+  max-width: calc(var(--measure) + 2 * var(--gutter));
+  padding-block: var(--space-4) var(--space-9);
+  overflow-wrap: anywhere;
+}
+
+.access-shell [hidden] { display: none !important; }
+.access-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-8);
+}
+.access-header a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+.access-shell a { text-underline-offset: 0.18em; }
+.access-shell .lede { margin-top: var(--space-3); }
+.access-card { margin-top: var(--space-6); }
+.access-card h2 { font-size: 1.375rem; margin: 0 0 var(--space-3); line-height: 1.25; }
+.access-card p { margin: 0 0 var(--space-4); }
+.access-card form, .access-card section { display: grid; justify-items: start; gap: var(--space-4); }
+.access-card dl { margin: 0 0 var(--space-4); }
+.access-card dt { font-weight: 600; }
+.access-card dd { margin: 0 0 var(--space-3); color: var(--ink-mid); font-variant-numeric: tabular-nums; }
+.access-card label { display: grid; gap: var(--space-2); width: 100%; font-weight: 600; }
+.access-card input, .access-card select {
+  min-width: 0;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+  caret-color: var(--accent);
+  font: inherit;
+  font-weight: 400;
+}
+.access-actions, .access-card form.access-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+#account > .access-actions { margin-top: var(--space-6); }
+.access-shell .btn { white-space: normal; }
+.access-shell .btn--ghost { border-color: var(--field-line); }
+.access-shell .btn:disabled { cursor: wait; color: var(--ink-soft); background: var(--surface-2); }
+.access-shell .danger { color: var(--st-blocked); }
+.access-shell #status:not(:empty) { margin: var(--space-4) 0 0; }
+#status[data-error] { color: var(--st-blocked); }
+.access-shell dialog { margin: auto; width: min(calc(100% - 2 * var(--gutter)), var(--measure)); color: var(--ink); }
+.access-shell dialog::backdrop { background: rgb(0 0 0 / 0.55); }
