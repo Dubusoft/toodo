@@ -423,6 +423,9 @@ export const settings = {
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `Signed in (${accounts} accounts)` : "Signed in"),
     fromEnvironment: (name: string | null) => (name ? `Set by ${name}` : "Set by the environment"),
     signedOut: "Not signed in",
+    signInNeeded: "Sign in again",
+    signInRejected: (names: string) =>
+      `omo cannot use ${names}: its sign-in expired and could not be refreshed, or the provider rejected it. Agents on this machine fail until you sign in again.`,
     signIn: (provider: string) => `Sign in to ${provider}`,
     signInAgain: (provider: string) => `Sign in to ${provider} again`,
     enterKey: (provider: string) => `Enter an API key for ${provider}`,

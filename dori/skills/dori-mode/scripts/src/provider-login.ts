@@ -21,6 +21,8 @@ export type SignIn = { readonly url: string | null; readonly ask: string | null;
 export type ProviderAccount = Provider & {
   readonly configured: boolean; readonly source: string | null; readonly envName: string | null; readonly accounts: number | null;
   readonly blocked: SignInBlock | null;
+  /** The accounts omo says must sign in again; absent from a runner older than this list. */
+  readonly needsSignIn?: readonly string[];
 };
 
 /** An omo provider id (src/lib/machines.ts PROVIDER_ID_PATTERN; not imported, to keep the web app's types out of the runner bundle). */
@@ -318,12 +320,26 @@ export const parseAuthProviders = (out: string): ProviderAccount[] | undefined =
   return undefined;
 };
 
-/** How many accounts `omo auth check --json` reports and for which kind of sign-in, or undefined when it is not that answer. */
-export const parseAuthCheck = (out: string): { readonly authType: string | null; readonly accounts: number } | undefined => {
+/**
+ * An account omo will not use until it signs in again: its stored sign-in expired and could not be refreshed
+ * (`signIn: "needs_sign_in"`), or the provider rejected it (`blocked` for `auth_error`).
+ */
+const mustSignInAgain = (account: Record<string, unknown>): boolean =>
+  account.signIn === "needs_sign_in" || (account.blocked === true && account.blockedReason === "auth_error");
+
+/**
+ * How many accounts `omo auth check --json` reports, for which kind of sign-in, and the names of those that must sign
+ * in again; undefined when it is not that answer.
+ */
+export const parseAuthCheck = (out: string): {
+  readonly authType: string | null; readonly accounts: number; readonly needsSignIn: readonly string[];
+} | undefined => {
   let parsed: unknown;
   try { parsed = JSON.parse(out.trim().split("\n").at(-1) ?? ""); } catch { return undefined; }
   if (!isObj(parsed) || !("status" in parsed)) return undefined;
-  return { authType: str(parsed.authType), accounts: Array.isArray(parsed.accounts) ? parsed.accounts.length : 0 };
+  const accounts = Array.isArray(parsed.accounts) ? parsed.accounts : [];
+  const needsSignIn = accounts.flatMap((a) => (isObj(a) && mustSignInAgain(a) && typeof a.name === "string" ? [a.name] : []));
+  return { authType: str(parsed.authType), accounts: accounts.length, needsSignIn };
 };
 
 /**
@@ -344,6 +360,8 @@ export const readProviderAccounts = async (run: Runner): Promise<ProviderAccount
   })));
   return rows.map((row) => {
     const check = row.configured ? checks.get(row.id) : undefined;
-    return check !== undefined && (check.authType === null || check.authType === row.authType) ? { ...row, accounts: check.accounts } : row;
+    return check !== undefined && (check.authType === null || check.authType === row.authType)
+      ? { ...row, accounts: check.accounts, needsSignIn: check.needsSignIn }
+      : row;
   });
 };

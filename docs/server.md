@@ -1180,7 +1180,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
   providers omo signs in there (`accounts`: omo's own list from `get_auth_providers` over
   `omo --mode rpc`, each with its id, name, `authType` (`oauth` or `api_key`), whether it is
   signed in and from where (`configured`, `source`, `envName`), its account count read with
-  `omo auth check` without credentials, and `blocked` when it cannot be signed in from the web
+  `omo auth check` without credentials, the accounts omo says must sign in again (`needsSignIn`:
+  a sign-in that expired and could not be refreshed, or one the provider rejected; the panel
+  shows such a provider as needing a new sign-in, with the reason), and `blocked` when it cannot be signed in from the web
   app; `null` when omo cannot be asked or the runner predates it), and the latest jobs. `GET .../config` answers a runner's
   `runner-config.json` as config entries: the host's own file, or a worker's over ssh when the
   host has its target. `POST` takes one request: `config-set` of a key (only the placement keys
