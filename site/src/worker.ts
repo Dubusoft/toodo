@@ -6,7 +6,7 @@ import { cloudflare } from "./cloudflare.ts";
 import type { CloudflareConfig, CloudflareFetch } from "./cloudflare.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
-import { adminView, checkMachine, handleName, Handles, machineHandle, owned, reserve } from "./handles.ts";
+import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { begin, finish, providers } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
@@ -106,7 +106,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await begin(store, request, env, provider, ip);
           }
           if (provider && auth[2] && method === (provider === "apple" ? "POST" : "GET")) {
-            return await finish(store, request, env, provider, send);
+            return await finish(store, request, env, provider, send, env.REMOTE_SUFFIX);
           }
           throw new ApiError("not_found", "Endpoint not found.");
         }
@@ -169,17 +169,11 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               await disconnect(store, user, route.endsWith("/apple") ? "apple" : "google");
               return json(ok);
             }
-            case "POST /handles":
-              return json(await reserve(store, {
-                name: handleName(text(await body(request), "handle", 32)), userId: user.id, suffix: env.REMOTE_SUFFIX,
-              }), 201);
             case "POST /connect/approve": {
-              const input = await body(request);
-              await approve(handles, {
-                code: parseUserCode(text(input, "userCode", 9)),
-                name: handleName(text(input, "handle", 32)),
-                userId: user.id,
-              });
+              const code = parseUserCode(text(await body(request), "userCode", 9));
+              // An account that released its handle, or signed in before handles were assigned, gets one now.
+              const { handle } = await assign(store, user.id, env.REMOTE_SUFFIX);
+              await approve(handles, { code, name: handle, userId: user.id });
               return json(ok);
             }
             case "POST /connect/deny":

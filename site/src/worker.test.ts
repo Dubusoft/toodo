@@ -1,6 +1,8 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
-import type { AccountSessionReply, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
+import { expect, spyOn, test } from "bun:test";
+import { HANDLE_PATTERN } from "../../src/lib/remote-access.ts";
+import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
+import { handleBase } from "./handles.ts";
 import { admin, fixture, landing, migrations, origin } from "./test-fixture.ts";
 
 type Fixture = ReturnType<typeof fixture>;
@@ -12,22 +14,42 @@ async function device(f: Fixture): Promise<ConnectRequest> {
   return response.json<ConnectRequest>();
 }
 
-async function authorize(f: Fixture, cookie: Record<string, string>, handle: string) {
+async function authorize(f: Fixture, cookie: Record<string, string>) {
   const connect = await device(f);
-  expect((await f.post("/connect/approve", { userCode: connect.userCode, handle }, cookie)).status).toBe(200);
+  expect((await f.post("/connect/approve", { userCode: connect.userCode }, cookie)).status).toBe(200);
   const issued = await f.post("/connect/token", { deviceCode: connect.deviceCode });
   const result = await issued.json<ConnectPollReply>();
   if (result.status !== "approved") throw new Error(`Expected approval, got ${result.status}`);
   return { Authorization: `Bearer ${result.machineToken}` };
 }
 
-async function machine(f: Fixture) {
-  const cookie = await f.signUp();
-  expect((await f.post("/handles", { handle: "workshop" }, cookie)).status).toBe(201);
-  return { cookie, auth: await authorize(f, cookie, "workshop") };
+const accountOf = async (f: Fixture, cookie: Record<string, string>) =>
+  (await f.request("/account", { headers: cookie })).json<AccountReply>();
+
+/** The name of the handle the account holds. */
+async function handleOf(f: Fixture, cookie: Record<string, string>): Promise<string> {
+  const [held] = (await accountOf(f, cookie)).handles;
+  if (!held) throw new Error("Expected the account to hold a handle");
+  return held.handle;
 }
 
-const accountOf = async (f: Fixture, cookie: Record<string, string>) => (await f.request("/account", { headers: cookie })).json();
+async function machine(f: Fixture) {
+  const cookie = await f.signUp("workshop");
+  return { cookie, handle: await handleOf(f, cookie), auth: await authorize(f, cookie) };
+}
+
+/** Makes the next handle suffixes these, in order; other random draws stay random. */
+function drawSuffixes(...suffixes: string[]) {
+  const random = crypto.getRandomValues.bind(crypto) as typeof crypto.getRandomValues;
+  const draw = spyOn(crypto, "getRandomValues");
+  draw.mockImplementation(array => {
+    const next = array instanceof Uint8Array && array.length === 4 ? suffixes.shift() : undefined;
+    if (next === undefined || !(array instanceof Uint8Array)) return random(array);
+    array.set(Array.from(next, character => "abcdefghijklmnopqrstuvwxyz0123456789".indexOf(character)));
+    return array;
+  });
+  return draw;
+}
 
 test("Google sign-in creates an account with a protected session, which logout revokes", async () => {
   using f = fixture();
@@ -47,13 +69,16 @@ test("Google sign-in creates an account with a protected session, which logout r
     expect.stringMatching(/^__Host-toodo_session=[0-9a-f]{64}; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=2592000$/),
   ]);
   const cookie = signed.cookie ?? {};
-  expect(await accountOf(f, cookie)).toEqual({
-    identities: [{ provider: "google", email: "owner@example.com", name: "Owner" }], handles: [],
+  const assigned = await accountOf(f, cookie);
+  expect(assigned).toEqual({
+    identities: [{ provider: "google", email: "owner@example.com", name: "Owner" }],
+    handles: [{ handle: expect.stringMatching(/^owner-[a-z0-9]{4}$/), hostname: `${assigned.handles[0]?.handle}.toodo.dev`,
+      status: "active", enabled: false, machine: null, online: false }],
   });
   expect((await f.post("/account/logout", undefined, cookie)).headers.get("Set-Cookie")).toContain("Max-Age=0");
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
   const again = await f.signIn();
-  expect(await accountOf(f, again.cookie ?? {})).toMatchObject({ identities: [{ provider: "google" }] });
+  expect(await accountOf(f, again.cookie ?? {})).toEqual(assigned);
   expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
 });
 
@@ -64,7 +89,8 @@ test("the session endpoint answers signed out too and lists only configured prov
   expect(await signedOut.json<AccountSessionReply>()).toEqual({ account: null, providers: ["google", "apple"] });
   const cookie = await f.signUp();
   expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>()).toEqual({
-    account: { identities: [{ provider: "google", email: "owner@example.com", name: null }], handles: [] },
+    account: { identities: [{ provider: "google", email: "owner@example.com", name: null }],
+      handles: [expect.objectContaining({ handle: expect.stringMatching(/^owner-[a-z0-9]{4}$/) })] },
     providers: ["google", "apple"],
   });
   expect(await (await f.request("/account/session", { headers: { Cookie: `__Host-toodo_session=${"0".repeat(64)}` } })).json())
@@ -83,9 +109,9 @@ test("Apple signs in with a signed client secret, keeps the first name it sends,
   expect(f.providers.exchanges).toEqual(["apple"]);
   const later = await f.signIn(relay);
   expect(await accountOf(f, later.cookie ?? {})).toEqual({
-    identities: [{ provider: "apple", email: relay.email, name: "Ada Lovelace" }], handles: [],
+    identities: [{ provider: "apple", email: relay.email, name: "Ada Lovelace" }],
+    handles: [expect.objectContaining({ handle: expect.stringMatching(/^x7k2-[a-z0-9]{4}$/) })],
   });
-  expect((await f.post("/handles", { handle: "workshop" }, later.cookie ?? {})).status).toBe(201);
 });
 
 test("the same email from another provider makes a separate account, and an unverified email is not kept", async () => {
@@ -95,10 +121,12 @@ test("the same email from another provider makes a separate account, and an unve
   expect(await accountOf(f, google.cookie ?? {})).toMatchObject({ identities: [{ provider: "google" }] });
   expect(await accountOf(f, apple.cookie ?? {})).toMatchObject({ identities: [{ provider: "apple", email: "shared@example.com" }] });
   expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 2 });
-  expect((await f.post("/handles", { handle: "workshop" }, google.cookie ?? {})).status).toBe(201);
-  expect(await accountOf(f, apple.cookie ?? {})).toMatchObject({ handles: [] });
+  const [first, second] = [await handleOf(f, google.cookie ?? {}), await handleOf(f, apple.cookie ?? {})];
+  expect([first, second]).toEqual([expect.stringMatching(/^shared-/), expect.stringMatching(/^shared-/)]);
+  expect(first).not.toBe(second);
   const unverified = await f.signIn({ subject: "g-2", email: "someone@example.com", verified: false });
-  expect(await accountOf(f, unverified.cookie ?? {})).toMatchObject({ identities: [{ provider: "google", email: null }] });
+  expect(await accountOf(f, unverified.cookie ?? {})).toMatchObject({ identities: [{ provider: "google", email: null }],
+    handles: [{ handle: expect.stringMatching(/^toodo-[a-z0-9]{4}$/) }] });
 });
 
 test("a signed-in account connects another provider only on request and always keeps one to sign in with", async () => {
@@ -194,14 +222,14 @@ test("the home page sends a signed-in account to its online handle and shows the
     expect(await response.text()).toBe(landing);
   };
   await landed(await f.page("/"), "public, max-age=0, must-revalidate");
-  const { cookie, auth } = await machine(f);
+  const { cookie, handle, auth } = await machine(f);
   await landed(await f.page("/", cookie), "private, no-cache");
-  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ handle: "workshop", machine: "Workshop", online: false }] });
+  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ handle, machine: "Workshop", online: false }] });
   expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
   expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ online: true }] });
   const redirect = await f.page("/", cookie);
   expect(redirect.status).toBe(302);
-  expect(redirect.headers.get("Location")).toBe("https://workshop.toodo.dev/");
+  expect(redirect.headers.get("Location")).toBe(`https://${handle}.toodo.dev/`);
   expect(redirect.headers.get("Cache-Control")).toBe("no-store");
   expect(redirect.headers.get("Vary")).toBe("Cookie");
   await landed(await f.page("/?home", cookie), "private, no-cache");
@@ -238,34 +266,58 @@ test("sign-in starts are limited per address", async () => {
 test("cross-origin cookie writes and oversized or malformed inputs are refused", async () => {
   using f = fixture();
   const cookie = await f.signUp();
-  expect((await f.post("/handles", { handle: "workshop" }, { ...cookie, Origin: "https://elsewhere.test" })).status).toBe(403);
+  const { userCode } = await device(f);
+  expect((await f.post("/connect/approve", { userCode }, { ...cookie, Origin: "https://elsewhere.test" })).status).toBe(403);
   expect((await f.post("/account/logout", undefined, { ...cookie, Origin: "null" })).status).toBe(403);
   expect((await f.post("/connect", { machine: "a".repeat(4096) })).status).toBe(400);
   expect((await f.post("/connect", ["Workshop"])).status).toBe(400);
-  expect(await accountOf(f, cookie)).toMatchObject({ handles: [] });
+  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ machine: null }] });
 });
 
-test("reservation rejects invalid and reserved names, enforces uniqueness and quarantines the released origin", async () => {
+test.each([
+  ["Ada.Lovelace+toodo@example.com", "ada-lovelace"],
+  ["42_dev..ops-@example.com", "dev-ops"],
+  [`${"a".repeat(26)}.b@example.com`, "a".repeat(26)],
+  ["\uD64D\uAE38\uB3D9@example.com", "toodo"],
+  [null, "toodo"],
+])("a handle for %p starts from %p", (email, base) => {
+  expect(handleBase(email)).toBe(base);
+  expect(HANDLE_PATTERN.test(`${base}-z9z9`)).toBe(true);
+});
+
+test("sign-in assigns one handle, draws another suffix on a collision, and approval replaces a released one", async () => {
   using f = fixture();
-  const owner = await f.signUp();
-  const other = await f.signUp("other");
-  for (const handle of ["a--b", "www"]) expect((await f.post("/handles", { handle }, owner)).status).toBe(400);
-  expect((await f.post("/handles", { handle: "workshop" }, owner)).status).toBe(201);
-  expect((await f.post("/handles", { handle: "another" }, owner)).status).toBe(409);
-  expect((await f.post("/handles", { handle: "workshop" }, other)).status).toBe(409);
-  expect((await f.request("/handles/workshop", { method: "DELETE", headers: owner })).status).toBe(200);
-  f.advance(30 * 86400 - 1);
-  // The browser session expires with the quarantine; start a new one.
-  const renewed = await f.signUp("other");
-  expect((await f.post("/handles", { handle: "workshop" }, renewed)).status).toBe(409);
-  f.advance(1);
-  expect((await f.post("/handles", { handle: "workshop" }, renewed)).status).toBe(201);
+  // Owner, other (a collision, then another draw), the quarantined name and its replacement, a reuse after quarantine.
+  const draw = drawSuffixes("aaaa", "aaaa", "bbbb", "aaaa", "cccc", "aaaa");
+  try {
+    const owner = (await f.signIn({ subject: "g-ada", email: "ada@example.com" })).cookie ?? {};
+    const other = (await f.signIn({ provider: "apple", subject: "a-ada", email: "ada@example.com" })).cookie ?? {};
+    expect([await handleOf(f, owner), await handleOf(f, other)]).toEqual(["ada-aaaa", "ada-bbbb"]);
+    // A later sign-in keeps the handle, and a link to another provider does not add one.
+    const again = (await f.signIn({ subject: "g-ada", email: "ada@example.com" })).cookie ?? {};
+    await f.signIn({ provider: "apple", subject: "a-owner" }, { cookie: again, fields: { intent: "link" } });
+    expect((await accountOf(f, again)).handles.map(held => held.handle)).toEqual(["ada-aaaa"]);
+
+    for (const name of ["a--b", "www"]) {
+      expect((await f.request(`/handles/${name}`, { method: "DELETE", headers: owner })).status).toBe(400);
+    }
+    expect((await f.request("/handles/ada-aaaa", { method: "DELETE", headers: owner })).status).toBe(200);
+    expect((await accountOf(f, owner)).handles).toEqual([]);
+    // The released name stays quarantined, so approving a machine assigns another one.
+    await authorize(f, owner);
+    expect(await accountOf(f, owner)).toMatchObject({ handles: [{ handle: "ada-cccc", machine: "Workshop" }] });
+    f.advance(30 * 86400);
+    const later = (await f.signIn({ subject: "g-ada-2", email: "ada@example.com" })).cookie ?? {};
+    expect(await handleOf(f, later)).toBe("ada-aaaa");
+  } finally {
+    draw.mockRestore();
+  }
 });
 
 test("device approval discloses the token only once even when two polls race", async () => {
   using f = fixture();
   const cookie = await f.signUp();
-  await f.post("/handles", { handle: "workshop" }, cookie);
+  const handle = await handleOf(f, cookie);
   const request = await device(f);
   expect(request.userCode).toMatch(/^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/);
   expect(new URL(request.verificationUrl).searchParams.get("code")).toBe(request.userCode);
@@ -276,49 +328,48 @@ test("device approval discloses the token only once even when two polls race", a
   expect(await (await f.request(`/connect/${request.userCode}`, { headers: cookie })).json()).toEqual({
     machine: "Workshop", expiresAt: f.now() + 600,
   });
-  expect((await f.post("/connect/approve", { userCode: request.userCode, handle: "workshop" }, cookie)).status).toBe(200);
+  expect((await f.post("/connect/approve", { userCode: request.userCode }, cookie)).status).toBe(200);
   const results = await Promise.all([get(), get()].map(async result => (await result).json<ConnectPollReply>()));
   expect(results.map(result => result.status).sort()).toEqual(["approved", "expired"]);
   const issued = results.find(result => result.status === "approved");
-  expect(issued).toMatchObject({ handle: "workshop", hostname: "workshop.toodo.dev", machineToken: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(issued).toMatchObject({ handle, hostname: `${handle}.toodo.dev`, machineToken: expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(await (await get()).json()).toEqual({ status: "expired" });
 });
 
 test("denied and expired device requests cannot be approved", async () => {
   using f = fixture();
   const cookie = await f.signUp();
-  await f.post("/handles", { handle: "workshop" }, cookie);
   const refused = await device(f);
   const expired = await device(f);
   expect((await f.post("/connect/deny", { userCode: refused.userCode }, cookie)).status).toBe(200);
   expect(await (await f.post("/connect/token", refused)).json()).toEqual({ status: "denied" });
-  expect((await f.post("/connect/approve", { userCode: refused.userCode, handle: "workshop" }, cookie)).status).toBe(404);
+  expect((await f.post("/connect/approve", { userCode: refused.userCode }, cookie)).status).toBe(404);
   f.advance(600);
   expect(await (await f.post("/connect/token", expired)).json()).toEqual({ status: "expired" });
-  expect((await f.post("/connect/approve", { userCode: expired.userCode, handle: "workshop" }, cookie)).status).toBe(404);
+  expect((await f.post("/connect/approve", { userCode: expired.userCode }, cookie)).status).toBe(404);
 });
 
 test("enable reuses the tunnel, reconfigures a changed port, and repairs a missing CNAME", async () => {
   using f = fixture();
-  const { auth } = await machine(f);
+  const { handle, auth } = await machine(f);
   const enable = (port: number) => f.post("/remote/enable", { port }, auth);
   const initial = await enable(8765);
   expect(initial.status).toBe(200);
-  expect(await initial.json()).toEqual({ handle: "workshop", hostname: "workshop.toodo.dev",
+  expect(await initial.json()).toEqual({ handle, hostname: `${handle}.toodo.dev`,
     connector: { kind: "cloudflared", token: "connector-tunnel-1" } });
   expect((await enable(8765)).status).toBe(200);
   f.cf.deleteDns();
   expect((await enable(4321)).status).toBe(200);
   const changes = f.cf.calls.filter(call => call.method !== "GET");
   const { tunnels, dns } = f.cf;
-  const cname = { method: "POST", path: dns, body: { type: "CNAME", name: "workshop.toodo.dev",
+  const cname = { method: "POST", path: dns, body: { type: "CNAME", name: `${handle}.toodo.dev`,
     content: "tunnel-1.cfargotunnel.com", proxied: true, comment: expect.any(String) } };
   const ingress = (port: number) => ({ method: "PUT", path: `${tunnels}/tunnel-1/configurations`,
     body: { config: { ingress: [
-      { hostname: "workshop.toodo.dev", service: `http://127.0.0.1:${port}` }, { service: "http_status:404" },
+      { hostname: `${handle}.toodo.dev`, service: `http://127.0.0.1:${port}` }, { service: "http_status:404" },
     ] } } });
   expect(changes).toEqual([
-    { method: "POST", path: tunnels, body: { name: "toodo-workshop", config_src: "cloudflare" } },
+    { method: "POST", path: tunnels, body: { name: `toodo-${handle}`, config_src: "cloudflare" } },
     ingress(8765), cname, ingress(4321), cname,
   ]);
   expect(await (await f.request("/remote", { headers: auth })).json()).toMatchObject({ enabled: true });
@@ -326,12 +377,12 @@ test("enable reuses the tunnel, reconfigures a changed port, and repairs a missi
 
 test.each(["disable", "forget", "release", "suspend"] as const)("%s deletes DNS and the tunnel in order", async action => {
   using f = fixture();
-  const { cookie, auth } = await machine(f);
+  const { cookie, handle, auth } = await machine(f);
   expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
   const response = await (action === "release"
-    ? f.request("/handles/workshop", { method: "DELETE", headers: cookie })
+    ? f.request(`/handles/${handle}`, { method: "DELETE", headers: cookie })
     : action === "suspend"
-    ? f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader)
+    ? f.post(`/admin/handles/${handle}/suspend`, { reason: "Abuse report" }, adminHeader)
     : f.post(`/remote/${action}`, undefined, auth));
   expect(response.status).toBe(200);
   expect(f.cf.calls.filter(call => call.method === "DELETE" || call.method === "PATCH").map(call => `${call.method} ${call.path}`)).toEqual([
@@ -347,7 +398,7 @@ test.each(["disable", "forget", "release", "suspend"] as const)("%s deletes DNS 
     const refused = await f.post("/remote/enable", { port: 8765 }, auth);
     expect(refused.status).toBe(403);
     expect(await refused.json()).toMatchObject({ error: "suspended" });
-    expect((await f.post("/admin/handles/workshop/unsuspend", undefined, adminHeader)).status).toBe(200);
+    expect((await f.post(`/admin/handles/${handle}/unsuspend`, undefined, adminHeader)).status).toBe(200);
     expect(await (await f.request("/remote", { headers: auth })).json()).toMatchObject({ enabled: false, status: "active" });
   }
 });
@@ -356,7 +407,7 @@ test("replacing a machine revokes its bearer and destroys the old connector", as
   using f = fixture();
   const { cookie, auth } = await machine(f);
   await f.post("/remote/enable", { port: 8765 }, auth);
-  const replacement = await authorize(f, cookie, "workshop");
+  const replacement = await authorize(f, cookie);
   expect((await f.request("/remote", { headers: auth })).status).toBe(401);
   expect((await (await f.post("/remote/enable", { port: 8765 }, replacement)).json())).toMatchObject({
     connector: { token: "connector-tunnel-2" },
@@ -365,15 +416,15 @@ test("replacing a machine revokes its bearer and destroys the old connector", as
 
 test("suspension blocks enable even when Cloudflare fails, and its teardown can be retried", async () => {
   using f = fixture();
-  const { auth } = await machine(f);
+  const { handle, auth } = await machine(f);
   await f.post("/remote/enable", { port: 8765 }, auth);
-  const suspend = () => f.post("/admin/handles/workshop/suspend", { reason: "Abuse report" }, adminHeader);
+  const suspend = () => f.post(`/admin/handles/${handle}/suspend`, { reason: "Abuse report" }, adminHeader);
   f.cf.failNext("DELETE", `${f.cf.tunnels}/tunnel-1`);
   expect((await suspend()).status).toBe(502);
   expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(403);
-  expect((await f.post("/admin/handles/workshop/unsuspend", undefined, adminHeader)).status).toBe(409);
+  expect((await f.post(`/admin/handles/${handle}/unsuspend`, undefined, adminHeader)).status).toBe(409);
   expect((await suspend()).status).toBe(200);
-  expect(await (await f.request("/admin/handles/workshop", { headers: adminHeader })).json()).toMatchObject({
+  expect(await (await f.request(`/admin/handles/${handle}`, { headers: adminHeader })).json()).toMatchObject({
     enabled: false, status: "suspended", reason: "Abuse report",
   });
 });
@@ -381,9 +432,9 @@ test("suspension blocks enable even when Cloudflare fails, and its teardown can 
 test("admin authentication rejects invalid tokens and limits failures", async () => {
   using f = fixture();
   const cookie = await f.signUp();
-  await f.post("/handles", { handle: "workshop" }, cookie);
-  const path = "/admin/handles/workshop";
+  const handle = await handleOf(f, cookie);
+  const path = `/admin/handles/${handle}`;
   for (let i = 0; i < 10; i++) expect((await f.request(path, { headers: cookie })).status).toBe(401);
   expect((await f.request(path, { headers: { Authorization: "Bearer wrong" } })).status).toBe(429);
-  expect(await (await f.request(path, { headers: adminHeader })).json()).toMatchObject({ handle: "workshop", status: "active" });
+  expect(await (await f.request(path, { headers: adminHeader })).json()).toMatchObject({ handle, status: "active" });
 });

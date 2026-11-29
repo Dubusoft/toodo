@@ -1,16 +1,9 @@
 import { api, canonical, deviceCode, element, notice, run, ServiceError, validCode } from "/remote-access.js";
 
-const form = element("approve");
-
 function showHandle(handle) {
-  element("choose").hidden = !handle;
-  element("reserve").hidden = Boolean(handle);
-  element("handle-help").hidden = Boolean(handle);
-  form.elements.newHandle.required = !handle;
-  form.elements.handle.replaceChildren();
-  if (handle) {
-    form.elements.handle.append(new Option(handle.hostname, handle.handle));
-  }
+  element("address").textContent = handle
+    ? `Once approved, this machine answers at ${handle.hostname}.`
+    : "Approving gives your account its address, where this machine then answers.";
   element("replacement").hidden = !handle?.machine;
 }
 
@@ -44,20 +37,12 @@ async function load() {
   }
 }
 
-element("approve-button").addEventListener("click", () => {
-  if (!form.reportValidity()) return;
-  const existing = form.elements.handle.value;
-  const name = form.elements.newHandle.value;
-  void run(async () => {
-    const reserved = existing ? null : await api("/handles", "POST", { handle: name });
-    if (reserved) showHandle(reserved);
-    const handle = reserved?.handle ?? existing;
-    await api("/connect/approve", "POST", { userCode: deviceCode, handle });
-    element("review").hidden = true;
-    notice("Machine approved. Return to Toodo to turn on remote access.");
-  });
-});
-form.addEventListener("submit", event => event.preventDefault());
+element("approve-button").addEventListener("click", () => void run(async () => {
+  await api("/connect/approve", "POST", { userCode: deviceCode });
+  element("review").hidden = true;
+  notice("Machine approved. Return to Toodo to turn on remote access.");
+}));
+element("approve").addEventListener("submit", event => event.preventDefault());
 element("deny").addEventListener("click", () => void run(async () => {
   await api("/connect/deny", "POST", { userCode: deviceCode });
   element("review").hidden = true;

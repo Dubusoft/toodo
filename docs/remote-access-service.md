@@ -1,6 +1,6 @@
 # Remote access issuance service
 
-The Worker at `https://toodo.dev` owns accounts, handle reservations, and machine
+The Worker at `https://toodo.dev` owns accounts, their handles, and machine
 authorization. It does not proxy customer requests. An authorized Toodo host asks
 it for a connector, then runs that connector on the machine. For Cloudflare, the
 Worker sets a remotely managed tunnel ingress for `<handle>.toodo.dev` to
@@ -19,17 +19,16 @@ with no documented result return `{ "ok": true }`.
 | Method and path | Access | Input and result |
 | --- | --- | --- |
 | `POST /auth/:provider` | Browser form | `provider` is `google` or `apple`. A URL-encoded form with optional `code` (a device user code to approve after signing in) and `intent=link` (connect the provider to the signed-in account instead of signing in). Answers `303` to the provider with a `__Host-toodo_oauth` state cookie (`SameSite=None`, 10 minutes). 404 when the provider is not configured. |
-| `GET /auth/google/callback`, `POST /auth/apple/callback` | Provider | The provider's answer (Apple posts it as a form). Trades the code for an ID token, then answers `303` to `/account/`, or `/connect/?code=` when the sign-in carried one, setting a session; a link keeps the session it has. A failure goes to `/account/?error=` with `cancelled`, `expired`, `taken`, `connected`, or `failed`. |
+| `GET /auth/google/callback`, `POST /auth/apple/callback` | Provider | The provider's answer (Apple posts it as a form). Trades the code for an ID token, then answers `303` to `/account/`, or `/connect/?code=` when the sign-in carried one, setting a session; a link keeps the session it has. A sign-in gives an account without a handle one: the email's local part (without a `+tag`) in handle characters, cut to 27, or `toodo` when nothing is left, then `-` and 4 random lowercase letters or digits, drawn again while the name is taken or quarantined. A handle is never renamed. A failure goes to `/account/?error=` with `cancelled`, `expired`, `taken`, `connected`, or `failed`. |
 | `GET /account/session` | Anyone | `account` (as `GET /account`, or `null` when signed out) and `providers`, the configured providers. Renews a live session. |
 | `POST /account/logout` | Account | Revokes the current session and expires its cookie. |
 | `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `handles` (zero or one entry); each handle has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). Renews the session. |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. |
-| `POST /handles` | Account | `handle`; returns `handle`, `hostname`, `status`, `enabled` (201). |
 | `DELETE /handles/:handle` | Account owner | Removes remote access and revokes the machine authorization; quarantines the name for 30 days. |
 | `POST /connect` | Machine, no bearer yet | `machine`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname`. |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
-| `POST /connect/approve` | Account owner | `userCode`, `handle`; assigns the machine and revokes any prior machine bearer and connector. |
+| `POST /connect/approve` | Account | `userCode`; assigns the machine to the account's handle, assigning the account one first as a sign-in does when it has none, and revokes any prior machine bearer and connector. |
 | `POST /connect/deny` | Account | `userCode`; denies the pending request. |
 | `GET /remote` | Machine | `handle`, `hostname`, `status`, `enabled`. |
 | `POST /remote/enable` | Machine | `port`; returns `handle`, `hostname`, `connector: { kind, token }`. Reuses the tunnel, updates a changed port, and repairs missing DNS. |

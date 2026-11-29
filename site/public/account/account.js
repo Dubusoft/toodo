@@ -1,6 +1,5 @@
 import { api, canonical, deviceCode, element, notice, run, validCode } from "/remote-access.js";
 
-const reserve = element("reserve");
 const dialog = element("release-dialog");
 const connect = new URL("/connect/", location.origin);
 if (validCode) connect.searchParams.set("code", deviceCode);
@@ -89,7 +88,7 @@ function show() {
   element("signed-in").textContent = first
     ? `Signed in with ${names[first.provider]}${first.email ? ` as ${first.email}` : ""}.`
     : "Signed in.";
-  reserve.hidden = Boolean(handle);
+  element("no-handle").hidden = Boolean(handle);
   element("handle-details").hidden = !handle;
   if (handle) {
     element("hostname").textContent = handle.hostname;
@@ -107,7 +106,7 @@ function showSetup(handle) {
   if (setup.hidden) return;
   element("setup-title").textContent = handle?.machine ? "Bring your machine online" : "Connect your machine";
   element("setup-intro").textContent = !handle
-    ? "No machine is connected yet. Reserve a handle above, or pick one when you approve, then follow these steps."
+    ? "No machine is connected yet. These steps connect one; approving it gives your account its address."
     : handle.machine
       ? `${handle.machine} is connected, but ${handle.hostname} is not answering. Check that Toodo is running there and that remote access is on (step 2).`
       : `No machine is connected yet, so ${handle.hostname} does not answer. These steps bring it online.`;
@@ -120,17 +119,6 @@ async function load() {
   show();
 }
 
-reserve.addEventListener("submit", event => {
-  event.preventDefault();
-  const input = Object.fromEntries(new FormData(reserve));
-  void run(async () => {
-    const saved = await api("/handles", "POST", input);
-    account = { ...account, handles: [{ ...saved, machine: null, online: false }] };
-    show();
-    reserve.reset();
-  });
-});
-
 element("release").addEventListener("click", () => {
   dialog.returnValue = "";
   dialog.showModal();
@@ -142,7 +130,7 @@ dialog.addEventListener("close", () => {
     await api(`/handles/${encodeURIComponent(handle.handle)}`, "DELETE");
     account = { ...account, handles: [] };
     show();
-    notice("Handle released. The address is quarantined for 30 days.");
+    notice("Handle released. The address is quarantined for 30 days. Approving a machine assigns a new one.");
   });
 });
 element("logout").addEventListener("click", () => void run(async () => {
