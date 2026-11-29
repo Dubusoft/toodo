@@ -286,9 +286,14 @@ beforeAll(async () => {
   ]);
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.useRealTimers();
   vi.resetAllMocks();
+  // A window left open when the last test unmounted took its history entry back off; that back
+  // lands first, or it would move the address set below.
+  while ((window.history.state as { layer?: string } | null)?.layer !== undefined) {
+    await new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+  }
   // The route lives in the address, which jsdom keeps from one test to the next.
   window.history.replaceState(null, "", "/");
   // jsdom has no matchMedia; the install banner asks whether the app runs installed.

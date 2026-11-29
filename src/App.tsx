@@ -33,6 +33,7 @@ import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList } from "@/components/workspace-list";
 import type { Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
 import { useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
@@ -82,6 +83,7 @@ export default function App() {
   const closeMenuButton = useRef<HTMLButtonElement>(null);
   const menuWasOpen = useRef(false);
   const drawer = useRef<HTMLElement>(null);
+  useCloseOnBack(menuOpen, () => setMenuOpen(false));
   // Settings take over the screen and the focus, also when opened from the drawer.
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -126,6 +128,7 @@ export default function App() {
   // A lane from the navigation opens on the Lane tab of its task's details, or alone without a task.
   const [detailLane, setDetailLane] = useState<DetailLane | null>(null);
   const [loneLane, setLoneLane] = useState<string | null>(null);
+  useCloseOnBack(loneLane !== null, () => setLoneLane(null));
   const showLane = (lane: SupervisorLane) => {
     if (lane.task === null) {
       if (route.page !== "review" && route.task !== null) navigate({ ...route, task: null });

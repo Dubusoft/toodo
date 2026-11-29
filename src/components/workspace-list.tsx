@@ -6,6 +6,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
 import { MachineSelector, MachineTree } from "@/components/machine-tree";
 import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
@@ -228,6 +229,7 @@ export function NewWorkspaceDialog({ onCreated, onClose }: NewWorkspaceDialogPro
   const [repository, setRepository] = useState("");
   const [machine, setMachine] = useState<string | null>(null);
   const busy = createWorkspace.isPending;
+  useCloseOnBack(true, () => close());
 
   function close() {
     if (!busy) onClose();

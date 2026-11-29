@@ -106,6 +106,8 @@ import { awaitsAnswer, taskChats, waitingThreads, type TaskChat, type TaskChats 
 import { fill, useI18n, useMessages, type Locale } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
 import { cn } from "@/lib/utils";
+import { useCloseOnBack } from "@/lib/close-on-back";
+import { useNarrow } from "@/lib/narrow";
 import { useVoiceInput } from "@/lib/voice";
 import { apiRequest } from "@/web/session";
 
@@ -1368,6 +1370,7 @@ function DeleteChannelDialog({
 }) {
   const { locale, m } = useI18n();
   const remove = useDeleteChatChannel();
+  useCloseOnBack(true, () => close());
   const close = () => {
     if (!remove.isPending) onClose();
   };
@@ -1627,6 +1630,10 @@ function ChatPanel({
   const past = pastThreads(allThreads.data ?? [], tasks.data ?? []);
   // A narrow panel shows either the channels or one conversation.
   const [listShown, setListShown] = useState(false);
+  // On a phone back steps out as in a messenger: from a conversation to the list, then out of the chat.
+  const narrow = useNarrow();
+  useCloseOnBack(open && narrow, onClose);
+  useCloseOnBack(open && narrow && !listShown, () => setListShown(true));
   const channelList = channels.data ?? [];
   const channel = channelList.find((candidate) => candidate.id === selection.channel);
   const thread =
