@@ -8,11 +8,15 @@ on:
     paths:
       - "dori/**"
       - "host/src/protocol.ts"
+      - "host/src/relay/uplink.ts"
+      - "src/lib/relay/**"
       - ".github/workflows/dori.yml"
   pull_request:
     paths:
       - "dori/**"
       - "host/src/protocol.ts"
+      - "host/src/relay/uplink.ts"
+      - "src/lib/relay/**"
       - ".github/workflows/dori.yml"
   workflow_dispatch:
 
