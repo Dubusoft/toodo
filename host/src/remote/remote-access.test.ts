@@ -132,6 +132,15 @@ describe("RemoteAccess", () => {
     expect(await stat(join(dataDir, STATE_FILE)).catch(() => null)).toBeNull();
   });
 
+  test("forget signs the machine out here even when the service cannot answer", async () => {
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "t", handle: "alice", hostname: "alice.toodo.example", enabled: false }));
+    const service = fakeService({ "/api/v1/remote/forget": [{ status: 502, body: { error: "upstream", message: "Remote access is not configured." } }] });
+    const access = await open(service.fetcher, fakeConnector().start);
+
+    expect(await access.change("forget")).toEqual({ state: "off", service: SERVICE });
+    expect(await stat(join(dataDir, STATE_FILE)).catch(() => null)).toBeNull();
+  });
+
   test("a denied sign-in ends in failed without saving anything", async () => {
     const service = fakeService({
       "/api/v1/connect": [{ body: { deviceCode: "dev", userCode: "ABCD-EFGH", verificationUrl: `${SERVICE}/connect`, expiresAt: Date.now() / 1000 + 600, interval: 0 } }],

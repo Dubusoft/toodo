@@ -139,8 +139,11 @@ export class RemoteAccess {
       case "forget":
         await this.#stopConnector();
         if (this.#saved !== null) {
+          // Signing out is this machine's to decide: a service that cannot answer does not keep it signed in. The
+          // route and token left on the service go when the handle is released there.
           await this.#call("/api/v1/remote/forget", {}, this.#saved.machineToken).catch((error: unknown) => {
-            if (!(error instanceof ServiceFailure && error.status === 401)) throw error;
+            if (error instanceof ServiceFailure && error.status === 401) return;
+            this.#log(`REMOTE_ACCESS_FORGET_UNCONFIRMED ${error instanceof Error ? error.message : String(error)}`);
           });
         }
         await this.#save(null);
