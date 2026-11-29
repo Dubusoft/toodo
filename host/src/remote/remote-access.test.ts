@@ -122,6 +122,21 @@ describe("RemoteAccess", () => {
     expect(connector.started).toEqual([]);
   });
 
+  test("a refused enable stops the connector that was serving the address", async () => {
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "t", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
+    const service = fakeService({
+      "/api/v1/remote/enable": [{ body: ENABLED }, { status: 403, body: { error: "suspended", message: "Remote access for this handle is suspended." } }],
+    });
+    const connector = fakeConnector();
+    const access = await open(service.fetcher, connector.start);
+    await access.resume();
+    expect(access.view().state).toBe("online");
+
+    await expect(access.change("connect")).rejects.toThrow("suspended");
+    expect(connector.stopped()).toBe(1);
+    expect(access.view()).toMatchObject({ state: "failed", error: "Remote access for this handle is suspended." });
+  });
+
   test("forget signs the machine out of the service and removes the saved sign-in", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "t", handle: "alice", hostname: "alice.r.toodo.example", enabled: false }));
     const service = fakeService({ "/api/v1/remote/forget": [{ body: { ok: true } }] });

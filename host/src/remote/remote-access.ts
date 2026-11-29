@@ -218,6 +218,8 @@ export class RemoteAccess {
       reply = await this.#call<EnableReply>("/api/v1/remote/enable", { port }, saved.machineToken);
     } catch (error) {
       if (generation !== this.#generation) return;
+      // A refused enable (a suspended or released handle) must not leave the previous connector serving the address.
+      if (error instanceof ServiceFailure && error.status < 500) await this.#stopConnector();
       if (error instanceof ServiceFailure && error.status === 401) {
         // The service no longer knows this machine (its handle was released): sign in again.
         await this.#save(null);
@@ -237,6 +239,8 @@ export class RemoteAccess {
       this.#connector = await this.options.startConnector(reply.connector, (event) => {
         if (generation !== this.#generation) return;
         if (event.kind === "online") {
+          // cloudflared registers several edge connections; the first one brings the address online.
+          if (this.#state.state === "online") return;
           this.#set({ state: "online", handle: reply.handle, url: live });
           this.#log(`REMOTE_ACCESS_ONLINE ${live}`);
         } else {
