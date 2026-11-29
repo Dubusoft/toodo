@@ -4,7 +4,8 @@
 // the bootstrap script (templates/runner-enroll.sh or .ps1) from the Toodo server's `/runner-enroll/` routes, which the
 // core relays here. The bootstrap proves it holds the code with a download token (sha256 of a tag, the label and the
 // code; the code itself never travels), downloads the same install script an ssh install sends (install.ts
-// pasteInstallScript), checks that it pins the fingerprint from the command, and runs it. Its first pass prints the
+// pasteInstallScript), the first download carrying the private address the new computer found for itself unless the
+// web app gave one with the code (the runner listens there and the supervisor dials it), checks that it pins the fingerprint from the command, and runs it. Its first pass prints the
 // runner's enrollment request and exits 9; the bootstrap posts that request back, SupervisorAuth accepts it (the code is
 // then used up) and the runner's private endpoint is recorded, and the second download carries the `enroll.ok` reply,
 // which the runner checks against the fingerprint before it pins the supervisor key and starts its service.
@@ -51,7 +52,8 @@ export const enrollListen = (address: string): string => {
   return listen;
 };
 
-type Pending = { readonly label: string; readonly listen: string; readonly expiresAt: number; reply?: string };
+/** `listen` is null until the first installer download sends the new computer's address; that one then stands. */
+type Pending = { readonly label: string; listen: string | null; readonly expiresAt: number; reply?: string };
 
 export type PasteEnrollDeps = {
   readonly auth: () => SupervisorAuth;
@@ -72,10 +74,11 @@ export class PasteEnrollments {
     this.#deps = deps;
   }
 
-  issue(label: string, address: string): Enrollment {
+  /** A code for `label`; without `address` the new computer sends its own with its first installer download. */
+  issue(label: string, address?: string): Enrollment {
     if (!LABEL_PATTERN.test(label)) throw new Error(`${label || "(empty)"} is not a label: letters, digits, dot, dash and underscore`);
     if (label === HOST_MACHINE) throw new Error(`${HOST_MACHINE} is the server host's own runner`);
-    const listen = enrollListen(address);
+    const listen = address === undefined || address.trim() === "" ? null : enrollListen(address);
     const auth = this.#deps.auth();
     const now = this.#deps.now();
     for (const [code, pending] of this.#pending) if (pending.expiresAt <= now) this.#pending.delete(code);
@@ -98,9 +101,18 @@ export class PasteEnrollments {
     throw new EnrollRefused(`no live enrollment code of ${label} matches: the command expired (10 minutes) or is not this server's; make a new one in the web app`);
   }
 
-  /** The install script for `shell`, with the code, and after the exchange its reply. */
-  async script(label: string, shell: EnrollShell, token: string): Promise<string> {
+  /**
+   * The install script for `shell`, with the code, and after the exchange its reply. `address` is the new computer's
+   * own; it sets the endpoint of a code issued without one, and a later download keeps the endpoint already set.
+   */
+  async script(label: string, shell: EnrollShell, token: string, address?: string): Promise<string> {
     const { code, pending } = this.#match(label, token);
+    if (pending.listen === null) {
+      if (address === undefined || address.trim() === "") {
+        throw new Error("the installer did not send this computer's private address: set DORI_ADDRESS to its IP on the LAN or Tailscale and run the command again");
+      }
+      pending.listen = enrollListen(address);
+    }
     const issue = { code, fingerprint: this.#deps.auth().fingerprint, ...(pending.reply === undefined ? {} : { reply: pending.reply }) };
     return pasteInstallScript(shell, await this.#deps.bundle(), label, pending.listen, issue, this.#deps.agentCommand);
   }
@@ -108,6 +120,8 @@ export class PasteEnrollments {
   /** Accepts the runner's enrollment request (the code is used up) and records its endpoint; answers the enrolled label. */
   exchange(label: string, token: string, request: string): string {
     const { pending } = this.#match(label, token);
+    const listen = pending.listen;
+    if (listen === null) throw new EnrollRefused("the enrollment came before its installer was downloaded; run the whole command again");
     const auth = this.#deps.auth();
     let reply: string;
     try {
@@ -116,7 +130,7 @@ export class PasteEnrollments {
       throw new EnrollRefused(e instanceof Error ? e.message : String(e));
     }
     pending.reply = reply;
-    writeRunnerEndpoint(this.#deps.stateDir, label, pending.listen);
+    writeRunnerEndpoint(this.#deps.stateDir, label, listen);
     return label;
   }
 }

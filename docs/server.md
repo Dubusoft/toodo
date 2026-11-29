@@ -1109,9 +1109,9 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
   runner: `precheck` of an ssh `target` and `label` (whether the target resolves to a private
   address, ssh reaches it, and hc and bun are there; it answers the problems found),
   `add-ssh` (a job that runs `dori runner install <target> --label <label>`), or
-  `enroll-code` of a `label` and the computer's private `address` (a one-time code valid for
-  10 minutes, for the command pasted on a computer without ssh access; see
-  `/runner-enroll/` below). The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
+  `enroll-code` of a `label` and, optionally, the computer's private `address` (a one-time
+  code valid for 10 minutes, for the command pasted on the new computer; without an
+  `address` the computer finds its own; see `/runner-enroll/` below). The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
   latest state with the last 32 KB of its output (credentials masked) and, for a sign-in,
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,
   `secret` for an API key); a new stream first gets the updates kept in memory. A sign-in
@@ -1137,13 +1137,17 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
   beside the server or it does not answer within 60 seconds. A read-only device may read
   but not change anything.
 - `GET /runner-enroll/install.sh`, `GET /runner-enroll/install.ps1`,
-  `GET /runner-enroll/script?label=&shell=posix|windows` and
+  `GET /runner-enroll/script?label=&shell=posix|windows&address=` and
   `POST /runner-enroll/exchange?label=`: what a computer enrolled by a pasted command
   downloads and sends. These are outside the `/api` gate, since that computer has no token:
   the two bootstrap scripts hold no secret, and the installer and the enrollment exchange
   need the download token in `X-Dori-Enroll` (hex sha256 of a tag, the label and the
   one-time code), which the supervisor matches against its live codes. A missing token is
-  `401`, one that matches no live code `403`. The bootstrap checks that the installer pins
+  `401`, one that matches no live code `403`. The bootstrap finds the computer's private
+  address (`DORI_ADDRESS` when set; else the address it reaches the server from when the server
+  is on a private network too, else its Tailscale address, else its first private one) and
+  sends it with the installer download; for a code made without an address the first one sent
+  becomes the runner's endpoint, and a public one is refused (`400`). The bootstrap checks that the installer pins
   the supervisor key fingerprint from the command, runs it, posts its enrollment request to
   `exchange` (which uses up the code and records the runner's private endpoint), and runs
   the installer again with the supervisor's reply. The server runs nothing here either: the

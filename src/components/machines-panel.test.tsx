@@ -214,6 +214,7 @@ describe("MachinesPanel", () => {
     renderPanel();
 
     fireEvent.click(await screen.findByText("Add a computer"));
+    fireEvent.click(await screen.findByText(/^Advanced:/));
     const form = screen.getByRole("form", { name: "Over ssh from this server" });
     fireEvent.change(within(form).getByLabelText("ssh target"), { target: { value: "me@studio" } });
     fireEvent.click(within(form).getByRole("button", { name: "Check" }));
@@ -222,14 +223,14 @@ describe("MachinesPanel", () => {
     expect(within(problems).getByText("curl -fsSL https://releases.herdr.dev/core/install.sh | sh")).toBeInTheDocument();
     expect(within(problems).getByText(/Bun is missing there/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Install the runner on studio" })).not.toBeInTheDocument();
-    expect(posted).toEqual([{ op: "precheck", target: "me@studio", label: "" }]);
+    expect(posted).toEqual([expect.objectContaining({ op: "enroll-code" }), { op: "precheck", target: "me@studio", label: "" }]);
   });
 
-  it("shows the one-line command of a pasted enrollment for macOS or Linux and for PowerShell, and how long it still works", async () => {
+  it("opens on the pasted commands for macOS or Linux and for PowerShell, made for a free name with no other input, and how long they still work", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
     const opened = Date.now();
     const enrollment: Enrollment = {
-      label: "studio", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: "100.70.1.2:7411",
+      label: "computer-2", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: null,
       expiresAt: opened + 60_000 + 10 * 60_000,
     };
     const posted = serve([host], [], { enrollment });
@@ -237,23 +238,21 @@ describe("MachinesPanel", () => {
     // The command is made a minute after the section opened: its countdown starts from then.
     vi.setSystemTime(opened + 60_000);
 
+    expect(posted).toEqual([]);
     fireEvent.click(await screen.findByText("Add a computer"));
-    fireEvent.click(screen.getByRole("radio", { name: "Paste a command" }));
-    const form = screen.getByRole("form", { name: "Paste a command" });
-    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "studio" } });
-    fireEvent.change(within(form).getByLabelText("Its private address"), { target: { value: "100.70.1.2" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Make the command" }));
-    const command = await within(form).findByLabelText("Command");
-    expect(posted).toEqual([{ op: "enroll-code", label: "studio", address: "100.70.1.2" }]);
-    expect(command.textContent).toBe(
-      `curl -fsSL '${location.origin}/runner-enroll/install.sh' | DORI_SERVER='${location.origin}' DORI_LABEL='studio' DORI_CODE='${enrollment.code}' DORI_FINGERPRINT='sha256:ab12' sh`,
+    const form = await screen.findByRole("form", { name: "Paste a command" });
+    const posix = await within(form).findByLabelText("macOS or Linux (Terminal)");
+    expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }]);
+    expect(posix.textContent).toBe(
+      `curl -fsSL '${location.origin}/runner-enroll/install.sh' | DORI_SERVER='${location.origin}' DORI_LABEL='computer-2' DORI_CODE='${enrollment.code}' DORI_FINGERPRINT='sha256:ab12' sh`,
     );
-    fireEvent.click(screen.getByRole("radio", { name: "Windows (PowerShell)" }));
-    expect(command.textContent).toContain(`irm '${location.origin}/runner-enroll/install.ps1' | iex`);
-    expect(screen.getByText("Waiting for studio to connect...")).toBeInTheDocument();
+    expect(within(form).getByLabelText("Windows (PowerShell)").textContent).toContain(`irm '${location.origin}/runner-enroll/install.ps1' | iex`);
+    expect(screen.getByText("Waiting for computer-2 to connect...")).toBeInTheDocument();
     expect(await screen.findByText("It works once, for 10:00 more.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Over ssh from this server" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Paste a command" }));
-    expect(within(screen.getByRole("form", { name: "Paste a command" })).getByLabelText("Command")).toBe(command);
+    expect(within(form).queryByRole("button", { name: "Make a new command" })).not.toBeInTheDocument();
+
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "studio" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Make a new command" }));
+    await vi.waitFor(() => expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }, { op: "enroll-code", label: "studio" }]));
   });
 });

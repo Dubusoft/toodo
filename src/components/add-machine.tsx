@@ -1,5 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { fill, useMessages } from "@/lib/i18n";
@@ -8,7 +7,6 @@ import type { Messages } from "@/locales/en";
 import { useEnrollCode, useMachineJobAction, useMachines, usePrecheck } from "@/web/machines";
 
 type Texts = Messages["settings"]["machines"];
-type Method = "ssh" | "paste";
 
 const HC_INSTALL_COMMAND = "curl -fsSL https://releases.herdr.dev/core/install.sh | sh";
 
@@ -93,59 +91,77 @@ function useNow(until: number | undefined): number {
   return now;
 }
 
-/** Name, private address and server address, then the one-line command and its countdown until the computer connects. */
-function PasteForm({ t }: { t: Texts }) {
-  const [label, setLabel] = useState("");
-  const [address, setAddress] = useState("");
-  const [server, setServer] = useState(() => window.location.origin);
-  const [shell, setShell] = useState<EnrollShell>(() => (navigator.userAgent.includes("Windows") ? "windows" : "posix"));
-  const [copied, setCopied] = useState(false);
+/** The first name of the form computer-2, computer-3, ... that no machine has; the server host is the first computer. */
+const freeLabel = (taken: readonly string[]): string => {
+  for (let n = 2; ; n++) if (!taken.includes(`computer-${n}`)) return `computer-${n}`;
+};
+
+/** One shell's command with its copy button. */
+function CommandBlock({ shell, command, isDisabled, t }: { shell: EnrollShell; command: string; isDisabled: boolean; t: Texts }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = async () => {
+    await navigator.clipboard.writeText(command);
+    setCopied(command);
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">{t.add.shells[shell]}</p>
+      <pre aria-label={t.add.shells[shell]} className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap break-all">{command}</pre>
+      <Button size="sm" variant="primary" className="self-start" label={copied === command ? t.add.copied : t.add.copy} isDisabled={isDisabled} onClick={() => void copy()} />
+    </div>
+  );
+}
+
+/**
+ * The one-line commands for macOS or Linux and for PowerShell, made as soon as the section opens for a free name, and
+ * their countdown until the computer connects. The new computer finds its own private address.
+ */
+function PasteForm({ server, t }: { server: string; t: Texts }) {
   const issue = useEnrollCode();
   const enrollment = issue.data;
   const now = useNow(enrollment?.expiresAt);
   const machines = useMachines(true, enrollment !== undefined);
-  const connected = enrollment !== undefined && (machines.data?.machines ?? []).some((row) => row.label === enrollment.label && row.state === "connected");
+  const rows = machines.data?.machines;
+  const [label, setLabel] = useState<string | null>(null);
+  const name = (label ?? (rows === undefined ? "" : freeLabel(rows.map((row) => row.label)))).trim();
+  const connected = enrollment !== undefined && (rows ?? []).some((row) => row.label === enrollment.label && row.state === "connected");
   const remaining = enrollment === undefined ? 0 : enrollment.expiresAt - now;
-  const command = enrollment === undefined ? "" : enrollCommands(server.trim(), enrollment)[shell];
-  const make = (event: FormEvent) => {
-    event.preventDefault();
-    setCopied(false);
-    issue.mutate({ op: "enroll-code", label: label.trim(), address: address.trim() });
+  const current = enrollment !== undefined && enrollment.label === name && remaining > 0;
+  const commands = enrollment === undefined ? null : enrollCommands(server.trim(), enrollment);
+  const make = () => {
+    // The name stays put once a command carries it, even after that computer joins the list.
+    setLabel(name);
+    issue.mutate({ op: "enroll-code", label: name });
   };
-  const copy = async () => {
-    await navigator.clipboard.writeText(command);
-    setCopied(true);
+  // The first command is made by itself once the machines are known, so its name is free; later ones on request.
+  const ready = rows !== undefined;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!ready || started.current) return;
+    started.current = true;
+    make();
+  }, [ready]);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    make();
   };
   return (
-    <form aria-label={t.add.methods.paste} className="flex flex-col gap-3" onSubmit={make}>
+    <form aria-label={t.add.methods.paste} className="flex flex-col gap-3" onSubmit={submit}>
       <p className="text-muted-foreground">{t.add.pasteIntro}</p>
-      <div className="grid gap-3 md:grid-cols-2">
-        <TextInput size="sm" label={t.add.label} placeholder="studio" hasSpellCheck={false} value={label} onChange={setLabel} />
-        <TextInput size="sm" label={t.add.address} description={t.add.addressHelp} placeholder="192.168.1.20" hasSpellCheck={false} value={address} onChange={setAddress} />
-        <TextInput size="sm" containerClassName="md:col-span-2" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />
+      <div className="flex flex-wrap items-end gap-2">
+        <TextInput size="sm" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />
+        {!current && !connected && (
+          <Button type="submit" changesData size="sm" variant="secondary" label={t.add.makeCommand} isDisabled={issue.isPending || name === "" || !/^https?:\/\/\S+$/.test(server.trim())} />
+        )}
       </div>
-      <Button
-        type="submit"
-        changesData
-        size="sm"
-        variant="secondary"
-        className="self-start"
-        label={t.add.makeCommand}
-        isDisabled={issue.isPending || label.trim() === "" || address.trim() === "" || !/^https?:\/\/\S+$/.test(server.trim())}
-      />
+      {issue.isPending && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
-      {enrollment && (
-        <div className="flex flex-col gap-2 rounded-md border border-primary/40 p-3">
-          <SegmentedControl label={t.add.shell} size="sm" value={shell} onChange={(value) => setShell(value as EnrollShell)}>
-            {ENROLL_SHELLS.map((value) => <SegmentedControlItem key={value} value={value} label={t.add.shells[value]} />)}
-          </SegmentedControl>
-          <pre aria-label={t.add.command} className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap break-all">{command}</pre>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" label={copied ? t.add.copied : t.add.copy} isDisabled={remaining <= 0} onClick={() => void copy()} />
-            <span role="status" className={remaining > 0 || connected ? "text-muted-foreground" : "text-destructive"}>
-              {connected ? t.add.connected(enrollment.label) : remaining > 0 ? t.add.expiresIn(minutesSeconds(remaining)) : t.add.expired}
-            </span>
-          </div>
+      {enrollment && commands && (
+        <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">
+          {ENROLL_SHELLS.map((shell) => <CommandBlock key={shell} shell={shell} command={commands[shell]} isDisabled={remaining <= 0} t={t} />)}
+          <p role="status" className={remaining > 0 || connected ? "text-muted-foreground" : "text-destructive"}>
+            {connected ? t.add.connected(enrollment.label) : remaining > 0 ? t.add.expiresIn(minutesSeconds(remaining)) : t.add.expired}
+          </p>
           {!connected && remaining > 0 && <p className="text-muted-foreground">{t.add.waiting(enrollment.label)}</p>}
         </div>
       )}
@@ -153,20 +169,24 @@ function PasteForm({ t }: { t: Texts }) {
   );
 }
 
-/** Settings > Machines & accounts > Add a computer: over ssh from this server, or by a command pasted on the new one. */
+/**
+ * Settings > Machines & accounts > Add a computer: the commands to paste on the new one, and under Advanced the
+ * address it downloads from and the install over ssh from this server.
+ */
 export function AddMachine() {
   const t = useMessages().settings.machines;
-  const [method, setMethod] = useState<Method>("ssh");
+  const [server, setServer] = useState(() => window.location.origin);
   return (
     <div className="flex flex-col gap-3 pt-2">
+      <PasteForm server={server} t={t} />
       <p className="rounded-md bg-muted px-3 py-2">{t.add.privateNetwork}</p>
-      <SegmentedControl label={t.add.method} size="sm" value={method} onChange={(value) => setMethod(value as Method)}>
-        <SegmentedControlItem value="ssh" label={t.add.methods.ssh} />
-        <SegmentedControlItem value="paste" label={t.add.methods.paste} />
-      </SegmentedControl>
-      {/* Both stay mounted, so a command made on one tab is still there after a look at the other. */}
-      <div hidden={method !== "ssh"}><SshForm t={t} /></div>
-      <div hidden={method !== "paste"}><PasteForm t={t} /></div>
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">{t.add.advanced}</summary>
+        <div className="flex flex-col gap-4 pt-2">
+          <TextInput size="sm" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />
+          <SshForm t={t} />
+        </div>
+      </details>
     </div>
   );
 }

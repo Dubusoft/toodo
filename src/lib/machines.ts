@@ -153,8 +153,8 @@ export type Enrollment = {
   readonly code: string;
   /** The supervisor key's fingerprint, which the new computer checks the installer against. */
   readonly fingerprint: string;
-  /** The private host:port the supervisor will dial the runner on. */
-  readonly listen: string;
+  /** The private host:port the supervisor will dial the runner on; null until the new computer sends its address. */
+  readonly listen: string | null;
   readonly expiresAt: number;
 };
 
@@ -229,7 +229,8 @@ export const SIGN_IN_ANSWER_LIMIT = 4096;
  */
 export type EnrollRequest =
   | { readonly op: "enroll-bootstrap"; readonly shell: EnrollShell }
-  | { readonly op: "enroll-script"; readonly label: string; readonly shell: EnrollShell; readonly token: string }
+  /** `address`: the private IP the new computer found for itself, for a code issued without one. */
+  | { readonly op: "enroll-script"; readonly label: string; readonly shell: EnrollShell; readonly token: string; readonly address?: string }
   /** `request`: the `RUNNER_ENROLL_REQUEST` frame the installer's first pass printed. */
   | { readonly op: "enroll-exchange"; readonly label: string; readonly token: string; readonly request: string };
 
@@ -252,8 +253,11 @@ export type MachineRequest =
   /** `label` "" derives one from the host name. */
   | { readonly op: "precheck"; readonly target: string; readonly label: string }
   | { readonly op: "add-ssh"; readonly target: string; readonly label: string }
-  /** `address`: the new computer's private IP address on the LAN or Tailscale. */
-  | { readonly op: "enroll-code"; readonly label: string; readonly address: string };
+  /**
+   * `address`: the new computer's private IP address on the LAN or Tailscale. Left out, the
+   * new computer finds it and sends it with its first installer download.
+   */
+  | { readonly op: "enroll-code"; readonly label: string; readonly address?: string };
 
 export type MachineOp = MachineRequest["op"];
 

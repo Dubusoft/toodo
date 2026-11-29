@@ -132,7 +132,7 @@ export class MachineAdmin {
         case "add-ssh": return { ok: true, job: this.#addRunner(request.target, request.label) };
         case "enroll-code": return { ok: true, enrollment: this.#enrollments.issue(request.label, request.address) };
         case "enroll-bootstrap": return { ok: true, script: bootstrapScript(request.shell) };
-        case "enroll-script": return { ok: true, script: await this.#enrollments.script(request.label, request.shell, request.token) };
+        case "enroll-script": return { ok: true, script: await this.#enrollments.script(request.label, request.shell, request.token, request.address) };
         case "enroll-exchange": return { ok: true, enrolled: this.#enrollments.exchange(request.label, request.token, request.request) };
       }
     } catch (e) {

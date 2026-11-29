@@ -2,6 +2,8 @@
 # accounts > Add a computer shows sets DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and DORI_FINGERPRINT
 # (the supervisor key) and pipes this script into Invoke-Expression (runner/paste-enroll.ts). It runs in a script block
 # and returns instead of exiting, so the console it was pasted into stays open; the installer runs as a child process.
+# DORI_ADDRESS, when set, is this computer's private IP the supervisor dials; otherwise the script finds it the way
+# runner-enroll.sh does.
 & {
   $ProgressPreference = 'SilentlyContinue'
   foreach ($V in 'DORI_SERVER', 'DORI_LABEL', 'DORI_CODE', 'DORI_FINGERPRINT') {
@@ -14,16 +16,34 @@
   $Token = -join ($Sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("@TOKEN_TAG@`n$L`n$($env:DORI_CODE)")) | ForEach-Object { $_.ToString('x2') })
   Remove-Item Env:DORI_CODE
   $Headers = @{ 'X-Dori-Enroll' = $Token }
+  # An IPv4 address on a private network the supervisor dials runners on (runner/ws-transport.ts).
+  $Private = { param($Ip) "$Ip" -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)' }
+  $Address = $env:DORI_ADDRESS
+  if (-not $Address) {
+    # The address this computer reaches the server from when the server is on a private network too, else its
+    # Tailscale address, else that same source address or its first private one.
+    $Dest = $null
+    $Src = $null
+    try { $Dest = ([Net.Dns]::GetHostAddresses(([Uri]$S).Host) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1).IPAddressToString } catch {}
+    if ($Dest) { try { $Src = (Find-NetRoute -RemoteIPAddress $Dest -ErrorAction Stop | Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress } catch {} }
+    $All = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | ForEach-Object { $_.IPAddress } | Where-Object { & $Private $_ })
+    $Tailnet = $All | Where-Object { $_ -like '100.*' } | Select-Object -First 1
+    if ((& $Private $Dest) -and (& $Private $Src)) { $Address = $Src }
+    elseif ($Tailnet) { $Address = $Tailnet }
+    elseif (& $Private $Src) { $Address = $Src }
+    else { $Address = $All | Select-Object -First 1 }
+  }
+  if (-not $Address) { Write-Host 'This computer has no address on the LAN or Tailscale: join the server''s network or Tailscale, or set $env:DORI_ADDRESS to its private IP, and run the command again.' -ForegroundColor Red; return }
   $Dir = Join-Path ([IO.Path]::GetTempPath()) ('dori-enroll-' + [Guid]::NewGuid().ToString('N'))
   [void][IO.Directory]::CreateDirectory($Dir)
   $File = Join-Path $Dir 'install.ps1'
   $Answer = { param($E) if ($E.ErrorDetails -and $E.ErrorDetails.Message) { $E.ErrorDetails.Message } else { $E.Exception.Message } }
   try {
-    Write-Host "Installing the Dori runner $L from $S ..."
+    Write-Host "Installing the Dori runner $L from $S; the supervisor reaches it at $Address (set `$env:DORI_ADDRESS to pick another) ..."
     $Code = $null
     foreach ($Pass in 1, 2) {
       try {
-        $Script = (Invoke-WebRequest -UseBasicParsing -Headers $Headers -Uri "$S/runner-enroll/script?label=$L&shell=windows").Content
+        $Script = (Invoke-WebRequest -UseBasicParsing -Headers $Headers -Uri "$S/runner-enroll/script?label=$L&shell=windows&address=$Address").Content
       } catch { Write-Host ('Could not download the runner: ' + (& $Answer $_)) -ForegroundColor Red; return }
       if (-not $Script.Contains("`$F = '$Fp'")) { Write-Host 'The downloaded installer does not pin the supervisor key from the command; stopping.' -ForegroundColor Red; return }
       [IO.File]::WriteAllText($File, $Script, [Text.Encoding]::ASCII)

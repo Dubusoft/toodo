@@ -1,7 +1,8 @@
 #!/bin/sh
 # Makes this computer a Dori runner of the Toodo server it was downloaded from. The command Settings > Machines &
 # accounts > Add a computer shows runs it with DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and
-# DORI_FINGERPRINT (the supervisor key) in its environment (runner/paste-enroll.ts).
+# DORI_FINGERPRINT (the supervisor key) in its environment (runner/paste-enroll.ts). DORI_ADDRESS, when set, is this
+# computer's private IP the supervisor dials; otherwise the script finds it (address below).
 set -u
 umask 077
 for V in DORI_SERVER DORI_LABEL DORI_CODE DORI_FINGERPRINT; do
@@ -14,6 +15,48 @@ elif command -v shasum >/dev/null 2>&1; then SUM="shasum -a 256"
 else echo "Neither sha256sum nor shasum is installed here." >&2; exit 1; fi
 TOKEN=$(printf '@TOKEN_TAG@\n%s\n%s' "$DORI_LABEL" "$DORI_CODE" | $SUM | cut -d' ' -f1)
 unset DORI_CODE
+# private <ip>: true for an IPv4 address on a private network the supervisor dials runners on (runner/ws-transport.ts).
+private() {
+  case "$1" in
+    10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 0 ;;
+  esac
+  return 1
+}
+
+# This computer's address for the supervisor: the one it reaches the server from when the server is on a private
+# network too, else its Tailscale address, else that same source address or its first private one.
+address() {
+  H=$(printf '%s\n' "$S" | sed -e 's#^[A-Za-z]*://##' -e 's#[/?].*##' -e 's#:[0-9]*$##')
+  DEST=
+  SRC=
+  ALL=
+  if command -v ip >/dev/null 2>&1; then
+    case "$H" in
+      *[!0-9.]*) DEST=$(getent ahostsv4 "$H" 2>/dev/null | awk 'NR == 1 { print $1 }') ;;
+      *) DEST=$H ;;
+    esac
+    [ -n "$DEST" ] && SRC=$(ip -4 route get "$DEST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+    ALL=$(ip -4 -o addr show 2>/dev/null | awk '{ print $4 }' | cut -d/ -f1)
+  elif command -v route >/dev/null 2>&1; then
+    R=$(route -n get "$H" 2>/dev/null)
+    DEST=$(printf '%s\n' "$R" | sed -n 's/^ *route to: *//p' | head -n 1)
+    IF=$(printf '%s\n' "$R" | sed -n 's/^ *interface: *//p' | head -n 1)
+    [ -n "$IF" ] && SRC=$(ifconfig "$IF" 2>/dev/null | awk '$1 == "inet" { print $2; exit }')
+    ALL=$(ifconfig 2>/dev/null | awk '$1 == "inet" { print $2 }')
+  fi
+  if private "$DEST" && private "$SRC"; then echo "$SRC"; return; fi
+  for A in $ALL; do
+    case "$A" in 100.*) private "$A" && { echo "$A"; return; } ;; esac
+  done
+  if private "$SRC"; then echo "$SRC"; return; fi
+  for A in $ALL; do private "$A" && { echo "$A"; return; }; done
+}
+
+ADDR=${DORI_ADDRESS:-$(address)}
+if [ -z "$ADDR" ]; then
+  echo "This computer has no address on the LAN or Tailscale: join the server's network or Tailscale, or put DORI_ADDRESS=<its private IP> before sh, and run the command again." >&2
+  exit 1
+fi
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT
 trap 'exit 130' INT TERM
@@ -29,7 +72,7 @@ get() {
 }
 
 fetch() {
-  get "$T/install.sh" "$S/runner-enroll/script?label=$DORI_LABEL&shell=posix" || exit 1
+  get "$T/install.sh" "$S/runner-enroll/script?label=$DORI_LABEL&shell=posix&address=$ADDR" || exit 1
   if ! grep -qxF "F='$DORI_FINGERPRINT'" "$T/install.sh"; then
     echo "The downloaded installer does not pin the supervisor key from the command; stopping." >&2
     exit 1
@@ -42,7 +85,7 @@ pass() {
   E=$(cat "$T/code")
 }
 
-echo "Installing the Dori runner $DORI_LABEL from $S ..."
+echo "Installing the Dori runner $DORI_LABEL from $S; the supervisor reaches it at $ADDR (DORI_ADDRESS=<ip> before sh picks another) ..."
 fetch
 pass
 if [ "$E" = 9 ]; then
