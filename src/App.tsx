@@ -465,7 +465,7 @@ export default function App() {
         />
       )}
       {!settingsOpen && doriConnected === false && !chatOpen && <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />}
-      {/* The chat stays open over Settings, as a task's details do, so the owner can keep talking to Dori there. */}
+      {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
       {(doriConnected !== false || chatOpen) && (
         <ErrorBoundary label="the chat">
           <Chat
