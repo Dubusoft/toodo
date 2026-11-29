@@ -7,10 +7,13 @@ import { checkPausedLane } from "./pause.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import type { SweepView } from "./sweep-view.ts";
 
+/**
+ * A line as the owner's thread shows it: secrets masked, this host's home shortened to `~` and pane ids hidden. Other
+ * paths stay as written, since a card or report often names the file it is about (one the owner is asked to write).
+ */
 export const scrubForThread = (line: string, home: string): string =>
   redactSecrets(line)
     .split(home).join("~")
-    .replace(/\/(Users|home|Volumes|private)\/\S+/g, "(local path)")
     .replace(/\bw\w+:p\w+\b/g, "(pane)")
     .replace(/`/g, "'")
     .trim();

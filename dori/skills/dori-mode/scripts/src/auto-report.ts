@@ -69,7 +69,7 @@ export const AUTO_REPORT_MAX = 1500;
 /**
  * The auto report of `claim`: a `[System]` header like the supervisor's other posts (`[System] <title>(<key>)` and "done" in the owner's language,
  * the key alone when the lane has no title of its own), the lane's done text as written, then its evidence when it says
- * more than the text, in the owner's language; secrets, local paths and pane ids are scrubbed as for any thread post.
+ * more than the text, in the owner's language; secrets and pane ids are scrubbed as for any thread post.
  */
 export const autoReportText = (lane: Pick<Lane, "key" | "title">, claim: Pick<Claim, "text" | "evidence">, language: string | undefined, home: string): string => {
   const words = WORDS[factLanguage(language)];
