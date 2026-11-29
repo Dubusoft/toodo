@@ -150,5 +150,11 @@ export function cloudflare(config: CloudflareConfig, send: CloudflareFetch): Tra
         await optional(`${tunnels}/${tunnelId}`, "DELETE");
       }
     },
+    async online(operation) {
+      const { tunnelId } = operation.resources;
+      if (!tunnelId) return false;
+      const tunnel = await optional(`${tunnels}/${tunnelId}`, "GET");
+      return isObject(tunnel) && (tunnel["status"] === "healthy" || tunnel["status"] === "degraded");
+    },
   };
 }

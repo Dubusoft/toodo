@@ -29,10 +29,33 @@ function cookie(request: Request): string {
   return match?.[1] ?? "";
 }
 
+function sessionCookie(token: string, age: number): string {
+  return `${cookieName}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${age}`;
+}
+
 function sessionReply(token: string, age: number, code = 200): Response {
-  return json(ok, code, new Headers({
-    "Set-Cookie": `${cookieName}=${token}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${age}`,
-  }));
+  return json(ok, code, new Headers({ "Set-Cookie": sessionCookie(token, age) }));
+}
+
+/** Whether the request carries a session cookie, valid or not. */
+export function signedIn(request: Request): boolean {
+  return secretPattern.test(cookie(request));
+}
+
+/**
+ * Extends a live session to 30 days from now when it was last extended a day or more ago, so that a browser in use
+ * stays signed in. Returns the headers that refresh the cookie, empty when nothing changed.
+ */
+export async function renew(store: Store, request: Request): Promise<Headers> {
+  const headers = new Headers();
+  const token = cookie(request);
+  if (!secretPattern.test(token)) return headers;
+  const now = store.now();
+  const renewed = await store.sql(`UPDATE sessions SET expires_at = ?
+    WHERE token_hash = ? AND expires_at > ? AND expires_at <= ? RETURNING expires_at`,
+  now + sessionAge, await hash(token), now, now + sessionAge - 24 * 3600).first();
+  if (renewed) headers.set("Set-Cookie", sessionCookie(token, sessionAge));
+  return headers;
 }
 
 export async function authenticate(store: Store, request: Request, channel: { readonly signup: boolean; readonly ip: string }) {

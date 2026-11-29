@@ -86,6 +86,7 @@ function fakeCloudflare() {
       dns = null;
       return success({});
     }
+    if (path === `${t}/${tunnel?.id}` && method === "GET") return success({ ...tunnel, status: connected ? "healthy" : "down" });
     if (path === `${t}/${tunnel?.id}` && method === "PATCH" && body && typeof body === "object" && "tunnel_secret" in body) {
       tokenValid = false;
       return success(tunnel);
@@ -105,13 +106,14 @@ function fakeCloudflare() {
     throw new TypeError(`Unexpected fake API call: ${method} ${path}`);
   };
   return {
-    send, calls, tunnels: t, dns: d, deleteDns: () => { dns = null; },
+    send, calls, tunnels: t, dns: d, deleteDns: () => { dns = null; }, disconnect: () => { connected = false; },
     failNext(method: string, path: string) { fail = { method, path }; },
   };
 }
 
 export const origin = "https://toodo.dev";
 export const admin = "test-admin";
+export const landing = "<!doctype html><title>Toodo</title>";
 export const creds = { email: "owner@example.com", password: "a test password" };
 
 export function fixture() {
@@ -130,7 +132,12 @@ export function fixture() {
   const cf = fakeCloudflare();
   let time = 1_800_000_000;
   const service = worker({ send: cf.send, now: () => time });
-  const env = { DB: binding, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev",
+  const ASSETS = {
+    fetch: async (input: RequestInfo | URL) => new URL(input instanceof Request ? input.url : String(input)).pathname === "/"
+      ? new Response(landing, { headers: { "Content-Type": "text/html", "Cache-Control": "public, max-age=0, must-revalidate" } })
+      : new Response(null, { status: 404 }),
+  };
+  const env = { DB: binding, ASSETS, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev",
     CF_ACCOUNT_ID: "account", CF_ZONE_ID: "zone", CF_API_TOKEN: "test-api-token", ADMIN_TOKEN: admin };
 
   function request(path: string, options: {
@@ -141,6 +148,11 @@ export function fixture() {
     return service.fetch(new Request(`${origin}/api/v1${path}`, options.input === undefined
       ? base.method === "GET" ? base : { ...base, body: new Uint8Array() }
       : { ...base, headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(options.input) }), env);
+  }
+
+  /** Requests a page of the site rather than the API. */
+  function page(path: string, headers: Record<string, string> = {}) {
+    return service.fetch(new Request(`${origin}${path}`, { headers }), env);
   }
 
   function post(path: string, input?: unknown, headers?: Record<string, string>) {
@@ -154,7 +166,7 @@ export function fixture() {
     return { Cookie: cookie };
   }
 
-  return { db, cf, now: () => time, advance: (seconds: number) => { time += seconds; }, request, post, signUp,
+  return { db, cf, now: () => time, advance: (seconds: number) => { time += seconds; }, request, page, post, signUp,
     [Symbol.dispose]: () => db.close(),
   };
 }

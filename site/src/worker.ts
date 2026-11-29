@@ -1,4 +1,4 @@
-import { account, authenticate, logout, session } from "./accounts.ts";
+import { account, authenticate, logout, renew, session, signedIn } from "./accounts.ts";
 import { cloudflare } from "./cloudflare.ts";
 import type { CloudflareConfig, CloudflareFetch } from "./cloudflare.ts";
 import { equalDigest, hash } from "./crypto.ts";
@@ -6,14 +6,48 @@ import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts
 import { adminView, checkMachine, handleName, Handles, machineHandle, owned, reserve } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { status, Store } from "./store.ts";
-import type { D1 } from "./store.ts";
+import type { D1, HandleRow } from "./store.ts";
 
 type Env = CloudflareConfig & {
   readonly DB: D1;
+  readonly ASSETS: Pick<Fetcher, "fetch">;
   readonly SERVICE_ORIGIN: string;
   readonly REMOTE_SUFFIX: string;
   readonly ADMIN_TOKEN?: string;
 };
+
+/**
+ * `/`: a signed-in account whose handle is online goes to that handle's Toodo; everyone else, and `/?home`, gets the
+ * landing page. The answer depends on the session cookie, so caches keep it per browser.
+ */
+async function home(request: Request, env: Env, store: Store, handles: Handles): Promise<Response> {
+  const cookie = signedIn(request);
+  let headers = new Headers();
+  if (cookie && (request.method === "GET" || request.method === "HEAD") && !new URL(request.url).searchParams.has("home")) {
+    try {
+      const user = await session(store, request);
+      headers = await renew(store, request);
+      const row = await store.sql("SELECT * FROM handles WHERE user_id = ?", user.id).first<HandleRow>();
+      if (row && await handles.online(row)) {
+        headers.set("Location", `https://${row.hostname}/`);
+        headers.set("Cache-Control", "no-store");
+        headers.set("Vary", "Cookie");
+        return new Response(null, { status: 302, headers });
+      }
+    } catch (error) { // no-excuse-ok: catch (the landing page answers even when the session or the handle cannot be checked)
+      if (!(error instanceof ApiError && error.code === "unauthorized")) {
+        console.error(`home: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+      }
+    }
+  }
+  const page = await env.ASSETS.fetch(request);
+  const reply = new Headers(page.headers);
+  reply.append("Vary", "Cookie");
+  if (cookie) reply.set("Cache-Control", "private, no-cache");
+  const renewal = headers.get("Set-Cookie");
+  if (renewal) reply.append("Set-Cookie", renewal);
+  return new Response(page.body, { status: page.status, statusText: page.statusText, headers: reply });
+}
 
 export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000) }: {
   readonly send?: CloudflareFetch;
@@ -23,10 +57,11 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
     async fetch(request: Request, env: Env): Promise<Response> {
       try {
         const path = new URL(request.url).pathname;
-        if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
-        const route = path.slice("/api/v1".length);
         const store = new Store(env.DB, now);
         const handles = new Handles(store, cloudflare(env, send));
+        if (path === "/") return await home(request, env, store, handles);
+        if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
+        const route = path.slice("/api/v1".length);
         const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
         const { method } = request;
 
@@ -91,7 +126,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           if (method !== "GET") origin(request, env.SERVICE_ORIGIN);
           const user = await session(store, request);
           switch (`${method} ${route}`) {
-            case "GET /account": return json(await account(store, user));
+            case "GET /account": return json(await account(store, user), 200, await renew(store, request));
             case "POST /account/logout":
               await emptyBody(request);
               return await logout(store, request);

@@ -1,8 +1,10 @@
 # toodo.dev
 
 The `toodo-dev` Cloudflare Worker serves the landing, account, and device approval
-pages from `public/`, with no frontend build. Requests under `/api/*` go to
-`src/worker.ts`. The `DB` binding uses the `toodo-remote` D1 database, with migrations
+pages from `public/`, with no frontend build. Requests under `/api/*` and for `/` go to
+`src/worker.ts`: `/` sends a signed-in account whose handle is online to that handle,
+and serves the landing page through the `ASSETS` binding otherwise (`/?home` always
+shows it). The `DB` binding uses the `toodo-remote` D1 database, with migrations
 in `migrations/`.
 
 ## Preview locally

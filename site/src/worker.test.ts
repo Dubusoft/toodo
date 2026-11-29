@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
-import { admin, creds, fixture } from "./test-fixture.ts";
+import { admin, creds, fixture, landing } from "./test-fixture.ts";
 
 type Fixture = ReturnType<typeof fixture>;
 const adminHeader = { Authorization: `Bearer ${admin}` };
@@ -37,6 +37,45 @@ test("signup normalizes email and sets a protected session, which logout revokes
   expect((await f.post("/account/logout", undefined, cookie)).headers.get("Set-Cookie")).toContain("Max-Age=0");
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
   expect((await f.post("/account/login", creds)).headers.get("Set-Cookie")).toMatch(/^__Host-toodo_session=/);
+});
+
+test("the home page sends a signed-in account to its online handle and shows the landing page otherwise", async () => {
+  using f = fixture();
+  const landed = async (response: Response, cached: string) => {
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Vary")).toContain("Cookie");
+    expect(response.headers.get("Cache-Control")).toBe(cached);
+    expect(await response.text()).toBe(landing);
+  };
+  await landed(await f.page("/"), "public, max-age=0, must-revalidate");
+  const { cookie, auth } = await machine(f);
+  await landed(await f.page("/", cookie), "private, no-cache");
+  expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
+  const redirect = await f.page("/", cookie);
+  expect(redirect.status).toBe(302);
+  expect(redirect.headers.get("Location")).toBe("https://workshop.toodo.dev/");
+  expect(redirect.headers.get("Cache-Control")).toBe("no-store");
+  expect(redirect.headers.get("Vary")).toBe("Cookie");
+  await landed(await f.page("/?home", cookie), "private, no-cache");
+  f.cf.disconnect();
+  await landed(await f.page("/", cookie), "private, no-cache");
+  await landed(await f.page("/", { Cookie: `__Host-toodo_session=${"0".repeat(64)}` }), "private, no-cache");
+  expect((await f.post("/account/logout", undefined, cookie)).status).toBe(200);
+  await landed(await f.page("/", cookie), "private, no-cache");
+});
+
+test("a session in use slides to 30 days from its last day of use", async () => {
+  using f = fixture();
+  const cookie = await f.signUp();
+  expect((await f.request("/account", { headers: cookie })).headers.get("Set-Cookie")).toBeNull();
+  f.advance(29 * 86400);
+  const renewed = (await f.request("/account", { headers: cookie })).headers.get("Set-Cookie");
+  expect(renewed).toBe(`${cookie.Cookie}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`);
+  f.advance(29 * 86400);
+  expect((await f.page("/", cookie)).headers.get("Set-Cookie")).toBe(renewed);
+  f.advance(30 * 86400);
+  expect((await f.request("/account", { headers: cookie })).status).toBe(401);
+  expect((await f.page("/", cookie)).headers.get("Set-Cookie")).toBeNull();
 });
 
 test("failed logins block the correct password in the same IP and email window", async () => {

@@ -12,4 +12,6 @@ export interface Transport {
   readonly kind: Connector["kind"];
   provision(operation: Operation, ingress: { readonly port: number; readonly previousPort: number | null }): Promise<Connector>;
   teardown(operation: Operation): Promise<void>;
+  /** Whether the machine's connector is connected, so that the hostname reaches its Toodo. */
+  online(operation: Operation): Promise<boolean>;
 }

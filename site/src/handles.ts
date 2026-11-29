@@ -100,6 +100,12 @@ export class Handles {
       WHERE handle = ?`, row.handle)];
   }
 
+  /** Whether the handle's Toodo answers: remote access is on and the machine's connector is connected. */
+  async online(row: HandleRow): Promise<boolean> {
+    return row.status === "active" && row.enabled === 1 && row.transport === this.transport.kind
+      && await this.transport.online(this.operation(row));
+  }
+
   async release(row: HandleRow): Promise<void> {
     const { store } = this;
     await store.db.batch([
