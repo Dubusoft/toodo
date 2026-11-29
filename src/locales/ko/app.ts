@@ -146,6 +146,8 @@ export const app: Partial<Messages["app"]> = {
     pushRefused: (status, body) =>
       body === "" ? `푸시 서비스가 알림을 거부했습니다(${status}).` : `푸시 서비스가 알림을 거부했습니다(${status}): ${body}`,
     pushUnreachable: (cause) => `푸시 서비스에 연결할 수 없습니다: ${cause}`,
+    pushNeedsDevice:
+      "알림은 기기마다 따로 받으며, 이 브라우저는 기기로 등록되지 않은 채 로그인되어 있습니다. 알림을 다시 켜면 이 브라우저가 기기로 등록됩니다. 설정 > 기기 및 로그인에서 직접 등록해도 됩니다.",
   },
   workspace: {
     title: "워크스페이스",

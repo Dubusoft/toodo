@@ -1,12 +1,15 @@
 /**
  * Web Push on this device. The browser subscribes with the server's public key, the server
  * keeps the subscription under this device's token and pushes alerts to it even while Toodo
- * is closed, and the service worker (see `vite-pwa.ts`) shows them and opens their task.
+ * is closed, and the service worker (see `vite-pwa.ts`) shows them and opens their task. A
+ * browser signed in without a device of its own (with the shared token or Cloudflare Access)
+ * is registered as one when it turns push on.
  */
 import { en, type Messages } from "@/locales/en";
 import type { ChatChannelId, ChatThreadId, TaskId } from "@/lib/bindings";
+import { listDevices, registerDevice, unusedLabel } from "@/web/devices";
 import { isAppleMobile, runsInstalled } from "@/web/install";
-import { apiRequest } from "@/web/session";
+import { apiRequest, setToken } from "@/web/session";
 
 /** Which notifications this device gets (see `PushKind` in `server/src/domain/push.ts`). */
 export interface PushSettings {
@@ -38,6 +41,8 @@ export interface ServerSubscription {
 export interface PushState {
   /** The key the server signs pushes with, base64url-encoded; subscriptions are bound to it. */
   readonly publicKey: string;
+  /** Whether this browser signed in as a device; subscriptions belong to devices. */
+  readonly device: boolean;
   readonly permission: NotificationPermission;
   /** This device's subscription, null while the server does not push to this device. */
   readonly subscription: ServerSubscription | null;
@@ -127,10 +132,11 @@ function isSubscription(value: unknown): value is ServerSubscription {
   );
 }
 
-function isServerPush(value: unknown): value is { publicKey: string; subscription: ServerSubscription | null } {
+function isServerPush(value: unknown): value is { publicKey: string; device: boolean; subscription: ServerSubscription | null } {
   return (
     isRecord(value) &&
     typeof value.publicKey === "string" &&
+    typeof value.device === "boolean" &&
     (value.subscription === null || isSubscription(value.subscription))
   );
 }
@@ -167,19 +173,20 @@ async function sendSubscription(subscription: PushSubscription, t: PushMessages)
 
 /**
  * Push on this device. A subscription of this browser that the server does not have, such as
- * one the browser renewed while Toodo was closed, is sent to it again.
+ * one the browser renewed while Toodo was closed, is sent to it again; a browser that is not a
+ * device yet has no subscription the server could keep.
  */
 export async function getPushState(t: PushMessages = en.settings.pushPanel): Promise<PushState> {
   const server = await answer("GET /api/push", await apiRequest("/api/push"), isServerPush, t);
   const browser = await browserSubscription(decodeBase64Url(server.publicKey));
   const subscription =
-    browser === null
+    browser === null || !server.device
       ? null
       : browser.endpoint === server.subscription?.endpoint
         ? server.subscription
         : await sendSubscription(browser, t);
   pushed = subscription?.settings ?? null;
-  return { publicKey: server.publicKey, permission: Notification.permission, subscription };
+  return { publicKey: server.publicKey, device: server.device, permission: Notification.permission, subscription };
 }
 
 /** How long turning push on waits for the service worker to become active. */
@@ -210,10 +217,14 @@ async function activeWorker(t: PushMessages): Promise<ServiceWorkerRegistration>
 /**
  * Turns push on for this device. `permission` is the answer to `Notification.requestPermission()`,
  * which the click that turns push on has to ask itself: browsers only prompt during a user gesture.
+ * A browser that is not a device yet (`state.device`) is registered as one named `label` first and
+ * keeps the device's token, since the server keeps subscriptions per device; a name another device
+ * has gets a number, so the registration does not take that device over.
  */
 export async function enablePush(
   permission: Promise<NotificationPermission>,
-  publicKey: string,
+  state: Pick<PushState, "publicKey" | "device">,
+  label: string,
   t: PushMessages = en.settings.pushPanel,
 ): Promise<ServerSubscription> {
   if ((await permission) !== "granted") {
@@ -223,7 +234,10 @@ export async function enablePush(
     throw new Error(t.needWorker);
   }
   const { pushManager } = await activeWorker(t);
-  const key = decodeBase64Url(publicKey);
+  if (!state.device) {
+    setToken(await registerDevice(unusedLabel(label, await listDevices())));
+  }
+  const key = decodeBase64Url(state.publicKey);
   const subscription =
     (await browserSubscription(key)) ??
     (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));

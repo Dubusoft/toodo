@@ -5,6 +5,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Button } from "@/components/button";
 import { serverText } from "@/lib/server-text";
 import { formatFull, formatWhen } from "@/lib/timeline";
+import { guessDeviceLabel } from "@/web/devices";
 import {
   disablePush,
   enablePush,
@@ -47,7 +48,7 @@ function LastFailure({ failure }: { failure: PushFailure }) {
 }
 
 function PushControls({ state }: { state: PushState }) {
-  const m = useMessages();
+  const { locale, m } = useI18n();
   const t = m.settings.pushPanel;
   const queryClient = useQueryClient();
   const show = (subscription: ServerSubscription | null) =>
@@ -55,8 +56,16 @@ function PushControls({ state }: { state: PushState }) {
   // A refused permission or a lost subscription changes what the panel offers.
   const recheck = () => queryClient.invalidateQueries({ queryKey: pushKey });
   const enable = useMutation({
-    mutationFn: (permission: Promise<NotificationPermission>) => enablePush(permission, state.publicKey, t),
-    onSuccess: show,
+    mutationFn: (permission: Promise<NotificationPermission>) =>
+      enablePush(permission, state, guessDeviceLabel(navigator.userAgent, m), t),
+    onSuccess: (subscription) => {
+      show(subscription);
+      // Turning push on may have registered this browser as a device.
+      if (!state.device) {
+        void recheck();
+        void queryClient.invalidateQueries({ queryKey: ["devices"] });
+      }
+    },
     onError: recheck,
   });
   const disable = useMutation({ mutationFn: disablePush, onSuccess: () => show(null), onError: recheck });
@@ -120,6 +129,7 @@ function PushControls({ state }: { state: PushState }) {
       ) : (
         <>
           <p className="font-medium">{t.disabled}</p>
+          {!state.device && <p className="text-muted-foreground">{t.registersDevice}</p>}
           <Button
             size="sm"
             variant="primary"
@@ -139,7 +149,7 @@ function PushControls({ state }: { state: PushState }) {
       )}
       {latest.error && (
         <p role="alert" className="break-words text-destructive">
-          {latest.error.message}
+          {serverText(latest.error.message, m, locale)}
         </p>
       )}
     </>

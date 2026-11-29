@@ -15,7 +15,7 @@ vi.mock("@/web/push", () => ({
 
 const settings = { important: true, messages: true, started: false, completion: true, finished: false };
 const subscription = { endpoint: "https://push.example/a", settings, lastFailure: null };
-const off: PushState = { publicKey: "BP8A-_w", permission: "default", subscription: null };
+const off: PushState = { publicKey: "BP8A-_w", device: true, permission: "default", subscription: null };
 const on: PushState = { ...off, permission: "granted", subscription };
 
 function renderPanel() {
@@ -47,9 +47,10 @@ describe("NotificationsPanel", () => {
 
     expect(requestPermission).toHaveBeenCalledOnce();
     await waitFor(() => expect(enablePush).toHaveBeenCalledOnce());
-    const [permission, publicKey] = vi.mocked(enablePush).mock.calls[0];
+    const [permission, state] = vi.mocked(enablePush).mock.calls[0];
     await expect(permission).resolves.toBe("granted");
-    expect(publicKey).toBe(off.publicKey);
+    expect(state).toEqual(off);
+    expect(screen.queryByText(/not registered as a device yet/)).not.toBeInTheDocument();
     const chat = await screen.findByRole("group", { name: "Chat" });
     expect(within(chat).getByRole("checkbox", { name: /Important messages/ })).toBeChecked();
     expect(within(chat).getByRole("checkbox", { name: /All chat messages/ })).toBeChecked();
@@ -76,12 +77,32 @@ describe("NotificationsPanel", () => {
   it("shows why the server refused to turn notifications on", async () => {
     vi.stubGlobal("Notification", { requestPermission: async () => "granted" });
     vi.mocked(getPushState).mockResolvedValue(off);
-    vi.mocked(enablePush).mockRejectedValue(new Error("sign in with a device token to get notifications"));
+    vi.mocked(enablePush).mockRejectedValue(new Error("the push service refused it"));
     renderPanel();
 
     fireEvent.click(await screen.findByRole("button", { name: "Enable notifications on this device" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("sign in with a device token");
+    expect(await screen.findByRole("alert")).toHaveTextContent("the push service refused it");
+  });
+
+  it("tells a browser that is not a device what turning notifications on does, and says what to do when it is refused", async () => {
+    vi.stubGlobal("Notification", { requestPermission: async () => "granted" });
+    vi.mocked(getPushState).mockResolvedValue({ ...off, device: false });
+    vi.mocked(enablePush).mockRejectedValue(
+      new Error(
+        "notifications belong to a device, and this browser is signed in without one (with the shared web token or Cloudflare Access); turn notifications on again to register it as a device, or register it under Settings > Devices & sign-in",
+      ),
+    );
+    renderPanel();
+
+    expect(await screen.findByText(/not registered as a device yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Enable notifications on this device" }));
+
+    await waitFor(() => expect(enablePush).toHaveBeenCalledOnce());
+    expect(vi.mocked(enablePush).mock.calls[0][1]).toEqual({ ...off, device: false });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Notifications belong to a device, and this browser is signed in without one. Turn notifications on again",
+    );
   });
 
   it("confirms a test notification the server sent", async () => {
