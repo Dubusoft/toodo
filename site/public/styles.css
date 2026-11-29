@@ -660,6 +660,39 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 
 .auto-foot { margin: var(--space-5) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
 
+/* Release notes for features ahead of the current release */
+
+.release-note { margin: var(--space-5) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
+
+.pill {
+  display: inline-block;
+  margin-right: var(--space-2);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-wash-2);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Dori */
+
+.dori-col { display: grid; gap: var(--space-6); }
+.origin h3 { margin: 0 0 var(--space-3); font-size: var(--text-base); font-weight: 600; }
+.origin p { margin: 0; font-size: var(--text-sm); line-height: 1.6; color: var(--ink-mid); }
+.origin .origin-foot { margin-top: var(--space-3); color: var(--ink-soft); }
+
+/* Remote access card */
+
+.steps { display: grid; gap: var(--space-5); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: var(--space-3); counter-increment: step; }
+.steps li::before { content: counter(step, decimal-leading-zero); grid-row: span 2; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6rem; color: var(--accent); }
+.steps b { font-weight: 600; }
+.steps p { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
+.remote-cta { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-6); padding-top: var(--space-5); border-top: 1px dashed var(--line-strong); }
+
 
 /* Screenshots */
 
