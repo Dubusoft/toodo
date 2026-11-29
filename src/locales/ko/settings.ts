@@ -423,6 +423,9 @@ export const settings: Partial<Messages["settings"]> = {
     signedIn: (accounts: number | null) => (accounts !== null && accounts > 1 ? `로그인됨 (계정 ${accounts}개)` : "로그인됨"),
     fromEnvironment: (name: string | null) => (name ? `${name}로 설정됨` : "환경 변수로 설정됨"),
     signedOut: "로그인 안 됨",
+    signInNeeded: "다시 로그인 필요",
+    signInRejected: (names: string) =>
+      `omo가 ${names} 계정을 쓸 수 없습니다. 로그인이 만료되어 갱신되지 않았거나 프로바이더가 거부했습니다. 다시 로그인하기 전까지 이 머신의 에이전트가 실패합니다.`,
     signIn: (provider: string) => `${provider} 로그인`,
     signInAgain: (provider: string) => `${provider} 다시 로그인`,
     enterKey: (provider: string) => `${provider} API 키 입력`,

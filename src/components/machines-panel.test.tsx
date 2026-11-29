@@ -118,6 +118,19 @@ describe("MachinesPanel", () => {
     await vi.waitFor(() => expect(posted).toEqual([{ op: "install", machine: "mac-mini", tool: "hc" }]));
   });
 
+  it("says a stored sign-in must be made again when omo can no longer use it", async () => {
+    const expired = account("anthropic-subscription", "Anthropic Subscription (Claude Pro/Max)", "oauth", {
+      configured: true, source: "stored", accounts: 1, needsSignIn: ["default"],
+    });
+    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts: [expired] }]);
+    renderPanel();
+
+    const row = await screen.findByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
+    expect(within(row).getByText("Sign in again")).toBeInTheDocument();
+    expect(within(row).getByRole("alert")).toHaveTextContent("omo cannot use default: its sign-in expired");
+    expect(within(row).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
+  });
+
   it("lists the providers omo reports with their sign-ins, says why one cannot be signed in here, and starts a sign-in or a key", async () => {
     const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }]);
     renderPanel();

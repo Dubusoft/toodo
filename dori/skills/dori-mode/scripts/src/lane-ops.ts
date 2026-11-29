@@ -144,7 +144,8 @@ const DELIVERIES = oneOf<Delivery>(["delivered", "unconfirmed", "failed", "sent"
 const isPane = (v: unknown): boolean => isObj(v) && isStr(v.pane_id) && isStr(v.workspace_id);
 const isProviderAccount = (v: unknown): boolean => isObj(v) && isStr(v.id) && isStr(v.name) && oneOf(["oauth", "api_key"])(v.authType)
   && isBool(v.configured) && (v.source === null || isStr(v.source)) && (v.envName === null || isStr(v.envName))
-  && (v.accounts === null || isNum(v.accounts)) && (v.blocked === null || oneOf(["device-code-hidden", "browser-only"])(v.blocked));
+  && (v.accounts === null || isNum(v.accounts)) && (v.blocked === null || oneOf(["device-code-hidden", "browser-only"])(v.blocked))
+  && (v.needsSignIn === undefined || listOf(v.needsSignIn, isStr));
 const isSignIn = (v: unknown): boolean => isObj(v) && (v.url === null || isStr(v.url)) && (v.ask === null || isStr(v.ask))
   && (v.options === null || listOf(v.options, isStr)) && isBool(v.secret);
 const isStartup = (v: unknown): boolean => isObj(v) && oneOf(["ok", "error", "unconfirmed"])(v.verdict) && isStr(v.detail);

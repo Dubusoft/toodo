@@ -48,9 +48,15 @@ test("reads omo's provider list, keeping both kinds of one provider and dropping
 
 test("reads an account count from omo auth check without credentials", () => {
   expect(parseAuthCheck('noise\n{"status":"ready","provider":"chatgpt-subscription","authType":"oauth","accounts":[{"name":"default"},{"name":"login-2"}]}'))
-    .toEqual({ authType: "oauth", accounts: 2 });
+    .toEqual({ authType: "oauth", accounts: 2, needsSignIn: [] });
   // omo 5.1.84 answers a signed-in Claude CLI account with not_ready: the count still counts it.
   expect(parseAuthCheck('{"status":"not_ready","provider":"anthropic-subscription","reason":"provider_not_found","accounts":[{"name":"default","source":"login"}]}'))
-    .toEqual({ authType: null, accounts: 1 });
+    .toEqual({ authType: null, accounts: 1, needsSignIn: [] });
+  // An expired sign-in omo could not refresh, and a sign-in the provider rejected, must sign in again; a rate limit need not.
+  expect(parseAuthCheck(JSON.stringify({ status: "not_ready", provider: "anthropic-subscription", accounts: [
+    { name: "default", source: "login", signIn: "needs_sign_in", blocked: false },
+    { name: "work", source: "login", signIn: "signed_in", blocked: true, blockedReason: "auth_error" },
+    { name: "spare", source: "login", signIn: "signed_in", blocked: true, blockedReason: "rate_limit" },
+  ] }))).toEqual({ authType: null, accounts: 3, needsSignIn: ["default", "work"] });
   expect(parseAuthCheck("error: unknown provider")).toBeUndefined();
 });

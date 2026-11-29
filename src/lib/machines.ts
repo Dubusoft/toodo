@@ -43,14 +43,17 @@ export type MachineProvider = { readonly id: string; readonly name: string; read
  * One provider omo can sign in on a machine, as omo lists it (`get_auth_providers`): whether it
  * is signed in (`configured`) and from where (`source`: `stored` for a sign-in omo keeps,
  * `environment` for a key in its environment, named by `envName`), how many accounts
- * `omo auth check` reports for it (`null` while it is not signed in), and why it cannot be
- * signed in from here (`blocked`, `null` when it can).
+ * `omo auth check` reports for it (`null` while it is not signed in), which of them omo says must
+ * sign in again because their sign-in expired or the provider rejected it (`needsSignIn`, absent
+ * from a runner older than this list), and why it cannot be signed in from here (`blocked`, `null`
+ * when it can).
  */
 export type MachineAccount = MachineProvider & {
   readonly configured: boolean;
   readonly source: string | null;
   readonly envName: string | null;
   readonly accounts: number | null;
+  readonly needsSignIn?: readonly string[];
   readonly blocked: SignInBlock | null;
 };
 

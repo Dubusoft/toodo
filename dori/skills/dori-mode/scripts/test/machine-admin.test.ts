@@ -145,7 +145,7 @@ test("lists the server host with hc's and omo's versions, the providers omo sign
   expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   expect(machines[0]?.accounts).toEqual([
-    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1 },
+    { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: [] },
     { id: "chatgpt-subscription", name: "ChatGPT Subscription (Plus/Pro)", authType: "oauth", ...none },
     { id: "github-copilot", name: "GitHub Copilot", authType: "oauth", ...none, blocked: "device-code-hidden" },
     { id: "openai", name: "OpenAI", authType: "api_key", ...none },

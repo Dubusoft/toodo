@@ -78,6 +78,7 @@ const accountKey = (account: MachineAccount) => `${account.authType}:${account.i
 
 function accountState(account: MachineAccount, t: Texts): string {
   if (!account.configured) return t.signedOut;
+  if (account.needsSignIn?.length) return t.signInNeeded;
   return account.source === "environment" ? t.fromEnvironment(account.envName) : t.signedIn(account.accounts);
 }
 
@@ -90,13 +91,14 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
 }) {
   const action = useMachineJobAction();
   const { name, authType, configured } = account;
+  const rejected = account.needsSignIn ?? [];
   const label = authType === "api_key" ? (configured ? t.replaceKey(name) : t.enterKey(name)) : configured ? t.signInAgain(name) : t.signIn(name);
   return (
     <li aria-label={`${name} (${t.authTypes[authType]})`} className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         <span className="min-w-24">{name}</span>
         <span className="text-xs text-muted-foreground">{t.authTypes[authType]}</span>
-        <Badge variant={configured ? "success" : "neutral"} label={accountState(account, t)} />
+        <Badge variant={!configured ? "neutral" : rejected.length > 0 ? "error" : "success"} label={accountState(account, t)} />
         {account.blocked === null && (
           <Button
             changesData
@@ -108,6 +110,7 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
           />
         )}
       </div>
+      {configured && rejected.length > 0 && <p role="alert" className="break-words text-destructive">{t.signInRejected(rejected.join(", "))}</p>}
       {account.blocked !== null && <p className="text-muted-foreground">{t.blocked[account.blocked]}</p>}
       {replacesOAuth && <p className="text-muted-foreground">{t.keyReplacesOAuth}</p>}
       {action.error && <p role="alert" className="break-words text-destructive">{action.error.message}</p>}
