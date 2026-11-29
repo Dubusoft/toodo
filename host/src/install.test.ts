@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { VERSION } from "../../server/src/http/version.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
@@ -111,6 +111,13 @@ describe("init", () => {
     await expect(init(d, ["--no-service"])).rejects.toThrow("runs Toodo 1.x");
   });
 
+  test("refuses while a standalone Dori supervisor unit is installed", async () => {
+    const d = deps(() => false);
+    mkdirSync(join(home, ".config", "systemd", "user"), { recursive: true });
+    writeFileSync(join(home, ".config", "systemd", "user", "dori-supervisor.service"), "[Service]\nExecStart=dori supervise\n");
+    await expect(init(d, ["--no-service"])).rejects.toThrow("runs a standalone Dori supervisor");
+  });
+
   test("refuses an address another server already answers on", async () => {
     const d = deps(() => true);
     await expect(init(d, ["--no-service", "--port", "47999"])).rejects.toThrow("a server already answers on http://127.0.0.1:47999");
@@ -163,6 +170,24 @@ describe("init with Dori", () => {
     rmSync(pidFile);
     await expect(init(d, ["--no-service", "--no-mcp", "--port", "47997", "--without-dori"])).rejects.toThrow("--without-dori");
     expect(readInstall(p)?.dori?.bun).toBe(bun);
+  });
+
+  test("removes the dori a checkout linked with bun link and leaves the checkout", async () => {
+    const lines: string[] = [];
+    const d = doriDeps(() => undefined, lines, []);
+    const checkout = join(home, ".dori", "src", "skills", "dori-mode", "scripts");
+    mkdirSync(join(checkout, "src"), { recursive: true });
+    writeFileSync(join(checkout, "src", "cli.ts"), "");
+    const registered = join(home, ".bun", "install", "global", "node_modules", "dori-mode-scripts");
+    mkdirSync(dirname(registered), { recursive: true });
+    symlinkSync(checkout, registered);
+    const linked = join(home, ".bun", "bin", "dori");
+    mkdirSync(dirname(linked), { recursive: true });
+    symlinkSync("../install/global/node_modules/dori-mode-scripts/src/cli.ts", linked);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47994", "--data-dir", join(home, "data")])).toBe(0);
+    expect(lstatSync(linked, { throwIfNoEntry: false }) ?? lstatSync(registered, { throwIfNoEntry: false })).toBeUndefined();
+    expect(existsSync(join(checkout, "src", "cli.ts"))).toBe(true);
+    expect(lines).toContain(`Removed ${linked}, the dori a checkout linked with bun link; ${join(home, ".local", "bin", "dori")} is Dori's command now`);
   });
 
   test("installs a missing omo at the pinned version with its own installer", async () => {

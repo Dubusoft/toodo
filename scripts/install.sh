@@ -142,6 +142,11 @@ reported=$("$toodo" --version) || die "the downloaded toodo does not run on this
 
 bin_dir=$HOME/.local/bin
 mkdir -p "$bin_dir"
+# A 1.x release put its toodo CLI and toodo-server here as files; they would shadow this install.
+if [ -f "$bin_dir/toodo" ] && ! [ -L "$bin_dir/toodo" ] && [[ $("$bin_dir/toodo" --version 2>/dev/null) =~ ^toodo\ 1\. ]]; then
+  log "Replacing the Toodo 1.x CLI in $bin_dir/toodo"
+  rm -f "$bin_dir/toodo" "$bin_dir/toodo-server"
+fi
 if [ -e "$bin_dir/toodo" ] && ! [ -L "$bin_dir/toodo" ]; then
   log "$bin_dir/toodo is not a link this script made; left it as it is"
 else

@@ -66,6 +66,10 @@ less install.sh
 bash install.sh
 ```
 
+While the latest release is still 1.x, that URL has no `install.sh`: install a named 2.x
+release with `--version` as in [v2.0.0](releases/v2.0.0.md#install), which also covers
+moving a 1.x server and a standalone dori-mode over.
+
 `install.sh` (`scripts/install.sh`) picks the asset of the machine, downloads it with its
 `.sha256`, refuses it when the checksum does not match, and runs `toodo init` from it.
 `toodo init` copies the release to `~/.local/lib/toodo`, records the data directory, and
