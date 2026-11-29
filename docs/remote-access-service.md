@@ -21,7 +21,7 @@ with no documented result return `{ "ok": true }`.
 | `POST /account/signup` | Browser | `email`, `password`; creates an account and sets a session (201). |
 | `POST /account/login` | Browser | `email`, `password`; sets a session. |
 | `POST /account/logout` | Account | Revokes the current session and expires its cookie. |
-| `GET /account` | Account | `email`, `handles` (zero or one entry); each entry has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). |
+| `GET /account` | Account | `email`, `handles` (zero or one entry); each entry has `handle`, `hostname`, `status`, `enabled`, `machine` (a name or `null`). Renews the session. |
 | `POST /handles` | Account | `handle`; returns `handle`, `hostname`, `status`, `enabled` (201). |
 | `DELETE /handles/:handle` | Account owner | Removes remote access and revokes the machine authorization; quarantines the name for 30 days. |
 | `POST /connect` | Machine, no bearer yet | `machine`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. |
@@ -37,6 +37,13 @@ with no documented result return `{ "ok": true }`.
 | `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and tears down remote access. |
 | `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not provision the tunnel. |
 
+The site's `/` (outside `/api/v1`) checks the session too: for an account whose handle
+has remote access on and a connected tunnel (Cloudflare reports it `healthy` or
+`degraded`), it answers `302` to `https://<hostname>/` with `Cache-Control: no-store`.
+Without a session, without a handle, with the machine offline, for `/?home`, or when
+the check fails, it serves the landing page. Every answer has `Vary: Cookie`, and one
+to a browser with a session cookie is `Cache-Control: private, no-cache`.
+
 Errors use `{ "error": "<stable code>", "message": "<description>" }`. Invalid
 input (including JSON bodies over 4 KiB) returns 400, absent or invalid auth 401,
 disallowed browser origins and suspended enables 403, missing resources 404,
@@ -47,7 +54,9 @@ responses containing connector or machine tokens outside the host's credential s
 
 - `users`: normalized unique email and salted PBKDF2-SHA256 hash (100,000 iterations).
   Signup requires at least 10 password characters.
-- `sessions`: SHA-256 token digest and a 30-day expiry. Browser tokens are 32 random
+- `sessions`: SHA-256 token digest and a 30-day expiry that slides: `/` and
+  `GET /account` extend it, and the cookie's `Max-Age`, to 30 days at most once a day,
+  so a browser in use stays signed in. Logout deletes the session. Browser tokens are 32 random
   bytes, as are device codes and machine tokens. Plaintext tokens are not stored in D1.
 - `handles`: unique name and immutable hostname, owner, status, quarantine expiry,
   suspend reason, transport kind and provider resource IDs. A D1 lease serializes
