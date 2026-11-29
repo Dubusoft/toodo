@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { listDevices, registerDevice, revokeDevice, showPairingCode, type Device } from "@/web/devices";
+import { listDevices, registerDevice, revokeDevice, type Device } from "@/web/devices";
 import { getToken } from "@/web/session";
 
 vi.mock("@/web/devices", async (importOriginal) => ({
@@ -10,7 +10,6 @@ vi.mock("@/web/devices", async (importOriginal) => ({
   listDevices: vi.fn(),
   registerDevice: vi.fn(),
   revokeDevice: vi.fn(),
-  showPairingCode: vi.fn(),
   guessDeviceLabel: () => "Chrome on Linux",
 }));
 
@@ -68,13 +67,13 @@ describe("DevicesPanel", () => {
     expect(within(group).queryByRole("button")).toBeNull();
   });
 
-  it("registers a browser signed in with the shared token and keeps its new token", async () => {
+  it("registers a browser signed in through Cloudflare Access and keeps its new token", async () => {
     vi.mocked(listDevices).mockResolvedValue([phone]);
     vi.mocked(registerDevice).mockResolvedValue("device-token");
     renderPanel();
 
     const group = await screen.findByRole("group", { name: "This browser" });
-    expect(group).toHaveTextContent("This browser: temporary sign-in with the server's access token");
+    expect(group).toHaveTextContent("This browser: signed in through Cloudflare Access, without a sign-in of its own");
     expect(screen.getByText("2 signed in")).toBeInTheDocument();
     vi.mocked(listDevices).mockResolvedValue([phone, { ...laptop, label: "Chrome on Linux" }]);
     fireEvent.click(within(group).getByRole("button", { name: "Register this browser" }));
@@ -85,7 +84,7 @@ describe("DevicesPanel", () => {
     expect(screen.getByText("2 signed in")).toBeInTheDocument();
   });
 
-  it("counts a browser signed in with the shared token when no device is registered", async () => {
+  it("counts a browser signed in through Cloudflare Access when no device is registered", async () => {
     vi.mocked(listDevices).mockResolvedValue([tablet]);
     renderPanel();
 
@@ -102,27 +101,9 @@ describe("DevicesPanel", () => {
     );
   });
 
-  it("shows a pairing code with a QR code of the public address, and refetches the devices when done", async () => {
-    vi.mocked(showPairingCode).mockResolvedValue({ code: "7K2M-9QXD-4TRB", expiresAt: 1_791_972_300, publicUrl: "https://toodo.example" });
+  it("tells how to sign in another browser by command", async () => {
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Pair a phone" }));
-    const shown = await screen.findByRole("group", { name: "Pairing code" });
-    expect(within(shown).getByText("7K2M-9QXD-4TRB")).toBeInTheDocument();
-    expect(within(shown).getByRole("img", { name: "QR code that signs a phone in" }).querySelector("svg")).not.toBeNull();
-    const fetched = vi.mocked(listDevices).mock.calls.length;
-    fireEvent.click(within(shown).getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(vi.mocked(listDevices).mock.calls.length).toBeGreaterThan(fetched));
-    expect(screen.queryByRole("group", { name: "Pairing code" })).toBeNull();
-  });
-
-  it("shows only the code when the page is open on loopback and no public address is set", async () => {
-    vi.mocked(showPairingCode).mockResolvedValue({ code: "7K2M-9QXD-4TRB", expiresAt: 1_791_972_300, publicUrl: null });
-    renderPanel();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Pair a phone" }));
-    const shown = await screen.findByRole("group", { name: "Pairing code" });
-    expect(within(shown).queryByRole("img")).toBeNull();
-    expect(shown).toHaveTextContent("cannot reach");
+    expect(await screen.findByText(/run the command it shows on the server's machine/)).toBeInTheDocument();
   });
 });

@@ -1,10 +1,11 @@
 /**
- * Devices of `toodo-server`: each browser signs in once with the shared web token and
- * then keeps a token of its own, which can be revoked without touching other devices.
+ * Devices of `toodo-server`: each browser signs in once by command, run on the server's
+ * machine, and then keeps a token of its own, which can be revoked without touching other
+ * devices.
  */
 import { en, type Messages } from "@/locales/en";
 import { activeServer } from "@/web/server";
-import { apiRequest, authorization, failureMessage } from "@/web/session";
+import { apiRequest, failureMessage } from "@/web/session";
 
 export interface Device {
   id: number;
@@ -42,35 +43,49 @@ function registration(label: string, access: DeviceAccess): string {
   return JSON.stringify({ label, scope: access.scope, expiresInDays: access.expiresInDays });
 }
 
-export class TokenRejected extends Error {
-  constructor() {
-    super(en.settings.serverAccess.tokenRejected);
-  }
+/** The systems the sign-in screen shows a command for. */
+export type SignInPlatform = "linux" | "macos" | "windows";
+
+export const SIGN_IN_PLATFORMS: SignInPlatform[] = ["linux", "macos", "windows"];
+
+/** A sign-in waiting for its command to run on the server's machine. */
+export interface PendingSignIn {
+  /** The secret this browser waits with; it never leaves this browser. */
+  request: string;
+  /** The one-time code the commands approve. */
+  code: string;
+  /** When the code stops working, in Unix seconds. */
+  expiresAt: number;
+  /** The system the server runs on, whose command to show first. */
+  platform: SignInPlatform;
+  commands: Record<SignInPlatform, string>;
 }
 
-async function checked(response: Response): Promise<Response> {
-  if (response.status === 401) throw new TokenRejected();
+/** Asks the server for a sign-in of this browser as a device named `label` with `access`. */
+export async function startSignIn(label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<PendingSignIn> {
+  const response = await activeServer.fetch("/api/sign-in", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: registration(label, access),
+  });
   if (!response.ok) throw new Error(await failureMessage(response));
-  return response;
+  return (await response.json()) as PendingSignIn;
 }
 
-/**
- * Signs this browser in with `token` and resolves with the token to keep: a device token
- * is kept as it is, and the shared web token registers a new device named `label` with
- * `access`.
- */
-export async function signIn(token: string, label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
-  const listed = await checked(await activeServer.fetch("/api/devices", { headers: authorization(token) }));
-  const devices = (await listed.json()) as Device[];
-  if (devices.some((device) => device.current)) return token;
-  const created = await checked(
-    await activeServer.fetch("/api/devices", {
-      method: "POST",
-      headers: { ...authorization(token), "Content-Type": "application/json" },
-      body: registration(label, access),
-    }),
-  );
-  return ((await created.json()) as { token: string }).token;
+export type SignInState = { kind: "waiting" } | { kind: "signedIn"; token: string } | { kind: "over" };
+
+/** Where the sign-in `request` stands: still waiting, signed in with this browser's own device
+ * token (handed out once), or over because it expired or was used. */
+export async function waitForSignIn(request: string): Promise<SignInState> {
+  const response = await activeServer.fetch("/api/sign-in/wait", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request }),
+  });
+  if (response.status === 202) return { kind: "waiting" };
+  if (response.status === 410) return { kind: "over" };
+  if (!response.ok) throw new Error(await failureMessage(response));
+  return { kind: "signedIn", token: ((await response.json()) as { token: string }).token };
 }
 
 export async function listDevices(): Promise<Device[]> {
@@ -78,8 +93,8 @@ export async function listDevices(): Promise<Device[]> {
 }
 
 /**
- * Registers this browser, signed in with the shared web token, as a device named `label`
- * and resolves with the device's own token. The server rejects it for a device token.
+ * Registers this browser, signed in through Cloudflare Access, as a device named `label`
+ * and resolves with the device's own token. The server rejects it for any token.
  */
 export async function registerDevice(label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
   const response = await apiRequest("/api/devices", {
@@ -103,62 +118,6 @@ export function unusedLabel(label: string, devices: Device[], now: number = Date
   let name = label;
   for (let n = 2; taken.has(name); n++) name = `${label} (${n})`;
   return name;
-}
-
-/** A one-time code a new device trades for a token of its own, within 5 minutes. */
-export interface PairingCode {
-  code: string;
-  /** When it stops working, in Unix seconds. */
-  expiresAt: number;
-  /** Where a phone opens the app (`TOODO_PUBLIC_URL`), if the server knows it. */
-  publicUrl: string | null;
-}
-
-export async function showPairingCode(): Promise<PairingCode> {
-  return (await (await apiRequest("/api/pairing", { method: "POST" })).json()) as PairingCode;
-}
-
-const PAIR_PREFIX = "#pair=";
-
-/**
- * The address a phone opens to pair with `code`: the public address if the server has one,
- * else this page's, unless that is this machine's loopback address, which no phone reaches.
- */
-export function pairingLink(pairing: PairingCode, origin: string): string | null {
-  const base = pairing.publicUrl ?? origin;
-  const host = new URL(base).hostname;
-  if (host === "localhost" || host === "[::1]" || /^127\./.test(host)) return null;
-  return `${base}/${PAIR_PREFIX}${encodeURIComponent(pairing.code)}`;
-}
-
-/** The pairing code a link opened with `hash` carries, if any; a malformed one carries none. */
-export function pairingCodeIn(hash: string): string | null {
-  if (!hash.startsWith(PAIR_PREFIX)) return null;
-  let code: string;
-  try {
-    code = decodeURIComponent(hash.slice(PAIR_PREFIX.length)).trim();
-  } catch {
-    return null;
-  }
-  return code === "" ? null : code;
-}
-
-export class PairingRejected extends Error {
-  constructor() {
-    super(en.settings.serverAccess.pairingRejected);
-  }
-}
-
-/** Trades a pairing code for this browser's own device token, named `label`. */
-export async function redeemPairingCode(code: string, label: string): Promise<string> {
-  const response = await activeServer.fetch("/api/pairing/redeem", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, label }),
-  });
-  if (response.status === 401) throw new PairingRejected();
-  if (!response.ok) throw new Error(await failureMessage(response));
-  return ((await response.json()) as { token: string }).token;
 }
 
 export async function revokeDevice(id: number): Promise<Device> {

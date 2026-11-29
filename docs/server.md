@@ -163,9 +163,11 @@ bun host/src/main.ts     # a checkout
 On first start the data directory gets two access tokens:
 
 - `mcp-token`: agents send it to `/mcp` as `Authorization: Bearer <token>`.
-- `web-token`: the shared web token. A browser signs in with it once and is registered
-  as a device with a token of its own (see [Devices](#devices)); `/api` accepts the
-  shared token too, so existing clients keep working.
+- `web-token`: the shared web token. It never has to leave the machine: a browser signs
+  in by running the command its sign-in screen shows on this machine, which reads the token
+  here and approves the browser, and the browser is registered as a device with a token of
+  its own (see [Devices](#devices)). `/api` accepts the shared token too, so local clients
+  such as the Dori supervisor keep working.
 
 The data directory is created readable by its owner only (`0700`) and the token files
 `0600`; the server tightens an existing directory and token files on start. To replace a
@@ -242,8 +244,8 @@ rotating the token of every client. The database keeps a device's name, when it 
 registered and last seen, when its token expires, what it may do, and when it was
 revoked, but only a SHA-256 hash of its token; the token itself is shown to the device
 once, when it registers. Revoking is final: the token never works again, and the device
-signs in anew with the shared token. Only the shared token registers devices, so a device
-token cannot mint more tokens. A device keeps its id after it is revoked, so data kept per
+signs in anew by command. A device token cannot mint more tokens, and the shared token
+registers a device only by approving a browser's sign-in. A device keeps its id after it is revoked, so data kept per
 device can refer to it.
 
 A registration under the name of a device that is not revoked reuses that device instead
@@ -255,7 +257,7 @@ different names.
 
 A device token expires 90 days after it is registered unless the registration picks
 another lifetime (30 days, a year, or never in the web app); the device then signs in
-again with the shared token. Tokens registered before expiry existed expire 90 days after
+again by command. Tokens registered before expiry existed expire 90 days after
 the upgrade that added it. A device registered read-only may read everything the app
 shows, keep its own notifications, and revoke itself; every other request gets `403`.
 Read-only devices cannot see the MCP token, which can change data.
@@ -263,21 +265,26 @@ Read-only devices cannot see the MCP token, which can change data.
 The last-seen time is checked on the database's read-only connection and written at most
 once a minute per device, so requests do not wait for the database's writer.
 
-A new device can also sign in with a pairing code instead of the shared token, so
-`web-token` never has to be typed on a phone or sent through a tunnel. **Pair a phone**
-under **Devices & sign-in** in Settings (`POST /api/pairing`) shows a code such as
-`7K2M-9QXD-4TRB` and, when the page is open on an address a phone can reach or
-public mode is on, a QR code of `<address>/#pair=<code>`. Scanning it opens the app
-with the code filled in; elsewhere, **Use a pairing code** on the sign-in form takes it
-typed. The new device gets a full-access device token with the default 90-day lifetime
-(`POST /api/pairing/redeem` with `{ "code": ..., "label": ... }`, the one `/api` request
-without a token, at most 4 KB). A code works once, for 5 minutes; at most 8 are pending at
-a time, and a restart drops them. Wrong, used, and expired codes count as wrong tokens
-towards the lockout. Codes are shown to the shared token, Cloudflare Access, and full-access
-devices on the main port from this machine (the desktop at the server), never to a device
-token that comes in through the tunnel port, so a stolen device token cannot mint more.
+A browser without a token shows a **sign-in command** for Linux, macOS, and Windows
+(PowerShell), the one for the server's own system first, with a one-time code in it
+(`POST /api/sign-in`, the body of a registration, at most 4 KB, needs no token). Run it in
+a terminal on the server's machine: it reads `web-token` from the data directory there
+(named from `$HOME` when it lies below the home directory, so the screen shows no user
+name) and approves the code over loopback (`POST /api/sign-in/approve/{code}` with the
+shared token, which only that token may do: `403` for a device token). Its answer names
+the device it signed in. Meanwhile the browser asks every two seconds
+(`POST /api/sign-in/wait` with the secret it got with the code, which never leaves it) and,
+once approved, gets its device token, once. Running the command proves what reading
+`web-token` proves, so nothing is pasted into the browser and the token never travels
+through a tunnel. A code works once, for 5 minutes (an approved sign-in waits a minute
+more for its browser); a wrong, used, or expired code is `404`, and a sign-in that expired
+or was collected is `410`. At most 16 sign-ins wait at a time, and a restart drops them.
+The device name, access, and lifetime are chosen on the sign-in screen before the command
+is shown. Pairing codes and signing in by pasting `web-token` are gone: `/api/pairing` and
+`/api/pairing/redeem` answer `410`, and `POST /api/devices` is left to browsers that
+Cloudflare Access signs in.
 
-The web app asks for the access and lifetime when it signs in with the shared token,
+The web app asks for the access and lifetime on the sign-in screen,
 lists the devices under **Devices** in Settings with their expiry and whether they are
 read-only, marks the current one, and revokes them. Devices live in the database, so restoring a backup also restores the
 devices of that backup: devices registered after it sign in again.
@@ -700,7 +707,7 @@ restarts the service. Settings such as `TOODO_PUBLIC_URL` go in a drop-in,
 The web build of the frontend uses the server from a browser. A release install serves the copy it
 carries (`~/.local/lib/toodo/web`); from a checkout, build it with
 `npm ci && npm run build` into `dist-web/` and point `TOODO_WEB_DIR` at it. The
-browser asks for `web-token` and a device name once, registers itself as a device, and
+browser signs in once by command (see [Devices](#devices)), registers itself as a device, and
 keeps its device token in local storage.
 
 It is an installable web app (PWA): browsers offer to install it from the server URL, and
@@ -807,11 +814,11 @@ account, or connector setup of yours. **Settings > Machines & accounts > Remote 
 2. **Approve this machine** on toodo.dev: sign up or sign in with a Toodo account there,
    pick the handle (one per account), check that the page shows the same code, and approve.
 3. The host picks up the approval by itself, downloads the connector, and shows
-   `https://<handle>.toodo.dev` once it is online, with **Show a QR code for a phone**.
+   `https://<handle>.toodo.dev` once it is online, with a QR code of that address.
 
-On the phone, scan the code (it opens the remote address with a one-time
-[pairing code](#devices), so the phone signs in without `web-token`), add Toodo to the
-home screen, and allow notifications. The event stream, Web Push, and the installed app
+On the phone, scan the code to open the remote address, run the sign-in command the phone
+shows in a terminal on this machine (see [Devices](#devices)), so the phone signs in
+without `web-token`, then add Toodo to the home screen and allow notifications. The event stream, Web Push, and the installed app
 work as through any tunnel. On an iPhone or iPad the app added to the Home Screen gets
 site data of its own, and of Safari's only the cookies, copied when it is added; so while
 Safari there is signed in, the web app also keeps its token in a host-only
@@ -840,8 +847,8 @@ What the host does:
 
 Only the server's own machine, the shared token, or Access can turn remote access on or
 off (`POST /api/remote`); a device that comes in through the tunnel cannot. Anyone on the
-internet reaches the address, so the server's own sign-in (device tokens, pairing codes,
-the lockout of the tunnel port) is the only gate in front of it; for a second gate, use
+internet reaches the address, so the server's own sign-in (device tokens, sign-in by
+command, the lockout of the tunnel port) is the only gate in front of it; for a second gate, use
 the Access setup below instead. `TOODO_REMOTE_SERVICE` points the host at another issuing
 service (default `https://toodo.dev`). The service itself is described in
 [remote-access-service.md](remote-access-service.md).
@@ -852,8 +859,8 @@ To use the web app from a phone or another computer without an SSH tunnel, publi
 through a Cloudflare Tunnel with Cloudflare Access in front. The server keeps listening on
 loopback; `cloudflared` connects out to Cloudflare, so no port is opened on the machine.
 Access signs you in before any request reaches the server. By default the web app still
-asks for `web-token`, so a stolen token alone is not enough from outside, and a signed-in
-browser without the token gets nothing. With [Sign-in through
+signs in by command on the server's machine, so a stolen token alone is not enough from
+outside, and a browser signed in to Access gets nothing until its command runs. With [Sign-in through
 Access](#sign-in-through-access) set up, the server trusts the Access sign-in instead and
 the web app needs no token.
 
@@ -911,10 +918,9 @@ You need a domain on Cloudflare and a Zero Trust organization (the free plan doe
    # 302 https://<team>.cloudflareaccess.com/cdn-cgi/access/login/toodo.example.com?...
    ```
 
-   Then open `https://toodo.example.com` on the phone, sign in to Access, and enter
-   `web-token` and a name for the phone once, or scan the code **Pair a phone** shows in
-   Settings on the desktop (see [Devices](#devices)); the phone then keeps a device token of
-   its own. Install it from the browser: *Install app* (or *Add to Home screen*)
+   Then open `https://toodo.example.com` on the phone, sign in to Access, and run the
+   command its sign-in screen shows in a terminal on the server's machine once (see
+   [Devices](#devices)); the phone then keeps a device token of its own. Install it from the browser: *Install app* (or *Add to Home screen*)
    in Chrome on Android, *Share > Add to Home Screen* in Safari on iOS.
 
 Things to know:
@@ -953,16 +959,16 @@ alone. On it:
   OAuth access tokens and the MCP token, as from any other machine), and
   `/mcp/supervisor-status` is refused whatever the token.
 - The client address is the one the connector forwards: `CF-Connecting-IP`, else the last
-  entry of `X-Forwarded-For`. Wrong tokens and wrong pairing codes lock out that address
+  entry of `X-Forwarded-For`. Wrong tokens lock out that address
   alone, so someone guessing cannot lock you out. A request with neither header shares one
   address with the others like it. The main port ignores both headers, since any client
   could send them there.
-- Device tokens that come in on it cannot show pairing codes.
+- Device tokens that come in on it cannot approve sign-ins; only `web-token` can.
 
 Point the connector at it, keep it on a loopback address, and leave the main port to this
 machine (the desktop browser, agents, and the supervisor). Both ports serve the same app,
 API, and data; the host's `/api/host` stays on the main port only. With the tunnel port and
-pairing codes, the server can stand on its own without Access in front, though Access still
+sign-in by command, the server can stand on its own without Access in front, though Access still
 adds a sign-in of its own.
 
 #### Sign-in through Access
@@ -1178,8 +1184,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
   current }` (Unix seconds; `current` marks the device whose token the request bears),
   active ones first.
 - `POST /api/devices` with `{ "label": string }`: registers a device and returns `201`
-  with `{ device, token }`. Only the shared web token may register (else `403`); a blank
-  name or one over 80 characters is `422`.
+  with `{ device, token }`. Only a browser that Cloudflare Access signs in may register
+  (else `403`; other browsers sign in by command, see [Devices](#devices)); a blank name or
+  one over 80 characters is `422`.
+- `POST /api/sign-in`, `POST /api/sign-in/approve/{code}`, and `POST /api/sign-in/wait`:
+  sign-in by command (see [Devices](#devices)).
 - `POST /api/devices/{id}/revoke`: revokes the device for good and returns it; `404` for
   an unknown id. Revoking it again keeps the first revocation time.
 - `GET /api/session`: `{ "via": "access" }` when Cloudflare Access signed the request in

@@ -9,7 +9,7 @@ import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
 import { Browser } from "../push/testing.ts";
 import { AccessVerifier, parseAccessConfig } from "./access.ts";
 import { MAX_FAILURES } from "./auth.ts";
-import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
+import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
 import type { RemoteBridge } from "./remote.ts";
 import type { RemoteAccessView } from "../../../src/lib/remote-access.ts";
@@ -353,23 +353,26 @@ describe("chat", () => {
 });
 
 describe("devices", () => {
-  test("devices sign in with the shared token and are revoked alone", async () => {
+  test("devices sign in by command and are revoked alone", async () => {
     const server = await start();
     const appInfo = async (token: string) => (await server.fetch("POST", "/api/rpc/app_info", { token })).status;
     const register = (token: string, label: string) => server.send("POST", "/api/devices", token, { label });
 
-    const phone = await register(WEB, " Phone ");
+    const phone = await signInDevice(server, { label: " Phone " });
     expect(phone.status).toBe(201);
     expect(phone.body.token).toHaveLength(64);
-    expect(phone.body.device.label).toBe("Phone");
-    const laptop = (await register(WEB, "Laptop")).body;
+    expect(phone.body.device).toMatchObject({ label: "Phone", scope: "full", current: true });
+    const laptop = (await signInDevice(server, { label: "Laptop" })).body;
     expect(await appInfo(phone.body.token)).toBe(200);
     const seen = (await server.send("GET", "/api/devices", phone.body.token, undefined)).body as Array<{ label: string; current: boolean }>;
     expect(seen.filter((device) => device.current).map((device) => device.label)).toEqual(["Phone"]);
 
-    // A device token cannot mint more tokens; bad labels are refused.
+    // Neither a device token nor the shared token registers a device directly; bad labels are refused.
     expect((await register(phone.body.token, "Spare")).status).toBe(403);
-    expect((await register(WEB, "  ")).status).toBe(422);
+    const shared = await register(WEB, "Spare");
+    expect(shared.status).toBe(403);
+    expect(shared.body.message).toContain("run the command its sign-in screen shows");
+    expect((await signInDevice(server, { label: "  " })).status).toBe(422);
     expect((await register(AGENT, "MCP")).status).toBe(401);
 
     const revoked = await server.send("POST", `/api/devices/${phone.body.device.id}/revoke`, laptop.token, {});
@@ -382,7 +385,7 @@ describe("devices", () => {
 
   test("a browser that signs in again keeps its device", async () => {
     const server = await start();
-    const register = async (label: string) => (await server.send("POST", "/api/devices", WEB, { label })).body;
+    const register = async (label: string) => (await signInDevice(server, { label })).body;
     const first = await register("Chrome on Windows");
     await register("Phone");
     const second = await register("Chrome on Windows");
@@ -395,14 +398,14 @@ describe("devices", () => {
   test("device tokens expire and read-only ones only read", async () => {
     const server = await start();
     const rpc = (command: string, token: string) => server.send("POST", `/api/rpc/${command}`, token, {});
-    const laptop = (await server.send("POST", "/api/devices", WEB, { label: "Laptop" })).body;
+    const laptop = (await signInDevice(server, { label: "Laptop" })).body;
     expect(laptop.device.scope).toBe("full");
     expect(laptop.device.expiresAt - laptop.device.createdAt).toBe(90 * 86_400);
-    const phone = await server.send("POST", "/api/devices", WEB, { label: "Phone", scope: "read", expiresInDays: null });
+    const phone = await signInDevice(server, { label: "Phone", scope: "read", expiresInDays: null });
     expect(phone.status).toBe(201);
     expect(phone.body.device).toMatchObject({ scope: "read", expiresAt: null });
     for (const days of [0, 3651]) {
-      const refused = await server.send("POST", "/api/devices", WEB, { label: "Tablet", expiresInDays: days });
+      const refused = await signInDevice(server, { label: "Tablet", expiresInDays: days });
       expect(refused.status).toBe(422);
       expect(refused.body.message).toContain("send null");
     }
@@ -508,43 +511,52 @@ describe("tunnel port", () => {
     expect(forwarded.status).toBe(200);
   });
 
-  test("a pairing code registers one device, once", async () => {
+  test("a browser on it signs in once the command on this machine approves its code", async () => {
     const server = await start();
-    const shown = await server.send("POST", "/api/pairing", WEB, {});
-    expect(shown.status).toBe(201);
-    expect(shown.body.code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    const post = (path: string, body: unknown) =>
+      tunnelFetch(server, "POST", path, { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" }, JSON.stringify(body));
+    const approve = (code: string, token: string) => server.fetch("POST", `/api/sign-in/approve/${code}`, { token });
 
-    const redeem = (code: string) =>
-      tunnelFetch(
-        server,
-        "POST",
-        "/api/pairing/redeem",
-        { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" },
-        JSON.stringify({ code, label: "Phone" }),
-      );
-    const paired = await redeem(shown.body.code.toLowerCase());
-    expect(paired.status).toBe(201);
-    const { device, token } = (await paired.json()) as { device: { label: string; scope: string; current: boolean }; token: string };
+    const started = await post("/api/sign-in", { label: "Phone" });
+    expect(started.status).toBe(201);
+    const { request, code, commands } = (await started.json()) as { request: string; code: string; commands: Record<string, string> };
+    expect(code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+    expect(Object.keys(commands).sort()).toEqual(["linux", "macos", "windows"]);
+    for (const command of Object.values(commands)) expect(command).toContain(`${server.url}/api/sign-in/approve/${code}`);
+    const waiting = await post("/api/sign-in/wait", { request });
+    expect(waiting.status).toBe(202);
+
+    // Only the shared token approves, so a device token taken elsewhere cannot sign in more browsers.
+    const other = (await signInDevice(server, { label: "Laptop" })).body.token as string;
+    expect((await approve(code, other)).status).toBe(403);
+    expect((await approve("AAAA-BBBB-CCCC", WEB)).status).toBe(404);
+    const approved = await approve(code.toLowerCase(), WEB);
+    expect(approved.status).toBe(200);
+    expect(await approved.text()).toContain('signed in "Phone" with full access and a token for 90 days');
+    const reused = await approve(code, WEB);
+    expect(reused.status).toBe(404);
+    expect(await reused.text()).toContain("wrong, already used, or expired");
+
+    const signedIn = await post("/api/sign-in/wait", { request });
+    expect(signedIn.status).toBe(201);
+    const { device, token } = (await signedIn.json()) as { device: { label: string; scope: string; current: boolean }; token: string };
     expect(device).toMatchObject({ label: "Phone", scope: "full", current: true });
     expect((await tunnelFetch(server, "GET", "/api/session", { authorization: `Bearer ${token}` })).status).toBe(200);
+    // The device token is handed out once.
+    expect((await post("/api/sign-in/wait", { request })).status).toBe(410);
 
-    const again = await redeem(shown.body.code);
-    expect(again.status).toBe(401);
-    expect(await again.text()).toContain("pairing code is wrong, already used, or expired");
+    // Pairing codes no longer sign anything in.
+    expect((await tunnelFetch(server, "POST", "/api/pairing/redeem", {}, JSON.stringify({ code, label: "Phone" }))).status).toBe(410);
+    expect((await server.send("POST", "/api/pairing", WEB, {})).status).toBe(410);
 
-    // The phone's device token cannot show codes through the tunnel; a device on the main port can.
-    const fromTunnel = await tunnelFetch(server, "POST", "/api/pairing", { authorization: `Bearer ${token}` });
-    expect(fromTunnel.status).toBe(403);
-    expect((await server.send("POST", "/api/pairing", token, {})).status).toBe(201);
-
-    const big = await tunnelFetch(server, "POST", "/api/pairing/redeem", {}, "x".repeat(5000));
+    const big = await tunnelFetch(server, "POST", "/api/sign-in", {}, "x".repeat(5000));
     expect(big.status).toBe(413);
   });
 });
 
 test("devices subscribe to push notifications and get a test one", async () => {
   const server = await start();
-  const token = (await server.send("POST", "/api/devices", WEB, { label: "Phone" })).body.token as string;
+  const token = (await signInDevice(server, { label: "Phone" })).body.token as string;
   const browser = await Browser.create();
   const subscription = browser.json("https://push.example/send/1");
 
@@ -636,7 +648,7 @@ test("a Cloudflare Access JWT signs API requests in without a token", async () =
   });
   expect(device.status).toBe(201);
   // A device token that works decides alone: Access does not lift a read-only device's limits.
-  const reader = (await server.send("POST", "/api/devices", WEB, { label: "Reader", scope: "read" })).body.token;
+  const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token;
   expect((await ask("POST", "/api/rpc/create_workspace", valid, reader)).status).toBe(403);
   // Without a valid JWT the token rules hold as before.
   for (const jwt of [null, expired, "not.a.jwt"]) {
