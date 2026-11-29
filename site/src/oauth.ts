@@ -2,6 +2,7 @@ import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { SignInProvider } from "../../src/lib/remote-access.ts";
 import { session, startSession } from "./accounts.ts";
 import { hash, secret, userCodePattern } from "./crypto.ts";
+import { assign } from "./handles.ts";
 import { ApiError, form, isObject } from "./http.ts";
 import type { Store } from "./store.ts";
 
@@ -244,9 +245,11 @@ function stateFrom(request: Request): string {
 
 /**
  * The provider's answer: `GET /api/v1/auth/google/callback` or Apple's `POST /api/v1/auth/apple/callback`. Every
- * outcome redirects the browser back to the site; a failure names its reason in `?error=`.
+ * outcome redirects the browser back to the site; a failure names its reason in `?error=`. A sign-in gives an account
+ * without a handle one (`assign`), under `suffix`, so remote access needs no name chosen by hand.
  */
-export async function finish(store: Store, request: Request, config: OAuthConfig, provider: SignInProvider, send: Send) {
+export async function finish(store: Store, request: Request, config: OAuthConfig, provider: SignInProvider, send: Send,
+  suffix: string) {
   try {
     const input = provider === "apple" ? await form(request, 16_384) : new URL(request.url).searchParams;
     const state = input.get("state") ?? "";
@@ -262,7 +265,10 @@ export async function finish(store: Store, request: Request, config: OAuthConfig
       ? { ...claims, name: appleName(input.get("user")) }
       : claims);
     const cookies = [clearState()];
-    if (row.user_id === null) cookies.push(await startSession(store, request, userId));
+    if (row.user_id === null) {
+      await assign(store, userId, suffix);
+      cookies.push(await startSession(store, request, userId));
+    }
     const next = row.code ? `/connect/?code=${row.code}` : "/account/";
     return redirect(`${config.SERVICE_ORIGIN}${next}`, cookies);
   } catch (error) { // no-excuse-ok: catch (every failure returns the browser to the account page with a reason)

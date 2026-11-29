@@ -44,12 +44,7 @@
       <div class="card access-card" hidden id="account">
         <h2>Your handle</h2>
         <p id="signed-in"></p>
-        <form id="reserve" hidden>
-          <label>Handle <input name="handle" required minlength="3" maxlength="32" autocapitalize="none" spellcheck="false"
-            pattern="[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]" aria-describedby="handle-help"></label>
-          <p id="handle-help">Use 3 to 32 lowercase letters, digits or single hyphens. Start with a letter and end with a letter or digit.</p>
-          <button class="btn btn--primary">Reserve handle</button>
-        </form>
+        <p id="no-handle" hidden>No handle yet. Toodo assigns one when you approve a machine.</p>
         <section id="handle-details" aria-label="Handle details" hidden>
           <dl>
             <dt>Public address</dt><dd id="hostname"></dd>
@@ -83,7 +78,7 @@
       </section>
       <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
         <h2 id="release-title">Release this handle?</h2>
-        <p>Remote access will stop and the machine will be signed out. No one can reserve this address for 30 days.</p>
+        <p>Remote access will stop and the machine will be signed out. No one can get this address for 30 days.</p>
         <form method="dialog" class="access-actions">
           <button class="btn btn--ghost" autofocus value="cancel">Cancel</button>
           <button class="btn btn--ghost danger" value="release">Release handle</button>

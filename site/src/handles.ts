@@ -2,7 +2,7 @@ import { HANDLE_PATTERN } from "../../src/lib/remote-access.ts";
 import type { AdminHandleReply, EnableReply } from "../../src/lib/remote-access.ts";
 import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
-import { registered, status } from "./store.ts";
+import { registered } from "./store.ts";
 import type { HandleRow, Store } from "./store.ts";
 import type { Operation, Transport } from "./transport.ts";
 
@@ -18,15 +18,41 @@ export function handleName(name: string): string {
   return name;
 }
 
-export async function reserve(store: Store, input: { readonly name: string; readonly userId: number; readonly suffix: string }) {
-  const { name, userId, suffix } = input;
-  const row = await store.sql(`INSERT INTO handles (handle, hostname, user_id, status)
-    SELECT ?, ?, ?, 'active' WHERE NOT EXISTS (SELECT 1 FROM handles WHERE user_id = ?)
-    ON CONFLICT (handle) DO UPDATE SET user_id = excluded.user_id, status = 'active', quarantine_until = NULL, reason = NULL
-    WHERE handles.status = 'released' AND handles.quarantine_until <= ? RETURNING *`,
-  name, `${name}.${suffix}`, userId, userId, store.now()).first<HandleRow>();
-  if (!row || !registered(row)) throw new ApiError("conflict", "That handle is unavailable or you already have one.");
-  return status(row);
+/**
+ * The name a new handle starts from: the email's local part without a `+tag`, in handle characters, short enough for
+ * the suffix `assign` appends; `toodo` when nothing usable is left.
+ */
+export function handleBase(email: string | null): string {
+  const local = (email ?? "").split("@")[0]?.split("+")[0] ?? "";
+  return local.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 27).replace(/-+$/, "") || "toodo";
+}
+
+const suffixAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+
+function shortSuffix(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(4)), byte => suffixAlphabet.charAt(byte % suffixAlphabet.length)).join("");
+}
+
+/**
+ * The account's handle. An account without one gets the email's local part and a random 4-character suffix
+ * (`ada-k3x9`), retried with another suffix while the name is taken or quarantined; one that has a handle keeps it.
+ */
+export async function assign(store: Store, userId: number, suffix: string): Promise<HandleRow> {
+  const identity = await store.sql(`SELECT email FROM identities WHERE user_id = ? AND email IS NOT NULL
+    ORDER BY provider DESC LIMIT 1`, userId).first<{ readonly email: string }>();
+  const base = handleBase(identity?.email ?? null);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const current = await store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
+    if (current) return current;
+    const name = `${base}-${shortSuffix()}`;
+    const row = await store.sql(`INSERT INTO handles (handle, hostname, user_id, status)
+      SELECT ?, ?, ?, 'active' WHERE NOT EXISTS (SELECT 1 FROM handles WHERE user_id = ?)
+      ON CONFLICT (handle) DO UPDATE SET user_id = excluded.user_id, status = 'active', quarantine_until = NULL, reason = NULL
+      WHERE handles.status = 'released' AND handles.quarantine_until <= ? RETURNING *`,
+    name, `${name}.${suffix}`, userId, userId, store.now()).first<HandleRow>();
+    if (row) return row;
+  }
+  throw new ApiError("upstream", "Could not assign a handle. Try again.");
 }
 
 export function owned(row: HandleRow, userId: number): void {
