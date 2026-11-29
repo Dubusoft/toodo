@@ -94,10 +94,35 @@ server already answers on.
 On Linux a systemd user service stops when its user logs out unless lingering is on;
 `toodo init` prints `loginctl enable-linger $USER` when it is off.
 
-Dori is not part of a release install: the binary runs Toodo, its web app, and remote
-access, with the supervisor off, and the Dori panels stay empty. Dori runs from a source
-checkout of this repository with omo and hc installed (see
-[dori/README.md](../dori/README.md)), which runs Toodo as well ([host.md](host.md)).
+### Dori
+
+A release carries Dori's source in `dori-src/`. `toodo init --with-dori` sets Dori up from
+it, and install.sh asks whether to (Enter is yes; without a terminal a first install says
+yes and an update keeps the previous choice; `--with-dori` and `--without-dori` answer for
+it). Setting Dori up needs git and:
+
+- installs bun of the version the `toodo` binary embeds into `~/.local/lib/toodo-bun`,
+  checked against the `SHASUMS256.txt` of bun's release: Dori's CLI runs on it;
+- installs hc and omo into `~/.local/bin` with their own installers, at the versions
+  `host/src/dori-install.ts` pins, unless that version or a newer one is there;
+- installs Dori's dependencies in `~/.local/lib/toodo/dori-src`, writes the `dori`
+  command into `~/.local/bin`, links the skill into `~/.agents/skills/dori-mode`, and runs
+  `dori setup --yes` (`~/.dori/config.json`);
+- adds this server's `/mcp` with its MCP token to omo's `~/.omo/agent/mcp.json` as
+  `toodo`, so the Dori lead and its lanes reach Toodo with no setup of their own;
+- runs the service with `DORI_BUN` and a `PATH` that has those tools, and the host starts
+  the supervisor from `dori-src/`.
+
+Dori talks to the server on `127.0.0.1:47616` with the tokens of the default data directory,
+so keep both for an install with Dori. Sign in an AI account in Settings > Machines &
+accounts, then write to Dori in the chat. If Dori cannot be set up, init starts Toodo
+alone, prints why, and exits 1. Without Dori the binary runs Toodo, its web app, and remote
+access with the supervisor off; Settings > Set up Dori shows how to add it later.
+`dori update` on a release install installs the newest release with its install.sh
+(`--dev` takes prereleases too).
+
+A source checkout of this repository runs Dori too (see
+[dori/README.md](../dori/README.md)), and Toodo with it ([host.md](host.md)).
 
 ### From a Checkout
 
