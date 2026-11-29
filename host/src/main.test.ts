@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Host, type HostOptions, type HostStatus, parseSupervisorSwitch, startHost } from "./main.ts";
+import { type Host, type HostOptions, type HostStatus, parseRelay, parseSupervisorSwitch, startHost } from "./main.ts";
 
 const fixture = (name: string) => new URL(`./fixtures/${name}.ts`, import.meta.url);
 
@@ -148,5 +148,16 @@ describe("environment", () => {
     expect(parseSupervisorSwitch(undefined, true, true)).toBe("on");
     expect(parseSupervisorSwitch("on", true, true)).toBe("on");
     expect(parseSupervisorSwitch("off", true, true)).toBe("off");
+  });
+});
+
+describe("TOODO_RELAY", () => {
+  test("names relay.toodo.dev when unset, off, or a ws: or wss: origin", () => {
+    expect(parseRelay(undefined)).toBe("wss://relay.toodo.dev");
+    expect(parseRelay("off")).toBe("off");
+    expect(parseRelay("ws://127.0.0.1:8787")).toBe("ws://127.0.0.1:8787");
+    expect(parseRelay("wss://relay.example.com/")).toBe("wss://relay.example.com");
+    expect(() => parseRelay("https://relay.toodo.dev")).toThrow("TOODO_RELAY must be");
+    expect(() => parseRelay("wss://relay.toodo.dev/v1")).toThrow("TOODO_RELAY must be");
   });
 });

@@ -111,6 +111,11 @@ export class RemoteAccess {
     return { ...this.#state, service: this.options.service };
   }
 
+  /** The machine token while remote access is on: the relay uplink proves this machine's toodo.dev link with it. */
+  relayToken(): string | null {
+    return this.#saved?.enabled === true ? this.#saved.machineToken : null;
+  }
+
   /** Turns the connector back on after a restart when it was on. */
   async resume(): Promise<void> {
     if (this.#saved?.enabled) await this.#enable(this.#generation).catch(() => undefined);
