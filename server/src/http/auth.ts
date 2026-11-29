@@ -3,6 +3,7 @@
 // out.
 
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { DeviceId } from "../domain/device.ts";
 import { CommandError } from "../commands/errors.ts";
 
@@ -159,6 +160,31 @@ export function peerAddress(address: string | null): string {
   if (address === null) return "0.0.0.0";
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
   return mapped === null ? address : mapped[1]!;
+}
+
+/** Whether `address` is a loopback address, an IPv4 one mapped into IPv6 included. */
+export function isLoopback(address: string | null): boolean {
+  if (address === null) return false;
+  const ip = address.toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+  return /^127\.\d+\.\d+\.\d+$/.test(ip) || ip === "::1" || ip === "0:0:0:0:0:0:0:1";
+}
+
+/** The address requests on the tunnel port share when the connector forwards none. */
+export const UNKNOWN_TUNNEL_CLIENT = "tunnel";
+
+/**
+ * The client a request on the tunnel port comes from, as the connector on this machine
+ * forwards it: `CF-Connecting-IP` (cloudflared), else the last `X-Forwarded-For` entry, the one
+ * the connector added. Only the tunnel port reads these headers: on the main port a client
+ * could send them itself. A request without a usable address shares one address with every
+ * other such request.
+ */
+export function tunnelClient(headers: Headers): string {
+  const connecting = headers.get("cf-connecting-ip")?.trim();
+  if (connecting !== undefined && isIP(connecting) !== 0) return peerAddress(connecting);
+  const forwarded = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  if (forwarded !== undefined && isIP(forwarded) !== 0) return peerAddress(forwarded);
+  return UNKNOWN_TUNNEL_CLIENT;
 }
 
 /** `429` for an address that is locked out for `waitMs`, with `Retry-After` in whole

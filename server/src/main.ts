@@ -12,7 +12,7 @@ import { storageMessage } from "./commands/errors.ts";
 import { AccessVerifier, httpKeySource } from "./http/access.ts";
 import { type Config, configFromEnv, type Listen } from "./http/config.ts";
 import { EventLog } from "./http/event-log.ts";
-import { peerAddress } from "./http/auth.ts";
+import { isLoopback, peerAddress, tunnelClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
@@ -46,6 +46,11 @@ TOODO_DATA_DIR, after a pre-restore backup; stop the running server first.
 
 Environment:
   TOODO_LISTEN    address to listen on (default 127.0.0.1:47616)
+  TOODO_TUNNEL_LISTEN
+                  second address, for a tunnel connector such as cloudflared on
+                  this machine, e.g. 127.0.0.1:47617: requests there count as
+                  remote, by the client address the connector forwards in
+                  CF-Connecting-IP or X-Forwarded-For (unset by default)
   TOODO_DATA_DIR  database, backups, and access tokens
                   (default $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
   TOODO_WEB_DIR   web build of the frontend (\`npm run build\` writes dist-web);
@@ -108,6 +113,8 @@ export const SERVE_OPTIONS = {
  * with {@link SERVE_OPTIONS}. */
 export type Core = {
   readonly fetch: (request: Request, server: Server<undefined>) => Promise<Response>;
+  /** The handler of the tunnel port (`TOODO_TUNNEL_LISTEN`), where no request is local. */
+  readonly tunnelFetch: (request: Request, server: Server<undefined>) => Promise<Response>;
   /** Records the port the core is served on and prints where it serves what. */
   readonly listening: (port: number) => void;
   /** Stops the background work and closes the database; the server has stopped serving. */
@@ -195,11 +202,12 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   });
   return {
     machineJob: (job) => { machineJobs.push(job); },
-    fetch: (request, server) =>
-      handle(request, {
-        peer: peerAddress(server.requestIP(request)?.address ?? null),
-        keepOpen: () => server.timeout(request, 0),
-      }),
+    fetch: (request, server) => {
+      const peer = peerAddress(server.requestIP(request)?.address ?? null);
+      return handle(request, { peer, local: isLoopback(peer), keepOpen: () => server.timeout(request, 0) });
+    },
+    tunnelFetch: (request, server) =>
+      handle(request, { peer: tunnelClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
     listening: (port) => {
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;
       console.log(
@@ -220,13 +228,28 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   };
 }
 
+/** Serves `core` on the tunnel port of `config`, if it has one. */
+export function serveTunnel(config: Config, core: Core): Server<undefined> | null {
+  if (config.tunnelListen === null) return null;
+  const { hostname, port } = config.tunnelListen;
+  const server = Bun.serve({ hostname, port, ...SERVE_OPTIONS, fetch: core.tunnelFetch });
+  console.log(
+    `toodo-server: tunnel port on http://${address({ hostname, port: server.port ?? port })}: requests there count as remote, by the address in CF-Connecting-IP or X-Forwarded-For; point only the tunnel connector at it`,
+  );
+  return server;
+}
+
 async function run(config: Config): Promise<void> {
   const core = await openCore(config);
   const server = Bun.serve({ hostname: config.listen.hostname, port: config.listen.port, ...SERVE_OPTIONS, fetch: core.fetch });
   core.listening(server.port ?? config.listen.port);
+  const tunnel = serveTunnel(config, core);
   const stop = async () => {
     console.log("toodo-server: stopping");
-    await stopServing(server, "toodo-server");
+    await Promise.all([
+      stopServing(server, "toodo-server"),
+      ...(tunnel === null ? [] : [stopServing(tunnel, "toodo-server tunnel port")]),
+    ]);
     await core.close();
     process.exit(0);
   };

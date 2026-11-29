@@ -14,7 +14,7 @@ import { openConnections } from "../storage/database.ts";
 import { Storage } from "../storage/storage.ts";
 import { createDatabase } from "../storage/testing.ts";
 import type { AccessVerifier } from "./access.ts";
-import { peerAddress } from "./auth.ts";
+import { isLoopback, peerAddress, tunnelClient } from "./auth.ts";
 import { EventLog } from "./event-log.ts";
 import { createHandler } from "./server.ts";
 import { Services } from "./services.ts";
@@ -26,6 +26,8 @@ export const AGENT = "agent";
 
 export type TestServer = {
   readonly url: string;
+  /** The same routes on a tunnel port, as `TOODO_TUNNEL_LISTEN` serves them. */
+  readonly tunnelUrl: string;
   readonly dir: string;
   readonly services: Services;
   readonly transport: FakeTransport;
@@ -94,8 +96,15 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     fetch: (request, server) =>
       handle(request, {
         peer: peerAddress(server.requestIP(request)?.address ?? null),
+        local: isLoopback(peerAddress(server.requestIP(request)?.address ?? null)),
         keepOpen: () => server.timeout(request, 0),
       }),
+  });
+  const tunnel = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request, server) =>
+      handle(request, { peer: tunnelClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
   });
   const url = `http://127.0.0.1:${server.port}`;
   const fetchFrom: TestServer["fetch"] = (method, path, init = {}) =>
@@ -106,6 +115,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     });
   return {
     url,
+    tunnelUrl: `http://127.0.0.1:${tunnel.port}`,
     dir,
     services,
     transport,
@@ -127,6 +137,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     },
     close() {
       server.stop(true);
+      tunnel.stop(true);
       connections.close();
     },
   };

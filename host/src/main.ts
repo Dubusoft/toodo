@@ -3,7 +3,7 @@
 import type { Server } from "bun";
 
 import { type Config, configFromEnv } from "../../server/src/http/config.ts";
-import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
+import { type Core, openCore, SERVE_OPTIONS, serveTunnel, stopServing } from "../../server/src/main.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
@@ -123,6 +123,8 @@ if (import.meta.main) {
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
+  // The tunnel port goes to the core alone: the host's own `/api/host` stays on the main port.
+  const tunnel = serveTunnel(config, core);
   const paths = healthcheckPaths(process.env);
   const urls = await readPingFile(paths.pingFile);
   // The core is probed over loopback, whatever address it listens on.
@@ -144,7 +146,7 @@ if (import.meta.main) {
     console.log("HOST_STOPPING");
     // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
     void health?.stop();
-    void host.stop().then(() => core.close()).then(() => {
+    void Promise.all([host.stop(), tunnel && stopServing(tunnel, "toodo tunnel port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
       process.exit(0);
     });

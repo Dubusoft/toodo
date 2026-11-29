@@ -17,6 +17,9 @@ export type Listen = { readonly hostname: string; readonly port: number };
 
 export type Config = {
   readonly listen: Listen;
+  /** The second port, for a tunnel connector on this machine: requests on it count as remote
+   * and are told apart by the client address the connector forwards. */
+  readonly tunnelListen: Listen | null;
   readonly dataDir: string;
   readonly webDir: string | null;
   /** The public HTTPS origin, without a trailing slash. */
@@ -30,12 +33,12 @@ export type Config = {
 };
 
 /** A socket address as Rust's `SocketAddr` parses it: `a.b.c.d:port` or `[v6]:port`. */
-function parseListen(value: string): Listen {
+function parseListen(value: string, name = "TOODO_LISTEN"): Listen {
   const match = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[([0-9A-Fa-f:.]+)\]):(\d{1,5})$/.exec(value);
   const port = Number(match?.[3]);
   const v4 = match?.[1];
   if (match === null || port > 65535 || (v4 !== undefined && v4.split(".").some((part) => Number(part) > 255))) {
-    throw new Error(`TOODO_LISTEN ${debugString(value)} is not an address: invalid socket address syntax`);
+    throw new Error(`${name} ${debugString(value)} is not an address: invalid socket address syntax`);
   }
   return { hostname: v4 ?? match[2]!, port };
 }
@@ -71,6 +74,11 @@ export function parsePublicUrl(value: string): string {
 export function configFromEnv(variable: (name: string) => string | undefined): Config {
   const listenValue = variable("TOODO_LISTEN");
   const listen = listenValue === undefined ? { hostname: "127.0.0.1", port: DEFAULT_PORT } : parseListen(listenValue);
+  const tunnelValue = variable("TOODO_TUNNEL_LISTEN");
+  const tunnelListen = tunnelValue === undefined ? null : parseListen(tunnelValue, "TOODO_TUNNEL_LISTEN");
+  if (tunnelListen !== null && tunnelListen.port === listen.port && tunnelListen.port !== 0) {
+    throw new Error("TOODO_TUNNEL_LISTEN must use another port than TOODO_LISTEN");
+  }
   let dataDir = variable("TOODO_DATA_DIR");
   if (dataDir === undefined) {
     const data = variable("XDG_DATA_HOME");
@@ -106,6 +114,7 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
   }
   return {
     listen,
+    tunnelListen,
     dataDir,
     webDir: variable("TOODO_WEB_DIR") ?? null,
     publicUrl: publicValue === undefined ? null : parsePublicUrl(publicValue),

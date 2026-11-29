@@ -10,7 +10,8 @@ import { tokenHash } from "../http/auth.ts";
 import { ownerKey, parseScopes, READ_SCOPES, type Scopes } from "../oauth/scopes.ts";
 import { oauthCreateGrant, oauthRegisterClient, oauthRevokeGrant } from "../storage/oauth.ts";
 import { CHAT_INSTRUCTIONS, SKILL } from "./instructions.ts";
-import { isLoopback, McpEndpoint, type Backend } from "./mcp.ts";
+import { isLoopback } from "../http/auth.ts";
+import { McpEndpoint, type Backend } from "./mcp.ts";
 import TOOL_LIST from "./tools.json" with { type: "json" };
 import { TOOLS } from "./tools/index.ts";
 
