@@ -238,6 +238,9 @@ describe("oauth routes", () => {
     // Claude's document lists a grant type this server does not issue.
     const claude = { client_id: id, redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token", JWT_BEARER], token_endpoint_auth_method: "none" };
     expect((await authorize(server(claude).s, query(id))).status).toBe(200);
+    // ChatGPT's prefers private_key_jwt and says it can also use none.
+    const chatgpt = { client_id: id, redirect_uris: [REDIRECT], token_endpoint_auth_method: "private_key_jwt", token_endpoint_auth_methods_supported: ["none", "private_key_jwt"] };
+    expect((await authorize(server(chatgpt).s, query(id))).status).toBe(200);
     for (const document of [
       { client_id: "https://other.example/document", redirect_uris: [REDIRECT] },
       { client_id: id, redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_post" },
