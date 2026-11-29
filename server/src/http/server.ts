@@ -8,7 +8,7 @@ import { join, normalize, sep } from "node:path";
 import { deviceId } from "../domain/device.ts";
 import { chatAttachmentId } from "../domain/chat.ts";
 import { CommandError } from "../commands/errors.ts";
-import { isLoopback, McpEndpoint } from "../mcp/mcp.ts";
+import { McpEndpoint } from "../mcp/mcp.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
 import { OAuthServer } from "../oauth/routes.ts";
 import * as attachments from "./attachments.ts";
@@ -17,6 +17,7 @@ import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
 import type { AccessVerifier } from "./access.ts";
 import * as devices from "./devices.ts";
 import { DoriConfigRoutes } from "./dori-config.ts";
+import { PairingCodes } from "./pairing.ts";
 import * as files from "./files.ts";
 import * as machines from "./machines.ts";
 import * as runnerEnroll from "./runner-enroll.ts";
@@ -45,10 +46,15 @@ export type RouterOptions = {
   readonly machineJobs?: machines.MachineJobFeed;
 };
 
-/** What the server tells a request about itself: its address, and that an event stream
- * must not time out. */
+/** What the server tells a request about itself: its address, whether it came from this
+ * machine, and that an event stream must not time out. */
 export type Connection = {
+  /** The client's address: the socket's on the main port, the one the connector forwards on
+   * the tunnel port. Wrong tokens lock this address out. */
   readonly peer: string;
+  /** Whether the request came from this machine itself: a loopback peer on the main port. A
+   * request on the tunnel port never is, though its connector connects over loopback. */
+  readonly local: boolean;
   readonly keepOpen: () => void;
 };
 
@@ -62,6 +68,23 @@ type ApiRoute = (
 ) => Response | Promise<Response>;
 
 const NOT_FOUND = (): Response => new Response(null, { status: 404 });
+
+/** The largest body of the one `/api` request served without a token. */
+const PAIRING_BODY_LIMIT = 4096;
+
+/** The body as text, or `null` once it runs past `limit` bytes, which are all it reads. */
+async function smallBody(request: Request, limit: number): Promise<string | null> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  if (request.body !== null) {
+    for await (const chunk of request.body) {
+      size += chunk.length;
+      if (size > limit) return null;
+      chunks.push(chunk);
+    }
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 function methodNotAllowed(allowed: readonly string[]): Response {
   return new Response(null, { status: 405, headers: { allow: allowed.join(",") } });
@@ -112,6 +135,7 @@ export function createHandler(options: RouterOptions): Handler {
     attempts: new FailedAttempts(),
     access: options.access,
   };
+  const pairing = new PairingCodes();
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
@@ -166,6 +190,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/devices\/([^/]+)\/revoke$/, (_request, caller, [id]) =>
       int(id!, (value) => devices.revoke(services, caller, deviceId(value)))],
     ["GET", /^\/api\/session$/, (_request, caller) => devices.session(caller)],
+    ["POST", /^\/api\/pairing$/, (_request, caller, _params, connection) => devices.pair(pairing, caller, connection.local, services.publicUrl)],
     ["GET", /^\/api\/push$/, (_request, caller) => push.state(services, caller)],
     ["PUT", /^\/api\/push\/subscription$/, async (request, caller) => push.subscribe(services, caller, await request.text())],
     ["DELETE", /^\/api\/push\/subscription$/, (_request, caller) => push.unsubscribe(services, caller)],
@@ -175,7 +200,14 @@ export function createHandler(options: RouterOptions): Handler {
 
   async function api(request: Request, pathname: string, connection: Connection): Promise<Response> {
     // The gate guards every `/api` path: other paths stay 404 (or the web app) rather than
-    // 401, and unknown API paths are 404 behind the token instead of the web app.
+    // 401, and unknown API paths are 404 behind the token instead of the web app. Redeeming a
+    // pairing code is how a device without a token gets one, so it alone is open.
+    if (pathname === "/api/pairing/redeem") {
+      if (request.method !== "POST") return methodNotAllowed(["POST"]);
+      const body = await smallBody(request, PAIRING_BODY_LIMIT);
+      if (body === null) return text(413, `Toodo API: a pairing request is at most ${PAIRING_BODY_LIMIT} bytes.\n`);
+      return devices.redeemPairing(gate, pairing, body, connection.peer);
+    }
     const caller = await devices.requireAccess(gate, request, pathname, connection.peer);
     if (caller instanceof Response) return caller;
     const allowed: string[] = [];
@@ -208,12 +240,12 @@ export function createHandler(options: RouterOptions): Handler {
 
   /** `/mcp` and the agent's chat attachments under it, behind the MCP token. */
   function agent(request: Request, pathname: string, connection: Connection): Response | Promise<Response> {
-    const access = mcp.admit(request, connection.peer);
+    const access = mcp.admit(request, connection.peer, connection.local);
     if (access instanceof Response) return access;
     if (pathname === "/mcp/supervisor-status") {
       // The supervisor Worker of this process, and nothing else: loopback and the MCP token,
       // even in public mode, where chat apps reach /mcp from anywhere.
-      if (access.kind !== "static" || !isLoopback(connection.peer)) return localOnly("the supervisor status is local-only");
+      if (access.kind !== "static" || !connection.local) return localOnly("the supervisor status is local-only");
       if (request.method === "PUT") return supervisorStatus.push(request);
       if (request.method === "GET") return supervisorStatus.count();
       return methodNotAllowed(["GET", "PUT"]);

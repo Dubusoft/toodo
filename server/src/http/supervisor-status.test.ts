@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { SupervisorStatusSnapshot } from "../../../src/lib/supervisor-status.ts";
+import { isLoopback } from "./auth.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { createHandler } from "./server.ts";
 
@@ -76,7 +77,7 @@ describe("supervisor status", () => {
           headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" },
           body: JSON.stringify(snapshot(1)),
         }),
-        { peer, keepOpen: () => {} },
+        { peer, local: isLoopback(peer), keepOpen: () => {} },
       );
     const remote = await request("203.0.113.9");
     expect(remote.status).toBe(409);

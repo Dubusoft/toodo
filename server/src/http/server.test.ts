@@ -440,6 +440,73 @@ describe("devices", () => {
   });
 });
 
+describe("tunnel port", () => {
+  const tunnelFetch = (server: TestServer, method: string, path: string, headers: Record<string, string>, body?: string) =>
+    fetch(`${server.tunnelUrl}${path}`, { method, headers, body });
+
+  test("requests on it are not local, though they come over loopback", async () => {
+    const server = await start();
+    const mcp = await tunnelFetch(server, "POST", "/mcp", { authorization: `Bearer ${AGENT}`, host: "127.0.0.1" }, "{}");
+    expect(mcp.status).toBe(403);
+    expect(await mcp.text()).toContain("Connect through loopback");
+
+    const open = await start({ publicUrl: "https://toodo.example" });
+    const push = (url: string) =>
+      fetch(`${url}/mcp/supervisor-status`, { headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" } });
+    expect((await push(open.tunnelUrl)).status).toBe(409);
+    expect((await push(open.url)).status).toBe(200);
+  });
+
+  test("wrong tokens lock out the forwarded client address alone", async () => {
+    const server = await start();
+    const from = (ip: string, token: string) =>
+      tunnelFetch(server, "GET", "/api/devices", { authorization: `Bearer ${token}`, "cf-connecting-ip": ip });
+    for (let i = 0; i < MAX_FAILURES; i += 1) expect((await from("203.0.113.7", "nope")).status).toBe(401);
+    expect((await from("203.0.113.7", WEB)).status).toBe(429);
+    expect((await from("198.51.100.4", WEB)).status).toBe(200);
+    expect((await server.fetch("GET", "/api/devices", { token: WEB })).status).toBe(200);
+    // Without CF-Connecting-IP, the last X-Forwarded-For entry is the client.
+    const forwarded = await tunnelFetch(server, "GET", "/api/devices", {
+      authorization: `Bearer ${WEB}`,
+      "x-forwarded-for": "203.0.113.7, 192.0.2.1",
+    });
+    expect(forwarded.status).toBe(200);
+  });
+
+  test("a pairing code registers one device, once", async () => {
+    const server = await start();
+    const shown = await server.send("POST", "/api/pairing", WEB, {});
+    expect(shown.status).toBe(201);
+    expect(shown.body.code).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$/);
+
+    const redeem = (code: string) =>
+      tunnelFetch(
+        server,
+        "POST",
+        "/api/pairing/redeem",
+        { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" },
+        JSON.stringify({ code, label: "Phone" }),
+      );
+    const paired = await redeem(shown.body.code.toLowerCase());
+    expect(paired.status).toBe(201);
+    const { device, token } = (await paired.json()) as { device: { label: string; scope: string; current: boolean }; token: string };
+    expect(device).toMatchObject({ label: "Phone", scope: "full", current: true });
+    expect((await tunnelFetch(server, "GET", "/api/session", { authorization: `Bearer ${token}` })).status).toBe(200);
+
+    const again = await redeem(shown.body.code);
+    expect(again.status).toBe(401);
+    expect(await again.text()).toContain("pairing code is wrong, already used, or expired");
+
+    // The phone's device token cannot show codes through the tunnel; a device on the main port can.
+    const fromTunnel = await tunnelFetch(server, "POST", "/api/pairing", { authorization: `Bearer ${token}` });
+    expect(fromTunnel.status).toBe(403);
+    expect((await server.send("POST", "/api/pairing", token, {})).status).toBe(201);
+
+    const big = await tunnelFetch(server, "POST", "/api/pairing/redeem", {}, "x".repeat(5000));
+    expect(big.status).toBe(413);
+  });
+});
+
 test("devices subscribe to push notifications and get a test one", async () => {
   const server = await start();
   const token = (await server.send("POST", "/api/devices", WEB, { label: "Phone" })).body.token as string;

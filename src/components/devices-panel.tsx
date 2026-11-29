@@ -1,10 +1,19 @@
 import { useState } from "react";
+import { renderSVG } from "uqr";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
-import { guessDeviceLabel, listDevices, registerDevice, revokeDevice, type Device } from "@/web/devices";
+import {
+  guessDeviceLabel,
+  listDevices,
+  pairingLink,
+  registerDevice,
+  revokeDevice,
+  showPairingCode,
+  type Device,
+} from "@/web/devices";
 import { setToken } from "@/web/session";
 
 const devicesKey = ["devices"];
@@ -52,6 +61,63 @@ function ThisBrowser({ devices }: { devices: Device[] }) {
   );
 }
 
+/** Shows a one-time code, and a QR code of the link that redeems it, for signing in a new device. */
+function PairDevice() {
+  const { locale, m } = useI18n();
+  const t = m.settings.devicesPanel;
+  const queryClient = useQueryClient();
+  const show = useMutation({ mutationFn: showPairingCode });
+  const pairing = show.data;
+  const link = pairing ? pairingLink(pairing, location.origin) : null;
+  const done = () => {
+    show.reset();
+    void queryClient.invalidateQueries({ queryKey: devicesKey });
+  };
+
+  return (
+    <div className="flex flex-col gap-1">
+      {pairing ? (
+        <div role="group" aria-label={t.pairTitle} className="flex flex-col items-start gap-1.5 rounded-md border p-2">
+          {link && (
+            <>
+              <div
+                role="img"
+                aria-label={t.pairQr}
+                className="size-44 rounded-md bg-white p-2 [&>svg]:size-full"
+                dangerouslySetInnerHTML={{ __html: renderSVG(link, { border: 0 }) }}
+              />
+              <p className="text-muted-foreground">{t.pairScan}</p>
+            </>
+          )}
+          <p className="text-muted-foreground">{link ? t.pairEnter : t.pairNoAddress}</p>
+          <code className="rounded bg-muted px-2 py-1 font-mono text-base tracking-wider">
+            {pairing.code}
+          </code>
+          <p className="text-muted-foreground">{t.pairExpires(formatFull(pairing.expiresAt, locale))}</p>
+          <Button size="sm" variant="secondary" label={t.pairDone} onClick={done} />
+        </div>
+      ) : (
+        <>
+          <p className="text-muted-foreground">{t.pairHelp}</p>
+          <Button
+            changesData
+            size="sm"
+            variant="secondary"
+            className="self-start"
+            label={show.isPending ? t.pairing : t.pair}
+            isDisabled={show.isPending}
+            onClick={() => show.mutate()}
+          />
+        </>
+      )}
+      {show.error && (
+        <p role="alert" className="break-words text-destructive">
+          {show.error.message}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function DeviceRow({ device }: { device: Device }) {
   const { locale, m } = useI18n();
@@ -168,6 +234,7 @@ export function DevicesPanel() {
         </p>
       )}
       {devices.data && <ThisBrowser devices={devices.data} />}
+      {devices.data && <PairDevice />}
       {devices.data && (
         <ul aria-label={t.list} className="flex flex-col gap-2">
           {devices.data.map((device) => (

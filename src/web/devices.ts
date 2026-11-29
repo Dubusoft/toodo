@@ -90,6 +90,62 @@ export async function registerDevice(label: string, access: DeviceAccess = DEFAU
   return ((await response.json()) as { token: string }).token;
 }
 
+/** A one-time code a new device trades for a token of its own, within 5 minutes. */
+export interface PairingCode {
+  code: string;
+  /** When it stops working, in Unix seconds. */
+  expiresAt: number;
+  /** Where a phone opens the app (`TOODO_PUBLIC_URL`), if the server knows it. */
+  publicUrl: string | null;
+}
+
+export async function showPairingCode(): Promise<PairingCode> {
+  return (await (await apiRequest("/api/pairing", { method: "POST" })).json()) as PairingCode;
+}
+
+const PAIR_PREFIX = "#pair=";
+
+/**
+ * The address a phone opens to pair with `code`: the public address if the server has one,
+ * else this page's, unless that is this machine's loopback address, which no phone reaches.
+ */
+export function pairingLink(pairing: PairingCode, origin: string): string | null {
+  const base = pairing.publicUrl ?? origin;
+  const host = new URL(base).hostname;
+  if (host === "localhost" || host === "[::1]" || /^127\./.test(host)) return null;
+  return `${base}/${PAIR_PREFIX}${encodeURIComponent(pairing.code)}`;
+}
+
+/** The pairing code a link opened with `hash` carries, if any; a malformed one carries none. */
+export function pairingCodeIn(hash: string): string | null {
+  if (!hash.startsWith(PAIR_PREFIX)) return null;
+  let code: string;
+  try {
+    code = decodeURIComponent(hash.slice(PAIR_PREFIX.length)).trim();
+  } catch {
+    return null;
+  }
+  return code === "" ? null : code;
+}
+
+export class PairingRejected extends Error {
+  constructor() {
+    super(en.settings.serverAccess.pairingRejected);
+  }
+}
+
+/** Trades a pairing code for this browser's own device token, named `label`. */
+export async function redeemPairingCode(code: string, label: string): Promise<string> {
+  const response = await activeServer.fetch("/api/pairing/redeem", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code, label }),
+  });
+  if (response.status === 401) throw new PairingRejected();
+  if (!response.ok) throw new Error(await failureMessage(response));
+  return ((await response.json()) as { token: string }).token;
+}
+
 export async function revokeDevice(id: number): Promise<Device> {
   const response = await apiRequest(`/api/devices/${id}/revoke`, { method: "POST" });
   return (await response.json()) as Device;

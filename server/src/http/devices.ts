@@ -16,6 +16,11 @@
 //   `{ "device": ..., "token": string }`; the token is shown only this once.
 // - `POST /api/devices/{id}/revoke` revokes a device for good.
 // - `GET /api/session` tells how the request signed in: `{ "via": "token" | "access" }`.
+// - `POST /api/pairing` shows a one-time pairing code, `{ "code": string, "expiresAt":
+//   number, "publicUrl": string | null }`, to the shared token, Access, or a full-access device
+//   on this machine's main port; `publicUrl` is where a phone opens the app, when it is set.
+// - `POST /api/pairing/redeem` with `{ "code": string, "label": string }`, which needs no
+//   token, trades a pending code for a new full-access device, answering as a registration.
 
 import { commandError, invalidInput, rejected } from "../commands/errors.ts";
 import {
@@ -24,6 +29,7 @@ import {
   DeviceLabel,
   DeviceLabelError,
   type DeviceId,
+  type DeviceScope,
   deviceScopeAsStr,
   MAX_LIFETIME_DAYS,
 } from "../domain/device.ts";
@@ -40,9 +46,11 @@ import {
   readOnlyRefused,
   sameSecret,
   tokenHash,
+  text,
   tooMany,
   unauthorized,
 } from "./auth.ts";
+import type { PairingCodes } from "./pairing.ts";
 import { badArguments, READ_COMMANDS } from "./rpc.ts";
 import type { Services } from "./services.ts";
 import { randomToken } from "./tokens.ts";
@@ -146,16 +154,23 @@ export function list(services: Services, caller: Caller): Response {
 
 type NewDevice = { label: string; scope: "full" | "read"; expiresInDays: number | null };
 
-/** The body of `POST /api/devices` as serde reads it, or the message of its rejection. */
-function newDevice(body: string): NewDevice | string {
+/** A JSON object body, or the message of its rejection. */
+function objectBody(body: string, name: string): Record<string, unknown> | string {
   let value: unknown;
   try {
     value = JSON.parse(body);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return "invalid type, expected struct NewDevice";
-  const { label, scope = "full", expiresInDays = DEFAULT_LIFETIME_DAYS } = value as Record<string, unknown>;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return `invalid type, expected struct ${name}`;
+  return value as Record<string, unknown>;
+}
+
+/** The body of `POST /api/devices` as serde reads it, or the message of its rejection. */
+function newDevice(body: string): NewDevice | string {
+  const value = objectBody(body, "NewDevice");
+  if (typeof value === "string") return value;
+  const { label, scope = "full", expiresInDays = DEFAULT_LIFETIME_DAYS } = value;
   if (label === undefined) return "missing field `label`";
   if (typeof label !== "string") return "invalid type, expected a string";
   if (scope !== "full" && scope !== "read") {
@@ -176,28 +191,84 @@ export function register(services: Services, caller: Caller, body: string): Resp
       rejected("only the shared web token or Cloudflare Access can register a device; sign in with it on the new device"),
     );
   }
-  let label: DeviceLabel;
-  try {
-    label = DeviceLabel.parse(asked.label);
-  } catch (error) {
-    if (error instanceof DeviceLabelError) return failed(invalidInput(error.message));
-    throw error;
-  }
+  const label = deviceLabel(asked.label);
+  if (label instanceof Response) return label;
   const lifetime = asked.expiresInDays;
   if (lifetime !== null && !(lifetime >= 1 && lifetime <= MAX_LIFETIME_DAYS)) {
     return failed(
       invalidInput(`expiresInDays must be from 1 to ${MAX_LIFETIME_DAYS}; send null for a token that does not expire`),
     );
   }
+  return issueDevice(services, label, asked.scope === "read" ? "read_only" : "full", lifetime, () => caller);
+}
+
+function deviceLabel(label: string): DeviceLabel | Response {
+  try {
+    return DeviceLabel.parse(label);
+  } catch (error) {
+    if (error instanceof DeviceLabelError) return failed(invalidInput(error.message));
+    throw error;
+  }
+}
+
+/** Registers a device and answers with it and its token, the only time the token is shown;
+ * `viewer` is who the device is shown to. */
+function issueDevice(
+  services: Services,
+  label: DeviceLabel,
+  scope: DeviceScope,
+  lifetimeDays: number | null,
+  viewer: (device: Device) => Caller,
+): Response {
   return answer(() => {
     const token = randomToken();
     const device = createDevice(
       services.storage.db,
-      { label, tokenHash: tokenHash(token), scope: asked.scope === "read" ? "read_only" : "full", lifetimeDays: lifetime },
+      { label, tokenHash: tokenHash(token), scope, lifetimeDays },
       services.storage.now(),
     );
-    return json(201, { device: deviceView(device, caller), token });
+    return json(201, { device: deviceView(device, viewer(device)), token });
   });
+}
+
+/**
+ * A pairing code for a new device. Like a registration it needs the shared token or Access,
+ * except that a full-access device may show one from this machine's main port: that is the
+ * desktop the owner sits at, which could read `web-token` anyway, while a device token taken
+ * elsewhere cannot mint devices through the tunnel.
+ */
+export function pair(codes: PairingCodes, caller: Caller, local: boolean, publicUrl: string | null): Response {
+  if (caller.kind === "device" && !local) {
+    return json(
+      403,
+      rejected(
+        "only the shared web token, Cloudflare Access, or a device on the server's own machine can show a pairing code; show it from there",
+      ),
+    );
+  }
+  return json(201, { ...codes.issue(), publicUrl });
+}
+
+const WRONG_CODE =
+  "Toodo API: the pairing code is wrong, already used, or expired; codes work once, for 5 minutes. Show a new one under Settings > Devices & sign-in on a signed-in device, or sign in with the token in `web-token` in the server's data directory.\n";
+
+/** Trades a pending pairing code for a new full-access device with the default lifetime. A
+ * wrong code counts towards the lockout of `peer`, like a wrong token. */
+export function redeemPairing(gate: Gate, codes: PairingCodes, body: string, peer: string): Response {
+  const wait = gate.attempts.lockedOut(peer);
+  if (wait !== null) return tooMany("API", wait);
+  const value = objectBody(body, "PairingRedemption");
+  if (typeof value === "string") return badArguments(value);
+  const { code, label } = value;
+  if (typeof code !== "string") return badArguments(code === undefined ? "missing field `code`" : "invalid type, expected a string");
+  if (typeof label !== "string") return badArguments(label === undefined ? "missing field `label`" : "invalid type, expected a string");
+  const parsed = deviceLabel(label);
+  if (parsed instanceof Response) return parsed;
+  if (!codes.redeem(code)) {
+    gate.attempts.record(peer);
+    return text(401, WRONG_CODE);
+  }
+  return issueDevice(gate.services, parsed, "full", DEFAULT_LIFETIME_DAYS, (device) => ({ kind: "device", id: device.id }));
 }
 
 export function revoke(services: Services, caller: Caller, id: DeviceId): Response {
