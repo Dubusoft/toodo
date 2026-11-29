@@ -5,13 +5,47 @@
  * request in without a token when the server is configured for it. Every API request bears the
  * token when there is one. A token the server itself rejects is forgotten, so the app asks for it
  * again; a 401 from a proxy in front of the server leaves it alone.
+ *
+ * iOS and iPadOS give an app added to the Home Screen site data of its own: of Safari's, it
+ * gets only the cookies, copied once when it is added. So while Safari there is signed in, the
+ * token is also kept in a host-only cookie, and the installed app, started without a token,
+ * takes it from that cookie. The `__Host-` prefix keeps a sibling `<handle>.toodo.dev` from
+ * setting the cookie for this host; the server never reads it.
  */
 import type { CommandError } from "@/lib/bindings";
 import { LocalizedError } from "@/lib/error-messages";
 import { serverFetch } from "@/web/connection";
+import { isAppleMobile, runsInstalled } from "@/web/install";
 import { activeServer } from "@/web/server";
 
 const STORAGE_KEY = activeServer.key("toodo-server-token");
+
+/** The cookie that carries Safari's token into the app added to the Home Screen. */
+const HANDOFF_COOKIE = "__Host-toodo-token";
+
+/** How long the cookie waits for Toodo to be added to the Home Screen: 30 days. */
+const HANDOFF_SECONDS = 30 * 24 * 60 * 60;
+
+function writeHandoff(value: string, maxAge: number): void {
+  document.cookie = `${HANDOFF_COOKIE}=${encodeURIComponent(value)}; Path=/; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+}
+
+function readHandoff(): string | null {
+  const prefix = `${HANDOFF_COOKIE}=`;
+  const cookie = document.cookie.split("; ").find((entry) => entry.startsWith(prefix));
+  return cookie === undefined ? null : decodeURIComponent(cookie.slice(prefix.length)) || null;
+}
+
+/** The installed app that has no token yet takes the one Safari left in the cookie. */
+function takeHandoff(): void {
+  if (localStorage.getItem(STORAGE_KEY) !== null) return;
+  const token = readHandoff();
+  if (token === null || !runsInstalled()) return;
+  localStorage.setItem(STORAGE_KEY, token);
+  writeHandoff("", 0);
+}
+
+takeHandoff();
 
 /** What `toodo-server`'s own 401 answers for `/api` start with. */
 const SERVER_REJECTION = "Toodo API:";
@@ -31,12 +65,14 @@ export function getToken(): string | null {
 
 export function setToken(token: string): void {
   localStorage.setItem(STORAGE_KEY, token);
+  if (isAppleMobile() && !runsInstalled()) writeHandoff(token, HANDOFF_SECONDS);
   changed();
 }
 
 /** Signs this browser out: forgets the token and that Cloudflare Access signed it in. */
 export function forgetToken(): void {
   localStorage.removeItem(STORAGE_KEY);
+  if (readHandoff() !== null) writeHandoff("", 0);
   throughAccess = false;
   changed();
 }

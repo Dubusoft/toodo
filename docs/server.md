@@ -949,7 +949,11 @@ account, or connector setup of yours. **Settings > Machines & accounts > Remote 
 On the phone, scan the code (it opens the remote address with a one-time
 [pairing code](#devices), so the phone signs in without `web-token`), add Toodo to the
 home screen, and allow notifications. The event stream, Web Push, and the installed app
-work as through any tunnel.
+work as through any tunnel. On an iPhone or iPad the app added to the Home Screen gets
+site data of its own, and of Safari's only the cookies, copied when it is added; so while
+Safari there is signed in, the web app also keeps its token in a host-only
+`__Host-toodo-token` cookie, which the installed app takes once and deletes, and it opens
+signed in. The server never reads that cookie.
 
 What the host does:
 
