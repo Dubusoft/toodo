@@ -239,7 +239,7 @@ A new device can also sign in with a pairing code instead of the shared token, s
 `web-token` never has to be typed on a phone or sent through a tunnel. **Pair a phone**
 under **Devices & sign-in** in Settings (`POST /api/pairing`) shows a code such as
 `7K2M-9QXD-4TRB` and, when the page is open on an address a phone can reach or
-`TOODO_PUBLIC_URL` is set, a QR code of `<address>/#pair=<code>`. Scanning it opens the app
+public mode is on, a QR code of `<address>/#pair=<code>`. Scanning it opens the app
 with the code filled in; elsewhere, **Use a pairing code** on the sign-in form takes it
 typed. The new device gets a full-access device token with the default 90-day lifetime
 (`POST /api/pairing/redeem` with `{ "code": ..., "label": ... }`, the one `/api` request
@@ -552,16 +552,20 @@ The ChatGPT and Claude apps can plan in Toodo as a remote MCP server. They can't
 static `mcp-token`, so they sign in with OAuth instead, and the server owner approves each
 one. This is public mode, and it's off by default.
 
-**Turning it on.** Set `TOODO_PUBLIC_URL` to the origin the apps reach the server at,
-for example `Environment=TOODO_PUBLIC_URL=https://toodo.example.com` in the
+**Turning it on.** [Remote access through toodo.dev](#remote-access-through-toododev) turns
+it on by itself: once this machine holds a handle, the public URL is
+`https://<handle>.toodo.dev`, also while the connector is turned off, so the apps' grants
+keep working when it comes back. It turns on as soon as the machine is approved, without a
+restart. Elsewhere, set `TOODO_PUBLIC_URL` to the origin the apps reach the server at; it
+wins over the handle. For example `Environment=TOODO_PUBLIC_URL=https://toodo.example.com` in the
 [systemd](#systemd) unit. It must be `https://` with no path, query, or fragment (a
 trailing `/` is fine); `http://` is accepted only for `localhost`, `127.0.0.1`, and
 `[::1]`. Anything else stops the server at start with a message naming the expected form.
 
-Without it, nothing changes: the OAuth and discovery paths answer `404`, and `/mcp` accepts
+Without either, nothing changes: the OAuth and discovery paths answer `404`, and `/mcp` accepts
 only the MCP token, only from loopback peers with a loopback `Host`. A request from another
 address gets `403` saying to connect through loopback or an SSH tunnel, or to set
-`TOODO_PUBLIC_URL`. With it, `/mcp` also accepts the public host, and requests may come from
+`TOODO_PUBLIC_URL`. In public mode, `/mcp` also accepts the public host, and requests may come from
 any peer (the tunnel or proxy in front is the peer). Local agents keep using `mcp-token`
 on loopback as before and still see every tool.
 
@@ -581,7 +585,8 @@ with `toodo.write`. `check_criterion` checks a stored manual criterion. An app's
 `initialize` reply and `read_toodo_skill` carry planning instructions for a chat.
 
 **Connecting.** In ChatGPT or Claude, add a custom (remote) MCP connector with the URL
-`https://toodo.example.com/mcp` and OAuth authentication; leave client ID and secret empty,
+`https://<handle>.toodo.dev/mcp` (or `https://toodo.example.com/mcp`; the chat apps card
+under **AI app connections** copies it) and OAuth authentication; leave client ID and secret empty,
 since the app registers itself. The app finds the authorization server from the `401`
 at `/mcp`, which points at `/.well-known/oauth-protected-resource/mcp`. It then opens the
 consent page at `/oauth/authorize` in the browser: it names the app and where it returns
@@ -600,7 +605,7 @@ ends its access and refresh tokens at once, and the app connects again through t
 page. The card shows only in public mode, or while apps approved in an earlier public setup
 still hold a grant; a server without either shows none, since no chat app can connect to it.
 
-The endpoints, all under `TOODO_PUBLIC_URL`:
+The endpoints, all under the public URL:
 
 - `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`:
   protected resource metadata (RFC 9728).
@@ -779,6 +784,10 @@ What the host does:
   token in its environment, and is restarted with a backoff when it exits.
 - `remote-access.json` in the data directory (mode 600) keeps the machine's sign-in, its
   handle, and whether remote access is on, so it comes back on after a restart.
+- Its address is the server's public URL unless `TOODO_PUBLIC_URL` names another, so the
+  ChatGPT and Claude apps connect at `https://<handle>.toodo.dev/mcp` (see
+  [Chat Apps over OAuth](#chat-apps-over-oauth)). Coding agents keep using `/mcp` on
+  loopback with `mcp-token`.
 - **Turn off** stops the connector and drops the hostname's route; the handle stays
   yours. **Sign this machine out** also ends the machine's sign-in on toodo.dev.
   Releasing the handle on toodo.dev (or a suspension for abuse) takes the address down

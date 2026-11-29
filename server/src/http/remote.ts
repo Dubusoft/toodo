@@ -15,6 +15,17 @@ export type RemoteBridge = {
   readonly change: (op: RemoteOp) => Promise<RemoteAccessView>;
 };
 
+/** Public mode's origin: `configured` (`TOODO_PUBLIC_URL`) when set, else the address remote
+ * access gave this machine, `https://<handle>.<suffix>`, while it holds a handle, whether or not
+ * the connector runs right now; `null` otherwise. Chat apps reach the server at that address, so
+ * its OAuth server answers there. */
+export function publicOrigin(configured: string | null, bridge: RemoteBridge | undefined): string | null {
+  if (configured !== null) return configured;
+  const view = bridge?.view();
+  if (view === undefined || view.state === "off" || view.state === "connecting") return null;
+  return view.url;
+}
+
 const REQUEST_LIMIT = 1024;
 
 const NOT_FOUND = (): Response => new Response(null, { status: 404 });

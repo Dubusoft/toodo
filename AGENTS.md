@@ -167,7 +167,9 @@ Layout:
   - `server/src/mcp/`: the MCP server on `/mcp` (`McpEndpoint` in
     `mcp.ts`): loopback peers that bear the MCP token reach it, with the `401` answers and the
     lockout of `server/src/http/auth.ts`, and the agent's chat attachments are served on
-    `/mcp/attachments`. In public mode (`TOODO_PUBLIC_URL`) chat apps also reach it from
+    `/mcp/attachments`. In public mode (`TOODO_PUBLIC_URL`, else the address of remote access
+    through toodo.dev once the machine holds a handle, `publicOrigin` in
+    `server/src/http/remote.ts`) chat apps also reach it from
     anywhere with an OAuth access token; they get the chat instructions and only the tools
     their grant's scopes allow (`oauthRefusal` in `protocol.ts`), and no chat attachments.
     `protocol.ts` answers as the Rust server's `rmcp` stateless JSON transport does, for

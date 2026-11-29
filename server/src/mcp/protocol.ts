@@ -531,16 +531,17 @@ function failure(error: unknown): CommandError {
 /** The MCP endpoint: answers one request to `/mcp`, which the guard let through. */
 export class McpService {
   readonly #backend: Backend;
-  readonly #allowedHosts: readonly string[];
+  /** The `Host` values answered now: public mode can start while the server runs. */
+  readonly #allowedHosts: () => readonly string[];
 
-  constructor(backend: Backend, allowedHosts: readonly string[] = ["localhost", "127.0.0.1", "::1"]) {
+  constructor(backend: Backend, allowedHosts: () => readonly string[] = () => ["localhost", "127.0.0.1", "::1"]) {
     this.#backend = backend;
     this.#allowedHosts = allowedHosts;
   }
 
   async handle(request: Request, access: Access): Promise<Response> {
     try {
-      checkHost(request, this.#allowedHosts);
+      checkHost(request, this.#allowedHosts());
       if (request.method !== "POST") {
         return text(405, "Method Not Allowed", { allow: "POST" });
       }

@@ -230,15 +230,22 @@ export function createHandler(options: RouterOptions): Handler {
   }
 
   const mcp = new McpEndpoint(services, { mcp: options.mcpToken, web: options.webToken });
-  const oauth =
-    services.publicUrl === null
-      ? null
-      : new OAuthServer({
-          issuer: services.publicUrl,
-          webToken: options.webToken,
-          storage: services.storage,
-          fetcher: options.clientMetadata,
-        });
+  /** The authorization server of the public URL now, made again when that URL changes (remote
+   * access gets its address while the server runs); `null` outside public mode. */
+  let oauthServer: OAuthServer | null = null;
+  const oauth = (): OAuthServer | null => {
+    const issuer = services.publicUrl;
+    if (issuer === null) return null;
+    if (oauthServer?.issuer !== issuer) {
+      oauthServer = new OAuthServer({
+        issuer,
+        webToken: options.webToken,
+        storage: services.storage,
+        fetcher: options.clientMetadata,
+      });
+    }
+    return oauthServer;
+  };
 
   /** Chat apps signed in over OAuth may not use the chat, like its MCP tools: it is for the
    * agent with the MCP token. */
@@ -276,10 +283,11 @@ export function createHandler(options: RouterOptions): Handler {
     if (pathname.startsWith("/api/")) return api(request, pathname, connection);
     if (pathname === "/mcp" || pathname.startsWith("/mcp/")) return agent(request, pathname, connection);
     if (pathname.startsWith(runnerEnroll.ENROLL_PREFIX)) return runnerEnroll.route(machineBridge, request, pathname);
-    if (oauth === null) {
+    const authorization = oauth();
+    if (authorization === null) {
       if (pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/")) return NOT_FOUND();
     } else {
-      const answer = oauth.route(request, pathname, connection.peer);
+      const answer = authorization.route(request, pathname, connection.peer);
       if (answer !== null) return answer;
     }
     return options.webDir === null ? NOT_FOUND() : staticFile(options.webDir, pathname, request.method);

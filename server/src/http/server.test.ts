@@ -11,6 +11,8 @@ import { AccessVerifier, parseAccessConfig } from "./access.ts";
 import { MAX_FAILURES } from "./auth.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
+import type { RemoteBridge } from "./remote.ts";
+import type { RemoteAccessView } from "../../../src/lib/remote-access.ts";
 
 let servers: TestServer[] = [];
 
@@ -455,6 +457,39 @@ describe("tunnel port", () => {
       fetch(`${url}/mcp/supervisor-status`, { headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" } });
     expect((await push(open.tunnelUrl)).status).toBe(409);
     expect((await push(open.url)).status).toBe(200);
+  });
+
+  test("remote access's address turns on public mode once the machine holds a handle", async () => {
+    let view: RemoteAccessView = { state: "off", service: "https://toodo.dev" };
+    const remote: RemoteBridge = { view: () => view, change: async () => view };
+    const server = await start({ remote });
+    const metadata = () =>
+      tunnelFetch(server, "GET", "/.well-known/oauth-protected-resource/mcp", { host: "qa.toodo.dev" });
+    const anonymous = () =>
+      tunnelFetch(server, "POST", "/mcp", { host: "qa.toodo.dev", "content-type": "application/json" }, "{}");
+    expect((await metadata()).status).toBe(404);
+    expect((await anonymous()).status).toBe(403);
+
+    // Approved on toodo.dev while the server runs: chat apps can sign in at once.
+    view = { state: "online", handle: "qa", url: "https://qa.toodo.dev", service: "https://toodo.dev" };
+    const resource: any = await (await metadata()).json();
+    expect(resource.resource).toBe("https://qa.toodo.dev/mcp");
+    expect(resource.authorization_servers).toEqual(["https://qa.toodo.dev"]);
+    const challenge = await anonymous();
+    expect(challenge.status).toBe(401);
+    expect(challenge.headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="https://qa.toodo.dev/.well-known/oauth-protected-resource/mcp"',
+    );
+    // A stopped connector keeps the address, so grants and their issuer stay the same.
+    view = { state: "stopped", handle: "qa", url: "https://qa.toodo.dev", service: "https://toodo.dev" };
+    expect((await metadata()).status).toBe(200);
+    const apps = await server.send("POST", "/api/rpc/list_connected_apps", WEB, {});
+    expect(apps.body.publicMcpUrl).toBe("https://qa.toodo.dev/mcp");
+
+    // TOODO_PUBLIC_URL wins over the handle.
+    const configured = await start({ publicUrl: "https://toodo.example", remote });
+    const own: any = await (await configured.fetch("GET", "/.well-known/oauth-protected-resource/mcp")).json();
+    expect(own.resource).toBe("https://toodo.example/mcp");
   });
 
   test("wrong tokens lock out the forwarded client address alone", async () => {

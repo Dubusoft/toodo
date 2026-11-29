@@ -19,6 +19,7 @@ import { EventLog } from "./event-log.ts";
 import { createHandler } from "./server.ts";
 import { Services } from "./services.ts";
 import type { MachineBridge, MachineJobFeed } from "./machines.ts";
+import { publicOrigin, type RemoteBridge } from "./remote.ts";
 import type { ScheduleBridge } from "./supervisor-schedules.ts";
 
 export const WEB = "web";
@@ -52,6 +53,8 @@ export type TestServerOptions = {
   /** Settings > Machines & accounts, as the host hands it over, and the jobs the supervisor sends. */
   machines?: MachineBridge;
   machineJobs?: MachineJobFeed;
+  /** Remote access through toodo.dev, as the host hands it over. */
+  remote?: RemoteBridge;
 };
 
 const noClientMetadata: ClientMetadataFetcher = async (url) => {
@@ -67,7 +70,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
   const services = new Services({
     storage: new Storage(connections.writer),
     reader: new Storage(connections.reader),
-    publicUrl: options.publicUrl ?? null,
+    publicUrl: () => publicOrigin(options.publicUrl ?? null, options.remote),
     backups: Backups.load(dir),
     events: new EventLog("ab12"),
     mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null },
@@ -89,6 +92,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.machineJobs ? { machineJobs: options.machineJobs } : {}),
+    ...(options.remote ? { remote: options.remote } : {}),
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
