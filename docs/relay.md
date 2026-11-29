@@ -173,7 +173,8 @@ The client numbers its streams from 1 and keeps at most 100 open. A request with
 with its REQUEST; any other request sends its body as BODY frames and END. The host answers with RESPONSE, BODY
 frames as the response is written, and END, so a server-sent event stream arrives event by event. Bodies pass as the
 host's server wrote them, compressed or not. A client that stops reading a response sends RESET, which aborts the
-request on the host.
+request on the host. Frames are acknowledged as they arrive, so neither side lets more than 4 MiB of one body wait
+unread: past that it resets the stream.
 
 ### Web Push
 

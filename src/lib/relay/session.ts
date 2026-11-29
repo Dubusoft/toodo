@@ -179,6 +179,12 @@ abstract class Channel {
   }
 }
 
+/**
+ * The most of one body a side holds unread. Frames are acknowledged as they arrive, so the window does not bound what
+ * a reader that stopped reading leaves queued; past this the stream is reset instead.
+ */
+const MAX_UNREAD_BYTES = 4 * 1024 * 1024;
+
 /** A body that arrives in BODY frames: a stream the reader pulls from, fed as frames come. */
 class IncomingBody {
   readonly stream: ReadableStream<Uint8Array<ArrayBuffer>>;
@@ -186,19 +192,27 @@ class IncomingBody {
   #done = false;
 
   constructor(onCancel: () => void) {
-    this.stream = new ReadableStream({
-      start: (controller) => {
-        this.#controller = controller;
+    this.stream = new ReadableStream<Uint8Array<ArrayBuffer>>(
+      {
+        start: (controller) => {
+          this.#controller = controller;
+        },
+        cancel: () => {
+          this.#done = true;
+          onCancel();
+        },
       },
-      cancel: () => {
-        this.#done = true;
-        onCancel();
-      },
-    });
+      { highWaterMark: 0, size: (chunk?: Uint8Array<ArrayBuffer>) => chunk?.byteLength ?? 0 },
+    );
   }
 
-  push(chunk: Uint8Array): void {
-    if (!this.#done) this.#controller.enqueue(chunk.slice());
+  /** Queues a chunk for the reader; false, with the stream failed, once more than {@link MAX_UNREAD_BYTES} are unread. */
+  push(chunk: Uint8Array): boolean {
+    if (this.#done) return true;
+    this.#controller.enqueue(chunk.slice());
+    if ((this.#controller.desiredSize ?? 0) >= -MAX_UNREAD_BYTES) return true;
+    this.fail(new Error("the body was not read in time"));
+    return false;
   }
 
   end(): void {
@@ -309,7 +323,10 @@ export class ClientSession extends Channel {
         return;
       }
       case Frame.Body:
-        stream.body?.push(parsed.payload);
+        if (stream.body?.push(parsed.payload) === false) {
+          stream.reject(new Error("the response body was not read in time"));
+          this.#reset(parsed.id, "the response body was not read in time");
+        }
         return;
       case Frame.End:
         stream.body?.end();
@@ -447,7 +464,11 @@ export class HostSession extends Channel {
         return;
       }
       case Frame.Body:
-        stream?.body?.push(parsed.payload);
+        if (stream !== undefined && stream.body?.push(parsed.payload) === false) {
+          this.#streams.delete(parsed.id);
+          stream.abort.abort();
+          void this.sendFrame(Frame.Reset, parsed.id, utf8("the request body was not read in time")).catch(() => undefined);
+        }
         return;
       case Frame.End:
         if (stream !== undefined) {

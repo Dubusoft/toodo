@@ -113,6 +113,18 @@ describe("relay sessions", () => {
     await aborted;
   });
 
+  it("resets a request whose body the host leaves unread past its buffer", async () => {
+    let aborted!: Promise<void>;
+    const { client } = await pair(async (_head, _body, signal) => {
+      aborted = new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return new Promise<Response>(() => undefined);
+    });
+    await client.handshake();
+    const failure = await client.fetch({ method: "POST", path: "/upload", body: new Uint8Array(5 * 1024 * 1024) }).catch((error: unknown) => error);
+    expect(String(failure)).toContain("not read in time");
+    await aborted;
+  });
+
   it("refuses a host whose identity is not the id the client asked for", async () => {
     const other = await hostIdOf(ed25519.getPublicKey(ed25519.utils.randomSecretKey()));
     const { client } = await pair(echo, { hostId: other });
