@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Packages a `toodo` binary of scripts/build-binary.sh as the release asset of one platform:
-#   OUT_DIR/toodo-v<version>-<platform>.tar.gz          bin/toodo, the web app as web/, and
-#                                                       LICENSE and NOTICE.md (Dori's notice)
+#   OUT_DIR/toodo-v<version>-<platform>.tar.gz          bin/toodo, the web app as web/, Dori's
+#                                                       source as dori-src/ (scripts/stage-dori.ts),
+#                                                       and LICENSE and NOTICE.md (Dori's notice)
 #   OUT_DIR/toodo-v<version>-<platform>.tar.gz.sha256   `sha256sum` line for it
 # WEB_DIR is the web build (`npm run build` writes dist-web). PLATFORM is the one the binary
 # was built for (see scripts/build-binary.sh). The version comes from `toodo --version`, or
@@ -45,12 +46,13 @@ chmod 755 "$stage/bin/toodo"
 cp -R "$web_dir" "$stage/web"
 cp "$root/LICENSE" "$stage/LICENSE"
 cp "$root/dori/NOTICE.md" "$stage/NOTICE.md"
+bun "$root/scripts/stage-dori.ts" "$stage/dori-src" >/dev/null
 if tar --version 2>/dev/null | grep 'GNU tar' >/dev/null; then
   owner=(--owner=0 --group=0 --numeric-owner)
 else
   owner=(--uid 0 --gid 0)
 fi
-tar -C "$stage" -czf "$out_dir/$name.tar.gz" "${owner[@]}" bin web LICENSE NOTICE.md
+tar -C "$stage" -czf "$out_dir/$name.tar.gz" "${owner[@]}" bin web dori-src LICENSE NOTICE.md
 if command -v sha256sum >/dev/null 2>&1; then
   sha256=(sha256sum)
 else

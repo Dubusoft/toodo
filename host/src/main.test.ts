@@ -138,9 +138,15 @@ describe("environment", () => {
     expect(() => parseSupervisorSwitch("0")).toThrow("TOODO_SUPERVISOR must be on or off");
   });
 
-  test("a compiled binary runs without the supervisor and refuses TOODO_SUPERVISOR=on", () => {
+  test("a compiled binary without Dori runs without the supervisor and refuses TOODO_SUPERVISOR=on", () => {
     expect(parseSupervisorSwitch(undefined, true)).toBe("off");
     expect(parseSupervisorSwitch("off", true)).toBe("off");
-    expect(() => parseSupervisorSwitch("on", true)).toThrow("needs Toodo run from a checkout");
+    expect(() => parseSupervisorSwitch("on", true)).toThrow("needs Dori set up with this release");
+  });
+
+  test("a compiled binary with Dori set up runs the supervisor unless TOODO_SUPERVISOR=off", () => {
+    expect(parseSupervisorSwitch(undefined, true, true)).toBe("on");
+    expect(parseSupervisorSwitch("on", true, true)).toBe("on");
+    expect(parseSupervisorSwitch("off", true, true)).toBe("off");
   });
 });

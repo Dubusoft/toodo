@@ -2,7 +2,8 @@
 // `toodo` binary in `bin/` with the web app in `web/`, is copied to ~/.local/lib/toodo and runs `toodo serve` as a
 // systemd user service on Linux, a launchd agent on macOS, or a background process with a pid file where neither is
 // available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
-// directory in ~/.config/toodo/data-dir, which `toodo` of a checkout reads as well.
+// directory in ~/.config/toodo/data-dir, which `toodo` of a checkout reads as well. With --with-dori it also sets up
+// Dori from the bundle's dori-src/ (host/src/dori-install.ts), and the service runs the supervisor.
 import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -11,6 +12,7 @@ import { parseArgs } from "node:util";
 
 import { configFromEnv, type Listen } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
+import { DORI_SRC, type DoriSetup, installDori, registerMcp } from "./dori-install.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 export type Ran = { readonly code: number; readonly out: string };
@@ -41,7 +43,14 @@ export const paths = (env: Env): Paths => {
   };
 };
 
-export type Install = { readonly manager: Manager; readonly listen: string; readonly dataDir: string; readonly lib: string };
+export type Install = {
+  readonly manager: Manager;
+  readonly listen: string;
+  readonly dataDir: string;
+  readonly lib: string;
+  /** Set when Dori is installed with this release; the service then runs the supervisor (host/src/main.ts). */
+  readonly dori?: DoriSetup;
+};
 
 const readText = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
 
@@ -70,6 +79,7 @@ const environment = (install: Install): [string, string][] => [
   ["TOODO_DATA_DIR", install.dataDir],
   ["TOODO_LISTEN", install.listen],
   ["TOODO_WEB_DIR", join(install.lib, "web")],
+  ...(install.dori ? [["DORI_BUN", install.dori.bun], ["PATH", install.dori.path]] as [string, string][] : []),
 ];
 
 const quoteUnit = (value: string): string => (/[\s"\\]/.test(value) ? `"${value.replace(/["\\]/g, "\\$&")}"` : value);
@@ -151,6 +161,7 @@ export const copyBundle = (exe: string, lib: string): void => {
   cpSync(exe, join(staged, "bin", "toodo"));
   chmodSync(join(staged, "bin", "toodo"), 0o755);
   cpSync(join(bundle, "web"), join(staged, "web"), { recursive: true });
+  if (existsSync(join(bundle, DORI_SRC))) cpSync(join(bundle, DORI_SRC), join(staged, DORI_SRC), { recursive: true });
   for (const file of ["LICENSE", "NOTICE.md"]) if (existsSync(join(bundle, file))) cpSync(join(bundle, file), join(staged, file));
   const old = `${lib}.old`;
   rmSync(old, { recursive: true, force: true });
@@ -253,7 +264,7 @@ const waitHealthy = async (d: Deps, base: string): Promise<string | undefined> =
 const logHint = (install: Install): string =>
   install.manager === "systemd" ? `journalctl --user -u ${UNIT}` : `the log ${join(install.dataDir, "server.log")}`;
 
-const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
+const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--with-dori | --without-dori] [--no-service] [--no-mcp]
        toodo start | stop | restart | status
        toodo serve
        toodo --version | --help
@@ -270,6 +281,11 @@ Commands:
                                  sign-in page from the network
              --data-dir DIR      database, backups, and tokens (default
                                  $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
+             --with-dori         also set up Dori, Toodo's executor: installs bun, hc, and
+                                 omo, connects omo to this server over MCP, and runs the
+                                 Dori supervisor in the service (needs git)
+             --without-dori      run Toodo alone; without either flag init keeps the
+                                 choice of the previous init (Toodo alone the first time)
              --no-mcp            do not print how to connect coding agents over MCP
   start    start the installed server
   stop     stop it
@@ -292,10 +308,13 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
       "data-dir": { type: "string" },
       "no-service": { type: "boolean", default: false },
       "no-mcp": { type: "boolean", default: false },
+      "with-dori": { type: "boolean", default: false },
+      "without-dori": { type: "boolean", default: false },
     },
     strict: true,
   });
   if (values.port !== undefined && values.listen !== undefined) throw new Error("use either --port or --listen");
+  if (values["with-dori"] && values["without-dori"]) throw new Error("use either --with-dori or --without-dori");
   if (values.port !== undefined && !/^\d+$/.test(values.port)) throw new Error(`--port takes a port number, got ${JSON.stringify(values.port)}`);
   const p = paths(d.env);
   const previous = readInstall(p);
@@ -307,7 +326,8 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     return d.env[name];
   });
   const manager = await pickManager(d, values["no-service"]);
-  const install: Install = { manager, listen: listenText(config.listen), dataDir: resolve(config.dataDir), lib: p.lib };
+  const base: Install = { manager, listen: listenText(config.listen), dataDir: resolve(config.dataDir), lib: p.lib };
+  const withDori = values["with-dori"] || (!values["without-dori"] && previous?.dori !== undefined);
 
   for (const file of [p.unit, p.plist]) {
     const text = readText(file);
@@ -319,14 +339,21 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   if (legacy) {
     throw new Error(`${legacy} runs Toodo 1.x; move its data over and remove it first (docs/releases/v2.0.0.md, "Upgrading from 1.x")`);
   }
+  if (withDori && !existsSync(join(resolve(dirname(d.exe), ".."), DORI_SRC)) && !existsSync(join(p.lib, DORI_SRC))) {
+    throw new Error(`this release carries no Dori (no ${DORI_SRC}/ beside bin/toodo); run toodo init --without-dori`);
+  }
   if (previous) await stop(d, previous).catch((e: unknown) => { d.log(`toodo: stopping the previous server: ${e instanceof Error ? e.message : String(e)}`); });
-  const base = localUrl(install.listen);
-  if ((await healthProblem(d, base)) === undefined) {
-    throw new Error(`a server already answers on ${base}; stop it, or pick another address with --port or --listen`);
+  const url = localUrl(base.listen);
+  if ((await healthProblem(d, url)) === undefined) {
+    throw new Error(`a server already answers on ${url}; stop it, or pick another address with --port or --listen`);
   }
 
   d.log(`Installing Toodo ${VERSION} to ${p.lib}`);
   copyBundle(d.exe, p.lib);
+  // Toodo is started either way: a Dori that could not be set up leaves it running alone, and init exits 1.
+  let doriFailure: string | undefined;
+  const dori = withDori ? await installDori(d, p.lib).catch((e: unknown) => { doriFailure = e instanceof Error ? e.message : String(e); return undefined; }) : undefined;
+  const install: Install = dori ? { ...base, dori } : base;
   mkdirSync(install.dataDir, { recursive: true, mode: 0o700 });
   writeAtomic(join(p.config, "data-dir"), `${install.dataDir}\n`);
   writeAtomic(join(p.config, "install.json"), `${JSON.stringify(install, null, 2)}\n`);
@@ -338,24 +365,35 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const how = manager === "systemd" ? `the systemd user service ${UNIT}` : manager === "launchd" ? `the launchd agent ${LAUNCHD_LABEL}` : "a background process";
   d.log(`Starting it as ${how}`);
   await start(d, install);
-  const problem = await waitHealthy(d, base);
+  const problem = await waitHealthy(d, url);
   if (problem !== undefined) {
     d.log(`toodo: the server did not come up: ${problem}; see ${logHint(install)}`);
     return 1;
   }
+  const mcp = install.dori ? registerMcp(d, url, install.dataDir) : undefined;
+  // Dori reaches the server at the default address with the tokens of the default data directory (its tunables).
+  const home = d.env.HOME || homedir();
+  if (install.dori && (install.listen !== "127.0.0.1:47616" || install.dataDir !== join(home, ".local", "share", "toodo-server"))) {
+    d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${join(home, ".local", "share", "toodo-server")}; with another address or data directory its chat and task updates do not reach this one`);
+  }
   const lines = [
     "",
-    `Toodo ${VERSION} is running on ${base}`,
-    `  Web app: ${base}/ (sign in with the token in ${join(install.dataDir, "web-token")})`,
+    `Toodo ${VERSION} is running on ${url}`,
+    `  Web app: ${url}/ (sign in with the token in ${join(install.dataDir, "web-token")})`,
     `  Remote access from your phone: "Turn on remote access" in the web app's Settings (Set up Dori)`,
     `  Data: ${install.dataDir}`,
+    install.dori
+      ? `  Dori: on; omo reaches this server over MCP (${mcp ?? `no ${join(install.dataDir, "mcp-token")} yet: run toodo init again once the server wrote it`}). Sign in an AI account in Settings > Machines & accounts, then write to Dori in the chat`
+      : doriFailure !== undefined
+        ? `  Dori: could not be set up (${doriFailure}); Toodo runs without it. Run toodo init --with-dori again once that is fixed`
+        : "  Dori: off; turn it on with toodo init --with-dori (or run install.sh again)",
   ];
   if (manager === "systemd" && (await d.run(["loginctl", "show-user", d.env.USER ?? "", "--property=Linger"])).out.trim() !== "Linger=yes") {
     lines.push(`  The service stops when you log out; keep it running with: loginctl enable-linger ${d.env.USER ?? "$USER"}`);
   }
-  if (!values["no-mcp"]) lines.push("", ...mcpHint(base, install.dataDir));
+  if (!values["no-mcp"]) lines.push("", ...mcpHint(url, install.dataDir));
   for (const line of lines) d.log(line);
-  return 0;
+  return doriFailure === undefined ? 0 : 1;
 };
 
 const installed = (d: Deps): Install => {
