@@ -21,7 +21,7 @@
   "d1_databases": [{
     "binding": "DB",
     "database_name": "toodo-remote",
-    "database_id": "REPLACE_WITH_D1_ID",
+    "database_id": "73ca1acd-1d54-4d3b-ac0c-a69a4bbf755c",
     "migrations_dir": "./migrations"
   }],
   "vars": {
