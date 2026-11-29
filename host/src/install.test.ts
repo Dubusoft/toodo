@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { VERSION } from "../../server/src/http/version.ts";
-import { type Deps, init, type Install, localUrl, MARKER, paths, renderPlist, renderUnit } from "./install.ts";
+import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
+import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit } from "./install.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };
 
@@ -48,6 +49,13 @@ describe("service files", () => {
     expect(unit).toContain("ExecStart=/home/me/.local/lib/toodo/bin/toodo serve");
     expect(unit).toContain('Environment="TOODO_DATA_DIR=/home/me/data dir"');
     expect(unit).toContain("Environment=TOODO_WEB_DIR=/home/me/.local/lib/toodo/web");
+    expect(unit).not.toContain("DORI_BUN");
+  });
+
+  test("with Dori the service runs with Dori's bun and the PATH of its tools", () => {
+    const unit = renderUnit({ ...INSTALL, dori: { bun: "/home/me/.local/lib/toodo-bun/bin/bun", path: "/home/me/.local/lib/toodo-bun/bin:/home/me/.local/bin:/usr/bin" } });
+    expect(unit).toContain("Environment=DORI_BUN=/home/me/.local/lib/toodo-bun/bin/bun");
+    expect(unit).toContain("Environment=PATH=/home/me/.local/lib/toodo-bun/bin:/home/me/.local/bin:/usr/bin");
   });
 
   test("the plist runs the same command and logs to the data directory", () => {
@@ -90,5 +98,97 @@ describe("init", () => {
     });
     expect(readFileSync(join(p.config, "data-dir"), "utf8")).toBe(`${data()}\n`);
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47998`);
+  });
+});
+
+describe("init with Dori", () => {
+  /** `deps` with Dori's source in the bundle, an MCP token in `home/data`, and a `run` that answers `answer`. */
+  const doriDeps = (answer: (argv: readonly string[]) => { code: number; out: string } | undefined, lines: string[], ran: string[][]): Deps => {
+    const d = deps(() => existsSync(join(home, "data", "server.pid")), lines);
+    const scripts = join(home, "bundle", "dori-src", "dori", "skills", "dori-mode", "scripts");
+    mkdirSync(join(scripts, "src"), { recursive: true });
+    writeFileSync(join(scripts, "package.json"), "{}");
+    writeFileSync(join(scripts, "src", "cli.ts"), "");
+    mkdirSync(join(home, "data"), { recursive: true });
+    writeFileSync(join(home, "data", "mcp-token"), "mcp-secret\n");
+    mkdirSync(join(home, ".omo", "agent"), { recursive: true });
+    writeFileSync(join(home, ".omo", "agent", "mcp.json"), JSON.stringify({ mcpServers: { figma: { type: "http", url: "https://figma.example/mcp" } } }));
+    const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
+    return {
+      ...d,
+      env: { HOME: home, PATH: "/usr/bin:/bin" },
+      run: async (argv) => {
+        ran.push([...argv]);
+        const answered = answer(argv);
+        if (answered) return answered;
+        if (argv[0] === "git") return { code: 0, out: "git version 2.50.0" };
+        if (argv[0] === bun && argv[1] === "--version") return { code: 0, out: `${Bun.version}\n` };
+        if (argv[0] === bun && argv[1] === "install") return { code: 0, out: "" };
+        if (argv[0] === "env" && argv[2] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nDOCTOR ok=40 warn=2 fail=1\n" };
+        if (argv[0] === join(home, ".local", "bin", "hc")) return { code: 0, out: `hc ${HC_VERSION}\n` };
+        if (argv[0] === join(home, ".local", "bin", "omo")) return { code: 0, out: `omo ${OMO_VERSION} (engine: senpi)\n` };
+        return { code: 1, out: `unexpected ${argv.join(" ")}` };
+      },
+    };
+  };
+
+  test("sets Dori up from the bundle, records its bun, and connects omo to the server over MCP", async () => {
+    const lines: string[] = [];
+    const ran: string[][] = [];
+    const d = doriDeps(() => undefined, lines, ran);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997", "--data-dir", join(home, "data"), "--with-dori"])).toBe(0);
+    const p = paths(d.env);
+    const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
+    const scripts = join(p.lib, "dori-src", "dori", "skills", "dori-mode", "scripts");
+    expect(readInstall(p)?.dori).toEqual({ bun, path: `${join(home, ".local", "lib", "toodo-bun", "bin")}:${join(home, ".local", "bin")}:/usr/bin:/bin` });
+    expect(ran).toContainEqual([bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"]);
+    expect(ran.some((argv) => argv[0] === "sh")).toBe(false);
+    expect(ran).toContainEqual(["env", `PATH=${readInstall(p)?.dori?.path}`, bun, join(scripts, "src", "cli.ts"), "setup", "--yes"]);
+    expect(lines).toContain("Dori's checks: ok=40 warn=2 fail=1 (run dori doctor for each one and its fix)");
+    expect(readFileSync(join(home, ".local", "bin", "dori"), "utf8")).toContain(`exec '${bun}' '${join(scripts, "src", "cli.ts")}' "$@"`);
+    expect(readlinkSync(join(home, ".agents", "skills", "dori-mode"))).toBe(join(p.lib, "dori-src", "dori", "skills", "dori-mode"));
+    expect(JSON.parse(readFileSync(join(home, ".omo", "agent", "mcp.json"), "utf8"))).toEqual({
+      mcpServers: {
+        figma: { type: "http", url: "https://figma.example/mcp" },
+        toodo: { type: "http", url: "http://127.0.0.1:47997/mcp", headers: { Authorization: "Bearer mcp-secret" } },
+      },
+    });
+    expect(lines.some((line) => line.startsWith("  Dori: on;"))).toBe(true);
+
+    // The scratch server (bin/toodo is an empty script) has exited; its pid file is what makes the address answer.
+    const pidFile = join(home, "data", "server.pid");
+    rmSync(pidFile);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997"])).toBe(0);
+    expect(readInstall(p)?.dori?.bun).toBe(bun);
+    rmSync(pidFile);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997", "--without-dori"])).toBe(0);
+    expect(readInstall(p)?.dori).toBeUndefined();
+  });
+
+  test("installs a missing omo at the pinned version with its own installer", async () => {
+    const ran: string[][] = [];
+    let installed = false;
+    const omo = (argv: readonly string[]) => {
+      if (argv[0] === "sh" && argv[2]?.includes("get.omo.dev")) { installed = true; return { code: 0, out: "" }; }
+      if (argv[0]?.endsWith("/.local/bin/omo") && !installed) return { code: 127, out: "" };
+      return undefined;
+    };
+    const d = doriDeps(omo, [], ran);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47996", "--data-dir", join(home, "data"), "--with-dori"])).toBe(0);
+    expect(ran).toContainEqual(["sh", "-c", `curl -fsSL https://get.omo.dev/install.sh | bash -s -- ${OMO_VERSION}`]);
+  });
+
+  test("starts Toodo alone and exits 1 when Dori cannot be set up", async () => {
+    const lines: string[] = [];
+    const d = doriDeps((argv) => (argv[0] === "git" ? { code: 127, out: "" } : undefined), lines, []);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47995", "--data-dir", join(home, "data"), "--with-dori"])).toBe(1);
+    expect(readInstall(paths(d.env))?.dori).toBeUndefined();
+    expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47995`);
+    expect(lines.some((line) => line.includes("Dori: could not be set up (Dori needs git on PATH"))).toBe(true);
+  });
+
+  test("refuses --with-dori for a bundle without Dori's source", async () => {
+    const d = deps(() => false);
+    await expect(init(d, ["--no-service", "--with-dori"])).rejects.toThrow("this release carries no Dori");
   });
 });

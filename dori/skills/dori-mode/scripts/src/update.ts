@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { replaceFileAtomic } from "./durable-write.ts";
@@ -52,6 +53,28 @@ export type UpdateOptions = {
    * only the supervisor Worker.
    */
   readonly unit?: string;
+  /**
+   * Set when dori runs from the dori-src/ of a Toodo release (`toodo init --with-dori`), which has no git checkout:
+   * the update installs the newest release (`branch` main) or prerelease (dev) of `releases` with its install.sh, which
+   * replaces the bundle at `bundle`, Dori's source included, and restarts Toodo's service.
+   */
+  readonly release?: { readonly bundle: string; readonly releases: string; readonly noService?: boolean };
+};
+
+/** The GitHub releases Toodo installs from (scripts/install.sh reads the same TOODO_RELEASE_URL). */
+export const TOODO_RELEASES = "https://github.com/Dubusoft/toodo/releases";
+
+/**
+ * The release options of `dori update` when `root`, the directory that holds dori/, is a release bundle's dori-src/
+ * rather than a checkout; else undefined.
+ */
+export const releaseInstallOf = (root: string, env: Readonly<Record<string, string | undefined>>): UpdateOptions["release"] => {
+  const bundle = join(root, "..");
+  if (existsSync(join(root, ".git")) || !existsSync(join(bundle, "bin", "toodo"))) return undefined;
+  // toodo init picks a service unless told --no-service: an install that runs as a background process stays one.
+  const installJson = join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "toodo", "install.json");
+  const manager = existsSync(installJson) ? (JSON.parse(readFileSync(installJson, "utf8")) as { manager?: unknown }).manager : undefined;
+  return { bundle, releases: env.TOODO_RELEASE_URL || TOODO_RELEASES, ...(manager === "process" ? { noService: true } : {}) };
 };
 
 class UpdateStop extends Error {}
@@ -107,6 +130,7 @@ export const updateInstall = async (d: UpdateDeps, o: UpdateOptions): Promise<nu
       if (r.code !== 0) failed.push(`config migrate exit ${r.code}${problems.length ? ` (${problems.join(", ")})` : ""}`);
     } catch (e) { d.log(`WARN config migrate: ${errText(e)}`); failed.push("config migrate"); }
   };
+  if (o.release) return updateRelease(d, o.branch, o.force, o.release, { finish, refreshSandbox, refreshBootPrep, migrateConfig, upgradeRunners, changed, failed });
   try {
     root = await git(["rev-parse", "--show-toplevel"], o.packageDir);
     await git(["fetch", "-q", "origin", o.branch]);
@@ -206,5 +230,73 @@ export const updateInstall = async (d: UpdateDeps, o: UpdateOptions): Promise<nu
     d.log(e.message);
     return 1;
   }
+};
+
+type UpdateSteps = {
+  readonly finish: (code: number) => number;
+  readonly refreshSandbox: () => void;
+  readonly refreshBootPrep: () => void;
+  readonly migrateConfig: () => Promise<void>;
+  readonly upgradeRunners: () => Promise<void>;
+  readonly changed: string[];
+  readonly failed: string[];
+};
+
+/** The newest release tag (`main`) or prerelease tag too (`dev`) of `releases`, or undefined when none is found. */
+const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev"): Promise<string | undefined> => {
+  const tag = /^v\d+\.\d+\.\d+(-dev\.\d+)?$/;
+  if (branch === "main") {
+    // GitHub redirects releases/latest to releases/tag/<tag> of the newest stable release.
+    const r = await d.run(["curl", "-fsSL", "--retry", "3", "-o", "/dev/null", "-w", "%{url_effective}", `${releases}/latest`], { timeoutMs: 60_000 });
+    const found = r.code === 0 ? r.out.trim().split("/").at(-1) : undefined;
+    return found && tag.test(found) ? found : undefined;
+  }
+  const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/?$/.exec(releases)?.[1];
+  if (!repo) return undefined;
+  const r = await d.run(["curl", "-fsSL", "--retry", "3", `https://api.github.com/repos/${repo}/releases?per_page=30`], { timeoutMs: 60_000 });
+  if (r.code !== 0) return undefined;
+  const list = JSON.parse(r.out) as readonly { readonly tag_name?: string; readonly draft?: boolean }[];
+  return list.find((release) => !release.draft && release.tag_name !== undefined && tag.test(release.tag_name))?.tag_name;
+};
+
+/**
+ * `dori update` of a release install: when `releases` has a newer tag than the bundle's `toodo --version` (or `force`),
+ * runs that release's install.sh with --with-dori, which installs the bundle over the old one and restarts the service
+ * with the new supervisor; then migrates config.json and upgrades the runners from the new source, as a checkout does.
+ */
+const updateRelease = async (
+  d: UpdateDeps, branch: "main" | "dev", force: boolean, release: NonNullable<UpdateOptions["release"]>, s: UpdateSteps,
+): Promise<number> => {
+  const toodo = join(release.bundle, "bin", "toodo");
+  const current = /^toodo (\S+)$/.exec((await d.run([toodo, "--version"], { timeoutMs: 10_000 })).out.trim())?.[1];
+  if (current === undefined) { d.log(`UPDATE_FAILED ${toodo} --version printed no version`); return 1; }
+  const tag = await releaseTag(d, release.releases, branch);
+  if (tag === undefined) { d.log(`UPDATE_FAILED found no ${branch === "dev" ? "release or prerelease" : "release"} at ${release.releases}`); return 1; }
+  if (tag === `v${current}` && !force) {
+    d.log(`UP_TO_DATE release ${tag}`);
+    s.refreshSandbox();
+    s.refreshBootPrep();
+    await s.migrateConfig();
+    await s.upgradeRunners();
+    return s.finish(0);
+  }
+  const work = mkdtempSync(join(tmpdir(), "dori-update-"));
+  try {
+    const script = join(work, "install.sh");
+    const got = await d.run(["curl", "-fsSL", "--retry", "3", "-o", script, `${release.releases}/download/${tag}/install.sh`], { timeoutMs: 120_000 });
+    if (got.code !== 0) { d.log(`UPDATE_FAILED downloading install.sh of ${tag}: ${(got.err || got.out).split("\n")[0]}`); return 1; }
+    const installed = await d.run(["bash", script, "--version", tag, "--with-dori", ...(release.noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
+    for (const line of `${installed.out}${installed.err}`.trim().split("\n").slice(-12)) d.log(`  ${line}`);
+    if (installed.code !== 0) { d.log(`UPDATE_FAILED install.sh of ${tag} exited ${installed.code}`); return 1; }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  d.log(`UPDATED release v${current} -> ${tag}`);
+  s.changed.push(`release v${current}..${tag}`);
+  s.refreshSandbox();
+  s.refreshBootPrep();
+  await s.migrateConfig();
+  await s.upgradeRunners();
+  return s.finish(0);
 };
 

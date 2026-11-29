@@ -29,7 +29,7 @@ import { type Lane, statusOf } from "./registry.ts";
 import { AutoUpdate, doriRepoOf, noteDevMerge } from "./auto-update.ts";
 import { type GuardMachine, listGuardMachines, loadMachineGuardState, machineGuardTick, saveMachineGuardState } from "./remote-guard.ts";
 
-import { run, type Runner, setDefaultRunTimeout } from "./run.ts";
+import { doriBun, run, type Runner, setDefaultRunTimeout } from "./run.ts";
 import { canLaunch, clearLaunchHold, launchHeld } from "./routing.ts";
 import { machineVerdict, summaryOf } from "./placement.ts";
 import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOODO_CHAT_WAKE_EVENTS, TOODO_DEFAULT_ROOM, toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
@@ -248,7 +248,7 @@ export const supervisorSweeps = (
   const unavailable = new Map<string, string | undefined>();
   const autoUpdate = new AutoUpdate({
     stateDir: deps.config.stateDir, run: deps.run, now: deps.clock.now, env: process.env, log: (line) => { console.error(line); },
-    command: [process.execPath, join(PACKAGE_DIR, "src", "cli.ts"), "update", "--dev"],
+    command: [doriBun(), join(PACKAGE_DIR, "src", "cli.ts"), "update", "--dev"],
   });
   return [
     ["snapshot", async (emit) => {

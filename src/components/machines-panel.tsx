@@ -376,7 +376,7 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
       {setup ? (
         <details open>
           <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
-          <p className="pt-2">{fill(t.how, { setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
+          <p className="pt-2">{fill(t.how, { init: <code>toodo init --with-dori</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
         </details>
       ) : (
         <details>

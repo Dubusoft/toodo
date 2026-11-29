@@ -19,7 +19,7 @@ import { ConfigKeyError, formatValue, type Json, parseValue, RUNNER_CONFIG_KEYS 
 import type { LaneOps } from "./lane-ops.ts";
 import { redactSecrets } from "./redact.ts";
 import { listGuardMachines, machineKind } from "./remote-guard.ts";
-import type { Runner } from "./run.ts";
+import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { buildBundle } from "./runner/install.ts";
@@ -45,7 +45,7 @@ export const EDITABLE_RUNNER_KEYS: ReadonlySet<string> = new Set(PLACEMENT_ONLY_
 
 /** `dori runner install`: bundling, then up to three ssh passes of INSTALL_TIMEOUT_MS (Windows: longer) each. */
 const RUNNER_INSTALL_TIMEOUT_MS = 30 * 60_000;
-/** The `dori` CLI a runner install job runs, with the Worker's own bun. */
+/** The `dori` CLI a runner install job runs, with dori's bun (run.ts doriBun). */
 const CLI_ENTRY = join(import.meta.dir, "cli.ts");
 /** A running job's state is published at most this often; its end is published at once. */
 const PUBLISH_EVERY_MS = 250;
@@ -248,7 +248,7 @@ export class MachineAdmin {
     const busy = [...this.#jobs.values()].find((r) => r.job.kind === "runner" && r.job.machine === name && r.job.state === "running");
     if (busy) throw new Error(`${name} is already being installed (${busy.job.id})`);
     const args = ["runner", "install", target.trim(), "--label", name, "--yes"];
-    return this.#start("runner", null, name, [process.execPath, CLI_ENTRY, ...args], `dori ${args.join(" ")}`, RUNNER_INSTALL_TIMEOUT_MS);
+    return this.#start("runner", null, name, [doriBun(), CLI_ENTRY, ...args], `dori ${args.join(" ")}`, RUNNER_INSTALL_TIMEOUT_MS);
   }
 
   /** Installs or updates `tool` on the host or on runner `machine`'s host. */

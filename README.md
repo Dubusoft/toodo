@@ -105,8 +105,8 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 - A machine for the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
   arm64
 - A current browser to use the web app
-- For Dori: a source checkout of this repository with omo and hc (see
-  [dori/README.md](dori/README.md)); a release install runs Toodo without Dori
+- For Dori: git; the install script sets Dori up with omo and hc unless you answer no (see
+  [dori/README.md](dori/README.md))
 
 Install the latest release:
 

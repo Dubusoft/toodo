@@ -90,7 +90,7 @@ describe("SupervisorStatusPanel", () => {
     const silent = () => new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: { "content-type": "text/event-stream" } });
     vi.stubGlobal("fetch", async (path: string) => (path === "/api/host" ? host("off") : silent()));
     renderPanel(true);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off: .*TOODO_SUPERVISOR=off/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off on this server\..*TOODO_SUPERVISOR=off/);
     expect(screen.queryByText("Waiting for the supervisor's first report...")).not.toBeInTheDocument();
   });
 });

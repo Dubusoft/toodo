@@ -12,6 +12,10 @@ Dori 模式把一个编程智能体会话变成常驻的消息智能体。你在
 
 ## 安装
 
+用 Toodo 的安装脚本安装时，Dori 会一起装好：脚本会询问是否安装 Dori(回车即是)，安装 omo、hc 和 Dori 使用的 bun，把 omo 通过 MCP 连到 Toodo 服务器，并和服务器一起启动 Dori。先前没装 Dori 的话，`toodo init --with-dori` 会做同样的事；之后 `dori update` 会从最新发布版更新 Toodo 和 Dori。见 [docs/server.md 中的 Dori](../docs/server.md#dori)。
+
+如果要从源码检出运行 Dori，请改为运行：
+
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"
 ```
