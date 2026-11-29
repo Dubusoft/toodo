@@ -6,7 +6,7 @@ import { ensureRunnerDir, ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } fr
 import { RunnerAuth, SupervisorAuth } from "./runner/auth.ts";
 import { HUB_FILE, RunnerHub } from "./runner/hub.ts";
 import {
-  acceptLaneEvent, laneEventsAfter, type LaneHubDeps, type LaneStartReadbackDeps, readBackLaneStarts, runnerJournalHead,
+  acceptLaneEvent, laneEventsAfter, type LaneHubDeps, type LaneStartReadbackDeps, readBackLaneStarts, releaseOrphanedReservations, runnerJournalHead,
 } from "./runner/lanes-hub.ts";
 import { COMMAND_RETENTION_MS } from "./runner/durability.ts";
 import { RunnerGuardBoard } from "./runner/guard.ts";
@@ -177,6 +177,20 @@ export const openRunnerHub = (
     hub, journal, listener, auth: keys, accept, guard, calls, network,
     close() { accept(); listener.close(); network?.close(); keys.close(); hub.close(); journal.close(); },
   };
+};
+
+/**
+ * Right after the hub opens, before it takes any frame: the `lane.start`s an earlier supervisor run sent to `labels` and
+ * never saw answered. Read now because a replayed `cmd.result` settles its attempt the moment it arrives (call.ts
+ * `onEvent`), before the hello's read-back would see it; the returned work releases their reservations
+ * (lanes-hub.ts `releaseOrphanedReservations`) and must run before the lane events those runners replay.
+ */
+export const releaseOrphanedLaunches = (
+  handle: Pick<RunnerHubHandle, "hub">, labels: readonly string[], deps: Pick<LaneHubDeps, "registry" | "emit">,
+): (() => Promise<void>) => {
+  const starts = labels.flatMap((label) => handle.hub.staleAttempts(label, COMMAND_RETENTION_MS)
+    .flatMap((a) => a.type === "lane.start" && a.key ? [{ label, key: a.key, cmdId: a.cmdId }] : []));
+  return () => releaseOrphanedReservations(deps, starts);
 };
 
 /**

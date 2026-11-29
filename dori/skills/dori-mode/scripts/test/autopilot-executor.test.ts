@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, type ToodoTask } from "../src/autopilot.ts";
-import { type ExecutorDeps, type ExecutorResult, reconcileExecutions, runExecutor } from "../src/autopilot-executor.ts";
+import { type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor } from "../src/autopilot-executor.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
 import { type LaunchInput, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
@@ -422,6 +422,36 @@ test("attempted launch with unknown read-back becomes ambiguous and never admits
   expect(h.calls.launch).toBe(0);
   expect(h.calls.notify).toBe(1);
   expect(ledgerRows(store)[0]?.state).toBe("ambiguous");
+});
+
+/** A restart that interrupted the admit step after the runner registered the lane, still paused on its reservation. */
+const interruptedWithLane = async (updatedAt = T0) => {
+  const h = harness(); h.held(true);
+  await runExecutor(h.fresh(), [12]);
+  const attempted = plan(store, T0, { lane: "toodo:12", action: "autopilot-admit", target: "1", data: row("hold").data });
+  store.put({ ...attempted, state: "attempted", attempts: 1, updatedAt });
+  h.held(false);
+  h.lanes.set(KEY, { key: KEY, title: "t", brief: "b", thread: "none", openedAt: new Date(T0).toISOString(), status: "paused", launchReservation: "tok" } as Lane);
+  return h;
+};
+
+test("an interrupted launch whose lane is registered waits for its read-back, then settles launched without another admission", async () => {
+  const h = await interruptedWithLane();
+  expect((await reconcileExecutions(h.fresh(freshStore())))[0]).toMatchObject({ taskId: 12, laneKey: KEY, kind: "interrupted" });
+  expect(row("admit").state).toBe("attempted");
+  expect(row("execute").state).toBe("planned");
+  expect(h.calls.notify).toBe(0);
+  // The runner's late answer lands: the lane started with STARTUP_OK.
+  h.observe("done");
+  expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("launched");
+  expect([h.calls.admit, h.calls.launch, h.calls.notify]).toEqual([1, 0, 1]);
+  expect(ledgerRows(store)[0]?.state).toBe("verified");
+});
+
+test("an interrupted launch whose registered lane never confirms is settled ambiguous after the grace", async () => {
+  const h = await interruptedWithLane(T0 - LAUNCH_READBACK_GRACE_MS);
+  expect((await reconcileExecutions(h.fresh(freshStore())))[0]?.kind).toBe("ambiguous");
+  expect([h.calls.admit, h.calls.launch, h.calls.notify]).toEqual([1, 0, 1]);
 });
 
 /** start_task commits, then its confirmation and every Toodo read time out until `readable` is set. */

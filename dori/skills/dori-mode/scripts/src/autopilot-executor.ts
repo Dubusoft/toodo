@@ -41,6 +41,13 @@ import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 type Terminal = "launched" | "review" | "failed" | "ambiguous";
 
 /**
+ * How long an interrupted launch whose lane is registered may read back unknown before it is settled ambiguous. A
+ * restart reconciles before the runner reconnects and replays the start's answer; this covers the reconnect, the
+ * replay and the runner's own lane.start timeout several times over.
+ */
+export const LAUNCH_READBACK_GRACE_MS = 10 * 60_000;
+
+/**
  * An execution's current result. Held and paused executions retain their original reservation. A throw is kept to its
  * task: `error` before any execution existed (nothing started), `interrupted` inside an open one (the next pass resumes it).
  */
@@ -231,6 +238,12 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
       deps.store.put({ ...priorLaunch, state: "planned", detail: "held admission; may retry", updatedAt: deps.now() });
       data = save(deps, row, { heldAdmission: undefined });
     } else {
+      // A registered, open lane may still get its runner's late answer: read again next pass rather than settle on a guess.
+      if (priorLaunch.state === "attempted" && deps.now() - priorLaunch.updatedAt < LAUNCH_READBACK_GRACE_MS
+        && await launchReadback(deps, row) === "unknown") {
+        const lane = await deps.readLane(data.laneKey);
+        if (lane && !lane.closedAt) return { taskId: data.taskId, laneKey: data.laneKey, kind: "interrupted", reasons: ["launch read-back pending: the lane is registered, its startup not yet confirmed"] };
+      }
       const reconciled = await reconcile(deps.store, deps.now, priorLaunch, () => launchReadback(deps, row));
       return stop(deps, row, reconciled.state === "verified" ? "launched" : reconciled.state === "planned" || reconciled.state === "failed" ? "failed" : "ambiguous",
         reconciled.state === "verified" ? undefined : [reconciled.detail]);

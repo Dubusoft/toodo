@@ -374,6 +374,31 @@ export const reconcileInventory = async (deps: LaneHubDeps, label: string, inven
   }
 };
 
+/** A `lane.start` an earlier supervisor run sent to runner `label` and never saw answered (hub.ts `staleAttempts`). */
+export type OrphanedStart = { readonly label: string; readonly key: string; readonly cmdId: string };
+
+/**
+ * After a supervisor restart, before any runner event is taken: the launch behind each orphaned start died with the
+ * earlier run, so nothing will commit the paused reservation it left. Each such reservation is handed to the runner's
+ * answer, as for a launch that stopped waiting (launch.ts startFailure): one whose lane.started already landed (it has
+ * a pane) is released now (`LAUNCH_CONFIRMED_LATE`), a paneless one is marked launchUnconfirmed so the late lane.started
+ * releases it (onStarted). A lane without a reservation, closed, or owned by another runner is left alone.
+ */
+export const releaseOrphanedReservations = async (deps: Pick<LaneHubDeps, "registry" | "emit">, starts: readonly OrphanedStart[]): Promise<void> => {
+  for (const { label, key, cmdId } of starts) {
+    let released: string | undefined;
+    await deps.registry.update(key, (current) => {
+      if (!current || current.closedAt || current.runner !== label || !current.launchReservation) return undefined;
+      if (current.pane) {
+        released = current.pane;
+        return { ...current, status: undefined, launchReservation: undefined, launchUnconfirmed: undefined };
+      }
+      return current.launchUnconfirmed ? undefined : { ...current, launchUnconfirmed: true };
+    });
+    if (released) deps.emit(`launch-confirmed-late:${label}:${cmdId}`, `LAUNCH_CONFIRMED_LATE ${key} runner=${label} pane=${released} the runner started the lane while the supervisor restarted; the reservation is released and the lane is working`);
+  }
+};
+
 export type LaneStartReadbackDeps = {
   readonly registry: Pick<Registry, "read">;
   /** The `lane.start` commands an earlier supervisor run sent to `label` and never saw answered (hub.ts `staleAttempts`). */

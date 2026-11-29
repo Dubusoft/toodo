@@ -14,8 +14,9 @@ import { commandDispatcher, type DispatchDeps, trackedConnector } from "../src/r
 import { RunnerState } from "../src/runner/state.ts";
 import { connectUnix, controlSocketPath } from "../src/runner/unix-transport.ts";
 import type { Lane } from "../src/registry.ts";
-import { openRunnerHub, readBackRunnerStarts } from "../src/supervise-hub.ts";
-import { fakeClock, withState } from "./fakes.ts";
+import { acceptLaneEvent, type LaneHubDeps } from "../src/runner/lanes-hub.ts";
+import { openRunnerHub, readBackRunnerStarts, releaseOrphanedLaunches } from "../src/supervise-hub.ts";
+import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0).reverse()) done(); });
@@ -144,6 +145,45 @@ test("the runner's own record decides first, ambiguity reaches the lead once, an
   expect(emitted[0]?.id).toBe("operation-ambiguous:lab:lane-start:gone:1");
   expect(emitted[0]?.line).toStartWith("OPERATION_AMBIGUOUS lane-start:gone:1 lane.start gone:");
   expect(attemptRows(w)).toEqual([{ cmdId: "lane-start:live:2", epoch: 2 }]);
+});
+
+test("a launch reservation left by a restart mid-start is released by the runner's late lane.started, or at once when it already has a pane", async () => {
+  const w = world();
+  const s = withState();
+  cleanups.push(s.done);
+  const { registry } = depsFor(newWorld(), w.clock, s.dir);
+  const reserved = (key: string, pane?: string): Lane => ({
+    key, title: key, brief: "b", thread: "none", done: "pr o/r autopilot/1", openedAt: new Date(w.clock.now()).toISOString(), runner: "lab",
+    status: "paused", launchReservation: `tok-${key}`, ...(pane ? { pane, tab: "t-0" } : {}),
+  }) as Lane;
+  for (const lane of [reserved("starting"), reserved("started", "p-0"), reserved("live")]) await registry.write(lane);
+  // Run 1 sent both starts and died before either answer; run 2 sends its own start for "live".
+  const hub1 = openHub(w);
+  for (const key of ["starting", "started"]) hub1.hub.recordAttempt("lab", "lane.start", `lane-start:${key}:1`, key, { ...START, key });
+  hub1.close();
+  const hub2 = openHub(w);
+  cleanups.push(() => hub2.close());
+  hub2.hub.recordAttempt("lab", "lane.start", "lane-start:live:2", "live", { ...START, key: "live" });
+
+  const emitted: string[] = [];
+  const work = releaseOrphanedLaunches(hub2, ["lab"], { registry, emit: (_id, line) => { emitted.push(line); } });
+  // The replayed answer settles the attempt before the queued work runs: the snapshot is already taken.
+  hub2.hub.settleAttempt("lab", "lane-start:starting:1");
+  await work();
+
+  const working = async (key: string) => {
+    const lane = await registry.read(key);
+    return { pane: lane?.pane, status: lane?.status, launchReservation: lane?.launchReservation, launchUnconfirmed: lane?.launchUnconfirmed };
+  };
+  expect(await working("started")).toEqual({ pane: "p-0", status: undefined, launchReservation: undefined, launchUnconfirmed: undefined });
+  expect(await registry.read("starting")).toMatchObject({ status: "paused", launchReservation: "tok-starting", launchUnconfirmed: true });
+  expect(await registry.read("live")).toMatchObject({ status: "paused", launchReservation: "tok-live" });
+  expect((await registry.read("live"))?.launchUnconfirmed).toBeUndefined();
+
+  const hubDeps = { stateDir: w.stateDir, registry, now: w.clock.now, emit: (_id: string, line: string) => { emitted.push(line); } } as unknown as LaneHubDeps;
+  await acceptLaneEvent(hubDeps, "lab", { v: 1, runner: "lab", gen: 1, epoch: 2, seq: 1, type: "lane.started", body: { key: "starting", pane: "p-1", tab: "t-1", session: "" } } as unknown as AnyRunnerEvent);
+  expect(await working("starting")).toEqual({ pane: "p-1", status: undefined, launchReservation: undefined, launchUnconfirmed: undefined });
+  expect(emitted.map((line) => line.split(" ").slice(0, 2).join(" "))).toEqual(["LAUNCH_CONFIRMED_LATE started", "LAUNCH_CONFIRMED_LATE starting"]);
 });
 
 test("a lane in the runner's hello inventory counts as started without asking lane.observe", async () => {
