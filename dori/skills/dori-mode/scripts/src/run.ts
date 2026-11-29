@@ -136,7 +136,7 @@ export const run: Runner = makeRunner({ os: process.platform, spawn: (argv, opti
 
 /**
  * The bun that runs dori's own CLI (`<bun> cli.ts ...`): this process's, unless `DORI_BUN` names one. The supervisor
- * Worker of a Toodo release runs inside the `toodo` binary, which is no bun, so `toodo init --with-dori` installs bun
+ * Worker of a Toodo release runs inside the `toodo` binary, which is no bun, so `toodo init` installs bun
  * and puts its path there (host/src/dori-install.ts).
  */
 export const doriBun = (): string => process.env.DORI_BUN || process.execPath;

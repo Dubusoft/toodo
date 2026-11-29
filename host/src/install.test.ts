@@ -12,13 +12,17 @@ const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDi
 let home = "";
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
-/** Deps over a scratch HOME whose bundle is `home/bundle`; the address answers while `answers()` holds. */
+/** Deps over a scratch HOME whose bundle, with Dori's source, is `home/bundle`; the address answers while `answers()` holds. */
 const deps = (answers: () => boolean, lines: string[] = []): Deps => {
   home = mkdtempSync(join(tmpdir(), "toodo-install-"));
   mkdirSync(join(home, "bundle", "bin"), { recursive: true });
   mkdirSync(join(home, "bundle", "web"), { recursive: true });
   writeFileSync(join(home, "bundle", "bin", "toodo"), "#!/bin/sh\n", { mode: 0o755 });
   writeFileSync(join(home, "bundle", "web", "index.html"), "<div id=\"root\"></div>");
+  const scripts = join(home, "bundle", "dori-src", "dori", "skills", "dori-mode", "scripts");
+  mkdirSync(join(scripts, "src"), { recursive: true });
+  writeFileSync(join(scripts, "package.json"), "{}");
+  writeFileSync(join(scripts, "src", "cli.ts"), "");
   return {
     env: { HOME: home },
     run: async () => ({ code: 1, out: "" }),
@@ -31,6 +35,32 @@ const deps = (answers: () => boolean, lines: string[] = []): Deps => {
     },
     sleep: async () => {},
     uid: 501,
+  };
+};
+
+/** `deps` with an MCP token in `home/data` and a `run` that answers `answer`, else as Dori's tools and installers do. */
+const doriDeps = (answer: (argv: readonly string[]) => { code: number; out: string } | undefined, lines: string[], ran: string[][]): Deps => {
+  const d = deps(() => existsSync(join(home, "data", "server.pid")), lines);
+  mkdirSync(join(home, "data"), { recursive: true });
+  writeFileSync(join(home, "data", "mcp-token"), "mcp-secret\n");
+  mkdirSync(join(home, ".omo", "agent"), { recursive: true });
+  writeFileSync(join(home, ".omo", "agent", "mcp.json"), JSON.stringify({ mcpServers: { figma: { type: "http", url: "https://figma.example/mcp" } } }));
+  const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
+  return {
+    ...d,
+    env: { HOME: home, PATH: "/usr/bin:/bin" },
+    run: async (argv) => {
+      ran.push([...argv]);
+      const answered = answer(argv);
+      if (answered) return answered;
+      if (argv[0] === "git") return { code: 0, out: "git version 2.50.0" };
+      if (argv[0] === bun && argv[1] === "--version") return { code: 0, out: `${Bun.version}\n` };
+      if (argv[0] === bun && argv[1] === "install") return { code: 0, out: "" };
+      if (argv[0] === "env" && argv[2] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nDOCTOR ok=40 warn=2 fail=1\n" };
+      if (argv[0] === join(home, ".local", "bin", "hc")) return { code: 0, out: `hc ${HC_VERSION}\n` };
+      if (argv[0] === join(home, ".local", "bin", "omo")) return { code: 0, out: `omo ${OMO_VERSION} (engine: senpi)\n` };
+      return { code: 1, out: `unexpected ${argv.join(" ")}` };
+    },
   };
 };
 
@@ -89,12 +119,12 @@ describe("init", () => {
   test("installs the bundle, records the install, and reports the server once it answers", async () => {
     const lines: string[] = [];
     const data = () => join(home, "data");
-    const d = deps(() => existsSync(join(data(), "server.pid")), lines);
+    const d = doriDeps(() => undefined, lines, []);
     expect(await init(d, ["--no-service", "--no-mcp", "--port", "47998", "--data-dir", data()])).toBe(0);
     const p = paths(d.env);
     expect(readFileSync(join(p.lib, "web", "index.html"), "utf8")).toContain("root");
     expect(JSON.parse(readFileSync(join(p.config, "install.json"), "utf8"))).toEqual({
-      manager: "process", listen: "127.0.0.1:47998", dataDir: data(), lib: p.lib,
+      manager: "process", listen: "127.0.0.1:47998", dataDir: data(), lib: p.lib, dori: readInstall(p)?.dori,
     });
     expect(readFileSync(join(p.config, "data-dir"), "utf8")).toBe(`${data()}\n`);
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47998`);
@@ -102,41 +132,11 @@ describe("init", () => {
 });
 
 describe("init with Dori", () => {
-  /** `deps` with Dori's source in the bundle, an MCP token in `home/data`, and a `run` that answers `answer`. */
-  const doriDeps = (answer: (argv: readonly string[]) => { code: number; out: string } | undefined, lines: string[], ran: string[][]): Deps => {
-    const d = deps(() => existsSync(join(home, "data", "server.pid")), lines);
-    const scripts = join(home, "bundle", "dori-src", "dori", "skills", "dori-mode", "scripts");
-    mkdirSync(join(scripts, "src"), { recursive: true });
-    writeFileSync(join(scripts, "package.json"), "{}");
-    writeFileSync(join(scripts, "src", "cli.ts"), "");
-    mkdirSync(join(home, "data"), { recursive: true });
-    writeFileSync(join(home, "data", "mcp-token"), "mcp-secret\n");
-    mkdirSync(join(home, ".omo", "agent"), { recursive: true });
-    writeFileSync(join(home, ".omo", "agent", "mcp.json"), JSON.stringify({ mcpServers: { figma: { type: "http", url: "https://figma.example/mcp" } } }));
-    const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
-    return {
-      ...d,
-      env: { HOME: home, PATH: "/usr/bin:/bin" },
-      run: async (argv) => {
-        ran.push([...argv]);
-        const answered = answer(argv);
-        if (answered) return answered;
-        if (argv[0] === "git") return { code: 0, out: "git version 2.50.0" };
-        if (argv[0] === bun && argv[1] === "--version") return { code: 0, out: `${Bun.version}\n` };
-        if (argv[0] === bun && argv[1] === "install") return { code: 0, out: "" };
-        if (argv[0] === "env" && argv[2] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nDOCTOR ok=40 warn=2 fail=1\n" };
-        if (argv[0] === join(home, ".local", "bin", "hc")) return { code: 0, out: `hc ${HC_VERSION}\n` };
-        if (argv[0] === join(home, ".local", "bin", "omo")) return { code: 0, out: `omo ${OMO_VERSION} (engine: senpi)\n` };
-        return { code: 1, out: `unexpected ${argv.join(" ")}` };
-      },
-    };
-  };
-
-  test("sets Dori up from the bundle, records its bun, and connects omo to the server over MCP", async () => {
+  test("a first install sets Dori up from the bundle with no flag, records its bun, and connects omo over MCP", async () => {
     const lines: string[] = [];
     const ran: string[][] = [];
     const d = doriDeps(() => undefined, lines, ran);
-    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997", "--data-dir", join(home, "data"), "--with-dori"])).toBe(0);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997", "--data-dir", join(home, "data")])).toBe(0);
     const p = paths(d.env);
     const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
     const scripts = join(p.lib, "dori-src", "dori", "skills", "dori-mode", "scripts");
@@ -161,8 +161,8 @@ describe("init with Dori", () => {
     expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997"])).toBe(0);
     expect(readInstall(p)?.dori?.bun).toBe(bun);
     rmSync(pidFile);
-    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47997", "--without-dori"])).toBe(0);
-    expect(readInstall(p)?.dori).toBeUndefined();
+    await expect(init(d, ["--no-service", "--no-mcp", "--port", "47997", "--without-dori"])).rejects.toThrow("--without-dori");
+    expect(readInstall(p)?.dori?.bun).toBe(bun);
   });
 
   test("installs a missing omo at the pinned version with its own installer", async () => {
@@ -181,14 +181,15 @@ describe("init with Dori", () => {
   test("starts Toodo alone and exits 1 when Dori cannot be set up", async () => {
     const lines: string[] = [];
     const d = doriDeps((argv) => (argv[0] === "git" ? { code: 127, out: "" } : undefined), lines, []);
-    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47995", "--data-dir", join(home, "data"), "--with-dori"])).toBe(1);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47995", "--data-dir", join(home, "data")])).toBe(1);
     expect(readInstall(paths(d.env))?.dori).toBeUndefined();
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47995`);
     expect(lines.some((line) => line.includes("Dori: could not be set up (Dori needs git on PATH"))).toBe(true);
   });
 
-  test("refuses --with-dori for a bundle without Dori's source", async () => {
+  test("refuses a bundle without Dori's source", async () => {
     const d = deps(() => false);
-    await expect(init(d, ["--no-service", "--with-dori"])).rejects.toThrow("this release carries no Dori");
+    rmSync(join(home, "bundle", "dori-src"), { recursive: true });
+    await expect(init(d, ["--no-service"])).rejects.toThrow("this release carries no Dori");
   });
 });

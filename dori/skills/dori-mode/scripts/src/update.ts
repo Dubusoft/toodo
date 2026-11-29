@@ -54,7 +54,7 @@ export type UpdateOptions = {
    */
   readonly unit?: string;
   /**
-   * Set when dori runs from the dori-src/ of a Toodo release (`toodo init --with-dori`), which has no git checkout:
+   * Set when dori runs from the dori-src/ of a Toodo release (set up by `toodo init`), which has no git checkout:
    * the update installs the newest release (`branch` main) or prerelease (dev) of `releases` with its install.sh, which
    * replaces the bundle at `bundle`, Dori's source included, and restarts Toodo's service.
    */
@@ -261,7 +261,7 @@ const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev
 
 /**
  * `dori update` of a release install: when `releases` has a newer tag than the bundle's `toodo --version` (or `force`),
- * runs that release's install.sh with --with-dori, which installs the bundle over the old one and restarts the service
+ * runs that release's install.sh, which installs (Dori included) the bundle over the old one and restarts the service
  * with the new supervisor; then migrates config.json and upgrades the runners from the new source, as a checkout does.
  */
 const updateRelease = async (
@@ -285,7 +285,7 @@ const updateRelease = async (
     const script = join(work, "install.sh");
     const got = await d.run(["curl", "-fsSL", "--retry", "3", "-o", script, `${release.releases}/download/${tag}/install.sh`], { timeoutMs: 120_000 });
     if (got.code !== 0) { d.log(`UPDATE_FAILED downloading install.sh of ${tag}: ${(got.err || got.out).split("\n")[0]}`); return 1; }
-    const installed = await d.run(["bash", script, "--version", tag, "--with-dori", ...(release.noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
+    const installed = await d.run(["bash", script, "--version", tag, ...(release.noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
     for (const line of `${installed.out}${installed.err}`.trim().split("\n").slice(-12)) d.log(`  ${line}`);
     if (installed.code !== 0) { d.log(`UPDATE_FAILED install.sh of ${tag} exited ${installed.code}`); return 1; }
   } finally {

@@ -314,7 +314,7 @@ describe("a release install", () => {
   test("installs a newer release with its install.sh and Dori", async () => {
     expect(await releaseUpdate("2.0.0", "v2.0.1")).toBe(0);
     expect(calls).toContainEqual(expect.stringMatching(/^curl -fsSL --retry 3 -o \S+\/install\.sh https:\/\/github\.com\/Dubusoft\/toodo\/releases\/download\/v2\.0\.1\/install\.sh$/));
-    expect(calls).toContainEqual(expect.stringMatching(/^bash \S+\/install\.sh --version v2\.0\.1 --with-dori$/));
+    expect(calls).toContainEqual(expect.stringMatching(/^bash \S+\/install\.sh --version v2\.0\.1$/));
     expect(lines).toContain("UPDATED release v2.0.0 -> v2.0.1");
     expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: release v2.0.0..v2.0.1; failed: none");
   });

@@ -1,4 +1,4 @@
-// Dori on a release install (`toodo init --with-dori`). The release bundle carries Dori's source as dori-src/
+// Dori on a release install, which `toodo init` sets up with Toodo. The release bundle carries Dori's source as dori-src/
 // (scripts/stage-dori.ts); this installs what that source runs with and connects it to the server:
 // - bun of the version the toodo binary embeds, from bun's GitHub release checked against its SHASUMS256.txt, into
 //   ~/.local/lib/toodo-bun: Dori's CLI and its dependencies need a bun, and the toodo binary is none
@@ -123,7 +123,7 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   if (!home) throw new Error("HOME is not set");
   const scripts = join(skillDir(lib), "scripts");
   if (!existsSync(join(scripts, "package.json"))) throw new Error(`this release carries no Dori (${scripts} is missing)`);
-  if ((await d.run(["git", "--version"])).code !== 0) throw new Error("Dori needs git on PATH; install it and run toodo init --with-dori again");
+  if ((await d.run(["git", "--version"])).code !== 0) throw new Error("Dori needs git on PATH; install it and run toodo init again");
   const bun = await installBun(d, home, Bun.version, bunAsset(d.platform, process.arch, isMusl()));
   await installTool(d, home, "hc", HC_VERSION, `curl -fsSL ${HC_INSTALL_URL} | HC_VERSION=${HC_VERSION} sh`);
   await installTool(d, home, "omo", OMO_VERSION, `curl -fsSL ${OMO_INSTALL_URL} | bash -s -- ${OMO_VERSION}`);

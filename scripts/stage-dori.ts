@@ -2,8 +2,8 @@
 //   bun scripts/stage-dori.ts OUT_DIR
 // OUT_DIR gets the tree of the repository the supervisor Worker loads from disk: dori/ with the dori-mode skill (its
 // SKILL.md, references, assets, templates, scripts' sources and package files, without node_modules or tests) and
-// every file outside dori/ those sources import at run time, at its path from the repository root. `toodo init
-// --with-dori` installs the dependencies into it (host/src/dori-install.ts).
+// every file outside dori/ those sources import at run time, at its path from the repository root. `toodo init`
+// installs the dependencies into it (host/src/dori-install.ts).
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
