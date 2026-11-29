@@ -306,6 +306,7 @@ export const settings: Partial<Messages["settings"]> = {
     relayOnly: (url: string) =>
       `원격 접속이 켜져 있습니다. ${url}은 계정의 다른 컴퓨터가 열고, 이 컴퓨터는 릴레이로 연결됩니다. 이 컴퓨터에서 주소를 열려면 계정 페이지에서 고르세요.`,
     onlineAt: "이 서버의 원격 주소:",
+    relayAt: "터널 없이 종단간 암호화 릴레이로:",
     phoneSteps: "폰에서: 아래 코드를 스캔해 이 주소를 열고, 폰에 표시되는 명령어를 이 컴퓨터에서 실행한 뒤, Toodo를 홈 화면에 추가하고 알림을 허용하세요.",
     addressQr: "이 서버의 원격 주소 QR 코드",
     turnOff: "끄기",
@@ -342,6 +343,10 @@ export const settings: Partial<Messages["settings"]> = {
       never: "만료되지 않음",
     },
     unreachable: (error: string) => `서버에 연결할 수 없습니다: ${error}`,
+    relayHostIntro: "이 페이지는 터널 없이 릴레이를 거쳐 Toodo 서버에 접속합니다. 서버의 설정 > 머신 및 계정 > 원격 접속에 표시된 릴레이 링크를 붙여 넣거나, 그 QR 코드를 스캔하세요.",
+    relayHost: "릴레이 링크 또는 호스트 ID",
+    relayHostInvalid: "릴레이 링크나 호스트 ID가 아닙니다. 서버 설정에서 링크를 다시 복사하세요.",
+    relayHostOpen: "열기",
   },
   pushPanel: {
     sections: { chat: "채팅", tasks: "태스크" },
