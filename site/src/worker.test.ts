@@ -197,6 +197,25 @@ test("sign-in starts only from the service origin, for a configured provider, an
   expect(ignored.location).toBe(`${origin}/account/`);
 });
 
+test("sign-in lands on the account's online handle, and on the account page while it is offline", async () => {
+  using f = fixture();
+  const workshop = { subject: "workshop", email: "workshop@example.com" };
+  const { cookie, handle, auth } = await machine(f);
+  expect((await f.signIn(workshop)).location).toBe(`${origin}/account/`);
+  expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
+  const signed = await f.signIn(workshop);
+  expect(signed.response.status).toBe(303);
+  expect(signed.location).toBe(`https://${handle}.toodo.dev/`);
+  expect(signed.cookie).not.toBeNull();
+  const request = await device(f);
+  expect((await f.signIn(workshop, { fields: { code: request.userCode } })).location)
+    .toBe(`${origin}/connect/?code=${request.userCode}`);
+  expect((await f.signIn({ provider: "apple", subject: "001.workshop" }, { cookie, fields: { intent: "link" } })).location)
+    .toBe(`${origin}/account/`);
+  f.cf.disconnect();
+  expect((await f.signIn(workshop)).location).toBe(`${origin}/account/`);
+});
+
 test("the sign-in migration keeps accounts and their handles and signs browsers out", () => {
   const db = new Database(":memory:");
   db.run("PRAGMA foreign_keys = ON");

@@ -12,7 +12,7 @@ import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./htt
 import { begin, finish, providers } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
 import { status, Store } from "./store.ts";
-import type { D1, HandleRow } from "./store.ts";
+import type { D1 } from "./store.ts";
 
 type Env = CloudflareConfig & OAuthConfig & {
   readonly DB: D1;
@@ -32,9 +32,9 @@ async function home(request: Request, env: Env, store: Store, handles: Handles):
     try {
       const user = await session(store, request);
       headers = await renew(store, request);
-      const row = await store.sql("SELECT * FROM handles WHERE user_id = ?", user.id).first<HandleRow>();
-      if (row && await handles.online(row)) {
-        headers.set("Location", `https://${row.hostname}/`);
+      const address = await handles.home(user.id);
+      if (address) {
+        headers.set("Location", address);
         headers.set("Cache-Control", "no-store");
         headers.set("Vary", "Cookie");
         return new Response(null, { status: 302, headers });
@@ -107,7 +107,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await begin(store, request, env, provider, ip);
           }
           if (provider && auth[2] && method === (provider === "apple" ? "POST" : "GET")) {
-            return await finish(store, request, env, provider, send, env.REMOTE_SUFFIX);
+            return await finish(handles, request, env, provider, send, env.REMOTE_SUFFIX);
           }
           throw new ApiError("not_found", "Endpoint not found.");
         }

@@ -132,6 +132,12 @@ export class Handles {
       && await this.transport.online(this.operation(row));
   }
 
+  /** Where the account's own Toodo answers, `https://<hostname>/`, while its handle is online; otherwise null. */
+  async home(userId: number): Promise<string | null> {
+    const row = await this.store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
+    return row && await this.online(row) ? `https://${row.hostname}/` : null;
+  }
+
   async release(row: HandleRow): Promise<void> {
     const { store } = this;
     await store.db.batch([
