@@ -428,6 +428,31 @@ describe("Chat", () => {
     );
   });
 
+  it("shows decisions waiting in other threads by the way back to the list and on their channel", async () => {
+    serve([], [channel(1, "general"), channel(2, "work")], [thread(5, "Pick a plan", { channelId: 2, awaitingAt: 10 })]);
+    const queryClient = renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Channels, 1 waiting on your decision in other threads" }),
+    ).toBeInTheDocument();
+    const channels = screen.getByRole("list", { name: "Channels" });
+    expect(within(channels).getByRole("button", { name: /work/ })).toHaveTextContent("Decision");
+
+    // The count opens the waiting thread, which then no longer counts as waiting elsewhere.
+    fireEvent.click(screen.getByRole("button", { name: "Open the longest waiting decision (1 waiting in other threads)" }));
+    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
+    expect(await screen.findByRole("button", { name: "Channels" })).toBeInTheDocument();
+
+    // Back in another channel, an answered decision leaves no mark.
+    fireEvent.click(within(channels).getByRole("button", { name: /general/ }));
+    expect(await screen.findByRole("button", { name: /^Channels, 1 waiting/ })).toBeInTheDocument();
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(5, "Pick a plan", { channelId: 2 })] });
+    await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
+    expect(await screen.findByRole("button", { name: "Channels" })).toBeInTheDocument();
+    expect(within(channels).getByRole("button", { name: /work/ })).not.toHaveTextContent("Decision");
+  });
+
   it("moves an in-progress chat to the top when a new message arrives in it", async () => {
     serve([], undefined, [
       thread(5, "#7 Ship", { taskId: 7, lastMessageAt: 20 }),
