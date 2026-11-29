@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join } from "node:path";
 
 import { run, type Runner } from "../src/run.ts";
-import { updateInstall } from "../src/update.ts";
+import { releaseInstallOf, updateInstall } from "../src/update.ts";
 
 setDefaultTimeout(30_000);
 
@@ -258,4 +258,64 @@ test("a branch that cannot fast-forward stops and restores the checkout", async 
   expect(await sh(install, "git", "rev-parse", "HEAD")).toBe(head);
   expect(readFileSync(join(install, "notes.txt"), "utf8")).toBe("dirty\n");
   expect(calls).toEqual([]);
+});
+
+describe("a release install", () => {
+  const RELEASES = "https://github.com/Dubusoft/toodo/releases";
+  /** A bundle whose toodo is `installed`; curl answers `latest` with the release page of `newest` and fetches install.sh. */
+  const releaseUpdate = (installed: string, newest: string) => {
+    const bundle = join(dir, "bundle");
+    mkdirSync(join(bundle, "bin"), { recursive: true });
+    writeFileSync(join(bundle, "bin", "toodo"), `#!/bin/sh\necho toodo ${installed}\n`, { mode: 0o755 });
+    const recording: Runner = async (argv, opts) => {
+      if (argv[0] === "curl" || argv[0] === "bash") {
+        calls.push(argv.join(" "));
+        if (argv.includes("%{url_effective}")) return { code: 0, out: `${RELEASES}/tag/${newest}`, err: "" };
+        const out = argv[argv.indexOf("-o") + 1]!;
+        if (argv[0] === "curl") writeFileSync(out, "#!/usr/bin/env bash\n");
+        return { code: 0, out: "Toodo is running\n", err: "" };
+      }
+      return run(argv, opts);
+    };
+    return updateInstall({ run: recording, sleep: async () => undefined, log: (l) => lines.push(l) },
+      { packageDir: pkg, branch: "main", force: false, release: { bundle, releases: RELEASES } });
+  };
+
+  test("is told apart from a checkout by the toodo binary beside dori-src and no git", () => {
+    const src = join(dir, "bundle", "dori-src");
+    mkdirSync(join(dir, "bundle", "bin"), { recursive: true });
+    mkdirSync(src, { recursive: true });
+    const env = { HOME: dir };
+    expect(releaseInstallOf(src, env)).toBeUndefined();
+    writeFileSync(join(dir, "bundle", "bin", "toodo"), "");
+    expect(releaseInstallOf(src, env)).toEqual({ bundle: join(src, ".."), releases: RELEASES });
+    expect(releaseInstallOf(src, { ...env, TOODO_RELEASE_URL: "https://mirror.example/releases" })?.releases).toBe("https://mirror.example/releases");
+    expect(releaseInstallOf(install, env)).toBeUndefined();
+  });
+
+  test("keeps an install that runs as a background process off the service managers", () => {
+    const src = join(dir, "bundle", "dori-src");
+    mkdirSync(join(dir, "bundle", "bin"), { recursive: true });
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(dir, "bundle", "bin", "toodo"), "");
+    mkdirSync(join(dir, ".config", "toodo"), { recursive: true });
+    writeFileSync(join(dir, ".config", "toodo", "install.json"), JSON.stringify({ manager: "process" }));
+    expect(releaseInstallOf(src, { HOME: dir })?.noService).toBe(true);
+    writeFileSync(join(dir, ".config", "toodo", "install.json"), JSON.stringify({ manager: "launchd" }));
+    expect(releaseInstallOf(src, { HOME: dir })?.noService).toBeUndefined();
+  });
+
+  test("on the newest release installs nothing", async () => {
+    expect(await releaseUpdate("2.0.1", "v2.0.1")).toBe(0);
+    expect(lines).toContain("UP_TO_DATE release v2.0.1");
+    expect(calls.some((c) => c.startsWith("bash "))).toBe(false);
+  });
+
+  test("installs a newer release with its install.sh and Dori", async () => {
+    expect(await releaseUpdate("2.0.0", "v2.0.1")).toBe(0);
+    expect(calls).toContainEqual(expect.stringMatching(/^curl -fsSL --retry 3 -o \S+\/install\.sh https:\/\/github\.com\/Dubusoft\/toodo\/releases\/download\/v2\.0\.1\/install\.sh$/));
+    expect(calls).toContainEqual(expect.stringMatching(/^bash \S+\/install\.sh --version v2\.0\.1 --with-dori$/));
+    expect(lines).toContain("UPDATED release v2.0.0 -> v2.0.1");
+    expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: release v2.0.0..v2.0.1; failed: none");
+  });
 });
