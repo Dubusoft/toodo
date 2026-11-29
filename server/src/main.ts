@@ -229,7 +229,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     close: async () => {
       clearInterval(waitChecks);
       stopBackups();
-      await pushWorker.idle();
+      await pushWorker.close();
       connections.close();
     },
   };

@@ -177,6 +177,13 @@ export function markChatRead(db: Database, place: ChatPlace, upTo: ChatMessageId
   })();
 }
 
+/** Whether people read `place` up to message `id`; `false` for a place that is gone. */
+export function isChatRead(db: Database, place: ChatPlace, id: ChatMessageId): boolean {
+  const table = place.kind === "channel" ? "chat_channels" : "chat_threads";
+  const row = db.query<{ read_id: number }, [number]>(`SELECT read_id FROM ${table} WHERE id = ?1`).get(place.id);
+  return row !== null && row.read_id >= id;
+}
+
 /** Where the agent posted, for a notification that names it and opens it, when the
  * channel lets it notify. */
 export interface ChatNotice {

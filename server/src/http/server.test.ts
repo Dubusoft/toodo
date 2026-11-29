@@ -562,6 +562,13 @@ test("devices subscribe to push notifications and get a test one", async () => {
   expect((await server.send("GET", "/api/push", token, undefined)).body.subscription.lastFailure).toBeNull();
   expect((await server.send("DELETE", "/api/push/subscription", token, {})).status).toBe(200);
   expect((await server.send("GET", "/api/push", token, undefined)).body.subscription).toBeNull();
+
+  // Any signed-in web app reports whether it is in use, under an id of its own.
+  expect((await server.send("PUT", "/api/push/activity", token, { client: "tab-1", active: true })).status).toBe(200);
+  expect((await server.send("PUT", "/api/push/activity", WEB, { client: "tab_2", active: false })).status).toBe(200);
+  for (const body of [{ active: true }, { client: "", active: true }, { client: "a b", active: true }, { client: "tab-1", active: "yes" }]) {
+    expect((await server.send("PUT", "/api/push/activity", token, body)).status).toBe(400);
+  }
 });
 
 test("a Cloudflare Access JWT signs API requests in without a token", async () => {

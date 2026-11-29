@@ -7,6 +7,9 @@
 // - `PUT /api/push/settings` with `{ completion, messages?, important?, started?, finished? }`
 //   chooses what it is told about.
 // - `POST /api/push/test` sends it a test notification.
+// - `PUT /api/push/activity` with `{ client, active }`: whether the web app `client` (an id
+//   it picks itself) is in use, so the other devices' chat notifications wait meanwhile.
+//   Any signed-in browser may report, with or without a device of its own.
 //
 // Notifications are per device: a browser signed in with the shared token or Cloudflare
 // Access alone gets `403` for the routes that need one. The web app sees `device: false` and
@@ -161,6 +164,35 @@ export function saveSettings(services: Services, caller: Caller, body: string): 
     const saved = pushSubscription(services.storage.db, id)?.settings ?? DEFAULT_PUSH_SETTINGS;
     return subscriptionView(setPushSettings(services.storage.db, id, { ...saved, ...settings }));
   });
+}
+
+/** An id a web app picks for itself: 1 to 64 letters, digits, `-`, or `_`. */
+const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** `{ client, active }`, or the message of its rejection. */
+function activityInput(body: string): { client: string; active: boolean } | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "invalid type, expected struct ActivityInput";
+  const { client, active } = value as Record<string, unknown>;
+  if (client === undefined) return "missing field `client`";
+  if (typeof client !== "string" || !CLIENT_ID.test(client)) {
+    return "field `client` must be 1 to 64 letters, digits, `-`, or `_`";
+  }
+  if (active === undefined) return "missing field `active`";
+  if (typeof active !== "boolean") return "invalid type, expected a boolean";
+  return { client, active };
+}
+
+export function activity(services: Services, caller: Caller, body: string): Response {
+  const input = activityInput(body);
+  if (typeof input === "string") return badArguments(input);
+  services.pushWorker?.activity(input.client, caller.kind === "device" ? caller.id : null, input.active);
+  return json(200, null);
 }
 
 export async function test(services: Services, caller: Caller): Promise<Response> {

@@ -14,18 +14,25 @@
 // Push services are on the public internet, so the server posts only there: an endpoint
 // with credentials, a fragment, or a host that is not a public address is refused when a
 // device subscribes and before every message, and redirects are not followed.
+//
+// While the owner uses Toodo on one device (see `presence.ts`), a chat notification waits
+// on their other devices: it is sent there once no other device is active or its
+// `holdFor` time has passed, unless people read the message in the meantime.
 
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
 
+import { type ChatPlace, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import type { DeviceId } from "../domain/device.ts";
 import {
   PushEndpoint,
+  type PushKind,
   type PushSubscription,
   PushSubscriptionError,
   allows,
   subscriptionKeys,
 } from "../domain/push.ts";
+import { isChatRead } from "../storage/chat-channels.ts";
 import { isPublic, literalIp, publicAddresses } from "../net.ts";
 import { StorageError } from "../storage/errors.ts";
 import {
@@ -38,6 +45,7 @@ import {
 } from "../storage/push.ts";
 import { type Alert, type WatchedTask, Watch, alertPayload, testAlert } from "./alerts.ts";
 import { VapidKey, base64url, encrypt, fromBase64url, isValidPublicKey } from "./crypto.ts";
+import { Presence } from "./presence.ts";
 
 /** The file in the data directory that holds the VAPID key. */
 export const KEY_FILE = "push-key";
@@ -63,6 +71,25 @@ export const CONCURRENT_DELIVERIES = 8;
 /** How long one subscription's messages of a change may take, retries included; a push
  * service that has not taken them by then counts as unreachable. */
 export const DELIVERY_DEADLINE_MS = 30_000;
+
+/** How long a notification of `kind` waits for a device while the owner uses another
+ * one, in milliseconds; `null` for one that never waits. A chat message that waits on the
+ * people waits less than another one; a task's notification, which has nothing to read,
+ * and the test notification never wait. */
+export function holdFor(kind: PushKind | null): number | null {
+  switch (kind) {
+    case "agent_message":
+      return 3 * 60_000;
+    case "important_message":
+    case "awaiting_answer":
+      return 60_000;
+    case "completion":
+    case "task_started":
+    case "task_finished":
+    case null:
+      return null;
+  }
+}
 
 export type PushRequest = {
   readonly endpoint: string;
@@ -339,13 +366,28 @@ type Delivery = {
   gone: boolean;
 };
 
-/** Sends the alerts `subscription` allows, one after another, within the deadline. */
-async function deliverTo(push: Push, subscription: PushSubscription, alerts: readonly Alert[]): Promise<Delivery> {
+/** Which subscriptions get alerts, and which of them wait. */
+export type DeliverOptions = {
+  /** Only this device's subscription gets them. */
+  readonly device?: DeviceId;
+  /** Takes an alert `subscription` would get now, to send it later; `true` when it did. */
+  readonly hold?: (subscription: PushSubscription, alert: Alert) => boolean;
+};
+
+/** Sends the alerts `subscription` allows and `hold` does not take, one after another,
+ * within the deadline. */
+async function deliverTo(
+  push: Push,
+  subscription: PushSubscription,
+  alerts: readonly Alert[],
+  hold: DeliverOptions["hold"],
+): Promise<Delivery> {
   const delivery: Delivery = { subscription, sent: 0, latest: undefined, gone: false };
   const deadline = new AbortController();
   const sending = (async () => {
     for (const alert of alerts) {
       if (alert.kind !== null && !allows(subscription.settings, alert.kind)) continue;
+      if (hold?.(subscription, alert) === true) continue;
       const error = await push.sendWithRetry(subscription, alert, deadline.signal);
       if (deadline.signal.aborted) return;
       if (error === null) {
@@ -397,13 +439,19 @@ async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item
 }
 
 /**
- * Sends every alert to every subscription whose settings allow it, records the outcome
- * of each subscription's latest message, and drops the subscriptions their push service
- * reports gone. Subscriptions get their alerts side by side, `CONCURRENT_DELIVERIES` at a
- * time; a subscription whose push service stays unreachable or misses the deadline gets
- * no further alerts this time. Returns how many messages were sent.
+ * Sends every alert to every subscription (or the one of `options.device`) whose settings
+ * allow it, unless `options.hold` takes it, records the outcome of each subscription's
+ * latest message, and drops the subscriptions their push service reports gone.
+ * Subscriptions get their alerts side by side, `CONCURRENT_DELIVERIES` at a time; a
+ * subscription whose push service stays unreachable or misses the deadline gets no
+ * further alerts this time. Returns how many messages were sent.
  */
-export async function deliver(db: Database, push: Push, alerts: readonly Alert[]): Promise<number> {
+export async function deliver(
+  db: Database,
+  push: Push,
+  alerts: readonly Alert[],
+  options: DeliverOptions = {},
+): Promise<number> {
   if (alerts.length === 0) return 0;
   let subscriptions: PushSubscription[];
   try {
@@ -412,8 +460,11 @@ export async function deliver(db: Database, push: Push, alerts: readonly Alert[]
     console.error(`toodo-server: cannot read push subscriptions: ${errorMessage(error)}`);
     return 0;
   }
+  if (options.device !== undefined) {
+    subscriptions = subscriptions.filter((subscription) => subscription.device === options.device);
+  }
   const deliveries = await eachLimited(subscriptions, CONCURRENT_DELIVERIES, (subscription) =>
-    deliverTo(push, subscription, alerts),
+    deliverTo(push, subscription, alerts, options.hold),
   );
   let sent = 0;
   for (const delivery of deliveries) {
@@ -437,22 +488,40 @@ type Change =
   /** The tasks changed through the app; the baseline moves without notifications. */
   | { readonly kind: "tasks_seen" }
   /** A notification to send as it is, such as the agent's chat message. */
-  | { readonly kind: "alert"; readonly alert: Alert };
+  | { readonly kind: "alert"; readonly alert: Alert }
+  /** Notifications that waited on `device` and are due there now. */
+  | { readonly kind: "release"; readonly device: DeviceId; readonly alerts: readonly Alert[] };
+
+/** A notification waiting on a device, and when it goes out regardless, in milliseconds. */
+type Held = { readonly alert: Alert; readonly until: number };
+
+export type PushWorkerOptions = {
+  readonly presence?: Presence;
+  /** The current time in milliseconds. */
+  readonly now?: () => number;
+};
 
 /** Turns announced changes into notifications, one batch at a time. */
 export class PushWorker {
+  /** Which devices the owner is using, which holds chat notifications for the others. */
+  readonly presence: Presence;
   readonly #db: Database;
   readonly #push: Push;
   readonly #listTasks: () => Iterable<WatchedTask>;
+  readonly #now: () => number;
   readonly #watch = new Watch();
+  readonly #held = new Map<DeviceId, Held[]>();
+  #timer: ReturnType<typeof setTimeout> | null = null;
   #pending: Change[] = [];
   #running: Promise<void> | null = null;
 
   /** Starts watching: the tasks `listTasks` returns now are the baseline. */
-  constructor(db: Database, push: Push, listTasks: () => Iterable<WatchedTask>) {
+  constructor(db: Database, push: Push, listTasks: () => Iterable<WatchedTask>, options: PushWorkerOptions = {}) {
     this.#db = db;
     this.#push = push;
     this.#listTasks = listTasks;
+    this.presence = options.presence ?? new Presence();
+    this.#now = options.now ?? Date.now;
     this.#watchTasks();
   }
 
@@ -468,9 +537,31 @@ export class PushWorker {
     this.#changed({ kind: "alert", alert });
   }
 
+  /** Records that `client` of `device` (`null`: a browser signed in without one) is
+   * active or not, and sends what that makes due. */
+  activity(client: string, device: DeviceId | null, active: boolean): void {
+    this.presence.report(client, device, active, this.#now());
+    this.release();
+  }
+
+  /** Sends the held notifications that are due: those of a device no other one is active
+   * beside, and those whose time is up. A message people read meanwhile is dropped. */
+  release(): void {
+    this.#release(false);
+  }
+
   /** Resolves once every change announced so far is delivered. */
   async idle(): Promise<void> {
     while (this.#running !== null) await this.#running;
+  }
+
+  /** Sends every held notification still unread, then resolves once everything announced
+   * is delivered; the server is stopping. */
+  async close(): Promise<void> {
+    this.#release(true);
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    await this.idle();
   }
 
   #changed(change: Change): void {
@@ -491,13 +582,84 @@ export class PushWorker {
       this.#pending = [];
       let notify = false;
       const sent: Alert[] = [];
+      const released: Extract<Change, { kind: "release" }>[] = [];
       for (const change of batch) {
         if (change.kind === "tasks") notify = true;
         else if (change.kind === "alert") sent.push(change.alert);
+        else if (change.kind === "release") released.push(change);
       }
       const alerts = this.#watchTasks();
-      await deliver(this.#db, this.#push, [...(notify ? alerts : []), ...sent]);
+      await deliver(this.#db, this.#push, [...(notify ? alerts : []), ...sent], {
+        hold: (subscription, alert) => this.#hold(subscription, alert),
+      });
+      // Each device's released notifications go out beside the others', so one slow push
+      // service holds up no other device.
+      await Promise.all(
+        released.map((release) => deliver(this.#db, this.#push, release.alerts, { device: release.device })),
+      );
     }
+  }
+
+  /** Holds `alert` for `subscription` while a client on another device is active. A held
+   * notification with the same tag is replaced, as the device would replace it. */
+  #hold(subscription: PushSubscription, alert: Alert): boolean {
+    const wait = holdFor(alert.kind);
+    if (wait === null) return false;
+    const now = this.#now();
+    if (!this.presence.activeElsewhere(subscription.device, now)) return false;
+    const held = (this.#held.get(subscription.device) ?? []).filter((waiting) => waiting.alert.tag !== alert.tag);
+    held.push({ alert, until: now + wait });
+    this.#held.set(subscription.device, held);
+    this.#schedule();
+    return true;
+  }
+
+  #release(all: boolean): void {
+    const now = this.#now();
+    for (const [device, held] of this.#held) {
+      const free = all || !this.presence.activeElsewhere(device, now);
+      const due = held.filter((waiting) => free || waiting.until <= now);
+      if (due.length === 0) continue;
+      const kept = held.filter((waiting) => !due.includes(waiting));
+      if (kept.length === 0) this.#held.delete(device);
+      else this.#held.set(device, kept);
+      const alerts = due.map((waiting) => waiting.alert).filter((alert) => !this.#read(alert));
+      if (alerts.length > 0) this.#changed({ kind: "release", device, alerts });
+    }
+    this.#schedule();
+  }
+
+  /** Whether people read the chat message `alert` tells of; a notification that cannot
+   * tell is sent. */
+  #read(alert: Alert): boolean {
+    if (alert.message === null || alert.chat === null) return false;
+    const place: ChatPlace =
+      alert.chat.threadId === null
+        ? { kind: "channel", id: chatChannelId(alert.chat.channelId) }
+        : { kind: "thread", id: chatThreadId(alert.chat.threadId) };
+    try {
+      return isChatRead(this.#db, place, chatMessageId(alert.message));
+    } catch (error) {
+      console.error(`toodo-server: cannot read whether a held notification was read: ${errorMessage(error)}`);
+      return false;
+    }
+  }
+
+  /** Wakes up when the next held notification's time is up or the clients holding one go
+   * quiet, whichever comes first. */
+  #schedule(): void {
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = null;
+    const now = this.#now();
+    let next: number | null = null;
+    for (const [device, held] of this.#held) {
+      for (const waiting of held) next = next === null ? waiting.until : Math.min(next, waiting.until);
+      const quiet = this.presence.quietAt(device, now);
+      if (quiet !== null) next = next === null ? quiet : Math.min(next, quiet);
+    }
+    if (next === null) return;
+    this.#timer = setTimeout(() => this.release(), Math.max(0, next - now));
+    this.#timer.unref();
   }
 
   #watchTasks(): Alert[] {

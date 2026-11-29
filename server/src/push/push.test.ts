@@ -1,12 +1,13 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
-import { chatChannelId, chatThreadId } from "../domain/chat.ts";
+import { chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import { deviceId } from "../domain/device.ts";
 import { DEFAULT_PUSH_SETTINGS } from "../domain/push.ts";
 import { taskId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import { StorageError } from "../storage/errors.ts";
+import { markChatRead } from "../storage/chat-channels.ts";
 import { activePushSubscriptions, pushSubscription } from "../storage/push.ts";
 import { openMemoryDatabase } from "../storage/testing.ts";
 import { type WatchedTask, Watch, agentMessageAlert, awaitingAlert, testAlert } from "./alerts.ts";
@@ -17,6 +18,7 @@ import {
   PushWorker,
   RETRY_DELAYS_MS,
   deliver,
+  holdFor,
   parseSubscription,
   sendTest,
 } from "./push.ts";
@@ -335,5 +337,103 @@ describe("push worker", () => {
       tags.push(((await phone.decryptJson(request.body)) as { tag: string }).tag);
     }
     expect(tags).toEqual(["task-1-completion", "chat-9"]);
+  });
+});
+
+describe("push worker while the owner uses a device", () => {
+  const general = { channelId: chatChannelId(1), channel: "general", threadId: null, thread: null, awaiting: false };
+  const PC = deviceId(1);
+
+  /** A PC and a phone subscribed with every notification on, a worker on a clock the test
+   * moves, and the tags each device received so far. */
+  async function setup() {
+    const transport = new FakeTransport();
+    const push = await testPush(transport);
+    const db = openMemoryDatabase();
+    const all = { important: true, messages: true, started: true, completion: true, finished: true };
+    const browsers = {
+      pc: await subscribed(db, "PC", "https://push.example/pc", all),
+      phone: await subscribed(db, "Phone", "https://push.example/phone", all),
+    };
+    let tasks: WatchedTask[] = [{ id: taskId(1), status: "in_progress", resolution: null, title: "Ship" }];
+    const clock = { now: 1_000_000 };
+    const worker = new PushWorker(db, push, () => tasks, { now: () => clock.now });
+    const received = async () => {
+      await worker.idle();
+      const got: { pc: string[]; phone: string[] } = { pc: [], phone: [] };
+      for (const request of transport.requests) {
+        const name = request.endpoint.slice("https://push.example/".length) as keyof typeof browsers;
+        got[name].push(((await browsers[name].decryptJson(request.body)) as { tag: string }).tag);
+      }
+      return got;
+    };
+    const finishTask = () => {
+      tasks = [{ id: taskId(1), status: "in_review", resolution: null, title: "Ship" }];
+      worker.tasksChanged();
+    };
+    return { db, worker, clock, received, finishTask };
+  }
+
+  test("with no device active every device gets every notification", async () => {
+    const { worker, received } = await setup();
+    worker.alert(agentMessageAlert("Helper", general, 9, "Done", false));
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
+  });
+
+  test("a chat notification waits on the other devices until the active one goes idle", async () => {
+    const { worker, received, finishTask } = await setup();
+    worker.activity("pc-tab", PC, true);
+    worker.alert(agentMessageAlert("Helper", general, 9, "Done", false));
+    // A task's notification has nothing to read, so it never waits.
+    finishTask();
+    expect(await received()).toEqual({ pc: ["chat-9", "task-1-completion"], phone: ["task-1-completion"] });
+
+    worker.activity("pc-tab", PC, false);
+    expect(await received()).toEqual({ pc: ["chat-9", "task-1-completion"], phone: ["task-1-completion", "chat-9"] });
+  });
+
+  test("a held notification goes out once its time is up, even while the other device stays active", async () => {
+    const { worker, clock, received } = await setup();
+    worker.activity("pc-tab", PC, true);
+    worker.alert(agentMessageAlert("Helper", general, 9, "Pick a region", true));
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: [] });
+
+    const wait = holdFor("important_message")!;
+    clock.now += wait - 10_000;
+    worker.activity("pc-tab", PC, true);
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: [] });
+    clock.now += 10_000;
+    worker.release();
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
+  });
+
+  test("a held notification goes out once the active client stops reporting", async () => {
+    const { worker, clock, received } = await setup();
+    worker.activity("pc-tab", PC, true);
+    worker.alert(agentMessageAlert("Helper", general, 9, "Done", false));
+    clock.now += 75_000;
+    worker.release();
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
+  });
+
+  test("a held notification of a message people read meanwhile is dropped", async () => {
+    const { db, worker, received } = await setup();
+    worker.activity("pc-tab", PC, true);
+    worker.alert(agentMessageAlert("Helper", general, 9, "Read on the PC", false));
+    worker.alert(agentMessageAlert("Helper", general, 10, "Not read yet", false));
+    await worker.idle();
+    markChatRead(db, { kind: "channel", id: chatChannelId(1) }, chatMessageId(9));
+    worker.activity("pc-tab", PC, false);
+    expect(await received()).toEqual({ pc: ["chat-9", "chat-10"], phone: ["chat-10"] });
+  });
+
+  test("a browser without a device holds notifications for every device, and closing sends them", async () => {
+    const { worker, received } = await setup();
+    worker.activity("shared-tab", null, true);
+    worker.alert(agentMessageAlert("Helper", general, 9, "Done", false));
+    expect(await received()).toEqual({ pc: [], phone: [] });
+
+    await worker.close();
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
   });
 });
