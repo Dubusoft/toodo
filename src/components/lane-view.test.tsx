@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoneLane, TaskLaneTabs } from "@/components/lane-view";
 import type { TaskId } from "@/lib/bindings";
-import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
 function streamOf(snapshot: SupervisorStatusSnapshot): Response {
   return new Response(
@@ -16,7 +16,7 @@ function streamOf(snapshot: SupervisorStatusSnapshot): Response {
   );
 }
 
-const snapshot = (): SupervisorStatusSnapshot => ({
+const snapshot = (screen: SupervisorScreen = { text: "$ npm test" }): SupervisorStatusSnapshot => ({
   at: Date.now(),
   status: [],
   quota: null,
@@ -30,7 +30,7 @@ const snapshot = (): SupervisorStatusSnapshot => ({
       ageMin: 12,
       progress: "writing the view",
       prUrl: "https://github.com/o/r/pull/9",
-      screen: { text: "$ npm test" },
+      screen,
     },
     { key: "solo", status: "paused", task: null, machine: "local", model: null, ageMin: 3, progress: null, screen: null },
     { key: "ap-9-1", status: "closed", task: 9, machine: "local", model: null, ageMin: 90, progress: null, screen: null },
@@ -38,13 +38,13 @@ const snapshot = (): SupervisorStatusSnapshot => ({
   machines: [{ label: "mac-mini", state: "connected", version: null, sample: null }],
 });
 
-function followStatusRecordingPaths(): string[] {
+function followStatusRecordingPaths(screen?: SupervisorScreen): string[] {
   const paths: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
       paths.push(path);
-      return streamOf(snapshot());
+      return streamOf(snapshot(screen));
     }),
   );
   return paths;
@@ -104,6 +104,20 @@ describe("TaskLaneTabs", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Task" }));
     expect(screen.getByText("task details")).toBeVisible();
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status?watch=0"));
+  });
+});
+
+describe("LaneView screen", () => {
+  it("shows a styled screen with the terminal's colors and styles on its background", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths({ text: "FAIL ok\n한글", styled: "\x1b[1;31mFAIL\x1b[0m \x1b[7mok\x1b[0m\n한글" });
+    render(<Details task={7} />);
+    const shown = await screen.findByLabelText("Recent screen of ap-7-1");
+    expect(shown).toHaveStyle({ backgroundColor: "#282c34" });
+    expect(within(shown).getByText("FAIL")).toHaveStyle({ color: "#cc6666", fontWeight: "700" });
+    expect(within(shown).getByText("ok")).toHaveStyle({ color: "#282c34", backgroundColor: "#ffffff" });
+    expect([within(shown).getByText("한").style.display, within(shown).getByText("한").style.width]).toEqual(["inline-block", "2ch"]);
+    expect(shown).not.toHaveTextContent("\x1b");
   });
 });
 

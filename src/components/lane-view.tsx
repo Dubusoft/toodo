@@ -3,6 +3,7 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
+import { TerminalScreen } from "@/components/terminal-screen";
 import type { TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { toneText, type Tone } from "@/lib/status-styles";
@@ -60,8 +61,6 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     </div>
   );
 }
-
-const screenBox = "max-h-[60dvh] overflow-auto whitespace-pre rounded-md bg-muted px-2 py-1.5 font-mono text-xs leading-snug";
 
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
@@ -145,9 +144,7 @@ export function LaneView({
             {panel.screenFailure(lane.screen.error)}
           </p>
         ) : (
-          <pre aria-label={panel.screenOf(lane.key)} className={screenBox}>
-            {lane.screen.text}
-          </pre>
+          <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
         )}
       </div>
     </section>

@@ -1070,7 +1070,10 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
   panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
   MCP token from loopback only, even in public mode, and a push is refused with `400`
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
-  while a panel is open.
+  while a panel is open. A screen from a runner at protocol 12 or later also carries `styled`, the same
+  lines with their SGR colors, read as a watch-only viewer that never types into or resizes the lane's
+  terminal; the lane view draws them in the terminal's colors, scaled down to the panel's width instead
+  of scrolling sideways.
 - `GET /api/supervisor/schedules` and `POST /api/supervisor/schedules`: the scheduled jobs
   panel (Settings > Dori), the supervisor's `dori schedule` jobs. `GET` answers
   `{ "ok": true, "jobs": [...], "timeZone": { "name", "label" } }`, each job with its
