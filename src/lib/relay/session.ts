@@ -221,7 +221,7 @@ class IncomingBody {
     this.#controller.close();
   }
 
-  fail(error: Error): void {
+  fail(error: unknown): void {
     if (this.#done) return;
     this.#done = true;
     this.#controller.error(error);
@@ -259,7 +259,9 @@ const NULL_BODY_STATUS = new Set([101, 103, 204, 205, 304]);
 
 type ClientStream = {
   readonly resolve: (response: Response) => void;
-  readonly reject: (error: Error) => void;
+  readonly reject: (error: unknown) => void;
+  /** Stops following the request's abort signal once the stream is over. */
+  readonly settled: () => void;
   body?: IncomingBody;
 };
 
@@ -330,13 +332,13 @@ export class ClientSession extends Channel {
         return;
       case Frame.End:
         stream.body?.end();
-        this.#streams.delete(parsed.id);
+        this.#drop(parsed.id);
         return;
       case Frame.Reset: {
         const error = new Error(`the host reset the request: ${fromUtf8(parsed.payload)}`);
         stream.reject(error);
         stream.body?.fail(error);
-        this.#streams.delete(parsed.id);
+        this.#drop(parsed.id);
         return;
       }
       default:
@@ -369,17 +371,32 @@ export class ClientSession extends Channel {
     for (const stream of this.#streams.values()) {
       stream.reject(reason);
       stream.body?.fail(reason);
+      stream.settled();
     }
     this.#streams.clear();
   }
 
+  /** Forgets a stream that is over; whether it was still open. */
+  #drop(id: number): boolean {
+    const stream = this.#streams.get(id);
+    if (stream === undefined) return false;
+    this.#streams.delete(id);
+    stream.settled();
+    return true;
+  }
+
   #reset(stream: number, reason: string): void {
-    if (!this.#streams.delete(stream) || this.closed !== undefined) return;
+    if (!this.#drop(stream) || this.closed !== undefined) return;
     void this.sendFrame(Frame.Reset, stream, utf8(reason)).catch(() => undefined);
   }
 
-  /** One HTTP exchange with the host, as `fetch` would make it: the response streams as the host sends it. */
+  /**
+   * One HTTP exchange with the host, as `fetch` would make it: the response streams as the host sends it. An abort of
+   * `request.signal` rejects the response, or fails its body, with the signal's reason and resets the stream.
+   */
   async fetch(request: SessionRequest): Promise<Response> {
+    const signal = request.signal;
+    signal?.throwIfAborted();
     if (this.closed !== undefined) throw this.closed;
     if (this.#streams.size >= MAX_STREAMS) throw new Error("too many requests open on this relay session");
     const id = this.#nextStream++;
@@ -390,21 +407,22 @@ export class ClientSession extends Channel {
     const type = encoded?.headers.get("content-type");
     if (type !== null && type !== undefined && !headers.has("content-type")) headers.set("content-type", type);
     const head: RequestHead = { method, path: request.path, headers: [...headers] };
+    const abort = () => {
+      const stream = this.#streams.get(id);
+      stream?.reject(signal?.reason);
+      stream?.body?.fail(signal?.reason);
+      this.#reset(id, "aborted");
+    };
     const response = new Promise<Response>((resolve, reject) => {
-      this.#streams.set(id, { resolve, reject });
+      this.#streams.set(id, { resolve, reject, settled: () => signal?.removeEventListener("abort", abort) });
     });
-    const signal = request.signal;
-    const abort = () => this.#reset(id, "aborted");
+    // The listener stays while the response body streams, so an abort then fails the body.
     signal?.addEventListener("abort", abort, { once: true });
     await this.sendFrame(Frame.Request, id, utf8(JSON.stringify(head)));
     void sendBody(encoded?.body ?? null, (type, payload) => this.sendFrame(type, id, payload), () => !this.#streams.has(id)).catch(
       () => this.#reset(id, "request body failed"),
     );
-    try {
-      return await response;
-    } finally {
-      signal?.removeEventListener("abort", abort);
-    }
+    return response;
   }
 }
 

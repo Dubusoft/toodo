@@ -125,6 +125,33 @@ describe("relay sessions", () => {
     await aborted;
   });
 
+  it("rejects a request with its signal's reason when it is aborted before the host answers", async () => {
+    let aborted!: Promise<void>;
+    const { client } = await pair(async (_head, _body, signal) => {
+      aborted = new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      return new Promise<Response>(() => undefined);
+    });
+    await client.handshake();
+    const controller = new AbortController();
+    const pending = client.fetch({ path: "/api", signal: controller.signal });
+    const reason = new DOMException("timed out", "TimeoutError");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+    await aborted;
+    await expect(client.fetch({ path: "/api", signal: controller.signal })).rejects.toBe(reason);
+  });
+
+  it("fails the body of a response whose request is aborted while it streams", async () => {
+    const { client } = await pair(async () => new Response(new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array([1])) })));
+    await client.handshake();
+    const controller = new AbortController();
+    const response = await client.fetch({ path: "/api/events", signal: controller.signal });
+    const reader = response.body!.getReader();
+    await reader.read();
+    controller.abort();
+    await expect(reader.read()).rejects.toBeInstanceOf(DOMException);
+  });
+
   it("refuses a host whose identity is not the id the client asked for", async () => {
     const other = await hostIdOf(ed25519.getPublicKey(ed25519.utils.randomSecretKey()));
     const { client } = await pair(echo, { hostId: other });
