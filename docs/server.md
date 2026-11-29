@@ -314,6 +314,7 @@ toodo-server
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TOODO_LISTEN` | `127.0.0.1:47616` | Address to listen on |
+| `TOODO_TUNNEL_LISTEN` | none | Second address, for a tunnel connector on this machine, e.g. `127.0.0.1:47617`; requests there count as remote (see [The Tunnel Port](#the-tunnel-port)) |
 | `TOODO_DATA_DIR` | `$XDG_DATA_HOME/toodo-server` or `~/.local/share/toodo-server` | Database, backups, and access tokens |
 | `TOODO_WEB_DIR` | none | Web build to serve; without it only the API and MCP are served |
 | `TOODO_PUBLIC_URL` | none | Public HTTPS origin, e.g. `https://toodo.example.com`; turns on OAuth for chat apps (see [Chat Apps over OAuth](#chat-apps-over-oauth)) |
@@ -347,8 +348,10 @@ Wrong tokens are rate limited per client address and per surface: after 20 wrong
 within a minute, every request from that address to that surface (`/api` or `/mcp`) gets
 `429` with `Retry-After` until the minute since the first of them is over, even with the
 right token. Missing headers and the other surface's token do not count. Behind a reverse
-proxy every client shares the proxy's address, so one client that keeps sending an old
-token locks out the others for that minute; stop it, or replace its token.
+proxy on the main port every client shares the proxy's address, so one client that keeps
+sending an old token locks out the others for that minute; stop it, or replace its token.
+On the [tunnel port](#the-tunnel-port) the address is the client's own, as the connector
+forwards it, so a client sending wrong tokens locks out only itself.
 
 ### Backups
 
@@ -421,6 +424,20 @@ Read-only devices cannot see the MCP token, which can change data.
 
 The last-seen time is checked on the database's read-only connection and written at most
 once a minute per device, so requests do not wait for the database's writer.
+
+A new device can also sign in with a pairing code instead of the shared token, so
+`web-token` never has to be typed on a phone or sent through a tunnel. **Pair a phone**
+under **Devices & sign-in** in Settings (`POST /api/pairing`) shows a code such as
+`7K2M-9QXD-4TRB` and, when the page is open on an address a phone can reach or
+`TOODO_PUBLIC_URL` is set, a QR code of `<address>/#pair=<code>`. Scanning it opens the app
+with the code filled in; elsewhere, **Use a pairing code** on the sign-in form takes it
+typed. The new device gets a full-access device token with the default 90-day lifetime
+(`POST /api/pairing/redeem` with `{ "code": ..., "label": ... }`, the one `/api` request
+without a token, at most 4 KB). A code works once, for 5 minutes; at most 8 are pending at
+a time, and a restart drops them. Wrong, used, and expired codes count as wrong tokens
+towards the lockout. Codes are shown to the shared token, Cloudflare Access, and full-access
+devices on the main port from this machine (the desktop at the server), never to a device
+token that comes in through the tunnel port, so a stolen device token cannot mint more.
 
 The web app asks for the access and lifetime when it signs in with the shared token,
 lists the devices under **Devices** in Settings with their expiry and whether they are
@@ -936,9 +953,10 @@ You need a domain on Cloudflare and a Zero Trust organization (the free plan doe
 2. **A tunnel of its own.** Create a new, remotely managed tunnel (*Networks > Tunnels*)
    for the server instead of adding a hostname to a tunnel the machine already runs for
    something else: it gets its own token, can be stopped or deleted alone, and a mistake in
-   its routes cannot take the other one down. Give it one public hostname,
-   `toodo.example.com` to `http://127.0.0.1:47616` (the server's `TOODO_LISTEN`), and let
-   everything else fall through to `http_status:404`. Cloudflare adds the proxied DNS
+   its routes cannot take the other one down. Set `TOODO_TUNNEL_LISTEN=127.0.0.1:47617` (see
+   [The Tunnel Port](#the-tunnel-port)), restart the server, give the tunnel one public
+   hostname, `toodo.example.com` to `http://127.0.0.1:47617`, and let everything else fall
+   through to `http_status:404`. Cloudflare adds the proxied DNS
    record for the hostname.
 3. **Run the connector as the server's user.** Save the tunnel's token to a file only you
    can read, and run `cloudflared` with it from a systemd user service next to
@@ -977,8 +995,9 @@ You need a domain on Cloudflare and a Zero Trust organization (the free plan doe
    ```
 
    Then open `https://toodo.example.com` on the phone, sign in to Access, and enter
-   `web-token` and a name for the phone once; the phone then keeps a device token of its
-   own. Install it from the browser: *Install app* (or *Add to Home screen*)
+   `web-token` and a name for the phone once, or scan the code **Pair a phone** shows in
+   Settings on the desktop (see [Devices](#devices)); the phone then keeps a device token of
+   its own. Install it from the browser: *Install app* (or *Add to Home screen*)
    in Chrome on Android, *Share > Add to Home Screen* in Safari on iOS.
 
 Things to know:
@@ -1004,6 +1023,30 @@ Things to know:
   `web-token` and the other devices keep working.
 - To take it offline again, stop and disable `toodo-tunnel`; to remove it, delete the
   tunnel, its DNS record, and the Access application.
+
+#### The Tunnel Port
+
+A connector such as `cloudflared` runs on this machine and reaches the server over
+loopback, so on the main port every request through it looks like it came from this
+machine: it shares one lockout address, and loopback is the only thing between it and what
+the server gives local callers. `TOODO_TUNNEL_LISTEN` opens a second port for the connector
+alone. On it:
+
+- No request is local. `/mcp` answers `403` unless public mode is on (then it takes only
+  OAuth access tokens and the MCP token, as from any other machine), and
+  `/mcp/supervisor-status` is refused whatever the token.
+- The client address is the one the connector forwards: `CF-Connecting-IP`, else the last
+  entry of `X-Forwarded-For`. Wrong tokens and wrong pairing codes lock out that address
+  alone, so someone guessing cannot lock you out. A request with neither header shares one
+  address with the others like it. The main port ignores both headers, since any client
+  could send them there.
+- Device tokens that come in on it cannot show pairing codes.
+
+Point the connector at it, keep it on a loopback address, and leave the main port to this
+machine (the desktop browser, agents, and the supervisor). Both ports serve the same app,
+API, and data; the host's `/api/host` stays on the main port only. With the tunnel port and
+pairing codes, the server can stand on its own without Access in front, though Access still
+adds a sign-in of its own.
 
 #### Sign-in through Access
 

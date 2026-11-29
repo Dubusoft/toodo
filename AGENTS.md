@@ -148,8 +148,10 @@ Layout:
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with
     replay and resync (`event-log.ts`), the `/api` gate of the shared web token, device
-    tokens, read-only devices, the lockout of wrong tokens, and Cloudflare Access JWTs
-    (`auth.ts`, `devices.ts`, `access.ts`), backup export, download, and restore
+    tokens, read-only devices, the lockout of wrong tokens, one-time pairing codes, and
+    Cloudflare Access JWTs (`auth.ts`, `devices.ts`, `pairing.ts`, `access.ts`), the same
+    routes on the tunnel port of `TOODO_TUNNEL_LISTEN`, where no request is local and the
+    client address is the one the connector forwards, backup export, download, and restore
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the
     Dori status panel's latest snapshot and its stream (`supervisor-status.ts`), the
     scheduled jobs panel's requests, which the host hands to the supervisor

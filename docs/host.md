@@ -22,7 +22,9 @@ in a new data directory.
 
 - The main thread serves the core on `TOODO_LISTEN` (default `127.0.0.1:47616`): the web
   app from the checkout's `dist-web`, `/api`, and events. `GET /api/host` answers with the
-  supervisor's state.
+  supervisor's state. With `TOODO_TUNNEL_LISTEN` set it also serves the core, without
+  `/api/host`, on that tunnel port (see
+  [The Tunnel Port](server.md#the-tunnel-port)).
 - A Worker runs the Dori supervisor. The host restarts it when it fails or stops sending
   its heartbeat, with a backoff and a breaker; the core keeps serving meanwhile.
 - `systemctl --user reload toodo.service` (`SIGHUP`) replaces only the Worker with the code
