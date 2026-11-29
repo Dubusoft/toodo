@@ -13,6 +13,11 @@ function reply(status: number, body: unknown): Response {
 /** A server whose shared token is "shared" and that knows one device token. */
 function fakeServer() {
   return vi.fn(async (path: string, init: RequestInit = {}) => {
+    if (path === "/api/pairing/redeem") {
+      const { code, label } = JSON.parse(String(init.body)) as { code: string; label: string };
+      if (code !== "7K2M-9QXD-4TRB") return new Response("Toodo API: the pairing code is wrong, already used, or expired", { status: 401 });
+      return reply(201, { device: { id: 3, label, createdAt: 3, lastSeenAt: 3, revokedAt: null, expiresAt: null, scope: "full", current: true }, token: deviceToken });
+    }
     const token = new Headers(init.headers).get("Authorization")?.replace("Bearer ", "");
     if (token !== "shared" && token !== deviceToken) return reply(401, "missing or wrong Toodo access token");
     if (path === "/api/devices" && (init.method ?? "GET") === "GET") {
@@ -48,6 +53,39 @@ describe("ServerAccess", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("signs in with the pairing code of the link it was opened with, then drops it from the address", async () => {
+    window.history.replaceState(null, "", "/#pair=7K2M-9QXD-4TRB");
+    render(
+      <ServerAccess>
+        <p>App</p>
+      </ServerAccess>,
+    );
+    expect(await screen.findByLabelText("Pairing code")).toHaveValue("7K2M-9QXD-4TRB");
+    fireEvent.change(screen.getByLabelText("Device name"), { target: { value: "Phone" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("App")).toBeInTheDocument();
+    expect(getToken()).toBe(deviceToken);
+    expect(window.location.hash).toBe("");
+    const redemption = server.mock.calls.find(([path]) => path === "/api/pairing/redeem");
+    expect(JSON.parse(String(redemption?.[1]?.body))).toEqual({ code: "7K2M-9QXD-4TRB", label: "Phone" });
+  });
+
+  it("says a pairing code typed after choosing it is wrong, used, or expired", async () => {
+    render(
+      <ServerAccess>
+        <p>App</p>
+      </ServerAccess>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Use a pairing code" }));
+    fireEvent.change(screen.getByLabelText("Pairing code"), { target: { value: "AAAA-BBBB-CCCC" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("wrong, already used, or expired");
+    expect(getToken()).toBeNull();
   });
 
   it("registers this browser as a device with the shared token and keeps the device token", async () => {

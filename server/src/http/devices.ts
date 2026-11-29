@@ -17,7 +17,8 @@
 // - `POST /api/devices/{id}/revoke` revokes a device for good.
 // - `GET /api/session` tells how the request signed in: `{ "via": "token" | "access" }`.
 // - `POST /api/pairing` shows a one-time pairing code, `{ "code": string, "expiresAt":
-//   number }`, to the shared token, Access, or a full-access device on this machine's main port.
+//   number, "publicUrl": string | null }`, to the shared token, Access, or a full-access device
+//   on this machine's main port; `publicUrl` is where a phone opens the app, when it is set.
 // - `POST /api/pairing/redeem` with `{ "code": string, "label": string }`, which needs no
 //   token, trades a pending code for a new full-access device, answering as a registration.
 
@@ -236,7 +237,7 @@ function issueDevice(
  * desktop the owner sits at, which could read `web-token` anyway, while a device token taken
  * elsewhere cannot mint devices through the tunnel.
  */
-export function pair(codes: PairingCodes, caller: Caller, local: boolean): Response {
+export function pair(codes: PairingCodes, caller: Caller, local: boolean, publicUrl: string | null): Response {
   if (caller.kind === "device" && !local) {
     return json(
       403,
@@ -245,7 +246,7 @@ export function pair(codes: PairingCodes, caller: Caller, local: boolean): Respo
       ),
     );
   }
-  return json(201, codes.issue());
+  return json(201, { ...codes.issue(), publicUrl });
 }
 
 const WRONG_CODE =

@@ -190,7 +190,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/devices\/([^/]+)\/revoke$/, (_request, caller, [id]) =>
       int(id!, (value) => devices.revoke(services, caller, deviceId(value)))],
     ["GET", /^\/api\/session$/, (_request, caller) => devices.session(caller)],
-    ["POST", /^\/api\/pairing$/, (_request, caller, _params, connection) => devices.pair(pairing, caller, connection.local)],
+    ["POST", /^\/api\/pairing$/, (_request, caller, _params, connection) => devices.pair(pairing, caller, connection.local, services.publicUrl)],
     ["GET", /^\/api\/push$/, (_request, caller) => push.state(services, caller)],
     ["PUT", /^\/api\/push\/subscription$/, async (request, caller) => push.subscribe(services, caller, await request.text())],
     ["DELETE", /^\/api\/push\/subscription$/, (_request, caller) => push.unsubscribe(services, caller)],

@@ -3,14 +3,25 @@ import { fill, useMessages } from "@/lib/i18n";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
-import { DEFAULT_ACCESS, guessDeviceLabel, LIFETIMES, signIn, TokenRejected, type DeviceScope } from "@/web/devices";
+import {
+  DEFAULT_ACCESS,
+  guessDeviceLabel,
+  LIFETIMES,
+  pairingCodeIn,
+  PairingRejected,
+  redeemPairingCode,
+  signIn,
+  TokenRejected,
+  type DeviceScope,
+} from "@/web/devices";
 import { checkAccess, isSignedIn, setToken, subscribeToken } from "@/web/session";
 
 /**
  * Shows the app once the browser holds an access token the server accepts, or Cloudflare
  * Access in front of the server signs it in; otherwise a form asks for the token. Signing in
  * with the shared token from `web-token` in the server's data directory registers this
- * browser as a device with a token of its own.
+ * browser as a device with a token of its own; so does a pairing code another device shows,
+ * which a link ending in `#pair=<code>` fills in.
  */
 export function ServerAccess({ children }: { children: ReactNode }) {
   const signedIn = useSyncExternalStore(subscribeToken, isSignedIn);
@@ -29,10 +40,84 @@ export function ServerAccess({ children }: { children: ReactNode }) {
     };
   }, [signedIn]);
   if (signedIn) return children;
-  return askedAccess ? <TokenForm /> : null;
+  return askedAccess ? <SignIn /> : null;
 }
 
-function TokenForm() {
+function SignIn() {
+  const [linked] = useState(() => pairingCodeIn(location.hash));
+  const [pairing, setPairing] = useState(linked !== null);
+  return pairing ? (
+    <PairingForm linked={linked ?? ""} useToken={() => setPairing(false)} />
+  ) : (
+    <TokenForm usePairing={() => setPairing(true)} />
+  );
+}
+
+function PairingForm({ linked, useToken }: { linked: string; useToken: () => void }) {
+  const m = useMessages();
+  const t = m.settings.serverAccess;
+  const [code, setCode] = useState(linked);
+  const [label, setLabel] = useState(() => guessDeviceLabel(navigator.userAgent, m));
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setChecking(true);
+    setError(null);
+    try {
+      const token = await redeemPairingCode(code.trim(), label.trim());
+      // The code is spent: keep it out of the address bar and of the history.
+      if (location.hash !== "") history.replaceState(null, "", `${location.pathname}${location.search}`);
+      setToken(token);
+    } catch (failure) {
+      if (failure instanceof PairingRejected) setError(t.pairingRejected);
+      else if (failure instanceof TypeError) setError(t.unreachable(String(failure)));
+      else setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
+      <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-sm flex-col gap-3 rounded-lg border p-5">
+        <h1 className="text-lg font-semibold">{t.title}</h1>
+        <p className="text-sm text-muted-foreground">{t.pairingIntro}</p>
+        <TextInput
+          label={t.pairingCode}
+          value={code}
+          autoComplete="one-time-code"
+          onChange={(value) => {
+            setCode(value.slice(0, 32));
+            setError(null);
+          }}
+          status={error ? { type: "error" } : undefined}
+        />
+        <TextInput
+          label={t.device}
+          description={t.deviceHint}
+          value={label}
+          onChange={(value) => setLabel(value.slice(0, 80))}
+        />
+        {error && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
+        <Button
+          type="submit"
+          variant="primary"
+          label={checking ? t.checking : t.pair}
+          isDisabled={checking || !code.trim() || !label.trim()}
+        />
+        <Button variant="ghost" size="sm" className="self-start" label={t.useToken} onClick={useToken} />
+      </form>
+    </main>
+  );
+}
+
+function TokenForm({ usePairing }: { usePairing: () => void }) {
   const m = useMessages();
   const t = m.settings.serverAccess;
   const scopeOptions = [{ value: "full", label: t.full }, { value: "read", label: m.settings.readOnly }];
@@ -131,6 +216,7 @@ function TokenForm() {
           label={checking ? t.checking : t.continue}
           isDisabled={checking || !token.trim() || !label.trim()}
         />
+        <Button variant="ghost" size="sm" className="self-start" label={t.usePairing} onClick={usePairing} />
       </form>
     </main>
   );

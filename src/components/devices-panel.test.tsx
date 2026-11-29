@@ -2,13 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { listDevices, registerDevice, revokeDevice, type Device } from "@/web/devices";
+import { listDevices, registerDevice, revokeDevice, showPairingCode, type Device } from "@/web/devices";
 import { getToken } from "@/web/session";
 
-vi.mock("@/web/devices", () => ({
+vi.mock("@/web/devices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/devices")>()),
   listDevices: vi.fn(),
   registerDevice: vi.fn(),
   revokeDevice: vi.fn(),
+  showPairingCode: vi.fn(),
   guessDeviceLabel: () => "Chrome on Linux",
 }));
 
@@ -98,5 +100,29 @@ describe("DevicesPanel", () => {
     expect(screen.getByRole("alertdialog", { name: "Confirm revoke of Laptop" })).toHaveTextContent(
       "This browser signs out",
     );
+  });
+
+  it("shows a pairing code with a QR code of the public address, and refetches the devices when done", async () => {
+    vi.mocked(showPairingCode).mockResolvedValue({ code: "7K2M-9QXD-4TRB", expiresAt: 1_791_972_300, publicUrl: "https://toodo.example" });
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pair a phone" }));
+    const shown = await screen.findByRole("group", { name: "Pairing code" });
+    expect(within(shown).getByText("7K2M-9QXD-4TRB")).toBeInTheDocument();
+    expect(within(shown).getByRole("img", { name: "QR code that signs a phone in" }).querySelector("svg")).not.toBeNull();
+    const fetched = vi.mocked(listDevices).mock.calls.length;
+    fireEvent.click(within(shown).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(vi.mocked(listDevices).mock.calls.length).toBeGreaterThan(fetched));
+    expect(screen.queryByRole("group", { name: "Pairing code" })).toBeNull();
+  });
+
+  it("shows only the code when the page is open on loopback and no public address is set", async () => {
+    vi.mocked(showPairingCode).mockResolvedValue({ code: "7K2M-9QXD-4TRB", expiresAt: 1_791_972_300, publicUrl: null });
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Pair a phone" }));
+    const shown = await screen.findByRole("group", { name: "Pairing code" });
+    expect(within(shown).queryByRole("img")).toBeNull();
+    expect(shown).toHaveTextContent("cannot reach");
   });
 });
