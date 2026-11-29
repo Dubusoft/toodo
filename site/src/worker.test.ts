@@ -403,6 +403,20 @@ test.each(["disable", "forget", "release", "suspend"] as const)("%s deletes DNS 
   }
 });
 
+test("the relay's link check names the handle of a linked machine and refuses the rest", async () => {
+  using f = fixture();
+  const { handle, auth } = await machine(f);
+  const check = (headers: Record<string, string>, hostId = "abcdefghijklmnopqrstuvwxya") =>
+    f.post("/relay/host", { hostId }, headers);
+  const linked = await check(auth);
+  expect(linked.status).toBe(200);
+  expect(await linked.json()).toEqual({ handle });
+  expect((await check(auth, "not-a-host-id")).status).toBe(400);
+  expect((await check({ Authorization: `Bearer ${"0".repeat(64)}` })).status).toBe(401);
+  expect((await f.post(`/admin/handles/${handle}/suspend`, { reason: "Abuse report" }, adminHeader)).status).toBe(200);
+  expect((await check(auth)).status).toBe(403);
+});
+
 test("replacing a machine revokes its bearer and destroys the old connector", async () => {
   using f = fixture();
   const { cookie, auth } = await machine(f);

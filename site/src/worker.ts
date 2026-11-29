@@ -1,3 +1,4 @@
+import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
@@ -109,6 +110,14 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await finish(store, request, env, provider, send, env.REMOTE_SUFFIX);
           }
           throw new ApiError("not_found", "Endpoint not found.");
+        }
+
+        if (method === "POST" && route === "/relay/host") {
+          // relay.toodo.dev asks this for each host uplink: only a machine linked to an active handle may use the relay.
+          const { row } = await machineHandle(store, bearer(request));
+          if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
+          if (!HOST_ID_PATTERN.test(text(await body(request), "hostId", 26))) throw new ApiError("bad_request", "Invalid hostId.");
+          return json({ handle: row.handle });
         }
 
         if (route.startsWith("/remote/") || route === "/remote") {

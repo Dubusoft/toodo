@@ -9,6 +9,7 @@ import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/htt
 import { type Core, openCore, SERVE_OPTIONS, serveTunnel, stopServing } from "../../server/src/main.ts";
 import { DEFAULT_REMOTE_SERVICE } from "../../src/lib/remote-access.ts";
 import { cloudflaredStarter, RemoteAccess } from "./remote/remote-access.ts";
+import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, tunnelForward } from "./relay/uplink.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
@@ -47,10 +48,13 @@ export type HostOptions = {
   readonly supervisor: URL | string | "off";
   readonly tunables?: Partial<SupervisorTunables>;
   readonly log?: (line: string) => void;
+  /** The relay uplink's state, when the host keeps one. */
+  readonly relay?: () => RelayState;
 };
 
 export type HostStatus = {
   readonly supervisor: SupervisorSnapshot | { readonly state: "off" };
+  readonly relay?: RelayState;
 };
 
 export type Host = {
@@ -78,7 +82,10 @@ export const startHost = (options: HostOptions): Host => {
     ? undefined
     : new SupervisorHost(workerSpawner(options.supervisor), options.tunables ? { tunables: options.tunables } : {});
   supervisor?.on((event) => { log(eventLine(event)); });
-  const status = (): HostStatus => ({ supervisor: supervisor?.snapshot() ?? { state: "off" } });
+  const status = (): HostStatus => ({
+    supervisor: supervisor?.snapshot() ?? { state: "off" },
+    ...(options.relay === undefined ? {} : { relay: options.relay() }),
+  });
   const server = Bun.serve({
     hostname: options.listen.hostname,
     port: options.listen.port,
@@ -119,6 +126,16 @@ export const parseSupervisorSwitch = (value: string | undefined, compiled = fals
   throw new Error(`TOODO_SUPERVISOR must be on or off, got ${JSON.stringify(value)}`);
 };
 
+/** `TOODO_RELAY`: the relay's `ws:` or `wss:` origin, `wss://relay.toodo.dev` when unset, or `off`. */
+export const parseRelay = (value: string | undefined): string | "off" => {
+  if (value === undefined || value === "") return DEFAULT_RELAY;
+  if (value === "off") return "off";
+  const url = URL.parse(value);
+  if (url === null || (url.protocol !== "wss:" && url.protocol !== "ws:") || url.pathname !== "/" || url.search !== "")
+    throw new Error(`TOODO_RELAY must be a ws: or wss: origin or off, got ${JSON.stringify(value)}`);
+  return url.origin;
+};
+
 /** Runs the host until SIGTERM or SIGINT: `bun host/src/main.ts` in a checkout, `toodo serve` in a release. */
 export const runHost = async (): Promise<void> => {
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -126,10 +143,12 @@ export const runHost = async (): Promise<void> => {
   let config: Config;
   let mode: "on" | "off";
   let service: string;
+  let relayOrigin: string;
   try {
     config = configFromEnv((name) => process.env[name]);
     mode = parseSupervisorSwitch(process.env.TOODO_SUPERVISOR, COMPILED, Boolean(process.env.DORI_BUN));
     service = parsePublicUrl(process.env.TOODO_REMOTE_SERVICE ?? DEFAULT_REMOTE_SERVICE);
+    relayOrigin = parseRelay(process.env.TOODO_RELAY);
   } catch (e) {
     console.error(`toodo: ${message(e)}`);
     process.exit(2);
@@ -163,13 +182,28 @@ export const runHost = async (): Promise<void> => {
     console.error(`toodo: ${message(e)}`);
     process.exit(1);
   }
-  const host = startHost({ listen: config.listen, core: core.fetch, supervisor: mode === "off" ? "off" : SUPERVISOR_ENTRY });
+  // Remote paths through the relay run only while remote access is on (signed in to toodo.dev and switched on).
+  const relay = relayOrigin === "off"
+    ? undefined
+    : new RelayUplink({ relay: relayOrigin, key: await loadRelayKey(config.dataDir), forward: tunnelForward(tunnelPort) });
+  const host = startHost({
+    listen: config.listen,
+    core: core.fetch,
+    supervisor: mode === "off" ? "off" : SUPERVISOR_ENTRY,
+    ...(relay === undefined ? {} : { relay: () => relay.state }),
+  });
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
   // The tunnel port goes to the core alone: the host's own `/api/host` stays on the main port.
   tunnel = serveTunnel(config, core);
   void remote.resume();
+  if (relay !== undefined) {
+    console.log(`HOST_RELAY host ${relay.state.hostId} at ${relayOrigin}, online while remote access is on`);
+    const follow = () => { relay.setToken(remote.relayToken()); };
+    remote.subscribe(follow);
+    follow();
+  }
   const paths = healthcheckPaths(process.env);
   const urls = await readPingFile(paths.pingFile);
   // The core is probed over loopback, whatever address it listens on.
@@ -191,6 +225,7 @@ export const runHost = async (): Promise<void> => {
     console.log("HOST_STOPPING");
     // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
     void health?.stop();
+    relay?.stop();
     void Promise.all([host.stop(), remote.stop(), tunnel && stopServing(tunnel, "toodo tunnel port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
       process.exit(0);
