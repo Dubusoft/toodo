@@ -340,7 +340,7 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
  * and hc's and omo's versions, the provider accounts omo signs in there, each runner's settings,
  * the jobs that install or update hc and omo or sign those accounts in on the host or a runner,
  * their logs streamed while they run, and adding another
- * computer as a runner (AddMachine). On a server without Dori
+ * computer as a runner (AddMachine). On a server whose Dori setup has not finished
  * it is the Set up Dori entry (`setup`). It asks the server only while shown (`active`).
  */
 export function MachinesPanel({ setup = false, active = false }: { setup?: boolean; active?: boolean }) {
@@ -376,7 +376,7 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
       {setup ? (
         <details open>
           <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
-          <p className="pt-2">{fill(t.how, { init: <code>toodo init --with-dori</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
+          <p className="pt-2">{fill(t.how, { init: <code>toodo init</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
         </details>
       ) : (
         <details>

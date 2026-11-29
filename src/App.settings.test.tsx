@@ -246,8 +246,7 @@ describe("App: workspaces and settings", () => {
     expect(within(dialog).getByRole("tab", { name: /^Backup & restore.*Backup failed/ })).toBeInTheDocument();
   });
 
-  it("opens how to set Dori up from the chat's button on a server without Dori, until hidden for good", async () => {
-    onTestFinished(() => localStorage.clear());
+  it("opens how to finish setting Dori up from the chat's button on a server without Dori", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
 
@@ -257,11 +256,9 @@ describe("App: workspaces and settings", () => {
     expect(await screen.findByRole("tab", { name: "Set up Dori", selected: true })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
 
+    // Dori comes with every install, so the guide cannot be dismissed: it stays until Dori is set up.
     fireEvent.click(await screen.findByRole("button", { name: "Connect Dori" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Connect Dori" })).getByRole("button", { name: "Don't show again" }));
-    expect(screen.getByText(/You can connect Dori any time in Settings > Set up Dori\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "OK" }));
-    expect(screen.queryByRole("button", { name: "Connect Dori" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Connect Dori" })).queryByRole("button", { name: "Don't show again" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument();
   });
 

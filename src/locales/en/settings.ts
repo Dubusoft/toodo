@@ -415,8 +415,8 @@ export const settings = {
   },
   machines: {
     intro: "The computer that runs the Toodo server and each computer Dori runs agents on, with the tools they need and their runner settings.",
-    setupIntro: "Dori works on your tasks with coding agents on your computers. It is not set up on this server yet.",
-    how: "On the computer that runs the Toodo server, run {init} (or the install script again and answer yes): it installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
+    setupIntro: "Dori works on your tasks with coding agents on your computers. It comes with Toodo, but its setup has not finished on this server.",
+    how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
     addMachine: "Add a computer",
     noToken: "No access token for the Toodo server.",
     requestFailed: (status: number, detail: string) => `The machines request failed: HTTP ${status}${detail}`,
@@ -560,7 +560,7 @@ export const settings = {
     readingScreen: "Reading the screen...",
     waiting: "Waiting for the supervisor's first report...",
     notConnected: "Dori is not connected: this server runs without the Dori supervisor. Dori runs in the host service, toodo.service (see docs/host.md).",
-    off: "Dori is off on this server. A release install turns it on with toodo init --with-dori; a checkout runs it unless toodo.service sets TOODO_SUPERVISOR=off (safe mode), so remove that setting and restart the service.",
+    off: "Dori is off on this server. A release install turns it on with toodo init; a checkout runs it unless toodo.service sets TOODO_SUPERVISOR=off (safe mode), so remove that setting and restart the service.",
     notResponding: (state: string, retryMinutes: number | null) =>
       `The Dori supervisor is not responding (${state}${retryMinutes === null ? "" : `; the host tries again in ${retryMinutes} min`}). Check journalctl --user -u toodo.service or run toodo doctor.`,
     quota: "Quota",

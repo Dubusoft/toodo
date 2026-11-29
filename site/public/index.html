@@ -245,7 +245,7 @@
     <section id="install" class="closing" aria-labelledby="install-title">
       <div class="container closing-inner">
         <h2 id="install-title" class="h2 rise">One command.</h2>
-        <p class="lede rise">Install the server, open the web app it prints, and plan your first task. The install script sets Dori up on the way, with omo and hc, unless you answer no.</p>
+        <p class="lede rise">Install the server, open the web app it prints, and plan your first task. The install script sets Dori up with it, with omo and hc.</p>
         <div class="install rise" data-tabs>
           <div class="install-tabs" role="tablist" aria-label="Install method">
             <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="true">Install script</button>
@@ -256,10 +256,10 @@
             <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
           <div class="install-panel" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx" hidden>
-            <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo init --with-dori</code></pre>
+            <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo init</code></pre>
             <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the npx command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
-          <p class="install-meta">Linux (x86_64, aarch64) or macOS. Toodo runs as a systemd user service or a launchd agent. The script asks whether to set Dori up too (Enter is yes); <code>--without-dori</code> installs Toodo alone, and <code>toodo init --with-dori</code> adds Dori later.</p>
+          <p class="install-meta">Linux (x86_64, aarch64) or macOS. Toodo runs as a systemd user service or a launchd agent. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
         </div>
         <div class="hero-cta closing-cta rise">
           <a class="btn btn--primary" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Read the quickstart</a>

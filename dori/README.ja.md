@@ -12,7 +12,7 @@ Dori モードは、コーディングエージェントのセッションひと
 
 ## インストール
 
-Toodo のインストールスクリプトで入れると Dori も一緒に入ります。Dori を入れるか尋ね(Enter ははい)、omo と hc、Dori が使う bun を入れて、omo を MCP で Toodo サーバーにつなぎ、サーバーと一緒に Dori を起動します。Dori なしで入れた場合は `toodo init --with-dori` が同じことを行い、その後の `dori update` は最新リリースから Toodo と Dori を更新します。[docs/server.md の Dori](../docs/server.md#dori) を参照してください。
+Dori は Toodo の一部です。Toodo のインストールスクリプト(`toodo init`)がサーバーと一緒に Dori をセットアップし、omo と hc、Dori が使う bun を入れて、omo を MCP で Toodo サーバーにつなぎ、サーバーと一緒に Dori を起動します。セットアップが途中で止まった場合は `toodo init` をもう一度実行すれば完了し、`dori update` は最新リリースから Toodo と Dori を更新します。[docs/server.md の Dori](../docs/server.md#dori) を参照してください。
 
 ソースチェックアウトから Dori を動かす場合は、代わりに次を実行します。
 
