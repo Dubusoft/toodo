@@ -665,7 +665,7 @@ export class McpService {
               resultType: "complete",
               supportedVersions: KNOWN_VERSIONS,
               capabilities: { resources: { subscribe: true, listChanged: true }, tools: {} },
-              instructions: INSTRUCTIONS,
+              instructions: access.kind === "oauth" ? CHAT_INSTRUCTIONS : INSTRUCTIONS,
               ttlMs: 0,
               cacheScope: "private",
               _meta: { [META_SERVER_INFO]: this.#serverInfo() },

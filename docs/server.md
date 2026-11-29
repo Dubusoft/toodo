@@ -586,17 +586,20 @@ on loopback as before and still see every tool.
 **What a chat app can do.** An app gets one or both scopes:
 
 - `toodo.read`: `read_toodo_skill`, `list_workspaces`, `list_tasks`, `search_tasks`,
-  `get_task`, `review_report`, and the [task resources](#task-resources).
+  `get_task`, `get_guidelines`, `review_report`, and the [task resources](#task-resources).
 - `toodo.write`: the read tools, plus `create_workspace`, `create_task`, `create_plan`,
   `update_task`, `move_task`, `add_dependency`, `remove_dependency`, `add_related`,
   `remove_related`, `add_criterion`, `remove_criterion`, `check_criterion`, `add_progress_note`,
-  `report_blocker`, `pause_task`, and `wait_task`.
+  `report_blocker`, `pause_task`, `wait_task`, `add_guideline`, `update_guideline`, and
+  `remove_guideline`.
 
 The other tools stay local: `current_task`, `start_task`, `resume_task`, `end_wait`,
 `complete_task`, `conclude_task`, `delete_task`, `delete_done_tasks`, `reopen_task`,
 `update_workspace`, and `archive_workspace` never appear in an app's tool list, and calling one is refused even
-with `toodo.write`. `check_criterion` checks a stored manual criterion. An app's
-`initialize` reply and `read_toodo_skill` carry planning instructions for a chat.
+with `toodo.write`. So a chat app plans tasks and adds notes to them, and the person or
+agent doing the work starts and completes them. `check_criterion` checks a stored manual
+criterion. An app's `initialize` (or `server/discover`) reply and `read_toodo_skill` carry
+planning instructions for a chat.
 
 **Connecting.** In ChatGPT or Claude, add a custom (remote) MCP connector with the URL
 `https://<handle>.toodo.dev/mcp` (or `https://toodo.example.com/mcp`; the chat apps card

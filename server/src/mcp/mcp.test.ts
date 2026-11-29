@@ -504,7 +504,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   };
   const readGrant = grant("read-access", READ_SCOPES);
   grant("write-access", parseScopes("toodo.write"));
-  const send = (token: string | null, body: unknown, host = "toodo.example:8443") =>
+  const send = (token: string | null, body: unknown, host = "toodo.example:8443", extra: Record<string, string> = {}) =>
     served.handle(
       new Request(`https://${host}/mcp`, {
         method: "POST",
@@ -512,6 +512,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
           ...(token === null ? {} : { authorization: `Bearer ${token}` }),
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
+          ...extra,
         },
         body: JSON.stringify(body),
       }),
@@ -537,6 +538,10 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   const chat = (await (await send("read-access", initialize)).json()) as Json;
   expect(chat.result.instructions).toBe(CHAT_INSTRUCTIONS);
   expect(chat.result.instructions).not.toContain("Call current_task");
+  // Apps on the 2026-07-28 protocol discover the server instead, and get the same text.
+  const discover = { jsonrpc: "2.0", id: 2, method: "server/discover", params: { _meta: META } };
+  const discovered = await send("read-access", discover, undefined, { "mcp-protocol-version": "2026-07-28", "mcp-method": "server/discover" });
+  expect(((await discovered.json()) as Json).result.instructions).toBe(CHAT_INSTRUCTIONS);
 
   const names = async (token: string) =>
     new Set(((await rpcAs(token, "tools/list")).tools as Json[]).map((tool) => tool.name as string));
