@@ -227,6 +227,9 @@ Layout:
   `dori/install.sh` installs both from a clone of this repository.
 - `site/`: toodo.dev static pages and Cloudflare Worker for remote-access issuance, with
   the D1 migrations in `site/migrations/`.
+- `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
+  per host that stands in for Doriterm's public relay under its transport contract, so
+  hosts can dial it with `--relay wss://relay.toodo.dev`; see `relay/README.md`.
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
 - `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
   `scripts/build-binary.sh`: `serve` runs the host (with the supervisor from the bundle's
@@ -249,11 +252,13 @@ Run from the repository root unless noted. Package manager is npm.
   server at `TOODO_SERVER`, default `http://127.0.0.1:47616`)
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
 - Test (frontend): `npm test`
-- Typecheck (frontend, `server/`, `host/`, and `site/`): `npm run typecheck`
+- Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
+- Dev and conformance (relay Worker): `npm install`, then `npx wrangler dev` in `relay/`; see
+  `relay/README.md` for running Doriterm's relay suites against it
 - Host: `bun host/src/main.ts` (`TOODO_LISTEN`, `TOODO_SUPERVISOR=off` for safe mode)
 - Typecheck and test (`dori`): `bun install`, then `bun run typecheck` and `bun test` in
   `dori/skills/dori-mode/scripts/`
@@ -269,7 +274,7 @@ After changing a command signature, change `src/lib/api.ts` with the server; `np
 typecheck` fails while the two disagree, and `server/src/http/rpc.test.ts` checks that the
 server serves every command of the API with the arguments it sends.
 
-CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, and `site/`,
+CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, `site/`, and `relay/`,
 `bun run typecheck` for `dori/`); it runs no tests, lints, or format checks. Run the tests
 locally before opening a pull request.
 

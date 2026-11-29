@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "toodo-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "relay.toodo.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [
+      { "name": "HOSTS", "class_name": "HostRelay" },
+      { "name": "SLOTS", "class_name": "PairSlot" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["HostRelay", "PairSlot"] }],
+  "ratelimits": [
+    { "name": "CONNECT_LIMIT", "namespace_id": "18651", "simple": { "limit": 60, "period": 60 } },
+    { "name": "KEY_LIMIT", "namespace_id": "18652", "simple": { "limit": 60, "period": 60 } },
+    { "name": "PAIR_LIMIT", "namespace_id": "18653", "simple": { "limit": 20, "period": 60 } }
+  ]
+}
