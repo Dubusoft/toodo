@@ -49,6 +49,8 @@ export type RemoteAccessOptions = {
   /** The port of the core's tunnel port on loopback, opened when it is not yet. */
   readonly tunnelPort: () => Promise<number>;
   readonly startConnector: StartConnector;
+  /** The host id of the relay uplink, when the host keeps one: the view names it while remote access is on. */
+  readonly relayHost?: string;
   readonly fetch?: typeof fetch;
   readonly log?: (line: string) => void;
 };
@@ -108,7 +110,8 @@ export class RemoteAccess {
   }
 
   view(): RemoteAccessView {
-    return { ...this.#state, service: this.options.service };
+    const relayHost = this.relayToken() === null ? undefined : this.options.relayHost;
+    return { ...this.#state, service: this.options.service, ...(relayHost === undefined ? {} : { relayHost }) };
   }
 
   /** The machine token while remote access is on: the relay uplink proves this machine's toodo.dev link with it. */

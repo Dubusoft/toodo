@@ -126,6 +126,9 @@ export type RemoteAccessState =
 export type RemoteAccessView = RemoteAccessState & {
   /** The service this host signs in to. */
   readonly service: string;
+  /** The host id the app built for the relay reaches this machine at, while remote access is on and the host keeps a
+   * relay uplink (docs/relay.md). */
+  readonly relayHost?: string;
 };
 
 /** `POST /api/remote`: one change. `connect` starts signing this machine in (or, once it is,

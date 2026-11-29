@@ -99,6 +99,18 @@ describe("RemoteAccess", () => {
     expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: true });
   });
 
+  test("names the relay host id while remote access is on, and not once it is off", async () => {
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
+    const service = fakeService({ "/api/v1/remote/enable": [{ body: ENABLED }], "/api/v1/remote/disable": [{ body: { ok: true } }] });
+    const access = await RemoteAccess.load({
+      dataDir, service: SERVICE, machine: "desk", tunnelPort: async () => 47617, startConnector: fakeConnector().start, fetch: service.fetcher,
+      log: () => {}, relayHost: "abcdefghijklmnopqrstuvwxya",
+    });
+    await access.resume();
+    expect(access.view()).toMatchObject({ state: "online", relayHost: "abcdefghijklmnopqrstuvwxya" });
+    expect(await access.change("disconnect")).not.toHaveProperty("relayHost");
+  });
+
   test("comes back on after a restart, and turning it off stops the connector and keeps the sign-in", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
     const service = fakeService({ "/api/v1/remote/enable": [{ body: ENABLED }], "/api/v1/remote/disable": [{ body: { ok: true } }] });
