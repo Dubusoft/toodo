@@ -95,6 +95,18 @@ test("each open decision gets one card in its task's thread: a question's number
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
 });
 
+test("a request card names its file as written, outside the supervisor's home too, while a secret beside it stays masked", async () => {
+  const w = world();
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const file = "/Users/mini/.config/cloudflare/api-token";
+  await w.ask("ap-1733-1", 1733, serializeRequestText({ need: "a Cloudflare API token", reason: `the old ${token} was revoked`, file, waiting: "deploy", blocking: true }));
+  await w.tick();
+  const body = w.toodo.posts[0]?.body ?? "";
+  expect(body).toContain(`chmod 600 ${file}`);
+  expect(body).toContain("이유: the old [REDACTED] was revoked");
+  expect(body).not.toContain(token);
+});
+
 test("a decision without a task gets its card in the Toodo thread it was asked from, and only one with neither goes to the default room", async () => {
   const w = world();
   await openOwnerDecision(w.ctx, { ...choices, source: "lead", origin: "toodo:thread/7" });
