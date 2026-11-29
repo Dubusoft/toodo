@@ -21,6 +21,7 @@ import {
   type ClientMetadataFetcher,
   type ClientSource,
   metadataClient,
+  grantTypes,
   parseMetadata,
   resolveClient,
   validateMetadata,
@@ -403,7 +404,7 @@ export class OAuthServer implements ClientSource {
       client_secret_expires_at: 0,
       redirect_uris: metadata.redirect_uris,
       token_endpoint_auth_method: method,
-      grant_types: metadata.grant_types ?? ["authorization_code", "refresh_token"],
+      grant_types: grantTypes(metadata),
       scope: formatScopes(parseScopes(metadata.scope)),
     };
     if (metadata.client_name !== null) result.client_name = metadata.client_name;

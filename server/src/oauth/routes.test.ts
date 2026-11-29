@@ -15,6 +15,8 @@ const ISSUER = "https://toodo.example";
 
 type Json = Record<string, any>;
 
+const JWT_BEARER = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+
 /** An OAuth server on a new database whose clock starts at 1000, fetching `document` as every
  * client metadata document. */
 function server(document: unknown = null) {
@@ -203,6 +205,7 @@ describe("oauth routes", () => {
       [{ redirect_uris: ["https://client.example/#fragment"] }, "invalid_redirect_uri"],
       [{ redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_jwt" }, "invalid_client_metadata"],
       [{ redirect_uris: [REDIRECT], grant_types: ["password"] }, "invalid_client_metadata"],
+      [{ redirect_uris: [REDIRECT], grant_types: [JWT_BEARER] }, "invalid_client_metadata"],
       [{ redirect_uris: [REDIRECT], scope: "admin" }, "invalid_client_metadata"],
     ] as const) {
       const response = await register(s, body);
@@ -216,6 +219,10 @@ describe("oauth routes", () => {
     expect(defaults.grant_types).toEqual(["authorization_code", "refresh_token"]);
     expect(defaults.scope).toBe("toodo.read toodo.write");
     expect(defaults.client_secret_expires_at).toBe(0);
+    // Grant types of other servers are left out of the registration, not refused.
+    const extra = await register(s, { redirect_uris: [REDIRECT], grant_types: ["authorization_code", JWT_BEARER] });
+    expect(extra.status).toBe(201);
+    expect(((await extra.json()) as Json).grant_types).toEqual(["authorization_code"]);
   });
 
   test("client metadata documents are validated and cached", async () => {
@@ -228,6 +235,12 @@ describe("oauth routes", () => {
     }
     expect(fetches()).toBe(1);
     expect((await authorize(s, query("https://client.example/"))).status).toBe(400);
+    // Claude's document lists a grant type this server does not issue.
+    const claude = { client_id: id, redirect_uris: [REDIRECT], grant_types: ["authorization_code", "refresh_token", JWT_BEARER], token_endpoint_auth_method: "none" };
+    expect((await authorize(server(claude).s, query(id))).status).toBe(200);
+    // ChatGPT's prefers private_key_jwt and says it can also use none.
+    const chatgpt = { client_id: id, redirect_uris: [REDIRECT], token_endpoint_auth_method: "private_key_jwt", token_endpoint_auth_methods_supported: ["none", "private_key_jwt"] };
+    expect((await authorize(server(chatgpt).s, query(id))).status).toBe(200);
     for (const document of [
       { client_id: "https://other.example/document", redirect_uris: [REDIRECT] },
       { client_id: id, redirect_uris: [REDIRECT], token_endpoint_auth_method: "client_secret_post" },

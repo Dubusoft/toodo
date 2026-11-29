@@ -161,6 +161,26 @@ describe("App: workspaces and settings", () => {
     });
   });
 
+  it("copies the Claude Code and Codex commands", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
+    renderApp();
+    await openSettings("AI app connections");
+
+    const panel = await screen.findByRole("region", { name: "Coding agents" });
+    fireEvent.click(await within(panel).findByRole("button", { name: "Copy Claude Code command" }));
+    expect(await within(panel).findByText(/Copied the Claude Code command/)).toBeInTheDocument();
+    expect(writeText).toHaveBeenLastCalledWith(
+      'claude mcp add --scope user --transport http toodo http://127.0.0.1:47615/mcp --header "Authorization: Bearer secret"',
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "Copy Codex command" }));
+    expect(await within(panel).findByText(/Copied the Codex commands/)).toBeInTheDocument();
+    expect(writeText).toHaveBeenLastCalledWith(
+      "codex mcp add toodo --url http://127.0.0.1:47615/mcp --bearer-token-env-var TOODO_MCP_TOKEN\nexport TOODO_MCP_TOKEN=secret",
+    );
+  });
+
   it("tests the MCP connection with the token shown and shows the last rejected agent request", async () => {
     mocked.mcpServerInfo.mockResolvedValue({
       url: "http://127.0.0.1:47615/mcp",

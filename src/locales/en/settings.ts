@@ -206,7 +206,7 @@ export const settings = {
     chatApps: "Chat apps",
     chatAppsIntro: "ChatGPT, Claude, and other chat apps can plan and update your tasks once you approve them.",
     codingAgents: "Coding agents",
-    codingAgentsIntro: "Coding agents such as Claude Code and Codex can plan tasks and connect their dependencies. Copy the connection settings into the agent's settings.",
+    codingAgentsIntro: "Coding agents such as Claude Code and Codex can plan tasks and connect their dependencies. Copy the command for Claude Code or Codex and run it on this server's machine, or the connection settings for another agent.",
     details: "Show details",
   },
   connectedApps: {
@@ -236,6 +236,8 @@ export const settings = {
     url: "MCP server URL",
     copyConfig: "Copy connection settings",
     copyToken: "Copy MCP token for agents",
+    copyClaude: "Copy Claude Code command",
+    copyCodex: "Copy Codex command",
     testButton: "Test connection",
     testStatus: "Connection test",
     instance: "Server instance",
@@ -243,6 +245,8 @@ export const settings = {
     noTitle: "no server title",
     copiedConfig: "Copied the connection settings.",
     copiedToken: "Copied the MCP token for agents.",
+    copiedClaude: "Copied the Claude Code command. Run it in a terminal on this server's machine.",
+    copiedCodex: "Copied the Codex commands. Run them in a terminal on this server's machine, and keep the export line in your shell profile so Codex finds the token.",
     tokenHelp: "The MCP token is for agents only; the web app signs in with the server's web token ({token}). Server instance {instance}, which agents see in {unauthorized} replies and {serverInfo}.",
     rejected: "Last rejected agent request {at}: {reason}{count}.",
     reasons: {

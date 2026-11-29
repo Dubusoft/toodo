@@ -33,10 +33,11 @@ export class McpEndpoint {
   constructor(backend: Backend, tokens: Tokens) {
     this.#backend = backend;
     this.#tokens = tokens;
-    const allowedHosts = ["localhost", "127.0.0.1", "::1"];
-    const issuer = backend.publicUrl ?? null;
-    if (issuer !== null) allowedHosts.push(new URL(issuer).hostname, issuer.split("://")[1]!);
-    this.#service = new McpService(backend, allowedHosts);
+    this.#service = new McpService(backend, () => {
+      const loopback = ["localhost", "127.0.0.1", "::1"];
+      const issuer = backend.publicUrl ?? null;
+      return issuer === null ? loopback : [...loopback, new URL(issuer).hostname, issuer.split("://")[1]!];
+    });
   }
 
   /**

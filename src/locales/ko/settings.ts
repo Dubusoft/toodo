@@ -206,7 +206,7 @@ export const settings: Partial<Messages["settings"]> = {
     chatApps: "채팅 앱",
     chatAppsIntro: "ChatGPT, Claude 같은 채팅 앱을 승인하면 태스크를 계획하고 고칠 수 있습니다.",
     codingAgents: "코딩 에이전트",
-    codingAgentsIntro: "Claude Code, Codex 같은 코딩 에이전트가 태스크를 계획하고 의존성을 연결할 수 있습니다. 연결 설정을 복사해 에이전트 설정에 넣으세요.",
+    codingAgentsIntro: "Claude Code, Codex 같은 코딩 에이전트가 태스크를 계획하고 의존성을 연결할 수 있습니다. Claude Code나 Codex용 명령을 복사해 이 서버가 있는 컴퓨터에서 실행하거나, 다른 에이전트에는 연결 설정을 복사해 넣으세요.",
     details: "자세히 보기",
   },
   connectedApps: {
@@ -236,6 +236,8 @@ export const settings: Partial<Messages["settings"]> = {
     url: "MCP 서버 URL",
     copyConfig: "연결 설정 복사",
     copyToken: "에이전트용 MCP 토큰 복사",
+    copyClaude: "Claude Code 명령 복사",
+    copyCodex: "Codex 명령 복사",
     testButton: "연결 테스트",
     testStatus: "연결 테스트 결과",
     instance: "서버 인스턴스",
@@ -243,6 +245,8 @@ export const settings: Partial<Messages["settings"]> = {
     noTitle: "서버 제목 없음",
     copiedConfig: "연결 설정을 복사했습니다.",
     copiedToken: "에이전트용 MCP 토큰을 복사했습니다.",
+    copiedClaude: "Claude Code 명령을 복사했습니다. 이 서버가 있는 컴퓨터의 터미널에서 실행하세요.",
+    copiedCodex: "Codex 명령을 복사했습니다. 이 서버가 있는 컴퓨터의 터미널에서 실행하고, Codex가 토큰을 찾도록 export 줄을 셸 프로필에 넣어 두세요.",
     tokenHelp: "MCP 토큰은 에이전트 전용입니다. 웹 앱에는 서버의 웹 토큰({token})으로 로그인합니다. 서버 인스턴스는 {instance}이며, 에이전트는 {unauthorized} 응답과 {serverInfo}에서 확인할 수 있습니다.",
     rejected: "마지막으로 거부된 에이전트 요청 {at}: {reason}{count}.",
     reasons: {

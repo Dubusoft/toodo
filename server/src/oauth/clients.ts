@@ -53,6 +53,9 @@ export interface Metadata {
   redirect_uris: string[];
   client_name: string | null;
   token_endpoint_auth_method: string | null;
+  /** The methods a metadata document says its client can also use (not in RFC 7591; ChatGPT
+   * publishes it), or `null`. */
+  token_endpoint_auth_methods_supported: string[] | null;
   grant_types: string[] | null;
   scope: string | null;
   client_id: string | null;
@@ -89,6 +92,10 @@ export function parseMetadata(bytes: Uint8Array): Metadata | null {
     redirect_uris: fields.redirect_uris,
     client_name: fields.client_name ?? null,
     token_endpoint_auth_method: fields.token_endpoint_auth_method ?? null,
+    // An extension field: a value of another shape is left out rather than refused.
+    token_endpoint_auth_methods_supported: strings(fields.token_endpoint_auth_methods_supported)
+      ? fields.token_endpoint_auth_methods_supported
+      : null,
     grant_types: grantTypes ?? null,
     scope: fields.scope ?? null,
     client_id: fields.client_id ?? null,
@@ -113,6 +120,18 @@ function validScope(scope: string | null): boolean {
   }
 }
 
+/** The grant types this server issues tokens for. */
+const GRANT_TYPES = ["authorization_code", "refresh_token"];
+
+/** The grant types of `metadata` this server issues: the ones it lists that are supported, or
+ * both when it lists none. Others are left out rather than refused, since apps list grant types
+ * of other servers too (Claude's metadata document lists `jwt-bearer`); a client that lists only
+ * those gets none and is refused. */
+export function grantTypes(metadata: Metadata): string[] {
+  const listed = metadata.grant_types ?? GRANT_TYPES;
+  return GRANT_TYPES.filter((type) => listed.includes(type));
+}
+
 /** The authentication method `metadata` registers; `cimd` holds a metadata document to the
  * public clients they describe. */
 export function validateMetadata(metadata: Metadata, cimd: boolean): string {
@@ -127,11 +146,14 @@ export function validateMetadata(metadata: Metadata, cimd: boolean): string {
       "Register at least one HTTPS redirect URI (or HTTP loopback URI), without credentials or fragments.",
     );
   }
-  const method = metadata.token_endpoint_auth_method ?? (cimd ? "none" : "client_secret_basic");
+  let method = metadata.token_endpoint_auth_method ?? (cimd ? "none" : "client_secret_basic");
+  // A metadata document may prefer a method this server lacks, as ChatGPT's prefers
+  // private_key_jwt, while saying its client can also use none: it is then a public client.
+  if (cimd && method !== "none" && metadata.token_endpoint_auth_methods_supported?.includes("none")) method = "none";
   if (
     !["none", "client_secret_post", "client_secret_basic"].includes(method) ||
     (cimd && method !== "none") ||
-    (metadata.grant_types ?? []).some((type) => type !== "authorization_code" && type !== "refresh_token") ||
+    grantTypes(metadata).length === 0 ||
     !validScope(metadata.scope)
   ) {
     throw OAuthError.bad(

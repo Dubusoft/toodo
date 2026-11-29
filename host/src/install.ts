@@ -293,10 +293,13 @@ Commands:
   status   print whether it runs and answers; exits 0 when it does, 3 when it does not
   serve    run the server in the foreground (what the service runs)`;
 
+// `--scope user` makes Toodo reach Claude Code in every project, not only the directory the
+// command runs in; Codex reads the token from the environment it starts in.
 const mcpHint = (base: string, dataDir: string): string[] => [
   "Connect coding agents over MCP (the token is in the file named below):",
-  `  claude mcp add --transport http toodo ${base}/mcp --header "Authorization: Bearer $(cat ${join(dataDir, "mcp-token")})"`,
-  `  codex mcp add toodo --url ${base}/mcp --bearer-token-env-var TOODO_MCP_TOKEN   # with TOODO_MCP_TOKEN=$(cat ${join(dataDir, "mcp-token")})`,
+  `  claude mcp add --scope user --transport http toodo ${base}/mcp --header "Authorization: Bearer $(cat ${join(dataDir, "mcp-token")})"`,
+  `  codex mcp add toodo --url ${base}/mcp --bearer-token-env-var TOODO_MCP_TOKEN`,
+  `  export TOODO_MCP_TOKEN=$(cat ${join(dataDir, "mcp-token")})   # for Codex: add this line to your shell profile`,
 ];
 
 export const init = async (d: Deps, argv: readonly string[]): Promise<number> => {

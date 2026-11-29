@@ -465,12 +465,14 @@ or guessed by an agent.
     `{{name}}`; see [agents.md](agents.md). They tell agents to search before planning,
     record decisions and blockers as they work, and use `add_dependency` only for real
     prerequisites. Toodo never prompts agents itself.
-  - The coding agents card under Settings > AI app connections copies an MCP client
-    config with the URL and token (`mcp_server_info`), tests that the server accepts that
+  - The coding agents card under Settings > AI app connections copies the Claude Code and
+    Codex commands or an MCP client config with the URL and token (`mcp_server_info`), tests that the server accepts that
     token, and shows the last request `/mcp` turned away with its reason; Settings >
     Advanced names the server instance agents reach.
 - **OAuth server** (`server/src/oauth/`): the single-owner authorization server that
-  lets chat apps reach `/mcp` when `TOODO_PUBLIC_URL` is set. It serves discovery
+  lets chat apps reach `/mcp` in public mode: at `TOODO_PUBLIC_URL`, else at the
+  `https://<handle>.toodo.dev` address of remote access once the machine holds a handle,
+  read on every request so it starts without a restart. It serves discovery
   metadata, dynamic client registration and client ID metadata documents, the consent
   page (the owner approves with `web-token`), and the token and revocation endpoints.
   Grants carry an owner key and the scopes `toodo.read` and `toodo.write`; tokens and
