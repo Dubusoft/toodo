@@ -30,6 +30,8 @@ export function useRemoteAccess(active: boolean) {
       const state = query.state.data?.state;
       return active && (state === "connecting" || state === "starting") ? WAITING_REFRESH_MS : false;
     },
+    // The approval page opens in another tab, which hides this one: keep asking so the online address is shown on return.
+    refetchIntervalInBackground: true,
   });
 }
 
