@@ -1,6 +1,7 @@
 import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
+import { STYLED_SCREEN_PROTO } from "./protocol.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 
@@ -12,7 +13,8 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  */
 
 /**
- * `outdated`: a file operation for a label whose hello proto is not known yet. `lost`: the CLI relay
+ * `outdated`: a file operation for a label whose hello proto is not known yet, or a `styled` screen for a runner
+ * older than STYLED_SCREEN_PROTO (which would drop the query unanswered). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
  */
 export type CallWhy = "disconnected" | "timeout" | "outdated" | "lost";
@@ -176,6 +178,9 @@ export class RunnerCalls implements RunnerCall {
 
   async query<T extends QueryType>(label: string, type: T, body: Omit<QueryBodies[T], "qid">, opts: { readonly timeoutMs?: number } = {}): Promise<QueryResults[T]> {
     this.gate(label, type);
+    if (type === "q.screen" && (body as Omit<QueryBodies["q.screen"], "qid">).source === "styled" && (this.deps.proto(label) ?? 0) < STYLED_SCREEN_PROTO) {
+      throw new RunnerUnavailable(label, "outdated", `a styled screen needs proto ${STYLED_SCREEN_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
+    }
     this.n += 1;
     const qid = `q:${this.deps.now()}:${this.n}`;
     const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUT_MS;

@@ -7,7 +7,7 @@
 // endpoints once the shared cache is older than quotaCacheSec) are taken only while a panel is open: the core answers
 // every push with how many panels follow it, and between pushes the pass asks it (`GET`), so a panel that opens gets
 // a full snapshot within one pass.
-import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
+import type { SupervisorLane, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { RunnerView, Status } from "./status.ts";
 import { statusPages } from "./status.ts";
@@ -31,8 +31,8 @@ export type StatusPanelDeps = {
   readonly status: () => Promise<Status>;
   /** The shared quota read of `dori quota` (quota-cache.ts sharedQuotaLookup). */
   readonly quota: UsageLookup;
-  /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal. */
-  readonly screen: (key: string) => Promise<string>;
+  /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
+  readonly screen: (key: string) => Promise<SupervisorScreen>;
   readonly fetch?: ToodoFetch;
   readonly log?: (line: string) => void;
 };
@@ -80,7 +80,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
     progress: lane.progress ?? null,
     // A repo guessed from a worktree directory is no owner/name, so it makes no link.
     ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
-    screen: !watched || lane.status !== "working" ? null : await deps.screen(lane.key).then((text) => ({ text }), (e: unknown) => ({ error: message(e) })),
+    screen: !watched || lane.status !== "working" ? null : await deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })),
   })));
   return { at, status: statusPages(status), quota, lanes, machines: (status.runners ?? []).map(panelMachine) };
 };

@@ -104,7 +104,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | Query | Body | `result` when `ok` |
 |---|---|---|
 | `q.panes` | `{qid}` | `{panes}`: hc's pane list of the runner's host |
-| `q.screen` | `{qid, pane, lines, source: visible\|recent}` | `{text}` (at most 400 lines; `lines` ignored for `visible`) |
+| `q.screen` | `{qid, pane, lines, source: visible\|recent\|styled}` | `{text, styled?}` (at most 400 lines; `lines` ignored for `visible`; `styled`, since protocol 12, adds the same lines with their SGR colors, read as a watch-only `hc attach --observe` viewer that never types or resizes) |
 | `q.process` | `{qid, pane}` | `{info?, error?}`: hc's process info |
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
@@ -797,25 +797,27 @@ in the schema and bump `PROTO`. The hub accepts runners at its own protocol vers
 so a supervisor can be upgraded before its runners. An older runner never sends the new field, and code reading it
 must handle its absence. On disk, new hub columns are added with `ALTER TABLE` and read back as optional.
 
-The current protocol is 11, so a supervisor accepts runners at 11 and 10 (`checkProto`). Any other runner is refused at
-hello with `RUNNER_PROTO_MISMATCH`: one at 9 or below as too old (`dori runner update` upgrades it), one at 12 or
-above as newer than the supervisor. Protocol 11 adds `cmdAck` to the heartbeat; a proto 10 runner sends none, so its
-pending command count moves only at its hellos. Protocol 10 added `toodo.read` / `toodo.read.result`. Protocol 9 added
+The current protocol is 12, so a supervisor accepts runners at 12 and 11 (`checkProto`). Any other runner is refused at
+hello with `RUNNER_PROTO_MISMATCH`: one at 10 or below as too old (`dori runner update` upgrades it), one at 13 or
+above as newer than the supervisor. Protocol 12 adds the `styled` source of `q.screen`; the supervisor asks a proto 11
+runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),
+since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to the heartbeat. Protocol 10 added `toodo.read` / `toodo.read.result`. Protocol 9 added
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since
 removed; the protocol number stays).
 
-**Upgrade the supervisor before its runners**: a proto 10 runner still connects to a proto 11 supervisor, but a proto 11
-runner is refused by a proto 10 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
-to the supervisor's version before the next bump: a supervisor at protocol 12 would accept 12 and 11 and refuse a
-runner still at 10.
+**Upgrade the supervisor before its runners**: a proto 11 runner still connects to a proto 12 supervisor, but a proto 12
+runner is refused by a proto 11 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
+to the supervisor's version before the next bump: a supervisor at protocol 13 would accept 13 and 12 and refuse a
+runner still at 11.
 
 Historical note (runners below protocol 8 can no longer connect): protocol 3 added the queries, the `cmd.result`
 `result` and the other protocol 3 fields above, and the runner's `state.sqlite` gained the nullable
 `commands.result_json` column; protocol 4 added runtime state reports (since removed); protocol 5 added the runner file
 operations, `wait.check` and `job.run`; protocol 6 added the four secret control frames (see
 [Secrets over the link](#secrets-over-the-link)); protocol 7 added `lane.attach`. The supervisor keeps no per-command
-proto table: a connected runner speaks at least `MIN_PROTO` (`PROTO - 1`), which carries every command and query, and
-only lane file operations fail closed while a connected runner's proto is not known yet. The remaining per-feature
+proto table: a connected runner speaks at least `MIN_PROTO` (`PROTO - 1`), which carries every command and query but
+the `styled` screen of protocol 12, and only lane file operations fail closed while a connected runner's proto is not
+known yet. The remaining per-feature
 checks (`secretsSupported`) date from those versions and never refuse a
 runner the current window accepts.
 

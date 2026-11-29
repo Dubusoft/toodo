@@ -55,6 +55,9 @@ describe("supervisor status", () => {
     expect((await push(AGENT, { at: 1 })).status).toBe(400);
     expect((await server.fetch("PUT", "/mcp/supervisor-status", { token: AGENT, body: "{" })).status).toBe(400);
     expect((await server.fetch("POST", "/mcp/supervisor-status", { token: AGENT })).status).toBe(405);
+    const styled = (value: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0], screen: { text: "x", styled: value } }] });
+    expect((await push(AGENT, styled(7))).status).toBe(400);
+    expect((await push(AGENT, styled("\x1b[31mx"))).status).toBe(200);
     const accepted = await push(AGENT, snapshot(1));
     expect(accepted.status).toBe(200);
     expect(await accepted.json()).toEqual({ watchers: 0 });

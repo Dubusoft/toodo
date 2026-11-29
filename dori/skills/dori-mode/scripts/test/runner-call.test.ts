@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
-import { MIN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
+import { MIN_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
 
 type Timer = { fn: () => void; ms: number; live: boolean };
 const fakeTimers = () => {
@@ -155,6 +155,19 @@ test("file operations fail closed for an unknown proto before attempts, sends or
     await expect(p).rejects.toMatchObject({ why: "outdated", message: `RUNNER_UNAVAILABLE runner=box outdated: ${detail}` });
   }
   expect([s.sent.length, s.controls.length, s.attempts.length, s.t.timers.length, s.calls.pending()]).toEqual([0, 0, 0, 0, 0]);
+});
+
+test("a styled screen is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {
+  for (const proto of [STYLED_SCREEN_PROTO - 1, undefined]) {
+    const old = setup({ proto });
+    await expect(old.calls.query("box", "q.screen", { pane: "p", lines: 40, source: "styled" })).rejects.toMatchObject({ why: "outdated" });
+    expect([old.controls.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+    void old.calls.query("box", "q.screen", { pane: "p", lines: 40, source: "recent" });
+    expect(old.controls.map((c) => c.body.source)).toEqual(["recent"]);
+  }
+  const current = setup({ proto: STYLED_SCREEN_PROTO });
+  void current.calls.query("box", "q.screen", { pane: "p", lines: 40, source: "styled" });
+  expect(current.controls.map((c) => c.body.source)).toEqual(["styled"]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

@@ -227,6 +227,10 @@ export const fakeLaneOps = (w: World): LaneOps => {
       record("screen", undefined, { ...ref, lines }); down(machineRunner(ref.machine));
       return w.screens?.length ? (w.screens.shift() ?? w.screen) : w.screen;
     },
+    styledScreen: async (ref, lines) => {
+      record("screen", undefined, { ...ref, lines }); down(machineRunner(ref.machine));
+      return { text: w.screens?.length ? (w.screens.shift() ?? w.screen) : w.screen };
+    },
     processInfo: async (ref) => {
       record("processInfo", undefined, { ...ref }); down(machineRunner(ref.machine));
       const info = w.inspection?.process;

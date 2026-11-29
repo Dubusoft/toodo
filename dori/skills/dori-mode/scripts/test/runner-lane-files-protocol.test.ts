@@ -183,15 +183,15 @@ describe("lane file wire types: strict structure", () => {
   });
 });
 
-describe("proto 11 window", () => {
-  test("admits 11 and 10, rejects 9 with the update hint and 12 as newer", () => {
-    expect(PROTO).toBe(11);
+describe("proto 12 window", () => {
+  test("admits 12 and 11, rejects 10 with the update hint and 13 as newer", () => {
+    expect(PROTO).toBe(12);
+    expect(checkProto(12)).toEqual({ ok: true });
     expect(checkProto(11)).toEqual({ ok: true });
-    expect(checkProto(10)).toEqual({ ok: true });
-    expect(checkProto(9)).toEqual({
-      ok: false, code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 9 is too old for the supervisor (accepts 10..11); run dori runner update",
+    expect(checkProto(10)).toEqual({
+      ok: false, code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 10 is too old for the supervisor (accepts 11..12); run dori runner update",
     });
-    expect(checkProto(12)).toEqual({ ok: false, code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 12 is newer than the supervisor (accepts 10..11)" });
+    expect(checkProto(13)).toEqual({ ok: false, code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 13 is newer than the supervisor (accepts 11..12)" });
   });
 });
 
