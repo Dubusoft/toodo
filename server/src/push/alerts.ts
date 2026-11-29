@@ -24,6 +24,9 @@ export type Alert = {
   readonly taskId: number | null;
   /** The channel and thread clicking it opens in the chat. */
   readonly chat: ChatTarget | null;
+  /** The chat message it tells of; once people read it there, a notification still held
+   * for a device is dropped (see `PushWorker`). */
+  readonly message: number | null;
 };
 
 /** A place in the chat a notification opens: a channel, or a thread under it. */
@@ -58,6 +61,7 @@ export function testAlert(): Alert {
     tag: "test",
     taskId: null,
     chat: null,
+    message: null,
   };
 }
 
@@ -84,6 +88,7 @@ export function agentMessageAlert(
     tag: `chat-${id}`,
     taskId: null,
     chat: { channelId: notice.channelId, threadId: notice.threadId },
+    message: id,
   };
 }
 
@@ -102,6 +107,7 @@ export function awaitingAlert(agent: string, notice: ChatNotice, latest: LatestM
     tag: latest === null ? `thread-${notice.threadId}-awaiting` : `chat-${latest.id}`,
     taskId: null,
     chat: { channelId: notice.channelId, threadId: notice.threadId },
+    message: latest?.id ?? null,
   };
 }
 
@@ -117,6 +123,7 @@ function taskAlert(kind: PushKind, title: string, task: TaskId, name: string): A
     tag: `task-${task}-${tag}`,
     taskId: task,
     chat: null,
+    message: null,
   };
 }
 

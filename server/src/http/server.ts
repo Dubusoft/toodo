@@ -202,6 +202,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["DELETE", /^\/api\/push\/subscription$/, (_request, caller) => push.unsubscribe(services, caller)],
     ["PUT", /^\/api\/push\/settings$/, async (request, caller) => push.saveSettings(services, caller, await request.text())],
     ["POST", /^\/api\/push\/test$/, (_request, caller) => push.test(services, caller)],
+    ["PUT", /^\/api\/push\/activity$/, async (request, caller) => push.activity(services, caller, await request.text())],
   ];
 
   async function api(request: Request, pathname: string, connection: Connection): Promise<Response> {

@@ -14,6 +14,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
 import { initPanelSizes } from "@/lib/panel-sizes";
 import { initTheme, useColorMode } from "@/lib/theme";
+import { watchActivity } from "@/web/activity";
 import { checkForNewBuild, watchBuild } from "@/web/build";
 import { watchConnection } from "@/web/connection";
 import { watchInstallOffer } from "@/web/install";
@@ -60,6 +61,7 @@ function render(app: ReactNode) {
 // The browser may announce that it can install the app before the app has loaded.
 watchInstallOffer();
 watchConnection();
+watchActivity();
 pauseQueriesWhileUnreachable();
 watchBuild();
 void Promise.all([

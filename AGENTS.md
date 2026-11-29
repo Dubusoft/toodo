@@ -141,9 +141,10 @@ Layout:
     sends, with their payloads from `Events`.
   - `server/src/push/`: Web Push delivery: `aes128gcm` encryption and the VAPID key
     (`crypto.ts`, the data directory's `push-key` file), what deserves a notification
-    (`alerts.ts`), and sending with retries, the per-device deadline, the change worker,
-    and the test notification (`push.ts`). Its HTTP routes are in
-    `server/src/http/push.ts`.
+    (`alerts.ts`), which devices the owner is using (`presence.ts`, reported by the web
+    app's `src/web/activity.ts`), and sending with retries, the per-device deadline, the
+    change worker that holds chat notifications for the other devices meanwhile, and the
+    test notification (`push.ts`). Its HTTP routes are in `server/src/http/push.ts`.
   - `server/src/http/`: the HTTP surface on one `Bun.serve` port (`server.ts`): every
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with
