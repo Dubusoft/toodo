@@ -97,6 +97,8 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
   worker, and where their instructions come from.
 - [docs/server.md](docs/server.md): installing and running `toodo-server`, the web app, and
   its API.
+- [docs/relay.md](docs/relay.md): the relay protocol that carries remote paths end to end
+  encrypted through `relay.toodo.dev`; the relay Worker is in [relay/](relay/README.md).
 - [docs/migrate-desktop-data.md](docs/migrate-desktop-data.md): moving the data of the former
   Windows desktop app into a `toodo-server`.
 

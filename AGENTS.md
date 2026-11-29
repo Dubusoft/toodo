@@ -216,7 +216,13 @@ Layout:
   the device flow, keeps the sign-in in the data directory's `remote-access.json`, serves the
   tunnel port, and downloads, checks (pinned SHA-256), and supervises the `cloudflared`
   connector; `src/lib/remote-access.ts` is the contract it, the core, the web app, and the
-  toodo.dev Worker share. `host/src/cli.ts`
+  toodo.dev Worker share. `host/src/relay/` is the uplink to `relay.toodo.dev` (`docs/relay.md`):
+  while remote access is on it keeps the host's relay key in `relay-identity.json`, proves it
+  and the toodo.dev link to the relay, and answers each end-to-end session by forwarding its
+  requests to the tunnel port (`uplink.ts`); `probe.ts` measures a session through the relay.
+  `src/lib/relay/` is the protocol it, the relay, and clients share: the wire format
+  (`wire.ts`), the Noise NX handshake on @noble (`noise.ts`), and sessions (`session.ts`).
+  `host/src/cli.ts`
   is the `toodo` command, the owner's one command on the host (`update`, `status`, `quota`,
   `doctor`, `logs`, `restart`, `review`, `service install`), linked from `package.json`;
   `update`, `status`, `quota`, and `doctor` run dori's CLI in the same checkout rather than
@@ -227,6 +233,9 @@ Layout:
   `dori/install.sh` installs both from a clone of this repository.
 - `site/`: toodo.dev static pages and Cloudflare Worker for remote-access issuance, with
   the D1 migrations in `site/migrations/`.
+- `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
+  per host that carries end-to-end encrypted sessions between clients and a host's uplink
+  under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
 - `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
   `scripts/build-binary.sh`: `serve` runs the host (with the supervisor from the bundle's
@@ -249,11 +258,14 @@ Run from the repository root unless noted. Package manager is npm.
   server at `TOODO_SERVER`, default `http://127.0.0.1:47616`)
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
 - Test (frontend): `npm test`
-- Typecheck (frontend, `server/`, `host/`, and `site/`): `npm run typecheck`
+- Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
+- Dev (relay Worker): `npm install`, then
+  `npx wrangler dev --local-upstream 127.0.0.1:8787 --var LINK_CHECK:off` in `relay/`; see
+  `relay/README.md`
 - Host: `bun host/src/main.ts` (`TOODO_LISTEN`, `TOODO_SUPERVISOR=off` for safe mode)
 - Typecheck and test (`dori`): `bun install`, then `bun run typecheck` and `bun test` in
   `dori/skills/dori-mode/scripts/`
@@ -269,7 +281,7 @@ After changing a command signature, change `src/lib/api.ts` with the server; `np
 typecheck` fails while the two disagree, and `server/src/http/rpc.test.ts` checks that the
 server serves every command of the API with the arguments it sends.
 
-CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, and `site/`,
+CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, `site/`, and `relay/`,
 `bun run typecheck` for `dori/`); it runs no tests, lints, or format checks. Run the tests
 locally before opening a pull request.
 

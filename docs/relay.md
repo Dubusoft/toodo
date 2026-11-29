@@ -1,0 +1,200 @@
+# Relay protocol (`toodo-relay/1`)
+
+`relay.toodo.dev` connects clients to a Toodo host that sits behind NAT or a firewall, without a tunnel or an open
+port on the host. The host dials out once and keeps that **uplink** open; each client opens a **session** to the host
+through the relay. Every session is encrypted end to end between the client and the host with the
+[Noise Protocol Framework](https://noiseprotocol.org/noise.html): the relay passes ciphertext on and never sees a
+request, a response, or a token.
+
+The relay is for remote paths only. A Toodo server used on its own machine or its LAN never talks to it and needs no
+toodo.dev account. A server takes remote paths through the relay once it is linked to a toodo.dev account with
+remote access (Settings > Machines & accounts, the same switch that runs the `<handle>.toodo.dev` address); turning
+remote access off takes the uplink down.
+
+The code:
+
+| Part | Where |
+| --- | --- |
+| Wire format, limits, close codes | `src/lib/relay/wire.ts` |
+| Noise handshake (`Noise_NX_25519_ChaChaPoly_SHA256` on @noble) | `src/lib/relay/noise.ts` |
+| Sessions: handshake, host check, window, HTTP streams; the client (`connectSession`) | `src/lib/relay/session.ts` |
+| The relay: a Cloudflare Worker with one Durable Object per host | `relay/` |
+| The host's uplink and the forwarding to the core | `host/src/relay/uplink.ts` |
+| The link check on toodo.dev | `POST /api/v1/relay/host` in `site/src/worker.ts` |
+| A measuring client | `host/src/relay/probe.ts` |
+
+## Identities
+
+A host has one long-lived **Ed25519 key**, made on first start and kept in the data directory's
+`relay-identity.json` (mode `0600`). Its **host id** is the lowercase, unpadded base32 of the first 16 bytes of the
+SHA-256 of the Ed25519 public key: 26 characters, the address clients dial. The host id is not a secret; knowing it
+lets a client reach the host's sign-in, nothing more.
+
+Each time the host starts it makes a fresh X25519 **Noise static key** and signs it with the Ed25519 key:
+
+```
+staticSignature = Ed25519.sign("toodo-relay/1 static\0" || hostId || "\0" || noiseStaticPublic)
+```
+
+A client that knows the host id therefore needs no other key material: the handshake gives it the static key, the
+signature, and the Ed25519 public key, and it checks that the public key hashes to the host id it dialed.
+
+Rotating the Ed25519 key (deleting `relay-identity.json`) gives the host a new host id; clients must learn the new
+one. The Noise static key rotates on every restart without any client noticing.
+
+## Relay
+
+The relay serves:
+
+- `GET /healthz`: `{"ok": true, "protocol": "toodo-relay/1", "version": "<relay version>"}`.
+- `GET /v1/host/<hostId>`: a WebSocket upgrade for the host's uplink.
+- `GET /v1/client/<hostId>`: a WebSocket upgrade for one client session.
+
+Each host id is served by one Durable Object, which holds the uplink and its sessions on the WebSocket Hibernation
+API, so a host whose sessions are idle costs no duration.
+
+### Uplink
+
+1. The relay sends a 32-byte random challenge as the uplink's first binary message.
+2. The host answers with one binary message: its Ed25519 public key (32 bytes), its signature over
+   `"toodo-relay/1 uplink\0" || relayOrigin || "\0" || hostId || "\0" || challenge` (64 bytes), and its toodo.dev
+   machine token (UTF-8, the rest of the message). `relayOrigin` is `wss://relay.toodo.dev` (the scheme and host the
+   uplink dialed), so a signature made for one relay does not open an uplink at another.
+3. The relay checks that the key hashes to the host id and that the signature verifies, then asks toodo.dev whether
+   the machine token is linked to an active handle (`POST https://toodo.dev/api/v1/relay/host` with the token as a
+   bearer and `{"hostId"}` as the body, over a service binding). It closes the uplink with `4403` for a failed
+   proof and `4401` for a token that is not linked or a suspended handle.
+4. Otherwise it sends READY and the uplink is online. A newer uplink for the same host id replaces the older one,
+   which is closed with `4409`, and the older uplink's sessions end.
+
+After READY every uplink message is a binary frame:
+
+```
+[type u8][session u32 BE][payload]
+```
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 1 | OPEN | relay to host | the client's address as the relay saw it (UTF-8), possibly empty |
+| 2 | DATA | both | one message of the session's client WebSocket |
+| 3 | CLOSE | both | close code (u16 BE), then an optional UTF-8 reason |
+| 4 | ACK | both | total DATA bytes the sender has received on the session so far (u64 BE) |
+| 5 | READY | relay to host, session 0 | the handle the host is linked to (UTF-8) |
+
+The host sends the text message `ping` every 30 seconds; the relay answers `pong` without waking the Durable Object.
+
+### Client sessions
+
+A client opens `GET /v1/client/<hostId>`. The relay refuses with `4404` while the host has no uplink and `4429` past
+64 sessions; otherwise it accepts the socket, numbers the session, and sends OPEN on the uplink. From then on:
+
+- each binary message of the client is one DATA frame to the host, and each DATA frame of the host is one binary
+  message to the client;
+- the client acknowledges what it received with the text message `a:<total>` (a decimal integer), which the relay
+  passes to the host as ACK; the host's ACK reaches the client as `a:<total>`;
+- `ping` is answered with `pong`;
+- the end of either side is passed to the other: a client close becomes CLOSE on the uplink with its code, a CLOSE
+  from the host closes the client's socket with the host's code.
+
+### Window and backpressure
+
+Each direction of a session may have at most 256 KiB of DATA in flight: bytes sent and not yet acknowledged by the
+receiver. Senders wait for acks before passing the window, and receivers acknowledge each time 32 KiB arrived that
+they had not acknowledged. The relay counts the same bytes and the same acks, and closes a session that passes the
+window with `4413`. Every message is at most 65535 bytes, the largest Noise message (`4413` again past it). Before
+the host's first DATA on a session, the client may send at most 4 KiB.
+
+The window bounds what the relay buffers for one session; together with the 64-session limit it bounds what one host
+can make the relay hold.
+
+### Limits and close codes
+
+| Limit | Value |
+| --- | --- |
+| WebSocket upgrades per source address (IPv4 address or IPv6 /64) | 60 per minute, uplinks and sessions alike |
+| Sessions per host | 64 |
+| Uplink authentication | 10 s |
+| A session the host has not answered | 10 s |
+| Idle socket (no message and no `ping`) | 90 s |
+
+| Code | Meaning |
+| --- | --- |
+| 1000 | normal close |
+| 4400 | protocol error |
+| 4401 | the host is not linked to an active toodo.dev account |
+| 4403 | the host failed its key proof, or a client's host failed its identity check |
+| 4404 | the host is offline |
+| 4408 | timed out (idle, authentication, or a session the host did not answer) |
+| 4409 | the uplink was replaced by a newer one of the same host |
+| 4413 | a message too big, or a window passed |
+| 4429 | rate limited, or too many sessions |
+
+## Sessions
+
+Inside a session the client and the host run `Noise_NX_25519_ChaChaPoly_SHA256` with the prologue
+`"toodo-relay/1\0" || hostId`:
+
+```
+-> e
+<- e, ee, s, es
+```
+
+The client's first message is its ephemeral key (32 bytes). The host answers with its ephemeral key, its encrypted
+Noise static key, and an encrypted payload of its Ed25519 public key (32 bytes) followed by `staticSignature` (64
+bytes). The client accepts the host only when the Ed25519 key hashes to the host id it dialed and the signature
+covers the static key the handshake authenticated; otherwise it closes the session with `4403`. Both sides then
+split the keys, and every further DATA message is one Noise transport message (counter nonces, so the relay's
+ordered delivery is required; a message that fails to decrypt ends the session).
+
+The client is anonymous at this layer. It signs in to the host inside the encrypted channel exactly as it would over
+a direct connection: with its device token or the web token in `Authorization`. The host serves relayed requests on
+its tunnel port, where no request counts as local, with the client address the relay saw as `CF-Connecting-IP`, so
+the tunnel port's sign-in rules and the lockout of wrong tokens apply unchanged.
+
+A reconnect is a new session with a new handshake; nothing of an earlier session is resumed.
+
+### Streams
+
+Each transport message carries one frame:
+
+```
+[type u8][stream u32 BE][payload]
+```
+
+| Type | Name | Direction | Payload |
+| --- | --- | --- | --- |
+| 1 | REQUEST | client to host | JSON `{"method", "path", "headers": [[name, value], ...]}`; `path` starts with `/` |
+| 2 | RESPONSE | host to client | JSON `{"status", "headers": [[name, value], ...]}` |
+| 3 | BODY | both | a chunk of the stream's body, at most 65514 bytes |
+| 4 | END | both | the sender's body is complete |
+| 5 | RESET | both | the stream is abandoned; a UTF-8 reason |
+
+The client numbers its streams from 1 and keeps at most 100 open. A request without a body (GET, HEAD) is complete
+with its REQUEST; any other request sends its body as BODY frames and END. The host answers with RESPONSE, BODY
+frames as the response is written, and END, so a server-sent event stream arrives event by event. Bodies pass as the
+host's server wrote them, compressed or not. A client that stops reading a response sends RESET, which aborts the
+request on the host.
+
+### Web Push
+
+Web Push does not travel over the relay. The host sends notifications to the browser's push service directly, as it
+always does; a phone only registers its subscription with the host, which is an ordinary request through a session.
+
+## Running it
+
+- The host: `TOODO_RELAY` names the relay (`wss://relay.toodo.dev` when unset, `off` to never dial one). The uplink
+  runs while remote access is on. `GET /api/host` reports it as `relay`: `off`, `connecting`, `online` (with the
+  handle and the open sessions), or `offline` (with the last close and when it dials again). The host logs
+  `HOST_RELAY_ONLINE` and `HOST_RELAY_OFFLINE` lines, and dials again after a drop with a backoff from 1 s to a
+  minute (5 minutes after `4401` or `4403`).
+- The relay: see [`relay/README.md`](../relay/README.md) for configuration, local runs, and deployment.
+
+### Measuring a host
+
+```sh
+bun host/src/relay/probe.ts <hostId> --relay wss://relay.toodo.dev --path /api/session --rounds 3
+```
+
+prints one JSON line per connection: `sessionMs` (WebSocket and handshake), `requestMs` (the first request through
+the session), and the status; the second connection of each round is the reconnect after the first is dropped.
+`--token-file` sends a token from a file as `Authorization` for paths that need one.
