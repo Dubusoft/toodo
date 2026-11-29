@@ -3,6 +3,7 @@ import type { SignInProvider } from "../../src/lib/remote-access.ts";
 import { session, startSession } from "./accounts.ts";
 import { hash, secret, userCodePattern } from "./crypto.ts";
 import { assign } from "./handles.ts";
+import type { Handles } from "./handles.ts";
 import { ApiError, form, isObject } from "./http.ts";
 import type { Store } from "./store.ts";
 
@@ -239,6 +240,16 @@ async function resolve(store: Store, state: StateRow, claims: Claims): Promise<n
   return id;
 }
 
+/** The account's online Toodo; null when it is offline or cannot be checked, which must not undo the sign-in. */
+async function online(handles: Handles, userId: number): Promise<string | null> {
+  try {
+    return await handles.home(userId);
+  } catch (error) { // no-excuse-ok: catch (the new session stands; the account page shows the handle's state instead)
+    console.error(`oauth: handle check: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
+    return null;
+  }
+}
+
 function stateFrom(request: Request): string {
   return new RegExp(`(?:^|;\\s*)${stateCookie}=([0-9a-f]{64})(?:;|$)`).exec(request.headers.get("Cookie") ?? "")?.[1] ?? "";
 }
@@ -246,10 +257,12 @@ function stateFrom(request: Request): string {
 /**
  * The provider's answer: `GET /api/v1/auth/google/callback` or Apple's `POST /api/v1/auth/apple/callback`. Every
  * outcome redirects the browser back to the site; a failure names its reason in `?error=`. A sign-in gives an account
- * without a handle one (`assign`), under `suffix`, so remote access needs no name chosen by hand.
+ * without a handle one (`assign`), under `suffix`, so remote access needs no name chosen by hand. A sign-in that
+ * carries no device approval goes on to the account's own Toodo while its handle is online, else to the account page.
  */
-export async function finish(store: Store, request: Request, config: OAuthConfig, provider: SignInProvider, send: Send,
-  suffix: string) {
+export async function finish(handles: Handles, request: Request, config: OAuthConfig, provider: SignInProvider,
+  send: Send, suffix: string) {
+  const { store } = handles;
   try {
     const input = provider === "apple" ? await form(request, 16_384) : new URL(request.url).searchParams;
     const state = input.get("state") ?? "";
@@ -265,12 +278,13 @@ export async function finish(store: Store, request: Request, config: OAuthConfig
       ? { ...claims, name: appleName(input.get("user")) }
       : claims);
     const cookies = [clearState()];
+    let next = `${config.SERVICE_ORIGIN}${row.code ? `/connect/?code=${row.code}` : "/account/"}`;
     if (row.user_id === null) {
       await assign(store, userId, suffix);
       cookies.push(await startSession(store, request, userId));
+      if (!row.code) next = await online(handles, userId) ?? next;
     }
-    const next = row.code ? `/connect/?code=${row.code}` : "/account/";
-    return redirect(`${config.SERVICE_ORIGIN}${next}`, cookies);
+    return redirect(next, cookies);
   } catch (error) { // no-excuse-ok: catch (every failure returns the browser to the account page with a reason)
     if (error instanceof Refused) return refusal(config, error.reason);
     console.error(`oauth: ${provider} callback: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);

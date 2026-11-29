@@ -2,7 +2,8 @@
 
 The `toodo-dev` Cloudflare Worker serves the landing, account, privacy, and device
 approval pages from `public/`, with no frontend build. Accounts sign in with Google or
-Apple (`src/oauth.ts`); the header shows Sign in and Sign up, or the account's menu. Requests under `/api/*` and for `/` go to
+Apple (`src/oauth.ts`), and a sign-in lands on the account's handle while it is online, else
+on the account page; the header shows Sign in and Sign up, or the account's menu. Requests under `/api/*` and for `/` go to
 `src/worker.ts`: `/` sends a signed-in account whose handle is online to that handle,
 and serves the landing page through the `ASSETS` binding otherwise (`/?home` always
 shows it). The `DB` binding uses the `toodo-remote` D1 database, with migrations
