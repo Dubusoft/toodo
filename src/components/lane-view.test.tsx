@@ -33,6 +33,7 @@ const snapshot = (): SupervisorStatusSnapshot => ({
       screen: { text: "$ npm test" },
     },
     { key: "solo", status: "paused", task: null, machine: "local", model: null, ageMin: 3, progress: null, screen: null },
+    { key: "ap-9-1", status: "closed", task: 9, machine: "local", model: null, ageMin: 90, progress: null, screen: null },
   ],
   machines: [{ label: "mac-mini", state: "connected", version: null, sample: null }],
 });
@@ -50,7 +51,7 @@ function followStatusRecordingPaths(): string[] {
 }
 
 function Details({ task }: { task: number }) {
-  const [lane, setLane] = useState<string | null>(null);
+  const [lane, setLane] = useState<string | null>();
   return (
     <ul>
       <TaskLaneTabs task={task as TaskId} lane={lane} onLaneChange={setLane}>
@@ -75,16 +76,22 @@ describe("TaskLaneTabs", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
 
-  it("switches between the task and its lane, and watches the status only while the lane is shown", async () => {
+  it("opens a task whose lane is finished on the Task tab", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    const paths = followStatusRecordingPaths();
+    render(<Details task={9} />);
+    await screen.findByRole("tab", { name: "Lane" });
+    expect(screen.getByRole("tab", { name: "Task" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("task details")).toBeVisible();
+    expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
+  });
+
+  it("opens a task a lane works on at its lane, and watches the status only while the lane is shown", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     const paths = followStatusRecordingPaths();
     render(<Details task={7} />);
-    const laneTab = await screen.findByRole("tab", { name: "Lane" });
-    expect(screen.getByRole("tab", { name: "Task" })).toHaveAttribute("aria-selected", "true");
-    expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
-
-    fireEvent.click(laneTab);
     await screen.findByLabelText("Recent screen of ap-7-1");
+    expect(screen.getByRole("tab", { name: "Lane" })).toHaveAttribute("aria-selected", "true");
     const lane = screen.getByRole("region", { name: "Lane ap-7-1" });
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status"));
     expect(screen.getByText("task details")).not.toBeVisible();

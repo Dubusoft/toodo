@@ -89,18 +89,18 @@ export function TaskList({
   shownTask?: ShownTask | null;
   /** Called once the timeline selected `shownTask`. */
   onTaskShown?: () => void;
-  /** The task whose details show its lane, and that lane; owned by the caller, which opens a lane there. */
+  /** The tab chosen in a task's details; owned by the caller, which opens a lane there. */
   detailLane?: DetailLane | null;
   onDetailLaneChange?: (lane: DetailLane | null) => void;
 }) {
   const m = useMessages();
-  // A task's details, with a Lane tab when a lane works on the task.
+  // A task's details, with a Lane tab when a lane works on the task, shown first while it works.
   const withLane = (id: TaskId, details: ReactNode) => (
     <TaskLaneTabs
       key={id}
       task={id}
-      lane={detailLane?.task === id ? detailLane.lane : null}
-      onLaneChange={(lane) => onDetailLaneChange?.(lane === null ? null : { task: id, lane })}
+      lane={detailLane?.task === id ? detailLane.lane : undefined}
+      onLaneChange={(lane) => onDetailLaneChange?.({ task: id, lane })}
     >
       {details}
     </TaskLaneTabs>

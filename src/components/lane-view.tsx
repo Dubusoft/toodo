@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
@@ -37,8 +37,8 @@ export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; cla
   return <Badge data-lane-status={status} variant={toneBadges[laneTones[status]]} label={t.laneStatus[status]} className={className} />;
 }
 
-/** A lane's task details open on its Lane tab: the task and the lane chosen there. */
-export type DetailLane = { readonly task: TaskId; readonly lane: string };
+/** The tab chosen in a task's details: the lane shown, or `null` for the Task tab. */
+export type DetailLane = { readonly task: TaskId; readonly lane: string | null };
 
 function LaneLink({ label, url }: { label: string; url: string }) {
   const open = (event: { preventDefault: () => void }) => {
@@ -166,9 +166,12 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
 
 /**
  * A task's details with a Lane tab for the lane that works on it, when one is open: `lane` is the
- * lane shown, `null` while the Task tab is. The status is followed with `watch` only while the
- * Lane tab is shown, so the supervisor reads the lane's screen just then; the task stays mounted
- * behind the Lane tab, so an edit in progress survives a look at the lane.
+ * lane shown, `null` while the Task tab is. Until a tab is chosen (`undefined`) the details open
+ * the way a lane in the navigation does: on the Lane tab while a lane is working on the task, else
+ * on the Task tab, so a task opened from a chat link, the timeline or the list shows the same view.
+ * The status is followed with `watch` only while the Lane tab is shown, so the supervisor reads the
+ * lane's screen just then; the task stays mounted behind the Lane tab, so an edit in progress
+ * survives a look at the lane.
  */
 export function TaskLaneTabs({
   task,
@@ -177,16 +180,21 @@ export function TaskLaneTabs({
   children,
 }: {
   task: TaskId;
-  lane: string | null;
+  lane: string | null | undefined;
   onLaneChange: (lane: string | null) => void;
   children: ReactNode;
 }) {
   const t = useMessages().details.lane;
   const id = useId();
-  const showingLane = lane !== null;
-  const { snapshot, error } = useSupervisorStatus(true, { watch: showingLane });
+  // Whether the Lane tab showed last render, which decides `watch` before the snapshot is read.
+  const [watching, setWatching] = useState(typeof lane === "string");
+  const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
   const lanes = snapshot?.lanes.filter((candidate) => candidate.task === task) ?? [];
-  const key = lane ?? (lanes.find((candidate) => laneStatus(candidate) === "working") ?? lanes[0])?.key;
+  const working = lanes.find((candidate) => laneStatus(candidate) === "working");
+  const shown = lane === undefined ? (working?.key ?? null) : lane;
+  const showingLane = shown !== null;
+  if (watching !== showingLane) setWatching(showingLane);
+  const key = shown ?? (working ?? lanes[0])?.key;
   if (key === undefined) return children;
   const taskPanel = `${id}-task`;
   const lanePanel = `${id}-lane`;
