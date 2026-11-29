@@ -1812,8 +1812,6 @@ function ChatPanel({
         "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,46rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
         // Beside a task's details, which float just left of it, it narrows to leave the list in view.
         "md:details-open:w-(--chat-beside-details)",
-        // Over Settings it floats above their backdrop, and from `lg` up they move left of it.
-        "lg:settings-open:z-50 lg:settings-open:w-(--chat-beside-settings)",
         // It grows from and shrinks into the floating button's center.
         "origin-[calc(100%-2.5rem)_calc(100%-2.5rem)] md:origin-[calc(100%-1.5rem)_calc(100%+2.5rem)]",
         open ? "motion-safe:animate-chat-in" : "motion-safe:animate-chat-out",
@@ -1968,7 +1966,7 @@ export function Chat({
           onTargetShown={onTargetShown}
         />
       )}
-      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden lg:settings-open:z-50", open && "max-md:hidden")}>
+      <div className={cn("fixed bottom-4 right-4 z-40 print:hidden", open && "max-md:hidden")}>
         <button
           ref={button}
           type="button"

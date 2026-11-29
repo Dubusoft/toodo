@@ -212,10 +212,7 @@ export function SettingsDialog({
         event.preventDefault();
         close.current();
       }
-      // The chat open beside them keeps its own Tab order.
-      if (event.key === "Tab" && !(event.target instanceof Element && event.target.closest("[data-chat]"))) {
-        keepFocusIn(dialog.current, event);
-      }
+      if (event.key === "Tab") keepFocusIn(dialog.current, event);
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -253,8 +250,9 @@ export function SettingsDialog({
   const current = sections.find((item) => item.id === shown) ?? sections[0];
 
   return (
+    // They float centered over a translucent backdrop, and what was on screen, the chat too, stays in place behind it.
     <div hidden={!open} data-settings="" className="fixed inset-0 z-50">
-      <div aria-hidden className="absolute inset-0 bg-black/40 max-md:hidden" onClick={() => onClose()} />
+      <div aria-hidden className="absolute inset-0 bg-black/40" onClick={() => onClose()} />
       <div
         ref={dialog}
         role="dialog"
@@ -262,10 +260,10 @@ export function SettingsDialog({
         aria-labelledby="settings-title"
         className={cn(
           "relative flex overflow-hidden bg-background text-foreground",
-          "max-md:h-full max-md:flex-col max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
-          "md:absolute md:top-1/2 md:left-1/2 md:h-[min(40rem,calc(100dvh-4rem))] md:w-[min(52rem,calc(100vw-4rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border md:shadow-xl",
-          // Beside the open chat (`src/index.css`) they move left of it, so both stay in view.
-          "lg:chat-open:right-[calc(var(--chat-beside-settings)+2rem)] lg:chat-open:left-auto lg:chat-open:w-(--settings-beside-chat) lg:chat-open:translate-x-0",
+          "rounded-2xl border shadow-xl",
+          // On a phone they fill most of the screen, leaving the backdrop in view around them.
+          "max-md:absolute max-md:inset-x-3 max-md:top-[calc(env(safe-area-inset-top)+1.5rem)] max-md:bottom-[calc(env(safe-area-inset-bottom)+0.75rem)] max-md:flex-col",
+          "md:absolute md:top-1/2 md:left-1/2 md:h-[min(40rem,calc(100dvh-4rem))] md:w-[min(52rem,calc(100vw-4rem))] md:-translate-x-1/2 md:-translate-y-1/2",
         )}
       >
         <div
