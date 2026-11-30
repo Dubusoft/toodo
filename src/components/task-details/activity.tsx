@@ -6,12 +6,12 @@ import { When } from "@/components/when";
 import { markdownPreview } from "@/lib/markdown";
 import { serverText } from "@/lib/server-text";
 import { Badge, type BadgeProps } from "@astryxdesign/core/Badge";
-import { DetailField, Markdown } from "@/components/task-common";
+import { DetailField, Markdown, toneBadges } from "@/components/task-common";
 
 const noteKindVariants: Record<NoteKind, BadgeProps["variant"]> = {
-  progress: "neutral",
-  blocker: "warning",
-  decision: "info",
+  progress: toneBadges.neutral,
+  blocker: toneBadges.attention,
+  decision: toneBadges.info,
 };
 
 function NoteKindBadge({ kind }: { kind: NoteKind }) {

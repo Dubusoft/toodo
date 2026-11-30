@@ -42,15 +42,19 @@ export const statusTones: Record<ShownStatus, Tone> = {
   not_adopted: "neutral",
 };
 
-/** The Astryx badge colour of each status tone. */
+/**
+ * The Astryx badge colour of each status tone: always a tinted palette variant. The semantic
+ * variants (`info`, `success`, `warning`, `error`) are solid fills, which made those chips
+ * darker than every other chip beside them.
+ */
 export const toneBadges: Record<Tone, BadgeVariant> = {
   neutral: "neutral",
-  info: "info",
+  info: "cyan",
   progress: "blue",
   review: "purple",
-  success: "success",
-  attention: "warning",
-  danger: "error",
+  success: "green",
+  attention: "yellow",
+  danger: "red",
 };
 
 /** The status of `task` as a badge, as `statusLabel` names it. */
