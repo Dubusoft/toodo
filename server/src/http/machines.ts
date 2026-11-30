@@ -4,8 +4,11 @@
 // no command for any of them: the host hands each request to the supervisor Worker, which runs
 // it and sends each job's state back while it runs; the core keeps the latest of those in memory
 // and streams them (`GET /api/machines/jobs`). A server without the supervisor answers 503. A
-// read-only device is refused the POST by the device gate (auth.ts `readOnlyAllows`).
+// read-only device is refused the POST by the device gate (auth.ts `readOnlyAllows`). The core
+// itself answers `GET /api/machines/addresses`: where a new computer can download the runner from.
 
+import { isIPv4 } from "node:net";
+import { networkInterfaces } from "node:os";
 import {
   MACHINE_JOB_EVENT,
   MACHINE_OPS,
@@ -13,6 +16,7 @@ import {
   type MachineJob,
   type MachineReply,
   type MachineRequest,
+  type MachineAddresses,
   type MachineTool,
   PROVIDER_AUTH_TYPES,
   PROVIDER_ID_PATTERN,
@@ -21,6 +25,7 @@ import {
   SIGN_IN_ANSWER_LIMIT,
 } from "../../../src/lib/machines.ts";
 import { json } from "./auth.ts";
+import type { Listen } from "./config.ts";
 import { EventLog } from "./event-log.ts";
 
 /** Hands a request to the supervisor and resolves with its answer; rejects when it cannot. */
@@ -90,6 +95,32 @@ export async function ask(bridge: MachineBridge | null, request: MachineRequest)
     return json(503, { ok: false, error: error instanceof Error ? error.message : String(error) } satisfies MachineReply);
   }
 }
+
+/** Whether `ip` is a private IPv4 address a runner may reach the server on: 10/8, 172.16/12 or 192.168/16 (the LAN), or 100.64/10 (Tailscale). */
+const privateIpv4 = (ip: string): "lan" | "tailscale" | null => {
+  if (!isIPv4(ip)) return null;
+  const [a, b] = ip.split(".").map(Number) as [number, number];
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return "lan";
+  return a === 100 && b >= 64 && b <= 127 ? "tailscale" : null;
+};
+
+/**
+ * The addresses a new computer can download the runner from: `http://<ip>:<port>` for each private IPv4 address this
+ * server listens on, LAN ones before Tailscale ones. Listening on every interface, those are the private addresses of
+ * its network interfaces; on one private address, that address alone; on loopback or a public address, none.
+ */
+export function serverAddresses(listen: Listen, port: number, interfaces = networkInterfaces()): string[] {
+  const wildcard = listen.hostname === "0.0.0.0" || listen.hostname === "::";
+  const ips = wildcard
+    ? Object.values(interfaces).flatMap((entries) => (entries ?? []).filter((entry) => !entry.internal).map((entry) => entry.address))
+    : [listen.hostname];
+  const found = [...new Set(ips)].filter((ip) => privateIpv4(ip) !== null);
+  const ordered = [...found.filter((ip) => privateIpv4(ip) === "lan"), ...found.filter((ip) => privateIpv4(ip) === "tailscale")];
+  return ordered.map((ip) => `http://${ip}:${port}`);
+}
+
+/** `GET /api/machines/addresses`: this server's own addresses for a pasted command (`serverAddresses`). */
+export const addresses = (found: readonly string[]): Response => json(200, { ok: true, addresses: found } satisfies MachineAddresses);
 
 /** A refused reply is 403: a pasted enrollment's token or code did not match. */
 export const replyStatus = (reply: MachineReply): number => (reply.ok ? 200 : reply.refused ? 403 : 400);

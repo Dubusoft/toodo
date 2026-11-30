@@ -10,6 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMessages } from "@/lib/i18n";
 import {
   MACHINE_JOB_EVENT,
+  type MachineAddresses,
   type MachineJob,
   type MachineOp,
   type MachineRequest,
@@ -33,7 +34,12 @@ const MAX_RETRY_MS = 30_000;
 
 type Texts = Messages["settings"]["machines"];
 
-async function call<O extends MachineOp>(t: Texts, path: string, request?: MachineRequest & { op: O }): Promise<MachineResults[O]> {
+function call<O extends MachineOp>(t: Texts, path: string, request?: MachineRequest & { op: O }): Promise<MachineResults[O]> {
+  return answer<MachineResults[O]>(t, path, request);
+}
+
+/** The `ok` answer of a GET of `path`, or of a POST of `request` to it; throws why it failed otherwise. */
+async function answer<R>(t: Texts, path: string, request?: MachineRequest): Promise<R> {
   const signedIn = credentials();
   if (signedIn === null) throw new Error(t.noToken);
   const response = await serverFetch(
@@ -45,7 +51,7 @@ async function call<O extends MachineOp>(t: Texts, path: string, request?: Machi
   if (await rejectedByServer(response)) forgetToken();
   const body: unknown = await response.json().catch(() => null);
   if (typeof body === "object" && body !== null && "ok" in body) {
-    if (body.ok === true) return body as unknown as MachineResults[O];
+    if (body.ok === true) return body as unknown as R;
     if ("error" in body && typeof body.error === "string") throw new Error(body.error);
   }
   const message = typeof body === "object" && body !== null && "message" in body && typeof body.message === "string" ? `: ${body.message}` : "";
@@ -63,6 +69,17 @@ export function useMachines(active: boolean, waiting = false) {
     queryFn: () => call<"list">(t, MACHINES_PATH),
     enabled: active,
     refetchInterval: active ? (waiting ? WAITING_REFRESH_MS : REFRESH_MS) : false,
+  });
+}
+
+/** This server's own addresses a new computer can download the runner from, for a pasted command. */
+export function useServerAddresses() {
+  const t = useMessages().settings.machines;
+  return useQuery({
+    queryKey: ["machines", "addresses"] as const,
+    queryFn: async () => (await answer<MachineAddresses>(t, `${MACHINES_PATH}/addresses`)).addresses,
+    retry: false,
+    staleTime: Infinity,
   });
 }
 

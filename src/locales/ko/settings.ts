@@ -498,9 +498,9 @@ export const settings: Partial<Messages["settings"]> = {
     add: {
       privateNetwork:
         "Dori는 먼저 러너의 사설 주소(같은 LAN 또는 Tailscale의 10.x, 172.16-31.x, 192.168.x, 100.64-127.x)로 연결합니다. 이 서버가 toodo.dev에 로그인되어 있으면(원격 접속), 그 주소로 닿지 않는 러너는 toodo.dev 릴레이로 연결되고, 사설 주소가 다시 닿으면 그쪽으로 돌아갑니다.",
-      relayOrigin:
-        "이 페이지는 toodo.dev를 거쳐 열려 있어 새 컴퓨터가 여기서 러너를 내려받을 수 없습니다. 명령을 만들려면 LAN 또는 Tailscale에서 쓰는 이 서버 주소(예: http://192.168.1.10:47616)를 입력하거나, 그 주소로 Toodo를 여세요.",
-      serverNeeded: "명령을 만들려면 위에 이 서버 주소를 입력하세요.",
+      serverNeeded:
+        "새 컴퓨터가 러너를 내려받을 수 있는 이 서버의 LAN 또는 Tailscale 주소를 서버가 찾지 못했습니다. 명령을 만들려면 고급에서 주소(예: http://192.168.1.10:47616)를 입력하세요.",
+      serverFound: "서버가 찾은 이 서버 주소",
       relayFallback: "서버가 LAN이나 Tailscale로 닿지 못하면 toodo.dev 릴레이로 연결됩니다.",
       relayUnavailable: (error: string) => `LAN이나 Tailscale로만 연결됩니다: toodo.dev에서 릴레이 연결을 받지 못했습니다 (${error}).`,
       advanced: "고급: 이 서버의 다른 주소, 또는 ssh로 설치",
@@ -533,16 +533,14 @@ export const settings: Partial<Messages["settings"]> = {
       detail: (detail: string) => `자세히: ${detail}`,
       pasteIntro:
         "새 컴퓨터의 터미널에 아래 명령 중 하나를 붙여 넣으세요. 러너를 설치하고, LAN이나 Tailscale에서 그 컴퓨터의 주소를 찾고, 이 서버가 연결되면 끝납니다. 명령은 10분 안에 한 번만 쓸 수 있습니다.",
-      pasteLabelHelp: "Dori와 레인이 이 컴퓨터를 부르는 이름입니다. 바꾼 뒤에는 명령을 새로 만드세요.",
+      pasteLabelHelp: "Dori와 레인이 이 컴퓨터를 부르는 이름입니다. 이름을 바꾸면 명령도 저절로 바뀝니다.",
       making: "명령을 만드는 중...",
       server: "이 서버 주소",
       serverHelp: "새 컴퓨터가 러너를 내려받을 주소입니다. 새 컴퓨터에서 이 주소로 이 서버에 닿아야 합니다.",
-      makeCommand: "명령 새로 만들기",
       shells: { posix: "macOS 또는 Linux (터미널)", windows: "Windows (PowerShell)" },
       copy: "복사",
       copied: "복사했습니다",
       expiresIn: (time: string) => `한 번만 쓸 수 있고, ${time} 남았습니다.`,
-      expired: "명령이 만료되었습니다. 새로 만드세요.",
       waiting: (label: string) => `${label}이(가) 연결되기를 기다리는 중...`,
       connected: (label: string) => `${label}이(가) 연결되었습니다.`,
     },

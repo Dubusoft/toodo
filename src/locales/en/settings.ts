@@ -502,9 +502,9 @@ export const settings = {
     add: {
       privateNetwork:
         "Dori reaches each runner on its private address first: the LAN or Tailscale (10.x, 172.16-31.x, 192.168.x, or 100.64-127.x). While this server is signed in to toodo.dev (Remote access), a runner it cannot reach there connects through the toodo.dev relay instead, and goes back to its private address once that answers again.",
-      relayOrigin:
-        "This page is open through toodo.dev, which a new computer cannot download the runner from. Enter this server's own address on the LAN or Tailscale (for example http://192.168.1.10:47616), or open Toodo at that address, to make the command.",
-      serverNeeded: "Enter this server's own address above to make the command.",
+      serverNeeded:
+        "This server found no address of its own on the LAN or Tailscale that a new computer could download the runner from. Enter one under Advanced (for example http://192.168.1.10:47616) to make the commands.",
+      serverFound: "Addresses this server found for itself",
       relayFallback: "If the server cannot reach it on the LAN or Tailscale, it connects through the toodo.dev relay.",
       relayUnavailable: (error: string) => `It connects on the LAN or Tailscale only: toodo.dev gave no relay link (${error}).`,
       advanced: "Advanced: another address for this server, or install over ssh",
@@ -537,16 +537,14 @@ export const settings = {
       detail: (detail: string) => `Details: ${detail}`,
       pasteIntro:
         "Paste one of these commands into a terminal on the new computer. It installs the runner, finds the computer's address on the LAN or Tailscale, and finishes once this server has connected to it. A command works once, within 10 minutes.",
-      pasteLabelHelp: "How Dori and the lanes call this computer. After a change, make a new command.",
+      pasteLabelHelp: "How Dori and the lanes call this computer. The commands follow a new name by themselves.",
       making: "Making the command...",
       server: "This server's address",
       serverHelp: "Where the new computer downloads the runner from. It must reach this server at that address.",
-      makeCommand: "Make a new command",
       shells: { posix: "macOS or Linux (Terminal)", windows: "Windows (PowerShell)" },
       copy: "Copy",
       copied: "Copied",
       expiresIn: (time: string) => `It works once, for ${time} more.`,
-      expired: "This command expired. Make a new one.",
       waiting: (label: string) => `Waiting for ${label} to connect...`,
       connected: (label: string) => `${label} is connected.`,
     },
