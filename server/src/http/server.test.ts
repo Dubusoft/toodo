@@ -475,7 +475,7 @@ describe("remote port", () => {
   });
 
   test("a relay web address does not turn on public MCP or OAuth", async () => {
-    const view: RemoteAccessView = { state: "online", handle: "qa", url: "https://qa.toodo.dev", service: "https://toodo.dev" };
+    const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };
     const remote: RemoteBridge = { view: () => view, change: async () => view };
     const server = await start({ remote });
     const metadata = () =>

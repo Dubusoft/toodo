@@ -2,8 +2,8 @@ import { api, canonical, deviceCode, element, notice, run, ServiceError, validCo
 
 function showHandle(handle) {
   element("address").textContent = handle
-    ? `Once approved, this machine answers at ${handle.hostname}.`
-    : "Approving gives your account its address, where this machine then answers.";
+    ? `Once approved, this machine signs in as ${handle.handle} and answers through the relay.`
+    : "Approving gives your account its handle, and this machine then answers through the relay.";
   element("replacement").hidden = !handle?.machine;
 }
 
@@ -40,7 +40,7 @@ async function load() {
 element("approve-button").addEventListener("click", () => void run(async () => {
   await api("/connect/approve", "POST", { userCode: deviceCode });
   element("review").hidden = true;
-  notice("Machine approved. Toodo on that machine picks this up by itself and shows your address once it is online.");
+  notice("Machine approved. Toodo on that machine picks this up by itself and shows its link once it is online.");
 }));
 element("approve").addEventListener("submit", event => event.preventDefault());
 element("deny").addEventListener("click", () => void run(async () => {

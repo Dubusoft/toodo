@@ -2,13 +2,12 @@
  * The `toodo-server` the app talks to. The app a server serves reaches that server with relative URLs. The app built
  * for the relay (`VITE_TOODO_RELAY` names the relay; https://app.toodo.dev serves it) reaches a host through an
  * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
- * (the pairing QR code, or the link Settings shows while remote access is on), else the one the page names on
- * `https://<handle>.toodo.dev` (`RELAY_HOST_META`), kept in local storage, and the app's local storage keys are that
- * host's own.
+ * (the pairing QR code, the link Settings shows while remote access is on, or the one a sign-in on toodo.dev opens),
+ * kept in local storage, and the app's local storage keys are that host's own.
  */
 import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/relay/session";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
-import { RELAY_HOST_META } from "@/lib/remote-access";
+import { RELAY_APP } from "@/lib/remote-access";
 
 export interface Server {
   /** The local storage key of `name` for this server. */
@@ -16,9 +15,6 @@ export interface Server {
   /** `fetch` for `path` (starting with "/") on the server. */
   fetch(path: string, init?: RequestInit): Promise<Response>;
 }
-
-/** Where the app built for the relay is served. */
-export const RELAY_APP = "https://app.toodo.dev";
 
 /** The local storage key of the host the app built for the relay reaches. */
 const HOST_KEY = "toodo-relay-host";
@@ -122,15 +118,9 @@ const servingServer: Server = {
 /** The relay the app was built for, or null for the app a server serves. */
 const relay: string | null = import.meta.env.VITE_TOODO_RELAY || null;
 
-/** The host a page of `https://<handle>.toodo.dev` names: the handle's primary machine (app/src/worker.ts). */
-export function hostOfPage(document: Pick<Document, "querySelector">): string | null {
-  const id = document.querySelector<HTMLMetaElement>(`meta[name="${RELAY_HOST_META}"]`)?.content ?? null;
-  return id !== null && HOST_ID_PATTERN.test(id) ? id : null;
-}
-
-/** The host the app built for the relay reaches: the one the link names, else the page, else the one it reached before. */
+/** The host the app built for the relay reaches: the one the link names, else the one it reached before. */
 function chosenHost(): string | null {
-  const linked = hostIn(location.hash) ?? hostOfPage(document);
+  const linked = hostIn(location.hash);
   if (linked !== null) localStorage.setItem(HOST_KEY, linked);
   return linked ?? localStorage.getItem(HOST_KEY);
 }

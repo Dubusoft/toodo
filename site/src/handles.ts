@@ -1,4 +1,4 @@
-import { HANDLE_PATTERN } from "../../src/lib/remote-access.ts";
+import { HANDLE_PATTERN, RELAY_APP } from "../../src/lib/remote-access.ts";
 import type { AdminHandleReply, EnableReply } from "../../src/lib/remote-access.ts";
 import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
@@ -103,9 +103,9 @@ export class Handles {
   constructor(readonly store: Store) {}
 
   /**
-   * Turns the hostname on from the primary machine: `https://<hostname>` then opens the web app built for the relay at
-   * that machine's relay host id. Any other machine of the handle changes nothing here; it is reached through the relay
-   * under its own host id. The reply keeps `connector: null` for hosts that still read a connector from it.
+   * Turns remote access on from the primary machine: a sign-in then opens the web app built for the relay at that
+   * machine's relay host id. Any other machine of the handle changes nothing here; it is reached through the relay
+   * under its own host id. The reply keeps `hostname` and `connector: null` for hosts that still read them.
    */
   async enable(row: HandleRow, machine: Machine): Promise<EnableReply> {
     active(row);
@@ -118,14 +118,14 @@ export class Handles {
     return { handle: row.handle, hostname: row.hostname, primary: machine.primary, connector: null };
   }
 
-  /** Turns the hostname off; only the primary machine's switch reaches it. */
+  /** Turns remote access off; only the primary machine's switch reaches it. */
   async disable(row: HandleRow, machine: Machine): Promise<void> {
     if (machine.primary && row.enabled) await this.store.db.batch(this.turnOff(row));
   }
 
   /**
-   * Signs one machine out of the handle. When it was the primary one the hostname goes off with it, and the machine
-   * linked longest since becomes the primary; it turns the hostname on the next time it turns remote access on.
+   * Signs one machine out of the handle. When it was the primary one remote access goes off with it, and the machine
+   * linked longest since becomes the primary; it turns remote access back on the next time it turns it on.
    */
   async unlink(row: HandleRow, machine: Machine): Promise<void> {
     const { store } = this;
@@ -135,7 +135,7 @@ export class Handles {
     await store.db.batch(changes);
   }
 
-  /** Makes another machine of the handle the one the hostname opens, from the next page load on. */
+  /** Makes another machine of the handle the one a sign-in opens, from the next sign-in on. */
   async makePrimary(row: HandleRow, machine: Machine): Promise<void> {
     if (machine.primary) return;
     await this.store.db.batch([
@@ -157,8 +157,8 @@ export class Handles {
   }
 
   /**
-   * The relay host id `https://<hostname>` opens: the primary machine's, while the handle is active, its hostname is on,
-   * and that machine has uplinked to the relay; otherwise null.
+   * The relay host id a sign-in opens: the primary machine's, while the handle is active, remote access is on, and that
+   * machine has uplinked to the relay; otherwise null.
    */
   async host(row: HandleRow): Promise<string | null> {
     if (row.status !== "active" || row.enabled !== 1) return null;
@@ -167,15 +167,16 @@ export class Handles {
     return primary?.host_id ?? null;
   }
 
-  /** Whether the handle's address opens a host: see {@link host}. */
+  /** Whether a sign-in opens a host: see {@link host}. */
   async online(row: HandleRow): Promise<boolean> {
     return await this.host(row) !== null;
   }
 
-  /** Where the account's own Toodo answers, `https://<hostname>/`, while its handle is online; otherwise null. */
+  /** The link that opens the account's own Toodo, `${RELAY_APP}/#host=<hostId>`, while its handle is online; otherwise null. */
   async home(userId: number): Promise<string | null> {
     const row = await this.store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
-    return row && await this.online(row) ? `https://${row.hostname}/` : null;
+    const hostId = row && await this.host(row);
+    return hostId ? `${RELAY_APP}/#host=${hostId}` : null;
   }
 
   async release(row: HandleRow): Promise<void> {

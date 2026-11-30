@@ -7,7 +7,7 @@ const VIEW: RemoteAccessView = { state: "off", service: "https://toodo.dev" };
 
 const bridge = () => {
   const ops: RemoteOp[] = [];
-  const remote: RemoteBridge = { view: () => VIEW, change: async (op) => { ops.push(op); return { state: "starting", handle: "alice", url: "https://alice.r.toodo.dev", service: VIEW.service }; } };
+  const remote: RemoteBridge = { view: () => VIEW, change: async (op) => { ops.push(op); return { state: "starting", handle: "alice", service: VIEW.service }; } };
   return { ops, remote };
 };
 

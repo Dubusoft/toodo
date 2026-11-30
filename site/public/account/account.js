@@ -73,25 +73,25 @@ function methodItem(provider) {
   return item;
 }
 
-function machineItem(handle, machine) {
+function machineItem(machine) {
   const item = document.createElement("li");
   const label = document.createElement("span");
   const name = document.createElement("strong");
   name.textContent = machine.name;
   const detail = document.createElement("small");
   detail.className = "machine-detail";
-  detail.textContent = [machine.primary ? `Serves ${handle.hostname}` : "Relay only", machine.hostId && `host ${machine.hostId}`]
+  detail.textContent = [machine.primary && "Opens when you sign in", machine.hostId && `host ${machine.hostId}`]
     .filter(Boolean).join(" · ");
   label.append(name, detail);
   item.append(label);
   const actions = document.createElement("span");
   actions.className = "machine-actions";
   if (!machine.primary) {
-    const primary = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--ghost", textContent: "Serve address here" });
+    const primary = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--ghost", textContent: "Open when I sign in" });
     primary.addEventListener("click", () => void run(async () => {
       await api(`/account/machines/${machine.id}/primary`, "POST");
       await load();
-      notice(`${machine.name} serves ${handle.hostname} once remote access is turned on there again.`);
+      notice(`Signing in here opens ${machine.name} once remote access is turned on there again.`);
     }));
     actions.append(primary);
   }
@@ -115,7 +115,7 @@ function show() {
     return;
   }
   element("title").textContent = "Your account";
-  element("lede").textContent = "Manage the public address your machine uses for remote access.";
+  element("lede").textContent = "Manage the machines your account reaches through remote access.";
   const handle = account.handles[0] ?? null;
   const first = account.identities[0];
   element("signed-in").textContent = first
@@ -124,10 +124,10 @@ function show() {
   element("no-handle").hidden = Boolean(handle);
   element("handle-details").hidden = !handle;
   if (handle) {
-    element("hostname").textContent = handle.hostname;
+    element("handle").textContent = handle.handle;
     element("state").textContent = handle.status === "suspended" ? "Suspended" : handle.enabled ? "Remote access on" : "Remote access off";
     element("machine").textContent = handle.machine ?? "No machine connected";
-    element("machines").replaceChildren(...handle.machines.map(machine => machineItem(handle, machine)));
+    element("machines").replaceChildren(...handle.machines.map(machineItem));
   }
   element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
   showSetup(handle);
@@ -140,11 +140,10 @@ function showSetup(handle) {
   if (setup.hidden) return;
   element("setup-title").textContent = handle?.machine ? "Bring your machine online" : "Connect your machine";
   element("setup-intro").textContent = !handle
-    ? "No machine is connected yet. These steps connect one; approving it gives your account its address."
+    ? "No machine is connected yet. These steps connect one; approving it gives your account its handle."
     : handle.machine
-      ? `${handle.machine} is connected, but ${handle.hostname} is not answering. Check that Toodo is running there and that remote access is on (step 2).`
-      : `No machine is connected yet, so ${handle.hostname} does not answer. These steps bring it online.`;
-  element("setup-address").textContent = handle?.hostname ?? "your handle's address";
+      ? `${handle.machine} is connected, but it is not reachable through the relay. Check that Toodo is running there and that remote access is on (step 2).`
+      : "No machine is connected yet. These steps bring one online.";
   if (location.hash === "#setup") setup.scrollIntoView();
 }
 

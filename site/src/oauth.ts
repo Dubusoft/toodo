@@ -240,7 +240,7 @@ async function resolve(store: Store, state: StateRow, claims: Claims): Promise<n
   return id;
 }
 
-/** The account's online Toodo; null when it is offline or cannot be checked, which must not undo the sign-in. */
+/** The link to the account's online Toodo; null when it is offline or cannot be checked, which must not undo the sign-in. */
 async function online(handles: Handles, userId: number): Promise<string | null> {
   try {
     return await handles.home(userId);

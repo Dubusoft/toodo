@@ -6,37 +6,32 @@ import { formatFull } from "@/lib/timeline";
 import { useRemoteAccess, useRemoteAccessChange } from "@/web/remote-access";
 import { relayLink } from "@/web/server";
 
-/** A QR code of the remote address: the phone opens it and shows the command that signs it in. */
-function AddressCode({ url }: { url: string }) {
+/** A QR code of this server's app link: the phone opens it and shows the command that signs it in. */
+function LinkCode({ url }: { url: string }) {
   const t = useMessages().settings.remoteAccess;
   return (
     <div
       role="img"
-      aria-label={t.addressQr}
+      aria-label={t.linkQr}
       className="size-44 rounded-md bg-white p-2 [&>svg]:size-full"
       dangerouslySetInnerHTML={{ __html: renderSVG(url, { border: 0 }) }}
     />
   );
 }
 
-/**
- * The address a phone opens, as a QR code, and this machine's own link to the app built for the relay while the host
- * keeps a relay uplink.
- */
-function PhoneAddress({ address, relayHost }: { address: string; relayHost: string | undefined }) {
+/** This machine's link to the app built for the relay, and a QR code of it for a phone. */
+function AppLink({ relayHost }: { relayHost: string }) {
   const t = useMessages().settings.remoteAccess;
-  const relayed = relayHost === undefined ? null : relayLink(relayHost);
+  const link = relayLink(relayHost);
   return (
-    <>
-      {relayed !== null && (
-        <p>
-          {t.relayAt}{" "}
-          <a className="font-medium text-primary underline break-all" href={relayed} target="_blank" rel="noreferrer">{relayed}</a>
-        </p>
-      )}
+    <div className="flex flex-col items-start gap-2">
+      <p>
+        {t.onlineAt}{" "}
+        <a className="font-medium text-primary underline break-all" href={link} target="_blank" rel="noreferrer">{link}</a>
+      </p>
       <p className="text-muted-foreground">{t.phoneSteps}</p>
-      <AddressCode url={address} />
-    </>
+      <LinkCode url={link} />
+    </div>
   );
 }
 
@@ -59,32 +54,17 @@ function Status({ view }: { view: RemoteAccessView }) {
         </div>
       );
     case "stopped":
-      return <p className="text-muted-foreground">{t.stopped(view.url)}</p>;
+      return <p className="text-muted-foreground">{t.stopped}</p>;
     case "starting":
-      return <p className="text-muted-foreground">{t.starting(view.url)}</p>;
-    case "relay":
-      return (
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-muted-foreground">{t.relayOnly(view.url)}</p>
-          {view.relayHost !== undefined && <PhoneAddress address={relayLink(view.relayHost)} relayHost={view.relayHost} />}
-        </div>
-      );
+      return <p className="text-muted-foreground">{t.starting}</p>;
     case "online":
-      return (
-        <div className="flex flex-col items-start gap-2">
-          <p>
-            {t.onlineAt}{" "}
-            <a className="font-medium text-primary underline break-all" href={view.url} target="_blank" rel="noreferrer">{view.url}</a>
-          </p>
-          <PhoneAddress address={view.url} relayHost={view.relayHost} />
-        </div>
-      );
+      return view.relayHost === undefined ? <p>{t.online}</p> : <AppLink relayHost={view.relayHost} />;
     case "failed":
       return <p role="alert" className="break-words text-destructive">{view.error}</p>;
   }
 }
 
-/** Remote access: this server's own address on the service, for a phone or any browser away from this machine. */
+/** Remote access: this server through the relay, for a phone or any browser away from this machine. */
 export function RemoteAccessPanel({ active }: { active: boolean }) {
   const t = useMessages().settings.remoteAccess;
   const remote = useRemoteAccess(active);
@@ -94,7 +74,7 @@ export function RemoteAccessPanel({ active }: { active: boolean }) {
     return remote.error ? <p role="alert" className="break-words text-destructive">{remote.error.message}</p> : null;
   }
   const signedIn = view.state !== "off" && view.state !== "connecting";
-  const running = view.state === "starting" || view.state === "online" || view.state === "relay";
+  const running = view.state === "starting" || view.state === "online";
   return (
     <section aria-label={t.title} className="flex flex-col gap-2 rounded-md border p-3">
       <h4 className="font-medium">{t.title}</h4>

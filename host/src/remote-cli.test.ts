@@ -15,8 +15,8 @@ afterEach(() => {
 const BASE = "http://127.0.0.1:47616";
 const SERVICE = "https://toodo.dev";
 const CONNECTING: RemoteAccessView = { state: "connecting", userCode: "ABCD-EFGH", verificationUrl: `${SERVICE}/connect?code=ABCD-EFGH`, expiresAt: 1_900_000_000, service: SERVICE };
-const STARTING: RemoteAccessView = { state: "starting", handle: "alice", url: "https://alice.toodo.dev", service: SERVICE };
-const ONLINE: RemoteAccessView = { state: "online", handle: "alice", url: "https://alice.toodo.dev", service: SERVICE, relayHost: "h1" };
+const STARTING: RemoteAccessView = { state: "starting", handle: "alice", service: SERVICE };
+const ONLINE: RemoteAccessView = { state: "online", handle: "alice", service: SERVICE, relayHost: "h1" };
 
 /** A data directory with a web token, and a server whose `/api/remote` answers `posted` to a change and then `views`
  * in turn to each read (the last one again once they run out). */
@@ -49,12 +49,12 @@ describe("toodo remote connect", () => {
     expect(t.requests.slice(1).map((r) => r.method)).toEqual(["GET", "GET", "GET", "GET"]);
     expect(t.out().match(/ABCD-EFGH \(check/g)?.length).toBe(1);
     expect(t.out()).toContain(`Open:  ${SERVICE}/connect?code=ABCD-EFGH`);
-    expect(t.out()).toContain("Remote access is online: https://alice.toodo.dev");
+    expect(t.out()).toContain("Remote access is online for alice.");
     expect(t.out()).toContain("https://app.toodo.dev/#host=h1");
   });
 
   test("exits 1 with the reason when the sign-in fails", async () => {
-    const t = setup(CONNECTING, [{ state: "failed", handle: null, url: null, error: "the sign-in was denied on the service", service: SERVICE }]);
+    const t = setup(CONNECTING, [{ state: "failed", handle: null, error: "the sign-in was denied on the service", service: SERVICE }]);
     expect(await remoteCommand(t.deps, t.server, ["connect"])).toBe(1);
     expect(t.out()).toContain("Remote access failed: the sign-in was denied on the service");
   });
@@ -70,13 +70,13 @@ describe("toodo remote status and disconnect", () => {
   test("status exits 0 while remote access is on and 3 while it is off", async () => {
     const on = setup(ONLINE, [ONLINE]);
     expect(await remoteCommand(on.deps, on.server, ["status"])).toBe(0);
-    const off = setup(ONLINE, [{ state: "stopped", handle: "alice", url: "https://alice.toodo.dev", service: SERVICE }]);
+    const off = setup(ONLINE, [{ state: "stopped", handle: "alice", service: SERVICE }]);
     expect(await remoteCommand(off.deps, off.server, ["status"])).toBe(3);
     expect(off.out()).toContain("signed in as alice");
   });
 
   test("disconnect posts the change and prints the new state", async () => {
-    const t = setup({ state: "stopped", handle: "alice", url: "https://alice.toodo.dev", service: SERVICE });
+    const t = setup({ state: "stopped", handle: "alice", service: SERVICE });
     expect(await remoteCommand(t.deps, t.server, ["disconnect"])).toBe(0);
     expect(t.requests).toEqual([{ method: "POST", auth: "Bearer web-token", body: JSON.stringify({ op: "disconnect" }) }]);
     expect(t.out()).toContain("Remote access is off");

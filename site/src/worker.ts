@@ -1,6 +1,6 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
-import type { AccountSessionReply, HandleHostReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
@@ -10,7 +10,7 @@ import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./htt
 import { begin, finish, providers } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
 import { status, Store } from "./store.ts";
-import type { D1, HandleRow } from "./store.ts";
+import type { D1 } from "./store.ts";
 
 type Env = OAuthConfig & {
   readonly DB: D1;
@@ -20,7 +20,7 @@ type Env = OAuthConfig & {
 };
 
 /**
- * `/`: a signed-in account whose handle is online goes to that handle's Toodo; everyone else, and `/?home`, gets the
+ * `/`: a signed-in account whose handle is online goes to its own Toodo on the app; everyone else, and `/?home`, gets the
  * landing page. The answer depends on the session cookie, so caches keep it per browser.
  */
 async function home(request: Request, env: Env, store: Store, handles: Handles): Promise<Response> {
@@ -123,17 +123,6 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             store.sql("UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ?", hostId, digest, hostId),
           ]);
           return json({ handle: row.handle });
-        }
-
-        const lookup = /^\/handles\/([^/]+)\/host$/.exec(route)?.[1];
-        if (method === "GET" && lookup) {
-          // app.toodo.dev's Worker asks this for each page of `https://<handle>.<suffix>`: the host id is public, as in a
-          // relay link, and a session to it still needs a sign-in the host gives.
-          const row = await store.sql("SELECT * FROM handles WHERE handle = ?", lookup).first<HandleRow>();
-          const hostId = row && await handles.host(row);
-          if (!hostId) throw new ApiError("not_found", "No Toodo answers at this address.");
-          const reply: HandleHostReply = { hostId };
-          return json(reply);
         }
 
         if (method === "GET" && route === "/relay/machines") {

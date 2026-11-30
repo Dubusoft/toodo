@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { RemoteAccessView, RemoteOp } from "../../src/lib/remote-access.ts";
+import { RELAY_APP, type RemoteAccessView, type RemoteOp } from "../../src/lib/remote-access.ts";
 import { WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
 
 export const REMOTE_USAGE = `Usage: toodo remote connect | status | disconnect | forget
@@ -31,7 +31,7 @@ export type RemoteDeps = {
 export type RemoteServer = { readonly base: string; readonly dataDir: string };
 
 /** The link that opens the app built for the relay at a host id, as Settings shows it (relayLink in src/web/server.ts). */
-const relayLink = (hostId: string): string => `https://app.toodo.dev/#host=${hostId}`;
+const relayLink = (hostId: string): string => `${RELAY_APP}/#host=${hostId}`;
 
 export const describeRemote = (view: RemoteAccessView): string[] => {
   const app = view.relayHost === undefined ? [] : [`  App link: ${relayLink(view.relayHost)} (open it on your phone or another computer)`];
@@ -46,19 +46,17 @@ export const describeRemote = (view: RemoteAccessView): string[] => {
         `  The request expires at ${new Date(view.expiresAt * 1000).toISOString()}.`,
       ];
     case "stopped":
-      return [`Remote access is off; this machine is signed in as ${view.handle} (${view.url}), and toodo remote connect turns it on.`];
+      return [`Remote access is off; this machine is signed in as ${view.handle}, and toodo remote connect turns it on.`];
     case "starting":
       return [`Turning remote access on for ${view.handle}...`];
     case "online":
-      return [`Remote access is online: ${view.url}`, ...app];
-    case "relay":
-      return [`Remote access is online through the relay; ${view.url} opens another machine of ${view.handle}.`, ...app];
+      return [`Remote access is online for ${view.handle}.`, ...app];
     case "failed":
       return [`Remote access failed: ${view.error}`];
   }
 };
 
-const isOn = (view: RemoteAccessView): boolean => view.state === "online" || view.state === "relay";
+const isOn = (view: RemoteAccessView): boolean => view.state === "online";
 
 const ask = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp): Promise<RemoteAccessView> => {
   const tokenFile = join(server.dataDir, WEB_TOKEN_FILE);
