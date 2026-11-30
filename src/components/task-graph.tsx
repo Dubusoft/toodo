@@ -411,7 +411,7 @@ export function TaskGraph({
                 )
               }
             />
-          ) : (
+          ) : !viewport.ready ? null : (
             <ReactFlow
               key={chart}
               nodes={nodes}
@@ -421,7 +421,8 @@ export function TaskGraph({
               ariaLabelConfig={m.details.flow}
               // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
               defaultMarkerColor={null}
-              onInit={viewport.showLatest}
+              defaultViewport={viewport.opening()}
+              onInit={viewport.init}
               minZoom={1}
               maxZoom={1}
               zoomOnScroll={false}
