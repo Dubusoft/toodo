@@ -3,7 +3,8 @@
 # (the supervisor key) and pipes this script into Invoke-Expression (runner/paste-enroll.ts). It runs in a script block
 # and returns instead of exiting, so the console it was pasted into stays open; the installer runs as a child process.
 # DORI_ADDRESS, when set, is this computer's private IP the supervisor dials; otherwise the script finds it the way
-# runner-enroll.sh does. Like it, it says Done only once the supervisor has admitted the runner's hello.
+# runner-enroll.sh does. Like it, it says Done only once the supervisor has admitted the runner's hello, and DORI_VIA
+# names where DORI_SERVER leads when it is the loopback proxy of toodo.dev's bootstrap (site/public).
 & {
   $ProgressPreference = 'SilentlyContinue'
   foreach ($V in 'DORI_SERVER', 'DORI_LABEL', 'DORI_CODE', 'DORI_FINGERPRINT') {
@@ -42,7 +43,8 @@
   $WebPage = "$S answered with a web page, not the Toodo server: make the command in the web app opened at the server's own address (on the LAN or Tailscale), not at app.toodo.dev; stopping."
   $RelayHost = $null
   try {
-    Write-Host "Installing the Dori runner $L from $S; the supervisor reaches it at $Address (set `$env:DORI_ADDRESS to pick another) ..."
+    $From = if ($env:DORI_VIA) { $env:DORI_VIA } else { $S }
+    Write-Host "Installing the Dori runner $L from $From; the supervisor reaches it at $Address (set `$env:DORI_ADDRESS to pick another) ..."
     $Code = $null
     foreach ($Pass in 1, 2) {
       try {

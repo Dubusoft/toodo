@@ -956,8 +956,15 @@ command without a toodo.dev account.
   172.16-31.x, 192.168.x) before Tailscale (100.64-127.x). Listening on every interface (`TOODO_LISTEN=0.0.0.0:<port>`)
   those are its network interfaces' private addresses; on one private address, that one; on loopback or a public
   address, none. Add a computer shows only the name and the commands, made again by themselves when the name changes
-  or the code expires; opened through toodo.dev, the commands use the first of these addresses, Advanced offers the
-  others and takes any address, and asks for one only when there is none. The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
+  or the code expires, and asks for no address. While the server keeps a relay uplink (remote access on, `relayHost`
+  of `GET /api/remote`), the commands download toodo.dev's bootstrap (`https://toodo.dev/runner-enroll.sh` or
+  `.ps1`) with the server's relay host id in `DORI_HOST`, so a computer on any network joins: the bootstrap gets bun
+  (the pinned build on Windows), runs toodo.dev's relay client (`runner-relay.js`, built from
+  `host/src/relay/enroll-proxy.ts` when the site deploys), which opens an end-to-end encrypted session to that host id
+  and serves only the `/runner-enroll/` routes below on loopback through it, and runs this server's own bootstrap
+  against that. Without a relay uplink the commands download from the page's own address, or, opened on the server's
+  loopback, from the first of these addresses; with neither the dialog asks for remote access to be turned on. The
+  runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
   latest state with the last 32 KB of its output (credentials masked) and, for a sign-in,
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,
   `secret` for an API key); a new stream first gets the updates kept in memory. A sign-in

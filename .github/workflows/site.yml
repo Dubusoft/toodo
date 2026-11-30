@@ -6,6 +6,9 @@ on:
       - dev
     paths:
       - "site/**"
+      - "host/src/relay/**"
+      - "src/lib/relay/**"
+      - "src/lib/machines.ts"
       - ".github/workflows/site.yml"
   workflow_dispatch:
 
@@ -26,6 +29,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
+
+      - uses: oven-sh/setup-bun@v2
+
+      # The relay client the public runner bootstrap (site/public/runner-enroll.sh and .ps1) downloads.
+      - name: Build the runner relay client
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          bun build host/src/relay/enroll-proxy.ts --target=bun --minify --outfile site/public/runner-relay.js
 
       - name: Apply pending D1 migrations
         working-directory: site

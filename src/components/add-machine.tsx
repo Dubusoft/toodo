@@ -1,15 +1,15 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { fill, useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
-import { ENROLL_SHELLS, type EnrollShell, enrollCommands, type RunnerProblem } from "@/lib/machines";
-import { isRelayApp } from "@/lib/remote-access";
+import { ENROLL_SHELLS, type EnrollShell, type EnrollSource, enrollCommands, type RunnerProblem } from "@/lib/machines";
 import type { Messages } from "@/locales/en";
-import { useEnrollCode, useMachineJobAction, useMachines, usePrecheck, useServerAddresses } from "@/web/machines";
+import { useEnrollCode, useMachines, useServerAddresses } from "@/web/machines";
+import { useRemoteAccess } from "@/web/remote-access";
+import { relayHost } from "@/web/server";
 
 type Texts = Messages["settings"]["machines"];
 
@@ -26,71 +26,8 @@ export function ProblemText({ problem, t }: { problem: Pick<RunnerProblem, "code
   );
 }
 
-/** ssh target and name, the host's checks, then the install job once they pass. */
-function SshForm({ t }: { t: Texts }) {
-  const [target, setTarget] = useState("");
-  const [label, setLabel] = useState("");
-  const precheck = usePrecheck();
-  const add = useMachineJobAction();
-  const checked = precheck.data;
-  // A result stands only for the inputs it checked.
-  const current = checked !== undefined && checked.target === target.trim() && (label.trim() === "" || checked.label === label.trim());
-  const check = (event: FormEvent) => {
-    event.preventDefault();
-    add.reset();
-    precheck.mutate({ op: "precheck", target: target.trim(), label: label.trim() });
-  };
-  return (
-    <form aria-label={t.add.methods.ssh} className="flex flex-col gap-3" onSubmit={check}>
-      <p className="text-muted-foreground">{t.add.sshIntro}</p>
-      <div className="grid gap-3 md:grid-cols-2">
-        <TextInput size="sm" label={t.add.target} description={t.add.targetHelp} placeholder="user@192.168.1.20" hasSpellCheck={false} value={target} onChange={setTarget} />
-        <TextInput size="sm" label={t.add.label} description={t.add.labelHelp} placeholder="studio" hasSpellCheck={false} value={label} onChange={setLabel} />
-      </div>
-      <Button type="submit" size="sm" variant="secondary" className="self-start" label={precheck.isPending ? t.add.checking : t.add.check} isDisabled={precheck.isPending || target.trim() === ""} />
-      {precheck.error && <p role="alert" className="break-words text-destructive">{precheck.error.message}</p>}
-      {current && checked.problems.length > 0 && (
-        <div role="alert" className="flex flex-col gap-2 rounded-md border border-destructive/50 p-3">
-          <p className="font-medium">{t.add.fix}</p>
-          <ul className="flex list-disc flex-col gap-2 pl-5">
-            {checked.problems.map((problem) => (
-              <li key={problem.code}><ProblemText problem={problem} t={t} /></li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {current && checked.problems.length === 0 && (
-        <div className="flex flex-col gap-2 rounded-md border border-primary/40 p-3">
-          <p role="status">{t.add.ready(checked.label, checked.os ?? "")}</p>
-          <Button
-            changesData
-            size="sm"
-            variant="primary"
-            className="self-start"
-            label={t.add.install(checked.label)}
-            isDisabled={add.isPending || add.isSuccess}
-            onClick={() => add.mutate({ op: "add-ssh", target: checked.target, label: checked.label })}
-          />
-          {add.isSuccess && <p role="status" className="text-muted-foreground">{t.add.started}</p>}
-          {add.error && <p role="alert" className="break-words text-destructive">{add.error.message}</p>}
-        </div>
-      )}
-    </form>
-  );
-}
-
-/**
- * Whether `server` is an address a new computer can download the runner from: http or https, and not the app served
- * through toodo.dev, which answers every path with its web page.
- */
-const serverAddress = (server: string): boolean => {
-  if (!/^https?:\/\/\S+$/.test(server.trim())) return false;
-  try {
-    return !isRelayApp(new URL(server.trim()).origin);
-  } catch {
-    return false;
-  }
-};
+/** Whether `origin` is this computer's own loopback, which no other computer can download from. */
+const loopback = (origin: string): boolean => /^https?:\/\/(localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/.test(origin);
 
 const minutesSeconds = (ms: number) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -136,11 +73,10 @@ const NAME_SETTLE_MS = 600;
 /**
  * The one-line commands for macOS or Linux and for PowerShell, made as soon as the section opens for a free name, and
  * their countdown until the computer connects. They follow the name by themselves: a changed name, once it stays put
- * for a moment, and an expired code get new ones, each asked for once. The new computer finds its own private address.
- * No command is made for a server address the new computer cannot download from (`serverAddress`); none is asked for
- * while the server's own addresses are still `finding`.
+ * for a moment, and an expired code get new ones, each asked for once. None is asked for while `finding` where the new
+ * computer reaches this server, or when it has nowhere to (`source` null).
  */
-function PasteForm({ server, finding, t }: { server: string; finding: boolean; t: Texts }) {
+function PasteForm({ source, finding, t }: { source: EnrollSource | null; finding: boolean; t: Texts }) {
   const issue = useEnrollCode();
   const enrollment = issue.data;
   const now = useNow(enrollment?.expiresAt);
@@ -151,8 +87,8 @@ function PasteForm({ server, finding, t }: { server: string; finding: boolean; t
   const connected = enrollment !== undefined && (rows ?? []).some((row) => row.label === enrollment.label && row.state === "connected");
   const remaining = enrollment === undefined ? 0 : enrollment.expiresAt - now;
   const current = enrollment !== undefined && enrollment.label === name && remaining > 0;
-  const downloadable = serverAddress(server);
-  const commands = enrollment === undefined || !downloadable ? null : enrollCommands(server.trim(), enrollment);
+  const downloadable = source !== null;
+  const commands = enrollment === undefined || source === null ? null : enrollCommands(source, enrollment);
   // The first command waits for the machines, so its name is free. What was asked for last, a name and the expiry of the
   // code it replaces, is not asked for again, so a refused request is not repeated until the name changes.
   const wanted = rows !== undefined && downloadable && name !== "" && !connected && !current && !issue.isPending
@@ -181,7 +117,7 @@ function PasteForm({ server, finding, t }: { server: string; finding: boolean; t
       <TextInput size="sm" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />
       {(issue.isPending || finding || (wanted !== null && issue.error === null)) && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
-      {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.serverNeeded}</p>}
+      {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.remoteNeeded}</p>}
       {enrollment && commands && (current || connected) && (
         <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">
           {ENROLL_SHELLS.map((shell) => <CommandBlock key={shell} shell={shell} command={commands[shell]} isDisabled={remaining <= 0} t={t} />)}
@@ -189,7 +125,6 @@ function PasteForm({ server, finding, t }: { server: string; finding: boolean; t
             {connected ? t.add.connected(enrollment.label) : t.add.expiresIn(minutesSeconds(remaining))}
           </p>
           {!connected && remaining > 0 && <p className="text-muted-foreground">{t.add.waiting(enrollment.label)}</p>}
-          {enrollment.relay && <p className="text-muted-foreground">{t.add.relayFallback}</p>}
           {enrollment.relayError !== null && <p className="break-words text-muted-foreground">{t.add.relayUnavailable(enrollment.relayError)}</p>}
         </div>
       )}
@@ -198,40 +133,25 @@ function PasteForm({ server, finding, t }: { server: string; finding: boolean; t
 }
 
 /**
- * Add a computer: the name and the commands to paste on the new one, with no other step; under Advanced the address
- * it downloads from and the install over ssh from this server. Opened through toodo.dev, which the new computer
- * cannot download the runner from, the commands use the first of the server's own private addresses
- * (`useServerAddresses`); Advanced offers the others and takes any address, and opens by itself when the server found
- * none, since then the commands need one entered there.
+ * Add a computer: the name and the commands to paste on the new one, and nothing else. While this server keeps a relay
+ * uplink (remote access on), the commands download toodo.dev's bootstrap, which reaches this server through the relay
+ * at its host id from any network. Without one they download from this server's own address: the page's, or, on its
+ * loopback, the first private address the server found for itself (`useServerAddresses`); with neither there is no
+ * command, only a note to turn remote access on.
  */
 function AddMachine() {
   const t = useMessages().settings.machines;
-  const throughRelay = isRelayApp(window.location.origin);
-  const found = useServerAddresses();
-  const addresses = found.data ?? [];
-  const [entered, setServer] = useState<string | null>(null);
-  const server = entered ?? (throughRelay ? (addresses[0] ?? "") : window.location.origin);
-  const finding = throughRelay && found.isPending;
-  const choices = addresses.includes(server) || server.trim() === "" ? addresses : [...addresses, server];
-  const missing = !finding && !serverAddress(server);
-  const [advanced, setAdvanced] = useState(false);
-  useEffect(() => {
-    if (missing) setAdvanced(true);
-  }, [missing]);
+  const remote = useRemoteAccess(relayHost === null);
+  const host = relayHost ?? remote.data?.relayHost ?? null;
+  const relayKnown = host !== null || !remote.isPending;
+  const origin = window.location.origin;
+  const found = useServerAddresses(relayKnown && host === null && loopback(origin));
+  const server = loopback(origin) ? found.data?.[0] : origin;
+  const source: EnrollSource | null = host !== null ? { relayHost: host } : server === undefined ? null : { server };
+  const finding = !relayKnown || (host === null && loopback(origin) && found.isPending);
   return (
     <div className="flex flex-col gap-3 pt-2">
-      <PasteForm server={server} finding={finding} t={t} />
-      <p className="rounded-md bg-muted px-3 py-2">{t.add.privateNetwork}</p>
-      <details open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
-        <summary className="cursor-pointer text-muted-foreground">{t.add.advanced}</summary>
-        <div className="flex flex-col gap-4 pt-2">
-          {choices.length > 1 && (
-            <Selector size="sm" label={t.add.serverFound} options={choices.map((value) => ({ value, label: value }))} value={server} onChange={setServer} />
-          )}
-          <TextInput size="sm" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />
-          <SshForm t={t} />
-        </div>
-      </details>
+      <PasteForm source={source} finding={finding} t={t} />
     </div>
   );
 }

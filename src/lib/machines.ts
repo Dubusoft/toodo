@@ -188,17 +188,31 @@ export const ENROLL_TOKEN_HEADER = "x-dori-enroll";
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 const psQuote = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 
+/** Where toodo.dev serves the bootstrap that enrolls through the relay (site/public/runner-enroll.sh and .ps1). */
+export const PUBLIC_ENROLL_ORIGIN = "https://toodo.dev";
+
+/**
+ * Where the new computer reaches the server: through the relay at the server's host id, from toodo.dev's bootstrap,
+ * or at `server`, an address of the server itself.
+ */
+export type EnrollSource = { readonly relayHost: string } | { readonly server: string };
+
 /**
  * The one-line commands that enroll the new computer: the code and the fingerprint go in its
- * environment (not an argv), and the script it downloads from `server` does the rest.
+ * environment (not an argv), and the script it downloads does the rest.
  */
-export function enrollCommands(server: string, enrollment: Enrollment): Record<EnrollShell, string> {
-  const base = server.replace(/\/+$/, "");
-  const vars = { DORI_SERVER: base, DORI_LABEL: enrollment.label, DORI_CODE: enrollment.code, DORI_FINGERPRINT: enrollment.fingerprint };
+export function enrollCommands(source: EnrollSource, enrollment: Enrollment): Record<EnrollShell, string> {
+  const relayed = "relayHost" in source;
+  const server = relayed ? "" : source.server.replace(/\/+$/, "");
+  const script = relayed ? `${PUBLIC_ENROLL_ORIGIN}/runner-enroll` : `${server}/runner-enroll/install`;
+  const vars = {
+    ...(relayed ? { DORI_HOST: source.relayHost } : { DORI_SERVER: server }),
+    DORI_LABEL: enrollment.label, DORI_CODE: enrollment.code, DORI_FINGERPRINT: enrollment.fingerprint,
+  };
   const entries = Object.entries(vars);
   return {
-    posix: `curl -fsSL ${shellQuote(`${base}/runner-enroll/install.sh`)} | ${entries.map(([k, v]) => `${k}=${shellQuote(v)}`).join(" ")} sh`,
-    windows: `${entries.map(([k, v]) => `$env:${k}=${psQuote(v)}`).join("; ")}; irm ${psQuote(`${base}/runner-enroll/install.ps1`)} | iex`,
+    posix: `curl -fsSL ${shellQuote(`${script}.sh`)} | ${entries.map(([k, v]) => `${k}=${shellQuote(v)}`).join(" ")} sh`,
+    windows: `${entries.map(([k, v]) => `$env:${k}=${psQuote(v)}`).join("; ")}; irm ${psQuote(`${script}.ps1`)} | iex`,
   };
 }
 
