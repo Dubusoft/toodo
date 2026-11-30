@@ -6,7 +6,6 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import {
-  accountDeviceLabel,
   accountSignInUrl,
   DEFAULT_ACCESS,
   guessDeviceLabel,
@@ -89,7 +88,7 @@ function SignIn() {
     const grant = unusedGrant;
     if (grant === null) return;
     unusedGrant = null;
-    signInWithAccount(grant, accountDeviceLabel(m)).then(setToken, (failure: unknown) => {
+    signInWithAccount(grant, guessDeviceLabel(navigator.userAgent, m)).then(setToken, (failure: unknown) => {
       setAccountError(t.accountFailed(failureText(failure)));
       setAccountSigningIn(false);
     });

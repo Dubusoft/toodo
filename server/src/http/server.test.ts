@@ -576,12 +576,17 @@ describe("remote port", () => {
     const server = await start({ remote });
     expect((await signIn(server, { grant: "b".repeat(64), label: "Phone" })).status).toBe(403);
     expect((await signIn(server, { label: "Phone" })).status).toBe(400);
-    const signedIn = await signIn(server, { grant: "a".repeat(64), label: "Phone", scope: "read" });
+    expect((await signIn(server, { grant: "a".repeat(64), label: "Phone", browserKey: "" })).status).toBe(400);
+    const signedIn = await signIn(server, { grant: "a".repeat(64), label: "Phone", browserKey: "ez5v", scope: "read" });
     expect(signedIn.status).toBe(201);
-    const { device, token } = (await signedIn.json()) as { device: { label: string; scope: string }; token: string };
+    const { device, token } = (await signedIn.json()) as { device: { id: number; label: string; scope: string }; token: string };
     expect(device).toMatchObject({ label: "Phone", scope: "read" });
     expect((await remoteFetch(server, "GET", "/api/devices", { authorization: `Bearer ${token}` })).status).toBe(200);
-    expect(asked).toEqual(["b".repeat(64), "a".repeat(64)]);
+    // Another browser of the same kind and name is another device.
+    const other = await signIn(server, { grant: "a".repeat(64), label: "Phone", browserKey: "k7qa" });
+    expect(other.status).toBe(201);
+    expect(((await other.json()) as { device: { id: number } }).device.id).not.toBe(device.id);
+    expect(asked).toEqual(["b".repeat(64), "a".repeat(64), "a".repeat(64)]);
     // A server without remote access has no account to check a grant with.
     expect((await signIn(await start(), { grant: "a".repeat(64), label: "Phone" })).status).toBe(404);
   });

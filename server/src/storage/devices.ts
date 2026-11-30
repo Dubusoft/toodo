@@ -82,43 +82,49 @@ export interface NewDevice {
   scope: DeviceScope;
   /** Days the token lasts unused, see `markDeviceSeen`; `null` never expires. */
   lifetimeDays: number | null;
+  /** The key that tells this browser from others of its kind, which may share its name; absent for a
+   * sign-in by command, whose name tells it apart. */
+  browserKey?: string;
 }
 
 /**
  * Registers a device whose access token hashes to `tokenHash`; it counts as seen at `at`.
  *
- * A device that is not revoked and has the same name is the same browser signing in
- * again, e.g. after it lost its stored token: the most recently seen one keeps its id and
- * takes the new token, scope, and lifetime, so its old token stops working and its push
- * subscription, which belonged to the lost state, is dropped. Any other device that is
- * not revoked and has that name is revoked, so repeated sign-ins leave one.
+ * A device that is not revoked and has the same browser key, or without a key the same
+ * name and no key, is the same browser signing in again, e.g. after it lost its stored
+ * token: the most recently seen one keeps its id and takes the new name, token, scope, and
+ * lifetime, so its old token stops working and its push subscription, which belonged to the
+ * lost state, is dropped. Any other such device that is not revoked is revoked, so repeated
+ * sign-ins leave one.
  */
 export function createDevice(db: Database, created: NewDevice, at: number): Device {
   const expiresAt = expiry(at, created.lifetimeDays);
+  const browserKey = created.browserKey ?? null;
   return db.transaction(() => {
     const namesakes = db
-      .query<{ id: number }, [string]>(
-        `SELECT id FROM devices WHERE label = ? AND revoked_at IS NULL
+      .query<{ id: number }, [string, string | null]>(
+        `SELECT id FROM devices
+         WHERE browser_key IS ?2 AND (?2 IS NOT NULL OR label = ?1) AND revoked_at IS NULL
          ORDER BY last_seen_at DESC, id DESC`,
       )
-      .all(created.label.value)
+      .all(created.label.value, browserKey)
       .map((row) => row.id);
     const [kept, ...others] = namesakes;
     let id: number;
     if (kept === undefined) {
       id = Number(
         db.run(
-          `INSERT INTO devices (label, token_hash, created_at, last_seen_at, expires_at, scope, lifetime_days)
-           VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)`,
-          [created.label.value, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope), created.lifetimeDays],
+          `INSERT INTO devices (label, token_hash, created_at, last_seen_at, expires_at, scope, lifetime_days, browser_key)
+           VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7)`,
+          [created.label.value, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope), created.lifetimeDays, browserKey],
         ).lastInsertRowid,
       );
     } else {
       db.run(
         `UPDATE devices SET token_hash = ?2, last_seen_at = ?3, expires_at = ?4, scope = ?5,
-           lifetime_days = ?6
+           lifetime_days = ?6, label = ?7
          WHERE id = ?1`,
-        [kept, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope), created.lifetimeDays],
+        [kept, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope), created.lifetimeDays, created.label.value],
       );
       for (const other of others) {
         db.run("UPDATE devices SET revoked_at = ?2 WHERE id = ?1", [other, at]);

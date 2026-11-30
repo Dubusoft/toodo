@@ -297,8 +297,10 @@ and the app posts it with the device's fields (`POST /api/sign-in/account` with 
 grant up with its machine token before the device is registered, so a grant works once,
 only here, and only for the account this machine is linked to: `403` otherwise, counted
 toward the lockout of wrong tokens, and `404` on a server without remote access. The app
-names such a device after the browser with a tag of its own (`Chrome on macOS 4k2x`), so
-two browsers of one kind do not replace each other. See
+names such a device after the browser (`Chrome on macOS`) and sends a key of its own
+(`"browserKey"`), kept in the browser: a sign-in with a key replaces only the device of that
+key, so two browsers of one kind keep one name each without replacing each other, and the
+devices list tells them apart by when each was last used and which one is this browser. See
 [Signing In on Any Device](remote-access-service.md#signing-in-on-any-device). Pairing codes and signing in by pasting `web-token` are gone: `/api/pairing` and
 `/api/pairing/redeem` answer `410`.
 

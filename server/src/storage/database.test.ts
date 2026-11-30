@@ -256,6 +256,38 @@ describe("schema creation and migrations", () => {
     db.close();
   });
 
+  test("version 64 moves the key at the end of an account sign-in's name to its own column", () => {
+    const db = baseline();
+    migrate(db, MIGRATIONS.slice(0, 7));
+    const labels = [
+      "Chrome on Windows ez5v",
+      "Windows의 Chrome ez5v",
+      "iOS의 Safari 4k2x",
+      "Browser 23ab",
+      // Names a person typed: no browser before the last word, or a last word outside the keys' alphabet.
+      "Studio desk",
+      "Chrome on macOS work",
+      "Phone",
+    ];
+    labels.forEach((label, i) =>
+      db.run("INSERT INTO devices (label, token_hash, created_at, last_seen_at) VALUES (?1, printf('%064d', ?2), 0, 0)", [label, i]),
+    );
+
+    migrate(db, MIGRATIONS.slice(0, 8));
+
+    expect(schemaVersion(db)).toBe(64);
+    expect(db.query("SELECT label, browser_key FROM devices ORDER BY id").all()).toEqual([
+      { label: "Chrome on Windows", browser_key: "ez5v" },
+      { label: "Windows의 Chrome", browser_key: "ez5v" },
+      { label: "iOS의 Safari", browser_key: "4k2x" },
+      { label: "Browser", browser_key: "23ab" },
+      { label: "Studio desk", browser_key: null },
+      { label: "Chrome on macOS work", browser_key: null },
+      { label: "Phone", browser_key: null },
+    ]);
+    db.close();
+  });
+
   test("version 63 closes archived chat threads, read and waiting on nobody, and allows only open and closed", () => {
     const db = baseline();
     migrate(db, MIGRATIONS.slice(0, 6));
