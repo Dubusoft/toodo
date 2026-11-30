@@ -109,8 +109,8 @@ export const workingCount = (lanes: readonly SupervisorLane[]): number =>
   lanes.filter((lane) => laneStatus(lane) === "working").length;
 
 /**
- * A machine's or a workspace's count of working lanes, a small pill with the typing dots of a
- * working lane; nothing when none works.
+ * A machine's or a workspace's count of working lanes, a small pill in the working tone that stays
+ * still, so only the working lanes under it move; nothing when none works.
  */
 export function WorkingCount({ count, className }: { count: number; className?: string }) {
   const t = useMessages().app.machines;
@@ -121,11 +121,8 @@ export function WorkingCount({ count, className }: { count: number; className?: 
       data-working-count={count}
       aria-label={t.working(count)}
       title={t.working(count)}
-      className={cn("flex h-4.5 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] font-semibold tabular-nums", toneChip[laneTones.working], className)}
+      className={cn("flex h-4.5 shrink-0 items-center rounded-full px-1.5 text-[11px] font-semibold tabular-nums", toneChip[laneTones.working], className)}
     >
-      <span aria-hidden className="flex items-center gap-0.5">
-        <TypingDots className="size-1" />
-      </span>
       {count}
     </span>
   );
@@ -156,9 +153,9 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
 }
 
 /**
- * One lane: its task number and status chip. A working lane also moves, with the chat's typing
- * dots beside its chip and its last progress line under it, so it reads as at work while every
- * other lane stays still.
+ * One lane: its task number and status chip. A working lane shows the chat's typing dots in place
+ * of its chip, with its last progress line under it, so it is the one thing in the list that moves
+ * while every other lane stays still.
  */
 function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lane: SupervisorLane) => void }) {
   const t = useMessages().app.machines;
@@ -180,11 +177,16 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
             {lane.task === null ? lane.key : `#${lane.task}`}
           </span>
           {working && (
-            <span data-lane-working className={cn("flex shrink-0 items-center gap-0.5", toneText[laneTones.working])}>
+            <span
+              role="img"
+              data-lane-working
+              aria-label={t.laneStatus.working}
+              className={cn("flex shrink-0 items-center gap-0.5 px-1", toneText[laneTones.working])}
+            >
               <TypingDots className="size-1" />
             </span>
           )}
-          <LaneStatusBadge lane={lane} className="shrink-0" />
+          {!working && <LaneStatusBadge lane={lane} className="shrink-0" />}
         </span>
         {working && lane.progress !== null && (
           <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{lane.progress}</span>
@@ -383,10 +385,10 @@ export function MachineTree({
                   {name}
                 </span>
                 {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
-                {/* On a phone the row's buttons always show, so the count drops its dots to leave the name room. */}
+                {/* On a phone the row's buttons always show, so the count sits tighter to leave the name room. */}
                 <WorkingCount
                   count={workingCount([...node.workspaces.flatMap(({ lanes }) => lanes), ...node.loose])}
-                  className="max-md:px-1 max-md:[&>[aria-hidden]]:hidden"
+                  className="max-md:px-1"
                 />
                 <RowButtons>
                   <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />

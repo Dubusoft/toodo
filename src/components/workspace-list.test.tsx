@@ -151,7 +151,7 @@ describe("Workspace list", () => {
     expect(within(screen.getByRole("listitem", { name: "Machine not set" })).getByRole("button", { name: /^ops/ })).toBeInTheDocument();
   });
 
-  it("counts the working lanes on each workspace and machine row, and shows no count where none works", () => {
+  it("counts the working lanes on each workspace and machine row with a still number, and shows no count where none works", () => {
     workspaces = [
       { id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null },
       { id: 2, name: "ops", description: null, repository: null, machine: "local", archivedAt: null },
@@ -177,10 +177,35 @@ describe("Workspace list", () => {
 
     const machine = screen.getByRole("listitem", { name: "Machine Local" });
     const rowOf = (name: string) => within(machine).getByRole("button", { name }).parentElement!;
-    expect(within(rowOf("toodo")).getByRole("img", { name: "2 agents working" })).toHaveTextContent("2");
+    const count = within(rowOf("toodo")).getByRole("img", { name: "2 agents working" });
+    expect(count).toHaveTextContent("2");
+    expect(count.querySelector("[aria-hidden]")).toBeNull();
     expect(within(rowOf("ops")).queryByRole("img", { name: /working/ })).toBeNull();
     expect(within(rowOf("site")).queryByRole("img", { name: /working/ })).toBeNull();
     expect(within(machine.firstElementChild as HTMLElement).getByRole("img", { name: "2 agents working" })).toBeInTheDocument();
+  });
+
+  it("marks a working lane with its typing dots alone, and every other lane with its status chip", () => {
+    workspaces = [{ id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null }];
+    tasks = [{ id: 10, workspaceId: 1 }, { id: 11, workspaceId: 1 }] as Task[];
+    const lane = (key: string, task: number, status: SupervisorLane["status"]): SupervisorLane => ({
+      key, status, task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [lane("a", 10, "working"), lane("b", 11, "paused")],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+
+    const working = screen.getByRole("button", { name: "Show lane a" });
+    expect(within(working).getByRole("img", { name: "Working" })).toBeInTheDocument();
+    expect(within(working).queryByText("Working")).toBeNull();
+    const paused = screen.getByRole("button", { name: "Show lane b" });
+    expect(within(paused).getByText("Paused")).toBeInTheDocument();
+    expect(within(paused).queryByRole("img", { name: "Working" })).toBeNull();
   });
 
   it("shows each workspace with its repository reference", () => {
