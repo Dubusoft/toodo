@@ -12,6 +12,11 @@ vi.mock("@/lib/queries", async (importOriginal) => ({
   uploadChatAttachment: vi.fn(),
 }));
 
+vi.mock("@/web/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/session")>()),
+  apiRequest: vi.fn(async (path: string) => new Response(path)),
+}));
+
 vi.mock("@/lib/bindings", () => ({
   commands: {
     listChat: vi.fn(),
@@ -692,6 +697,44 @@ describe("Chat", () => {
     const [messageId, key, clientId] = mocked.chooseChatAction.mock.calls[0];
     expect([messageId, key]).toEqual([1, "approve"]);
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("shows a message's images in a bubble of their own and pages through them in a viewer", async () => {
+    // jsdom has no object URLs.
+    URL.createObjectURL = () => `blob:${crypto.randomUUID()}`;
+    onTestFinished(() => void Reflect.deleteProperty(URL, "createObjectURL"));
+    const file = (id: number, name: string, contentType: string) => ({ id, name, contentType, size: 2048 });
+    serve([
+      message(1, "user", "Screens", {
+        attachments: [file(1, "one.png", "image/png"), file(2, "notes.pdf", "application/pdf"), file(3, "two.jpg", "image/jpeg")],
+      }),
+      // Sent without text: the server names the files in the body.
+      message(2, "user", "solo.png", { attachments: [file(4, "solo.png", "image/png")] }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const [photos, solo] = await screen.findAllByRole("region", { name: "Photos" });
+    await within(solo).findByRole("button", { name: "solo.png" });
+    // Only the viewer's caption, closed until a photo is opened, names it.
+    expect(screen.queryAllByText("solo.png").filter((element) => element.closest("dialog") === null)).toEqual([]);
+    const one = await within(photos).findByRole("button", { name: "one.png" });
+    await within(photos).findByRole("button", { name: "two.jpg" });
+    const files = screen.getByRole("list", { name: "Attachments" });
+    expect(within(files).getByRole("button", { name: /notes\.pdf/ })).toBeInTheDocument();
+    expect(within(files).queryByRole("img")).not.toBeInTheDocument();
+
+    fireEvent.click(one);
+    const viewer = await screen.findByRole("dialog", { name: "one.png" });
+    fireEvent.click(within(viewer).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(viewer).toHaveAccessibleName("two.jpg"));
+    fireEvent.keyDown(viewer, { key: "ArrowLeft" });
+    await waitFor(() => expect(viewer).toHaveAccessibleName("one.png"));
+
+    // Escape closes the viewer alone.
+    fireEvent.keyDown(viewer, { key: "Escape" });
+    await waitFor(() => expect(viewer).not.toHaveAttribute("open"));
+    expect(screen.getByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
   });
 
   it("finds earlier messages and opens the thread of the one picked", async () => {

@@ -33,8 +33,10 @@ import {
 } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Badge } from "@astryxdesign/core/Badge";
+import { Carousel } from "@astryxdesign/core/Carousel";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { useLightbox } from "@astryxdesign/core/Lightbox";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { Token } from "@astryxdesign/core/Token";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
@@ -89,7 +91,7 @@ import {
   queryKeys,
   uploadChatAttachment,
   useChat,
-  useChatAttachmentUrl,
+  useChatAttachmentUrls,
   useChatChannels,
   useChatThreads,
   useChooseChatAction,
@@ -277,40 +279,125 @@ async function download(attachment: ChatAttachment) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function ImageAttachment({ attachment }: { attachment: ChatAttachment }) {
-  const url = useChatAttachmentUrl(attachment.id);
-  if (url.data === undefined) return <Thumbnail label={attachment.name} isLoading={url.isPending} />;
+function downloadLogged(attachment: ChatAttachment) {
+  void download(attachment).catch((error: unknown) => console.error("toodo: download failed", error));
+}
+
+function isImage(attachment: ChatAttachment): boolean {
+  return inlineImages.includes(attachment.contentType);
+}
+
+/**
+ * Whether a message with images was sent without text: the server then gives it the names of its
+ * files as its body, which the images already show.
+ */
+function photosAlone(message: ChatMessage): boolean {
+  return message.attachments.some(isImage) && message.body === message.attachments.map((file) => file.name).join(", ");
+}
+
+/** What the viewer shows under a photo: its name and a download of the file. */
+function PhotoCaption({ photo }: { photo: ChatAttachment }) {
+  const m = useMessages();
   return (
-    <a href={url.data} target="_blank" rel="noreferrer" className="block w-fit">
-      <img src={url.data} alt={attachment.name} className="max-h-48 max-w-full rounded-md" />
-    </a>
+    <span className="flex flex-wrap items-baseline gap-x-3">
+      <span className="min-w-0 break-all">{photo.name}</span>
+      <button type="button" className="underline underline-offset-2" onClick={() => downloadLogged(photo)}>
+        {m.chat.downloadPhoto(formatSize(photo.size))}
+      </button>
+    </span>
   );
 }
 
-/** The files of a message: images in place, other files as buttons that download them. */
-function Attachments({ attachments }: { attachments: readonly ChatAttachment[] }) {
+/**
+ * A message's images in a row that scrolls sideways. Each opens in a viewer that pages through
+ * the message's images.
+ */
+function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
   const m = useMessages();
-  if (attachments.length === 0) return null;
+  const urls = useChatAttachmentUrls(photos.map((photo) => photo.id));
+  const viewer = useLightbox({
+    media: photos.map((photo, index) => ({
+      src: urls[index].data ?? "",
+      alt: photo.name,
+      caption: <PhotoCaption photo={photo} />,
+    })),
+  });
+  return (
+    <>
+      <Carousel aria-label={m.chat.photos} gap={1}>
+        {photos.map((photo, index) => {
+          const url = urls[index];
+          return url.data === undefined ? (
+            <Thumbnail key={photo.id} label={photo.name} isLoading={url.isPending} />
+          ) : (
+            <img
+              key={photo.id}
+              src={url.data}
+              alt={photo.name}
+              className="block h-40 max-w-60 shrink-0 cursor-zoom-in rounded-md object-cover"
+              {...viewer.getTriggerProps(index)}
+            />
+          );
+        })}
+      </Carousel>
+      {viewer.element}
+    </>
+  );
+}
+
+/** The files of a message other than its images, as buttons that download them. */
+function Files({ files }: { files: readonly ChatAttachment[] }) {
+  const m = useMessages();
+  if (files.length === 0) return null;
   return (
     <ul aria-label={m.chat.attachments} className="mt-1.5 flex flex-col gap-1.5">
-      {attachments.map((attachment) => (
+      {files.map((attachment) => (
         <li key={attachment.id}>
-          {inlineImages.includes(attachment.contentType) ? (
-            <ImageAttachment attachment={attachment} />
-          ) : (
-            <button
-              type="button"
-              className="flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted"
-              onClick={() => void download(attachment).catch((error: unknown) => console.error("toodo: download failed", error))}
-            >
-              <Paperclip aria-hidden className="size-3.5 shrink-0" />
-              <span className="min-w-0 truncate">{attachment.name}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{formatSize(attachment.size)}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted"
+            onClick={() => downloadLogged(attachment)}
+          >
+            <Paperclip aria-hidden className="size-3.5 shrink-0" />
+            <span className="min-w-0 truncate">{attachment.name}</span>
+            <span className="shrink-0 text-xs text-muted-foreground">{formatSize(attachment.size)}</span>
+          </button>
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * A message's bubbles: its content and other files in one, then its images in a bubble of their
+ * own, with the message's metadata under the last.
+ */
+function Bubbles({
+  content,
+  attachments,
+  metadata,
+}: {
+  content: ReactNode;
+  attachments: readonly ChatAttachment[];
+  metadata: ReactNode;
+}) {
+  const photos = attachments.filter(isImage);
+  const files = attachments.filter((attachment) => !isImage(attachment));
+  const text = (
+    <>
+      {content}
+      <Files files={files} />
+    </>
+  );
+  if (photos.length === 0) return <ChatMessageBubble metadata={metadata}>{text}</ChatMessageBubble>;
+  const hasText = content !== null || files.length > 0;
+  return (
+    <>
+      {hasText && <ChatMessageBubble group="first">{text}</ChatMessageBubble>}
+      <ChatMessageBubble group={hasText ? "last" : undefined} metadata={metadata}>
+        <Photos photos={photos} />
+      </ChatMessageBubble>
+    </>
   );
 }
 
@@ -386,20 +473,39 @@ function Messages({ agent, messages }: { agent: ChatAgent; messages: readonly Ch
       case "agent":
         return (
           <Message key={message.id} sender="assistant" avatar={<AgentAvatar agent={agent} />}>
-            <ChatMessageBubble metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}>
-              <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
-                <Markdown source={message.body} className="text-inherit" />
-              </Suspense>
-              <Attachments attachments={message.attachments} />
-              <Actions message={message} />
-            </ChatMessageBubble>
+            <Bubbles
+              content={
+                (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+                  <>
+                    {!photosAlone(message) && (
+                      <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
+                        <Markdown source={message.body} className="text-inherit" />
+                      </Suspense>
+                    )}
+                    <Actions message={message} />
+                  </>
+                )
+              }
+              attachments={message.attachments}
+              metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}
+            />
           </Message>
         );
       case "user": {
         const { status, note } = receipt(message, m);
         return (
           <Message key={message.id} sender="user">
-            <ChatMessageBubble
+            <Bubbles
+              content={
+                message.choiceOf !== null ? (
+                  <span className="whitespace-pre-wrap break-words-keep">
+                    {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
+                  </span>
+                ) : message.body === "" || photosAlone(message) ? null : (
+                  <span className="whitespace-pre-wrap break-words-keep">{message.body}</span>
+                )
+              }
+              attachments={message.attachments}
               metadata={
                 <ChatMessageMetadata
                   timestamp={<Time at={message.at} />}
@@ -407,21 +513,20 @@ function Messages({ agent, messages }: { agent: ChatAgent; messages: readonly Ch
                   footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
                 />
               }
-            >
-              {message.choiceOf !== null ? (
-                <span className="whitespace-pre-wrap break-words-keep">
-                  {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
-                </span>
-              ) : (
-                <span className="whitespace-pre-wrap break-words-keep">{message.body}</span>
-              )}
-              <Attachments attachments={message.attachments} />
-            </ChatMessageBubble>
+            />
           </Message>
         );
       }
     }
   });
+}
+
+/**
+ * Whether a key press comes from a modal open over the chat, such as the photo viewer. Its Escape
+ * closes that modal alone, which Astryx handles on the document after the chat's handlers.
+ */
+function inModal(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("dialog[open]") !== null;
 }
 
 /** Whether typing goes through a touch keyboard, where Enter starts a new line and only the send button sends. */
@@ -1805,7 +1910,12 @@ function ChatPanel({
     if (!open) return;
     // Beside a task's details or Settings, Escape outside the chat is theirs; in the chat it is the chat's.
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented && document.querySelector(`${detailsSheet}, ${settingsShown}`) === null) {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !inModal(event.target) &&
+        document.querySelector(`${detailsSheet}, ${settingsShown}`) === null
+      ) {
         onClose();
       }
     };
@@ -1873,7 +1983,7 @@ function ChatPanel({
       data-state={open ? "open" : "closed"}
       inert={!open}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
+        if (event.key === "Escape" && !event.defaultPrevented && !inModal(event.target)) {
           event.preventDefault();
           onClose();
         }
