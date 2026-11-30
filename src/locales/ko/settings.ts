@@ -317,6 +317,10 @@ export const settings: Partial<Messages["settings"]> = {
     region: "서버 접근",
     title: "Toodo 서버",
     intro: "이 브라우저에 로그인하려면 서버 컴퓨터의 터미널에서 이 명령어를 실행하세요. 명령어가 그곳에서 서버 접근 토큰을 읽으므로 여기에 아무것도 붙여 넣지 않아도 되며, 이 브라우저에 전용 로그인이 생깁니다. 기기 설정에서 권한을 취소할 수 있습니다.",
+    accountIntro: "이 서버는 toodo.dev 계정에 연동되어 있습니다. 그 계정으로 로그인하면 서버에서 아무것도 실행하지 않아도 이 브라우저에 로그인됩니다. 기기 설정에서 권한을 취소할 수 있습니다.",
+    account: "toodo.dev 계정으로 로그인",
+    accountSigningIn: "toodo.dev 계정으로 로그인하는 중...",
+    accountFailed: (error: string) => `toodo.dev 계정으로 로그인하지 못했습니다: ${error}`,
     platforms: {
       linux: "Linux",
       macos: "macOS",

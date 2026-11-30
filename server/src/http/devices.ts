@@ -17,10 +17,14 @@
 // - `POST /api/sign-in/approve/{code}` with the shared token approves the sign-in of `code`.
 // - `POST /api/sign-in/wait` with `{ "request": string }`, which needs no token, answers `202`
 //   while the sign-in waits, then once as a registration, and `410` once it expired or was used.
+// - `POST /api/sign-in/account` with the fields of `POST /api/sign-in` and `"grant"`, which needs
+//   no token, registers a browser signed in to the toodo.dev account this machine is linked to:
+//   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
+//   before the browser gets its device token. Wrong grants count toward the lockout.
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
 //   answer `410`.
 
-import { commandError, invalidInput, rejected } from "../commands/errors.ts";
+import { CommandError, commandError, invalidInput, rejected } from "../commands/errors.ts";
 import {
   DEFAULT_LIFETIME_DAYS,
   type Device,
@@ -47,6 +51,7 @@ import {
   unauthorized,
 } from "./auth.ts";
 import { type DeviceRequest, type SignInCommands, type SignInPlatform, type SignIns } from "./sign-in.ts";
+import type { RemoteBridge } from "./remote.ts";
 import { badArguments, READ_COMMANDS } from "./rpc.ts";
 import type { Services } from "./services.ts";
 import { randomToken } from "./tokens.ts";
@@ -230,19 +235,46 @@ export function collectSignIn(services: Services, signIns: SignIns, body: string
       return json(202, { expiresAt: collected.expiresAt });
     case "unknown":
       return text(410, SIGN_IN_OVER);
-    case "approved": {
-      const { label, scope, lifetimeDays } = collected.device;
-      return answer(() => {
-        const token = randomToken();
-        const device = createDevice(
-          services.storage.db,
-          { label, tokenHash: tokenHash(token), scope, lifetimeDays },
-          services.storage.now(),
-        );
-        return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });
-      });
-    }
+    case "approved":
+      return register(services, collected.device);
   }
+}
+
+/** Registers the device a sign-in asked for: its view and its token, which is shown this once. */
+function register(services: Services, { label, scope, lifetimeDays }: DeviceRequest): Response {
+  return answer(() => {
+    const token = randomToken();
+    const device = createDevice(
+      services.storage.db,
+      { label, tokenHash: tokenHash(token), scope, lifetimeDays },
+      services.storage.now(),
+    );
+    return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });
+  });
+}
+
+/** Registers a browser that brought a grant from its toodo.dev sign-in, once the service used it up for this machine. */
+export async function accountSignIn(gate: Gate, bridge: RemoteBridge | null, body: string, peer: string): Promise<Response> {
+  if (bridge === null) return text(404, "Toodo API: this server runs without remote access, so no toodo.dev account signs in here; run the sign-in command instead.\n");
+  const wait = gate.attempts.lockedOut(peer);
+  if (wait !== null) return tooMany("API", wait);
+  const value = objectBody(body, "AccountSignIn");
+  if (typeof value === "string") return badArguments(value);
+  const { grant, ...fields } = value;
+  if (typeof grant !== "string") return badArguments(grant === undefined ? "missing field `grant`" : "invalid type, expected a string");
+  const asked = deviceRequest(JSON.stringify(fields));
+  if (asked instanceof Response) return asked;
+  let accepted: boolean;
+  try {
+    accepted = await bridge.redeemGrant(grant);
+  } catch (error) {
+    return failed(new CommandError("external", `could not check the sign-in with toodo.dev: ${error instanceof Error ? error.message : String(error)}`));
+  }
+  if (!accepted) {
+    gate.attempts.record(peer);
+    return json(403, rejected("toodo.dev did not confirm this sign-in for this machine; sign in on toodo.dev again, or run the sign-in command on the server's machine"));
+  }
+  return register(gate.services, asked);
 }
 
 const PAIRING_GONE =

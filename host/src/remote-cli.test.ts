@@ -42,6 +42,13 @@ const setup = (posted: RemoteAccessView | Response, views: readonly RemoteAccess
 };
 
 describe("toodo remote connect", () => {
+  test("--link passes the install command's link code with the connect", async () => {
+    const t = setup(ONLINE, [ONLINE]);
+    expect(await remoteCommand(t.deps, t.server, ["connect", "--link", "c".repeat(64)])).toBe(0);
+    expect(t.requests[0]?.body).toBe(JSON.stringify({ op: "connect", linkCode: "c".repeat(64) }));
+    await expect(remoteCommand(t.deps, t.server, ["connect", "--link"])).rejects.toThrow("--link takes the code");
+  });
+
   test("prints the approval link and code once, then waits until the relay is online", async () => {
     const t = setup(CONNECTING, [CONNECTING, CONNECTING, STARTING, ONLINE]);
     expect(await remoteCommand(t.deps, t.server, ["connect"])).toBe(0);

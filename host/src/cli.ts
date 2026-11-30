@@ -35,7 +35,7 @@ const USAGE = `Usage: toodo update [--dev | --main] [--force]
        toodo doctor [--data-dir DIR]
        toodo logs [--follow] [--lines N]
        toodo restart
-       toodo remote connect | status | disconnect | forget [--data-dir DIR]
+       toodo remote connect [--link CODE] | status | disconnect | forget [--data-dir DIR]
        toodo review [--period week|month|quarter|year|custom] [--date DAY] [--from DAY] [--to DAY]
                     [--format markdown|csv] [--workspace ID] [--label LABEL] [--time-zone ZONE]
                     [--data-dir DIR]
@@ -401,12 +401,12 @@ const main = async (args: string[]): Promise<number> => {
       return systemdOnly(command) ? await attached(["systemctl", "--user", "restart", UNIT]) : 1;
     }
     if (command === "remote") {
-      const { values, positionals } = parseArgs({ args: rest, options: { "data-dir": { type: "string" } }, strict: true, allowPositionals: true });
+      const { values, positionals } = parseArgs({ args: rest, options: { "data-dir": { type: "string" }, link: { type: "string" } }, strict: true, allowPositionals: true });
       const config = hostConfig(process.env, values["data-dir"]);
       return await remoteCommand(
         { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }), log: (line) => { console.log(line); }, sleep: (ms) => Bun.sleep(ms) },
         { base: loopbackOrigin(config.listen), dataDir: config.dataDir },
-        positionals,
+        values.link === undefined ? positionals : [...positionals, "--link", values.link],
       );
     }
     if (command === "service" && rest.length === 1 && rest[0] === "install") {

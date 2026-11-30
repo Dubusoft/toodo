@@ -271,7 +271,7 @@ const logHint = (install: Install): string =>
 const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
        toodo update [--force]
        toodo start | stop | restart | status
-       toodo remote connect | status | disconnect | forget
+       toodo remote connect [--link CODE] | status | disconnect | forget
        toodo serve
        toodo --version | --help
 

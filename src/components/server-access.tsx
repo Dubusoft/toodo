@@ -6,20 +6,27 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import {
+  accountDeviceLabel,
+  accountSignInUrl,
   DEFAULT_ACCESS,
   guessDeviceLabel,
   LIFETIMES,
   SIGN_IN_PLATFORMS,
+  signInWithAccount,
   startSignIn,
   waitForSignIn,
   type DeviceScope,
   type PendingSignIn,
   type SignInPlatform,
 } from "@/web/devices";
+import { accountGrant, relayHost } from "@/web/server";
 import { isSignedIn, setToken, subscribeToken } from "@/web/session";
 
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
+
+/** The grant this page was opened with, until the sign-in screen trades it: a grant works once. */
+let unusedGrant = accountGrant;
 
 /**
  * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
@@ -45,6 +52,8 @@ function SignIn() {
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [accountSigningIn, setAccountSigningIn] = useState(unusedGrant !== null);
+  const [accountError, setAccountError] = useState<string | null>(null);
   const id = useId();
   const panelId = `${id}-command`;
 
@@ -70,6 +79,17 @@ function SignIn() {
   // The first command is for the defaults, so the screen opens with something to run.
   useEffect(() => {
     void start();
+  }, []);
+
+  // A page opened from a toodo.dev sign-in signs this browser in with its grant, with nothing to run on the server.
+  useEffect(() => {
+    const grant = unusedGrant;
+    if (grant === null) return;
+    unusedGrant = null;
+    signInWithAccount(grant, accountDeviceLabel(m)).then(setToken, (failure: unknown) => {
+      setAccountError(t.accountFailed(failureText(failure)));
+      setAccountSigningIn(false);
+    });
   }, []);
 
   useEffect(() => {
@@ -115,6 +135,22 @@ function SignIn() {
     <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
       <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-xl flex-col gap-3 rounded-lg border p-5">
         <h1 className="text-lg font-semibold">{t.title}</h1>
+        {relayHost !== null && (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted-foreground">{t.accountIntro}</p>
+            {accountSigningIn ? (
+              <p role="status" className="text-sm">{t.accountSigningIn}</p>
+            ) : (
+              <a
+                href={accountSignInUrl(relayHost)}
+                className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+              >
+                {t.account}
+              </a>
+            )}
+            {accountError && <p role="alert" className="text-sm text-destructive">{accountError}</p>}
+          </div>
+        )}
         <p className="text-sm text-muted-foreground">{t.intro}</p>
         {pending && (
           <div className="flex flex-col gap-2">

@@ -11,7 +11,12 @@ const refusals = {
   taken: "That account already signs in to another Toodo account, so it was not connected.",
   connected: "This Toodo account already has a sign-in of that kind. Disconnect it first.",
   failed: "Sign-in did not complete. Try again.",
+  machine: "That machine is not online for this account. Run the install command on it again.",
 };
+/** How often the page checks whether the machine came online while it shows the install command. */
+const SETUP_CHECK_MS = 5000;
+let link = null;
+let setupCheck = null;
 const query = new URLSearchParams(location.search);
 const refusal = refusals[query.get("error")] ?? "";
 if (query.has("error")) history.replaceState(null, "", location.pathname + (validCode ? `?code=${deviceCode}` : ""));
@@ -130,21 +135,51 @@ function show() {
     element("machines").replaceChildren(...handle.machines.map(machineItem));
   }
   element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
+  const host = handle?.online ? handle.machines.find(machine => machine.primary)?.hostId : null;
+  element("open-link").hidden = !host;
+  if (host) element("open-link").href = `/api/v1/account/open?host=${host}`;
   showSetup(handle);
 }
 
-// The steps that bring the handle online, shown until it answers: install, turn remote access on, approve.
+// The one command that brings the handle online, shown until it answers: it installs Toodo where it is missing and
+// links the machine to this account with a link code.
 function showSetup(handle) {
   const setup = element("setup");
   setup.hidden = !account || Boolean(handle?.online);
+  clearTimeout(setupCheck);
   if (setup.hidden) return;
   element("setup-title").textContent = handle?.machine ? "Bring your machine online" : "Connect your machine";
-  element("setup-intro").textContent = !handle
-    ? "No machine is connected yet. These steps connect one; approving it gives your account its handle."
-    : handle.machine
-      ? `${handle.machine} is connected, but it is not reachable through the relay. Check that Toodo is running there and that remote access is on (step 2).`
-      : "No machine is connected yet. These steps bring one online.";
+  element("setup-intro").textContent = handle?.machine
+    ? `${handle.machine} is linked, but it is not reachable through the relay. Check that Toodo is running there, then run this command on it again.`
+    : "No machine is linked to this account yet. One command installs Toodo and links it.";
+  if (!link || link.expiresAt <= Date.now() / 1000) void run(newLink);
+  setupCheck = setTimeout(() => void checkSetup(), SETUP_CHECK_MS);
   if (location.hash === "#setup") setup.scrollIntoView();
+}
+
+async function newLink() {
+  link = await api("/account/link-code", "POST");
+  element("install-command").textContent = `curl -fsSL ${location.origin}/install.sh | bash -s -- --link ${link.linkCode}`;
+  element("install-expiry").textContent = `The command works once, until ${new Date(link.expiresAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+  notice(refusal, Boolean(refusal));
+}
+
+// Reads the account again while the command is shown, so the page notices the machine coming online.
+async function checkSetup() {
+  try {
+    ({ account, providers } = await api("/account/session"));
+  } catch {
+    setupCheck = setTimeout(() => void checkSetup(), SETUP_CHECK_MS);
+    return;
+  }
+  if (account?.handles[0]?.online) {
+    show();
+    notice("Your machine is online. Open your Toodo, or sign in to this account on any device.");
+  } else if (account) {
+    showSetup(account.handles[0] ?? null);
+  } else {
+    show();
+  }
 }
 
 async function load() {
@@ -185,5 +220,6 @@ element("setup").addEventListener("click", async event => {
     notice("Could not copy. The command is selected; press Ctrl+C or Command+C to copy it.", true);
   }
 });
+element("new-link").addEventListener("click", () => void run(newLink));
 element("retry").addEventListener("click", () => void run(load, { retry: true }));
 if (canonical()) void run(load, { retry: true });

@@ -20,15 +20,17 @@ with no documented result return `{ "ok": true }`.
 | Method and path | Access | Input and result |
 | --- | --- | --- |
 | `POST /auth/:provider` | Browser form | `provider` is `google` or `apple`. A URL-encoded form with optional `code` (a device user code to approve after signing in) and `intent=link` (connect the provider to the signed-in account instead of signing in). Answers `303` to the provider with a `__Host-toodo_oauth` state cookie (`SameSite=None`, 10 minutes). 404 when the provider is not configured. |
-| `GET /auth/google/callback`, `POST /auth/apple/callback` | Provider | The provider's answer (Apple posts it as a form). Trades the code for an ID token, then answers `303` to `/connect/?code=` when the sign-in carried one, else to `https://app.toodo.dev/#host=<hostId>` of the handle's primary machine while remote access is on there and that machine has uplinked to the relay, else to `/account/`, setting a session; a link keeps the session it has. A sign-in gives an account without a handle one: the email's local part (without a `+tag`) in handle characters, cut to 27, or `toodo` when nothing is left. While that name is taken, quarantined, reserved, or shorter than 3 characters, `-` and 4 random lowercase letters or digits follow it, drawn again on each collision, so two accounts with the same local part both sign up and keep separate handles. The handle stays the account's unique name and is never renamed after it is assigned (migration `0005` once dropped the suffix of handles assigned before, see Data model below). A failure goes to `/account/?error=` with `cancelled`, `expired`, `taken`, `connected`, or `failed`. |
+| `GET /auth/google/callback`, `POST /auth/apple/callback` | Provider | The provider's answer (Apple posts it as a form). Trades the code for an ID token, then answers `303` to `/connect/?code=` when the sign-in carried one, else to `https://app.toodo.dev/#host=<hostId>&grant=<grant>` of the handle's primary machine, with a new grant as `GET /account/open` makes one, while remote access is on there and that machine has uplinked to the relay, else to `/account/`, setting a session; a link keeps the session it has. A sign-in gives an account without a handle one: the email's local part (without a `+tag`) in handle characters, cut to 27, or `toodo` when nothing is left. While that name is taken, quarantined, reserved, or shorter than 3 characters, `-` and 4 random lowercase letters or digits follow it, drawn again on each collision, so two accounts with the same local part both sign up and keep separate handles. The handle stays the account's unique name and is never renamed after it is assigned (migration `0005` once dropped the suffix of handles assigned before, see Data model below). A failure goes to `/account/?error=` with `cancelled`, `expired`, `taken`, `connected`, or `failed`. |
 | `GET /account/session` | Anyone | `account` (as `GET /account`, or `null` when signed out) and `providers`, the configured providers. Renews a live session. |
 | `POST /account/logout` | Account | Revokes the current session and expires its cookie. |
+| `POST /account/link-code` | Account | `{}`; returns `linkCode` (64 hex characters) and `expiresAt`. The account page puts the code in its install command, `curl -fsSL https://toodo.dev/install.sh \| bash -s -- --link <linkCode>`. A code works once, for an hour; an account gets at most 30 an hour. |
+| `GET /account/open?host=<hostId>` | Account, or a browser that is not signed in | Answers `303` to `https://app.toodo.dev/#host=<hostId>&grant=<grant>` when a machine of the account's active handle has uplinked under that host id, with a new grant for it (one use, two minutes); to `/account/?error=machine` for any other host id, and to `/account/?mode=signin` without a session. The app's sign-in screen and the account menu link here. |
 | `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `handles` (zero or one entry); each handle has `handle`, `hostname` (deprecated, see below), `status`, `enabled`, `machine` (the primary machine's name or `null`), and `machines` (each `id`, `name`, `hostId` or `null`, `primary`). Renews the session. |
 | `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. When it was the primary one, the machine linked longest since becomes the primary. |
 | `POST /account/machines/:id/primary` | Account owner | Makes that machine the one a sign-in on toodo.dev opens. |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. |
 | `DELETE /handles/:handle` | Account owner | Removes remote access and revokes every machine's authorization; quarantines the name for 30 days. |
-| `POST /connect` | Machine, no bearer yet | `machine`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. |
+| `POST /connect` | Machine, no bearer yet | `machine` and optional `linkCode`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. With a `linkCode` from `POST /account/link-code` the request is approved for that code's account at once, as `POST /connect/approve` would, and the code is used up; 401 for a code that is unknown, used, or expired. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname` (deprecated). |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
 | `POST /connect/approve` | Account | `userCode`; links the machine to the account's handle next to the machines it already links, assigning the account one first as a sign-in does when it has none. The first machine of a handle becomes its primary. A handle links at most 16 machines (409 past that); an approval whose machine never collected its token stops counting once its request expires. |
@@ -38,10 +40,24 @@ with no documented result return `{ "ok": true }`.
 | `POST /remote/disable` | Machine | From the primary machine, turns remote access off; keeps the handle and machine bearer. From another machine it changes nothing here. |
 | `POST /remote/forget` | Machine | Revokes this machine's bearer; keeps the handle and the other machines. When it was the primary one, the next machine becomes the primary as with `DELETE /account/machines/:id`. |
 | `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, 403 for a suspended handle. |
+| `POST /relay/grant` | Machine | `grant`, which a browser brought from `GET /account/open`; uses it up when it was issued to the account holding this machine's handle for this machine's host id, and returns `handle`. 403 for any other grant, which stays usable where it belongs; 401 for an unknown token. |
 | `GET /relay/machines` | Machine | `handle` and `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `self`): how a machine finds the relay host id of another machine of its handle. |
 | `GET /admin/handles/:handle` | Admin | `handle`, `hostname` (deprecated), `status` (including `released`), `enabled`, `quarantineUntil`, `reason`. |
 | `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and turns remote access off. |
 | `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not turn remote access back on. |
+
+### Signing In on Any Device
+
+A machine linked to an account trusts that account's sign-ins on toodo.dev, so a new browser,
+phone, or computer reaches it by signing in to the account, with no command to run on the machine
+and nothing to paste. The account session never leaves toodo.dev: a signed-in browser gets a
+grant for one machine (`GET /account/open`, or the sign-in's own redirect), a random secret bound
+to the account and the machine's relay host id that works once, for two minutes. The app hands it
+to the machine over the end-to-end encrypted relay session (`POST /api/sign-in/account` on the
+machine, see [`server.md`](server.md#devices)); the machine has toodo.dev use it up with its own
+machine token (`POST /relay/grant`), so only the account that linked the machine signs browsers in
+there, and a grant taken from one machine's link opens no other. The browser then gets a device
+token of its own, which Settings > Devices lists and revokes like any other.
 
 The `hostname` field (`<handle>.toodo.dev`) is kept only for hosts installed before the
 handle address was removed, which still parse it; nothing serves that name and new hosts

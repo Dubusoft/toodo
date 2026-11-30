@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type {
   ConnectPollReply,
   ConnectRequest,
+  ConnectStart,
   EnableReply,
   RemoteAccessState,
   RemoteAccessView,
@@ -116,12 +117,29 @@ export class RemoteAccess {
     if (this.#saved?.enabled) await this.#enable(this.#generation).catch(() => undefined);
   }
 
-  async change(op: RemoteOp): Promise<RemoteAccessView> {
+  /**
+   * Checks a grant a browser brought from its toodo.dev sign-in: true once the service used it up for this machine,
+   * false when it refused it or remote access is off. A failure of the service or the network throws.
+   */
+  async redeemGrant(grant: string): Promise<boolean> {
+    const token = this.relayToken();
+    if (token === null) return false;
+    try {
+      await this.#call("/api/v1/relay/grant", { grant }, token);
+      return true;
+    } catch (error) {
+      if (error instanceof ServiceFailure && error.status < 500) return false;
+      throw error;
+    }
+  }
+
+  /** One change; a `connect` with `linkCode` signs a machine not yet signed in to the code's account at once. */
+  async change(op: RemoteOp, linkCode?: string): Promise<RemoteAccessView> {
     const generation = ++this.#generation;
     this.#cancelTimers();
     switch (op) {
       case "connect":
-        if (this.#saved === null) await this.#startSignIn(generation);
+        if (this.#saved === null) await this.#startSignIn(generation, linkCode);
         else await this.#enable(generation);
         break;
       case "disconnect":
@@ -156,9 +174,16 @@ export class RemoteAccess {
     this.#cancelTimers();
   }
 
-  async #startSignIn(generation: number): Promise<void> {
-    const request = await this.#call<ConnectRequest>("/api/v1/connect", { machine: this.options.machine });
+  async #startSignIn(generation: number, linkCode: string | undefined): Promise<void> {
+    const start: ConnectStart = linkCode === undefined ? { machine: this.options.machine } : { machine: this.options.machine, linkCode };
+    const request = await this.#call<ConnectRequest>("/api/v1/connect", start);
     if (generation !== this.#generation) return;
+    if (linkCode !== undefined) {
+      // The link code approved the request on the service already: collect the machine token now.
+      this.#log(`REMOTE_ACCESS_LINKING ${this.options.machine}`);
+      await this.#pollOnce(request, generation);
+      return;
+    }
     this.#set({ state: "connecting", userCode: request.userCode, verificationUrl: request.verificationUrl, expiresAt: request.expiresAt });
     this.#log(`REMOTE_ACCESS_CONNECTING approve ${request.userCode} at ${request.verificationUrl}`);
     this.#schedulePoll(request, generation);

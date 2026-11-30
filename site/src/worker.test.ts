@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { HANDLE_PATTERN, RELAY_APP } from "../../src/lib/remote-access.ts";
-import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
+import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
 import { handleBase } from "./handles.ts";
 import { admin, fixture, landing, migrations, origin } from "./test-fixture.ts";
 
@@ -28,7 +28,8 @@ const accountOf = async (f: Fixture, cookie: Record<string, string>) =>
 
 /** Where a signed-in visit to `/` goes: the app at a host's relay link, or null for the landing page. */
 const opens = async (f: Fixture, cookie: Record<string, string>) => (await f.page("/", cookie)).headers.get("Location");
-const appLink = (hostId: string) => `${RELAY_APP}/#host=${hostId}`;
+/** The app's link to a host with the one-time grant that signs the browser in there. */
+const appLink = (hostId: string) => new RegExp(`^${RELAY_APP.replaceAll(".", "\\.")}/#host=${hostId}&grant=[0-9a-f]{64}$`);
 
 /** The name of the handle the account holds. */
 async function handleOf(f: Fixture, cookie: Record<string, string>): Promise<string> {
@@ -211,7 +212,7 @@ test("sign-in lands on the account's online handle, and on the account page whil
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
   const signed = await f.signIn(workshop);
   expect(signed.response.status).toBe(303);
-  expect(signed.location).toBe(appLink(hostA));
+  expect(signed.location).toMatch(appLink(hostA));
   expect(signed.cookie).not.toBeNull();
   const request = await device(f);
   expect((await f.signIn(workshop, { fields: { code: request.userCode } })).location)
@@ -322,7 +323,7 @@ test("the home page sends a signed-in account to its online handle and shows the
   expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ online: true }] });
   const redirect = await f.page("/", cookie);
   expect(redirect.status).toBe(302);
-  expect(redirect.headers.get("Location")).toBe(appLink(hostA));
+  expect(redirect.headers.get("Location")).toMatch(appLink(hostA));
   expect(redirect.headers.get("Cache-Control")).toBe("no-store");
   expect(redirect.headers.get("Vary")).toBe("Cookie");
   await landed(await f.page("/?home", cookie), "private, no-cache");
@@ -453,7 +454,7 @@ test("a sign-in opens the primary machine's relay host id while remote access is
   // On, but the machine has not uplinked to the relay yet.
   expect(await opens(f, cookie)).toBeNull();
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
-  expect(await opens(f, cookie)).toBe(appLink(hostA));
+  expect(await opens(f, cookie)).toMatch(appLink(hostA));
   // A host that ran a connector still sends its port; enabling again changes nothing.
   expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
   expect(f.db.query("SELECT action FROM audit_log").all()).toEqual([{ action: "enable" }]);
@@ -467,7 +468,7 @@ test.each(["disable", "forget", "release", "suspend"] as const)("%s turns remote
   const { cookie, handle, auth } = await machine(f);
   expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
-  expect(await opens(f, cookie)).toBe(appLink(hostA));
+  expect(await opens(f, cookie)).toMatch(appLink(hostA));
   const response = await (action === "release"
     ? f.request(`/handles/${handle}`, { method: "DELETE", headers: cookie })
     : action === "suspend"
@@ -570,7 +571,7 @@ test("the owner makes another machine the primary or removes one, and no one els
   expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, stranger)).status).toBe(404);
   expect((await f.request(`/account/machines/${other?.id}`, { method: "DELETE", headers: stranger })).status).toBe(404);
   expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, cookie)).status).toBe(200);
-  expect(await opens(f, cookie)).toBe(appLink(hostB));
+  expect(await opens(f, cookie)).toMatch(appLink(hostB));
   expect(await (await f.post("/remote/enable", {}, first)).json()).toMatchObject({ primary: false });
   expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: true });
   expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
@@ -606,4 +607,48 @@ test("admin authentication rejects invalid tokens and limits failures", async ()
   for (let i = 0; i < 10; i++) expect((await f.request(path, { headers: cookie })).status).toBe(401);
   expect((await f.request(path, { headers: { Authorization: "Bearer wrong" } })).status).toBe(429);
   expect(await (await f.request(path, { headers: adminHeader })).json()).toMatchObject({ handle, status: "active" });
+});
+
+test("the install command's link code approves the machine that connects with it, once and within the hour", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  const handle = await handleOf(f, cookie);
+  const linkCode = async () => (await (await f.post("/account/link-code", undefined, cookie)).json<LinkCodeReply>()).linkCode;
+  const code = await linkCode();
+  const started = await f.post("/connect", { machine: "Workshop", linkCode: code });
+  expect(started.status).toBe(200);
+  const { deviceCode } = await started.json<ConnectRequest>();
+  expect(await (await f.post("/connect/token", { deviceCode })).json<ConnectPollReply>()).toMatchObject({ status: "approved", handle });
+  expect((await accountOf(f, cookie)).handles[0]?.machines).toEqual([expect.objectContaining({ name: "Workshop", primary: true })]);
+  expect((await f.post("/connect", { machine: "Another", linkCode: code })).status).toBe(401);
+  const late = await linkCode();
+  f.advance(3600);
+  expect((await f.post("/connect", { machine: "Late", linkCode: late })).status).toBe(401);
+  expect((await f.post("/account/link-code")).status).toBe(401);
+});
+
+test("a grant signs a browser in to the account's own machine only, once and within two minutes", async () => {
+  using f = fixture();
+  const owner = await machine(f);
+  await f.post("/relay/host", { hostId: hostA }, owner.auth);
+  const strangerCookie = await f.signUp("stranger");
+  const stranger = await authorize(f, strangerCookie);
+  await f.post("/relay/host", { hostId: hostB }, stranger);
+  const open = async (hostId: string, headers: Record<string, string> = owner.cookie) =>
+    (await f.request(`/account/open?host=${hostId}`, { headers })).headers.get("Location") ?? "";
+  const grantOf = (location: string) => new URLSearchParams(new URL(location).hash.slice(1)).get("grant") ?? "";
+  const location = await open(hostA);
+  expect(location).toMatch(appLink(hostA));
+  const grant = grantOf(location);
+  const otherMachine = await authorize(f, owner.cookie);
+  await f.post("/relay/host", { hostId: "cccccccccccccccccccccccccc" }, otherMachine);
+  expect((await f.post("/relay/grant", { grant }, otherMachine)).status).toBe(403);
+  expect((await f.post("/relay/grant", { grant }, stranger)).status).toBe(403);
+  expect((await f.post("/relay/grant", { grant }, owner.auth)).status).toBe(200);
+  expect((await f.post("/relay/grant", { grant }, owner.auth)).status).toBe(403);
+  expect(await open(hostB)).toBe(`${origin}/account/?error=machine`);
+  expect(await open(hostA, {})).toBe(`${origin}/account/?mode=signin`);
+  const late = grantOf(await open(hostA));
+  f.advance(120);
+  expect((await f.post("/relay/grant", { grant: late }, owner.auth)).status).toBe(403);
 });
