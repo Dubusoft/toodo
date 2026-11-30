@@ -31,7 +31,9 @@ let unusedGrant = accountGrant;
 /**
  * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
  * system that, run on the server's machine, approves this browser's one-time code. The browser
- * then gets a device token of its own without the server's token ever being pasted here.
+ * then gets a device token of its own without the server's token ever being pasted here. A server the
+ * app reaches through the relay is linked to a toodo.dev account, so its screen offers only that account's
+ * sign-in, and the command only once that sign-in failed.
  */
 export function ServerAccess({ children }: { children: ReactNode }) {
   const signedIn = useSyncExternalStore(subscribeToken, isSignedIn);
@@ -56,6 +58,7 @@ function SignIn() {
   const [accountError, setAccountError] = useState<string | null>(null);
   const id = useId();
   const panelId = `${id}-command`;
+  const commandSignIn = relayHost === null || accountError !== null;
 
   const failureText = (failure: unknown) =>
     failure instanceof TypeError ? t.unreachable(String(failure)) : failure instanceof Error ? failure.message : String(failure);
@@ -78,8 +81,8 @@ function SignIn() {
 
   // The first command is for the defaults, so the screen opens with something to run.
   useEffect(() => {
-    void start();
-  }, []);
+    if (commandSignIn) void start();
+  }, [commandSignIn]);
 
   // A page opened from a toodo.dev sign-in signs this browser in with its grant, with nothing to run on the server.
   useEffect(() => {
@@ -151,71 +154,75 @@ function SignIn() {
             {accountError && <p role="alert" className="text-sm text-destructive">{accountError}</p>}
           </div>
         )}
-        <p className="text-sm text-muted-foreground">{t.intro}</p>
-        {pending && (
-          <div className="flex flex-col gap-2">
-            <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
-              {SIGN_IN_PLATFORMS.map((name) => (
-                <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
-              ))}
-            </TabList>
-            <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
-              <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
-              {canCopy && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="self-start"
-                  label={copied ? t.copied : t.copy}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(command).then(
-                      () => setCopied(true),
-                      (failure: unknown) => setError(failureText(failure)),
-                    );
-                  }}
-                />
-              )}
-            </div>
-            <p className="text-xs text-muted-foreground">{t.codeExpires(pending.code, formatFull(pending.expiresAt, locale))}</p>
-            {over ? (
-              <p role="alert" className="text-sm text-destructive">{t.over}</p>
-            ) : (
-              <p role="status" className="text-sm">{t.waiting}</p>
+        {commandSignIn && (
+          <>
+            <p className="text-sm text-muted-foreground">{t.intro}</p>
+            {pending && (
+              <div className="flex flex-col gap-2">
+                <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
+                  {SIGN_IN_PLATFORMS.map((name) => (
+                    <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
+                  ))}
+                </TabList>
+                <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
+                  <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
+                  {canCopy && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="self-start"
+                      label={copied ? t.copied : t.copy}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(command).then(
+                          () => setCopied(true),
+                          (failure: unknown) => setError(failureText(failure)),
+                        );
+                      }}
+                    />
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">{t.codeExpires(pending.code, formatFull(pending.expiresAt, locale))}</p>
+                {over ? (
+                  <p role="alert" className="text-sm text-destructive">{t.over}</p>
+                ) : (
+                  <p role="status" className="text-sm">{t.waiting}</p>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        <details className="text-sm">
-          <summary className="cursor-pointer text-muted-foreground">{t.settings}</summary>
-          <div className="mt-2 flex flex-col gap-3">
-            <TextInput
-              label={t.device}
-              description={t.deviceHint}
-              value={label}
-              onChange={(value) => setLabel(value.slice(0, 80))}
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted-foreground">{t.settings}</summary>
+              <div className="mt-2 flex flex-col gap-3">
+                <TextInput
+                  label={t.device}
+                  description={t.deviceHint}
+                  value={label}
+                  onChange={(value) => setLabel(value.slice(0, 80))}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Selector
+                    label={t.access}
+                    options={scopeOptions}
+                    value={scope}
+                    onChange={(value) => setScope(value as DeviceScope)}
+                  />
+                  <Selector label={t.expiry} options={lifetimeOptions} value={lifetime} onChange={setLifetime} />
+                </div>
+                <p className="text-xs text-muted-foreground">{t.settingsHelp}</p>
+              </div>
+            </details>
+            {error && (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+            <Button
+              type="submit"
+              variant={over || pending === null ? "primary" : "secondary"}
+              label={starting ? t.starting : t.newCommand}
+              isDisabled={starting || !label.trim()}
             />
-            <div className="grid grid-cols-2 gap-2">
-              <Selector
-                label={t.access}
-                options={scopeOptions}
-                value={scope}
-                onChange={(value) => setScope(value as DeviceScope)}
-              />
-              <Selector label={t.expiry} options={lifetimeOptions} value={lifetime} onChange={setLifetime} />
-            </div>
-            <p className="text-xs text-muted-foreground">{t.settingsHelp}</p>
-          </div>
-        </details>
-        {error && (
-          <p role="alert" className="text-xs text-destructive">
-            {error}
-          </p>
+          </>
         )}
-        <Button
-          type="submit"
-          variant={over || pending === null ? "primary" : "secondary"}
-          label={starting ? t.starting : t.newCommand}
-          isDisabled={starting || !label.trim()}
-        />
       </form>
     </main>
   );
