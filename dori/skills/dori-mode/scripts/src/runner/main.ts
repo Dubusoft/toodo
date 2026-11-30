@@ -2,7 +2,7 @@ import { existsSync, type FSWatcher, realpathSync, watch } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
-import { type Observation, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
+import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
 import { RunnerLanes } from "./lanes.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
@@ -288,8 +288,11 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       { connect: tracked.connect, outbox, state, clock: realClock, inventory: currentInventory, workspaces, auth, log, onCommand: dispatch, onInvalidCommand: dispatch, onQuery },
     );
     // A command a crash left between its intent and its result is settled by looking at the host's panes, never run again.
-    const observeLane = async (key: string): Promise<Observation> => {
-      try { return (await observeHost({ run })).some((l) => l.key === key) ? "present" : "absent"; } catch { return "unknown"; }
+    const observeLane = async (key: string): Promise<LaneSighting> => {
+      try {
+        const lane = (await observeHost({ run })).find((l) => l.key === key);
+        return lane ? { seen: "present", pane: lane.pane, tab: lane.tab } : { seen: "absent" };
+      } catch { return { seen: "unknown" }; }
     };
     for (const line of await resolveInterrupted({ state, observeLane, publish: (body) => { client?.publish("cmd.result", body); } })) log(line);
     const pruneCommands = (): void => {

@@ -906,8 +906,11 @@ The urgent runner events are `LANE_RUNNER_LOST`, `LANE_ORPHAN`, `RUNNER_LAUNCH_F
 The runner commits a command's intent before the effect and its result after it. A runner that stops between the two
 never runs the command again on restart. It settles it from what hc shows:
 
-- **`lane.start`:** a pane whose process carries `DORI_LANE_KEY=<key>` makes it `verified`, no such pane makes it
-  `failed`, and hc not answering leaves it `ambiguous`.
+- **`lane.start`:** a pane whose process carries `DORI_LANE_KEY=<key>` makes it `verified`, with the `lane.start`
+  result naming that pane and tab and an `unconfirmed` startup, so the launch still waiting on it records the lane. No
+  such pane makes it `failed`, and hc not answering leaves it `ambiguous`. The supervisor takes a `verified`
+  `lane.start` whose result it cannot read (an older runner sent none) as ambiguous, never failed: the launch keeps
+  the lane reserved for the runner's answer instead of forgetting an agent that runs.
 - **Other commands:** they are `ambiguous`.
 
 Each outcome goes out as `cmd.result` (`RUNNER_CMD_RECOVERED` in the runner's log).

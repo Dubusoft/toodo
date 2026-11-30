@@ -250,7 +250,12 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     }
     if (r.state === "failed") throw new LaneOpsError("LANE_OP_FAILED", label, `${type} ${r.detail}`);
     if (r.state === "ambiguous") throw new LaneOpsError("LANE_OP_AMBIGUOUS", label, `${type} ${r.detail}`);
-    if (!RESULT_GUARDS[type](r.result)) throw new LaneOpsError("LANE_OP_FAILED", label, `malformed cmd.result ${type}`);
+    if (!RESULT_GUARDS[type](r.result)) {
+      // A verified lane.start still says its agent was started (an older runner settles a start interrupted by its own
+      // restart without a result): ambiguous, so the launch keeps the lane reserved for the runner's answer.
+      if (type === "lane.start") throw new LaneOpsError("LANE_OP_AMBIGUOUS", label, `malformed cmd.result ${type} (${r.detail})`);
+      throw new LaneOpsError("LANE_OP_FAILED", label, `malformed cmd.result ${type}`);
+    }
     return (r.result ?? {}) as CommandResults[T];
   };
 
