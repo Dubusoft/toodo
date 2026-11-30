@@ -3,17 +3,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderInto, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceList } from "@/components/workspace-list";
-import type { Workspace } from "@/lib/bindings";
-import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { Task, Workspace } from "@/lib/bindings";
+import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
 const mutation = { mutate: vi.fn(), isPending: false, isError: false };
 const query = <T,>(data: T) => ({ data, isPending: false, isError: false });
 let workspaces: Workspace[] = [];
+let tasks: Task[] = [];
 
 vi.mock("@/lib/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/queries")>()),
   useWorkspaces: () => query(workspaces),
-  useTasks: () => query([]),
+  useTasks: () => query(tasks),
   useCreateWorkspace: () => mutation,
   useDeleteWorkspace: () => mutation,
 }));
@@ -34,6 +35,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   workspaces = [];
+  tasks = [];
   snapshot = null;
   mutation.mutate.mockClear();
 });
@@ -147,6 +149,38 @@ describe("Workspace list", () => {
     expect(onAddMachine).toHaveBeenCalledOnce();
     expect(within(screen.getByRole("listitem", { name: "Machine Local" })).getByRole("button", { name: /^toodo/ })).toBeInTheDocument();
     expect(within(screen.getByRole("listitem", { name: "Machine not set" })).getByRole("button", { name: /^ops/ })).toBeInTheDocument();
+  });
+
+  it("counts the working lanes on each workspace and machine row, and shows no count where none works", () => {
+    workspaces = [
+      { id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null },
+      { id: 2, name: "ops", description: null, repository: null, machine: "local", archivedAt: null },
+      { id: 3, name: "site", description: null, repository: null, machine: "local", archivedAt: null },
+    ];
+    tasks = [
+      { id: 10, workspaceId: 1 },
+      { id: 11, workspaceId: 1 },
+      { id: 12, workspaceId: 1 },
+      { id: 13, workspaceId: 2 },
+    ] as Task[];
+    const lane = (key: string, task: number, status: SupervisorLane["status"]): SupervisorLane => ({
+      key, status, task, machine: "local", model: null, ageMin: 1, progress: null, screen: null,
+    });
+    snapshot = {
+      at: Date.now(),
+      status: [],
+      quota: null,
+      lanes: [lane("a", 10, "working"), lane("b", 11, "working"), lane("c", 12, "paused"), lane("d", 13, "paused")],
+      machines: [{ label: "local", state: "connected", version: null, sample: null }],
+    };
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+
+    const machine = screen.getByRole("listitem", { name: "Machine Local" });
+    const rowOf = (name: string) => within(machine).getByRole("button", { name }).parentElement!;
+    expect(within(rowOf("toodo")).getByRole("img", { name: "2 agents working" })).toHaveTextContent("2");
+    expect(within(rowOf("ops")).queryByRole("img", { name: /working/ })).toBeNull();
+    expect(within(rowOf("site")).queryByRole("img", { name: /working/ })).toBeNull();
+    expect(within(machine.firstElementChild as HTMLElement).getByRole("img", { name: "2 agents working" })).toBeInTheDocument();
   });
 
   it("shows each workspace with its repository reference", () => {
