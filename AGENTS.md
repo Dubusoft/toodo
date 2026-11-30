@@ -157,7 +157,9 @@ Layout:
     replay and resync (`event-log.ts`), the `/api` gate of the shared web token, device
     tokens, read-only devices, the lockout of wrong tokens, sign-in by command (a browser's
     one-time code, approved on the server's machine with the shared token) (`auth.ts`,
-    `devices.ts`, `sign-in.ts`), the same routes for requests the host's relay uplink
+    `devices.ts`, `sign-in.ts`), sign-in with the server password that `toodo password`
+    (`host/src/password-cli.ts`) sets on the server's machine, taken only from this machine
+    or over HTTPS through a proxy on it (`password.ts`, `Connection.secure`), the same routes for requests the host's relay uplink
     forwards (`Core.remoteFetch`), where no request is local and the client address is the
     one the relay saw, backup export, download, and restore
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the
