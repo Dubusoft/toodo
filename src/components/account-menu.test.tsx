@@ -119,13 +119,33 @@ describe("AccountMenu", () => {
     renderMenu();
     await openLanguages();
 
+    const app = await languageGroup("App language");
+    expect(within(app).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["English", "Korean"]);
+    // Unset, the App language checks the one the screens show.
+    expect(within(app).getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
     const dori = await languageGroup("Dori's language");
+    expect(within(dori).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
+      "Not set (the language of each message)",
+      "Korean",
+      "English",
+    ]);
     expect(within(dori).getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(within(dori).getByRole("menuitemradio", { name: "Korean" }));
 
     await waitFor(() => expect(saveDoriConfig).toHaveBeenCalledWith({ key: "ownerLanguage", value: "Korean" }));
     // The App language was unset, so it is set to the one shown first: Dori's change leaves the screens alone.
     expect(mocked.setAppLanguage).toHaveBeenCalledWith("en");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("shows a Dori language set on the host that the menu no longer offers as unset", async () => {
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Japanese"));
+    renderMenu();
+    await openLanguages();
+
+    const dori = await languageGroup("Dori's language");
+    expect(within(dori).getAllByRole("menuitemradio")).toHaveLength(3);
+    expect(within(dori).getByRole("menuitemradio", { name: "Not set (the language of each message)" })).toHaveAttribute("aria-checked", "true");
     expect(document.documentElement.lang).toBe("en");
   });
 

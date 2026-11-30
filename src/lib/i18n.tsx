@@ -47,12 +47,15 @@ export function fill(text: string, values: Readonly<Record<string, ReactNode>>):
 
 const STORAGE_KEY = "toodo-locale";
 
+/** The language this browser last showed; without one (or with one no longer offered), the browser's own: Korean, else English. */
 function storedLocale(): Locale {
+  let stored: string | null = null;
   try {
-    return localStorage.getItem(STORAGE_KEY) === "ko" ? "ko" : "en";
+    stored = localStorage.getItem(STORAGE_KEY);
   } catch {
-    return "en";
+    // Private mode without storage: the browser's language decides.
   }
+  return stored === "en" || stored === "ko" ? stored : localeOf(navigator.language);
 }
 
 /** The messages of the UI language, for text built outside React, such as browser notifications. */
