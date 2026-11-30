@@ -13,7 +13,7 @@ import * as review from "../commands/review.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
-import { checkUpdate } from "../commands/updates.ts";
+import { appUpdateCheck } from "../commands/updates.ts";
 import * as workspaces from "../commands/workspaces.ts";
 import { workspaceId } from "../domain/model.ts";
 import { ArgumentError, bool, i64, optional, required, string, struct, u32, vec, type Decoder } from "../mcp/args.ts";
@@ -130,7 +130,7 @@ export function appInfo(): B.AppInfo {
 
 const ENTRIES: readonly Entry[] = [
   def("appInfo", [], () => appInfo()),
-  def("checkUpdate", [], () => checkUpdate(VERSION)),
+  def("checkUpdate", [], () => appUpdateCheck(VERSION)),
   def("getAppLanguage", [], (s) => appLanguage(s.reader.db)),
   def("setAppLanguage", ["language:enum:en|ko?"], (s, language) => {
     const set = setAppLanguage(s.storage.db, language);

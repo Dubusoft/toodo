@@ -131,3 +131,18 @@ export async function checkUpdate(
     };
   }
 }
+
+/** The update check the web app shows for `current`. A dev checkout's version carries its commit
+ * as build metadata (`2.0.1-dev+2dc7be1`, server/src/http/version.ts), which npm never publishes,
+ * so there is nothing on npm to compare it with: git updates it. Any other version asks the
+ * registry. */
+export async function appUpdateCheck(current: string): Promise<UpdateCheck> {
+  if (!current.includes("+")) return checkUpdate(current);
+  return {
+    current,
+    channel: channelOf(current),
+    latest: null,
+    newer: false,
+    error: `Toodo ${current} runs from a source checkout, which toodo update updates from git; npm publishes no build to compare it with`,
+  };
+}
