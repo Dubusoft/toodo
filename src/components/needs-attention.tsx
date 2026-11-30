@@ -1,6 +1,7 @@
 import { BellRing } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { DecisionMark } from "@/components/chat-panel";
+import { toneBadges } from "@/components/task-common";
 import { needsAttention, type AttentionReason } from "@/lib/attention";
 import type { TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
@@ -11,8 +12,8 @@ import { cn } from "@/lib/utils";
 import type { ChatTarget } from "@/web/push";
 
 const reasonVariants: Record<AttentionReason, BadgeVariant> = {
-  blocker_note: "warning",
-  stalled: "neutral",
+  blocker_note: toneBadges.attention,
+  stalled: toneBadges.neutral,
 };
 
 const itemButton =

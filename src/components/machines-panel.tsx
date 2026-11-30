@@ -5,6 +5,7 @@ import { AddMachine, ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
 import { RemoteAccessPanel } from "@/components/remote-access-panel";
+import { toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
 import { fill, useMessages } from "@/lib/i18n";
 import {
@@ -22,8 +23,14 @@ import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useS
 
 type Texts = Messages["settings"]["machines"];
 
-const STATE_VARIANTS = { connected: "success", stale: "warning", offline: "neutral", lost: "error", revoked: "error" } as const;
-const JOB_VARIANTS = { running: "info", succeeded: "success", failed: "error", cancelled: "neutral" } as const;
+const STATE_VARIANTS = {
+  connected: toneBadges.success,
+  stale: toneBadges.attention,
+  offline: toneBadges.neutral,
+  lost: toneBadges.danger,
+  revoked: toneBadges.danger,
+};
+const JOB_VARIANTS = { running: toneBadges.info, succeeded: toneBadges.success, failed: toneBadges.danger, cancelled: toneBadges.neutral };
 
 const machineName = (label: string, t: Texts) => (label === HOST_MACHINE ? t.host : label);
 /** The machine inside a sentence: "this server" or the runner's label. */
