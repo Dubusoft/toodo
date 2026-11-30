@@ -16,6 +16,8 @@
  * The new snapshot resynchronises the runner: it calls `onChange` like any change.
  */
 
+import { spawnArgv } from "./hc.ts";
+
 export const HC_EVENTS_ARGV: readonly string[] = ["hc", "events", "--json"];
 export const STATE_EVENTS: ReadonlySet<string> = new Set(["created", "lost", "restarted", "finished", "removed", "status", "turn", "foreground"]);
 /** Three of hc's 15 s heartbeats. */
@@ -154,6 +156,6 @@ async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncIterable<strin
 
 /** `hc events` as a child of this process (stderr dropped: hc answers its errors as JSON on stdout). */
 export const spawnHcEvents = (argv: readonly string[]): EventStream => {
-  const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "ignore", stdin: "ignore", ...(process.platform === "win32" ? { windowsHide: true } : {}) });
+  const child = Bun.spawn(spawnArgv(argv), { stdout: "pipe", stderr: "ignore", stdin: "ignore", ...(process.platform === "win32" ? { windowsHide: true } : {}) });
   return { lines: linesOf(child.stdout), exited: child.exited, kill: () => { child.kill(); } };
 };

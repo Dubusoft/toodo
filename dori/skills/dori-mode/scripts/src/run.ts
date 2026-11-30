@@ -1,3 +1,5 @@
+import { spawnArgv } from "./runtime/hc.ts";
+
 export type Ran = { readonly code: number; readonly out: string; readonly err: string; readonly timedOut?: boolean };
 /** `timeoutMs` overrides the default for one call; 0 means no limit. `stdin`, when set, is written to the command's stdin. */
 export type RunOptions = { readonly cwd?: string; readonly timeoutMs?: number; readonly stdin?: string };
@@ -131,8 +133,11 @@ export const hostGitEnv = (base: Readonly<Record<string, string | undefined>>): 
   return env;
 };
 
-/** The host's runner: every command it starts gets hostGitEnv, so no repo config a lane wrote runs here. */
-export const run: Runner = makeRunner({ os: process.platform, spawn: (argv, options) => Bun.spawn(argv, { ...options, env: hostGitEnv(process.env) }) });
+/**
+ * The host's runner: every command it starts gets hostGitEnv, so no repo config a lane wrote runs here, and an `hc`
+ * command runs the installed hc (runtime/hc.ts hcExecutable).
+ */
+export const run: Runner = makeRunner({ os: process.platform, spawn: (argv, options) => Bun.spawn(spawnArgv(argv), { ...options, env: hostGitEnv(process.env) }) });
 
 /**
  * The bun that runs dori's own CLI (`<bun> cli.ts ...`): this process's, unless `DORI_BUN` names one. The supervisor
