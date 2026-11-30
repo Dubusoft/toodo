@@ -43,6 +43,26 @@ function reach(access: RemoteAccess, state: string): Promise<void> {
 }
 
 describe("RemoteAccess", () => {
+  test("a link code signs the machine in with no approval to wait for, and its token then checks grants", async () => {
+    const { calls, fetcher } = fakeService({
+      "/api/v1/connect": [{ body: { deviceCode: "d".repeat(64), userCode: "WDJB-MJHT", verificationUrl: `${SERVICE}/connect/?code=WDJB-MJHT`, expiresAt: Date.now() / 1000 + 600, interval: 5 } }],
+      "/api/v1/connect/token": [{ body: { status: "approved", machineToken: "m".repeat(64), handle: "alice", hostname: "alice.toodo.example" } }],
+      "/api/v1/remote/enable": [{ body: ENABLED }],
+      "/api/v1/relay/grant": [{ body: { handle: "alice" } }, { status: 403, body: { error: "forbidden", message: "for another machine" } }],
+    });
+    const access = await open(fetcher);
+    expect(await access.redeemGrant("g".repeat(64))).toBe(false);
+    expect((await access.change("connect", "c".repeat(64))).state).toBe("online");
+    expect(calls.map((call) => call.path)).toEqual(["/api/v1/connect", "/api/v1/connect/token", "/api/v1/remote/enable"]);
+    expect(calls[0]?.body).toEqual({ machine: "desk", linkCode: "c".repeat(64) });
+    expect(await access.redeemGrant("g".repeat(64))).toBe(true);
+    expect(await access.redeemGrant("h".repeat(64))).toBe(false);
+    expect(calls.slice(3)).toEqual([
+      { path: "/api/v1/relay/grant", body: { grant: "g".repeat(64) }, token: "m".repeat(64) },
+      { path: "/api/v1/relay/grant", body: { grant: "h".repeat(64) }, token: "m".repeat(64) },
+    ]);
+  });
+
   test("signs in with the device flow, then turns remote access on for the approved handle", async () => {
     const service = fakeService({
       "/api/v1/connect": [{ body: { deviceCode: "dev", userCode: "ABCD-EFGH", verificationUrl: `${SERVICE}/connect?code=ABCD-EFGH`, expiresAt: Date.now() / 1000 + 600, interval: 0 } }],

@@ -136,5 +136,21 @@ export function chooseRelayHost(hostId: string): void {
   localStorage.setItem(HOST_KEY, hostId);
 }
 
+/**
+ * The one-time grant a sign-in on toodo.dev hands the app built for the relay with its link (`#host=<id>&grant=<grant>`),
+ * taken out of the address at once so it is neither kept in the history nor shared with the link.
+ */
+function takeGrant(): string | null {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const grant = params.get("grant");
+  if (grant === null) return null;
+  params.delete("grant");
+  history.replaceState(history.state, "", `${location.pathname}${location.search}${params.size > 0 ? `#${params}` : ""}`);
+  return /^[0-9a-f]{64}$/.test(grant) ? grant : null;
+}
+
+/** The grant this page was opened with, which signs this browser in to the host it names; null for any other page. */
+export const accountGrant: string | null = relayHost === null ? null : takeGrant();
+
 /** The server this app talks to. A relay build without a host has none: it shows only `RelayHostForm`. */
 export const activeServer: Server = relay !== null && relayHost !== null ? relayedServer(relay, relayHost) : servingServer;

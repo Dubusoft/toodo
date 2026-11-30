@@ -288,7 +288,18 @@ server. A code works once, for 5 minutes (an approved sign-in waits a minute
 more for its browser); a wrong, used, or expired code is `404`, and a sign-in that expired
 or was collected is `410`. At most 16 sign-ins wait at a time, and a restart drops them.
 The device name, access, and lifetime are chosen on the sign-in screen before the command
-is shown. Pairing codes and signing in by pasting `web-token` are gone: `/api/pairing` and
+is shown.
+
+A machine linked to a toodo.dev account also signs in the browsers of that account, with
+no command: the sign-in on toodo.dev opens the app with a one-time grant for this machine,
+and the app posts it with the device's fields (`POST /api/sign-in/account` with the body of
+`POST /api/sign-in` and `"grant"`, which needs no token). The host has toodo.dev use the
+grant up with its machine token before the device is registered, so a grant works once,
+only here, and only for the account this machine is linked to: `403` otherwise, counted
+toward the lockout of wrong tokens, and `404` on a server without remote access. The app
+names such a device after the browser with a tag of its own (`Chrome on macOS 4k2x`), so
+two browsers of one kind do not replace each other. See
+[Signing In on Any Device](remote-access-service.md#signing-in-on-any-device). Pairing codes and signing in by pasting `web-token` are gone: `/api/pairing` and
 `/api/pairing/redeem` answer `410`.
 
 The web app asks for the access and lifetime on the sign-in screen,
@@ -807,6 +818,13 @@ carrying the id to resume from.
 The host can connect to the [Toodo relay](relay.md) to let your browser reach this server
 outside its local network without opening an inbound port.
 
+The quickest way is the install command on your account page on toodo.dev,
+`curl -fsSL https://toodo.dev/install.sh | bash -s -- --link <code>`: it installs Toodo where
+it is missing and links the machine to your account (`toodo remote connect --link <code>`),
+with no code to approve; where Toodo is already installed it only links it. From then on,
+signing in to your account on toodo.dev opens this machine on any device, with no sign-in
+command to run here (see [Devices](#devices)). Otherwise:
+
 1. In **Settings > Machines & accounts > Remote access**, turn on remote access. On a server
    whose web app you cannot open yet (no screen, no inbound port), run this in a terminal
    on the server instead:
@@ -817,9 +835,9 @@ outside its local network without opening an inbound port.
 2. Follow the link to toodo.dev on any device and sign in with your Toodo account. Check
    that the approval page shows the same code as the host, then approve this machine.
 3. Once the relay is online, open the app link shown in Settings or printed by
-   `toodo remote connect`, or scan the QR code in Settings. On the new device, follow the
-   [sign-in command](#devices) shown in the app. Run it on the server so the shared web
-   token stays there.
+   `toodo remote connect`, or scan the QR code in Settings. On the new device, choose
+   **Sign in with your toodo.dev account**, or follow the [sign-in command](#devices) shown
+   in the app and run it on the server so the shared web token stays there.
 
 The link opens the relay web app and identifies this host. The app sends its
 requests, including its event stream, over an end-to-end encrypted relay session. Web Push

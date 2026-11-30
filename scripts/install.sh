@@ -12,15 +12,22 @@
 # updates Toodo and keeps the data. Supported: Linux x86_64 and aarch64 (glibc or musl),
 # macOS x86_64 and arm64.
 #
+# With --link CODE, the code of the install command on a toodo.dev account page, it also links
+# this machine to that account (`toodo remote connect --link`), so the account reaches it from any
+# device. Where Toodo is already installed it only links it, so the command is safe to run again;
+# https://toodo.dev/install.sh runs this script of the newest Toodo 2 release with it.
+#
 # `toodo init` also sets up Dori, Toodo's executor, which is part of every install: bun, hc,
 # and omo from their own installers, omo connected to this server over MCP (needs git).
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--version latest|vX.Y.Z[-dev.N]] [--from-file TARBALL] [toodo init options]
+Usage: install.sh [--version latest|vX.Y.Z[-dev.N]] [--from-file TARBALL] [--link CODE] [toodo init options]
 
   --version VER       the release to install (default latest, the newest stable release)
+  --link CODE         link this machine to the toodo.dev account whose install command carries
+                      CODE; where Toodo is already installed, only link it
   --from-file TARBALL install a packaged release asset (TARBALL.sha256 beside it) instead
                       of downloading one, for testing scripts/package-release.sh output
   toodo init options  --port N, --listen HOST:PORT, --data-dir DIR, --no-service, --no-mcp
@@ -32,6 +39,7 @@ EOF
 release_url=${TOODO_RELEASE_URL:-https://github.com/Dubusoft/toodo/releases}
 version=latest
 from_file=
+link=
 init_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -48,6 +56,15 @@ while [ $# -gt 0 ]; do
       [ $# -ge 2 ] || { usage >&2; exit 2; }
       from_file=$2
       shift 2
+      ;;
+    --link)
+      [ $# -ge 2 ] || { usage >&2; exit 2; }
+      link=$2
+      shift 2
+      ;;
+    --link=*)
+      link=${1#--link=}
+      shift
       ;;
     --with-dori)
       # Dori is always set up; an older `dori update` still passes this.
@@ -73,6 +90,26 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 if [ "$version" != latest ] && ! [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$ ]]; then
   die "--version takes latest, vX.Y.Z, or vX.Y.Z-dev.N, got '$version'"
+fi
+if [ -n "$link" ] && ! [[ $link =~ ^[0-9a-f]{64}$ ]]; then
+  die "--link takes the code of the install command on your toodo.dev account page"
+fi
+
+# Links the installed Toodo to the account of the link code; the server must be running.
+link_installed() {
+  local installed=$1
+  "$installed" status >/dev/null 2>&1 || "$installed" start
+  log "Linking this machine to your toodo.dev account"
+  "$installed" remote connect --link "$link"
+}
+
+# A Toodo already installed whose remote command takes a link code only needs linking.
+installed=$HOME/.local/lib/toodo/bin/toodo
+if [ -n "$link" ] && [ -x "$installed" ] && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/toodo/install.json" ] \
+  && "$installed" remote --help 2>/dev/null | grep -q -- --link; then
+  log "$("$installed" --version) is already installed; it is not reinstalled"
+  link_installed "$installed"
+  exit
 fi
 
 case "$(uname -s)" in
@@ -156,3 +193,4 @@ case ":$PATH:" in
   *":$bin_dir:"*) ;;
   *) log "Add $bin_dir to PATH to run toodo (toodo status, toodo stop, toodo update)" ;;
 esac
+[ -z "$link" ] || link_installed "$installed"

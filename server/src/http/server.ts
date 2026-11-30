@@ -214,11 +214,12 @@ export function createHandler(options: RouterOptions): Handler {
     // The gate guards every `/api` path: other paths stay 404 (or the web app) rather than
     // 401, and unknown API paths are 404 behind the token instead of the web app. Starting a
     // sign-in and waiting for it are how a browser without a token gets one, so they alone are
-    // open; approving it takes the shared token.
-    if (pathname === "/api/sign-in" || pathname === "/api/sign-in/wait") {
+    // open, with a sign-in by a toodo.dev grant; approving a command's code takes the shared token.
+    if (pathname === "/api/sign-in" || pathname === "/api/sign-in/wait" || pathname === "/api/sign-in/account") {
       if (request.method !== "POST") return methodNotAllowed(["POST"]);
       const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
       if (body === null) return text(413, `Toodo API: a sign-in request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
+      if (pathname === "/api/sign-in/account") return devices.accountSignIn(gate, remoteBridge, body, connection.peer);
       return pathname === "/api/sign-in"
         ? devices.startSignIn(signIns, body, platform, commands)
         : devices.collectSignIn(services, signIns, body);

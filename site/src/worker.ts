@@ -1,6 +1,7 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
@@ -52,6 +53,30 @@ async function home(request: Request, env: Env, store: Store, handles: Handles):
   return new Response(page.body, { status: page.status, statusText: page.statusText, headers: reply });
 }
 
+/**
+ * `GET /api/v1/account/open?host=<hostId>`, a link the app's sign-in screen and the account menu follow: the account's
+ * machine at that host id, opened with a grant that signs the browser in there. A browser not signed in goes to sign
+ * in first, which opens the primary machine the same way; a host id the account does not hold goes to the account page.
+ */
+async function openHost(store: Store, request: Request, env: Env): Promise<Response> {
+  let user: User;
+  try {
+    user = await session(store, request);
+  } catch (error) { // no-excuse-ok: catch (a browser without a session signs in first)
+    if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
+    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin`);
+  }
+  const link = await grantLink(store, user.id, new URL(request.url).searchParams.get("host") ?? "");
+  return seeOther(link ?? `${env.SERVICE_ORIGIN}/account/?error=machine`, await renew(store, request));
+}
+
+function seeOther(location: string, headers = new Headers()): Response {
+  headers.set("Location", location);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Referrer-Policy", "no-referrer");
+  return new Response(null, { status: 303, headers });
+}
+
 function signInProvider(name: string): SignInProvider | null {
   return SIGN_IN_PROVIDERS.find(provider => provider === name) ?? null;
 }
@@ -88,14 +113,24 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
         const { method } = request;
 
         switch (`${method} ${route}`) {
-          case "POST /connect":
-            return json(await start(store, {
-              machine: text(await body(request), "machine", 120), origin: env.SERVICE_ORIGIN, ip,
-            }));
+          case "POST /connect": {
+            const input = await body(request);
+            const machine = text(input, "machine", 120);
+            // A link code from the account's install command approves the request for that account right away.
+            const linkedTo = input["linkCode"] === undefined ? null : await takeLinkCode(store, text(input, "linkCode", 64));
+            const started = await start(store, { machine, origin: env.SERVICE_ORIGIN, ip });
+            if (linkedTo !== null) {
+              const { handle } = await assign(store, linkedTo, env.REMOTE_SUFFIX);
+              await approve(handles, { code: started.userCode, name: handle, userId: linkedTo });
+            }
+            return json(started);
+          }
           case "POST /connect/token":
             return json(await poll(store, text(await body(request), "deviceCode", 64)));
           case "GET /account/session":
             return await accountSession(store, handles, request, env);
+          case "GET /account/open":
+            return await openHost(store, request, env);
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);
@@ -122,6 +157,14 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             store.sql("UPDATE machine_links SET host_id = NULL WHERE host_id = ? AND token_hash IS NOT ?", hostId, digest),
             store.sql("UPDATE machine_links SET host_id = ? WHERE token_hash = ? AND host_id IS NOT ?", hostId, digest, hostId),
           ]);
+          return json({ handle: row.handle });
+        }
+
+        if (method === "POST" && route === "/relay/grant") {
+          // A machine checks the grant a browser brought before it gives the browser a device token.
+          const { row, digest } = await machineHandle(store, bearer(request));
+          if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
+          await redeemGrant(store, row, digest, text(await body(request), "grant", 64));
           return json({ handle: row.handle });
         }
 
@@ -188,6 +231,9 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             case "POST /account/logout":
               await emptyBody(request);
               return await logout(store, request);
+            case "POST /account/link-code":
+              await emptyBody(request);
+              return json(await issueLinkCode(store, user.id));
             case "DELETE /account/identities/google":
             case "DELETE /account/identities/apple": {
               await emptyBody(request);

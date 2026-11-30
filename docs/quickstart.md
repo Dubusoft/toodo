@@ -48,7 +48,9 @@ toodo remote connect
 ```
 
 Open the link it prints on any device, approve the code it shows with your toodo.dev
-account, and it waits until the relay is online, then prints the app link to open.
+account, and it waits until the relay is online, then prints the app link to open. With a
+toodo.dev account, the install command on your account page does both at once: it installs
+Toodo and links the machine, and signing in to the account then opens it on any device.
 
 The sign-in screen shows a command for Linux, macOS, and Windows. Copy the one for the
 server's system and run it in a terminal on the server; it reads the server's access token

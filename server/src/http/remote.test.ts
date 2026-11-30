@@ -7,7 +7,11 @@ const VIEW: RemoteAccessView = { state: "off", service: "https://toodo.dev" };
 
 const bridge = () => {
   const ops: RemoteOp[] = [];
-  const remote: RemoteBridge = { view: () => VIEW, change: async (op) => { ops.push(op); return { state: "starting", handle: "alice", service: VIEW.service }; } };
+  const remote: RemoteBridge = {
+    view: () => VIEW,
+    change: async (op) => { ops.push(op); return { state: "starting", handle: "alice", service: VIEW.service }; },
+    redeemGrant: async () => false,
+  };
   return { ops, remote };
 };
 
@@ -44,7 +48,7 @@ describe("/api/remote", () => {
   });
 
   test("a change the service refuses answers 502 with its reason", async () => {
-    const remote: RemoteBridge = { view: () => VIEW, change: () => Promise.reject(new Error("this handle is suspended")) };
+    const remote: RemoteBridge = { view: () => VIEW, change: () => Promise.reject(new Error("this handle is suspended")), redeemGrant: async () => false };
     const reply = await change(remote, { kind: "shared" }, true, post('{"op":"connect"}'));
     expect(reply.status).toBe(502);
     expect(await reply.json()).toMatchObject({ message: "this handle is suspended" });

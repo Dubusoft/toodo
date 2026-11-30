@@ -18,8 +18,22 @@ export const HANDLE_PATTERN = /^(?=.{3,32}$)[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]$/;
 // device authorization flow: it starts a request, the owner approves it in a browser signed in
 // on toodo.dev and picks the handle, and the machine trades its device code for a machine token.
 
-/** `POST /api/v1/connect` with {@link ConnectStart}: a new sign-in request for a machine. */
-export type ConnectStart = { readonly machine: string };
+/** `POST /api/v1/connect` with {@link ConnectStart}: a new sign-in request for a machine. With a `linkCode` from
+ * {@link LinkCodeReply} the request is approved for that code's account at once, and the code is used up. */
+export type ConnectStart = { readonly machine: string; readonly linkCode?: string };
+
+/** `POST /api/v1/account/link-code` by a signed-in account: the code its install command links a machine with, once,
+ * until `expiresAt` (Unix seconds). */
+export type LinkCodeReply = { readonly linkCode: string; readonly expiresAt: number };
+
+/** `GET /api/v1/account/open?host=<hostId>` by a signed-in account: answers `303` to the app at that machine with a
+ * one-time grant (`#host=<hostId>&grant=<grant>`). The machine trades the grant with {@link GrantRedeem} before it gives
+ * the browser a device token, so signing in to the account is all a browser needs. */
+export const ACCOUNT_OPEN_PATH = "/api/v1/account/open";
+
+/** `POST /api/v1/relay/grant` with the machine token as a bearer token: uses up a grant issued to the account that
+ * holds this machine's handle for this machine's host id; 403 for any other grant. */
+export type GrantRedeem = { readonly grant: string };
 export type ConnectRequest = {
   readonly deviceCode: string;
   /** The code the owner checks on the approval page, e.g. `WDJB-MJHT`. */

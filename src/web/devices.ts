@@ -3,6 +3,7 @@
  * machine, and then keeps a token of its own, which can be revoked without touching other
  * devices.
  */
+import { ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
 import { en, type Messages } from "@/locales/en";
 import { activeServer } from "@/web/server";
 import { apiRequest, failureMessage } from "@/web/session";
@@ -82,6 +83,39 @@ export async function waitForSignIn(request: string): Promise<SignInState> {
   if (response.status === 410) return { kind: "over" };
   if (!response.ok) throw new Error(await failureMessage(response));
   return { kind: "signedIn", token: ((await response.json()) as { token: string }).token };
+}
+
+/** The toodo.dev link that opens host `hostId` for the account signed in there, with a grant that signs this browser in. */
+export function accountSignInUrl(hostId: string): string {
+  return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}?host=${hostId}`;
+}
+
+/** Signs this browser in with the grant its toodo.dev sign-in brought, as a device named `label` with `access`; returns its
+ * device token. */
+export async function signInWithAccount(grant: string, label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
+  const response = await activeServer.fetch("/api/sign-in/account", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ grant, label, scope: access.scope, expiresInDays: access.expiresInDays }),
+  });
+  if (!response.ok) throw new Error(await failureMessage(response));
+  return ((await response.json()) as { token: string }).token;
+}
+
+/** Where this browser keeps the tag that tells its account sign-ins from other browsers' of the same kind. */
+const BROWSER_TAG_KEY = "toodo-browser-tag";
+
+/**
+ * The device name of an account sign-in: the browser's kind and a tag of its own, e.g. "Chrome on macOS 4k2x". A sign-in
+ * under a device's name replaces that device, so two browsers of one kind must not share a name.
+ */
+export function accountDeviceLabel(m: Messages = en): string {
+  let tag = localStorage.getItem(BROWSER_TAG_KEY);
+  if (tag === null) {
+    tag = Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) => "abcdefghijkmnpqrstuvwxyz23456789"[byte % 32]).join("");
+    localStorage.setItem(BROWSER_TAG_KEY, tag);
+  }
+  return `${guessDeviceLabel(navigator.userAgent, m)} ${tag}`;
 }
 
 /** The query the devices list is cached under. */

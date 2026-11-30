@@ -7,14 +7,16 @@ import { join } from "node:path";
 import { RELAY_APP, type RemoteAccessView, type RemoteOp } from "../../src/lib/remote-access.ts";
 import { WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
 
-export const REMOTE_USAGE = `Usage: toodo remote connect | status | disconnect | forget
+export const REMOTE_USAGE = `Usage: toodo remote connect [--link CODE] | status | disconnect | forget
 
 Turns remote access through toodo.dev on and off from a terminal on this machine, the same switch
 as Settings > Machines & accounts > Remote access in the web app. The server must be running.
 
   connect     sign this machine in to toodo.dev and turn remote access on: prints the approval
               link and code to open on any device, then waits until the relay is online (Ctrl-C
-              stops waiting; the sign-in goes on in the server)
+              stops waiting; the sign-in goes on in the server). With --link, the code of the
+              install command on your toodo.dev account page signs it in to that account with
+              no approval; a machine already signed in only turns remote access on
   status      print what remote access is doing; exits 0 when it is on, 3 when it is not
   disconnect  turn remote access off; the machine stays signed in, so connect turns it back on
   forget      turn it off and sign this machine out of toodo.dev`;
@@ -58,7 +60,7 @@ export const describeRemote = (view: RemoteAccessView): string[] => {
 
 const isOn = (view: RemoteAccessView): boolean => view.state === "online";
 
-const ask = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp): Promise<RemoteAccessView> => {
+const ask = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp, linkCode?: string): Promise<RemoteAccessView> => {
   const tokenFile = join(server.dataDir, WEB_TOKEN_FILE);
   let token: string;
   try {
@@ -71,7 +73,7 @@ const ask = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp): Promise<
   try {
     reply = await d.fetch(url, op === undefined
       ? { headers: { authorization: `Bearer ${token}` } }
-      : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ op }) });
+      : { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ op, linkCode }) });
   } catch (e) {
     throw new Error(`the server does not answer on ${server.base} (${e instanceof Error ? e.message : String(e)}); start it first`);
   }
@@ -102,11 +104,16 @@ const waitOnline = async (d: RemoteDeps, server: RemoteServer, first: RemoteAcce
 };
 
 export const remoteCommand = async (d: RemoteDeps, server: RemoteServer, argv: readonly string[]): Promise<number> => {
-  const [op, ...extra] = argv;
-  if (extra.length > 0) throw new Error(`unexpected argument ${JSON.stringify(extra[0])}\n\n${REMOTE_USAGE}`);
+  const [op, ...options] = argv;
+  let linkCode: string | undefined;
+  if (op === "connect" && options[0]?.startsWith("--link")) {
+    linkCode = options[0] === "--link" ? options.splice(0, 2)[1] : options.splice(0, 1)[0]!.replace(/^--link=/, "");
+    if (!linkCode || linkCode.startsWith("--link")) throw new Error(`--link takes the code of the install command on your toodo.dev account page\n\n${REMOTE_USAGE}`);
+  }
+  if (options.length > 0) throw new Error(`unexpected argument ${JSON.stringify(options[0])}\n\n${REMOTE_USAGE}`);
   switch (op) {
     case "connect":
-      return waitOnline(d, server, await ask(d, server, "connect"));
+      return waitOnline(d, server, await ask(d, server, "connect", linkCode));
     case "status": {
       const view = await ask(d, server);
       for (const line of describeRemote(view)) d.log(line);

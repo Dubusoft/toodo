@@ -1,4 +1,5 @@
-import { HANDLE_PATTERN, RELAY_APP } from "../../src/lib/remote-access.ts";
+import { HANDLE_PATTERN } from "../../src/lib/remote-access.ts";
+import { grantLink } from "./account-links.ts";
 import type { AdminHandleReply, EnableReply } from "../../src/lib/remote-access.ts";
 import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
@@ -173,11 +174,14 @@ export class Handles {
     return await this.host(row) !== null;
   }
 
-  /** The link that opens the account's own Toodo, `${RELAY_APP}/#host=<hostId>`, while its handle is online; otherwise null. */
+  /**
+   * The link that opens the account's own Toodo while its handle is online, `${RELAY_APP}/#host=<hostId>&grant=<grant>`
+   * with a new grant that signs the browser in there; otherwise null.
+   */
   async home(userId: number): Promise<string | null> {
     const row = await this.store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
     const hostId = row && await this.host(row);
-    return hostId ? `${RELAY_APP}/#host=${hostId}` : null;
+    return hostId ? await grantLink(this.store, userId, hostId) : null;
   }
 
   async release(row: HandleRow): Promise<void> {

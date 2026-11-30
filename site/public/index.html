@@ -256,8 +256,7 @@
             <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the npx command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
           <div class="install-panel" role="tabpanel" id="panel-script" aria-labelledby="tab-script" hidden>
-            <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>tag=$(curl -fsSL https://api.github.com/repos/Dubusoft/toodo/releases | grep -o '"tag_name": *"v2[^"]*"' | head -1 | cut -d'"' -f4)
-<span class="p" aria-hidden="true">$ </span>curl -fsSL "https://github.com/Dubusoft/toodo/releases/download/$tag/install.sh" | bash -s -- --version "$tag"</code></pre>
+            <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://toodo.dev/install.sh | bash</code></pre>
             <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
           <p class="install-meta">Linux (x86_64, aarch64) or macOS; Toodo does not run on Windows. npx needs Node.js 18 or later; the script needs only curl. Toodo 2 is on the dev channel until its release, so both install its newest build. Toodo runs as a systemd user service or a launchd agent. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>

@@ -44,21 +44,18 @@
       <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
         <h2 id="setup-title">Connect your machine</h2>
         <p id="setup-intro"></p>
-        <ol class="steps">
-          <li><b>Install Toodo</b><div><p>On the Linux or macOS machine that will run Toodo (x86_64 or arm64, with Node.js 18 or later), run:</p>
-            <div class="install-panel">
-              <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo@dev init</code></pre>
-              <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
-            </div>
-            <p>It installs Toodo with Dori, starts it, and prints the web app's address. Remote access needs Toodo 2, which is on the dev channel until its release; to install without Node.js, use the <a href="/#install">install script</a>. Toodo does not run on Windows.</p></div></li>
-          <li><b>Turn on remote access</b><p>Open the web app at the address the install prints, and sign in by running the command its sign-in screen shows in a terminal on that machine. In <b>Settings &gt; Machines &amp; accounts &gt; Remote access</b> (under <b>Set up Dori</b> until Dori is set up), choose <b>Turn on remote access</b>. Toodo shows a code and a link to toodo.dev.</p></li>
-          <li><b>Approve the machine</b><p>Open that link, or choose <b>Approve a machine</b> on this page and enter the code. Check that toodo.dev shows the same code, then approve. Your Toodo is then online at its link on app.toodo.dev, which Settings shows with a QR code, and signing in here opens it.</p></li>
-        </ol>
+        <p>On the Linux or macOS machine that runs Toodo (x86_64 or arm64), run:</p>
+        <div class="install-panel">
+          <pre><code id="install-link"><span class="p" aria-hidden="true">$ </span><span id="install-command">Preparing your command…</span></code></pre>
+          <button class="copy" type="button" data-copy-target="install-link" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+        </div>
+        <p>It installs Toodo with Dori and links the machine to this account. Where Toodo is already installed it only links it, so running it again is safe. Once the machine is online, signing in to this account opens it on any device, with nothing to approve there. Toodo does not run on Windows.</p>
+        <p class="setup-expiry"><span id="install-expiry"></span> <button class="btn btn--ghost" id="new-link" type="button">Show a new command</button></p>
       </section>
       <div class="card access-card" hidden id="account">
         <h2>Your handle</h2>
         <p id="signed-in"></p>
-        <p id="no-handle" hidden>No handle yet. Toodo assigns one when you approve a machine.</p>
+        <p id="no-handle" hidden>No handle yet. Toodo assigns one when you link a machine.</p>
         <section id="handle-details" aria-label="Handle details" hidden>
           <dl>
             <dt>Handle</dt><dd id="handle"></dd>
@@ -77,6 +74,7 @@
           <ul id="methods"></ul>
         </section>
         <div class="access-actions">
+          <a class="btn" id="open-link" href="/" hidden>Open your Toodo</a>
           <a class="btn btn--ghost" id="connect-link" href="/connect/">Approve a machine</a>
           <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
         </div>

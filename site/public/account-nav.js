@@ -19,7 +19,7 @@ function menu(account) {
   list.setAttribute("role", "menu");
   // A machine that does not answer would open a dead link, so the menu offers the steps that bring it online instead.
   const host = handle?.online ? handle.machines.find(machine => machine.primary)?.hostId : null;
-  if (host) list.append(link(`https://app.toodo.dev/#host=${host}`, "Open your Toodo"));
+  if (host) list.append(link(`/api/v1/account/open?host=${host}`, "Open your Toodo"));
   else list.append(link("/account/#setup", "Set up remote access"));
   list.append(link("/account/", "Account"));
   const signOut = Object.assign(document.createElement("button"), { type: "button", textContent: "Sign out", role: "menuitem" });

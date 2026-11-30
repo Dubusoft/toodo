@@ -488,7 +488,7 @@ describe("remote port", () => {
 
   test("a relay web address does not turn on public MCP or OAuth", async () => {
     const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };
-    const remote: RemoteBridge = { view: () => view, change: async () => view };
+    const remote: RemoteBridge = { view: () => view, change: async () => view, redeemGrant: async () => false };
     const server = await start({ remote });
     const metadata = () =>
       remoteFetch(server, "GET", "/.well-known/oauth-protected-resource/mcp", { host: "qa.toodo.dev" });
@@ -561,6 +561,29 @@ describe("remote port", () => {
 
     const big = await remoteFetch(server, "POST", "/api/sign-in", {}, "x".repeat(5000));
     expect(big.status).toBe(413);
+  });
+
+  test("a browser signs in with the grant of its toodo.dev sign-in once the service confirms it for this machine", async () => {
+    const asked: string[] = [];
+    const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };
+    const remote: RemoteBridge = {
+      view: () => view,
+      change: async () => view,
+      redeemGrant: async (grant) => { asked.push(grant); return grant === "a".repeat(64); },
+    };
+    const signIn = (server: TestServer, body: unknown) =>
+      remoteFetch(server, "POST", "/api/sign-in/account", { "content-type": "application/json", "cf-connecting-ip": "203.0.113.8" }, JSON.stringify(body));
+    const server = await start({ remote });
+    expect((await signIn(server, { grant: "b".repeat(64), label: "Phone" })).status).toBe(403);
+    expect((await signIn(server, { label: "Phone" })).status).toBe(400);
+    const signedIn = await signIn(server, { grant: "a".repeat(64), label: "Phone", scope: "read" });
+    expect(signedIn.status).toBe(201);
+    const { device, token } = (await signedIn.json()) as { device: { label: string; scope: string }; token: string };
+    expect(device).toMatchObject({ label: "Phone", scope: "read" });
+    expect((await remoteFetch(server, "GET", "/api/devices", { authorization: `Bearer ${token}` })).status).toBe(200);
+    expect(asked).toEqual(["b".repeat(64), "a".repeat(64)]);
+    // A server without remote access has no account to check a grant with.
+    expect((await signIn(await start(), { grant: "a".repeat(64), label: "Phone" })).status).toBe(404);
   });
 });
 

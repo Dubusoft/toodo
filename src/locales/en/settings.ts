@@ -320,6 +320,10 @@ export const settings = {
     region: "Server access",
     title: "Toodo server",
     intro: "To sign this browser in, run this command in a terminal on the server's machine. It reads the server's access token there, so nothing is pasted here, and this browser gets a sign-in of its own that you can revoke under Devices.",
+    accountIntro: "This server is linked to a toodo.dev account. Signing in to that account signs this browser in, with nothing to run on the server; you can revoke it under Devices.",
+    account: "Sign in with your toodo.dev account",
+    accountSigningIn: "Signing in with your toodo.dev account...",
+    accountFailed: (error: string) => `Signing in with your toodo.dev account did not work: ${error}`,
     platforms: {
       linux: "Linux",
       macos: "macOS",
