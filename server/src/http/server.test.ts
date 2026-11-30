@@ -421,10 +421,25 @@ describe("devices", () => {
     expect((await server.send("POST", `/api/devices/${phone.body.device.id}/revoke`, reader, {})).status).toBe(200);
     expect((await rpc("list_tasks", reader)).status).toBe(401);
 
-    // Once the laptop's 90 days are over, its token stops working and says why.
-    const later = laptop.device.expiresAt;
-    server.services.storage.setClock(() => later);
-    server.services.reader.setClock(() => later);
+    const at = (time: number) => {
+      server.services.storage.setClock(() => time);
+      server.services.reader.setClock(() => time);
+    };
+    // A request on day 60 moves the laptop's expiry to 90 days after it, so it still works
+    // once the 90 days it was registered for are over.
+    const used = laptop.device.createdAt + 60 * 86_400;
+    at(used);
+    const devices = await server.send("GET", "/api/devices", laptop.token, undefined);
+    expect(devices.body.find((device: { current: boolean }) => device.current)).toMatchObject({
+      lastSeenAt: used,
+      expiresAt: used + 90 * 86_400,
+    });
+    const lastUse = laptop.device.expiresAt;
+    at(lastUse);
+    expect((await rpc("list_tasks", laptop.token)).status).toBe(200);
+
+    // Once it goes 90 days unused, its token stops working and says why.
+    at(lastUse + 90 * 86_400);
     const expired = await server.fetch("GET", "/api/devices", { token: laptop.token });
     expect(expired.status).toBe(401);
     expect(await expired.text()).toContain("token has expired");
@@ -532,7 +547,7 @@ describe("tunnel port", () => {
     expect((await approve("AAAA-BBBB-CCCC", WEB)).status).toBe(404);
     const approved = await approve(code.toLowerCase(), WEB);
     expect(approved.status).toBe(200);
-    expect(await approved.text()).toContain('signed in "Phone" with full access and a token for 90 days');
+    expect(await approved.text()).toContain('signed in "Phone" with full access and a token that expires after 90 days unused');
     const reused = await approve(code, WEB);
     expect(reused.status).toBe(404);
     expect(await reused.text()).toContain("wrong, already used, or expired");

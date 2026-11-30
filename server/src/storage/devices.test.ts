@@ -76,6 +76,41 @@ test("a token stops working once its lifetime is over", () => {
   });
 });
 
+test("using a token moves its expiry to its lifetime after the use", () => {
+  const phone = createDevice(
+    db,
+    { label: DeviceLabel.parse("Phone"), tokenHash: PHONE, scope: "read_only", lifetimeDays: 2 },
+    1_000,
+  );
+  const used = 1_000 + DAY;
+  markDeviceSeen(db, phone.id, used);
+  expect(active(PHONE, used)).toMatchObject({ lastSeenAt: used, expiresAt: used + 2 * DAY, scope: "read_only" });
+
+  // In use, it outlives the expiry it was registered with.
+  expect(active(PHONE, 1_000 + 2 * DAY)?.id).toBe(phone.id);
+
+  // Left unused for its lifetime, it expires, and a late request does not bring it back.
+  expect(authenticateDevice(db, PHONE, used + 2 * DAY)).toMatchObject({ kind: "expired" });
+  markDeviceSeen(db, phone.id, used + 2 * DAY);
+  expect(listDevices(db)[0]).toMatchObject({ lastSeenAt: used, expiresAt: used + 2 * DAY });
+});
+
+test("seeing a token that never expires or a revoked one moves no expiry", () => {
+  const phone = add("Phone", PHONE);
+  markDeviceSeen(db, phone.id, 1_000 + DAY);
+  expect(listDevices(db)[0]).toMatchObject({ lastSeenAt: 1_000 + DAY, expiresAt: null });
+
+  const laptop = createDevice(
+    db,
+    { label: DeviceLabel.parse("Laptop"), tokenHash: LAPTOP, scope: "full", lifetimeDays: 2 },
+    1_000,
+  );
+  revokeDevice(db, laptop.id, 2_000);
+  markDeviceSeen(db, laptop.id, 1_000 + DAY);
+  expect(listDevices(db)[1]).toMatchObject({ lastSeenAt: 1_000, expiresAt: 1_000 + 2 * DAY, revokedAt: 2_000 });
+  expect(authenticateDevice(db, LAPTOP, 1_000 + DAY)).toEqual({ kind: "unknown" });
+});
+
 test("last seen moves only once it is stale", () => {
   const phone = add("Phone", PHONE);
 
@@ -122,6 +157,9 @@ test("signing in again under the same name reuses the device", () => {
   expect(active("3".repeat(64), 2_000)?.id).toBe(phone.id);
   expect(active(LAPTOP, 2_000)?.id).toBe(laptop.id);
   expect(listDevices(db)).toHaveLength(2);
+  // Its uses go by the lifetime it signed in again with.
+  markDeviceSeen(db, phone.id, 3_000);
+  expect(active("3".repeat(64), 3_000)?.expiresAt).toBe(3_000 + DAY);
 
   // A revoked device stays revoked: signing in again under its name adds a device.
   revokeDevice(db, laptop.id, 2_000);

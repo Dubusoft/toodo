@@ -227,6 +227,35 @@ describe("schema creation and migrations", () => {
     db.close();
   });
 
+  test("version 62 records the lifetime of each device token that expires", () => {
+    const db = baseline();
+    const DAY = 86_400;
+    const device = (label: string, created: number, seen: number, expires: number | null) =>
+      db.run(
+        `INSERT INTO devices (label, token_hash, created_at, last_seen_at, expires_at)
+         VALUES (?1, printf('%064d', ?2), ?3, ?4, ?5)`,
+        [label, created + seen, created, seen, expires],
+      );
+    // Registered once, 30 days: its expiry is a whole number of days after its creation.
+    device("Laptop", 1_000, 1_000 + 5 * DAY, 1_000 + 30 * DAY);
+    // Signed in again at 5_000 for 7 days, seen a day later: the days left, rounded up.
+    device("Phone", 0, 5_000 + DAY + 5, 5_000 + 7 * DAY);
+    device("Tablet", 0, 7, null);
+    // Expired long ago: one day, which it never gets to use.
+    device("Old", 0, 400, 500);
+
+    migrate(db, MIGRATIONS.slice(0, 6));
+
+    expect(schemaVersion(db)).toBe(62);
+    expect(db.query("SELECT label, expires_at, lifetime_days FROM devices ORDER BY id").all()).toEqual([
+      { label: "Laptop", expires_at: 1_000 + 30 * DAY, lifetime_days: 30 },
+      { label: "Phone", expires_at: 5_000 + 7 * DAY, lifetime_days: 6 },
+      { label: "Tablet", expires_at: null, lifetime_days: null },
+      { label: "Old", expires_at: 500, lifetime_days: 1 },
+    ]);
+    db.close();
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>
