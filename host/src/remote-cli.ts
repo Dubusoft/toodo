@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { RELAY_APP, type RemoteAccessView, type RemoteOp } from "../../src/lib/remote-access.ts";
+import { relayLink, type RemoteAccessView, type RemoteOp } from "../../src/lib/remote-access.ts";
 import { WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
 
 export const REMOTE_USAGE = `Usage: toodo remote connect [--link CODE] | status | disconnect | forget
@@ -32,11 +32,8 @@ export type RemoteDeps = {
 /** The running server: its loopback origin and its data directory, which holds the web token. */
 export type RemoteServer = { readonly base: string; readonly dataDir: string };
 
-/** The link that opens the app built for the relay at a host id, as Settings shows it (relayLink in src/web/server.ts). */
-const relayLink = (hostId: string): string => `${RELAY_APP}/#host=${hostId}`;
-
 export const describeRemote = (view: RemoteAccessView): string[] => {
-  const app = view.relayHost === undefined ? [] : [`  App link: ${relayLink(view.relayHost)} (open it on your phone or another computer)`];
+  const app = view.relayHost === undefined ? [] : [`  App link: ${relayLink(view.relayHost, view.relayApp)} (open it on your phone or another computer)`];
   switch (view.state) {
     case "off":
       return ["Remote access is off; toodo remote connect turns it on."];

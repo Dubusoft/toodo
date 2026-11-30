@@ -234,7 +234,8 @@ Layout:
   `dori/install.sh` installs both from a clone of this repository.
 - `site/`: toodo.dev static pages and the Cloudflare Worker of accounts, handles, and machine
   links, with the D1 migrations in `site/migrations/`.
-- `app/`: `app.toodo.dev`, an assets-only Cloudflare Worker that serves the web app built with
+- `app/`: `app.toodo.dev` (and `dev.toodo.dev`, its `dev` environment for hosts of the dev channel), an assets-only
+  Cloudflare Worker that serves the web app built with
   `VITE_TOODO_RELAY`, which reaches the host named by its `#host=` link through the relay
   (`src/web/server.ts`, `docs/relay.md`); see `app/README.md`.
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object

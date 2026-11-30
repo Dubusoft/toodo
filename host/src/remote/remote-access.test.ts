@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RELAY_APPS } from "../../../src/lib/remote-access.ts";
 import { RemoteAccess, STATE_FILE } from "./remote-access.ts";
 
 type Call = { readonly path: string; readonly body: unknown; readonly token: string | null };
@@ -27,7 +28,8 @@ let dataDir: string;
 beforeEach(async () => { dataDir = await mkdtemp(join(tmpdir(), "remote-access-")); });
 afterEach(async () => { await rm(dataDir, { recursive: true, force: true }); });
 
-const open = (fetcher: typeof fetch) => RemoteAccess.load({ dataDir, service: SERVICE, machine: "desk", fetch: fetcher, log: () => {} });
+const open = (fetcher: typeof fetch) =>
+  RemoteAccess.load({ dataDir, service: SERVICE, machine: "desk", relayApp: RELAY_APPS.latest, fetch: fetcher, log: () => {} });
 
 /** Resolves once `access` reaches `state`, failing after a bounded wait. Subscribe before the change that leads there. */
 function reach(access: RemoteAccess, state: string): Promise<void> {
@@ -81,7 +83,7 @@ describe("RemoteAccess", () => {
 
     expect(access.view()).toEqual({ state: "online", handle: "alice", service: SERVICE });
     expect(service.calls.map((call) => call.path)).toEqual(["/api/v1/connect", "/api/v1/connect/token", "/api/v1/connect/token", "/api/v1/remote/enable"]);
-    expect(service.calls.at(-1)).toEqual({ path: "/api/v1/remote/enable", body: {}, token: "machine-token" });
+    expect(service.calls.at(-1)).toEqual({ path: "/api/v1/remote/enable", body: { app: RELAY_APPS.latest }, token: "machine-token" });
     expect(access.relayToken()).toBe("machine-token");
     const saved = join(dataDir, STATE_FILE);
     expect((await stat(saved)).mode & 0o777).toBe(0o600);
@@ -101,15 +103,16 @@ describe("RemoteAccess", () => {
     expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: true });
   });
 
-  test("names the relay host id while remote access is on, and not once it is off", async () => {
+  test("names the relay host id and its channel's app while remote access is on, and not once it is off", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
     const service = fakeService({ "/api/v1/remote/enable": [{ body: ENABLED }], "/api/v1/remote/disable": [{ body: { ok: true } }] });
     const access = await RemoteAccess.load({
       dataDir, service: SERVICE, machine: "desk", fetch: service.fetcher,
-      log: () => {}, relayHost: "abcdefghijklmnopqrstuvwxya",
+      log: () => {}, relayHost: "abcdefghijklmnopqrstuvwxya", relayApp: RELAY_APPS.dev,
     });
     await access.resume();
-    expect(access.view()).toMatchObject({ state: "online", relayHost: "abcdefghijklmnopqrstuvwxya" });
+    expect(access.view()).toMatchObject({ state: "online", relayHost: "abcdefghijklmnopqrstuvwxya", relayApp: "https://dev.toodo.dev" });
+    expect(service.calls[0]?.body).toEqual({ app: "https://dev.toodo.dev" });
     expect(await access.change("disconnect")).not.toHaveProperty("relayHost");
   });
 
@@ -143,7 +146,7 @@ describe("RemoteAccess", () => {
     }) as typeof fetch;
     const lines: string[] = [];
     const access = await RemoteAccess.load({
-      dataDir, service: SERVICE, machine: "desk", fetch: fetcher,
+      dataDir, service: SERVICE, machine: "desk", relayApp: RELAY_APPS.latest, fetch: fetcher,
       log: (line) => { lines.push(line.split(" ")[0] ?? ""); }, retryMs: 1,
     });
 

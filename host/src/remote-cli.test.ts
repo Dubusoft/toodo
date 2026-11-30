@@ -82,6 +82,15 @@ describe("toodo remote status and disconnect", () => {
     expect(off.out()).toContain("signed in as alice");
   });
 
+  test("status prints the app link of the host's channel, and app.toodo.dev for a host that names none", async () => {
+    const dev = setup(ONLINE, [{ ...ONLINE, relayApp: "https://dev.toodo.dev" }]);
+    expect(await remoteCommand(dev.deps, dev.server, ["status"])).toBe(0);
+    expect(dev.out()).toContain("App link: https://dev.toodo.dev/#host=h1 ");
+    const old = setup(ONLINE, [ONLINE]);
+    expect(await remoteCommand(old.deps, old.server, ["status"])).toBe(0);
+    expect(old.out()).toContain("App link: https://app.toodo.dev/#host=h1 ");
+  });
+
   test("disconnect posts the change and prints the new state", async () => {
     const t = setup({ state: "stopped", handle: "alice", service: SERVICE });
     expect(await remoteCommand(t.deps, t.server, ["disconnect"])).toBe(0);
