@@ -26,7 +26,8 @@ import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { alertReasons, diskGuardPath, type GuardState, guardTick, type HostSample, memIsLow, sampleHost } from "./host-guard.ts";
 import { type Lane, statusOf } from "./registry.ts";
-import { AutoUpdate, doriRepoOf, noteDevMerge } from "./auto-update.ts";
+import { AutoUpdate, doriRepoOf, noteDevMerge, releaseUpdates } from "./auto-update.ts";
+import { releaseInstallOf } from "./update.ts";
 import { type GuardMachine, listGuardMachines, loadMachineGuardState, machineGuardTick, saveMachineGuardState } from "./remote-guard.ts";
 
 import { doriBun, run, type Runner, setDefaultRunTimeout } from "./run.ts";
@@ -246,9 +247,13 @@ export const supervisorSweeps = (
   // runner label (the machine it serves as value), instead of one warning per lane and sweep every round.
   const admitted = (machine?: string): boolean => deps.ops.connected(machine);
   const unavailable = new Map<string, string | undefined>();
+  // A Toodo release (dori-src/ beside bin/toodo, no checkout) follows its npm channel instead of dori's merges.
+  const release = releaseInstallOf(join(PACKAGE_DIR, "..", "..", "..", ".."), process.env);
   const autoUpdate = new AutoUpdate({
     stateDir: deps.config.stateDir, run: deps.run, now: deps.clock.now, env: process.env, log: (line) => { console.error(line); },
-    command: [doriBun(), join(PACKAGE_DIR, "src", "cli.ts"), "update", "--dev"],
+    platform: process.platform,
+    command: [doriBun(), join(PACKAGE_DIR, "src", "cli.ts"), "update", ...(release ? [] : ["--dev"])],
+    ...(release ? { release: releaseUpdates(deps.run, release.bundle) } : {}),
   });
   return [
     ["snapshot", async (emit) => {
@@ -316,7 +321,8 @@ export const supervisorSweeps = (
     // The size trigger runs every round in its own unit, so a failing daily check never costs its urgent line.
     ["memory-size", async () => memorySizeTrigger(deps, home)],
     ["memory", async () => memorySweep(deps, home)],
-    // `dori update --dev` after a merge of dori's own repo into dev, in its own unit on the next pass, whatever lanes are open.
+    // `dori update --dev` after a merge of dori's own repo into dev (a release: `dori update` once npm has a newer version
+    // of its channel), in its own unit on the next pass, whatever lanes are open.
     ["auto-update", async (emit) => {
       await autoUpdate.tick(emit);
       return [];

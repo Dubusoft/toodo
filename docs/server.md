@@ -126,7 +126,16 @@ in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and 
 until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
 remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
 `dori update` on a release install installs the newest release with its install.sh
-(`--dev` takes prereleases too).
+(`--dev` takes prereleases too); installed with npm (the global `@dubusoft/toodo` is the
+version the release runs), it runs `npm install -g @dubusoft/toodo@<version>` of the
+`latest` dist-tag (`--dev`: `dev`) and that version's `toodo init` instead, and never
+moves to an older version. The supervisor updates a release by itself: every 5 minutes
+it asks npm for the newest version of the release's channel (`dev` for a `-dev` version,
+else `latest`), and when it is newer runs that `dori update` outside the service (the
+systemd user unit `dori-auto-update` on Linux, the launchd job of that label on macOS,
+logging to `~/.dori/state/auto-update.log`), whatever lanes are open. The lead gets
+`AUTO_UPDATE_DONE` or `AUTO_UPDATE_FAILED`; a version that failed is not tried again
+until a newer one is published.
 
 A source checkout of this repository runs Dori too (see
 [dori/README.md](../dori/README.md)), and Toodo with it ([host.md](host.md)).

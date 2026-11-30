@@ -1,33 +1,45 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 
+import type { UpdateCheck } from "../../../../../src/lib/api.ts";
+import { channelOf, checkUpdate, PACKAGE } from "../../../../../server/src/commands/updates.ts";
 import { isRecord, readJsonState, replaceFileAtomic } from "./durable-write.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
-import type { Runner } from "./run.ts";
+import type { Ran, Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { oneLine } from "./line-text.ts";
+import { bundleVersion } from "./update.ts";
 
 /**
- * Automatic `dori update --dev` after the supervisor merges a PR of dori's own repo into dev. The merge only records
- * itself (noteDevMerge, a list in <stateDir>/auto-update.json, so merges in a row become one run); the supervisor's
- * auto-update sweep (AutoUpdate.tick) starts the update on its next pass, whatever lanes are open: nothing the update
- * restarts stops a lane (the lanes run in hc, apart from the supervisor and the runners; lane CLI calls retry the lane
- * socket through a restart and runner events replay from the runner's outbox), so it does not wait for them.
- * The update restarts the supervisor, so it never runs inline: it runs as the transient user unit dori-auto-update
- * (`systemd-run --user`), outside the supervisor's cgroup, and writes its exit code and log lines to
- * <stateDir>/auto-update-result.json. The supervisor that reads that file (usually the restarted one) reports it: digest
- * AUTO_UPDATE_DONE on exit 0, urgent AUTO_UPDATE_FAILED on anything else, a unit that could not start, or one that ended
- * without a result.
+ * The supervisor's automatic `dori update`. A checkout updates after the supervisor merges a PR of dori's own repo into
+ * dev: the merge only records itself (noteDevMerge, a list in <stateDir>/auto-update.json, so merges in a row become one
+ * run). A Toodo release install merges nothing into itself, so it asks npm instead: every RELEASE_CHECK_MS the sweep
+ * compares the release's version with the newest one of its channel (dist-tag `dev` for a prerelease, else `latest`)
+ * and records a newer one as `@dubusoft/toodo@<version>`, once per version (`tried`), so a failed update waits for the
+ * next version instead of failing every check. The supervisor's auto-update sweep (AutoUpdate.tick) starts the update
+ * on its next pass, whatever lanes are open: nothing the update restarts stops a lane (the lanes run in hc, apart from
+ * the supervisor and the runners; lane CLI calls retry the lane socket through a restart and runner events replay from
+ * the runner's outbox), so it does not wait for them.
+ * The update restarts the supervisor, so it never runs inline: it runs outside the supervisor's service, as the
+ * transient user unit dori-auto-update (`systemd-run --user`) on Linux and as the one-shot launchd job of that label on
+ * macOS, and writes its exit code and log lines to <stateDir>/auto-update-result.json. The supervisor that reads that
+ * file (usually the restarted one) reports it: digest AUTO_UPDATE_DONE on exit 0, urgent AUTO_UPDATE_FAILED on anything
+ * else, a unit that could not start, or one that ended without a result.
  */
 export const AUTO_UPDATE_UNIT = "dori-auto-update";
 export const AUTO_UPDATE_STATE = "auto-update.json";
 export const AUTO_UPDATE_RESULT = "auto-update-result.json";
+/** Where the macOS job's output goes (launchd keeps no journal of it). */
+export const AUTO_UPDATE_LOG = "auto-update.log";
+/** How often a release install asks npm for a newer version of its channel. */
+export const RELEASE_CHECK_MS = 5 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
 export const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
 /**
  * The GitHub tokens the update's `git fetch` of the private repo authenticates with (through gh's credential helper),
  * when the supervisor has them. They go to systemd-run by name only, so it copies each value from its own environment
- * and no token appears in its argv.
+ * and no token appears in its argv. The macOS job gets none: a launchd job takes its environment from a file, and the
+ * release update it runs there fetches nothing private.
  */
 export const AUTO_UPDATE_TOKEN_ENV = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
 const UNIT_RUNNING = new Set(["active", "activating", "deactivating", "reloading"]);
@@ -35,10 +47,12 @@ const UNIT_RUNNING = new Set(["active", "activating", "deactivating", "reloading
 export type AutoUpdateEmit = (line: string, id: string, meta?: EventMeta) => Promise<void>;
 
 export type AutoUpdateState = {
-  /** Merges (`owner/repo#N`) not yet covered by a started update. */
+  /** Merges (`owner/repo#N`) or release versions (`@dubusoft/toodo@<version>`) not yet covered by a started update. */
   readonly pending?: readonly string[];
-  /** The update started for these merges, still waiting for its result. */
+  /** The update started for these, still waiting for its result. */
   readonly running?: { readonly at: number; readonly merges: readonly string[] };
+  /** The newest release version an update was started for; a check that finds it again records nothing. */
+  readonly tried?: string;
 };
 export type UpdateResult = { readonly at: number; readonly code: number; readonly lines: readonly string[] };
 
@@ -46,12 +60,17 @@ const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((s)
 const isState = (v: unknown): v is AutoUpdateState =>
   isRecord(v) &&
   (v.pending === undefined || isStrings(v.pending)) &&
-  (v.running === undefined || (isRecord(v.running) && typeof v.running.at === "number" && isStrings(v.running.merges)));
+  (v.running === undefined || (isRecord(v.running) && typeof v.running.at === "number" && isStrings(v.running.merges))) &&
+  (v.tried === undefined || typeof v.tried === "string");
 const isResult = (v: unknown): v is UpdateResult =>
   isRecord(v) && typeof v.at === "number" && typeof v.code === "number" && isStrings(v.lines);
 const writeJson = (path: string, value: unknown): void => {
   replaceFileAtomic(path, `${JSON.stringify(value)}\n`, 0o666);
 };
+/** The state with no run waiting for its result, rebuilt from the fields read here so keys of older supervisors drop. */
+const idle = (state: AutoUpdateState): AutoUpdateState => ({
+  pending: state.pending ?? [], ...(state.tried === undefined ? {} : { tried: state.tried }),
+});
 
 /** A corrupt state file is moved aside and read as empty: merges it held wait for the next noted one. */
 export const readAutoUpdateState = (stateDir: string): AutoUpdateState =>
@@ -77,20 +96,116 @@ export const doriRepoOf = async (run: Runner, packageDir: string): Promise<strin
   return r.code === 0 ? githubRepoOf(r.out) : undefined;
 };
 
+/** The pending entry of a release version, and the version of such an entry (undefined for a merge). */
+const releaseRef = (version: string): string => `${PACKAGE}@${version}`;
+const releaseVersionOf = (ref: string): string | undefined => (ref.startsWith(`${PACKAGE}@`) ? ref.slice(PACKAGE.length + 1) : undefined);
+
+/** What a Toodo release install's supervisor checks for a newer version with. */
+export type ReleaseUpdates = {
+  /** The version the release runs (its bin/toodo --version), undefined when it prints none. */
+  readonly installed: () => Promise<string | undefined>;
+  /** The newest version of the channel of `installed` on npm (server/src/commands/updates.ts checkUpdate). */
+  readonly check: (installed: string) => Promise<UpdateCheck>;
+};
+
+/** The release updates of the bundle at `bundle`: its toodo's version against the npm registry's dist-tags. */
+export const releaseUpdates = (run: Runner, bundle: string): ReleaseUpdates => ({
+  installed: () => bundleVersion(run, bundle),
+  check: (installed) => checkUpdate(installed),
+});
+
 export type AutoUpdateDeps = {
   readonly stateDir: string;
   readonly run: Runner;
   readonly now: () => number;
-  /** The update command the unit runs, before `--result <path>` (e.g. bun, cli.ts, update, --dev). */
+  /**
+   * The update command the unit runs, before `--result <path>` (e.g. bun, cli.ts, update, --dev). A release's run gets
+   * `--dev` after it when the version it installs is a prerelease.
+   */
   readonly command: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log: (line: string) => void;
+  /** The platform the unit runs on: `darwin` starts a launchd job, anything else a systemd unit. */
+  readonly platform: string;
+  /** Set for a Toodo release install, which checks npm instead of waiting for merges. */
+  readonly release?: ReleaseUpdates;
+};
+
+/** How the update runs outside the supervisor: whether it still runs, how to start it, and where its log is. */
+type Launcher = {
+  readonly running: () => Promise<boolean>;
+  readonly start: (argv: readonly string[]) => Promise<Ran>;
+  readonly log: string;
+};
+
+const systemdLauncher = (d: AutoUpdateDeps): Launcher => ({
+  running: async () => UNIT_RUNNING.has((await d.run(["systemctl", "--user", "is-active", AUTO_UPDATE_UNIT], { timeoutMs: 10_000 })).out.trim()),
+  start: (argv) => d.run([
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet",
+    ...AUTO_UPDATE_ENV.flatMap((name) => d.env[name] !== undefined ? [`--setenv=${name}=${d.env[name]}`] : []),
+    ...AUTO_UPDATE_TOKEN_ENV.flatMap((name) => d.env[name] ? [`--setenv=${name}`] : []),
+    "--", ...argv,
+  ], { timeoutMs: 30_000 }),
+  log: `journalctl --user -u ${AUTO_UPDATE_UNIT}`,
+});
+
+const xml = (value: string): string => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** The launchd job that runs `argv` once when it is bootstrapped, with the supervisor's environment, logging to `log`. */
+export const renderAutoUpdatePlist = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, log: string): string => [
+  `<?xml version="1.0" encoding="UTF-8"?>`,
+  `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
+  `<plist version="1.0">`,
+  `<dict>`,
+  `  <key>Label</key><string>${AUTO_UPDATE_UNIT}</string>`,
+  `  <key>ProgramArguments</key><array>${argv.map((a) => `<string>${xml(a)}</string>`).join("")}</array>`,
+  `  <key>EnvironmentVariables</key><dict>`,
+  ...AUTO_UPDATE_ENV.flatMap((name) => env[name] !== undefined ? [`    <key>${name}</key><string>${xml(env[name])}</string>`] : []),
+  `  </dict>`,
+  `  <key>RunAtLoad</key><true/>`,
+  `  <key>StandardOutPath</key><string>${xml(log)}</string>`,
+  `  <key>StandardErrorPath</key><string>${xml(log)}</string>`,
+  `</dict>`,
+  `</plist>`,
+  ``,
+].join("\n");
+
+/**
+ * The macOS job: a plist in the state dir bootstrapped into the user's GUI domain (the user domain when no GUI session
+ * exists, as the runner's install does), apart from the agent that runs the supervisor, so `toodo init` stopping that
+ * agent leaves the update running. It runs once (no KeepAlive) and stays loaded as not running; the next start boots
+ * the finished one out first.
+ */
+const launchdLauncher = (d: AutoUpdateDeps): Launcher => {
+  const uid = process.getuid?.() ?? 0;
+  let chosen: Promise<string> | undefined;
+  const domain = (): Promise<string> => (chosen ??= d.run(["launchctl", "print", `gui/${uid}`], { timeoutMs: 10_000 })
+    .then((r) => (r.code === 0 ? `gui/${uid}` : `user/${uid}`)));
+  const log = join(d.stateDir, AUTO_UPDATE_LOG);
+  return {
+    running: async () => {
+      const r = await d.run(["launchctl", "print", `${await domain()}/${AUTO_UPDATE_UNIT}`], { timeoutMs: 10_000 });
+      return r.code === 0 && /^\s*state = running$/m.test(r.out);
+    },
+    start: async (argv) => {
+      const plist = join(d.stateDir, `${AUTO_UPDATE_UNIT}.plist`);
+      replaceFileAtomic(plist, renderAutoUpdatePlist(argv, d.env, log), 0o600);
+      const target = await domain();
+      await d.run(["launchctl", "bootout", `${target}/${AUTO_UPDATE_UNIT}`], { timeoutMs: 30_000 });
+      return d.run(["launchctl", "bootstrap", target, plist], { timeoutMs: 30_000 });
+    },
+    log,
+  };
 };
 
 const STOP_LINE = /^(UPDATE_FAILED|UPDATE_STASH_CONFLICT|UPDATE_NOT_FAST_FORWARD)\b/;
 
+/** Where a failed run's log is and what to run by hand, as the lead gets them. */
+type Hints = { readonly log: string; readonly hand: string };
+const CHECKOUT_HINTS: Hints = { log: `journalctl --user -u ${AUTO_UPDATE_UNIT}`, hand: "dori update --dev" };
+
 /** The line the lead gets for a finished run. */
-export const autoUpdateLine = (result: UpdateResult, merges: readonly string[]): string => {
+export const autoUpdateLine = (result: UpdateResult, merges: readonly string[], hints: Hints = CHECKOUT_HINTS): string => {
   const after = merges.length ? merges.join(", ") : "an earlier merge";
   const summary = result.lines.find((l) => l.startsWith("UPDATE_SUMMARY "));
   if (result.code === 0) {
@@ -98,7 +213,7 @@ export const autoUpdateLine = (result: UpdateResult, merges: readonly string[]):
     return oneLine(`AUTO_UPDATE_DONE after ${after}: ${[head, summary].filter(Boolean).join("; ") || "exit 0"}`, 300);
   }
   const why = result.lines.find((l) => STOP_LINE.test(l)) ?? summary ?? result.lines.at(-1) ?? "no output";
-  return oneLine(`AUTO_UPDATE_FAILED exit ${result.code} after ${after}: ${why}; log: journalctl --user -u ${AUTO_UPDATE_UNIT}; run dori update --dev by hand once fixed`, 300);
+  return oneLine(`AUTO_UPDATE_FAILED exit ${result.code} after ${after}: ${why}; log: ${hints.log}; run ${hints.hand} by hand once fixed`, 300);
 };
 
 /** The merges still pending once `covered` are taken by a run. */
@@ -106,7 +221,14 @@ const rest = (state: AutoUpdateState, covered: readonly string[]): readonly stri
 
 /** The supervisor's side of the automatic update; one per supervisor process. */
 export class AutoUpdate {
-  constructor(private readonly d: AutoUpdateDeps) {}
+  private readonly launcher: Launcher;
+  private readonly hints: Hints;
+  private lastCheck = -Infinity;
+
+  constructor(private readonly d: AutoUpdateDeps) {
+    this.launcher = d.platform === "darwin" ? launchdLauncher(d) : systemdLauncher(d);
+    this.hints = { log: this.launcher.log, hand: d.release ? "toodo update" : "dori update --dev" };
+  }
 
   private get statePath(): string { return join(this.d.stateDir, AUTO_UPDATE_STATE); }
   private get resultPath(): string { return join(this.d.stateDir, AUTO_UPDATE_RESULT); }
@@ -118,56 +240,69 @@ export class AutoUpdate {
     return next;
   }
 
-  private async unitRunning(): Promise<boolean> {
-    const r = await this.d.run(["systemctl", "--user", "is-active", AUTO_UPDATE_UNIT], { timeoutMs: 10_000 });
-    return UNIT_RUNNING.has(r.out.trim());
-  }
-
   /** Reports a result the unit left, if any, and forgets its run. Returns the state as it now stands. */
   private async report(state: AutoUpdateState, emit: AutoUpdateEmit): Promise<AutoUpdateState> {
     // A corrupt result is moved aside; a run waiting on it then ends as AUTO_UPDATE_FAILED without a result.
     const result = readJsonState(this.resultPath, "AUTO_UPDATE_RESULT", isResult, "no update result");
     if (!result) return state;
     // Journaled before the files change: a crash in between re-emits the same id, which the journal dedupes.
-    await emit(autoUpdateLine(result, state.running?.merges ?? []), `auto-update:${result.at}`);
-    const next = this.save((s) => ({ pending: s.pending ?? [] }));
+    await emit(autoUpdateLine(result, state.running?.merges ?? [], this.hints), `auto-update:${result.at}`);
+    const next = this.save(idle);
     rmSync(this.resultPath, { force: true });
     return next;
+  }
+
+  /** A release install records the newest version of its channel when it is newer and no update was tried for it. */
+  private async checkRelease(state: AutoUpdateState): Promise<AutoUpdateState> {
+    const release = this.d.release;
+    if (!release || this.d.now() - this.lastCheck < RELEASE_CHECK_MS) return state;
+    this.lastCheck = this.d.now();
+    const installed = await release.installed();
+    if (installed === undefined) {
+      this.d.log("AUTO_UPDATE_CHECK_FAILED the release's toodo --version printed no version");
+      return state;
+    }
+    const check = await release.check(installed);
+    if (check.error !== null) this.d.log(`AUTO_UPDATE_CHECK_FAILED ${check.error}`);
+    if (!check.newer || check.latest === null || check.latest === state.tried) return state;
+    const ref = releaseRef(check.latest);
+    if (state.pending?.includes(ref)) return state;
+    this.d.log(`AUTO_UPDATE_NEWER ${PACKAGE} ${installed} -> ${check.latest} (${check.channel})`);
+    return this.save((s) => ({ ...idle(s), pending: [...rest(s, [ref]), ref] }));
   }
 
   async tick(emit: AutoUpdateEmit): Promise<void> {
     const d = this.d;
     let state = await this.report(readAutoUpdateState(d.stateDir), emit);
     if (state.running) {
-      if (await this.unitRunning()) return;
+      if (await this.launcher.running()) return;
       // The unit may have written its result and exited since the first read.
       state = await this.report(state, emit);
       if (state.running) {
-        await emit(`AUTO_UPDATE_FAILED after ${state.running.merges.join(", ")}: unit ${AUTO_UPDATE_UNIT} ended without a result; log: journalctl --user -u ${AUTO_UPDATE_UNIT}; run dori update --dev by hand`, `auto-update-lost:${state.running.at}`);
-        state = this.save((s) => ({ pending: s.pending ?? [] }));
+        await emit(`AUTO_UPDATE_FAILED after ${state.running.merges.join(", ")}: unit ${AUTO_UPDATE_UNIT} ended without a result; log: ${this.hints.log}; run ${this.hints.hand} by hand`, `auto-update-lost:${state.running.at}`);
+        state = this.save(idle);
       }
     }
+    state = await this.checkRelease(state);
     const merges = state.pending ?? [];
     if (!merges.length) return;
+    // A release run installs the newest version it covers; it tracks the dev channel when that version is a prerelease.
+    const target = merges.map(releaseVersionOf).filter((v): v is string => v !== undefined).at(-1);
+    const tried = target === undefined ? {} : { tried: target };
     // A unit already running (started just before a crash that lost its record) covers these merges.
-    if (await this.unitRunning()) {
-      this.save((s) => ({ pending: rest(s, merges), running: { at: d.now(), merges } }));
+    if (await this.launcher.running()) {
+      this.save((s) => ({ ...idle(s), pending: rest(s, merges), running: { at: d.now(), merges }, ...tried }));
       return;
     }
-    const env = [
-      ...AUTO_UPDATE_ENV.flatMap((name) => d.env[name] !== undefined ? [`--setenv=${name}=${d.env[name]}`] : []),
-      ...AUTO_UPDATE_TOKEN_ENV.flatMap((name) => d.env[name] ? [`--setenv=${name}`] : []),
-    ];
     const at = d.now();
-    const started = await d.run([
-      "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...env, "--", ...d.command, "--result", this.resultPath,
-    ], { timeoutMs: 30_000 });
+    const argv = [...d.command, ...(target !== undefined && channelOf(target) === "dev" ? ["--dev"] : []), "--result", this.resultPath];
+    const started = await this.launcher.start(argv);
     if (started.code !== 0) {
-      await emit(oneLine(`AUTO_UPDATE_FAILED after ${merges.join(", ")}: systemd-run exit ${started.code}: ${started.err || started.out}; run dori update --dev by hand`, 300), `auto-update-start:${at}`);
-      this.save((s) => ({ pending: rest(s, merges) }));
+      await emit(oneLine(`AUTO_UPDATE_FAILED after ${merges.join(", ")}: ${d.platform === "darwin" ? "launchctl bootstrap" : "systemd-run"} exit ${started.code}: ${started.err || started.out}; run ${this.hints.hand} by hand`, 300), `auto-update-start:${at}`);
+      this.save((s) => ({ ...idle(s), pending: rest(s, merges), ...tried }));
       return;
     }
-    this.save((s) => ({ pending: rest(s, merges), running: { at, merges } }));
+    this.save((s) => ({ ...idle(s), pending: rest(s, merges), running: { at, merges }, ...tried }));
     d.log(`AUTO_UPDATE_STARTED unit=${AUTO_UPDATE_UNIT} after ${merges.join(", ")}`);
   }
 }
