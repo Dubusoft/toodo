@@ -144,9 +144,9 @@ function Lane({ lane }: { lane: SupervisorLane }) {
 }
 
 /**
- * Dori's state, quota, and working lanes with their recent screens: what Discord's `/status`
- * and `/quota` show, from the supervisor's latest snapshot. It follows the snapshots only while
- * `active` (shown), since the supervisor reads screens and quota only for an open panel.
+ * Dori's state and working lanes with their recent screens: what Discord's `/status` shows, from
+ * the supervisor's latest snapshot; its quota is the account menu's Usage. It follows the
+ * snapshots only while `active` (shown), since the supervisor reads screens only for an open panel.
  */
 export function SupervisorStatusPanel({ active }: { active: boolean }) {
   const m = useMessages();
@@ -180,10 +180,6 @@ export function SupervisorStatusPanel({ active }: { active: boolean }) {
         {(stale ? t.stale : t.updated)(age(now - snapshot.at, t))}
         {error !== null && ` ${error}`}
       </p>
-      <div className="flex flex-col gap-2">
-        <h4 className="font-medium">{t.quota}</h4>
-        <Quota quota={snapshot.quota} />
-      </div>
       <div className="flex flex-col gap-2">
         <h4 className="font-medium">{t.lanes(lanes.length)}</h4>
         {lanes.length === 0 ? (

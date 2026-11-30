@@ -4,16 +4,14 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, Server, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
-import { AppLanguageSettingField } from "@/components/app-language-setting";
 import { ArchivePanel } from "@/components/archive-panel";
 import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { DoriLanguageSettingField, TimeZoneSettingField, useDoriConnected } from "@/components/dori-config-panel";
+import { TimeZoneSettingField, useDoriConnected } from "@/components/dori-config-panel";
 import { DoriPanel } from "@/components/dori-panel";
 import { MachinesPanel } from "@/components/machines-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { Button, IconButton } from "@/components/button";
 import { commands, type UpdateCheck } from "@/lib/bindings";
 import { fill, useMessages } from "@/lib/i18n";
@@ -92,12 +90,7 @@ function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefi
   const voiceAutoSend = useVoiceAutoSend();
   return (
     <section aria-label={m.settings.sections.general} className="break-words-keep flex flex-col gap-5 text-sm">
-      <AppLanguageSettingField />
-      <DoriLanguageSettingField />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">{m.settings.theme}</span>
-        <ThemeToggle />
-      </div>
+      <p className="text-muted-foreground">{m.settings.inAccountMenu}</p>
       <TimeZoneSettingField />
       {voiceInputSupported() && (
         <CheckboxInput

@@ -4,7 +4,6 @@ import { SchedulesPanel } from "@/components/schedules-panel";
 import { STALE_AFTER_MS, age, useNow } from "@/components/supervisor-status-panel";
 import type { DoriConfigEntry } from "@/lib/dori-config";
 import { useMessages } from "@/lib/i18n";
-import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { supervisorDown, useHostSupervisor } from "@/web/host-status";
 import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
@@ -12,20 +11,8 @@ import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 const FIRST_REPORT_WAIT_MS = 30_000;
 
 /**
- * The highest percentage used of any account's window, or null when none was read. An older supervisor sends the
- * text alone, whose highest percentage stands in ("5h 12% · 7d 40%" is 40).
- */
-export function highestUsage(quota: SupervisorStatusSnapshot["quota"]): number | null {
-  if (quota === null || "error" in quota) return null;
-  const percents =
-    quota.accounts?.flatMap((account) => account.windows.map((window) => window.usedPct)) ??
-    [...quota.text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((match) => Number(match[1]));
-  return percents.length === 0 ? null : Math.round(Math.max(...percents));
-}
-
-/**
- * Dori at a glance: whether it reports, its highest usage, and the working lanes. The full
- * status, quota, and lane screens are in Advanced. It follows the status only while `active`.
+ * Dori at a glance: whether it reports and the working lanes. Its usage is in the account menu, and
+ * the full status and lane screens are in Advanced. It follows the status only while `active`.
  */
 function StatusSummary({ active }: { active: boolean }) {
   const m = useMessages();
@@ -59,7 +46,6 @@ function StatusSummary({ active }: { active: boolean }) {
     );
   }
   const stale = now - snapshot.at > STALE_AFTER_MS;
-  const usage = highestUsage(snapshot.quota);
   const lanes = workingLanes(snapshot);
   return (
     <div className="flex flex-col gap-1.5">
@@ -67,9 +53,7 @@ function StatusSummary({ active }: { active: boolean }) {
         <span className={stale ? "font-medium text-destructive" : "font-medium"}>{stale ? t.unresponsive : t.healthy}</span>
         <span className="text-muted-foreground">{t.lastReport(age(now - snapshot.at, units))}</span>
       </p>
-      <p className="text-muted-foreground">
-        {[usage === null ? null : t.usage(usage), lanes.length === 0 ? t.noLanes : t.lanes(lanes.length)].filter(Boolean).join(" · ")}
-      </p>
+      <p className="text-muted-foreground">{lanes.length === 0 ? t.noLanes : t.lanes(lanes.length)}</p>
       {lanes.length > 0 && (
         <details>
           <summary className="cursor-pointer text-muted-foreground">{t.viewLanes}</summary>

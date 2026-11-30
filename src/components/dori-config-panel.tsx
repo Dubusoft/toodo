@@ -115,29 +115,34 @@ export function ChoiceSetting({
 }
 
 /**
- * Dori's language. The app's screens follow it only while no App language is set, so before the
- * first change the App language is set to the one shown: the screens keep their language.
+ * Dori's language, which the account menu offers beside the App language: the languages offered, the
+ * one saved, whether it can be changed here, and `choose` to save one. Null on a server without
+ * Dori, which has no such setting. The app's screens follow it only while no App language is set,
+ * so before the first change the App language is set to the one shown: the screens keep their
+ * language.
  */
-function DoriLanguageSetting({ entry }: { entry: DoriConfigEntry }) {
+export function useDoriLanguageChoice() {
   const { locale, m } = useI18n();
   const queryClient = useQueryClient();
   const app = useAppLanguage();
+  const entry = useDoriConfig().data?.entries.find((e) => e.key === DORI_LANGUAGE_KEY);
   const keepScreens = async () => {
     queryClient.setQueryData(appLanguageKey, await commands.setAppLanguage(locale));
   };
+  const save = useSave(() => {}, app.data === null ? keepScreens : undefined);
+  if (!entry) return null;
   const options = [
     { value: UNSET, label: m.settings.languageUnset },
     ...LANGUAGES.map((l) => ({ value: l, label: m.settings.languageNames[l] })),
   ];
-  return (
-    <ChoiceSetting
-      entry={entry}
-      label={m.settings.doriLanguage}
-      description={m.settings.doriLanguageDescription}
-      options={options}
-      beforeSave={app.data === null ? keepScreens : undefined}
-    />
-  );
+  // A language set on the host that the list does not name is offered as it is, so picking leaves nothing unseen.
+  if (!options.some((option) => option.value === entry.value)) options.push({ value: entry.value, label: entry.value });
+  return {
+    options,
+    value: entry.value,
+    editable: entry.access === "edit" && !save.isPending,
+    choose: (value: string) => save.mutate({ key: entry.key, value }),
+  };
 }
 
 /**
@@ -166,16 +171,6 @@ function hint(entry: DoriConfigEntry, m: Messages): string {
   if (entry.kind === "enum") return m.settings.hintEnum(entry.values?.join(", ") ?? "");
   if (entry.kind === "bool") return m.settings.hintBool;
   return "";
-}
-
-/**
- * The Dori language setting of the General section: the language Dori writes to its owner in. A
- * server without Dori has no such setting, so nothing shows.
- */
-export function DoriLanguageSettingField() {
-  const config = useDoriConfig();
-  const language = config.data?.entries.find((e) => e.key === DORI_LANGUAGE_KEY);
-  return language ? <DoriLanguageSetting entry={language} /> : null;
 }
 
 function EntryRow({ entry }: { entry: DoriConfigEntry }) {
