@@ -412,7 +412,7 @@ describe("Chat", () => {
 
     fireEvent.click(within(waiting).getByRole("button", { name: /#8/ }));
     await waitFor(() =>
-      expect(mocked.createChatThread).toHaveBeenCalledWith({ channelId: 1, title: "#8 Task 8", taskId: 8 }),
+      expect(mocked.createChatThread).toHaveBeenCalledWith({ title: "#8 Task 8", taskId: 8 }),
     );
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 6 }, null));
   });
@@ -434,7 +434,7 @@ describe("Chat", () => {
     );
   });
 
-  it("shows decisions waiting in other threads by the way back to the list and on their channel", async () => {
+  it("shows decisions waiting in other threads by the way back to the list", async () => {
     serve([], [channel(1, "general"), channel(2, "work")], [thread(5, "Pick a plan", { channelId: 2, awaitingAt: 10 })]);
     const queryClient = renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 waiting on your decision" }));
@@ -443,7 +443,6 @@ describe("Chat", () => {
       await screen.findByRole("button", { name: "Channels, 1 waiting on your decision in other threads" }),
     ).toBeInTheDocument();
     const channels = screen.getByRole("list", { name: "Channels" });
-    expect(within(channels).getByRole("button", { name: /work/ })).toHaveTextContent("Decision");
 
     // The count opens the waiting thread, which then no longer counts as waiting elsewhere.
     fireEvent.click(screen.getByRole("button", { name: "Open the longest waiting decision (1 waiting in other threads)" }));
@@ -456,7 +455,6 @@ describe("Chat", () => {
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(5, "Pick a plan", { channelId: 2 })] });
     await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
     expect(await screen.findByRole("button", { name: "Channels" })).toBeInTheDocument();
-    expect(within(channels).getByRole("button", { name: /work/ })).not.toHaveTextContent("Decision");
   });
 
   it("moves an in-progress chat to the top when a new message arrives in it", async () => {
@@ -583,6 +581,8 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
     fireEvent.click(within(await screen.findByRole("list", { name: "Channels" })).getByRole("button", { name: /work/ }));
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ channel: 2 }, null));
+    // Its first page sets what it shows of the agent's typing, so the events come once it loaded.
+    expect(await screen.findByText("No messages yet.")).toBeInTheDocument();
     const until = Math.floor(Date.now() / 1000) + 30;
 
     act(() => announce({ payload: { place: { channel: 1 }, until } }));
@@ -832,7 +832,7 @@ describe("Chat", () => {
     expect(screen.queryByText(/ap-7-1/)).not.toBeInTheDocument();
   });
 
-  it("lists completed chats beside In progress and opens the one picked", async () => {
+  it("lists completed chats and threads that follow no task beside In progress and opens the one picked", async () => {
     serve([], undefined, [
       thread(5, "ap-7-1 lane title", { taskId: 7, lastMessage: "Merged", lastMessageAt: 20 }),
       thread(6, "Old talk", { status: "closed", closedAt: 10 }),
@@ -848,7 +848,7 @@ describe("Chat", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /^Completed/, expanded: false }));
     const past = await screen.findByRole("list", { name: "Completed" });
-    await waitFor(() => expect(within(past).getAllByRole("button").map((b) => b.textContent)).toEqual(["#7 ShipMerged", "Old talkClosed"]));
+    await waitFor(() => expect(within(past).getAllByRole("button").map((b) => b.textContent)).toEqual(["#7 ShipMerged", "Old talkClosed", "Open talk"]));
 
     fireEvent.click(within(past).getByRole("button", { name: /Old talk/ }));
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 6 }, null));

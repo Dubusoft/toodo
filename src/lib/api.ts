@@ -809,11 +809,10 @@ export type McpServerInfo = {
 	lastRejection: McpRejection | null,
 };
 
-/**  A thread to open under a channel, following a task if `taskId` is given. */
+/**  The thread of a task that has none yet, opened in the default room. */
 export type NewChatThread = {
-	channelId: ChatChannelId,
 	title: string,
-	taskId?: TaskId | null,
+	taskId: TaskId,
 };
 
 export type NewGuideline = {

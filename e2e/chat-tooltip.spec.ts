@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import { createTask, type ScratchServer } from "./server";
 
 async function box(locator: Locator) {
   const found = await locator.boundingBox();
@@ -16,20 +17,31 @@ const titles = [
   "Collect the feedback on the resizable chat from the last two weeks",
 ];
 
+/** The name a listed task's tooltip shows, `#<id> <title>`, from its item's text, which runs them together. */
+const taskName = (text: string | null) => (text ?? "").replace(/^(#\d+)/, "$1 ");
+
+/** Tasks a lane works on, which the chat lists under In progress. */
+async function startTasks(server: ScratchServer, named: readonly string[]) {
+  for (const [index, title] of named.entries()) {
+    const task = await createTask(server, { workspaceId: 1, title });
+    await server.mcp("start_task", { id: task.id, reason: "Working on it", refs: [`lane:tooltip-${index}`] });
+  }
+}
+
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test("shows a cut chat list title to the right of its item, so the items above and below stay in reach", async ({
   app,
   server,
 }, testInfo) => {
-  for (const title of titles) await server.rpc("create_chat_thread", { thread: { channelId: 1, title, taskId: null } });
+  await startTasks(server, titles);
   // Wide enough that the list shows beside the conversation.
   await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 800 })));
   await app.reload();
   await app.getByRole("button", { name: /^Open chat/ }).click();
   const chat = app.getByRole("dialog", { name: "Chat" });
   await expect.poll(async () => await chat.evaluate((element) => element.getAnimations().length)).toBe(0);
-  const list = chat.getByRole("list", { name: "Threads in #general" });
+  const list = chat.getByRole("list", { name: "In progress" });
   const items = list.getByRole("button");
   await expect(items).toHaveCount(titles.length);
 
@@ -37,7 +49,7 @@ test("shows a cut chat list title to the right of its item, so the items above a
   const at = await box(item);
   await app.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
   const tooltip = app.getByRole("tooltip");
-  await expect(tooltip).toHaveText((await item.textContent()) ?? "");
+  await expect(tooltip).toHaveText(taskName(await item.textContent()));
   await expect.poll(async () => await tooltip.evaluate((element) => element.getAnimations().length)).toBe(0);
   const tip = await box(tooltip);
   // To the right of the item, over the conversation, level with it, and over no item of the list.
@@ -60,7 +72,7 @@ test("shows a cut chat list title to the right of its item, so the items above a
     [x, y],
   );
   expect(hit).toBe(aboveTitle);
-  await expect(tooltip).toHaveText(aboveTitle);
+  await expect(tooltip).toHaveText(taskName(aboveTitle));
   await testInfo.attach("tooltip of the item above", { body: await app.screenshot(), contentType: "image/png" });
 });
 
@@ -69,8 +81,7 @@ test("shows a cut chat list title to the left of its item when there is no room 
   server,
 }, testInfo) => {
   // Long enough to be cut even when the list spans the whole chat.
-  for (const title of titles)
-    await server.rpc("create_chat_thread", { thread: { channelId: 1, title: `${title}, ${title}`, taskId: null } });
+  await startTasks(server, titles.map((title) => `${title}, ${title}`));
   // Narrow enough that the list fills the chat on its own, up against the window's right edge.
   await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 600 })));
   await app.reload();
@@ -78,7 +89,7 @@ test("shows a cut chat list title to the left of its item when there is no room 
   const chat = app.getByRole("dialog", { name: "Chat" });
   await expect.poll(async () => await chat.evaluate((element) => element.getAnimations().length)).toBe(0);
   await chat.getByRole("button", { name: "Channels" }).click();
-  const list = chat.getByRole("list", { name: "Threads in #general" });
+  const list = chat.getByRole("list", { name: "In progress" });
   const items = list.getByRole("button");
   await expect(items).toHaveCount(titles.length);
 
@@ -86,7 +97,7 @@ test("shows a cut chat list title to the left of its item when there is no room 
   const at = await box(item);
   await app.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
   const tooltip = app.getByRole("tooltip");
-  await expect(tooltip).toHaveText((await item.textContent()) ?? "");
+  await expect(tooltip).toHaveText(taskName(await item.textContent()));
   await expect.poll(async () => await tooltip.evaluate((element) => element.getAnimations().length)).toBe(0);
   const tip = await box(tooltip);
   expect(tip.right).toBeLessThanOrEqual(at.x);

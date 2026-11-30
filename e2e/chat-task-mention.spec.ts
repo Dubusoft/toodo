@@ -110,7 +110,7 @@ test("completes a task number in a task's thread", async ({ app, server }, testI
   const other = await createTask(server, { workspaceId: 1, title: "Referenced from the thread" });
   // A lane at work on the task lists it, with its thread, under In progress.
   await server.mcp("start_task", { id: task.id, reason: "Working on it", refs: ["lane:mention-menu"] });
-  await server.rpc("create_chat_thread", { thread: { channelId: 1, title: "Mention menu", taskId: task.id } });
+  await server.rpc("create_chat_thread", { thread: { title: "Mention menu", taskId: task.id } });
   // Wide enough that the list shows beside the conversation.
   await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 800 })));
   await app.reload();

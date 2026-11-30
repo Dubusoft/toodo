@@ -20,7 +20,7 @@ import {
   threadFilter,
   threadTitle,
 } from "../../commands/chat-types.ts";
-import { FIRST_CHANNEL, chatChannelId, chatMessageId, chatThreadId } from "../../domain/chat.ts";
+import { FIRST_CHANNEL, chatMessageId, chatThreadId } from "../../domain/chat.ts";
 import { taskId } from "../../domain/model.ts";
 import * as channels from "../../storage/chat-channels.ts";
 import type { LatestMessage } from "../../push/alerts.ts";
@@ -122,11 +122,7 @@ export function createThread(storage: Storage, request: ReturnType<typeof R.crea
   const title = threadTitle(request.title);
   const created = threads.createChatThread(
     storage.db,
-    {
-      channel: request.channel_id === null ? FIRST_CHANNEL : chatChannelId(request.channel_id),
-      title,
-      task: request.task_id === null ? null : taskId(request.task_id),
-    },
+    { channel: FIRST_CHANNEL, title, task: taskId(request.task_id) },
     storage.now(),
   );
   return thread(created);

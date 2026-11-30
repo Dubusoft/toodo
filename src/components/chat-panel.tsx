@@ -1144,14 +1144,12 @@ function TaskGroup({
 /**
  * The chat's places: the channels, in the order people set by dragging them (or holding one on a
  * touch screen, or Alt with an arrow key), then the tasks that need an
- * answer and the in-progress tasks a lane works on, each opening its thread. A channel shows
- * the threads under it that follow no task when it is shown; a task's thread opens from the
- * task. Threads are opened by the agent, or by opening a listed task, never by hand.
+ * answer and the in-progress tasks a lane works on, each opening its thread, and the past chats.
+ * A channel lists no threads under it: every thread follows a task, opened by the agent or by
+ * opening a listed task, never by hand.
  */
 function PlaceList({
   channels,
-  threads,
-  waiting,
   tasks,
   past,
   nameOf,
@@ -1160,9 +1158,6 @@ function PlaceList({
   onOpenTask,
 }: {
   channels: readonly ChatChannel[];
-  threads: readonly ChatThread[];
-  /** Every thread waiting on an answer, in any channel. */
-  waiting: readonly ChatThread[];
   tasks: TaskChats;
   past: readonly ChatThread[];
   nameOf: (thread: ChatThread) => string;
@@ -1172,14 +1167,10 @@ function PlaceList({
 }) {
   const m = useMessages();
   const [adding, setAdding] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
   const [showChannels, toggleChannels] = useSectionShown("channels");
   const [showInProgress, toggleInProgress] = useSectionShown("inProgress");
   const [showPast, togglePast] = useSectionShown("completed");
   const createChannel = useCreateChatChannel();
-  const loose = threads.filter((thread) => thread.taskId === null);
-  const archived = loose.filter((thread) => thread.status === "archived").length;
-  const shown = loose.filter((thread) => showArchived || thread.status !== "archived");
   const reorder = useReorderChatChannels();
   const reorderHint = useId();
   const [moved, setMoved] = useState("");
@@ -1198,9 +1189,6 @@ function PlaceList({
   const place = (channel: ChatChannel) => {
     const current = channel.id === selection.channel;
     const dragged = drag.dragging === channel.id;
-    // A folded channel shows that a thread of its own waits; task threads wait under Needs answer.
-    const waitsHere =
-      !current && waiting.some((thread) => thread.channelId === channel.id && thread.taskId === null);
     return (
       <li
         key={channel.id}
@@ -1217,7 +1205,7 @@ function PlaceList({
         <div {...drag.handleProps(channel.id)} className="select-none [-webkit-touch-callout:none]">
           <PlaceButton
             title={`#${channel.name}`}
-            className={placeItem(current && selection.thread === null, { waiting: waitsHere, unread: channel.unread > 0 })}
+            className={placeItem(current && selection.thread === null, { unread: channel.unread > 0 })}
             current={current && selection.thread === null}
             describedBy={channels.length > 1 ? reorderHint : undefined}
             onClick={() => onSelect({ channel: channel.id, thread: null })}
@@ -1228,55 +1216,10 @@ function PlaceList({
             </span>
             {!channel.push && <BellOff aria-label={m.chat.notificationsOff} className="size-3 shrink-0 text-muted-foreground" />}
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              {waitsHere && <DecisionMark />}
               <UnreadBadge count={channel.unread} />
             </span>
           </PlaceButton>
         </div>
-        {current && (
-          <div className="ml-3 flex flex-col gap-0.5 border-l pl-1">
-            <ul aria-label={m.chat.threadsIn(channel.name)} className="flex flex-col gap-0.5">
-              {shown.map((thread) => (
-                <li key={thread.id}>
-                  <PlaceButton
-                    title={thread.title}
-                    className={placeItem(selection.thread === thread.id, {
-                      waiting: awaitsAnswer(thread),
-                      unread: threadUnread(thread) > 0,
-                    })}
-                    current={selection.thread === thread.id}
-                    onClick={() => onSelect({ channel: channel.id, thread: thread.id })}
-                  >
-                    <span
-                      data-place-title
-                      className={cn("min-w-0 truncate", thread.status !== "open" && "text-muted-foreground")}
-                    >
-                      {thread.title}
-                    </span>
-                    {thread.status !== "open" && (
-                      <span className="sr-only">{m.chat.threadStatusHint(m.chat.threadStatus[thread.status])}</span>
-                    )}
-                    {thread.status === "closed" && <Lock aria-hidden className="size-3 shrink-0 text-muted-foreground" />}
-                    {thread.status === "archived" && (
-                      <Archive aria-hidden className="size-3 shrink-0 text-muted-foreground" />
-                    )}
-                    <PlaceMarks thread={thread} />
-                  </PlaceButton>
-                </li>
-              ))}
-            </ul>
-            {archived > 0 && (
-              <div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  label={showArchived ? m.chat.hideArchived : m.chat.showArchived(archived)}
-                  onClick={() => setShowArchived(!showArchived)}
-                />
-              </div>
-            )}
-          </div>
-        )}
       </li>
     );
   };
@@ -1431,14 +1374,15 @@ function PastChats({
 }
 
 /**
- * The threads whose conversation is over: closed or archived ones, and those of finished
- * tasks, the latest active first.
+ * The threads whose conversation is over: closed or archived ones, those of finished tasks, and
+ * those that follow no task (opened by hand before threads followed tasks, or unlinked from
+ * theirs), the latest active first.
  */
 export function pastThreads(threads: readonly ChatThread[], tasks: readonly Task[]): ChatThread[] {
   const done = new Set(tasks.filter((task) => task.status === "done").map((task) => task.id));
   const activity = (thread: ChatThread) => thread.lastMessageAt ?? thread.closedAt ?? thread.createdAt;
   return threads
-    .filter((thread) => thread.status !== "open" || (thread.taskId !== null && done.has(thread.taskId)))
+    .filter((thread) => thread.status !== "open" || thread.taskId === null || done.has(thread.taskId))
     .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }
 
@@ -1777,7 +1721,6 @@ function ChatPanel({
   const channels = useChatChannels();
   const [selection, setSelection] = useState(() => target ?? storedSelection());
   const [searching, setSearching] = useState(false);
-  const threads = useChatThreads({ channelId: selection.channel, archived: true });
   const allThreads = useChatThreads({ archived: true });
   // The tasks of every thread are loaded, finished ones too, so past chats are named by their task.
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
@@ -1794,14 +1737,14 @@ function ChatPanel({
   const channelList = channels.data ?? [];
   const channel = channelList.find((candidate) => candidate.id === selection.channel);
   const thread =
-    selection.thread === null ? undefined : threads.data?.find((candidate) => candidate.id === selection.thread);
+    selection.thread === null ? undefined : allThreads.data?.find((candidate) => candidate.id === selection.thread);
 
   // A channel or thread that is gone falls back to the first channel.
   useEffect(() => {
     const channelGone = channels.data !== undefined && channel === undefined;
-    const threadGone = selection.thread !== null && threads.data !== undefined && thread === undefined;
+    const threadGone = selection.thread !== null && allThreads.data !== undefined && thread === undefined;
     if (channelGone || threadGone) select({ channel: firstChannel, thread: null });
-  }, [channels.data, threads.data]);
+  }, [channels.data, allThreads.data]);
 
   const select = (next: Selection) => {
     setSelection(next);
@@ -1864,7 +1807,7 @@ function ChatPanel({
       return;
     }
     createThread.mutate(
-      { channelId: firstChannel, title: taskName(task).slice(0, 200), taskId: task.id },
+      { title: taskName(task).slice(0, 200), taskId: task.id },
       { onSuccess: (opened) => select({ channel: opened.channelId, thread: opened.id }) },
     );
   };
@@ -1941,8 +1884,6 @@ function ChatPanel({
             ) : (
               <PlaceList
                 channels={channelList}
-                threads={threads.data ?? []}
-                waiting={waiting}
                 tasks={listed}
                 past={past}
                 nameOf={(candidate) => threadName(candidate, taskList)}
