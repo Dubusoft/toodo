@@ -76,7 +76,7 @@ test("Google sign-in creates an account with a protected session, which logout r
   const assigned = await accountOf(f, cookie);
   expect(assigned).toEqual({
     identities: [{ provider: "google", email: "owner@example.com", name: "Owner" }],
-    handles: [{ handle: expect.stringMatching(/^owner-[a-z0-9]{4}$/), hostname: `${assigned.handles[0]?.handle}.toodo.dev`,
+    handles: [{ handle: "owner", hostname: "owner.toodo.dev",
       status: "active", enabled: false, machine: null, machines: [], online: false }],
   });
   expect((await f.post("/account/logout", undefined, cookie)).headers.get("Set-Cookie")).toContain("Max-Age=0");
@@ -94,7 +94,7 @@ test("the session endpoint answers signed out too and lists only configured prov
   const cookie = await f.signUp();
   expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>()).toEqual({
     account: { identities: [{ provider: "google", email: "owner@example.com", name: null }],
-      handles: [expect.objectContaining({ handle: expect.stringMatching(/^owner-[a-z0-9]{4}$/) })] },
+      handles: [expect.objectContaining({ handle: "owner" })] },
     providers: ["google", "apple"],
   });
   expect(await (await f.request("/account/session", { headers: { Cookie: `__Host-toodo_session=${"0".repeat(64)}` } })).json())
@@ -114,7 +114,7 @@ test("Apple signs in with a signed client secret, keeps the first name it sends,
   const later = await f.signIn(relay);
   expect(await accountOf(f, later.cookie ?? {})).toEqual({
     identities: [{ provider: "apple", email: relay.email, name: "Ada Lovelace" }],
-    handles: [expect.objectContaining({ handle: expect.stringMatching(/^x7k2-[a-z0-9]{4}$/) })],
+    handles: [expect.objectContaining({ handle: "x7k2" })],
   });
 });
 
@@ -126,7 +126,7 @@ test("the same email from another provider makes a separate account, and an unve
   expect(await accountOf(f, apple.cookie ?? {})).toMatchObject({ identities: [{ provider: "apple", email: "shared@example.com" }] });
   expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 2 });
   const [first, second] = [await handleOf(f, google.cookie ?? {}), await handleOf(f, apple.cookie ?? {})];
-  expect([first, second]).toEqual([expect.stringMatching(/^shared-/), expect.stringMatching(/^shared-/)]);
+  expect([first, second]).toEqual(["shared", expect.stringMatching(/^shared-[a-z0-9]{4}$/)]);
   expect(first).not.toBe(second);
   const unverified = await f.signIn({ subject: "g-2", email: "someone@example.com", verified: false });
   expect(await accountOf(f, unverified.cookie ?? {})).toMatchObject({ identities: [{ provider: "google", email: null }],
@@ -267,6 +267,44 @@ test("the relay-only migration keeps each handle and its switch and drops the tu
   db.close();
 });
 
+test("the unsuffixed-handles migration renames a suffixed handle to its free base, with every row that names it", () => {
+  const db = new Database(":memory:");
+  db.run("PRAGMA foreign_keys = ON");
+  for (const migration of migrations.slice(0, 4)) db.exec(migration);
+  const owners: [number, string, string][] = [
+    [7, "Ada.Lovelace+toodo@example.com", "ada-lovelace-k3x9"], // renamed
+    [8, "bob@example.com", "bob-aaaa"], // "bob" is quarantined
+    [9, "mary-jane@example.com", "mary-jane"], // no suffix to drop
+    [10, "test@example.com", "test-abcd"], // reserved
+    [11, "cyd@example.com", "cyd-aaaa"], // one of two with the same base is renamed
+    [12, "cyd@example.org", "cyd-bbbb"],
+  ];
+  for (const [id, email, handle] of owners) {
+    db.run("INSERT INTO users (id) VALUES (?)", [id]);
+    db.run("INSERT INTO identities (provider, subject, user_id, email) VALUES ('google', ?, ?, ?)", [`g-${id}`, id, email]);
+    db.run("INSERT INTO handles (handle, hostname, user_id, status, enabled) VALUES (?, ?, ?, 'active', 1)", [handle, `${handle}.toodo.dev`, id]);
+  }
+  db.run("INSERT INTO handles (handle, hostname, status, quarantine_until) VALUES ('bob', 'bob.toodo.dev', 'released', 99)");
+  db.run("INSERT INTO machine_links (handle, name, token_hash, request_id, host_id, is_primary) VALUES ('ada-lovelace-k3x9', 'Workshop', 'digest', 'r1', 'host', 1)");
+  db.run("INSERT INTO machines (handle, name, token_hash, request_id) VALUES ('ada-lovelace-k3x9', 'Workshop', 'digest', 'r1')");
+  db.run("INSERT INTO connect_requests (id, user_code, machine, expires_at, status, handle) VALUES ('c1', 'CODE', 'Workshop', 1, 'consumed', 'ada-lovelace-k3x9')");
+  db.run("INSERT INTO audit_log (handle, action, created_at) VALUES ('ada-lovelace-k3x9', 'enable', 1)");
+  db.transaction(() => db.exec(migrations[4] ?? ""))();
+  expect(db.query("SELECT handle, hostname, user_id, enabled FROM handles WHERE user_id IS NOT NULL ORDER BY user_id").all()).toEqual([
+    { handle: "ada-lovelace", hostname: "ada-lovelace.toodo.dev", user_id: 7, enabled: 1 },
+    { handle: "bob-aaaa", hostname: "bob-aaaa.toodo.dev", user_id: 8, enabled: 1 },
+    { handle: "mary-jane", hostname: "mary-jane.toodo.dev", user_id: 9, enabled: 1 },
+    { handle: "test-abcd", hostname: "test-abcd.toodo.dev", user_id: 10, enabled: 1 },
+    { handle: "cyd", hostname: "cyd.toodo.dev", user_id: 11, enabled: 1 },
+    { handle: "cyd-bbbb", hostname: "cyd-bbbb.toodo.dev", user_id: 12, enabled: 1 },
+  ]);
+  for (const table of ["machine_links", "machines", "connect_requests", "audit_log"]) {
+    expect(db.query(`SELECT handle FROM ${table}`).all()).toEqual([{ handle: "ada-lovelace" }]);
+  }
+  expect(db.query("SELECT name FROM sqlite_master WHERE name = 'handle_renames'").all()).toEqual([]);
+  db.close();
+});
+
 test("the home page sends a signed-in account to its online handle and shows the landing page otherwise", async () => {
   using f = fixture();
   const landed = async (response: Response, cached: string) => {
@@ -340,30 +378,31 @@ test.each([
   expect(HANDLE_PATTERN.test(`${base}-z9z9`)).toBe(true);
 });
 
-test("sign-in assigns one handle, draws another suffix on a collision, and approval replaces a released one", async () => {
+test("sign-in assigns the bare name, suffixes it only on a collision, and approval replaces a released one", async () => {
   using f = fixture();
-  // Owner, other (a collision, then another draw), the quarantined name and its replacement, a reuse after quarantine.
-  const draw = drawSuffixes("aaaa", "aaaa", "bbbb", "aaaa", "cccc", "aaaa");
+  // Other (a suffix, then another draw on its collision), the quarantined name's replacement, a third on the bare name.
+  const draw = drawSuffixes("aaaa", "aaaa", "bbbb", "cccc");
   try {
     const owner = (await f.signIn({ subject: "g-ada", email: "ada@example.com" })).cookie ?? {};
     const other = (await f.signIn({ provider: "apple", subject: "a-ada", email: "ada@example.com" })).cookie ?? {};
-    expect([await handleOf(f, owner), await handleOf(f, other)]).toEqual(["ada-aaaa", "ada-bbbb"]);
+    const third = (await f.signIn({ provider: "apple", subject: "a-ada-2", email: "ada+work@example.com" })).cookie ?? {};
+    expect([await handleOf(f, owner), await handleOf(f, other), await handleOf(f, third)]).toEqual(["ada", "ada-aaaa", "ada-bbbb"]);
     // A later sign-in keeps the handle, and a link to another provider does not add one.
     const again = (await f.signIn({ subject: "g-ada", email: "ada@example.com" })).cookie ?? {};
     await f.signIn({ provider: "apple", subject: "a-owner" }, { cookie: again, fields: { intent: "link" } });
-    expect((await accountOf(f, again)).handles.map(held => held.handle)).toEqual(["ada-aaaa"]);
+    expect((await accountOf(f, again)).handles.map(held => held.handle)).toEqual(["ada"]);
 
     for (const name of ["a--b", "www"]) {
       expect((await f.request(`/handles/${name}`, { method: "DELETE", headers: owner })).status).toBe(400);
     }
-    expect((await f.request("/handles/ada-aaaa", { method: "DELETE", headers: owner })).status).toBe(200);
+    expect((await f.request("/handles/ada", { method: "DELETE", headers: owner })).status).toBe(200);
     expect((await accountOf(f, owner)).handles).toEqual([]);
     // The released name stays quarantined, so approving a machine assigns another one.
     await authorize(f, owner);
     expect(await accountOf(f, owner)).toMatchObject({ handles: [{ handle: "ada-cccc", machine: "Workshop" }] });
     f.advance(30 * 86400);
     const later = (await f.signIn({ subject: "g-ada-2", email: "ada@example.com" })).cookie ?? {};
-    expect(await handleOf(f, later)).toBe("ada-aaaa");
+    expect(await handleOf(f, later)).toBe("ada");
   } finally {
     draw.mockRestore();
   }

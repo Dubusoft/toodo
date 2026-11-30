@@ -33,8 +33,9 @@ function shortSuffix(): string {
 }
 
 /**
- * The account's handle. An account without one gets the email's local part and a random 4-character suffix
- * (`ada-k3x9`), retried with another suffix while the name is taken or quarantined; one that has a handle keeps it.
+ * The account's handle. An account without one gets the email's local part (`ada`); while that name is taken,
+ * quarantined, reserved, or too short, a random 4-character suffix follows it (`ada-k3x9`), drawn again on each
+ * collision. The handle stays the account's unique name. One that has a handle keeps it.
  */
 export async function assign(store: Store, userId: number, suffix: string): Promise<HandleRow> {
   const identity = await store.sql(`SELECT email FROM identities WHERE user_id = ? AND email IS NOT NULL
@@ -43,7 +44,7 @@ export async function assign(store: Store, userId: number, suffix: string): Prom
   for (let attempt = 0; attempt < 8; attempt++) {
     const current = await store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
     if (current) return current;
-    const name = `${base}-${shortSuffix()}`;
+    const name = attempt === 0 && HANDLE_PATTERN.test(base) && !reserved.has(base) ? base : `${base}-${shortSuffix()}`;
     const row = await store.sql(`INSERT INTO handles (handle, hostname, user_id, status)
       SELECT ?, ?, ?, 'active' WHERE NOT EXISTS (SELECT 1 FROM handles WHERE user_id = ?)
       ON CONFLICT (handle) DO UPDATE SET user_id = excluded.user_id, status = 'active', quarantine_until = NULL, reason = NULL
