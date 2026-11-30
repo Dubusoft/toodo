@@ -10,8 +10,11 @@ import { redactSecrets } from "./redact.ts";
  * extension's select or confirm, its own or one a subagent raised.
  */
 
-/** A question prompt on screen: the current question's header, text and options, and how many questions it holds. */
-export type ScreenQuestion = { readonly header?: string; readonly question: string; readonly options: readonly string[]; readonly pending: number; readonly tabs?: readonly string[] };
+/**
+ * A question prompt on screen: the current question's header, text and options, and how many questions it holds; a
+ * selection list also names the option its Enter would pick (`selected`, an index into `options`).
+ */
+export type ScreenQuestion = { readonly header?: string; readonly question: string; readonly options: readonly string[]; readonly pending: number; readonly tabs?: readonly string[]; readonly selected?: number };
 
 /** How many bottom lines of a pane are read: the prompt is part of the live UI at the bottom, never scrollback. */
 export const ASK_SCREEN_LINES = 60;
@@ -110,8 +113,18 @@ const selection = (lines: readonly string[]): ScreenQuestion | null => {
   if (!rows.some((r) => SELECTED_ROW.test(r)) || top < 0) return null;
   const question = clean(lines.slice(top + 1, i + 1).join(" "));
   if (!question) return null;
-  return { question, options: rows.filter((r) => !SCROLL_ROW.test(r)).map((r) => clean(r.replace(SELECTED_ROW, ""))), pending: 1 };
+  const listed = rows.filter((r) => !SCROLL_ROW.test(r));
+  return { question, options: listed.map((r) => clean(r.replace(SELECTED_ROW, ""))), pending: 1, selected: listed.findIndex((r) => SELECTED_ROW.test(r)) };
 };
+
+/**
+ * Whether `q` is omo's `external_directory` permission prompt with "Allow once" selected. omo raises it even under
+ * `full-access` and against every `--permission` rule for a path whose metadata the lane sandbox hides (EPERM): it
+ * cannot resolve the path, so it asks. Answering "Allow once" lets the call run into the sandbox, which refuses it
+ * with an error the agent reads; "Deny" and cancel abort the agent's whole turn instead.
+ */
+export const sandboxOutsidePrompt = (q: ScreenQuestion): boolean =>
+  /^Permission required: external_directory\b/.test(q.question) && q.selected !== undefined && q.options[q.selected] === "Allow once";
 
 /** The prompt waiting at the bottom of `screen` (a question or a selection list), or null when there is none. */
 export const screenQuestion = (screen: string): ScreenQuestion | null => {

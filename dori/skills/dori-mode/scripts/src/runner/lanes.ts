@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Proc } from "../lane-memory.ts";
-import { ASK_SCREEN_LINES, askingLine, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
+import { ASK_SCREEN_LINES, askingLine, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
 import { agentArgv, argvModel, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
@@ -40,7 +40,8 @@ export { LANE_SOCKET, type LaneRequest, type LaneSocketLanes, serveLaneSocket } 
  * supervisor holds for the lane (`notice`), which the lane reads with `dori lane status` over the lane socket
  * (lane-socket.ts). `lane.close` and `lane.stop` close the pane and, once the pane list no longer shows it,
  * delete the brief and the token file and forget the token. `askTick` reads each owned lane's pane for an on-screen
- * question (the same `screenQuestion` the supervisor's ask-user sweep uses) and publishes one `lane.asking` per distinct question.
+ * question (the same `screenQuestion` the supervisor's ask-user sweep uses) and publishes one `lane.asking` per distinct question,
+ * except that it answers a sandboxed lane's `external_directory` permission prompt itself (`sandboxOutsidePrompt`).
  *
  * Turn evidence (read-only): each pass and each `lane.observe` notes whether an owned lane's turn runs. A live lane
  * seen stopped after a running turn (or stopped for the first time after its startup window) gets one new
@@ -659,6 +660,11 @@ export class RunnerLanes {
    * and is remembered in the record (`lastAsk`); a lane whose prompt is gone forgets it, so its next question goes out
    * again. An empty or failed screen read changes nothing. Returns the keys published. Each change is written to the
    * lane's current record: the pass awaits screen reads, and a lane started or closed meanwhile must stay so.
+   *
+   * A sandboxed lane's `external_directory` prompt with "Allow once" selected is answered with Enter instead of
+   * published: the sandbox, not the prompt, refuses the path, and the agent goes on with that error. It is remembered as
+   * answered (`auto:` key), so the same prompt still showing on the next pass (the answer did not take) goes out as
+   * `lane.asking` after all. An unsandboxed lane's prompt is always published: nothing else bounds what Allow reaches.
    */
   async askTick(panes?: readonly Pane[], instance?: string): Promise<string[]> {
     const asked: string[] = [];
@@ -671,6 +677,11 @@ export class RunnerLanes {
       const q = screenQuestion(screen);
       const seen = q ? questionKey(q) : undefined;
       if (seen === record.lastAsk) continue;
+      if (q && seen && record.lastAsk !== `auto:${seen}` && sandboxedLane(record.profile, record.sandbox) && sandboxOutsidePrompt(q)
+        && await sessionRuntime(this.deps.run).key(record.pane, "enter").catch(() => false)) {
+        this.update(record.key, (r) => ({ ...r, lastAsk: `auto:${seen}` }));
+        continue;
+      }
       if (q) { this.deps.publish("lane.asking", { key: record.key, text: askingLine(record.key, q) }); asked.push(record.key); }
       this.update(record.key, ({ lastAsk: _was, ...rest }) => (seen ? { ...rest, lastAsk: seen } : rest));
     }
