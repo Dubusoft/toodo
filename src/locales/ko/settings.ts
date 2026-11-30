@@ -266,6 +266,8 @@ export const settings: Partial<Messages["settings"]> = {
     count: (count: number) => ` (서버 시작 후 ${count}회)`,
   },
   devicesPanel: {
+    passwordOn: "비밀번호 로그인이 켜져 있습니다. HTTPS로 이 서버에 직접 접속한 브라우저는 서버 비밀번호로도 로그인할 수 있습니다. 서버 컴퓨터에서 toodo password off를 실행하면 국니다.",
+    passwordOff: "서버 컴퓨터 밖의 브라우저가 명령어 대신 비밀번호로 로그인하게 하려면 서버 컴퓨터에서 toodo password를 실행하세요. 비밀번호는 HTTPS에서만 묻습니다.",
     thisBrowser: "이 브라우저",
     thisBrowserPrefix: "이 브라우저: ",
     current: "(이 기기)",

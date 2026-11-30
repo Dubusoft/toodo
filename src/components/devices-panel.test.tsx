@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { listDevices, revokeDevice, type Device } from "@/web/devices";
+import { listDevices, passwordSignInEnabled, revokeDevice, type Device } from "@/web/devices";
 
 vi.mock("@/web/devices", () => ({
   devicesKey: ["devices"],
   listDevices: vi.fn(),
+  passwordSignInEnabled: vi.fn(),
   revokeDevice: vi.fn(),
 }));
 
@@ -14,11 +15,11 @@ const phone: Device = { id: 1, label: "Phone", createdAt: 1_791_970_000, lastSee
 const laptop: Device = { id: 2, label: "Laptop", createdAt: 1_791_960_000, lastSeenAt: 1_791_971_000, revokedAt: null, expiresAt: null, scope: "full", current: true };
 const tablet: Device = { id: 3, label: "Tablet", createdAt: 1_791_900_000, lastSeenAt: 1_791_900_000, revokedAt: 1_791_950_000, expiresAt: null, scope: "full", current: false };
 
-function renderPanel() {
+function renderPanel(active = false) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <DevicesStatus />
-      <DevicesPanel />
+      <DevicesPanel active={active} />
     </QueryClientProvider>,
   );
 }
@@ -27,6 +28,7 @@ describe("DevicesPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(listDevices).mockResolvedValue([laptop, phone, tablet]);
+    vi.mocked(passwordSignInEnabled).mockResolvedValue(false);
   });
 
   it("lists devices with this one marked and revoked ones without a revoke button", async () => {
@@ -85,5 +87,20 @@ describe("DevicesPanel", () => {
     renderPanel();
 
     expect(await screen.findByText(/run the command it shows on the server's machine/)).toBeInTheDocument();
+  });
+
+  it("says while shown whether password sign-in is on and how to turn it on or off", async () => {
+    renderPanel();
+    await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(passwordSignInEnabled).not.toHaveBeenCalled();
+    cleanup();
+
+    renderPanel(true);
+    expect(await screen.findByText(/run toodo password there/)).toBeInTheDocument();
+    cleanup();
+
+    vi.mocked(passwordSignInEnabled).mockResolvedValue(true);
+    renderPanel(true);
+    expect(await screen.findByText(/Password sign-in is on/)).toBeInTheDocument();
   });
 });

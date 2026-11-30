@@ -291,6 +291,8 @@ export const settings = {
     browser: "Browser",
     browserOn: (browser: string, system: string) => `${browser} on ${system}`,
     signInOther: "To sign in a phone or another browser, open Toodo there and run the command it shows on the server's machine.",
+    passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS can also sign in with the server password. toodo password off on the server's machine turns it off.",
+    passwordOff: "To let a browser away from the server's machine sign in with a password instead, run toodo password there. The password is asked for only over HTTPS.",
   },
   remoteAccess: {
     title: "Remote access",
