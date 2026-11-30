@@ -23,7 +23,8 @@ in a new data directory.
 - The main thread serves the core on `TOODO_LISTEN` (default `127.0.0.1:47616`): the web
   app from the checkout's `dist-web`, `/api`, and events. `GET /api/host` answers with the
   supervisor's state. While remote access is on, the requests the relay uplink forwards reach
-  the core, without `/api/host`, on a second loopback port, where none counts as local.
+  the core on a second loopback port, where none counts as local; there the core answers
+  `GET /api/host` with the same state behind the web token, like the rest of `/api`.
 - A Worker runs the Dori supervisor. The host restarts it when it fails or stops sending
   its heartbeat, with a backoff and a breaker; the core keeps serving meanwhile.
 - `systemctl --user reload toodo.service` (`SIGHUP`) replaces only the Worker with the code

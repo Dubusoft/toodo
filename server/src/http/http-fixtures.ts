@@ -53,6 +53,8 @@ export type TestServerOptions = {
   machineJobs?: MachineJobFeed;
   /** Remote access through toodo.dev, as the host hands it over. */
   remote?: RemoteBridge;
+  /** The host's status for `/api/host`, as the host hands it over. */
+  hostStatus?: () => unknown;
 };
 
 /** Signs a browser in by command as the sign-in screen and the command on the server's machine
@@ -113,6 +115,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.machineJobs ? { machineJobs: options.machineJobs } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
+    ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: { webTokenFile: join(dir, "web-token"), origin: () => url },
   });
   const server = Bun.serve({

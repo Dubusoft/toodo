@@ -177,6 +177,8 @@ export const runHost = async (): Promise<void> => {
         machines: (request) => supervisor?.machines(request) ?? Promise.reject(new Error("the supervisor has not started")),
       }),
       doriConfig: await loadDoriConfigStore(),
+      // The relay reaches only the core, so the core serves the host's status there behind its gate.
+      hostStatus: () => host.status(),
     });
   } catch (e) {
     console.error(`toodo: ${message(e)}`);

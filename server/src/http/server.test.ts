@@ -474,6 +474,18 @@ describe("remote port", () => {
     expect((await push(open.url)).status).toBe(200);
   });
 
+  test("the host's status reaches it behind the token", async () => {
+    const status = { supervisor: { state: "running", starts: 1, lastHeartbeatAt: null, nextStartAt: null } };
+    const server = await start({ hostStatus: () => status });
+    const host = (headers: Record<string, string>) => remoteFetch(server, "GET", "/api/host", headers);
+    const reply = await host({ authorization: `Bearer ${WEB}` });
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual(status);
+    expect((await host({})).status).toBe(401);
+    // A server without the host has no such path.
+    expect((await remoteFetch(await start(), "GET", "/api/host", { authorization: `Bearer ${WEB}` })).status).toBe(404);
+  });
+
   test("a relay web address does not turn on public MCP or OAuth", async () => {
     const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };
     const remote: RemoteBridge = { view: () => view, change: async () => view };
