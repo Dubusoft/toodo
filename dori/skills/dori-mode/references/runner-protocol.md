@@ -532,7 +532,11 @@ the worker, leaves hc's core running, and only then revokes the runner and drops
 - The enrollment code and the supervisor fingerprint are shell variables in the script. They reach
   `runner serve --enroll-only` through a pipe from the `printf` builtin, so they appear in no process's argv on either
   machine. A worker that already has `~/.dori/runner/keys/supervisor.pub` skips enrollment: a reinstall or an upgrade
-  keeps its keys.
+  keeps its keys. A pasted install (Settings > Machines & accounts) enrolls every time, so a computer removed in the
+  web app, whose key the supervisor revoked and whose endpoints it dropped, gets both back when it is added again.
+- On macOS the install boots the agent out of its domain, waits up to 30 s for launchd to let go of a runner that is
+  still stopping, and then bootstraps it, retried 5 times; the last failure is printed as
+  `RUNNER_LAUNCHD_BOOTSTRAP_FAILED <domain> <plist>: <launchctl's error>` before the user domain is tried.
 - On macOS, the launchd user agent `~/Library/LaunchAgents/com.dori.runner.plist` (from
   `templates/dori-runner-launchd.plist`, `KeepAlive`) runs the same command, also without credentials. A reinstall or
   upgrade rewrites the plist from the template but keeps the string entries an operator added to its
@@ -616,7 +620,7 @@ code and fingerprint reach `runner serve --enroll-only` through stdin, never an 
 3. Writes `dori.js` (hash checked), the shims, `runner-task.ps1`, `runner-sample.ps1`, `uninstall.ps1` and the task
    XML, stops a running runner and moves the files into place, retrying while files are locked.
 4. Writes a starter `runner-config.json` (roots `%USERPROFILE%` and `%TEMP%`) only if none exists, and enrolls unless
-   `keys\supervisor.pub` exists (failure exits 5).
+   `keys\supervisor.pub` exists, or always for a pasted install (failure exits 5).
 5. Registers and starts the Task Scheduler task `\dori\dori-runner` (failure exits 6): at logon, interactive token,
    least privilege, runs on battery, restarts every minute on failure. Its action runs `runner-task.ps1` as
    `conhost.exe --headless powershell.exe ...`, so no console window opens at logon: a console program started

@@ -78,7 +78,7 @@
         Start-Sleep -Seconds 2
       }
       if (-not ($Status -and $Status.connected)) {
-        Write-Host "$L is installed, but the server has not connected to it within 3 minutes: check that this computer reaches the server at $Address on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev, then see Settings > Machines & accounts." -ForegroundColor Red
+        Write-Host "$L is installed, but the server has not connected to it within 3 minutes: check that the server reaches this computer at $Address on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev so it can reach it through the relay, then see Settings > Machines & accounts." -ForegroundColor Red
         return
       }
       if ("$($Status.endpoint)" -like 'relay:*') {

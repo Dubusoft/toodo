@@ -9,8 +9,9 @@ import { checkRunnerDir } from "../src/runner/fs-safety.ts";
 import { loadPolicy } from "../src/runner/policy.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-sandbox-install.ts";
 import { enrollOverStdio, RunnerAuth, SupervisorAuth } from "../src/runner/auth.ts";
-import { readRunnerEndpoints } from "../src/runner/endpoints.ts";
+import { readRunnerEndpoints, removeRunnerEndpoint } from "../src/runner/endpoints.ts";
 import { FORBIDDEN, walk } from "../src/runner/graph-check.ts";
+import { downloadToken, PasteEnrollments } from "../src/runner/paste-enroll.ts";
 
 const CODE = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo";
 const FINGERPRINT = "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
@@ -115,9 +116,11 @@ const fakeHost = () => {
 };
 
 const PLIST = readFileSync(join(import.meta.dir, "..", "templates", "dori-runner-launchd.plist"), "utf8");
-const SYSTEM_TOOLS = ["mkdir", "chmod", "cat", "mv", "rm", "sed", "mktemp", "unzip", "dirname", "cp", "sleep", "tail", "grep", "awk"];
+const SYSTEM_TOOLS = ["mkdir", "chmod", "cat", "mv", "rm", "sed", "mktemp", "unzip", "dirname", "cp", "sleep", "tail", "grep", "awk", "tr"];
+/** launchctl's answer to `print <domain>/com.dori.runner` once bootout has taken the runner's agent out of the domain. */
+const RUNNER_GONE = '[ "$1" = print ] && case "$2" in */com.dori.runner) exit 113 ;; esac;';
 /** A Darwin host whose PATH is only the fake bin, with the system tools the script needs linked into it. */
-const darwinHost = (launchctl = "exit 0") => {
+const darwinHost = (launchctl = `${RUNNER_GONE} exit 0`) => {
   const host = fakeHost();
   host.tool("uname", `case "$1" in -m) echo arm64 ;; *) echo Darwin ;; esac`);
   host.tool("id", `[ "$1" = -u ] && echo 501 || echo dori`);
@@ -173,6 +176,38 @@ test("real runner enroll-only completes two SSH stdio passes without a superviso
     expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
     const log = readFileSync(host.log, "utf8");
     expect(log.match(/systemctl --user restart dori-runner.service/g)).toHaveLength(1);
+  } finally { auth.close(); }
+});
+
+test("a computer removed in the web app and added again by a pasted command enrolls again and gets its endpoint back", async () => {
+  const host = fakeHost();
+  host.tool("bun", `exec '${process.execPath}' "$@"`);
+  const stateDir = mkdtempSync(join(tmpdir(), "runner-install-state-"));
+  dirs.push(stateDir);
+  const auth = new SupervisorAuth(stateDir, { now: () => 1000 });
+  const bundle = `import { runnerHostMain } from ${JSON.stringify(join(import.meta.dir, "../src/runner/main.ts"))};\nprocess.exit(await runnerHostMain(process.argv.slice(3)));\n`;
+  const enrollments = new PasteEnrollments({ auth: () => auth, bundle: async () => bundle, agentCommand: AGENT, stateDir, now: () => 1000 });
+  // The bootstrap's two passes (templates/runner-enroll.sh): the first prints the request and exits 9, the exchange
+  // accepts it, and the second pins the reply and installs the service.
+  const add = async (): Promise<number[]> => {
+    const { code } = enrollments.issue("worker-a", "100.101.1.2");
+    const token = downloadToken("worker-a", code);
+    const first = await runScript(host, await enrollments.script("worker-a", "posix", token));
+    if (first.code !== INSTALL_EXIT.enrollPending) return [first.code];
+    const request = /^RUNNER_ENROLL_REQUEST (\S+)$/m.exec(first.out)?.[1] as string;
+    enrollments.exchange("worker-a", token, request);
+    return [first.code, (await runScript(host, await enrollments.script("worker-a", "posix", token))).code];
+  };
+  try {
+    expect(await add()).toEqual([INSTALL_EXIT.enrollPending, 0]);
+    expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-a": ["100.101.1.2:7411"] });
+    // Remove machine (machine-admin.ts #revoke) drops the key and the endpoint on the supervisor only.
+    auth.revoke("worker-a");
+    removeRunnerEndpoint(stateDir, "worker-a");
+    expect(await add()).toEqual([INSTALL_EXIT.enrollPending, 0]);
+    expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-a": ["100.101.1.2:7411"] });
+    expect(auth.key("worker-a")).toMatchObject({ pubKey: new RunnerAuth(join(host.home, ".dori/runner")).keyPair().pub });
+    expect(auth.key("worker-a")?.revokedAt).toBeUndefined();
   } finally { auth.close(); }
 });
 
@@ -383,9 +418,14 @@ test("on Darwin without a gui domain, the script falls back to the user domain",
 });
 
 test("on Darwin the agent is enabled before bootstrap, and a gui domain that refuses bootstrap falls back to the user domain", async () => {
-  const host = darwinHost(`[ "$1" = bootstrap ] && [ "\${2%%/*}" = gui ] && exit 5; exit 0`);
+  const host = darwinHost(`${RUNNER_GONE} [ "$1" = bootstrap ] && [ "\${2%%/*}" = gui ] && { echo 'Bootstrap failed: 5: Input/output error' >&2; exit 5; }; exit 0`);
+  rmSync(join(host.bin, "sleep"));
+  host.tool("sleep", "exit 0");
   const result = await runDarwin(host, darwinScript());
   expect(result.code).toBe(0);
+  expect(result.err).toBe("");
+  expect(result.out).toContain(`RUNNER_LAUNCHD_BOOTSTRAP_FAILED gui/501 ${plistPath(host.home)}: Bootstrap failed: 5: Input/output error \n`);
+  expect(existsSync(join(host.home, ".dori/runner/launchd.err"))).toBe(false);
   expect(readFileSync(join(host.home, ".dori/runner/launchd-domain"), "utf8")).toBe("user/501\n");
   const lines = readFileSync(host.log, "utf8").split("\n").filter((l) => l.startsWith("launchctl "));
   expect(lines.filter((l) => l.startsWith("launchctl bootstrap gui/501 "))).toHaveLength(5);
@@ -394,6 +434,26 @@ test("on Darwin the agent is enabled before bootstrap, and a gui domain that ref
   expect(enable).toBeGreaterThanOrEqual(0);
   expect(bootstrap).toBeGreaterThan(enable);
   expect(lines.at(-1)).toBe("launchctl kickstart -k user/501/com.dori.runner");
+});
+
+test("on Darwin an earlier runner agent still loaded after bootout is waited out of the domain before the bootstrap", async () => {
+  // Loaded for two more checks after bootout, as a runner that takes a moment to stop.
+  const host = darwinHost(`[ "$1" = print ] && case "$2" in */com.dori.runner) N=$(cat "$HOME/prints" 2>/dev/null || echo 0); echo $((N + 1)) > "$HOME/prints"; [ "$N" -lt 2 ] && exit 0; exit 113 ;; esac; exit 0`);
+  rmSync(join(host.bin, "sleep"));
+  host.tool("sleep", "exit 0");
+  const result = await runDarwin(host, darwinScript());
+  expect(result).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
+  const lines = logLines(host.log).filter((l) => l.startsWith("launchctl ") && l.includes("com.dori.runner"));
+  expect(lines.slice(0, 6)).toEqual([
+    "launchctl bootout gui/501/com.dori.runner",
+    "launchctl print gui/501/com.dori.runner",
+    "launchctl print gui/501/com.dori.runner",
+    "launchctl print gui/501/com.dori.runner",
+    "launchctl enable gui/501/com.dori.runner",
+    `launchctl bootstrap gui/501 ${plistPath(host.home)}`,
+  ]);
+  expect(lines.filter((l) => l.startsWith("launchctl bootstrap "))).toHaveLength(1);
+  expect(readFileSync(join(host.home, ".dori/runner/launchd-domain"), "utf8")).toBe("gui/501\n");
 });
 
 test("on Darwin the script installs the seatbelt lane-sandbox and a starter policy that runs sandboxed lanes behind it", async () => {
@@ -682,7 +742,7 @@ test("hc found only on the login shell's PATH is accepted", async () => {
 });
 
 test("on Darwin the hc agent is bootstrapped into the runner's domain only when not loaded, never booted out", async () => {
-  const host = darwinHost(`[ "$1" = print ] && case "$2" in */com.dori.hc) exit 113 ;; esac; exit 0`);
+  const host = darwinHost(`[ "$1" = print ] && case "$2" in */com.dori.hc|*/com.dori.runner) exit 113 ;; esac; exit 0`);
   const result = await runDarwin(host, darwinScript());
   expect(result).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
   const plist = readFileSync(hcPlistPath(host.home), "utf8");
@@ -695,7 +755,7 @@ test("on Darwin the hc agent is bootstrapped into the runner's domain only when 
   expect(readFileSync(host.log, "utf8")).not.toMatch(/launchctl (bootout|kill|stop)[^\n]*com\.dori\.hc|herdr/);
   // Loaded already: the reinstall only rewrites the plist.
   writeFileSync(host.log, "");
-  host.tool("launchctl", "exit 0");
+  host.tool("launchctl", `${RUNNER_GONE} exit 0`);
   expect((await runDarwin(host, darwinScript())).code).toBe(0);
   expect(logLines(host.log).filter((l) => l.startsWith("launchctl ") && l.includes("com.dori.hc"))).toEqual(["launchctl print gui/501/com.dori.hc"]);
   checkRunnerDir(join(host.home, ".dori/runner"));

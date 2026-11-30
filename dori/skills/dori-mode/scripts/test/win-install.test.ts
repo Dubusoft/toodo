@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clearShellModes, encodedPowerShell, sshArgv } from "../src/remote-guard.ts";
-import { INSTALL_EXIT, INSTALL_TIMEOUT_MS, WIN_BUN, WIN_INSTALL_TIMEOUT_MS, bunPinDir, bunPinUrl, bundleVersion, installRunner, installScript, remoteUnit, scpArgv, windowsInstallScript, windowsTemplates, winRun } from "../src/runner/install.ts";
+import { INSTALL_EXIT, INSTALL_TIMEOUT_MS, WIN_BUN, WIN_INSTALL_TIMEOUT_MS, bunPinDir, bunPinUrl, bundleVersion, installRunner, installScript, pasteInstallScript, remoteUnit, scpArgv, windowsInstallScript, windowsTemplates, winRun } from "../src/runner/install.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 
 const CODE = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo";
@@ -173,6 +173,10 @@ test("the enrollment secret goes to the enrolling process's stdin, never its arg
   expect(args).not.toContain("$C");
   expect(args).not.toContain(CODE);
   expect(s).toContain("if (-not (Test-Path -LiteralPath (Join-Path $R 'keys\\supervisor.pub'))) {");
+  // A pasted install enrolls even over a pinned key: the computer may have been removed in the web app.
+  const pasted = pasteInstallScript("windows", "bundle", LABEL, "100.101.1.2:7411", { code: CODE, fingerprint: FINGERPRINT }, []);
+  expect(pasted).toContain("if ($true) {\n  $Psi = New-Object System.Diagnostics.ProcessStartInfo");
+  expect(pasted).not.toContain("Join-Path $R 'keys\\supervisor.pub'");
 });
 
 // An scp call records the uploaded file's content as it was when scp ran.

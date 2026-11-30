@@ -32,7 +32,8 @@ import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
  * On both systems the script writes the bundle to `~/.dori/runner/bin/dori.js` through a temporary file and `mv`, the
  * `~/.dori/runner/bin/dori` wrapper that runs it with an absolute bun, creates `~/.dori/runner/evidence` (or tightens an
  * existing one) at 0700, and enrolls once (skipped when
- * `~/.dori/runner/keys/supervisor.pub` already exists, so a reinstall or upgrade keeps the runner's keys).
+ * `~/.dori/runner/keys/supervisor.pub` already exists, so a reinstall or upgrade keeps the runner's keys; a pasted
+ * install enrolls every time, see EnrollIssue `reenroll`).
  *
  * Linux needs `bun` on the remote PATH; it writes `~/.config/systemd/user/dori-runner.service`, turns on linger, and
  * enables and restarts the unit so a new bundle takes effect.
@@ -132,9 +133,13 @@ const hcTemplates = (): HcTemplates => ({ unit: readFileSync(HC_CORE_UNIT_TEMPLA
 /**
  * The enrollment a script carries: the one-time code, the supervisor fingerprint it pins, the supervisor's reply after
  * the exchange, and for a pasted enrollment of a server signed in to toodo.dev the relay link the runner links itself
- * with (once: a runner that has `relay/link.json` keeps it).
+ * with (once: a runner that has `relay/link.json` keeps it). `reenroll` (a pasted enrollment) enrolls even when a
+ * supervisor key is pinned already: the computer may have been removed in the web app, which revoked its key and dropped
+ * its endpoints on the supervisor only, and the supervisor records a pasted runner's endpoints at the exchange.
  */
-export type EnrollIssue = { readonly code: string; readonly fingerprint: string; readonly reply?: string; readonly relayLink?: RunnerRelayLink };
+export type EnrollIssue = {
+  readonly code: string; readonly fingerprint: string; readonly reply?: string; readonly relayLink?: RunnerRelayLink; readonly reenroll?: boolean;
+};
 
 export type InstallDeps = {
   readonly run: Runner;
@@ -360,13 +365,14 @@ export const installScript = (
 };
 
 /**
- * The script's enrollment: once, only while `~/.dori/runner/keys/supervisor.pub` is missing; the code and fingerprint
+ * The script's enrollment: once, only while `~/.dori/runner/keys/supervisor.pub` is missing (every time for `reenroll`,
+ * whose second pass pins the reply over the old key); the code and fingerprint
  * reach the enrolling process through a pipe from the `printf` builtin, never an argv.
  */
 const enrollLines = (label: string, issue: EnrollIssue): string[] => [
   `C=${quote(issue.code)}`,
   `F=${quote(issue.fingerprint)}`,
-  'if [ ! -f "$R/keys/supervisor.pub" ]; then',
+  issue.reenroll ? "if :; then" : 'if [ ! -f "$R/keys/supervisor.pub" ]; then',
   `  printf 'code=%s\\nfingerprint=%s\\n${issue.reply ? `reply=${issue.reply}\\n` : ""}' "$C" "$F" | "$BUN" "$R/bin/dori.js" runner serve --enroll-only --label ${quote(label)}`,
   '  E=$?',
   `  [ "$E" -ne ${INSTALL_EXIT.enrollPending} ] || exit ${INSTALL_EXIT.enrollPending}`,
@@ -459,16 +465,22 @@ const unitModeTail = (
     "exit 0",
     "fi",
     // Enabled before bootstrap: an evacuated runner was disabled, and launchd refuses to bootstrap a disabled service.
-    // bootout is asynchronous, so bootstrap is retried; a gui domain that refuses it falls back to the user domain.
+    // bootout returns before launchd lets go of a running agent (an earlier install's runner, which keeps running when
+    // the computer was removed in the web app), and a bootstrap meanwhile fails with `5: Input/output error`: so the
+    // label is first waited out of the domain (up to 30 s), then bootstrap is retried, its errors kept back until the
+    // last one, which is printed as RUNNER_LAUNCHD_BOOTSTRAP_FAILED. A gui domain that refuses it falls back to the user domain.
     "boot() {",
     `  launchctl bootout "$1/${RUNNER_LAUNCHD_LABEL}" >/dev/null 2>&1 || :`,
+    "  N=0",
+    `  while launchctl print "$1/${RUNNER_LAUNCHD_LABEL}" >/dev/null 2>&1 && [ "$N" -lt 30 ]; do N=$((N + 1)); sleep 1; done`,
     `  launchctl enable "$1/${RUNNER_LAUNCHD_LABEL}" || return 1`,
     "  N=1",
-    '  until launchctl bootstrap "$1" "$PL"; do',
-    '    [ "$N" -ge 5 ] && return 1',
+    '  until launchctl bootstrap "$1" "$PL" 2>"$R/launchd.err"; do',
+    `    [ "$N" -ge 5 ] && { printf 'RUNNER_LAUNCHD_BOOTSTRAP_FAILED %s %s: %s\\n' "$1" "$PL" "$(tr '\\n' ' ' < "$R/launchd.err")"; rm -f "$R/launchd.err"; return 1; }`,
     "    N=$((N + 1))",
     "    sleep 1",
     "  done",
+    '  rm -f "$R/launchd.err"',
     "}",
     'D="gui/$(id -u)"',
     `if ! { launchctl print "$D" >/dev/null 2>&1 && boot "$D"; }; then D="user/$(id -u)"; boot "$D" || exit ${INSTALL_EXIT.systemd}; fi`,
@@ -568,7 +580,7 @@ const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
  *   removed `dori.ps1 lane-sandbox` loses that profile and its check and becomes `sandbox: "optional"`
  *   (`RUNNER_CONFIG_UNSANDBOXED`); one that still says `sandbox: "required"` is printed
  *   (`RUNNER_CONFIG_SANDBOX_REQUIRED`), since its lanes are refused;
- * - enrolls once, skipped when `keys\supervisor.pub` exists: the code and fingerprint go to the enrolling process's
+ * - enrolls once, skipped when `keys\supervisor.pub` exists (unless `reenroll`): the code and fingerprint go to the enrolling process's
  *   stdin through a ProcessStartInfo, never its argv (exit 5 when it fails);
  * - installs omo with its install.ps1 when none is found (a failure is printed as `RUNNER_OMO_MISSING`);
  * - registers and starts the `\dori\dori-runner` task (exit 6 when the Task Scheduler refuses).
@@ -710,7 +722,7 @@ export const windowsInstallScript = (
     "Step 'enroll'",
     `$C = ${psq(issue.code)}`,
     `$F = ${psq(issue.fingerprint)}`,
-    "if (-not (Test-Path -LiteralPath (Join-Path $R 'keys\\supervisor.pub'))) {",
+    issue.reenroll ? "if ($true) {" : "if (-not (Test-Path -LiteralPath (Join-Path $R 'keys\\supervisor.pub'))) {",
     "  $Psi = New-Object System.Diagnostics.ProcessStartInfo",
     "  $Psi.FileName = $Bun",
     `  $Psi.Arguments = '"' + (Join-Path $Bin 'dori.js') + '" runner serve --enroll-only --label ' + ${psq(label)}`,
@@ -1039,9 +1051,10 @@ export const pasteInstallScript = (
   if (link !== undefined && (!/^[0-9a-f]{64}$/.test(link.linkCode) || !/^https?:\/\/[^\s'"/]+$/.test(link.service) || !/^wss?:\/\/[^\s'"/@]+$/.test(link.relay))) {
     throw new Error("bad relay link");
   }
-  if (kind === "windows") return windowsInstallScript(bundle, label, listenAddress, issue, agentCommand);
+  const pasted: EnrollIssue = { ...issue, reenroll: true };
+  if (kind === "windows") return windowsInstallScript(bundle, label, listenAddress, pasted, agentCommand);
   const unit = remoteUnit(readFileSync(RUNNER_REMOTE_UNIT_TEMPLATE, "utf8"), label, listenAddress);
-  return installScript(bundle, unit, label, listenAddress, issue, undefined, agentCommand);
+  return installScript(bundle, unit, label, listenAddress, pasted, undefined, agentCommand);
 };
 
 /**
