@@ -168,6 +168,11 @@ function storedSelection(): Selection {
   return { channel: firstChannel, thread: null };
 }
 
+/** The key that keeps in this browser what was typed in a place's composer and not yet sent. */
+function draftKey(place: ChatPlace): string {
+  return `toodo-chat-draft:${JSON.stringify(place)}`;
+}
+
 function placeOf(selection: Selection): ChatPlace {
   return selection.thread === null ? { channel: selection.channel } : { thread: selection.thread };
 }
@@ -677,7 +682,12 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
   const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
   const markRead = useMarkChatRead();
   const outbox = useSyncExternalStore(subscribeChatOutbox, chatOutbox);
-  const [draft, setDraft] = useState("");
+  // What was typed here and not sent stays for when the place opens again; an empty draft is not kept.
+  const [draft, setDraft] = useState(() => localStorage.getItem(draftKey(place)) ?? "");
+  useEffect(() => {
+    if (draft.trim() === "") localStorage.removeItem(draftKey(place));
+    else localStorage.setItem(draftKey(place), draft);
+  }, [draft]);
   // What auto-send sends: the draft as it is when the countdown ends, set once `sendDraft` exists below.
   const sendDictated = useRef(() => {});
   const voice = useVoiceInput(setDraft, m, () => sendDictated.current());
