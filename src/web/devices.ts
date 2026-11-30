@@ -39,10 +39,6 @@ export const LIFETIMES: { label: keyof Messages["settings"]["serverAccess"]["lif
   { label: "never", days: null },
 ];
 
-function registration(label: string, access: DeviceAccess): string {
-  return JSON.stringify({ label, scope: access.scope, expiresInDays: access.expiresInDays });
-}
-
 /** The systems the sign-in screen shows a command for. */
 export type SignInPlatform = "linux" | "macos" | "windows";
 
@@ -66,7 +62,7 @@ export async function startSignIn(label: string, access: DeviceAccess = DEFAULT_
   const response = await activeServer.fetch("/api/sign-in", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: registration(label, access),
+    body: JSON.stringify({ label, scope: access.scope, expiresInDays: access.expiresInDays }),
   });
   if (!response.ok) throw new Error(await failureMessage(response));
   return (await response.json()) as PendingSignIn;
@@ -90,34 +86,6 @@ export async function waitForSignIn(request: string): Promise<SignInState> {
 
 export async function listDevices(): Promise<Device[]> {
   return (await (await apiRequest("/api/devices")).json()) as Device[];
-}
-
-/**
- * Registers this browser, signed in through Cloudflare Access, as a device named `label`
- * and resolves with the device's own token. The server rejects it for any token.
- */
-export async function registerDevice(label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
-  const response = await apiRequest("/api/devices", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: registration(label, access),
-  });
-  return ((await response.json()) as { token: string }).token;
-}
-
-/**
- * `label`, or `label (2)`, `label (3)`, ... when a device whose token still works has it: a
- * registration under its name would take that device over and drop its notifications.
- */
-export function unusedLabel(label: string, devices: Device[], now: number = Date.now() / 1000): string {
-  const taken = new Set(
-    devices
-      .filter((device) => device.revokedAt === null && (device.expiresAt === null || device.expiresAt > now))
-      .map((device) => device.label),
-  );
-  let name = label;
-  for (let n = 2; taken.has(name); n++) name = `${label} (${n})`;
-  return name;
 }
 
 export async function revokeDevice(id: number): Promise<Device> {

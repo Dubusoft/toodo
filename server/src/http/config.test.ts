@@ -23,7 +23,6 @@ describe("config", () => {
     expect(defaults.webDir).toBeNull();
     expect(defaults.publicUrl).toBeNull();
     expect(defaults.pushSubject).toBe("https://github.com/Dubusoft/toodo");
-    expect(defaults.access).toBeNull();
     expect(defaults.chatAgent).toEqual({ name: "Dori", avatarUrl: null });
     expect(config({ XDG_DATA_HOME: "/data" }).dataDir).toBe("/data/toodo-server");
     expect(config({ TOODO_LISTEN: "[::1]:8080" }).listen).toEqual({ hostname: "::1", port: 8080 });
@@ -59,13 +58,5 @@ describe("config", () => {
     ]) {
       expect(failure({ TOODO_PUBLIC_URL: url })).toContain("Set TOODO_PUBLIC_URL to an HTTPS origin");
     }
-  });
-
-  test("access needs both its settings", () => {
-    const team = { TOODO_CF_ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com" };
-    const aud = { TOODO_CF_ACCESS_AUD: "aud" };
-    expect(config({ ...team, ...aud }).access?.issuer).toBe("https://team.cloudflareaccess.com");
-    expect(failure(team)).toContain("TOODO_CF_ACCESS_AUD");
-    expect(failure(aud)).toContain("TOODO_CF_ACCESS_TEAM_DOMAIN");
   });
 });

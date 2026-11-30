@@ -5,7 +5,6 @@ import { join } from "node:path";
 import type * as B from "../../../src/lib/api.ts";
 import { debugString } from "../domain/rust.ts";
 import { DEFAULT_SUBJECT } from "../push/push.ts";
-import { type AccessConfig, parseAccessConfig } from "./access.ts";
 
 /** The default port for the API, app, and MCP endpoint. */
 export const DEFAULT_PORT = 47616;
@@ -17,28 +16,23 @@ export type Listen = { readonly hostname: string; readonly port: number };
 
 export type Config = {
   readonly listen: Listen;
-  /** The second port, for a tunnel connector on this machine: requests on it count as remote
-   * and are told apart by the client address the connector forwards. */
-  readonly tunnelListen: Listen | null;
   readonly dataDir: string;
   readonly webDir: string | null;
   /** The public HTTPS origin, without a trailing slash. */
   readonly publicUrl: string | null;
   /** The contact push services see in the VAPID token of every notification. */
   readonly pushSubject: string;
-  /** The Cloudflare Access application whose JWTs sign `/api` requests in. */
-  readonly access: AccessConfig | null;
   /** How the chat shows the agent connected over MCP. */
   readonly chatAgent: B.ChatAgent;
 };
 
 /** A socket address as Rust's `SocketAddr` parses it: `a.b.c.d:port` or `[v6]:port`. */
-function parseListen(value: string, name = "TOODO_LISTEN"): Listen {
+function parseListen(value: string): Listen {
   const match = /^(?:(\d{1,3}(?:\.\d{1,3}){3})|\[([0-9A-Fa-f:.]+)\]):(\d{1,5})$/.exec(value);
   const port = Number(match?.[3]);
   const v4 = match?.[1];
   if (match === null || port > 65535 || (v4 !== undefined && v4.split(".").some((part) => Number(part) > 255))) {
-    throw new Error(`${name} ${debugString(value)} is not an address: invalid socket address syntax`);
+    throw new Error(`TOODO_LISTEN ${debugString(value)} is not an address: invalid socket address syntax`);
   }
   return { hostname: v4 ?? match[2]!, port };
 }
@@ -74,11 +68,6 @@ export function parsePublicUrl(value: string): string {
 export function configFromEnv(variable: (name: string) => string | undefined): Config {
   const listenValue = variable("TOODO_LISTEN");
   const listen = listenValue === undefined ? { hostname: "127.0.0.1", port: DEFAULT_PORT } : parseListen(listenValue);
-  const tunnelValue = variable("TOODO_TUNNEL_LISTEN");
-  const tunnelListen = tunnelValue === undefined ? null : parseListen(tunnelValue, "TOODO_TUNNEL_LISTEN");
-  if (tunnelListen !== null && tunnelListen.port === listen.port && tunnelListen.port !== 0) {
-    throw new Error("TOODO_TUNNEL_LISTEN must use another port than TOODO_LISTEN");
-  }
   let dataDir = variable("TOODO_DATA_DIR");
   if (dataDir === undefined) {
     const data = variable("XDG_DATA_HOME");
@@ -91,13 +80,6 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
   const subject = variable("TOODO_PUSH_SUBJECT");
   if (subject !== undefined && !subject.startsWith("mailto:") && !subject.startsWith("https://")) {
     throw new Error(`TOODO_PUSH_SUBJECT ${debugString(subject)} is not a mailto: or https: URL`);
-  }
-  const team = variable("TOODO_CF_ACCESS_TEAM_DOMAIN");
-  const audience = variable("TOODO_CF_ACCESS_AUD");
-  if ((team === undefined) !== (audience === undefined)) {
-    throw new Error(
-      "set both TOODO_CF_ACCESS_TEAM_DOMAIN and TOODO_CF_ACCESS_AUD to accept Cloudflare Access sign-ins, or neither",
-    );
   }
   const name = variable("TOODO_CHAT_AGENT_NAME")?.trim();
   const avatar = variable("TOODO_CHAT_AGENT_AVATAR");
@@ -114,12 +96,10 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
   }
   return {
     listen,
-    tunnelListen,
     dataDir,
     webDir: variable("TOODO_WEB_DIR") ?? null,
     publicUrl: publicValue === undefined ? null : parsePublicUrl(publicValue),
     pushSubject: subject ?? DEFAULT_SUBJECT,
-    access: team === undefined || audience === undefined ? null : parseAccessConfig(team, audience),
     chatAgent: { name: name === undefined || name === "" ? DEFAULT_AGENT_NAME : name, avatarUrl: avatar ?? null },
   };
 }

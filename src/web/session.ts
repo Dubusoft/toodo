@@ -1,9 +1,8 @@
 /**
  * How this browser signs in to `toodo-server`: with the access token kept in local storage for
  * each server (this browser's device token, or the shared web token when this browser signed in
- * before devices existed), or through Cloudflare Access in front of the server, which signs every
- * request in without a token when the server is configured for it. Every API request bears the
- * token when there is one. A token the server itself rejects is forgotten, so the app asks for it
+ * before devices existed). Authenticated API requests bear that token. A token the server
+ * itself rejects is forgotten, so the app asks for it
  * again; a 401 from a proxy in front of the server leaves it alone.
  *
  * iOS and iPadOS give an app added to the Home Screen site data of its own: of Safari's, it
@@ -52,9 +51,6 @@ const SERVER_REJECTION = "Toodo API:";
 
 const listeners = new Set<() => void>();
 
-/** Whether Cloudflare Access signs this browser in, as the server last said. */
-let throughAccess = false;
-
 function changed() {
   listeners.forEach((listener) => listener());
 }
@@ -69,20 +65,19 @@ export function setToken(token: string): void {
   changed();
 }
 
-/** Signs this browser out: forgets the token and that Cloudflare Access signed it in. */
+/** Signs this browser out by forgetting its token. */
 export function forgetToken(): void {
   localStorage.removeItem(STORAGE_KEY);
   if (readHandoff() !== null) writeHandoff("", 0);
-  throughAccess = false;
   changed();
 }
 
-/** Whether this browser has a token or Cloudflare Access signs it in. */
+/** Whether this browser has a token. */
 export function isSignedIn(): boolean {
-  return throughAccess || getToken() !== null;
+  return getToken() !== null;
 }
 
-/** Calls `listener` whenever the token or the sign-in through Cloudflare Access changes. */
+/** Calls `listener` whenever the token changes. */
 export function subscribeToken(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -95,14 +90,12 @@ export function authorization(token: string): Record<string, string> {
 /** The headers that sign a request in, or `null` while signed out. */
 export function credentials(): Record<string, string> | null {
   const token = getToken();
-  if (token !== null) return authorization(token);
-  return throughAccess ? {} : null;
+  return token === null ? null : authorization(token);
 }
 
 /**
  * Whether `response` is `toodo-server` refusing the request's token. A proxy in front of the
- * server, such as Cloudflare Access whose session ran out, can answer 401 as well; that says
- * nothing about the token.
+ * server can answer 401 as well; that says nothing about the token.
  */
 export async function rejectedByServer(response: Response): Promise<boolean> {
   if (response.status !== 401) return false;
@@ -112,23 +105,6 @@ export async function rejectedByServer(response: Response): Promise<boolean> {
 /** The error for a 401 that did not come from `toodo-server`. */
 export function proxyRefused(): Error {
   return new LocalizedError((m) => m.app.connection.proxyRefused);
-}
-
-/**
- * Asks the server whether Cloudflare Access signed this request in, and if so signs this browser
- * in that way; resolves with whether it did.
- */
-export async function checkAccess(): Promise<boolean> {
-  const response = await serverFetch("/api/session", { cache: "no-store" });
-  if (!response.ok) {
-    void response.body?.cancel();
-    return false;
-  }
-  const { via } = (await response.json()) as { via?: string };
-  if (via !== "access") return false;
-  throughAccess = true;
-  changed();
-  return true;
 }
 
 /**

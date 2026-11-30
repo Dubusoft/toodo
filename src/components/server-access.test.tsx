@@ -124,18 +124,6 @@ describe("ServerAccess", () => {
     expect(await screen.findByText("macos approves 8M3N-0RYE-5VSC")).toBeInTheDocument();
     expect(started(server)[1]).toEqual({ label: "Work laptop", scope: "read", expiresInDays: null });
   });
-
-  it("shows the app without a sign-in when Cloudflare Access signs the browser in", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (path: string) => (path === "/api/session" ? reply(200, { via: "access" }) : reply(404, "not found"))),
-    );
-    renderAccess();
-
-    expect(await screen.findByText("App")).toBeInTheDocument();
-    expect(screen.queryByRole("tab")).toBeNull();
-    expect(getToken()).toBeNull();
-  });
 });
 
 describe("guessDeviceLabel", () => {

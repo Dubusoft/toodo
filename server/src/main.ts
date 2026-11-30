@@ -9,13 +9,12 @@ import { join } from "node:path";
 import { Backups, importFile, startAutomaticBackups } from "./commands/backup.ts";
 import { ChatState } from "./commands/chat.ts";
 import { storageMessage } from "./commands/errors.ts";
-import { AccessVerifier, httpKeySource } from "./http/access.ts";
 import { type Config, configFromEnv, type Listen } from "./http/config.ts";
 import { EventLog } from "./http/event-log.ts";
-import { isLoopback, peerAddress, tunnelClient } from "./http/auth.ts";
+import { isLoopback, peerAddress, remoteClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
-import { publicOrigin, type RemoteBridge } from "./http/remote.ts";
+import type { RemoteBridge } from "./http/remote.ts";
 import { loopbackOrigin } from "./http/sign-in.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
@@ -48,11 +47,6 @@ TOODO_DATA_DIR, after a pre-restore backup; stop the running server first.
 
 Environment:
   TOODO_LISTEN    address to listen on (default 127.0.0.1:47616)
-  TOODO_TUNNEL_LISTEN
-                  second address, for a tunnel connector such as cloudflared on
-                  this machine, e.g. 127.0.0.1:47617: requests there count as
-                  remote, by the client address the connector forwards in
-                  CF-Connecting-IP or X-Forwarded-For (unset by default)
   TOODO_DATA_DIR  database, backups, and access tokens
                   (default $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
   TOODO_WEB_DIR   web build of the frontend (\`npm run build\` writes dist-web);
@@ -62,10 +56,6 @@ Environment:
   TOODO_PUSH_SUBJECT
                   contact for push services in notifications, a mailto: or https: URL
                   (default https://github.com/Dubusoft/toodo)
-  TOODO_CF_ACCESS_TEAM_DOMAIN, TOODO_CF_ACCESS_AUD
-                  Cloudflare Access team domain (e.g. myteam.cloudflareaccess.com)
-                  and application AUD tag; with both set, /api accepts the
-                  request's Access JWT instead of a token (unset by default)
   TOODO_CHAT_AGENT_NAME
                   name the chat shows for the agent connected over MCP
                   (default Dori)
@@ -115,8 +105,9 @@ export const SERVE_OPTIONS = {
  * with {@link SERVE_OPTIONS}. */
 export type Core = {
   readonly fetch: (request: Request, server: Server<undefined>) => Promise<Response>;
-  /** The handler of the tunnel port (`TOODO_TUNNEL_LISTEN`), where no request is local. */
-  readonly tunnelFetch: (request: Request, server: Server<undefined>) => Promise<Response>;
+  /** Handles requests forwarded by the relay uplink, none of which are local.
+   * The client address comes from `CF-Connecting-IP`, which the uplink sets. */
+  readonly remoteFetch: (request: Request, server: Server<undefined>) => Promise<Response>;
   /** Records the port the core is served on and prints where it serves what. */
   readonly listening: (port: number) => void;
   /** Stops the background work and closes the database; the server has stopped serving. */
@@ -168,7 +159,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   const services = new Services({
     storage,
     reader,
-    publicUrl: () => publicOrigin(config.publicUrl, options.remote),
+    publicUrl: config.publicUrl,
     backups,
     events: new EventLog(),
     mcp: { url: "", token: mcpToken, error: null, instance, lastRejection: null },
@@ -189,11 +180,6 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   endDueWaits();
   const waitChecks = setInterval(endDueWaits, WAIT_CHECK_PERIOD_MS);
 
-  let access: AccessVerifier | null = null;
-  if (config.access !== null) {
-    console.log(`toodo-server: /api accepts Cloudflare Access sign-ins from ${config.access.issuer}`);
-    access = new AccessVerifier(config.access, httpKeySource());
-  }
   const machineJobs = new MachineJobFeed();
   // Port 0 listens on a free port, which the sign-in commands name once it is known.
   let origin = loopbackOrigin(config.listen);
@@ -202,7 +188,6 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     machineJobs,
     webToken,
     mcpToken,
-    access,
     webDir: config.webDir,
     clientMetadata: httpClientMetadataFetcher(),
     ...(options.schedules ? { schedules: options.schedules } : {}),
@@ -217,8 +202,8 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       const peer = peerAddress(server.requestIP(request)?.address ?? null);
       return handle(request, { peer, local: isLoopback(peer), keepOpen: () => server.timeout(request, 0) });
     },
-    tunnelFetch: (request, server) =>
-      handle(request, { peer: tunnelClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
+    remoteFetch: (request, server) =>
+      handle(request, { peer: remoteClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
     listening: (port) => {
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;
       origin = loopbackOrigin(config.listen, port);
@@ -240,28 +225,13 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   };
 }
 
-/** Serves `core` on the tunnel port of `config`, if it has one. */
-export function serveTunnel(config: Config, core: Core): Server<undefined> | null {
-  if (config.tunnelListen === null) return null;
-  const { hostname, port } = config.tunnelListen;
-  const server = Bun.serve({ hostname, port, ...SERVE_OPTIONS, fetch: core.tunnelFetch });
-  console.log(
-    `toodo-server: tunnel port on http://${address({ hostname, port: server.port ?? port })}: requests there count as remote, by the address in CF-Connecting-IP or X-Forwarded-For; point only the tunnel connector at it`,
-  );
-  return server;
-}
-
 async function run(config: Config): Promise<void> {
   const core = await openCore(config);
   const server = Bun.serve({ hostname: config.listen.hostname, port: config.listen.port, ...SERVE_OPTIONS, fetch: core.fetch });
   core.listening(server.port ?? config.listen.port);
-  const tunnel = serveTunnel(config, core);
   const stop = async () => {
     console.log("toodo-server: stopping");
-    await Promise.all([
-      stopServing(server, "toodo-server"),
-      ...(tunnel === null ? [] : [stopServing(tunnel, "toodo-server tunnel port")]),
-    ]);
+    await stopServing(server, "toodo-server");
     await core.close();
     process.exit(0);
   };

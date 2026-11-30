@@ -25,10 +25,8 @@ export type ServicesInit = {
   /** A read-only connection to the same file for commands that only read, so they do not
    * wait for writes. */
   reader: Storage;
-  /** The public HTTPS origin of public mode (`TOODO_PUBLIC_URL`, else the address remote access
-   * gave this machine), without a trailing slash; read on every request, since remote access can
-   * get its address while the server runs. */
-  publicUrl: () => string | null;
+  /** The configured public origin for OAuth and MCP, without a trailing slash. */
+  publicUrl: string | null;
   backups: Backups;
   events: EventLog;
   /** How agents reach the server, as `mcp_server_info` reports it. */
@@ -45,7 +43,7 @@ export type ServicesInit = {
 export class Services implements Notifier {
   readonly storage: Storage;
   readonly reader: Storage;
-  readonly #publicUrl: () => string | null;
+  readonly publicUrl: string | null;
   readonly backups: Backups;
   readonly events: EventLog;
   readonly mcp: B.McpServerInfo;
@@ -65,7 +63,7 @@ export class Services implements Notifier {
   constructor(init: ServicesInit) {
     this.storage = init.storage;
     this.reader = init.reader;
-    this.#publicUrl = init.publicUrl;
+    this.publicUrl = init.publicUrl;
     this.backups = init.backups;
     this.events = init.events;
     this.mcp = init.mcp;
@@ -76,10 +74,6 @@ export class Services implements Notifier {
     this.restoreLimit = init.restoreLimit ?? RESTORE_LIMIT;
     this.attachmentLimit = init.attachmentLimit ?? ATTACHMENT_LIMIT;
     this.#announced = this.reader.statusCursor();
-  }
-
-  get publicUrl(): string | null {
-    return this.#publicUrl();
   }
 
   emit(name: string, payload: unknown): void {

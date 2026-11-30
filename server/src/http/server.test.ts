@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { chatAttachmentId, FIRST_CHANNEL } from "../domain/chat.ts";
 import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
 import { Browser } from "../push/testing.ts";
-import { AccessVerifier, parseAccessConfig } from "./access.ts";
 import { MAX_FAILURES } from "./auth.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
@@ -368,10 +367,8 @@ describe("devices", () => {
     expect(seen.filter((device) => device.current).map((device) => device.label)).toEqual(["Phone"]);
 
     // Neither a device token nor the shared token registers a device directly; bad labels are refused.
-    expect((await register(phone.body.token, "Spare")).status).toBe(403);
-    const shared = await register(WEB, "Spare");
-    expect(shared.status).toBe(403);
-    expect(shared.body.message).toContain("run the command its sign-in screen shows");
+    expect((await register(phone.body.token, "Spare")).status).toBe(405);
+    expect((await register(WEB, "Spare")).status).toBe(405);
     expect((await signInDevice(server, { label: "  " })).status).toBe(422);
     expect((await register(AGENT, "MCP")).status).toBe(401);
 
@@ -460,51 +457,37 @@ describe("devices", () => {
   });
 });
 
-describe("tunnel port", () => {
-  const tunnelFetch = (server: TestServer, method: string, path: string, headers: Record<string, string>, body?: string) =>
-    fetch(`${server.tunnelUrl}${path}`, { method, headers, body });
+describe("remote port", () => {
+  const remoteFetch = (server: TestServer, method: string, path: string, headers: Record<string, string>, body?: string) =>
+    fetch(`${server.remoteUrl}${path}`, { method, headers, body });
 
   test("requests on it are not local, though they come over loopback", async () => {
     const server = await start();
-    const mcp = await tunnelFetch(server, "POST", "/mcp", { authorization: `Bearer ${AGENT}`, host: "127.0.0.1" }, "{}");
+    const mcp = await remoteFetch(server, "POST", "/mcp", { authorization: `Bearer ${AGENT}`, host: "127.0.0.1" }, "{}");
     expect(mcp.status).toBe(403);
     expect(await mcp.text()).toContain("Connect through loopback");
 
     const open = await start({ publicUrl: "https://toodo.example" });
     const push = (url: string) =>
       fetch(`${url}/mcp/supervisor-status`, { headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" } });
-    expect((await push(open.tunnelUrl)).status).toBe(409);
+    expect((await push(open.remoteUrl)).status).toBe(409);
     expect((await push(open.url)).status).toBe(200);
   });
 
-  test("remote access's address turns on public mode once the machine holds a handle", async () => {
-    let view: RemoteAccessView = { state: "off", service: "https://toodo.dev" };
+  test("a relay web address does not turn on public MCP or OAuth", async () => {
+    const view: RemoteAccessView = { state: "online", handle: "qa", url: "https://qa.toodo.dev", service: "https://toodo.dev" };
     const remote: RemoteBridge = { view: () => view, change: async () => view };
     const server = await start({ remote });
     const metadata = () =>
-      tunnelFetch(server, "GET", "/.well-known/oauth-protected-resource/mcp", { host: "qa.toodo.dev" });
+      remoteFetch(server, "GET", "/.well-known/oauth-protected-resource/mcp", { host: "qa.toodo.dev" });
     const anonymous = () =>
-      tunnelFetch(server, "POST", "/mcp", { host: "qa.toodo.dev", "content-type": "application/json" }, "{}");
+      remoteFetch(server, "POST", "/mcp", { host: "qa.toodo.dev", "content-type": "application/json" }, "{}");
     expect((await metadata()).status).toBe(404);
     expect((await anonymous()).status).toBe(403);
 
-    // Approved on toodo.dev while the server runs: chat apps can sign in at once.
-    view = { state: "online", handle: "qa", url: "https://qa.toodo.dev", service: "https://toodo.dev" };
-    const resource: any = await (await metadata()).json();
-    expect(resource.resource).toBe("https://qa.toodo.dev/mcp");
-    expect(resource.authorization_servers).toEqual(["https://qa.toodo.dev"]);
-    const challenge = await anonymous();
-    expect(challenge.status).toBe(401);
-    expect(challenge.headers.get("www-authenticate")).toBe(
-      'Bearer resource_metadata="https://qa.toodo.dev/.well-known/oauth-protected-resource/mcp"',
-    );
-    // A stopped connector keeps the address, so grants and their issuer stay the same.
-    view = { state: "stopped", handle: "qa", url: "https://qa.toodo.dev", service: "https://toodo.dev" };
-    expect((await metadata()).status).toBe(200);
     const apps = await server.send("POST", "/api/rpc/list_connected_apps", WEB, {});
-    expect(apps.body.publicMcpUrl).toBe("https://qa.toodo.dev/mcp");
+    expect(apps.body.publicMcpUrl).toBeNull();
 
-    // TOODO_PUBLIC_URL wins over the handle.
     const configured = await start({ publicUrl: "https://toodo.example", remote });
     const own: any = await (await configured.fetch("GET", "/.well-known/oauth-protected-resource/mcp")).json();
     expect(own.resource).toBe("https://toodo.example/mcp");
@@ -513,13 +496,13 @@ describe("tunnel port", () => {
   test("wrong tokens lock out the forwarded client address alone", async () => {
     const server = await start();
     const from = (ip: string, token: string) =>
-      tunnelFetch(server, "GET", "/api/devices", { authorization: `Bearer ${token}`, "cf-connecting-ip": ip });
+      remoteFetch(server, "GET", "/api/devices", { authorization: `Bearer ${token}`, "cf-connecting-ip": ip });
     for (let i = 0; i < MAX_FAILURES; i += 1) expect((await from("203.0.113.7", "nope")).status).toBe(401);
     expect((await from("203.0.113.7", WEB)).status).toBe(429);
     expect((await from("198.51.100.4", WEB)).status).toBe(200);
     expect((await server.fetch("GET", "/api/devices", { token: WEB })).status).toBe(200);
     // Without CF-Connecting-IP, the last X-Forwarded-For entry is the client.
-    const forwarded = await tunnelFetch(server, "GET", "/api/devices", {
+    const forwarded = await remoteFetch(server, "GET", "/api/devices", {
       authorization: `Bearer ${WEB}`,
       "x-forwarded-for": "203.0.113.7, 192.0.2.1",
     });
@@ -529,7 +512,7 @@ describe("tunnel port", () => {
   test("a browser on it signs in once the command on this machine approves its code", async () => {
     const server = await start();
     const post = (path: string, body: unknown) =>
-      tunnelFetch(server, "POST", path, { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" }, JSON.stringify(body));
+      remoteFetch(server, "POST", path, { "content-type": "application/json", "cf-connecting-ip": "203.0.113.7" }, JSON.stringify(body));
     const approve = (code: string, token: string) => server.fetch("POST", `/api/sign-in/approve/${code}`, { token });
 
     const started = await post("/api/sign-in", { label: "Phone" });
@@ -556,15 +539,15 @@ describe("tunnel port", () => {
     expect(signedIn.status).toBe(201);
     const { device, token } = (await signedIn.json()) as { device: { label: string; scope: string; current: boolean }; token: string };
     expect(device).toMatchObject({ label: "Phone", scope: "full", current: true });
-    expect((await tunnelFetch(server, "GET", "/api/session", { authorization: `Bearer ${token}` })).status).toBe(200);
+    expect((await remoteFetch(server, "GET", "/api/devices", { authorization: `Bearer ${token}` })).status).toBe(200);
     // The device token is handed out once.
     expect((await post("/api/sign-in/wait", { request })).status).toBe(410);
 
     // Pairing codes no longer sign anything in.
-    expect((await tunnelFetch(server, "POST", "/api/pairing/redeem", {}, JSON.stringify({ code, label: "Phone" }))).status).toBe(410);
+    expect((await remoteFetch(server, "POST", "/api/pairing/redeem", {}, JSON.stringify({ code, label: "Phone" }))).status).toBe(410);
     expect((await server.send("POST", "/api/pairing", WEB, {})).status).toBe(410);
 
-    const big = await tunnelFetch(server, "POST", "/api/sign-in", {}, "x".repeat(5000));
+    const big = await remoteFetch(server, "POST", "/api/sign-in", {}, "x".repeat(5000));
     expect(big.status).toBe(413);
   });
 });
@@ -579,7 +562,7 @@ test("devices subscribe to push notifications and get a test one", async () => {
   expect(state.status).toBe(200);
   expect(state.body.device).toBe(true);
   expect(state.body.subscription).toBeNull();
-  // The shared token is no device: the web app registers one before it subscribes.
+  // The shared token does not stand for a device.
   expect((await server.send("GET", "/api/push", WEB, undefined)).body.device).toBe(false);
   expect((await server.send("PUT", "/api/push/subscription", WEB, subscription)).status).toBe(403);
   for (const endpoint of ["http://push.example/send/1", "https://127.0.0.1/send/1", "https://10.0.0.5:8443/send/1", "https://private.example/send/1"]) {
@@ -630,44 +613,5 @@ test("devices subscribe to push notifications and get a test one", async () => {
   expect((await server.send("PUT", "/api/push/activity", WEB, { client: "tab_2", active: false })).status).toBe(200);
   for (const body of [{ active: true }, { client: "", active: true }, { client: "a b", active: true }, { client: "tab-1", active: "yes" }]) {
     expect((await server.send("PUT", "/api/push/activity", token, body)).status).toBe(400);
-  }
-});
-
-test("a Cloudflare Access JWT signs API requests in without a token", async () => {
-  const team = "toodo-test.cloudflareaccess.com";
-  const rsa = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
-  const pair = await crypto.subtle.generateKey({ ...rsa, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) }, true, ["sign", "verify"]);
-  const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-  const certs = new TextEncoder().encode(JSON.stringify({ keys: [{ ...jwk, kid: "kid" }] }));
-  const sign = async (exp: number) => {
-    const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-    const signed = `${part({ alg: "RS256", kid: "kid" })}.${part({ iss: `https://${team}`, aud: ["aud"], exp })}`;
-    const signature = await crypto.subtle.sign(rsa, pair.privateKey, new TextEncoder().encode(signed));
-    return `${signed}.${Buffer.from(signature).toString("base64url")}`;
-  };
-  const access = new AccessVerifier(parseAccessConfig(team, "aud"), async () => certs);
-  const server = await start({ access });
-  const valid = await sign(Math.floor(Date.now() / 1000) + 3600);
-  const expired = await sign(1_700_000_000);
-  const ask = (method: string, path: string, jwt: string | null, token?: string) =>
-    server.fetch(method, path, { token, headers: jwt === null ? {} : { "cf-access-jwt-assertion": jwt } });
-
-  expect((await ask("POST", "/api/rpc/list_workspaces", valid)).status).toBe(200);
-  expect(await (await ask("GET", "/api/session", valid)).json()).toEqual({ via: "access" });
-  expect(await (await ask("GET", "/api/session", valid, WEB)).json()).toEqual({ via: "token" });
-  // A token that does not work no longer matters once Access signed the request in.
-  expect((await ask("POST", "/api/rpc/list_workspaces", valid, "nope")).status).toBe(200);
-  const device = await server.fetch("POST", "/api/devices", {
-    body: JSON.stringify({ label: "Phone" }),
-    headers: { "cf-access-jwt-assertion": valid },
-  });
-  expect(device.status).toBe(201);
-  // A device token that works decides alone: Access does not lift a read-only device's limits.
-  const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token;
-  expect((await ask("POST", "/api/rpc/create_workspace", valid, reader)).status).toBe(403);
-  // Without a valid JWT the token rules hold as before.
-  for (const jwt of [null, expired, "not.a.jwt"]) {
-    expect((await ask("POST", "/api/rpc/list_workspaces", jwt)).status).toBe(401);
-    expect((await ask("POST", "/api/rpc/list_workspaces", jwt, WEB)).status).toBe(200);
   }
 });

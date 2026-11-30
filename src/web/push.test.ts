@@ -6,7 +6,6 @@ const TOKEN_KEY = "toodo-server-token";
 // Unpadded base64url with both URL-safe characters, and the bytes it encodes.
 const publicKey = "BP8A-_w";
 /** The push state of a browser signed in as a device. */
-const device = { publicKey, device: true };
 const keyBytes = [4, 255, 0, 251, 252];
 
 const settings = { important: true, messages: true, started: false, completion: true, finished: false };
@@ -177,7 +176,7 @@ describe("push on this device", () => {
     const fetch = serve({ "PUT /api/push/subscription": () => json({ endpoint: created.endpoint, settings, lastFailure: null }) });
     const push = await freshPush();
 
-    const subscription = await push.enablePush(Promise.resolve("granted"), device, "Phone");
+    const subscription = await push.enablePush(Promise.resolve("granted"), publicKey);
 
     expect(pushManager.subscribe).toHaveBeenCalledWith({
       userVisibleOnly: true,
@@ -194,7 +193,7 @@ describe("push on this device", () => {
     const fetch = serve({});
     const push = await freshPush();
 
-    await expect(push.enablePush(Promise.resolve("denied"), device, "Phone")).rejects.toThrow("not allowed");
+    await expect(push.enablePush(Promise.resolve("denied"), publicKey)).rejects.toThrow("not allowed");
 
     expect(pushManager.subscribe).not.toHaveBeenCalled();
     expect(requests(fetch)).toEqual([]);
@@ -208,35 +207,10 @@ describe("push on this device", () => {
     });
     const push = await freshPush();
 
-    await expect(push.enablePush(Promise.resolve("granted"), device, "Phone")).rejects.toThrow("device token");
+    await expect(push.enablePush(Promise.resolve("granted"), publicKey)).rejects.toThrow("device token");
 
     expect(created.unsubscribe).toHaveBeenCalledOnce();
     expect(push.pushActive()).toBe(false);
-  });
-
-  it("registers a browser signed in without a device before it subscribes, under a name no other device has", async () => {
-    localStorage.setItem(TOKEN_KEY, "shared-token");
-    const { created } = installServiceWorker(null);
-    const other = { createdAt: 1, lastSeenAt: 1, expiresAt: null, scope: "full", current: false };
-    const fetch = serve({
-      // Another phone signed in as "Phone"; a revoked "Phone (2)" frees its name.
-      "GET /api/devices": () =>
-        json([
-          { ...other, id: 1, label: "Phone", revokedAt: null },
-          { ...other, id: 3, label: "Phone (2)", revokedAt: 2 },
-        ]),
-      "POST /api/devices": () => json({ device: { id: 2, label: "Phone", current: true }, token: "new-device-token" }, 201),
-      "PUT /api/push/subscription": () => json({ endpoint: created.endpoint, settings, lastFailure: null }),
-    });
-    const push = await freshPush();
-
-    const subscription = await push.enablePush(Promise.resolve("granted"), { publicKey, device: false }, "Phone");
-
-    expect(requests(fetch)).toEqual(["GET /api/devices", "POST /api/devices", "PUT /api/push/subscription"]);
-    expect(body(fetch, 1)).toEqual({ label: "Phone (2)", scope: "full", expiresInDays: 90 });
-    expect(new Headers(fetch.mock.calls[2][1]?.headers).get("Authorization")).toBe("Bearer new-device-token");
-    expect(localStorage.getItem(TOKEN_KEY)).toBe("new-device-token");
-    expect(subscription).toEqual({ endpoint: created.endpoint, settings, lastFailure: null });
   });
 
   it("sends no subscription again for a browser that is not a device", async () => {
@@ -344,7 +318,7 @@ describe("push on this device", () => {
       const fetch = serve({});
       const push = await freshPush();
 
-      const enabling = expect(push.enablePush(Promise.resolve("granted"), device, "Phone")).rejects.toThrow(
+      const enabling = expect(push.enablePush(Promise.resolve("granted"), publicKey)).rejects.toThrow(
         "did not become active within 10 seconds",
       );
       await vi.advanceTimersByTimeAsync(10_000);

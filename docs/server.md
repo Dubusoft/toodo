@@ -152,7 +152,6 @@ bun host/src/main.ts     # a checkout
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TOODO_LISTEN` | `127.0.0.1:47616` | Address to listen on |
-| `TOODO_TUNNEL_LISTEN` | none | Second address, for a tunnel connector on this machine, e.g. `127.0.0.1:47617`; requests there count as remote (see [The Tunnel Port](#the-tunnel-port)) |
 | `TOODO_DATA_DIR` | `$XDG_DATA_HOME/toodo-server` or `~/.local/share/toodo-server` | Database, backups, and access tokens |
 | `TOODO_WEB_DIR` | none | Web build to serve; without it only the API and MCP are served |
 | `TOODO_PUBLIC_URL` | none | Public HTTPS origin, e.g. `https://toodo.example.com`; turns on OAuth for chat apps (see [Chat Apps over OAuth](#chat-apps-over-oauth)) |
@@ -181,7 +180,7 @@ plain-text body that says why and what to do, never the token: no `Authorization
 header, a header that is not `Bearer <token>` (the scheme is case-insensitive), a token
 the server does not accept, or the other surface's token (`web-token` at `/mcp`, the MCP
 token at `/api`). At `/mcp` the body also names the server instance, which tells a reply
-from another Toodo server, e.g. one an old config or a tunnel reached, apart from this one.
+from another Toodo server, such as one an old configuration reached, apart from this one.
 An expired device token gets `401` that says it expired.
 
 Wrong tokens are rate limited per client address and per surface: after 20 wrong tokens
@@ -190,8 +189,8 @@ within a minute, every request from that address to that surface (`/api` or `/mc
 right token. Missing headers and the other surface's token do not count. Behind a reverse
 proxy on the main port every client shares the proxy's address, so one client that keeps
 sending an old token locks out the others for that minute; stop it, or replace its token.
-On the [tunnel port](#the-tunnel-port) the address is the client's own, as the connector
-forwards it, so a client sending wrong tokens locks out only itself.
+For requests through the [relay](relay.md), the host uses the forwarded client address,
+so a client sending wrong tokens locks out only itself.
 
 ### Backups
 
@@ -280,14 +279,13 @@ shared token, which only that token may do: `403` for a device token). Its answe
 the device it signed in. Meanwhile the browser asks every two seconds
 (`POST /api/sign-in/wait` with the secret it got with the code, which never leaves it) and,
 once approved, gets its device token, once. Running the command proves what reading
-`web-token` proves, so nothing is pasted into the browser and the token never travels
-through a tunnel. A code works once, for 5 minutes (an approved sign-in waits a minute
+`web-token` proves, so nothing is pasted into the browser and the shared token stays on the
+server. A code works once, for 5 minutes (an approved sign-in waits a minute
 more for its browser); a wrong, used, or expired code is `404`, and a sign-in that expired
 or was collected is `410`. At most 16 sign-ins wait at a time, and a restart drops them.
 The device name, access, and lifetime are chosen on the sign-in screen before the command
 is shown. Pairing codes and signing in by pasting `web-token` are gone: `/api/pairing` and
-`/api/pairing/redeem` answer `410`, and `POST /api/devices` is left to browsers that
-Cloudflare Access signs in.
+`/api/pairing/redeem` answer `410`.
 
 The web app asks for the access and lifetime on the sign-in screen,
 lists the devices under **Devices** in Settings with when they expire if unused and whether they are
@@ -305,15 +303,14 @@ The server speaks plain HTTP. Keep the default loopback address; never expose th
 A device can get notifications while Toodo is closed, through the Web Push service of
 its browser: Chrome and Edge on Android and desktop, Firefox, and Safari on iOS and
 iPadOS 16.4 or later once Toodo is added to the Home Screen (Safari has no Web Push in
-a plain tab). Web Push needs HTTPS, so phones reach the server through an
-authenticating HTTPS front (see [Off the Machine](#off-the-machine-cloudflare-tunnel-and-access));
+a plain tab). Web Push needs a secure context, so phones can use the HTTPS app
+described in [Remote Access through toodo.dev](#remote-access-through-toododev);
 on the server itself, `http://127.0.0.1` counts as secure.
 
 Under **Notifications** in Settings, a device turns notifications on, picks which
 ones it gets, and sends itself a test notification. The server applies the choices when
 it sends, so a notification turned off is never pushed to that device. The settings
-belong to the device, beside its subscription: devices sign in with the same shared
-token, so a phone and a laptop each choose their own.
+belong to the device, beside its subscription, so a phone and a laptop each choose their own.
 
 | Section | Setting | Notifications | New devices |
 | --- | --- | --- | --- |
@@ -340,11 +337,8 @@ wait. A browser signed in without a device of its own counts as another device f
 device. The server keeps this in memory: after a restart every device gets its
 notifications until the apps report again, and stopping the server sends what still waits.
 
-Subscriptions belong to devices: a browser signed in with the shared `web-token` or by
-Cloudflare Access alone has no device token, so turning notifications on registers it as
-a device first (named as the sign-in form would name it, with a number added when a
-device whose token still works has that name, full access, 90 days) and keeps that
-device's token; it then shows under **Devices & sign-in**. Revoking a device ends its subscription, a device
+Subscriptions belong to devices. A browser still using the shared `web-token` must sign
+out and sign in again by command before enabling notifications. Revoking a device ends its subscription, a device
 whose token expired gets no notifications, and a subscription the push service reports
 gone is dropped.
 
@@ -405,7 +399,7 @@ Without `--scope user`, Claude Code sees Toodo only in the directory the command
 
 An agent on another machine reaches the server the way a browser does: over an SSH
 tunnel to the loopback port (`ssh -L 47616:127.0.0.1:47616 <server>`). Don't point local
-agents at a public hostname; see [Off the Machine](#off-the-machine-cloudflare-tunnel-and-access).
+agents at a public hostname.
 
 Settings > AI app connections in the web app copies these commands, this config, or the MCP token alone
 ("Copy MCP token for agents"; it is not the web sign-in token), checks with **Test
@@ -606,21 +600,20 @@ The ChatGPT and Claude apps can plan in Toodo as a remote MCP server. They can't
 static `mcp-token`, so they sign in with OAuth instead, and the server owner approves each
 one. This is public mode, and it's off by default.
 
-**Turning it on.** [Remote access through toodo.dev](#remote-access-through-toododev) turns
-it on by itself: once this machine holds a handle, the public URL is
-`https://<handle>.toodo.dev`, also while the connector is turned off, so the apps' grants
-keep working when it comes back. It turns on as soon as the machine is approved, without a
-restart. Elsewhere, set `TOODO_PUBLIC_URL` to the origin the apps reach the server at; it
-wins over the handle. For example `Environment=TOODO_PUBLIC_URL=https://toodo.example.com` in the
+**Turning it on.** Put the server behind your own HTTPS reverse proxy and set
+`TOODO_PUBLIC_URL` to the origin the apps reach it at. The proxy must forward `/mcp`,
+`/oauth/`, and `/.well-known/` to the server, preserving the public `Host` header.
+The toodo.dev relay app does not serve these endpoints.
+For example, set `Environment=TOODO_PUBLIC_URL=https://toodo.example.com` in the
 [systemd](#systemd) unit. It must be `https://` with no path, query, or fragment (a
 trailing `/` is fine); `http://` is accepted only for `localhost`, `127.0.0.1`, and
 `[::1]`. Anything else stops the server at start with a message naming the expected form.
 
-Without either, nothing changes: the OAuth and discovery paths answer `404`, and `/mcp` accepts
+Without `TOODO_PUBLIC_URL`, the OAuth and discovery paths answer `404`, and `/mcp` accepts
 only the MCP token, only from loopback peers with a loopback `Host`. A request from another
-address gets `403` saying to connect through loopback or an SSH tunnel, or to set
-`TOODO_PUBLIC_URL`. In public mode, `/mcp` also accepts the public host, and requests may come from
-any peer (the tunnel or proxy in front is the peer). Local agents keep using `mcp-token`
+address gets `403` saying to connect through loopback or set `TOODO_PUBLIC_URL`.
+In public mode, `/mcp` also accepts the public host, and requests may come from
+any peer. Local agents keep using `mcp-token`
 on loopback as before and still see every tool.
 
 **What a chat app can do.** An app gets one or both scopes:
@@ -642,7 +635,7 @@ criterion. An app's `initialize` (or `server/discover`) reply and `read_toodo_sk
 planning instructions for a chat.
 
 **Connecting.** In ChatGPT or Claude, add a custom (remote) MCP connector with the URL
-`https://<handle>.toodo.dev/mcp` (or `https://toodo.example.com/mcp`; the chat apps card
+`https://toodo.example.com/mcp` (the chat apps card
 under **AI app connections** copies it) and OAuth authentication; leave client ID and secret empty,
 since the app registers itself. The app finds the authorization server from the `401`
 at `/mcp`, which points at `/.well-known/oauth-protected-resource/mcp`. It then opens the
@@ -672,9 +665,6 @@ The endpoints, all under the public URL:
   documents (an `https://` URL as `client_id`) work too.
 - `GET` and `POST /oauth/authorize`: the consent page; PKCE with `S256` is required.
 - `POST /oauth/token` and `POST /oauth/revoke`.
-
-To publish the server through Cloudflare, see
-[Chat apps through the tunnel](#chat-apps-through-the-tunnel).
 
 ### systemd
 
@@ -752,7 +742,7 @@ Reports are downloaded in the browser, and database backups are downloaded and u
 (`ssh -L 47616:127.0.0.1:47616 <server>`, then `http://127.0.0.1:47616`); anything that
 puts it on a network needs its own authentication in front, since the web token opens the
 whole server account. To open it from a phone, see
-[Off the Machine](#off-the-machine-cloudflare-tunnel-and-access).
+[Remote Access through toodo.dev](#remote-access-through-toododev).
 
 The event stream (`/api/events`) is a long-lived server-sent event response with a
 keep-alive comment every 15 seconds; a proxy in front must not buffer it. When the stream
@@ -809,236 +799,23 @@ carrying the id to resume from.
 
 ### Remote Access through toodo.dev
 
-The host (`toodo.service`, `bun host/src/main.ts`; see [host.md](host.md)) can publish the
-web app at an address of its own, `https://<handle>.toodo.dev`, with no domain, Cloudflare
-account, or connector setup of yours. **Settings > Machines & accounts > Remote access**
-(under **Set up Dori** until Dori is set up):
+The host can connect to the [Toodo relay](relay.md) to let your browser reach this server
+outside its local network without opening an inbound port.
 
-1. **Turn on remote access.** The host asks toodo.dev for a sign-in request and shows a
-   code and a link to the approval page.
-2. **Approve this machine** on toodo.dev: sign up or sign in with a Toodo account there,
-   pick the handle (one per account), check that the page shows the same code, and approve.
-3. The host picks up the approval by itself, downloads the connector, and shows
-   `https://<handle>.toodo.dev` once it is online, with a QR code of that address.
+1. In **Settings > Machines & accounts > Remote access**, turn on remote access.
+2. Follow the link to toodo.dev and sign in with your Toodo account. Check that the approval
+   page shows the same code as the host, then approve this machine.
+3. Once the relay is online, open the app link shown in Settings or scan its QR code. On
+   the new device, follow the [sign-in command](#devices) shown in the app. Run it on the
+   server so the shared web token stays there.
 
-On the phone, scan the code to open the remote address, run the sign-in command the phone
-shows in a terminal on this machine (see [Devices](#devices)), so the phone signs in
-without `web-token`, then add Toodo to the home screen and allow notifications. The event stream, Web Push, and the installed app
-work as through any tunnel. On an iPhone or iPad the app added to the Home Screen gets
-site data of its own, and of Safari's only the cookies, copied when it is added; so while
-Safari there is signed in, the web app also keeps its token in a host-only
-`__Host-toodo-token` cookie, which the installed app takes once and deletes, and it opens
-signed in. The server never reads that cookie.
+The link opens the relay web app and identifies this host. The app sends its
+requests, including its event stream, over an end-to-end encrypted relay session. Web Push
+notifications go directly from the host to the browser's push service. On an iPhone or
+iPad, add the app to the Home Screen after signing in to receive notifications.
 
-What the host does:
-
-- It serves the [tunnel port](#the-tunnel-port) itself, on `TOODO_TUNNEL_LISTEN` or else a
-  free loopback port, and asks toodo.dev to route the handle's hostname there. Requests
-  through it are never local.
-- The connector is a pinned `cloudflared` release, downloaded into `connector/` in the data
-  directory and run only when its SHA-256 matches the one pinned in
-  `host/src/remote/cloudflared.ts`. It runs as `cloudflared tunnel run` with the tunnel
-  token in its environment, and is restarted with a backoff when it exits.
-- `remote-access.json` in the data directory (mode 600) keeps the machine's sign-in, its
-  handle, and whether remote access is on, so it comes back on after a restart.
-- Its address is the server's public URL unless `TOODO_PUBLIC_URL` names another, so the
-  ChatGPT and Claude apps connect at `https://<handle>.toodo.dev/mcp` (see
-  [Chat Apps over OAuth](#chat-apps-over-oauth)). Coding agents keep using `/mcp` on
-  loopback with `mcp-token`.
-- **Turn off** stops the connector and drops the hostname's route; the handle stays
-  yours. **Sign this machine out** also ends the machine's sign-in on toodo.dev.
-  Releasing the handle on toodo.dev (or a suspension for abuse) takes the address down
-  and signs the machine out.
-
-Only the server's own machine, the shared token, or Access can turn remote access on or
-off (`POST /api/remote`); a device that comes in through the tunnel cannot. Anyone on the
-internet reaches the address, so the server's own sign-in (device tokens, sign-in by
-command, the lockout of the tunnel port) is the only gate in front of it; for a second gate, use
-the Access setup below instead. `TOODO_REMOTE_SERVICE` points the host at another issuing
-service (default `https://toodo.dev`). The service itself is described in
-[remote-access-service.md](remote-access-service.md).
-
-### Off the Machine: Cloudflare Tunnel and Access
-
-To use the web app from a phone or another computer without an SSH tunnel, publish it
-through a Cloudflare Tunnel with Cloudflare Access in front. The server keeps listening on
-loopback; `cloudflared` connects out to Cloudflare, so no port is opened on the machine.
-Access signs you in before any request reaches the server. By default the web app still
-signs in by command on the server's machine, so a stolen token alone is not enough from
-outside, and a browser signed in to Access gets nothing until its command runs. With [Sign-in through
-Access](#sign-in-through-access) set up, the server trusts the Access sign-in instead and
-the web app needs no token.
-
-You need a domain on Cloudflare and a Zero Trust organization (the free plan does). Below,
-`toodo.example.com` stands for the hostname you pick.
-
-1. **Access first.** In Zero Trust, add an Access application of type *self-hosted* for
-   `toodo.example.com` (the whole hostname, no path) with an *Allow* policy that includes
-   only your own identity, for example your e-mail address with the one-time PIN login. Do
-   it before the hostname resolves, so nothing is ever reachable without it. Add no
-   *Bypass* policy here: the API, the event stream, and `/mcp` all sit behind this
-   application. Chat apps need a narrow bypass of their own; see
-   [Chat apps through the tunnel](#chat-apps-through-the-tunnel).
-2. **A tunnel of its own.** Create a new, remotely managed tunnel (*Networks > Tunnels*)
-   for the server instead of adding a hostname to a tunnel the machine already runs for
-   something else: it gets its own token, can be stopped or deleted alone, and a mistake in
-   its routes cannot take the other one down. Set `TOODO_TUNNEL_LISTEN=127.0.0.1:47617` (see
-   [The Tunnel Port](#the-tunnel-port)), restart the server, give the tunnel one public
-   hostname, `toodo.example.com` to `http://127.0.0.1:47617`, and let everything else fall
-   through to `http_status:404`. Cloudflare adds the proxied DNS
-   record for the hostname.
-3. **Run the connector as the server's user.** Save the tunnel's token to a file only you
-   can read, and run `cloudflared` with it from a systemd user service next to
-   `toodo.service`:
-
-   ```sh
-   mkdir -p -m 700 ~/.config/toodo-tunnel
-   (umask 077 && cat > ~/.config/toodo-tunnel/token)   # paste the token, then Ctrl-D
-   ```
-
-   ```ini
-   # ~/.config/systemd/user/toodo-tunnel.service
-   [Unit]
-   Description=Cloudflare tunnel for Toodo
-   After=network-online.target toodo.service
-   Wants=network-online.target
-
-   [Service]
-   ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel run --token-file %h/.config/toodo-tunnel/token
-   Restart=always
-   RestartSec=5
-
-   [Install]
-   WantedBy=default.target
-   ```
-
-   Then `systemctl --user daemon-reload && systemctl --user enable --now toodo-tunnel`.
-   Never put the token on the command line or in the unit file, where other users of the
-   machine can read it.
-4. **Check from outside** (any machine, no cookies): every path is a redirect to the Access
-   login, never the app:
-
-   ```sh
-   curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://toodo.example.com/api/rpc/list_tasks
-   # 302 https://<team>.cloudflareaccess.com/cdn-cgi/access/login/toodo.example.com?...
-   ```
-
-   Then open `https://toodo.example.com` on the phone, sign in to Access, and run the
-   command its sign-in screen shows in a terminal on the server's machine once (see
-   [Devices](#devices)); the phone then keeps a device token of its own. Install it from the browser: *Install app* (or *Add to Home screen*)
-   in Chrome on Android, *Share > Add to Home Screen* in Safari on iOS.
-
-Things to know:
-
-- The web app links its manifest with `crossorigin="use-credentials"`. Browsers fetch a
-  manifest without cookies otherwise, Access would answer it with its login redirect, and
-  the browser would not offer to install the app.
-- The service worker loads pages from the network first, so when the Access session has
-  expired, reopening or reloading the app goes through the Access login again. An app that
-  stays open (or comes back from the background) notices that Access redirects `/api` to its
-  login, which a script cannot follow, and reloads itself into the Access login, which
-  returns to the app. It does so once in five minutes at most, so a reload that brings no
-  login cannot repeat; the banner's Reload button is left for that case. A plain outage
-  never reloads: the app keeps showing what it loaded. The Access session duration of the
-  application sets how often that happens.
-- `/api/events` works through the tunnel: Cloudflare passes `text/event-stream` responses
-  through unbuffered, and the server's 15-second keep-alive stays below Cloudflare's idle
-  timeout.
-- Agents keep using `/mcp` on loopback (or through an SSH tunnel to it) with `mcp-token`; don't point them at the public hostname. Only chat apps signed in with
-  OAuth use it, and only after the bypass in
-  [Chat apps through the tunnel](#chat-apps-through-the-tunnel).
-- If a phone is lost, revoke it under **Devices** in Settings from another device; the shared
-  `web-token` and the other devices keep working.
-- To take it offline again, stop and disable `toodo-tunnel`; to remove it, delete the
-  tunnel, its DNS record, and the Access application.
-
-#### The Tunnel Port
-
-A connector such as `cloudflared` runs on this machine and reaches the server over
-loopback, so on the main port every request through it looks like it came from this
-machine: it shares one lockout address, and loopback is the only thing between it and what
-the server gives local callers. `TOODO_TUNNEL_LISTEN` opens a second port for the connector
-alone. On it:
-
-- No request is local. `/mcp` answers `403` unless public mode is on (then it takes only
-  OAuth access tokens and the MCP token, as from any other machine), and
-  `/mcp/supervisor-status` is refused whatever the token.
-- The client address is the one the connector forwards: `CF-Connecting-IP`, else the last
-  entry of `X-Forwarded-For`. Wrong tokens lock out that address
-  alone, so someone guessing cannot lock you out. A request with neither header shares one
-  address with the others like it. The main port ignores both headers, since any client
-  could send them there.
-- Device tokens that come in on it cannot approve sign-ins; only `web-token` can.
-
-Point the connector at it, keep it on a loopback address, and leave the main port to this
-machine (the desktop browser, agents, and the supervisor). Both ports serve the same app,
-API, and data; the host's `/api/host` stays on the main port only. With the tunnel port and
-sign-in by command, the server can stand on its own without Access in front, though Access still
-adds a sign-in of its own.
-
-#### Sign-in through Access
-
-When only you can pass the Access application, the web token adds a second sign-in
-without adding much. Tell the server which Access application to trust, and `/api`
-accepts the JWT Cloudflare attaches to every request it lets through
-(`Cf-Access-Jwt-Assertion`) instead of a token:
-
-- `TOODO_CF_ACCESS_TEAM_DOMAIN`: the team domain of your Zero Trust organization, e.g.
-  `myteam.cloudflareaccess.com` (*Settings > Custom Pages* in Zero Trust shows it).
-- `TOODO_CF_ACCESS_AUD`: the *Application Audience (AUD) Tag* of the Access application
-  for `toodo.example.com` (its *Overview* tab).
-
-Set both in the service (`Environment=` lines, see [systemd](#systemd)) and restart it; one
-without the other stops the server from starting. The server then checks each JWT
-itself: its RS256 signature against the team's keys at
-`https://<team domain>/cdn-cgi/access/certs` (fetched when first needed, again after an
-hour or when a JWT names an unknown key, at most every 30 seconds), the team domain as
-issuer, the AUD tag among its audiences, and its `exp` and `nbf` times, allowing 60 seconds
-of clock difference. A request with a valid JWT is signed in: as the device whose token it
-bears, if it bears one that works, else with the access of the shared web token. A device
-token that works keeps its own limits: a read-only device still gets `403` for a change,
-whatever the JWT. A request without a valid JWT, such as one that reaches the loopback
-port directly, goes through the token rules as before.
-
-The web app asks the server (`GET /api/session`) whether Access signed it in before it
-asks for a token, and skips the token form when it did. A browser that already has a
-device token keeps using it, which notifications need: they belong to devices, and a
-browser Access signed in without one is registered as a device when it turns them on (see
-[Notifications](#notifications)). Whatever the setting, the web app forgets its token only
-when the server itself rejects it, not when a proxy in front of it, such as Access with an
-expired session, answers `401`.
-
-This covers `/api` and its event stream only. `/mcp` keeps its own token and the OAuth
-sign-in of chat apps, and agents keep reaching it over loopback or an SSH tunnel.
-
-#### Chat Apps through the Tunnel
-
-ChatGPT and Claude can't sign in to Access, so the paths they use must skip it while the
-rest of the hostname stays behind it. Set `TOODO_PUBLIC_URL=https://toodo.example.com` (see
-[Chat Apps over OAuth](#chat-apps-over-oauth)) and restart the server. Then, in Zero Trust,
-add one more self-hosted Access application for the same hostname with these paths only:
-
-- `toodo.example.com/mcp`
-- `toodo.example.com/oauth/*`
-- `toodo.example.com/.well-known/*`
-
-Give it a single *Bypass* policy that includes everyone. Access applies the most specific
-path, so these three skip Access and everything else, the web app, `/api`, and the event
-stream, still goes through the first application's *Allow* policy. Bypass nothing else.
-On the bypassed paths the server checks the caller itself: `/mcp` needs an OAuth access
-token, and the consent page needs `web-token`.
-
-Check from outside: `/mcp` now answers the server's own `401`, and `/api` still redirects
-to the Access login:
-
-```sh
-curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/mcp
-# 401
-curl -s https://toodo.example.com/.well-known/oauth-protected-resource/mcp
-# {"resource":"https://toodo.example.com/mcp",...}
-curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_tasks
-# 302
-```
+Turn off remote access in Settings to disconnect the relay. You can still open the web
+app at the server's local address and sign in by command without a toodo.dev account.
 
 ## Development
 
@@ -1188,27 +965,20 @@ curl -s -o /dev/null -w '%{http_code}\n' https://toodo.example.com/api/rpc/list_
 - `GET /api/devices`: every device as `{ id, label, createdAt, lastSeenAt, revokedAt,
   current }` (Unix seconds; `current` marks the device whose token the request bears),
   active ones first.
-- `POST /api/devices` with `{ "label": string }`: registers a device and returns `201`
-  with `{ device, token }`. Only a browser that Cloudflare Access signs in may register
-  (else `403`; other browsers sign in by command, see [Devices](#devices)); a blank name or
-  one over 80 characters is `422`.
 - `POST /api/sign-in`, `POST /api/sign-in/approve/{code}`, and `POST /api/sign-in/wait`:
   sign-in by command (see [Devices](#devices)).
 - `POST /api/devices/{id}/revoke`: revokes the device for good and returns it; `404` for
   an unknown id. Revoking it again keeps the first revocation time.
-- `GET /api/session`: `{ "via": "access" }` when Cloudflare Access signed the request in
-  without a token that works (see [Sign-in through Access](#sign-in-through-access)), else
-  `{ "via": "token" }`.
 - `GET /api/push`, `PUT /api/push/settings`, and `POST /api/push/test`: the notification
   state, settings, and test notification of the device (see [Notifications](#notifications)).
-  `GET /api/push` also tells whether the caller is a device (`device`); the shared token and
-  Access alone are not, and get `403` from the routes that change a subscription.
+  `GET /api/push` also tells whether the caller is a device (`device`); the shared token
+  gets `403` from the routes that change a subscription.
 
 Reports are downloaded in the browser, and backups go over the endpoints above and the
 `restore_backup { name }` command.
 
-All of them require `Authorization: Bearer <token>` with the shared web
-token or the token of a device that is not revoked, or a valid Cloudflare Access JWT when
-the server is configured for it; `/mcp` requires the MCP token. The
+Except for starting and collecting a sign-in, API routes require `Authorization: Bearer <token>`
+with the shared web token or an active device token. Approving a sign-in requires the shared
+token. Local `/mcp` requires the MCP token. The
 generated bindings in `src/lib/bindings.ts` call the API through `src/web/core.ts` and
 `src/web/event.ts`; a test checks that the server routes every command they invoke.

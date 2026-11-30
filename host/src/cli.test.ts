@@ -68,14 +68,12 @@ describe("service install", () => {
     const h = home();
     const dropIns = join(h.units, "toodo-server.service.d");
     mkdirSync(dropIns);
-    writeFileSync(join(dropIns, "cf-access.conf"), "[Service]\nEnvironment=TOODO_CF_ACCESS_TEAM_DOMAIN=team.example.com\nEnvironment=TOODO_CF_ACCESS_AUD=aud\n");
+    writeFileSync(join(dropIns, "first.conf"), "[Service]\nEnvironment=TOODO_LISTEN=127.0.0.1:4900\n");
     writeFileSync(join(dropIns, "listen.conf"), "[Service]\nEnvironment=TOODO_LISTEN=127.0.0.1:5000\n");
     writeFileSync(join(dropIns, "npm.conf"), "[Service]\nExecStart=\nExecStart=/npm/toodo-server\nEnvironment=TOODO_WEB_DIR=/npm/web\n");
     writeFileSync(join(dropIns, "notes.txt"), "[Service]\nEnvironment=TOODO_PUBLIC_URL=https://ignored.example.com\n");
     expect(await serviceInstall({ env: h.env, run: async () => ({ code: 0, out: "" }), platform: "linux", bun: "/b", log: () => {} })).toBe(0);
     const unit = readFileSync(join(h.units, UNIT), "utf8");
-    expect(unit).toContain("Environment=TOODO_CF_ACCESS_TEAM_DOMAIN=team.example.com\n");
-    expect(unit).toContain("Environment=TOODO_CF_ACCESS_AUD=aud\n");
     expect(unit).toContain("Environment=TOODO_LISTEN=127.0.0.1:5000\n");
     expect(unit).toContain("Environment=TOODO_PUBLIC_URL=https://toodo.example.com\n");
     expect(unit).toContain(`Environment=TOODO_WEB_DIR=${ROOT}/dist-web\n`);

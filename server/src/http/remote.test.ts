@@ -20,7 +20,7 @@ describe("/api/remote", () => {
     expect((await change(null, { kind: "shared" }, true, post('{"op":"connect"}'))).status).toBe(404);
   });
 
-  test("a device through the tunnel cannot turn remote access on or off", async () => {
+  test("a device through the relay cannot turn remote access on or off", async () => {
     const { ops, remote } = bridge();
     const reply = await change(remote, device, false, post('{"op":"disconnect"}'));
     expect(reply.status).toBe(403);

@@ -266,10 +266,6 @@ export const settings = {
   devicesPanel: {
     thisBrowser: "This browser",
     thisBrowserPrefix: "This browser: ",
-    shared: "signed in through Cloudflare Access, without a sign-in of its own",
-    registerHelp: "Register it to give it a sign-in of its own that you can sign out alone.",
-    registering: "Registering...",
-    register: "Register this browser",
     current: "(this device)",
     readOnly: "read-only",
     noExpiry: "never expires",
@@ -368,7 +364,6 @@ export const settings = {
     disabled: "Notifications are off for this device.",
     enableDevice: "Enable notifications on this device",
     enable: "Enable notifications",
-    registersDevice: "This browser is not registered as a device yet. Turning notifications on registers it, and it then shows under Devices & sign-in.",
     sent: "Test notification sent.",
     supported: "Alerts reach this device even while Toodo is closed.",
     checking: "Checking this device...",

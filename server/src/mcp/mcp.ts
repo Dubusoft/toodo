@@ -43,14 +43,14 @@ export class McpEndpoint {
   /**
    * How `request`, which came from `peer`, may reach `/mcp`, or the answer that turns it away.
    * Without a public URL only `local` requests are served: loopback peers on the main port,
-   * never the tunnel port, whose connector is on loopback too; with one, an OAuth access token
+   * never a relayed request, even though the uplink forwards over loopback; with one, an OAuth access token
    * works from anywhere. An address that sent too many wrong tokens gets `429` until it may try
    * again, and every `401` is kept as the last rejection the app's status shows.
    */
   admit(request: Request, peer: string, local: boolean): Access | Response {
     const issuer = this.#backend.publicUrl ?? null;
     if (issuer === null && !local) {
-      return text(403, "Connect through loopback or an SSH tunnel, or set TOODO_PUBLIC_URL to enable remote MCP access.");
+      return text(403, "Connect through loopback or set TOODO_PUBLIC_URL to enable remote MCP access.");
     }
     const wait = this.#attempts.lockedOut(peer);
     if (wait !== null) return tooMany("MCP", wait);

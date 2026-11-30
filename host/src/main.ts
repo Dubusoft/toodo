@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/http/config.ts";
-import { type Core, openCore, SERVE_OPTIONS, serveTunnel, stopServing } from "../../server/src/main.ts";
+import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
 import { DEFAULT_REMOTE_SERVICE } from "../../src/lib/remote-access.ts";
 import { cloudflaredStarter, RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, tunnelForward } from "./relay/uplink.ts";
@@ -156,10 +156,10 @@ export const runHost = async (): Promise<void> => {
   let core: Core;
   // The core is served before the host starts the supervisor; its scheduled-jobs requests reach the Worker once it runs.
   let supervisor: SupervisorHost | undefined;
-  // The tunnel port of TOODO_TUNNEL_LISTEN, else one on a free loopback port that remote access opens when it starts.
+  // The core's remote port: a free loopback port that remote access opens when it starts.
   let tunnel: Server<undefined> | null = null;
   const tunnelPort = async () => {
-    tunnel ??= Bun.serve({ hostname: "127.0.0.1", port: 0, ...SERVE_OPTIONS, fetch: core.tunnelFetch });
+    tunnel ??= Bun.serve({ hostname: "127.0.0.1", port: 0, ...SERVE_OPTIONS, fetch: core.remoteFetch });
     return tunnel.port!;
   };
   const relayKey = relayOrigin === "off" ? undefined : await loadRelayKey(config.dataDir);
@@ -197,8 +197,6 @@ export const runHost = async (): Promise<void> => {
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
-  // The tunnel port goes to the core alone: the host's own `/api/host` stays on the main port.
-  tunnel = serveTunnel(config, core);
   void remote.resume();
   if (relay !== undefined) {
     console.log(`HOST_RELAY host ${relay.state.hostId} at ${relayOrigin}, online while remote access is on`);

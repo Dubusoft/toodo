@@ -17,7 +17,7 @@ export function randomToken(): string {
 }
 
 /** A new server instance id: tells this server apart from other Toodo servers, e.g. the
- * one a tunnel or an old config reached instead. */
+ * one a proxy or an old config reached instead. */
 export function newInstance(): string {
   return randomToken().slice(0, 12);
 }

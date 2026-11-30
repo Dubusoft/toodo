@@ -1,15 +1,12 @@
 /**
  * Web Push on this device. The browser subscribes with the server's public key, the server
  * keeps the subscription under this device's token and pushes alerts to it even while Toodo
- * is closed, and the service worker (see `vite-pwa.ts`) shows them and opens their task. A
- * browser signed in without a device of its own (with the shared token or Cloudflare Access)
- * is registered as one when it turns push on.
+ * is closed, and the service worker (see `vite-pwa.ts`) shows them and opens their task.
  */
 import { en, type Messages } from "@/locales/en";
 import type { ChatChannelId, ChatThreadId, TaskId } from "@/lib/bindings";
-import { listDevices, registerDevice, unusedLabel } from "@/web/devices";
 import { isAppleMobile, runsInstalled } from "@/web/install";
-import { apiRequest, setToken } from "@/web/session";
+import { apiRequest } from "@/web/session";
 
 /** Which notifications this device gets (see `PushKind` in `server/src/domain/push.ts`). */
 export interface PushSettings {
@@ -217,14 +214,10 @@ async function activeWorker(t: PushMessages): Promise<ServiceWorkerRegistration>
 /**
  * Turns push on for this device. `permission` is the answer to `Notification.requestPermission()`,
  * which the click that turns push on has to ask itself: browsers only prompt during a user gesture.
- * A browser that is not a device yet (`state.device`) is registered as one named `label` first and
- * keeps the device's token, since the server keeps subscriptions per device; a name another device
- * has gets a number, so the registration does not take that device over.
  */
 export async function enablePush(
   permission: Promise<NotificationPermission>,
-  state: Pick<PushState, "publicKey" | "device">,
-  label: string,
+  publicKey: string,
   t: PushMessages = en.settings.pushPanel,
 ): Promise<ServerSubscription> {
   if ((await permission) !== "granted") {
@@ -234,10 +227,7 @@ export async function enablePush(
     throw new Error(t.needWorker);
   }
   const { pushManager } = await activeWorker(t);
-  if (!state.device) {
-    setToken(await registerDevice(unusedLabel(label, await listDevices())));
-  }
-  const key = decodeBase64Url(state.publicKey);
+  const key = decodeBase64Url(publicKey);
   const subscription =
     (await browserSubscription(key)) ??
     (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));

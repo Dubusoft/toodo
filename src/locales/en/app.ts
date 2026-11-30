@@ -106,7 +106,7 @@ export const app = {
     trying: "Trying...",
   },
   connection: {
-    signInAgain: "The sign-in to the proxy in front of the server (such as Cloudflare Access) ran out. Reload the page to sign in again.",
+    signInAgain: "The sign-in to the proxy in front of the server expired. Reload the page to sign in again.",
     gateway: (status: number) => `A gateway in front of the server answered ${status}.`,
     timedOut: "The server did not answer in time.",
     disconnected: "No connection to the server.",
@@ -149,7 +149,7 @@ export const app = {
       body === "" ? `The push service refused the notification (${status}).` : `The push service refused the notification (${status}): ${body}`,
     pushUnreachable: (cause: string) => `Cannot reach the push service: ${cause}`,
     pushNeedsDevice:
-      "Notifications belong to a device, and this browser is signed in without one. Turn notifications on again to register it as a device, or register it under Settings > Devices & sign-in.",
+      "To receive notifications on this browser, sign out and sign in again by command.",
   },
   workspace: {
     title: "Workspaces",

@@ -6,18 +6,12 @@
 // then keeps a token of its own, which can be revoked alone. Neither the shared token nor a
 // device token registers a device directly, so a lost device's token cannot outlive its
 // revocation through another one, and the shared token never has to leave the machine. A device token expires on its own once it
-// goes unused for the lifetime it was registered with, and a read-only one may only read. With Cloudflare Access
-// configured, a request with a valid Access JWT needs no token: it counts as the device
-// whose token it bears, else as the `access` caller. A token that works decides alone, so
-// Access does not lift a read-only device's limits.
+// goes unused for the lifetime it was registered with, and a read-only one may only read.
 //
 // - `GET /api/devices` lists every device, marking the one that asks.
-// - `POST /api/devices` with `{ "label": string, "scope"?: "full" | "read",
-//   "expiresInDays"?: number | null }` registers a device for a browser that Cloudflare Access
-//   signs in and returns `{ "device": ..., "token": string }`; the token is shown only this once.
 // - `POST /api/devices/{id}/revoke` revokes a device for good.
-// - `GET /api/session` tells how the request signed in: `{ "via": "token" | "access" }`.
-// - `POST /api/sign-in` with the body of a registration, which needs no token, starts a
+// - `POST /api/sign-in` with `{ "label": string, "scope"?: "full" | "read",
+//   "expiresInDays"?: number | null }`, which needs no token, starts a
 //   sign-in: `{ "request": string, "code": string, "expiresAt": number, "platform": ...,
 //   "commands": { "linux", "macos", "windows" } }`.
 // - `POST /api/sign-in/approve/{code}` with the shared token approves the sign-in of `code`.
@@ -33,12 +27,10 @@ import {
   DeviceLabel,
   DeviceLabelError,
   type DeviceId,
-  type DeviceScope,
   deviceScopeAsStr,
   MAX_LIFETIME_DAYS,
 } from "../domain/device.ts";
 import { authenticateDevice, createDevice, listDevices, markDeviceSeen, revokeDevice } from "../storage/devices.ts";
-import type { AccessVerifier } from "./access.ts";
 import {
   bearer,
   type Caller,
@@ -66,40 +58,20 @@ export type Gate = {
   /** The MCP token, which `/api` rejects with a reason of its own. */
   readonly mcpToken: string;
   readonly attempts: FailedAttempts;
-  /** Checks Cloudflare Access JWTs, when the server is configured for them. */
-  readonly access: AccessVerifier | null;
 };
-
-/** Why `byToken` refused a request: `unauthenticated` when Access may still sign it in,
- * `final` when an active device may not make it or its token could not be checked. */
-type Refused = { readonly kind: "unauthenticated" | "final"; readonly response: Response };
 
 /**
  * The caller of a request that bears the shared token or an active device's token that may
- * make it, or a valid Cloudflare Access JWT; otherwise the response refusing it. A device's
+ * make it; otherwise the response refusing it. A device's
  * last-seen time moves with it.
  */
-export async function requireAccess(gate: Gate, request: Request, path: string, peer: string): Promise<Caller | Response> {
-  const throughAccess = gate.access === null ? false : await gate.access.admits(request.headers);
-  const found = byToken(gate, request, path, peer, throughAccess);
-  if ("response" in found) {
-    return found.kind === "unauthenticated" && throughAccess ? { kind: "access" } : found.response;
-  }
-  return found;
-}
-
-/** The caller the request's token stands for. Wrong tokens count towards the lockout unless
- * Access signed the request in. */
-function byToken(gate: Gate, request: Request, path: string, peer: string, throughAccess: boolean): Caller | Refused {
-  const refuse = (response: Response): Refused => ({ kind: "unauthenticated", response });
-  if (!throughAccess) {
-    const wait = gate.attempts.lockedOut(peer);
-    if (wait !== null) return refuse(tooMany("API", wait));
-  }
+export function requireAccess(gate: Gate, request: Request, path: string, peer: string): Caller | Response {
+  const wait = gate.attempts.lockedOut(peer);
+  if (wait !== null) return tooMany("API", wait);
   const presented = bearer(request.headers);
-  if (presented === "no_header" || presented === "not_bearer") return refuse(unauthorized("api", presented, null));
+  if (presented === "no_header" || presented === "not_bearer") return unauthorized("api", presented, null);
   if (sameSecret(presented, gate.sharedToken)) return { kind: "shared" };
-  if (sameSecret(presented, gate.mcpToken)) return refuse(unauthorized("api", "other_surface_token", null));
+  if (sameSecret(presented, gate.mcpToken)) return unauthorized("api", "other_surface_token", null);
   const { services } = gate;
   let auth;
   try {
@@ -110,24 +82,20 @@ function byToken(gate: Gate, request: Request, path: string, peer: string, throu
       markDeviceSeen(services.storage.db, auth.device.id, services.storage.now());
     }
   } catch (error) {
-    return { kind: "final", response: failed(commandError(error)) };
+    return failed(commandError(error));
   }
   switch (auth.kind) {
     case "active":
       if (auth.device.scope === "read_only" && !readOnlyAllows(request.method, path, auth.device.id, READ_COMMANDS)) {
-        return { kind: "final", response: readOnlyRefused() };
+        return readOnlyRefused();
       }
       return { kind: "device", id: auth.device.id };
     case "expired":
-      return refuse(expired());
+      return expired();
     case "unknown":
-      if (!throughAccess) gate.attempts.record(peer);
-      return refuse(unauthorized("api", "wrong_token", null));
+      gate.attempts.record(peer);
+      return unauthorized("api", "wrong_token", null);
   }
-}
-
-export function session(caller: Caller): Response {
-  return json(200, { via: caller.kind === "access" ? "access" : "token" });
 }
 
 function deviceView(device: Device, caller: Caller) {
@@ -170,7 +138,7 @@ function objectBody(body: string, name: string): Record<string, unknown> | strin
   return value as Record<string, unknown>;
 }
 
-/** The body of `POST /api/devices` as serde reads it, or the message of its rejection. */
+/** The device fields of `POST /api/sign-in`, or the message of their rejection. */
 function newDevice(body: string): NewDevice | string {
   const value = objectBody(body, "NewDevice");
   if (typeof value === "string") return value;
@@ -201,20 +169,6 @@ function deviceRequest(body: string): DeviceRequest | Response {
   return { label, scope: asked.scope === "read" ? "read_only" : "full", lifetimeDays: lifetime };
 }
 
-export function register(services: Services, caller: Caller, body: string): Response {
-  const asked = deviceRequest(body);
-  if (asked instanceof Response) return asked;
-  if (caller.kind !== "access") {
-    return json(
-      403,
-      rejected(
-        "only Cloudflare Access can register a device; open Toodo on the new device and run the command its sign-in screen shows on the server's machine",
-      ),
-    );
-  }
-  return issueDevice(services, asked.label, asked.scope, asked.lifetimeDays, () => caller);
-}
-
 function deviceLabel(label: string): DeviceLabel | Response {
   try {
     return DeviceLabel.parse(label);
@@ -222,26 +176,6 @@ function deviceLabel(label: string): DeviceLabel | Response {
     if (error instanceof DeviceLabelError) return failed(invalidInput(error.message));
     throw error;
   }
-}
-
-/** Registers a device and answers with it and its token, the only time the token is shown;
- * `viewer` is who the device is shown to. */
-function issueDevice(
-  services: Services,
-  label: DeviceLabel,
-  scope: DeviceScope,
-  lifetimeDays: number | null,
-  viewer: (device: Device) => Caller,
-): Response {
-  return answer(() => {
-    const token = randomToken();
-    const device = createDevice(
-      services.storage.db,
-      { label, tokenHash: tokenHash(token), scope, lifetimeDays },
-      services.storage.now(),
-    );
-    return json(201, { device: deviceView(device, viewer(device)), token });
-  });
 }
 
 /** Starts the sign-in of a browser without a token: its code and the commands that approve it. */
@@ -298,7 +232,15 @@ export function collectSignIn(services: Services, signIns: SignIns, body: string
       return text(410, SIGN_IN_OVER);
     case "approved": {
       const { label, scope, lifetimeDays } = collected.device;
-      return issueDevice(services, label, scope, lifetimeDays, (device) => ({ kind: "device", id: device.id }));
+      return answer(() => {
+        const token = randomToken();
+        const device = createDevice(
+          services.storage.db,
+          { label, tokenHash: tokenHash(token), scope, lifetimeDays },
+          services.storage.now(),
+        );
+        return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });
+      });
     }
   }
 }

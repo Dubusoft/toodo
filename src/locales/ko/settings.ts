@@ -266,10 +266,6 @@ export const settings: Partial<Messages["settings"]> = {
   devicesPanel: {
     thisBrowser: "이 브라우저",
     thisBrowserPrefix: "이 브라우저: ",
-    shared: "Cloudflare Access로 로그인 (전용 로그인 없음)",
-    registerHelp: "이 브라우저를 등록하면 따로 로그아웃할 수 있는 전용 로그인이 생깁니다.",
-    registering: "등록 중...",
-    register: "이 브라우저 등록",
     current: "(이 기기)",
     readOnly: "읽기 전용",
     noExpiry: "만료되지 않음",
@@ -368,7 +364,6 @@ export const settings: Partial<Messages["settings"]> = {
     disabled: "이 기기의 알림이 꺼져 있습니다.",
     enableDevice: "이 기기의 알림 켜기",
     enable: "알림 켜기",
-    registersDevice: "이 브라우저는 아직 기기로 등록되지 않았습니다. 알림을 켜면 기기로 등록되고 기기 및 로그인에 표시됩니다.",
     sent: "테스트 알림을 보냈습니다.",
     supported: "Toodo가 닫혀 있어도 이 기기에서 알림을 받습니다.",
     checking: "이 기기를 확인하는 중...",

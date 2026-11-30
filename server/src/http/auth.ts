@@ -1,4 +1,4 @@
-// Who may call `/api`: the shared web token, a device token, or a Cloudflare Access JWT,
+// Who may call `/api`: the shared web token or a device token,
 // with read-only devices limited to reading and too many wrong tokens locking an address
 // out.
 
@@ -16,9 +16,7 @@ export type Surface = "mcp" | "api";
 /** Who a request to `/api` comes from. */
 export type Caller =
   | { readonly kind: "shared" }
-  | { readonly kind: "device"; readonly id: DeviceId }
-  /** A request Cloudflare Access signed in, without a token that works. */
-  | { readonly kind: "access" };
+  | { readonly kind: "device"; readonly id: DeviceId };
 
 /** The bearer token of a request's `Authorization` header; the scheme is matched without
  * regard to case, as HTTP defines it. */
@@ -169,22 +167,21 @@ export function isLoopback(address: string | null): boolean {
   return /^127\.\d+\.\d+\.\d+$/.test(ip) || ip === "::1" || ip === "0:0:0:0:0:0:0:1";
 }
 
-/** The address requests on the tunnel port share when the connector forwards none. */
-export const UNKNOWN_TUNNEL_CLIENT = "tunnel";
+/** The address relayed requests share when the uplink forwards none. */
+export const UNKNOWN_REMOTE_CLIENT = "remote";
 
 /**
- * The client a request on the tunnel port comes from, as the connector on this machine
- * forwards it: `CF-Connecting-IP` (cloudflared), else the last `X-Forwarded-For` entry, the one
- * the connector added. Only the tunnel port reads these headers: on the main port a client
+ * The client a relayed request comes from: `CF-Connecting-IP`, set by the host's relay uplink,
+ * else the last `X-Forwarded-For` entry. Only the remote handler reads these headers: on the main port a client
  * could send them itself. A request without a usable address shares one address with every
  * other such request.
  */
-export function tunnelClient(headers: Headers): string {
+export function remoteClient(headers: Headers): string {
   const connecting = headers.get("cf-connecting-ip")?.trim();
   if (connecting !== undefined && isIP(connecting) !== 0) return peerAddress(connecting);
   const forwarded = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
   if (forwarded !== undefined && isIP(forwarded) !== 0) return peerAddress(forwarded);
-  return UNKNOWN_TUNNEL_CLIENT;
+  return UNKNOWN_REMOTE_CLIENT;
 }
 
 /** `429` for an address that is locked out for `waitMs`, with `Retry-After` in whole

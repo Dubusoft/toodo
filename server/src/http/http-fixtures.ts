@@ -13,13 +13,12 @@ import { FakeTransport, testPush } from "../push/testing.ts";
 import { openConnections } from "../storage/database.ts";
 import { Storage } from "../storage/storage.ts";
 import { createDatabase } from "../storage/testing.ts";
-import type { AccessVerifier } from "./access.ts";
-import { isLoopback, peerAddress, tunnelClient } from "./auth.ts";
+import { isLoopback, peerAddress, remoteClient } from "./auth.ts";
 import { EventLog } from "./event-log.ts";
 import { createHandler } from "./server.ts";
 import { Services } from "./services.ts";
 import type { MachineBridge, MachineJobFeed } from "./machines.ts";
-import { publicOrigin, type RemoteBridge } from "./remote.ts";
+import type { RemoteBridge } from "./remote.ts";
 import type { ScheduleBridge } from "./supervisor-schedules.ts";
 
 export const WEB = "web";
@@ -27,8 +26,8 @@ export const AGENT = "agent";
 
 export type TestServer = {
   readonly url: string;
-  /** The same routes on a tunnel port, as `TOODO_TUNNEL_LISTEN` serves them. */
-  readonly tunnelUrl: string;
+  /** The same routes on a port that treats every request as relayed. */
+  readonly remoteUrl: string;
   readonly dir: string;
   readonly services: Services;
   readonly transport: FakeTransport;
@@ -40,7 +39,6 @@ export type TestServer = {
 };
 
 export type TestServerOptions = {
-  access?: AccessVerifier;
   webDir?: string;
   restoreLimit?: number;
   attachmentLimit?: number;
@@ -93,7 +91,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
   const services = new Services({
     storage: new Storage(connections.writer),
     reader: new Storage(connections.reader),
-    publicUrl: () => publicOrigin(options.publicUrl ?? null, options.remote),
+    publicUrl: options.publicUrl ?? null,
     backups: Backups.load(dir),
     events: new EventLog("ab12"),
     mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null },
@@ -108,7 +106,6 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     services,
     webToken: WEB,
     mcpToken: AGENT,
-    access: options.access ?? null,
     webDir: options.webDir ?? null,
     clientMetadata: options.clientMetadata ?? noClientMetadata,
     ...(options.schedules ? { schedules: options.schedules } : {}),
@@ -128,11 +125,11 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
         keepOpen: () => server.timeout(request, 0),
       }),
   });
-  const tunnel = Bun.serve({
+  const remote = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request, server) =>
-      handle(request, { peer: tunnelClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
   });
   url = `http://127.0.0.1:${server.port}`;
   const fetchFrom: TestServer["fetch"] = (method, path, init = {}) =>
@@ -143,7 +140,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     });
   return {
     url,
-    tunnelUrl: `http://127.0.0.1:${tunnel.port}`,
+    remoteUrl: `http://127.0.0.1:${remote.port}`,
     dir,
     services,
     transport,
@@ -165,7 +162,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     },
     close() {
       server.stop(true);
-      tunnel.stop(true);
+      remote.stop(true);
       connections.close();
     },
   };

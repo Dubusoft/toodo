@@ -38,8 +38,8 @@ server over MCP, and starts Dori with the server. It needs git. If Dori's setup 
 ## 3. Sign In
 
 Open `http://127.0.0.1:47616` in a browser on the same machine. To use the app from
-another device, put the server behind a tunnel first; see
-[Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access) in
+another device over the internet, see
+[Remote Access through toodo.dev](server.md#remote-access-through-toododev) in
 `docs/server.md`.
 
 The sign-in screen shows a command for Linux, macOS, and Windows. Copy the one for the
