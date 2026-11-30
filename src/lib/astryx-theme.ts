@@ -40,6 +40,13 @@ const menuRow = {
 const menuRowTouch = { base: { minHeight: "2.25rem" } };
 
 /**
+ * Every radio circle (the menu radio rows, such as the account menu's Language, and RadioList):
+ * 16px, in proportion to the 13-14px text beside it. The Astryx default (20px small, 24px medium)
+ * drew the circle nearly twice the height of its label. The dot keeps its share of the circle.
+ */
+const radioIndicator = { base: { width: "1rem", height: "1rem" } };
+
+/**
  * A dialog's header (DialogHeader) in line with the dialog's body: the app's dialogs put their
  * content straight in the dialog, inside the dialog's own padding, so the header adds none of its
  * own across. The Astryx default indented the title and the close button by a further 16px.
@@ -71,6 +78,7 @@ export const toodoTheme = defineTheme({
     "segmented-control": compactControl,
     "dropdown-menu-item": menuRow,
     "selector-option-row": menuRow,
+    "radio-indicator": radioIndicator,
     "layout-header": dialogHeader,
   },
   adaptations: {
