@@ -1,4 +1,4 @@
-import type { CandidatesReport } from "./autopilot.ts";
+import type { CandidatesReport, Reason, Verdict } from "./autopilot.ts";
 
 /**
  * The supervisor's autopilot tick: every `tickMs` (config `autopilot.tickSec`) it judges the autopilot candidates (as
@@ -18,6 +18,11 @@ import type { CandidatesReport } from "./autopilot.ts";
  * existed), or none at all. launched, held, paused, failed, ambiguous and interrupted (a throw inside an open execution,
  * resumed next pass) ids are the executor's (it journals its own AUTOPILOT_EXECUTOR_* notices). With the switch off
  * nothing is executed and the wake is exactly the one above.
+ *
+ * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, no criterion) would otherwise wait
+ * unseen until someone asks why it never starts: every unpaused judged pass journals an urgent `AUTOPILOT_CONTRACT_MISSING`
+ * for it, under an id of the task and its missing reasons, so the journal sends it once per task and reason set (again
+ * after a restart only once the dedupe tombstone expired).
  */
 
 export const AUTOPILOT_RENOTIFY_MS = 30 * 60_000;
@@ -45,6 +50,19 @@ export type AutopilotTickDeps = {
 /** The urgent line for a LAUNCH set: `AUTOPILOT_READY #12,#15 slots=1`, `again` on a reminder. */
 export const readyLine = (ids: readonly number[], slots: number | null, again: boolean): string =>
   `AUTOPILOT_READY ${ids.map((id) => `#${id}`).join(",")} slots=${slots ?? "unlimited"}${again ? " again" : ""}`;
+
+/** The refusals the lead fixes on the task itself (the owner's ref, the criteria). */
+const CONTRACT_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing"];
+/** Refusals that mean the task is not one autopilot would run anyway, so a missing contract is no news. */
+const NOT_CANDIDATE: readonly Reason[] = ["not-flagged", "task-missing", "not-planned"];
+
+/** The missing contract reasons of a marked planned task's verdict; empty when nothing is missing or it is no candidate. */
+export const contractGaps = (v: Verdict): Reason[] =>
+  v.reasons.some((r) => NOT_CANDIDATE.includes(r)) ? [] : v.reasons.filter((r) => CONTRACT_REASONS.includes(r));
+
+/** The urgent line for a marked task refused for its contract: `AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing: ...`. */
+export const contractLine = (taskId: number, gaps: readonly Reason[]): string =>
+  `AUTOPILOT_CONTRACT_MISSING #${taskId} ${gaps.join(", ")}: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, or clear the mark`;
 
 /** Executor outcomes that leave the task to the lead (the executor started nothing and sent no notice for them). */
 const LEAD_KINDS: ReadonlySet<string> = new Set(["review", "disabled", "refused", "error"]);
@@ -118,6 +136,12 @@ export class AutopilotTick {
       return;
     }
     if (this.errors.delete("tick")) this.deps.log("AUTOPILOT_TICK_OK");
+    if (!report.paused) {
+      for (const v of report.verdicts) {
+        const gaps = contractGaps(v);
+        if (gaps.length) this.deps.enqueue(`autopilot-contract:${v.taskId}:${gaps.join(",")}`, contractLine(v.taskId, gaps));
+      }
+    }
     let ids = report.verdicts.filter((v) => v.verdict === "LAUNCH").map((v) => v.taskId).sort((a, b) => a - b);
     if (this.deps.execute && this.deps.executorOn?.()) ids = await this.execute(report.paused ? [] : ids, ids);
     // A pause wakes no one; forgetting the set makes it news once the pause is lifted.
