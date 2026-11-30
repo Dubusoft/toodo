@@ -1032,9 +1032,12 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
 
 /**
  * The heading of a chat list section with how many it lists, which opens and folds the section.
- * Its mark sits where the items' text starts, so every section's heading and items line up; the
- * `children` go at its end.
+ * Every section's heading lines up, and its items sit further in than its label (`sectionItems`);
+ * the `children` go at its end.
  */
+/** A chat list section's items, indented past their heading's label. */
+const sectionItems = "flex flex-col gap-0.5 pl-5";
+
 function SectionHeading({
   label,
   count,
@@ -1103,7 +1106,7 @@ function TaskGroup({
         <SectionHeading label={label} count={chats.length} open={open} onToggle={onToggle} />
       )}
       {open && (
-        <ul aria-label={label} className="flex flex-col gap-0.5">
+        <ul aria-label={label} className={sectionItems}>
           {chats.map((chat) => (
             <TaskPlace
               key={chat.task.id}
@@ -1291,7 +1294,7 @@ function PlaceList({
         />
       )}
       {showChannels && (
-        <ul ref={drag.listRef} aria-label={m.chat.channels} className="flex flex-col gap-0.5">
+        <ul ref={drag.listRef} aria-label={m.chat.channels} className={sectionItems}>
           {channels.map(place)}
         </ul>
       )}
@@ -1377,9 +1380,9 @@ function PastChats({
         }}
       />
       {!open ? null : threads.length === 0 ? (
-        <p className="px-2 text-xs text-muted-foreground">{m.chat.noCompleted}</p>
+        <p className="pl-7 pr-2 text-xs text-muted-foreground">{m.chat.noCompleted}</p>
       ) : (
-        <ul aria-label={m.chat.completed} className="flex flex-col gap-0.5">
+        <ul aria-label={m.chat.completed} className={sectionItems}>
           {listed.map((thread) => (
             <li key={thread.id}>
               <PlaceButton
@@ -1879,7 +1882,7 @@ function ChatPanel({
         // On desktop widths the owner's size, if any (`src/index.css`), replaces the default.
         // On a phone it fills the visual viewport, which the keyboard shrinks (see above).
         "inset-x-0 top-[var(--chat-viewport-top,0px)] h-[var(--chat-viewport-height,100dvh)]",
-        "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,46rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+        "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,48rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
         // Beside a task's details, which float just left of it, it narrows to leave the list in view.
         "md:details-open:w-(--chat-beside-details)",
         // It grows from and shrinks into the floating button's center.
@@ -1892,7 +1895,7 @@ function ChatPanel({
       <ResizeHandle label={m.chat.resizeBoth} width="chat-width" height="chat-height" />
       {/* Each column heads itself, so the list and a conversation share one header row. */}
       <div className="@container flex min-h-0 flex-1">
-        <div className={cn("flex w-full shrink-0 flex-col @2xl:w-56 @2xl:border-r", !listShown && "@max-2xl:hidden")}>
+        <div className={cn("flex w-full shrink-0 flex-col @2xl:w-64 @2xl:border-r", !listShown && "@max-2xl:hidden")}>
           <header className="flex h-11 shrink-0 items-center gap-1 border-b pl-3 pr-2">
             <h2 className="text-sm font-semibold">{m.chat.title}</h2>
             <IconButton
