@@ -141,7 +141,45 @@ describe("RemoteAccess", () => {
     expect(await access.change("disconnect")).toEqual({ state: "stopped", handle: "alice", service: SERVICE });
     expect(access.relayToken()).toBeNull();
     expect(service.calls.map((call) => [call.path, call.token])).toEqual([["/api/v1/remote/enable", "machine-token"], ["/api/v1/remote/disable", "machine-token"]]);
-    expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: false });
+    expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: false, turnedOff: true });
+
+    // Turned off stays off through a restart or an update.
+    const restarted = await open(service.fetcher);
+    await restarted.resume();
+    expect(restarted.view().state).toBe("stopped");
+    expect(service.calls).toHaveLength(2);
+  });
+
+  test("a sign-in whose first start failed comes on after a restart, since it was never turned off", async () => {
+    const service = fakeService({
+      "/api/v1/connect": [{ body: { deviceCode: "dev", userCode: "ABCD-EFGH", verificationUrl: `${SERVICE}/connect`, expiresAt: Date.now() / 1000 + 600, interval: 0 } }],
+      "/api/v1/connect/token": [{ body: { status: "approved", machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example" } }],
+      "/api/v1/remote/enable": [{ status: 409, body: { error: "conflict", message: "try again" } }, { body: ENABLED }],
+    });
+    const access = await open(service.fetcher);
+    const failed = reach(access, "failed");
+    await access.change("connect");
+    await failed;
+    expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: false, turnedOff: false });
+
+    const restarted = await open(service.fetcher);
+    await restarted.resume();
+    expect(restarted.view()).toEqual({ state: "online", handle: "alice", service: SERVICE });
+  });
+
+  test("a file from before turned-off was kept stays off when it was off, and comes on when it was on", async () => {
+    const service = fakeService({ "/api/v1/remote/enable": [{ body: ENABLED }] });
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", enabled: false }));
+    const off = await open(service.fetcher);
+    await off.resume();
+    expect(off.view().state).toBe("stopped");
+    expect(service.calls).toEqual([]);
+
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", enabled: true }));
+    const on = await open(service.fetcher);
+    await on.resume();
+    expect(on.view().state).toBe("online");
+    expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: true, turnedOff: false });
   });
 
   test("a start the service or the network failed is tried again until it answers, without a restart", async () => {
