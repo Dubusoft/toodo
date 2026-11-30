@@ -55,8 +55,11 @@ export const TAG_BYTES = 16;
 export const MAX_CHUNK_BYTES = MAX_MESSAGE_BYTES - TAG_BYTES - HEADER_BYTES;
 /** DATA bytes one side of a session may have sent and not yet seen acknowledged. */
 export const SESSION_WINDOW_BYTES = 256 * 1024;
-/** A receiver acknowledges once it has this many DATA bytes it has not acknowledged yet. */
-export const ACK_STEP_BYTES = 32 * 1024;
+/**
+ * A receiver acknowledges once it has this many DATA bytes it has not acknowledged yet. What it leaves unacknowledged
+ * stays under this step, so the window keeps room for a whole message past it; a larger step means fewer acks.
+ */
+export const ACK_STEP_BYTES = 128 * 1024;
 export const MAX_SESSIONS = 64;
 export const MAX_STREAMS = 100;
 export const CHALLENGE_BYTES = 32;

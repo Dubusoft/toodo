@@ -101,7 +101,7 @@ A client opens `GET /v1/client/<hostId>`. The relay refuses with `4404` while th
 ### Window and backpressure
 
 Each direction of a session may have at most 256 KiB of DATA in flight: bytes sent and not yet acknowledged by the
-receiver. Senders wait for acks before passing the window, and receivers acknowledge each time 32 KiB arrived that
+receiver. Senders wait for acks before passing the window, and receivers acknowledge each time 128 KiB arrived that
 they had not acknowledged. The relay counts the same bytes and the same acks, and closes a session that passes the
 window with `4413`. Every message is at most 65535 bytes, the largest Noise message (`4413` again past it). Before
 the host's first DATA on a session, the client may send at most 4 KiB.
