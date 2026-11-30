@@ -1639,6 +1639,14 @@ function ChannelActions({
         changesData
         onClick={() => updateChannel.mutate({ id: channel.id, edit: { push: !channel.push } })}
       />
+      {updateChannel.error && (
+        <p
+          role="alert"
+          className="absolute right-2 top-full z-10 mt-1 max-w-[calc(100%-1rem)] rounded-md border bg-background px-2 py-1 text-xs break-words-keep text-destructive shadow"
+        >
+          {m.chat.notificationsFailed(channel.name, updateChannel.error.message)}
+        </p>
+      )}
       {deleting && <DeleteChannelDialog channel={channel} onClose={() => setDeleting(false)} />}
     </>
   );
@@ -1695,7 +1703,7 @@ function PlaceHeader({
   }
   const taskId = thread?.taskId ?? null;
   return (
-    <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
+    <div className="relative flex h-11 shrink-0 items-center gap-1 border-b px-2">
       {/* Narrow, back to the list carries the count of decisions waiting elsewhere; beside the list, the count opens the longest waiting one. */}
       <span className={cn("relative @2xl:hidden", waiting.length > 0 && "mr-2.5")}>
         <IconButton
