@@ -5,6 +5,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import { Chat, receipt, suggestedTasks, totalUnread } from "@/components/chat-panel";
 import { commands, events, type ChatChannel, type ChatMessage, type ChatThread, type ChatTyping, type Task } from "@/lib/bindings";
 import { flushChatOutbox } from "@/lib/chat-outbox";
+import { uploadChatAttachment } from "@/lib/queries";
+
+vi.mock("@/lib/queries", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/queries")>()),
+  uploadChatAttachment: vi.fn(),
+}));
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -499,6 +505,47 @@ describe("Chat", () => {
     expect(body).toBe("Thanks");
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
     expect(attachments).toEqual([]);
+  });
+
+  it("attaches a pasted screenshot under the time it was pasted and sends it with the message", async () => {
+    serve([]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(2, "user", "") });
+    vi.mocked(uploadChatAttachment).mockImplementation(async (file) => ({
+      id: 41,
+      name: file.name,
+      contentType: file.type,
+      size: file.size,
+    }) as Awaited<ReturnType<typeof uploadChatAttachment>>);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const input = await screen.findByRole("combobox");
+
+    const screenshot = new File(["png"], "image.png", { type: "image/png" });
+    fireEvent.paste(input, { clipboardData: { files: [screenshot], getData: () => "" } });
+
+    await waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledOnce());
+    const uploaded = vi.mocked(uploadChatAttachment).mock.calls[0][0];
+    expect(uploaded.name).toMatch(/^Pasted \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.png$/);
+    expect(uploaded.type).toBe("image/png");
+    expect(within(screen.getByRole("list", { name: "Files to send" })).getByRole("img", { name: uploaded.name })).toBeInTheDocument();
+    expect(input.textContent).toBe("");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    expect(mocked.sendChatMessage.mock.calls[0][3]).toEqual([41]);
+  });
+
+  it("pastes text as text without uploading anything", async () => {
+    serve([]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const input = await screen.findByRole("combobox");
+
+    fireEvent.paste(input, { clipboardData: { files: [], getData: (type: string) => (type === "text/plain" ? "안녕 there" : "") } });
+
+    await waitFor(() => expect(input.textContent).toBe("안녕 there"));
+    expect(uploadChatAttachment).not.toHaveBeenCalled();
+    expect(screen.queryByRole("list", { name: "Files to send" })).not.toBeInTheDocument();
   });
 
   it("shows the agent typing only in the place it is writing in", async () => {
