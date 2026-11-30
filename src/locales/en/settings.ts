@@ -291,6 +291,8 @@ export const settings = {
     browser: "Browser",
     browserOn: (browser: string, system: string) => `${browser} on ${system}`,
     signInOther: "To sign in a phone or another browser, open Toodo there and run the command it shows on the server's machine.",
+    passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS can also sign in with the server password. toodo password off on the server's machine turns it off.",
+    passwordOff: "To let a browser away from the server's machine sign in with a password instead, run toodo password there. The password is asked for only over HTTPS.",
   },
   remoteAccess: {
     title: "Remote access",
@@ -327,6 +329,12 @@ export const settings = {
     account: "Sign in with your toodo.dev account",
     accountSigningIn: "Signing in with your toodo.dev account...",
     accountFailed: (error: string) => `Signing in with your toodo.dev account did not work: ${error}`,
+    passwordIntro: "Enter the server password, set with toodo password on the server's machine. This browser gets a sign-in of its own that you can revoke under Devices.",
+    password: "Server password",
+    passwordSignIn: "Sign in with password",
+    passwordSigningIn: "Signing in...",
+    passwordNeedsHttps: "This server takes its password only over HTTPS or on its own machine, so it is not asked for on this unencrypted page. Open Toodo over HTTPS to sign in with it, or run the command below.",
+    passwordOr: "Or run a command on the server's machine:",
     platforms: {
       linux: "Linux",
       macos: "macOS",

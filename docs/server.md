@@ -257,8 +257,9 @@ rotating the token of every client. The database keeps a device's name, when it 
 registered and last seen, when its token expires, what it may do, and when it was
 revoked, but only a SHA-256 hash of its token; the token itself is shown to the device
 once, when it registers. Revoking is final: the token never works again, and the device
-signs in anew by command. A device token cannot mint more tokens, and the shared token
-registers a device only by approving a browser's sign-in. A device keeps its id after it is revoked, so data kept per
+signs in anew by command or with the server password. A device token cannot mint more
+tokens or set the server password, and the shared token registers a device only by
+approving a browser's sign-in. A device keeps its id after it is revoked, so data kept per
 device can refer to it.
 
 A registration under the name of a device that is not revoked reuses that device instead
@@ -319,6 +320,31 @@ devices list tells them apart by when each was last used and which one is this b
 [Signing In on Any Device](remote-access-service.md#signing-in-on-any-device). Pairing codes and signing in by pasting `web-token` are gone: `/api/pairing` and
 `/api/pairing/redeem` answer `410`.
 
+A server reached directly (LAN, VPN, a forwarded port, or your own domain) can also take a
+**server password**, for a new browser or phone away from the server's machine. Set it on
+that machine with `toodo password` (asked twice, at least 12 characters; without a
+terminal, the first line of stdin); `toodo password off` turns it off and `toodo password
+status` tells whether it is on. Only an argon2id hash is kept, in `web-password` in the data
+directory, readable by the owner alone, and the server reads it on every attempt, so a
+change needs no restart. Nothing sets it over the network, so only someone who can write the
+data directory sets it, as only someone who can read `web-token` runs the sign-in command.
+The sign-in screen asks for it above the command when one is set
+(`GET /api/sign-in/password` answers `{ "enabled": boolean }`, and needs no token), and a
+right password registers the browser as an approved command does, with a token of its own
+(`POST /api/sign-in/password` with the body of `POST /api/sign-in` and `"password"`):
+`201` with the device and its token, `403` for a wrong password, `404` while none is set.
+
+Password sign-in is refused with `403` unless the request came from this machine (a
+loopback peer, e.g. through an SSH tunnel) or over HTTPS through a reverse proxy on it,
+which the proxy tells with `X-Forwarded-Proto: https` or `Forwarded: proto=https`; never
+over plain HTTP from the network, where the password would cross it in clear, and never
+through the relay, whose browsers sign in with their toodo.dev account. On a page the browser
+does not count as secure, the sign-in screen shows no password field, only a note. Every
+attempt counts before the password is checked, so guesses sent at once count too: an
+address may make 5 in 15 minutes and all addresses together 20 an hour; beyond either,
+`429` with `Retry-After`, as for an address locked out for wrong tokens. Reaching a limit
+stops only password sign-in: the command and devices already signed in keep working.
+
 The web app asks for the access and lifetime on the sign-in screen,
 lists the devices under **Devices** in Settings with when they expire if unused and whether they are
 read-only, marks the current one, and revokes them. Devices live in the database, so restoring a backup also restores the
@@ -333,7 +359,8 @@ tools only, but still lets an agent start, complete, and conclude tasks.
 Without the [relay](#remote-access-through-toododev), other devices can reach the server
 on the LAN, over a VPN, through a forwarded port, or at your own domain. What stays
 protected: every `/api` route except sign-in needs a token, wrong tokens lock an address
-out (see above), a sign-in command is approved only on the server's machine, and `/mcp`
+out (see above), a sign-in command is approved only on the server's machine, the server
+password is taken only over HTTPS or from this machine, under its own attempt limits, and `/mcp`
 answers only over loopback unless `TOODO_PUBLIC_URL` is set.
 
 The server speaks plain HTTP, so on a non-loopback `TOODO_LISTEN` tokens and data cross
@@ -346,8 +373,10 @@ loopback. Pick one of these instead of exposing the port:
 - **HTTPS reverse proxy on the same machine.** Keep the loopback address and let the proxy
   terminate TLS. It must set `X-Forwarded-For`: a loopback request carrying
   `X-Forwarded-For`, `Forwarded`, or `CF-Connecting-IP` counts as that remote client, so
-  each client is locked out on its own and none gets the rights of a local caller. Caddy
-  sets the header by itself:
+  each client is locked out on its own and none gets the rights of a local caller. For the
+  server password it must also set `X-Forwarded-Proto` (or `Forwarded` with `proto`) to the
+  scheme it took the request over, overwriting what the client sent. Caddy sets both
+  headers by itself:
 
   ```
   toodo.example.com {
@@ -1074,6 +1103,8 @@ command without a toodo.dev account.
   active ones first.
 - `POST /api/sign-in`, `POST /api/sign-in/approve/{code}`, and `POST /api/sign-in/wait`:
   sign-in by command (see [Devices](#devices)).
+- `GET /api/sign-in/password` and `POST /api/sign-in/password`: whether a server password
+  is set, and sign-in with it (see [Devices](#devices)).
 - `POST /api/devices/{id}/revoke`: revokes the device for good and returns it; `404` for
   an unknown id. Revoking it again keeps the first revocation time.
 - `GET /api/push`, `PUT /api/push/settings`, and `POST /api/push/test`: the notification
@@ -1084,7 +1115,8 @@ command without a toodo.dev account.
 Reports are downloaded in the browser, and backups go over the endpoints above and the
 `restore_backup { name }` command.
 
-Except for starting and collecting a sign-in, API routes require `Authorization: Bearer <token>`
+Except for starting and collecting a sign-in and signing in with the server password or a
+toodo.dev grant, API routes require `Authorization: Bearer <token>`
 with the shared web token or an active device token. Approving a sign-in requires the shared
 token. Local `/mcp` requires the MCP token. The
 generated bindings in `src/lib/bindings.ts` call the API through `src/web/core.ts` and

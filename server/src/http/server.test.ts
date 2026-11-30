@@ -8,6 +8,8 @@ import { chatAttachmentId, FIRST_CHANNEL } from "../domain/chat.ts";
 import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
 import { Browser } from "../push/testing.ts";
 import { MAX_FAILURES } from "./auth.ts";
+import { PASSWORD_ATTEMPTS_IN_ALL, PASSWORD_ATTEMPTS_PER_PEER } from "./devices.ts";
+import { hashPassword, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
 import type { RemoteBridge } from "./remote.ts";
@@ -457,10 +459,10 @@ describe("devices", () => {
   });
 });
 
-describe("remote port", () => {
-  const remoteFetch = (server: TestServer, method: string, path: string, headers: Record<string, string>, body?: string) =>
-    fetch(`${server.remoteUrl}${path}`, { method, headers, body });
+const remoteFetch = (server: TestServer, method: string, path: string, headers: Record<string, string>, body?: string) =>
+  fetch(`${server.remoteUrl}${path}`, { method, headers, body });
 
+describe("remote port", () => {
   test("requests on it are not local, though they come over loopback", async () => {
     const server = await start();
     const mcp = await remoteFetch(server, "POST", "/mcp", { authorization: `Bearer ${AGENT}`, host: "127.0.0.1" }, "{}");
@@ -617,6 +619,93 @@ describe("remote port", () => {
     expect(asked).toEqual(["b".repeat(64), "a".repeat(64), "a".repeat(64)]);
     // A server without remote access has no account to check a grant with.
     expect((await signIn(await start(), { grant: "a".repeat(64), label: "Phone" })).status).toBe(404);
+  });
+});
+
+describe("password sign-in", () => {
+  const PASSWORD = "correct horse battery staple";
+
+  async function withPassword(): Promise<TestServer> {
+    const server = await start();
+    writePasswordHash(join(server.dir, WEB_PASSWORD_FILE), await hashPassword(PASSWORD));
+    return server;
+  }
+
+  /** Signs in from `ip` through a reverse proxy on this machine that took the request over `proto`. */
+  const throughProxy = (server: TestServer, ip: string, body: unknown, proto = "https") =>
+    server.fetch("POST", "/api/sign-in/password", {
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json", "x-forwarded-for": ip, "x-forwarded-proto": proto },
+    });
+
+  const deviceCount = (server: TestServer) => server.send("GET", "/api/devices", WEB, undefined).then(({ body }) => body.length as number);
+
+  test("is off until a password is set", async () => {
+    const server = await start();
+    expect(await (await server.fetch("GET", "/api/sign-in/password")).json()).toEqual({ enabled: false });
+    expect((await throughProxy(server, "203.0.113.30", { label: "Phone", password: PASSWORD })).status).toBe(404);
+    writePasswordHash(join(server.dir, WEB_PASSWORD_FILE), await hashPassword(PASSWORD));
+    expect(await (await server.fetch("GET", "/api/sign-in/password")).json()).toEqual({ enabled: true });
+  });
+
+  test("registers a device of its own over HTTPS, which is revoked like any other", async () => {
+    const server = await withPassword();
+    const signedIn = await throughProxy(server, "203.0.113.30", { label: "Phone", password: PASSWORD, scope: "read", expiresInDays: 30 });
+    expect(signedIn.status).toBe(201);
+    const { device, token } = (await signedIn.json()) as { device: { id: number; label: string; scope: string; expiresAt: number | null }; token: string };
+    expect(device).toMatchObject({ label: "Phone", scope: "read" });
+    expect(device.expiresAt).not.toBeNull();
+    const listed = await server.send("GET", "/api/devices", token, undefined);
+    expect(listed.status).toBe(200);
+    expect(listed.body.map((d: { id: number }) => d.id)).toContain(device.id);
+
+    expect((await server.send("POST", `/api/devices/${device.id}/revoke`, WEB, {})).status).toBe(200);
+    expect((await server.send("GET", "/api/devices", token, undefined)).status).toBe(401);
+    // A browser on this machine needs no proxy.
+    const local = await server.fetch("POST", "/api/sign-in/password", { body: JSON.stringify({ label: "Laptop", password: PASSWORD }) });
+    expect(local.status).toBe(201);
+  });
+
+  test("is refused over plain HTTP from another machine and over the relay", async () => {
+    const server = await withPassword();
+    const before = await deviceCount(server);
+    const plain = await throughProxy(server, "203.0.113.31", { label: "Phone", password: PASSWORD }, "http");
+    expect(plain.status).toBe(403);
+    expect(await plain.text()).toContain("password sign-in needs HTTPS");
+    const relayed = await remoteFetch(
+      server,
+      "POST",
+      "/api/sign-in/password",
+      { "content-type": "application/json", "cf-connecting-ip": "203.0.113.31" },
+      JSON.stringify({ label: "Phone", password: PASSWORD }),
+    );
+    expect(relayed.status).toBe(403);
+    expect(await deviceCount(server)).toBe(before);
+  });
+
+  test("counts attempts per address and in all before checking the password, and leaves the command alone", async () => {
+    const server = await withPassword();
+    for (let i = 0; i < PASSWORD_ATTEMPTS_PER_PEER; i += 1) {
+      expect((await throughProxy(server, "203.0.113.40", { label: "Phone", password: "not the password!" })).status).toBe(403);
+    }
+    // Locked out, the right password does not get through either.
+    const locked = await throughProxy(server, "203.0.113.40", { label: "Phone", password: PASSWORD });
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(14 * 60);
+    expect((await throughProxy(server, "203.0.113.41", { label: "Phone", password: PASSWORD })).status).toBe(201);
+
+    // Guesses spread over many addresses, sent at once, meet the limit of every address together.
+    const spread = PASSWORD_ATTEMPTS_IN_ALL - PASSWORD_ATTEMPTS_PER_PEER - 1;
+    const guesses = await Promise.all(
+      Array.from({ length: spread + 5 }, (_, i) => throughProxy(server, `198.51.100.${i + 1}`, { label: "Phone", password: "not the password!" })),
+    );
+    expect(guesses.filter((guess) => guess.status === 403)).toHaveLength(spread);
+    expect(guesses.filter((guess) => guess.status === 429)).toHaveLength(5);
+    const everyone = await throughProxy(server, "192.0.2.50", { label: "Phone", password: PASSWORD });
+    expect(everyone.status).toBe(429);
+    expect(await everyone.text()).toContain("this server");
+
+    expect((await signInDevice(server, { label: "Laptop" })).status).toBe(201);
   });
 });
 

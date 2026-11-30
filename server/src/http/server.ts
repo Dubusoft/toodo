@@ -55,8 +55,9 @@ export type RouterOptions = {
    * main port answers that path itself before the core. Without it `/api/host` is 404. */
   readonly hostStatus?: () => unknown;
   /** What the sign-in commands name: the file holding the web token and the main port's
-   * address on loopback, known once the server listens. */
-  readonly signIn: { readonly webTokenFile: string; readonly origin: () => string };
+   * address on loopback, known once the server listens; and the file holding the server
+   * password's hash, which password sign-in reads. */
+  readonly signIn: { readonly webTokenFile: string; readonly passwordFile: string; readonly origin: () => string };
 };
 
 /** What the server tells a request about itself: its address, whether it came from this
@@ -68,6 +69,9 @@ export type Connection = {
   /** Whether the request came from this machine itself: a loopback peer on the main port. A
    * relayed request never is, though the uplink forwards it over loopback. */
   readonly local: boolean;
+  /** Whether the request did not cross the network in clear: it came from this machine, or over HTTPS
+   * through a reverse proxy on it. A relayed request never is: it signs in with its toodo.dev account. */
+  readonly secure: boolean;
   readonly keepOpen: () => void;
 };
 
@@ -152,6 +156,11 @@ export function createHandler(options: RouterOptions): Handler {
   const signInStarts = new FailedAttempts(SIGN_IN_STARTS_PER_MINUTE);
   const platform = serverPlatform();
   const commands = (code: string) => signInCommands(code, options.signIn.origin(), options.signIn.webTokenFile);
+  const password: devices.PasswordSignIn = {
+    file: options.signIn.passwordFile,
+    perPeer: new FailedAttempts(devices.PASSWORD_ATTEMPTS_PER_PEER, undefined, devices.PASSWORD_PEER_WINDOW_MS),
+    all: new FailedAttempts(devices.PASSWORD_ATTEMPTS_IN_ALL, undefined, devices.PASSWORD_ALL_WINDOW_MS),
+  };
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
@@ -227,12 +236,24 @@ export function createHandler(options: RouterOptions): Handler {
     // The gate guards every `/api` path: other paths stay 404 (or the web app) rather than
     // 401, and unknown API paths are 404 behind the token instead of the web app. Starting a
     // sign-in and waiting for it are how a browser without a token gets one, so they alone are
-    // open, with a sign-in by a toodo.dev grant; approving a command's code takes the shared token.
-    if (pathname === "/api/sign-in" || pathname === "/api/sign-in/wait" || pathname === "/api/sign-in/account") {
-      if (request.method !== "POST") return methodNotAllowed(["POST"]);
+    // open, with a sign-in by a toodo.dev grant or the server password; approving a command's code
+    // takes the shared token.
+    if (pathname === "/api/sign-in/password" && (request.method === "GET" || request.method === "HEAD")) {
+      return devices.passwordState(password);
+    }
+    if (
+      pathname === "/api/sign-in" ||
+      pathname === "/api/sign-in/wait" ||
+      pathname === "/api/sign-in/account" ||
+      pathname === "/api/sign-in/password"
+    ) {
+      if (request.method !== "POST") {
+        return methodNotAllowed(pathname === "/api/sign-in/password" ? ["GET", "HEAD", "POST"] : ["POST"]);
+      }
       const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
       if (body === null) return text(413, `Toodo API: a sign-in request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
       if (pathname === "/api/sign-in/account") return devices.accountSignIn(gate, remoteBridge, body, connection.peer);
+      if (pathname === "/api/sign-in/password") return devices.passwordSignIn(gate, password, body, connection);
       return pathname === "/api/sign-in"
         ? devices.startSignIn(gate.attempts, signInStarts, signIns, body, platform, commands, connection.peer)
         : devices.collectSignIn(services, signIns, body);

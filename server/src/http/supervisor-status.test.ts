@@ -71,7 +71,7 @@ describe("supervisor status", () => {
       mcpToken: AGENT,
       webDir: null,
       clientMetadata: async () => { throw new Error("none"); },
-      signIn: { webTokenFile: "/nonexistent/web-token", origin: () => "http://127.0.0.1:0" },
+      signIn: { webTokenFile: "/nonexistent/web-token", passwordFile: "/nonexistent/web-password", origin: () => "http://127.0.0.1:0" },
     });
     const request = (peer: string) =>
       handle(
@@ -80,7 +80,7 @@ describe("supervisor status", () => {
           headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" },
           body: JSON.stringify(snapshot(1)),
         }),
-        { peer, local: isLoopback(peer), keepOpen: () => {} },
+        { peer, local: isLoopback(peer), secure: isLoopback(peer), keepOpen: () => {} },
       );
     const remote = await request("203.0.113.9");
     expect(remote.status).toBe(409);
