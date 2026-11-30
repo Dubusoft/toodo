@@ -140,15 +140,21 @@ describe("runner dir checks", () => {
     expect(reasonOf(() => checkRunnerDir(d))).toBe("mode");
   });
 
-  test("files under bin/ and bun/ may be 0700 executables, owner-only; elsewhere 0700 files stay unsafe", () => {
+  test("files under bin/ and bun/ may have any mode without group or other write (0755 bun); elsewhere 0700 files stay unsafe", () => {
     const d = goodDir();
     for (const sub of ["bin", "bun"]) mkdirSync(join(d, sub), { mode: 0o700 });
     writeFileSync(join(d, "bin/dori"), "#!/bin/sh\n", { mode: 0o700 });
     writeFileSync(join(d, "bin/dori.js"), "", { mode: 0o600 });
     writeFileSync(join(d, "bun/bun"), "", { mode: 0o700 });
     checkRunnerDir(d);
+    chmodSync(join(d, "bun/bun"), 0o755);
     chmodSync(join(d, "bin/dori"), 0o755);
-    expect(reasonOf(() => checkRunnerDir(d))).toBe("mode");
+    checkRunnerDir(d);
+    for (const loose of [0o775, 0o757]) {
+      chmodSync(join(d, "bun/bun"), loose);
+      expect(reasonOf(() => checkRunnerDir(d))).toBe("mode");
+    }
+    chmodSync(join(d, "bun/bun"), 0o700);
     chmodSync(join(d, "bin/dori"), 0o700);
     writeFileSync(join(d, "health"), "");
     chmodSync(join(d, "health"), 0o700);
@@ -246,7 +252,7 @@ describe("startup gate", () => {
     chmodSync(d, 0o755);
     const { out, io } = capture();
     expect(runStartupCheck(d, io)).toBe(false);
-    expect(out.err).toBe(`RUNNER_DIR_UNSAFE ${d} mode mode=0755\n`);
+    expect(out.err).toBe(`RUNNER_DIR_UNSAFE ${d} mode mode=0755\nTo fix: chmod 700 '${d}'\n`);
     expect(out.codes).toEqual([1]);
   });
 
@@ -382,7 +388,7 @@ describe("win32 rules (injected ACL reader)", () => {
     }
     const out = { err: "", codes: [] as number[] };
     expect(runStartupCheck("//server/share/runner", { stderr: (t) => { out.err += t; }, exit: (c) => { out.codes.push(c); } }, win("//server/share/runner"))).toBe(false);
-    expect(out).toEqual({ err: "RUNNER_DIR_UNSAFE //server/share/runner remote unc\n", codes: [1] });
+    expect(out).toEqual({ err: "RUNNER_DIR_UNSAFE //server/share/runner remote unc\nTo fix: keep the runner directory on a local disk\n", codes: [1] });
   });
 
   test("lockDownDatabase leaves modes alone on win32", () => {

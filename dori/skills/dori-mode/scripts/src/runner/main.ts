@@ -45,7 +45,7 @@ import { processCommands } from "./cleanup-artifacts.ts";
 import { CLEANUP_STATUS_FILE, cleanupPaths, cleanupSettings, inUsePaths, runCleanup, startCleanup } from "./cleanup.ts";
 import { processList, readLastRuns } from "./cleanup-dev-caches.ts";
 import { HEARTBEAT_MS, RunnerClient } from "./client.ts";
-import { defaultRunnerDir, holdServeLock, runStartupCheck, SERVE_LOCK } from "./fs-safety.ts";
+import { defaultRunnerDir, ENROLL_DIR_UNSAFE_EXIT, holdServeLock, runStartupCheck, SERVE_LOCK } from "./fs-safety.ts";
 import { probe, startHealth } from "./health.ts";
 import { observeHost } from "./observe.ts";
 import { Outbox, OUTBOX_MAINTENANCE_MS, outboxMaintenance } from "./outbox.ts";
@@ -136,14 +136,16 @@ export const runnerEffects = (deps: {
 
 const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-only"?: boolean; listen?: string; relay?: string }): Promise<number> => {
   const runnerDir = defaultRunnerDir();
-  // RUNNER_DIR_UNSAFE on stderr and exit 1 before anything is opened.
+  // RUNNER_DIR_UNSAFE on stderr and exit 1 before anything is opened; an installer's enrollment pass gets its own code,
+  // so it does not report a refused enrollment.
+  const enrollOnly = values["enroll-only"] === true;
   let exitCode: number | undefined;
-  if (!runStartupCheck(runnerDir, { stderr: (text) => { process.stderr.write(text); }, exit: (code) => { exitCode = code; } })) return exitCode ?? 1;
+  const io = { stderr: (text: string) => { process.stderr.write(text); }, exit: (code: number) => { exitCode = code; } };
+  if (!runStartupCheck(runnerDir, io, {}, enrollOnly ? ENROLL_DIR_UNSAFE_EXIT : 1)) return exitCode ?? 1;
   const cfg = await loadConfig();
   setDefaultRunTimeout(cfg.runTimeoutMs);
   const identity = loadIdentity(runnerDir, values.label ?? LOCAL_RUNNER, hostname());
   const auth = new RunnerAuth(runnerDir);
-  const enrollOnly = values["enroll-only"] === true;
   if (enrollOnly) {
     const text = await Bun.stdin.text();
     const input = parseEnrollInput(text);

@@ -3,7 +3,7 @@ import { sign } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
-  BAD_MAC_CLOSE_AFTER, ENROLL_CODE_TTL_MS, RUNNER_KEY_FILES, RunnerAuth, SupervisorAuth, enrollOverStdio, enrollRunner, fingerprint, transcript, type HandshakeParams,
+  BAD_MAC_CLOSE_AFTER, ENROLL_CODE_FINISH_MS, ENROLL_CODE_TTL_MS, RUNNER_KEY_FILES, RunnerAuth, SupervisorAuth, enrollOverStdio, enrollRunner, fingerprint, transcript, type HandshakeParams,
 } from "../src/runner/auth.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { RunnerHub } from "../src/runner/hub.ts";
@@ -227,6 +227,22 @@ describe("runner authentication", () => {
     expect(sup.logs).toContain("RUNNER_ENROLL_REFUSED runner=r1 enrollment code expired");
     expect(run.auth.enrolled).toBe(false);
     expect(sup.auth.key(LABEL)).toBeUndefined();
+  });
+
+  test("a used code stays live past its 10 minutes for the rest of the install; an unused expired one does not", async () => {
+    const sup = supervisor("sup");
+    const run = runner("runner", sup.net);
+    const used = sup.auth.issueCode(LABEL).code;
+    sup.auth.issueCode(LABEL);
+    clock.at += ENROLL_CODE_TTL_MS - 1;
+    expect((await enroll(sup, run, used)).ok).toBe(true);
+    const usedAt = clock.at;
+    clock.at += 1;
+    expect(sup.auth.liveCodes(LABEL)).toEqual([used]);
+    clock.at = usedAt + ENROLL_CODE_FINISH_MS - 1;
+    expect(sup.auth.liveCodes(LABEL)).toEqual([used]);
+    clock.at += 1;
+    expect(sup.auth.liveCodes(LABEL)).toEqual([]);
   });
 
   test("after the rotation ack a hello signed with the old runner key is refused", async () => {

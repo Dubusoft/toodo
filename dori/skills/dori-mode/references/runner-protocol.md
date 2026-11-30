@@ -492,9 +492,10 @@ Everything lives under `~/.dori/runner`:
 The hub's table is `<stateDir>/runners.sqlite` on the supervisor side.
 
 Directories must be 0700 and files 0600 (under `bin/` and `bun/`, where `dori runner install` puts the wrapper and
-bun, 0600 or 0700), owned by the runner's uid, with no symlinks anywhere. `dori runner serve`
-checks this with lstat before opening anything; on the first bad entry it prints `RUNNER_DIR_UNSAFE <path> <reason>`
-to stderr and exits 1. It never repairs permissions. The supervisor creates `~/.dori/runner` and `sock/` as 0700
+bun, any mode without group or other write, such as a release's 0755 bun), owned by the runner's uid, with no symlinks
+anywhere. `dori runner serve` checks this with lstat before opening anything; on the first bad entry it prints
+`RUNNER_DIR_UNSAFE <path> <reason>` and a `To fix: <command>` line to stderr and exits 1 (11 under `--enroll-only`, so
+an installer reports an unsafe directory rather than a refused enrollment). It never repairs permissions. The supervisor creates `~/.dori/runner` and `sock/` as 0700
 when they're missing, and the socket itself is 0600.
 
 There's no peer credential check on the socket. Bun's unix sockets don't expose the peer's uid (no `SO_PEERCRED`).
@@ -555,9 +556,10 @@ the worker, leaves hc's core running, and only then revokes the runner and drops
 
 **hc.** hc is required, and its core gets an autostart unit or agent so it is up after a reboot:
 
-- `hc` is looked up on the PATH of the user's login shell (`$SHELL -lc`) before anything is written, then in
-  `~/.local/bin`, where its installer puts it. One in neither is installed with `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` into `~/.local/bin`; when that fails the
-  install stops with `RUNNER_INSTALL_NO_HC` (exit 7) before writing anything under `~/.dori`.
+- `hc` is looked up on the PATH of the user's login shell (`$SHELL -lc`) after the enrollment (so a slow install does
+  not use up the one-time code's 10 minutes), then in `~/.local/bin`, where its installer puts it. One in neither is
+  installed with `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` into `~/.local/bin`; when that fails the
+  install stops with `RUNNER_INSTALL_NO_HC` (exit 7) before any service or agent is written.
 - `omo`, the lanes' agent, is looked up the same way, and one in neither place is installed with
   `curl -fsSL https://get.omo.dev/install.sh | bash` into `~/.local/bin`. One that could not be installed is printed
   (`RUNNER_OMO_MISSING`) and the install goes on. A present hc or omo is used as it is.

@@ -8,9 +8,10 @@ import { LANE_KEY } from "../registry.ts";
 
 /**
  * The runner directory and its safety rules. The directory (default `~/.dori/runner`) and every directory under it
- * are 0700, every file is 0600 (0600 or 0700 under `bin/` and `bun/`, where `dori runner install` puts the runner's
- * wrapper and bun), nothing in it is a symlink, and everything is owned by the runner's user. A runner
- * that finds otherwise at start writes `RUNNER_DIR_UNSAFE <path> <reason>` to stderr and exits 1. Files are replaced
+ * are 0700, every file is 0600 (under `bin/` and `bun/`, where `dori runner install` puts the runner's wrapper and
+ * bun, any mode that only the owner can write, such as a release's 0755 bun), nothing in it is a symlink, and
+ * everything is owned by the runner's user. A runner that finds otherwise at start writes
+ * `RUNNER_DIR_UNSAFE <path> <reason>` and a `To fix:` line to stderr and exits 1. Files are replaced
  * atomically (temporary file, fsync, rename) through `writeFileAtomic` from setup.ts.
  *
  * On Windows the modes and uids give way to the owner and DACL (see win-acl.ts): every entry is owned by the runner
@@ -98,7 +99,11 @@ const isUncPath = (path: string): boolean => /^[\\/]{2}(?![?.][\\/][A-Za-z]:)/.t
 const DIRECTORY_ENTRIES: ReadonlySet<string> = new Set([
   RUNNER_PATHS.bodies, RUNNER_PATHS.briefs, RUNNER_PATHS.keys, RUNNER_PATHS.sock, RUNNER_PATHS.logs, RUNNER_PATHS.bin, RUNNER_PATHS.bun, RUNNER_PATHS.lanes,
 ]);
-/** Directories holding executables: their files may also be 0700, still owner-only. */
+/**
+ * Directories holding executables: their files pass with any mode that gives no group or other write (0755, 0700,
+ * 0600). They sit in a 0700 directory, so read and execute bits for others reach nothing; only a write bit could let
+ * someone else replace what the runner runs.
+ */
 const EXECUTABLE_DIRS: ReadonlySet<string> = new Set([RUNNER_PATHS.bin, RUNNER_PATHS.bun]);
 const FILE_ENTRIES: ReadonlySet<string> = new Set([RUNNER_PATHS.identity, RUNNER_PATHS.state, RUNNER_PATHS.outbox]);
 
@@ -112,7 +117,7 @@ const inspect = (path: string, uid: number | undefined, kind: "dir" | "file", ex
   if (!st.isSocket()) {
     const mode = st.mode & 0o777;
     const want = kind === "dir" ? RUNNER_DIR_MODE : RUNNER_FILE_MODE;
-    if (mode !== want && !(kind === "file" && executable && mode === RUNNER_DIR_MODE)) throw new RunnerDirUnsafe(path, "mode", `mode=${mode.toString(8).padStart(4, "0")}`);
+    if (mode !== want && !(kind === "file" && executable && (mode & 0o022) === 0)) throw new RunnerDirUnsafe(path, "mode", `mode=${mode.toString(8).padStart(4, "0")}`);
   }
   return st;
 };
@@ -169,7 +174,8 @@ const walk = (dir: string, uid: number | undefined, top: boolean, executable = f
 
 /**
  * Checks `dir` and everything under it (lstat, never following links). Throws `RunnerDirUnsafe` for the first entry
- * that is a symlink, is not mode 0700 (directories) or 0600 (files; 0700 also under `bin/` and `bun/`), is owned by another user, or is a file where a
+ * that is a symlink, is not mode 0700 (directories) or 0600 (files; under `bin/` and `bun/` any mode without group or
+ * other write), is owned by another user, or is a file where a
  * directory belongs (or the reverse) for a known `RUNNER_PATHS` entry. A missing `dir` is unsafe as `not-directory`.
  * On Windows the uid and mode checks are replaced by the owner/DACL policy (`owner`, `acl`), reparse points fail as
  * `symlink` (the socket under `sock\` excepted), and a UNC path fails as `remote` before anything is read.
@@ -236,18 +242,42 @@ export const lockDownDatabase = (path: string, options: Pick<FsSafetyOptions, "p
 
 export type StartupIo = { readonly stderr: (text: string) => void; readonly exit: (code: number) => void };
 
+const shellQuote = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`;
+
+/** How to make the entry `e` names safe, as one line for the owner of the machine. */
+export const unsafeFix = (e: RunnerDirUnsafe): string => {
+  const path = shellQuote(e.path);
+  switch (e.reason) {
+    case "mode": {
+      let dir = false;
+      try { dir = lstatSync(e.path).isDirectory(); } catch { dir = false; }
+      return dir ? `chmod 700 ${path}` : `chmod go-rwx ${path}`;
+    }
+    case "owner": return `it belongs to another user: sudo chown "$(id -un)" ${path}`;
+    case "symlink": return `remove the link and run the command again: rm ${path}`;
+    case "not-directory":
+    case "not-file": return `move it out of the runner directory: mv ${path} ${shellQuote(`${e.path}.bak`)}`;
+    case "acl": return "reinstall the runner from Settings > Machines & accounts, which resets the directory's permissions";
+    case "remote": return "keep the runner directory on a local disk";
+  }
+};
+
+/** `runner serve --enroll-only`'s exit code when the runner directory is unsafe (install.ts INSTALL_EXIT.runnerDir). */
+export const ENROLL_DIR_UNSAFE_EXIT = 11;
+
 /**
  * Startup gate for the serve entry: runs `ensureRunnerDir`; on an unsafe directory writes the
- * `RUNNER_DIR_UNSAFE <path> <reason>` line to stderr and exits 1. Returns whether startup may continue.
+ * `RUNNER_DIR_UNSAFE <path> <reason>` line and a `To fix: ...` line to stderr and exits `code` (default 1). Returns
+ * whether startup may continue.
  */
-export const runStartupCheck = (dir: string, io: StartupIo, options: FsSafetyOptions = {}): boolean => {
+export const runStartupCheck = (dir: string, io: StartupIo, options: FsSafetyOptions = {}, code = 1): boolean => {
   try {
     ensureRunnerDir(dir, options);
     return true;
   } catch (e) {
     if (!(e instanceof RunnerDirUnsafe)) throw e;
-    io.stderr(`${e.message}\n`);
-    io.exit(1);
+    io.stderr(`${e.message}\nTo fix: ${unsafeFix(e)}\n`);
+    io.exit(code);
     return false;
   }
 };
