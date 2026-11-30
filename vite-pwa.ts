@@ -16,8 +16,8 @@
  *
  * The icons come from `src/web/pwa/icon.svg` and its maskable variant
  * `src/web/pwa/icon-maskable.svg` (artwork inside the safe zone, full-bleed background),
- * rendered to 512 px PNGs; the 192 px icons and the 180 px `apple-touch-icon.png` (of the
- * maskable one) are resized copies.
+ * each rendered straight to the 512 px and 192 px PNGs; the 180 px `apple-touch-icon.png` is
+ * rendered from the maskable one.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
