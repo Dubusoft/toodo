@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { askingLine, screenQuestion } from "../src/ask-user.ts";
+import { askingLine, sandboxOutsidePrompt, screenQuestion } from "../src/ask-user.ts";
 import { DEFAULT_RESOLVE_KINDS, isDecision } from "../src/decision-obligations.ts";
 import { eventClass } from "../src/event-policy.ts";
 
@@ -12,6 +12,9 @@ const DIALOG = fixture("omo-ask-user-dialog.txt");
 const WIDGET = fixture("omo-ask-user-widget.txt");
 // A real omo permission prompt: the selection list that every other prompt (select, confirm) also draws.
 const PERMISSION = fixture("omo-permission-prompt.txt");
+// The same prompt for a path outside the cwd, as omo 5.1.90 draws it for a file the lane sandbox hides.
+const OUTSIDE_PERMISSION = PERMISSION.replace(" Permission required: eval\n\n Tool: eval\n\n Patterns:\n   - *",
+  " Permission required: external_directory\n\n Directory: /home/u/.dori/runner/herdr-panes.json\n\n Patterns:\n   - /home/u/.dori/runner/herdr-panes.json");
 const RULE = "─".repeat(40);
 const IDLE = " Done, PR open.\n─────\n❯\n─────\n~/repo • $0.000\n(😺 OmO Native by Q Kim)";
 
@@ -29,12 +32,22 @@ test("a wrapped widget question retains its chips", () => {
 });
 
 test("a permission prompt is read with its whole title as the question and its choices as options", () => {
-  expect(screenQuestion(PERMISSION)).toEqual({ question: "Permission required: eval Tool: eval Patterns: - *", options: ["Allow once", "Allow always", "Deny", "Deny with feedback"], pending: 1 });
+  expect(screenQuestion(PERMISSION)).toEqual({ question: "Permission required: eval Tool: eval Patterns: - *", options: ["Allow once", "Allow always", "Deny", "Deny with feedback"], pending: 1, selected: 0 });
+});
+
+test("only an external_directory prompt with Allow once selected is one the sandbox can answer", () => {
+  const outside = screenQuestion(OUTSIDE_PERMISSION);
+  expect(outside?.question).toBe("Permission required: external_directory Directory: /home/u/.dori/runner/herdr-panes.json Patterns: - /home/u/.dori/runner/herdr-panes.json");
+  expect(outside && sandboxOutsidePrompt(outside)).toBe(true);
+  expect(sandboxOutsidePrompt(screenQuestion(PERMISSION) ?? { question: "", options: [], pending: 0 })).toBe(false);
+  const denySelected = screenQuestion(OUTSIDE_PERMISSION.replace(" → Allow once\n   Allow always\n   Deny\n", "   Allow once\n   Allow always\n → Deny\n"));
+  expect(denySelected?.selected).toBe(2);
+  expect(denySelected && sandboxOutsidePrompt(denySelected)).toBe(false);
 });
 
 test("a subagent's confirm is read as a Yes/No selection list, its scroll rows left out", () => {
   const confirm = `${RULE}\n\n edit src/lib/shortcuts.ts overlayOpen?\n\n   … 1 more above\n → Yes\n   No\n\n ↑↓ navigate  enter select  esc cancel\n\n${RULE}\n~/repo`;
-  expect(screenQuestion(confirm)).toEqual({ question: "edit src/lib/shortcuts.ts overlayOpen?", options: ["Yes", "No"], pending: 1 });
+  expect(screenQuestion(confirm)).toEqual({ question: "edit src/lib/shortcuts.ts overlayOpen?", options: ["Yes", "No"], pending: 1, selected: 0 });
   expect(screenQuestion(`${confirm}\n${Array.from({ length: 12 }, (_, i) => ` line ${i}`).join("\n")}`)).toBeNull();
 });
 

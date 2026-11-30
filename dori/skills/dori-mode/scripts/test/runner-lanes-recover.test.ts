@@ -238,6 +238,39 @@ test("lane.asking: an owned lane's on-screen question is published once, and aga
   expect(t.published).toHaveLength(2);
 });
 
+test("lane.asking: a sandboxed lane's external_directory prompt is answered with Allow once, and raised only if it stays", async () => {
+  const rule = "─".repeat(40);
+  const outside = [rule, "", " Permission required: external_directory", "", " Directory: /home/u/.dori/runner/herdr.log", "", " Patterns:", "   - /home/u/.dori/runner/herdr.log", "",
+    " → Allow once", "   Allow always", "   Deny", "   Deny with feedback", "", " ↑↓ navigate  enter select  esc/ctrl+c cancel", "", rule, "~/repo"].join("\n");
+  const t = setup();
+  await t.lanes.start(START);
+  await t.lanes.start({ ...START, cmdId: "c2", key: "lane-b", sandbox: false });
+  t.published.length = 0;
+  t.world.panes = [{ pane_id: "hc:t1" }, { pane_id: "hc:t2" }];
+  const keys = () => t.calls.filter((a) => a[0] === "hc" && a[2] === "keys").map((a) => a.slice(3));
+  t.world.screen = outside;
+  // The sandboxed lane gets Enter on its selected Allow once; the unsandboxed one is raised as before.
+  expect(await t.lanes.askTick()).toEqual(["lane-b"]);
+  expect(keys()).toEqual([["t1", "enter"]]);
+  expect(t.published).toEqual([["lane.asking", { key: "lane-b", text: expect.stringContaining("Permission required: external_directory") }]]);
+  // The same prompt still showing on the next pass: the answer did not take, so it is raised after all, once.
+  expect(await t.lanes.askTick()).toEqual(["lane-a"]);
+  expect(await t.lanes.askTick()).toEqual([]);
+  expect(keys()).toHaveLength(1);
+  // Gone and back: a new prompt is answered again.
+  t.world.screen = "plain output, no prompt\n";
+  expect(await t.lanes.askTick()).toEqual([]);
+  t.world.screen = outside;
+  expect(await t.lanes.askTick()).toEqual(["lane-b"]);
+  expect(keys()).toEqual([["t1", "enter"], ["t1", "enter"]]);
+  // Deny selected is never pressed: Enter there would abort the agent's turn.
+  t.world.screen = "plain output, no prompt\n";
+  await t.lanes.askTick();
+  t.world.screen = outside.replace(" → Allow once\n   Allow always\n   Deny", "   Allow once\n   Allow always\n → Deny");
+  expect((await t.lanes.askTick()).sort()).toEqual(["lane-a", "lane-b"]);
+  expect(keys()).toHaveLength(2);
+});
+
 test("an ask pass keeps a lane started and drops a lane closed while it reads the screens", async () => {
   const t = setup();
   await t.lanes.start(START);

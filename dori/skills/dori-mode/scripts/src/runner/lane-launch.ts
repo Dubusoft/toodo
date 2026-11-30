@@ -46,7 +46,9 @@ export const removeLegacyLaneMcp = async (cwd: string): Promise<boolean> => {
 /**
  * omo's permission preset for every lane. A lane's pane has no one to answer omo's interactive permission prompt, and a
  * host whose omo settings pick a stricter preset (`workspace`, `ask`) would stop the lane on it. Under `full-access` omo
- * never prompts: a configured `deny` rule still refuses, and the lane sandbox, not omo, bounds what the lane can reach.
+ * does not prompt: a configured `deny` rule still refuses, and the lane sandbox, not omo, bounds what the lane can reach.
+ * The one prompt left is `external_directory` for a path the sandbox hides from metadata reads, which no preset or rule
+ * changes; the runner answers it (lanes.ts `askTick`).
  */
 export const LANE_PERMISSION_FLAGS: readonly string[] = ["--permission-preset", "full-access"];
 
