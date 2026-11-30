@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type AutopilotConfig, DEFAULT_AUTOPILOT, type HostSummary, ledgerRows, type QuotaSummary, type ToodoTask } from "../src/autopilot.ts";
-import { type AutopilotDeps, autopilotMain, EXECUTE_ACTION, judgeCandidates, liveJudgeDeps, quotaSummary, type TaskHosts } from "../src/autopilot-cli.ts";
+import { type AutopilotDeps, autopilotMain, EXECUTE_ACTION, type HostTask, judgeCandidates, liveJudgeDeps, quotaSummary, type TaskHosts } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import type { HostSample } from "../src/host-guard.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
@@ -164,7 +164,7 @@ type Run = { code: number; out: string[]; err: string[] };
 const harness = (
   tasks: readonly ToodoTask[] | "unreadable", host: HostSummary = { ok: true }, now = T0 + 60_000, openLanes: ReadonlySet<string> = new Set(),
   quota: QuotaSummary = { readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] },
-  machines?: (ids: readonly number[]) => TaskHosts, config: AutopilotConfig = DEFAULT_AUTOPILOT,
+  machines?: (tasks: readonly HostTask[]) => TaskHosts, config: AutopilotConfig = DEFAULT_AUTOPILOT,
   lock: () => Promise<() => void> = () => acquireStateLock(join(dir, "autopilot-launch.lock.sqlite")),
 ) => {
   const reads: (number[] | "flagged")[] = [];
@@ -185,7 +185,7 @@ const harness = (
     openLanes: async () => openLanes,
     laneTasks: async () => new Map(),
     quota: async () => { probes.quota++; return quota; },
-    hosts: async (ids) => { probes.host++; return machines ? machines(ids) : { defaultMachine: "local", machines: new Map([["local", host]]), targets: new Map() }; },
+    hosts: async (asked) => { probes.host++; return machines ? machines(asked) : { defaultMachine: "local", machines: new Map([["local", host]]), targets: new Map() }; },
     lock,
     now: () => now, out: (l) => { out.push(l); }, err: (l) => { err.push(l); },
   });
@@ -511,8 +511,16 @@ test("usage errors exit 2 with the usage; the removed bundle and schedule subcom
 // slots per target machine
 
 /** local and mac-mini with these summaries; every task targets `targets` (local first, then the fallback mac-mini). */
-const twoMachines = (local: HostSummary, mini: HostSummary, targets: readonly string[] = ["local", "mac-mini"]) => (ids: readonly number[]): TaskHosts => ({
-  defaultMachine: "local", machines: new Map([["local", local], ["mac-mini", mini]]), targets: new Map(ids.map((id) => [id, targets])),
+const twoMachines = (local: HostSummary, mini: HostSummary, targets: readonly string[] = ["local", "mac-mini"]) => (tasks: readonly HostTask[]): TaskHosts => ({
+  defaultMachine: "local", machines: new Map([["local", local], ["mac-mini", mini]]), targets: new Map(tasks.map((t) => [t.taskId, targets])),
+});
+
+test("candidates place each task with its machine: pin and workspace, as the executor launches it", async () => {
+  const asked: HostTask[][] = [];
+  const machines = (tasks: readonly HostTask[]) => { asked.push([...tasks]); return twoMachines({ ok: true }, { ok: true })(tasks); };
+  const h = harness([task(12, { refs: [...task(12).refs, "machine:mac-mini"] }), task(13), task(14, { refs: [...task(14).refs, "machine:bad label"] })], { ok: true }, T0 + 60_000, new Set(), undefined, machines);
+  await h.run("candidates");
+  expect(asked).toEqual([[{ taskId: 12, machine: "mac-mini", workspaceId: WS }, { taskId: 13, workspaceId: WS }, { taskId: 14, workspaceId: WS }]]);
 });
 
 test("a full local machine does not hold a task whose fallback mac-mini has room; the reservation names mac-mini and takes its slot", async () => {
@@ -560,7 +568,10 @@ test("the live judge deps the CLI and the supervisor's tick share check every ma
   const config = { ...base, stateDir: dir, placement: { defaultMachine: "local", fallback: ["mac-mini"] } };
   const flow = { ops, config, registry: { open: async () => [] }, tunables: { toodoEvents: { url: "http://toodo.test", tokenFile } }, clock: { now: () => T0 } };
   const live = liveJudgeDeps(flow as unknown as Parameters<typeof liveJudgeDeps>[0], store);
-  const found = await live.hosts([12]);
+  const pinned = await live.hosts([{ taskId: 12, machine: "mac-mini" }]);
+  expect(pinned.targets.get(12)).toEqual(["mac-mini"]);
+  asked.length = 0;
+  const found = await live.hosts([{ taskId: 12 }]);
   expect(asked.sort()).toEqual(["mac-mini", undefined]);
   expect([found.defaultMachine, found.targets.get(12), found.machines.get("local")?.ok, found.machines.get("mac-mini")]).toEqual(["local", ["local", "mac-mini"], false, { ok: true, slots: max - 1 }]);
   const toodo = { flaggedTasks: async () => [task(12)], tasksByIds: async () => [] };

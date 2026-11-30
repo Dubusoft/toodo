@@ -185,6 +185,14 @@ test("a task with no repo anywhere launches repo-less in <root>/<key> with its r
   expect(ledgerRows(store)[0]?.state).toBe("verified");
 });
 
+test("a repo-less task with a machine: ref is placed on that machine, not the default", async () => {
+  const h = harness(task({ refs: ["owner:discord:c/m", "machine:home-server"] }));
+  const asked: LaunchInput[] = [];
+  const deps = h.fresh();
+  expect(await runExecutor({ ...deps, place: async (input) => { asked.push(input); return deps.place(input); } }, [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(asked.map((input) => input.machine)).toEqual(["home-server"]);
+});
+
 test("base mismatch refuses before reserving or starting", async () => {
   const h = harness();
   expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["merge-base-mismatch"] }]);
