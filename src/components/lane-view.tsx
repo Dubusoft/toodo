@@ -163,9 +163,8 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
 
 /**
  * A task's details with a Lane tab for the lane that works on it, when one is open: `lane` is the
- * lane shown, `null` while the Task tab is. Until a tab is chosen (`undefined`) the details open
- * the way a lane in the navigation does: on the Lane tab while a lane is working on the task, else
- * on the Task tab, so a task opened from a chat link, the timeline or the list shows the same view.
+ * lane shown, `null` while the Task tab is. The details open on the Task tab wherever they are
+ * opened from, a lane in the navigation included, and the Lane tab shows once it is chosen.
  * The status is followed with `watch` only while the Lane tab is shown, so the supervisor reads the
  * lane's screen just then; the task stays mounted behind the Lane tab, so an edit in progress
  * survives a look at the lane.
@@ -177,7 +176,7 @@ export function TaskLaneTabs({
   children,
 }: {
   task: TaskId;
-  lane: string | null | undefined;
+  lane: string | null;
   onLaneChange: (lane: string | null) => void;
   children: ReactNode;
 }) {
@@ -188,10 +187,9 @@ export function TaskLaneTabs({
   const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
   const lanes = snapshot?.lanes.filter((candidate) => candidate.task === task) ?? [];
   const working = lanes.find((candidate) => laneStatus(candidate) === "working");
-  const shown = lane === undefined ? (working?.key ?? null) : lane;
-  const showingLane = shown !== null;
+  const showingLane = lane !== null;
   if (watching !== showingLane) setWatching(showingLane);
-  const key = shown ?? (working ?? lanes[0])?.key;
+  const key = lane ?? (working ?? lanes[0])?.key;
   if (key === undefined) return children;
   const taskPanel = `${id}-task`;
   const lanePanel = `${id}-lane`;
