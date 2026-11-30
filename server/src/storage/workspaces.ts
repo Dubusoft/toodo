@@ -58,6 +58,11 @@ export function updateWorkspace(storage: Storage, workspace: Workspace): void {
   if (result.changes === 0) throw new StorageError({ kind: "workspace_not_found", workspace: workspace.id });
 }
 
+/** Unsets the machine of every workspace set to `machine`, archived ones too; returns how many changed. */
+export function clearWorkspaceMachine(storage: Storage, machine: string): number {
+  return storage.db.run("UPDATE workspaces SET machine = NULL WHERE machine = ?1", [machine]).changes;
+}
+
 export function archiveWorkspace(storage: Storage, id: WorkspaceId): void {
   const at = storage.now();
   storage.transaction(() => {

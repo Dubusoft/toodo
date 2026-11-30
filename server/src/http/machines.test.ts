@@ -53,6 +53,26 @@ describe("machines", () => {
     ]);
   });
 
+  test("moves a removed machine's workspaces to no machine, and keeps them where a removal is refused", async () => {
+    const server = await start({
+      machines: async (request): Promise<MachineReply> =>
+        request.op === "revoke" && request.machine === "studio"
+          ? { ok: true, revoked: "studio" }
+          : { ok: false, error: "a lane runs on mac-mini; close it first" },
+    });
+    const create = (name: string, machine: string) =>
+      server.send("POST", "/api/rpc/create_workspace", WEB, { workspace: { name, description: null, repository: null, machine } });
+    await create("site", "studio");
+    await create("toodo", "mac-mini");
+
+    expect(await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "mac-mini" })).toEqual({
+      status: 400, body: { ok: false, error: "a lane runs on mac-mini; close it first" },
+    });
+    expect(await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "studio" })).toEqual({ status: 200, body: { ok: true, revoked: "studio" } });
+    const listed = (await server.send("POST", "/api/rpc/list_workspaces", WEB, null)).body as { name: string; machine: string | null }[];
+    expect(listed.map(({ name, machine }) => [name, machine])).toEqual([["site", null], ["toodo", "mac-mini"]]);
+  });
+
   test("refuses a body that is no request without asking the supervisor", async () => {
     let asked = 0;
     const server = await start({ machines: async () => { asked++; return { ok: true, machines: [], jobs: [] }; } });
@@ -69,6 +89,7 @@ describe("machines", () => {
       { op: "login-answer", job: "job-1", value: " " },
       { op: "login-answer", job: "job-1", value: "x".repeat(4097) },
       { op: "cancel" },
+      { op: "revoke" },
       { op: "precheck", target: "" },
       { op: "enroll-code", label: "studio", address: "" },
       { op: "enroll-script", label: "studio", shell: "posix", token: "a".repeat(64) },

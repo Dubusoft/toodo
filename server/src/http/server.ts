@@ -11,6 +11,7 @@ import { CommandError } from "../commands/errors.ts";
 import { McpEndpoint } from "../mcp/mcp.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
 import { OAuthServer } from "../oauth/routes.ts";
+import { clearWorkspaceMachine } from "../storage/workspaces.ts";
 import * as attachments from "./attachments.ts";
 import { type Caller, FailedAttempts, failed, text } from "./auth.ts";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
@@ -174,7 +175,10 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/supervisor\/schedules$/, () => schedules.list(scheduleBridge)],
     ["POST", /^\/api\/supervisor\/schedules$/, (request) => schedules.change(scheduleBridge, request)],
     ["GET", /^\/api\/machines$/, () => machines.list(machineBridge)],
-    ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request)],
+    // A removed machine's workspaces stay, under no machine.
+    ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request, (machine) => {
+      if (clearWorkspaceMachine(services.storage, machine) > 0) services.workspacesChanged();
+    })],
     ["GET", /^\/api\/machines\/jobs$/, (_request, _caller, _params, connection) => {
       connection.keepOpen();
       return machineJobs.stream();

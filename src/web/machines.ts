@@ -82,6 +82,19 @@ export function useEnrollCode() {
   });
 }
 
+/**
+ * Removes an added machine: its runner's key is revoked and the machine forgotten, and the server
+ * moves its workspaces to no machine.
+ */
+export function useRevokeMachine() {
+  const t = useMessages().settings.machines;
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (machine: string) => (await call<"revoke">(t, MACHINES_PATH, { op: "revoke", machine })).revoked,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: machinesKey }),
+  });
+}
+
 /** A runner's runner-config.json, fetched once it is opened. */
 export function useRunnerConfig(machine: string, enabled: boolean) {
   const t = useMessages().settings.machines;

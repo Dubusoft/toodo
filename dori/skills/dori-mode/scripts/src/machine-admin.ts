@@ -7,6 +7,8 @@
 // state and log it reads with `q.tool.job`, and `tool.answer` for what a sign-in asks the owner). It adds
 // another computer as a runner: over ssh, after the checks of runner/precheck.ts, as a job running `dori runner install`;
 // or by a pasted command, whose enrollment code, installer download and enrollment exchange runner/paste-enroll.ts answers.
+// It removes an added machine the way `dori runner remove` cleans up after its ssh uninstall: revokes the key, closes
+// the link and forgets the endpoint, the saved machine and the hub row, leaving the computer itself untouched.
 
 import { join } from "node:path";
 
@@ -18,20 +20,23 @@ import type { DoriConfigEntry } from "../../../../../src/lib/dori-config.ts";
 import { ConfigKeyError, formatValue, type Json, parseValue, RUNNER_CONFIG_KEYS } from "./config-keys.ts";
 import type { LaneOps } from "./lane-ops.ts";
 import { redactSecrets } from "./redact.ts";
+import type { Lane } from "./registry.ts";
 import { listGuardMachines, machineKind } from "./remote-guard.ts";
 import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
-import { readRunnerRows } from "./runner/hub.ts";
+import { removeRunnerEndpoint } from "./runner/endpoints.ts";
+import { forgetRunner, readRunnerRows } from "./runner/hub.ts";
 import { buildBundle } from "./runner/install.ts";
 import { PLACEMENT_ONLY_KEYS } from "./runner/local-policy.ts";
-import { labelFromHost, parseInstallTarget } from "./runner/machines.ts";
+import { labelFromHost, parseInstallTarget, removeRunnerMachine } from "./runner/machines.ts";
 import { bootstrapScript, EnrollRefused, PasteEnrollments } from "./runner/paste-enroll.ts";
 import { installProblem, precheckRunner } from "./runner/precheck.ts";
 import { LABEL_PATTERN } from "./runner/protocol.ts";
 import { loginCommand, type ProviderLoginHandle, readProviderAccounts, startProviderLogin } from "./provider-login.ts";
 import { localRunnerConfigIO, remoteRunnerConfigIO, type RunnerConfigIO, runRunnerSetup } from "./runner/runner-setup.ts";
 import { defaultsPrompter } from "./setup-cli.ts";
-import { runnerViews } from "./status.ts";
+import { queueRunnerAdmin } from "./runner/serve.ts";
+import { runnerLaneCount, runnerViews } from "./status.ts";
 import { envRunner, installCommand, jobLog, runStreamedJob, type ToolJobKind, toolJobsUnsupported, withLocalBin } from "./tool-jobs.ts";
 import { toolVersions, type ToolVersions } from "./tool-versions.ts";
 
@@ -72,6 +77,8 @@ export type MachineAdminDeps = {
    * (`q.machine.observe` with `tools`), and its tool jobs (`tool.job`, `q.tool.job`, `tool.answer`, `tool.cancel`).
    */
   readonly runners: Pick<LaneOps, "observeMachine" | "toolJob" | "toolJobState" | "toolAnswer" | "toolCancel">;
+  /** The registry's open lanes, so a machine a lane runs on is not removed. */
+  readonly openLanes: () => Promise<readonly Lane[]>;
   /** Receives each job's latest state while it runs and once it ends. */
   readonly publish: (job: MachineJob) => void;
 };
@@ -131,6 +138,7 @@ export class MachineAdmin {
         case "precheck": return { ok: true, precheck: await precheckRunner(this.#deps, request) };
         case "add-ssh": return { ok: true, job: this.#addRunner(request.target, request.label) };
         case "enroll-code": return { ok: true, enrollment: this.#enrollments.issue(request.label, request.address) };
+        case "revoke": return { ok: true, revoked: await this.#revoke(request.machine) };
         case "enroll-bootstrap": return { ok: true, script: bootstrapScript(request.shell) };
         case "enroll-script": return { ok: true, script: await this.#enrollments.script(request.label, request.shell, request.token, request.address) };
         case "enroll-exchange": return { ok: true, enrolled: this.#enrollments.exchange(request.label, request.token, request.request) };
@@ -138,6 +146,23 @@ export class MachineAdmin {
     } catch (e) {
       return e instanceof EnrollRefused ? { ok: false, error: e.message, refused: true } : { ok: false, error: errorText(e) };
     }
+  }
+
+  /**
+   * Removes runner `label`: refused for the host, whose machine is always listed, and while an open lane runs there. The
+   * key goes at once, so its hellos are refused; the live link closes when the supervisor's runners task takes the request.
+   */
+  async #revoke(label: string): Promise<string> {
+    if (label === HOST_MACHINE) throw new Error("the Toodo server's own machine cannot be removed");
+    const lanes = runnerLaneCount(await this.#deps.openLanes(), label);
+    if (lanes > 0) throw new Error(`${lanes === 1 ? "a lane runs" : `${lanes} lanes run`} on ${label}; close ${lanes === 1 ? "it" : "them"} first`);
+    const { stateDir, now } = this.#deps;
+    const revoked = (this.#auth ??= new SupervisorAuth(stateDir, { now })).revoke(label);
+    if (revoked) queueRunnerAdmin(stateDir, "revoke", label, now());
+    removeRunnerEndpoint(stateDir, label);
+    removeRunnerMachine(stateDir, label);
+    if (!forgetRunner(stateDir, label) && !revoked) throw new Error(`${label} is not a runner Dori knows`);
+    return label;
   }
 
   jobs(): MachineJob[] {

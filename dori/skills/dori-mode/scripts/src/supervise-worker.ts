@@ -41,11 +41,13 @@ console.log(`SUPERVISOR_ENV ${loadEnvFile(process.env, envFile).length} entries 
 const config = await configured;
 await convertJsonState(config.stateDir);
 setDefaultRunTimeout(config.runTimeoutMs);
-const { deps } = leadContext(config, new Registry(config.stateDir), "supervise", [], { values: {}, positionals: [] });
+const registry = new Registry(config.stateDir);
+const { deps } = leadContext(config, registry, "supervise", [], { values: {}, positionals: [] });
 machinesReady.resolve(new MachineAdmin({
   stateDir: config.stateDir, guardMachines: config.guardMachines, runnerDir: defaultRunnerDir(), home: process.env.HOME || homedir(),
   env: process.env, run, now: realClock.now, agentCommand: config.agentCommand,
   runners: deps.ops,
+  openLanes: () => registry.open(),
   publish: (job) => { post({ type: "machine-job", job }); },
 }));
 post({ type: "ready" });
