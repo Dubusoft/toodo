@@ -55,9 +55,15 @@ export type RouterOptions = {
    * main port answers that path itself before the core. Without it `/api/host` is 404. */
   readonly hostStatus?: () => unknown;
   /** What the sign-in commands name: the file holding the web token and the main port's
-   * address on loopback, known once the server listens; and the file holding the server
-   * password's hash, which password sign-in reads. */
-  readonly signIn: { readonly webTokenFile: string; readonly passwordFile: string; readonly origin: () => string };
+   * address on loopback, known once the server listens; the file holding the server
+   * password's hash, which password sign-in reads; and whether that password is taken over
+   * plain HTTP from a private network (`Config.passwordOverPrivateHttp`). */
+  readonly signIn: {
+    readonly webTokenFile: string;
+    readonly passwordFile: string;
+    readonly passwordOverPrivateHttp: boolean;
+    readonly origin: () => string;
+  };
 };
 
 /** What the server tells a request about itself: its address, whether it came from this
@@ -72,6 +78,9 @@ export type Connection = {
   /** Whether the request did not cross the network in clear: it came from this machine, or over HTTPS
    * through a reverse proxy on it. A relayed request never is: it signs in with its toodo.dev account. */
   readonly secure: boolean;
+  /** Whether the client is on a private network (`isPrivateNetwork`), directly or through a proxy on this
+   * machine. A relayed request never is. */
+  readonly privateNetwork: boolean;
   readonly keepOpen: () => void;
 };
 
@@ -158,6 +167,7 @@ export function createHandler(options: RouterOptions): Handler {
   const commands = (code: string) => signInCommands(code, options.signIn.origin(), options.signIn.webTokenFile);
   const password: devices.PasswordSignIn = {
     file: options.signIn.passwordFile,
+    overPrivateHttp: options.signIn.passwordOverPrivateHttp,
     perPeer: new FailedAttempts(devices.PASSWORD_ATTEMPTS_PER_PEER, undefined, devices.PASSWORD_PEER_WINDOW_MS),
     all: new FailedAttempts(devices.PASSWORD_ATTEMPTS_IN_ALL, undefined, devices.PASSWORD_ALL_WINDOW_MS),
   };
@@ -239,7 +249,7 @@ export function createHandler(options: RouterOptions): Handler {
     // open, with a sign-in by a toodo.dev grant or the server password; approving a command's code
     // takes the shared token.
     if (pathname === "/api/sign-in/password" && (request.method === "GET" || request.method === "HEAD")) {
-      return devices.passwordState(password);
+      return devices.passwordState(password, connection);
     }
     if (
       pathname === "/api/sign-in" ||

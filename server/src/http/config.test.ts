@@ -32,6 +32,13 @@ describe("config", () => {
     expect(failure({ TOODO_PUSH_SUBJECT: "toodo@example.com" })).toContain("is not a mailto: or https: URL");
   });
 
+  test("the server password is taken over plain HTTP from a private network unless that is off", () => {
+    expect(config({}).passwordOverPrivateHttp).toBe(true);
+    expect(config({ TOODO_PASSWORD_OVER_HTTP: "private" }).passwordOverPrivateHttp).toBe(true);
+    expect(config({ TOODO_PASSWORD_OVER_HTTP: "off" }).passwordOverPrivateHttp).toBe(false);
+    expect(failure({ TOODO_PASSWORD_OVER_HTTP: "on" })).toBe('TOODO_PASSWORD_OVER_HTTP "on" is not private or off');
+  });
+
   test("only a non-loopback address listens beyond loopback", () => {
     for (const listen of ["127.0.0.1:1", "127.1.2.3:1", "[::1]:1"]) expect(listensBeyondLoopback(config({ TOODO_LISTEN: listen }).listen)).toBe(false);
     for (const listen of ["0.0.0.0:1", "[::]:1", "192.168.1.5:1"]) expect(listensBeyondLoopback(config({ TOODO_LISTEN: listen }).listen)).toBe(true);

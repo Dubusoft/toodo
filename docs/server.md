@@ -171,6 +171,7 @@ bun host/src/main.ts     # a checkout
 | `TOODO_PUSH_SUBJECT` | `https://github.com/Dubusoft/toodo` | Contact sent to push services with every notification, a `mailto:` or `https:` URL (see [Notifications](#notifications)) |
 | `TOODO_CHAT_AGENT_NAME` | `Dori` | Name the chat shows for the agent connected over MCP (see [Chat](#chat)) |
 | `TOODO_CHAT_AGENT_AVATAR` | none | Avatar of that agent: an `https:` URL, or a path on the server such as `/avatar.png` |
+| `TOODO_PASSWORD_OVER_HTTP` | `private` | Whether the server password is taken over plain HTTP from a private network: `private`, or `off` for HTTPS and this machine only (see [Devices](#devices)) |
 
 On first start the data directory gets two access tokens:
 
@@ -329,17 +330,26 @@ directory, readable by the owner alone, and the server reads it on every attempt
 change needs no restart. Nothing sets it over the network, so only someone who can write the
 data directory sets it, as only someone who can read `web-token` runs the sign-in command.
 The sign-in screen asks for it above the command when one is set
-(`GET /api/sign-in/password` answers `{ "enabled": boolean }`, and needs no token), and a
+(`GET /api/sign-in/password` answers `{ "enabled": boolean, "available": boolean }`, whether
+one is set and whether this request may send it, and needs no token), and a
 right password registers the browser as an approved command does, with a token of its own
 (`POST /api/sign-in/password` with the body of `POST /api/sign-in` and `"password"`):
 `201` with the device and its token, `403` for a wrong password, `404` while none is set.
 
 Password sign-in is refused with `403` unless the request came from this machine (a
-loopback peer, e.g. through an SSH tunnel) or over HTTPS through a reverse proxy on it,
-which the proxy tells with `X-Forwarded-Proto: https` or `Forwarded: proto=https`; never
-over plain HTTP from the network, where the password would cross it in clear, and never
-through the relay, whose browsers sign in with their toodo.dev account. On a page the browser
-does not count as secure, the sign-in screen shows no password field, only a note. Every
+loopback peer, e.g. through an SSH tunnel), over HTTPS through a reverse proxy on it,
+which the proxy tells with `X-Forwarded-Proto: https` or `Forwarded: proto=https`, or over
+plain HTTP from a private network: a client at a private IPv4 address (`10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`), a link-local one (`169.254.0.0/16`, `fe80::/10`), a
+shared one (`100.64.0.0/10`, where Tailscale and carrier NAT live), or an IPv6 unique local
+one (`fc00::/7`), as the socket or a proxy on this machine names it. That lets a server
+reached at its LAN or VPN address, without a domain or certificate, sign browsers in with
+its password, which then crosses that network in clear; the sign-in screen warns so beside
+the field. `TOODO_PASSWORD_OVER_HTTP` set to `off` keeps the password off plain HTTP altogether.
+Plain HTTP from a public address is always refused, where the password would cross the
+internet in clear, and so is the relay, whose browsers sign in with their toodo.dev
+account. Where the server would refuse it, the sign-in screen shows no password field,
+only a note. Every
 attempt counts before the password is checked, so guesses sent at once count too: an
 address may make 5 in 15 minutes and all addresses together 20 an hour; beyond either,
 `429` with `Retry-After`, as for an address locked out for wrong tokens. Reaching a limit
@@ -360,7 +370,7 @@ Without the [relay](#remote-access-through-toododev), other devices can reach th
 on the LAN, over a VPN, through a forwarded port, or at your own domain. What stays
 protected: every `/api` route except sign-in needs a token, wrong tokens lock an address
 out (see above), a sign-in command is approved only on the server's machine, the server
-password is taken only over HTTPS or from this machine, under its own attempt limits, and `/mcp`
+password is taken only over HTTPS, from this machine, or from a private network, under its own attempt limits, and `/mcp`
 answers only over loopback unless `TOODO_PUBLIC_URL` is set.
 
 The server speaks plain HTTP, so on a non-loopback `TOODO_LISTEN` tokens and data cross

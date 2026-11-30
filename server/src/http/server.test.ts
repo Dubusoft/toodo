@@ -625,8 +625,8 @@ describe("remote port", () => {
 describe("password sign-in", () => {
   const PASSWORD = "correct horse battery staple";
 
-  async function withPassword(): Promise<TestServer> {
-    const server = await start();
+  async function withPassword(options: { passwordOverPrivateHttp?: boolean } = {}): Promise<TestServer> {
+    const server = await start(options);
     writePasswordHash(join(server.dir, WEB_PASSWORD_FILE), await hashPassword(PASSWORD));
     return server;
   }
@@ -642,10 +642,10 @@ describe("password sign-in", () => {
 
   test("is off until a password is set", async () => {
     const server = await start();
-    expect(await (await server.fetch("GET", "/api/sign-in/password")).json()).toEqual({ enabled: false });
+    expect(await (await server.fetch("GET", "/api/sign-in/password")).json()).toEqual({ enabled: false, available: true });
     expect((await throughProxy(server, "203.0.113.30", { label: "Phone", password: PASSWORD })).status).toBe(404);
     writePasswordHash(join(server.dir, WEB_PASSWORD_FILE), await hashPassword(PASSWORD));
-    expect(await (await server.fetch("GET", "/api/sign-in/password")).json()).toEqual({ enabled: true });
+    expect(await (await server.fetch("GET", "/api/sign-in/password")).json()).toEqual({ enabled: true, available: true });
   });
 
   test("registers a device of its own over HTTPS, which is revoked like any other", async () => {
@@ -681,6 +681,23 @@ describe("password sign-in", () => {
     );
     expect(relayed.status).toBe(403);
     expect(await deviceCount(server)).toBe(before);
+    const state = await server.fetch("GET", "/api/sign-in/password", { headers: { "x-forwarded-for": "203.0.113.31", "x-forwarded-proto": "http" } });
+    expect(await state.json()).toEqual({ enabled: true, available: false });
+  });
+
+  test("is taken over plain HTTP from a private network, unless that is turned off", async () => {
+    const server = await withPassword();
+    const lan = { "x-forwarded-for": "192.168.0.20", "x-forwarded-proto": "http" };
+    expect(await (await server.fetch("GET", "/api/sign-in/password", { headers: lan })).json()).toEqual({ enabled: true, available: true });
+    expect((await throughProxy(server, "192.168.0.20", { label: "Phone", password: PASSWORD }, "http")).status).toBe(201);
+    expect((await throughProxy(server, "100.101.102.103", { label: "Tablet", password: PASSWORD }, "http")).status).toBe(201);
+
+    const off = await withPassword({ passwordOverPrivateHttp: false });
+    expect(await (await off.fetch("GET", "/api/sign-in/password", { headers: lan })).json()).toEqual({ enabled: true, available: false });
+    const refused = await throughProxy(off, "192.168.0.20", { label: "Phone", password: PASSWORD }, "http");
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toContain("TOODO_PASSWORD_OVER_HTTP set to off");
+    expect((await throughProxy(off, "192.168.0.20", { label: "Phone", password: PASSWORD })).status).toBe(201);
   });
 
   test("counts attempts per address and in all before checking the password, and leaves the command alone", async () => {

@@ -169,6 +169,20 @@ export function isLoopback(address: string | null): boolean {
   return /^127\.\d+\.\d+\.\d+$/.test(ip) || ip === "::1" || ip === "0:0:0:0:0:0:0:1";
 }
 
+/**
+ * Whether `address` is on a private network rather than the internet: IPv4 private (10/8, 172.16/12, 192.168/16),
+ * link-local (169.254/16), and shared (100.64/10, where Tailscale and carrier NAT live) ranges, and IPv6 unique local
+ * (fc00::/7) and link-local (fe80::/10) ones. Loopback is not: it is this machine.
+ */
+export function isPrivateNetwork(address: string): boolean {
+  const ip = peerAddress(address).toLowerCase();
+  if (isIP(ip) === 4) {
+    const [a = 0, b = 0] = ip.split(".").map(Number);
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return isIP(ip) === 6 && /^(f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(ip);
+}
+
 /** The address relayed requests share when the uplink forwards none. */
 export const UNKNOWN_REMOTE_CLIENT = "remote";
 
@@ -202,14 +216,20 @@ function forwardedHttps(headers: Headers): boolean {
  * through a reverse proxy on this machine: it counts as the remote client the header names, and as secure
  * when the proxy says it took the request over HTTPS. Headers of any other peer are ignored, since there a
  * client could send them itself; such a peer is secure only on loopback, as the server itself speaks plain
- * HTTP.
+ * HTTP. `privateNetwork` tells whether the client, as far as this server can tell, is on a private network.
  */
-export function mainPortClient(socketAddress: string | null, headers: Headers): { peer: string; local: boolean; secure: boolean } {
+export function mainPortClient(
+  socketAddress: string | null,
+  headers: Headers,
+): { peer: string; local: boolean; secure: boolean; privateNetwork: boolean } {
   const peer = peerAddress(socketAddress);
   const proxied = isLoopback(peer) && ["x-forwarded-for", "forwarded", "cf-connecting-ip"].some((name) => headers.has(name));
-  if (proxied) return { peer: remoteClient(headers), local: false, secure: forwardedHttps(headers) };
+  if (proxied) {
+    const client = remoteClient(headers);
+    return { peer: client, local: false, secure: forwardedHttps(headers), privateNetwork: isPrivateNetwork(client) };
+  }
   const local = isLoopback(peer);
-  return { peer, local, secure: local };
+  return { peer, local, secure: local, privateNetwork: isPrivateNetwork(peer) };
 }
 
 /** `429` for an address that is locked out for `waitMs`, with `Retry-After` in whole

@@ -57,6 +57,8 @@ export type TestServerOptions = {
   remote?: RemoteBridge;
   /** The host's status for `/api/host`, as the host hands it over. */
   hostStatus?: () => unknown;
+  /** `Config.passwordOverPrivateHttp`; on unless given. */
+  passwordOverPrivateHttp?: boolean;
 };
 
 /** Signs a browser in by command as the sign-in screen and the command on the server's machine
@@ -119,7 +121,12 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.serverAddresses ? { serverAddresses: options.serverAddresses } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
-    signIn: { webTokenFile: join(dir, "web-token"), passwordFile: join(dir, "web-password"), origin: () => url },
+    signIn: {
+      webTokenFile: join(dir, "web-token"),
+      passwordFile: join(dir, "web-password"),
+      passwordOverPrivateHttp: options.passwordOverPrivateHttp ?? true,
+      origin: () => url,
+    },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -134,7 +141,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request, server) =>
-      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, privateNetwork: false, keepOpen: () => server.timeout(request, 0) }),
   });
   url = `http://127.0.0.1:${server.port}`;
   const fetchFrom: TestServer["fetch"] = (method, path, init = {}) =>
