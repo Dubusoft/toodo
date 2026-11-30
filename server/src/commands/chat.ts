@@ -3,7 +3,7 @@
 // messages.
 
 import type * as B from "../../../src/lib/api.ts";
-import { type ChatAttachmentId, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
+import { type ChatAttachmentId, FIRST_CHANNEL, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import { taskId } from "../domain/model.ts";
 import { trim } from "../domain/rust.ts";
 import { chatAttachment } from "../storage/chat-attachments.ts";
@@ -195,16 +195,13 @@ export const deleteChatChannel: (storage: Storage, ...args: Args<"deleteChatChan
 export const listChatThreads: Command<"listChatThreads"> = command((storage, filter) =>
   threads.listChatThreads(storage.db, threadFilter(filter)).map(thread));
 
-/** Opens a thread under a channel, following a task if one is given. */
-export const createChatThread: Command<"createChatThread"> = command((storage, created) => {
-  const title = threadTitle(created.title);
-  const task = created.taskId === undefined || created.taskId === null ? null : taskId(created.taskId);
-  return thread(threads.createChatThread(
+/** Opens the thread of a task that has none yet, in the default room. */
+export const createChatThread: Command<"createChatThread"> = command((storage, created) =>
+  thread(threads.createChatThread(
     storage.db,
-    { channel: chatChannelId(created.channelId), title, task },
+    { channel: FIRST_CHANNEL, title: threadTitle(created.title), task: taskId(created.taskId) },
     storage.now(),
-  ));
-});
+  )));
 
 /** Retitles a thread, links or unlinks its task, or opens, closes, or archives it. */
 export const updateChatThread: Command<"updateChatThread"> = command((storage, id, edit) =>

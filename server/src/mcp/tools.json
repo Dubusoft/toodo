@@ -906,29 +906,17 @@
   },
   {
     "name": "create_thread",
-    "description": "Open a chat thread titled title under channel_id (the first channel when omitted). task_id makes it follow a task, so the task's detail in the app shows its conversation. Post in it with reply_in_chat thread_id. Returns the thread.",
+    "description": "Open the thread of task_id, titled title, in the first channel; the task's detail in the app shows its conversation. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "channel_id": {
-          "default": null,
-          "description": "The channel to open it under; the first channel when omitted.",
-          "pattern": "^[0-9]+$",
-          "type": [
-            "integer",
-            "string",
-            "null"
-          ]
-        },
         "task_id": {
-          "default": null,
           "description": "The task it follows; the task's detail in the app shows the thread.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
-            "string",
-            "null"
+            "string"
           ]
         },
         "title": {
@@ -937,6 +925,7 @@
         }
       },
       "required": [
+        "task_id",
         "title"
       ],
       "type": "object"

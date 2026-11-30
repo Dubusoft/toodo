@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type * as B from "../../../src/lib/api.ts";
-import { memoryStorage } from "../storage/storage-fixtures.ts";
+import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import {
   ChatState,
   PAGE,
@@ -49,7 +49,8 @@ describe("chat commands", () => {
   test("typing shows only in the place the agent writes in", () => {
     const storage = memoryStorage();
     const chat = state();
-    const thread = createChatThread(storage, { channelId: 1, title: "Ship", taskId: null });
+    const task = storage.createTask(newTask(workspace(storage), "Ship"));
+    const thread = createChatThread(storage, { title: "Ship", taskId: task.id });
     const now = storage.now();
     chat.setTyping(GENERAL, true, now);
 
@@ -76,13 +77,14 @@ describe("chat commands", () => {
     expect(sendChatMessage(storage, GENERAL, " Hi ", "c1", []).body).toBe("Hi");
   });
 
-  test("channels and threads are named on one line and threads close", () => {
+  test("channels and threads are named on one line, a task's thread opens in the default room, and threads close", () => {
     const storage = memoryStorage();
     const work = createChatChannel(storage, "#work");
     expect(work.name).toBe("work");
     expect(failure(() => createChatChannel(storage, "a\nb")).code).toBe("invalidInput");
-    const thread = createChatThread(storage, { channelId: work.id, title: " Deploy ", taskId: null });
-    expect(thread.title).toBe("Deploy");
+    const task = storage.createTask(newTask(workspace(storage), "Deploy"));
+    const thread = createChatThread(storage, { title: " Deploy ", taskId: task.id });
+    expect([thread.title, thread.channelId, thread.taskId]).toEqual(["Deploy", 1, task.id]);
     const closed = updateChatThread(storage, thread.id, { status: "closed" });
     expect(closed.status).toBe("closed");
     const refused = failure(() => sendChatMessage(storage, { thread: thread.id }, "Hi", "c1", []));

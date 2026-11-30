@@ -351,21 +351,18 @@ describe("chat channels and threads", () => {
     const first = reply(db, { place: GENERAL, body: "One" });
     reply(db, { place: GENERAL, body: "Two" });
     const inThread = reply(db, { place, body: "Three" });
+    // A channel counts its own messages; each thread counts on its own, not toward its channel.
     const unread = () => listChatChannels(db)[0]?.unread;
-    expect(unread()).toBe(3);
+    const threadUnread = () => listChatThreads(db, {})[0]?.unread;
+    expect([unread(), threadUnread()]).toEqual([2, 1]);
     markChatRead(db, GENERAL, first.id);
-    expect(unread()).toBe(2);
+    expect(unread()).toBe(1);
     markChatRead(db, place, inThread.id);
     // Reading back never lowers the mark.
     markChatRead(db, place, chatMessageId(1));
-    expect(unread()).toBe(1);
-    expect(listChatThreads(db, {})[0]?.unread).toBe(0);
+    expect([unread(), threadUnread()]).toEqual([1, 0]);
     reply(db, { place, body: "Four" });
-    expect(unread()).toBe(2);
-    // An archived thread no longer counts toward its channel.
-    updateChatThread(db, thread.id, { status: "archived" }, 100);
-    expect(unread()).toBe(1);
-    // A task's thread counts on its own, not toward its channel.
+    expect([unread(), threadUnread()]).toEqual([1, 1]);
     const ship = taskId(insertTask(db, insertWorkspace(db, "toodo"), "Ship"));
     const followed = createChatThread(db, { channel: FIRST_CHANNEL, title: "#1 Ship", task: ship }, 100);
     reply(db, { place: { kind: "thread", id: followed.id }, body: "Five" });

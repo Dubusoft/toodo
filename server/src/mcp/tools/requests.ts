@@ -300,9 +300,8 @@ export const listThreads = struct("ListThreads", {
 });
 
 export const createThread = struct("CreateThread", {
-  channel_id: optional(i64),
   title: required(string),
-  task_id: optional(i64),
+  task_id: required(i64),
 });
 
 export const updateThread = struct("UpdateThread", {
