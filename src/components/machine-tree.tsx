@@ -244,12 +244,12 @@ function AddWorkspaceButton({ name, machine, onAdd }: { name: string; machine: s
 const ROW_BUTTON = "shrink-0 max-md:min-h-11 max-md:min-w-11";
 
 /**
- * A machine row's buttons, last in the row: they show on hover or focus with a pointer that
- * hovers, and always on a touch screen or a phone. Hidden, they take no room but stay in the tab
- * order, and focusing one shows them.
+ * A machine row's buttons, at the row's right edge: they show on hover or focus with a pointer
+ * that hovers, and always on a touch screen or a phone. Hidden, they take no room but stay in the
+ * tab order, and focusing one shows them.
  */
 function RowButtons({ children }: { children: ReactNode }) {
-  return <span className="ml-1.5 flex shrink-0 items-center gap-1.5 machine-idle:ml-0 machine-idle:max-w-0 machine-idle:overflow-hidden">{children}</span>;
+  return <span className="ml-auto flex shrink-0 items-center gap-1.5 machine-idle:max-w-0 machine-idle:overflow-hidden">{children}</span>;
 }
 
 /**
@@ -350,16 +350,14 @@ export function MachineTree({
                 <span className="min-w-0 truncate text-sm font-medium" title={name}>
                   {name}
                 </span>
-                <span className="ml-auto flex shrink-0 items-center">
-                  {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
-                  <RowButtons>
-                    <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
-                    {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
-                    {node.label !== SERVER_RUNNER && node.machine !== null && (
-                      <MachineMenu label={node.label} lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []} />
-                    )}
-                  </RowButtons>
-                </span>
+                {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
+                <RowButtons>
+                  <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
+                  {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
+                  {node.label !== SERVER_RUNNER && node.machine !== null && (
+                    <MachineMenu label={node.label} lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []} />
+                  )}
+                </RowButtons>
               </div>
               {snapshot !== null && <MachineFacts machine={node.machine} />}
               {node.workspaces.length === 0 && node.loose.length === 0 ? (
