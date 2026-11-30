@@ -500,7 +500,11 @@ export function TaskGraph({
 function TimelineLegend() {
   const m = useMessages();
   return (
-    <ul aria-label={m.details.graph.phases} className="flex flex-wrap gap-x-2 gap-y-1 pb-1 text-xs [&>li]:whitespace-nowrap">
+    // The marks start under the Legend label, past the Collapsible's chevron box and the margin after it.
+    <ul
+      aria-label={m.details.graph.phases}
+      className="flex flex-wrap gap-x-2 gap-y-1 ps-[calc(var(--text-large-size)+var(--spacing-2))] pb-1 text-xs [&>li]:whitespace-nowrap"
+    >
       <li className="flex items-center gap-1">
         <span className="size-2 rotate-45 border border-muted-foreground" />
         {m.details.graph.plannedOn}
