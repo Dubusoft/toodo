@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
+import { credentials } from "@/web/session";
 
 /** The host's states (host/src/supervisor.ts), `off` for safe mode, and `absent` without a host. */
 export type HostSupervisor =
@@ -20,7 +21,9 @@ const COMING = new Set(["idle", "starting", "running"]);
 const REFRESH_MS = 5000;
 
 async function hostSupervisor(): Promise<HostSupervisor> {
-  const response = await serverFetch("/api/host", { cache: "no-store" });
+  // The host's main port answers without a token, but a request through the relay reaches the
+  // core's `/api/host` behind its gate, which needs the sign-in like any other `/api` path.
+  const response = await serverFetch("/api/host", { cache: "no-store", headers: credentials() ?? {} });
   const body: unknown = await response.json().catch(() => null);
   const supervisor: unknown = typeof body === "object" && body !== null && "supervisor" in body ? body.supervisor : null;
   if (!response.ok || typeof supervisor !== "object" || supervisor === null || !("state" in supervisor) || typeof supervisor.state !== "string") {
