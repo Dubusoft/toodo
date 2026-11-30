@@ -30,8 +30,14 @@ function Link({ href, children }: { href?: string; children: ReactNode }) {
   );
 }
 
+// Text is sized with the Astryx type tokens, not Tailwind's fixed sizes: Astryx scales its tokens
+// with the reader's text size (the system font scale on Android, Dynamic Type on iOS) and gives
+// every paragraph its body size, so list items, headings, code, and tables follow the same scale.
+const body = "text-(length:--text-body-size) leading-(--text-body-leading)";
+const small = "text-(length:--font-size-sm)";
+
 // The extra space above a heading ties it to the text it introduces rather than the text before it.
-const heading = "text-sm font-semibold text-foreground not-first:mt-1";
+const heading = cn(body, "font-semibold text-foreground not-first:mt-1");
 
 function Checkbox({ checked }: { checked?: boolean }) {
   const m = useMessages();
@@ -60,14 +66,14 @@ const components: Components = {
   input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
   blockquote: ({ children }) => <blockquote className="border-l-2 pl-3">{children}</blockquote>,
   pre: ({ children }) => (
-    <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0">
+    <pre className={cn("overflow-x-auto rounded-md bg-muted p-2 font-mono [&_code]:bg-transparent [&_code]:p-0", small)}>
       {children}
     </pre>
   ),
   code: ({ children }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>,
   table: ({ children }) => (
     <div className="overflow-x-auto">
-      <table className="border-collapse text-xs">{children}</table>
+      <table className={cn("border-collapse", small)}>{children}</table>
     </div>
   ),
   th: ({ children }) => <th className="border px-2 py-1 text-left font-medium">{children}</th>,
@@ -78,7 +84,7 @@ const components: Components = {
 /** A task description rendered as GitHub-flavored Markdown. */
 export default function Markdown({ source, className }: { source: string; className?: string }) {
   return (
-    <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-sm text-muted-foreground", className)}>
+    <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
         {source}
       </ReactMarkdown>
