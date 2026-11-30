@@ -21,6 +21,16 @@ export const app = {
   resizeReset: (label: string) => `${label} (double-click to reset)`,
   markdownDone: "Done",
   markdownNotDone: "Not done",
+  account: {
+    button: (name: string) => `Account: ${name}`,
+    fallbackName: "Account",
+    thisBrowser: (label: string) => `This browser: ${label}`,
+    language: "Language",
+    usage: "Usage",
+    usageIntro: "How much of its AI accounts' limits Dori has used, as it last read them.",
+    signOut: "Log out",
+    signOutTitle: "Log out of this browser?",
+  },
   palette: {
     title: "Command palette",
     noMatches: "No actions or tasks match.",

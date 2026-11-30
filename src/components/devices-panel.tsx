@@ -4,9 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
-import { listDevices, revokeDevice, type Device } from "@/web/devices";
-
-const devicesKey = ["devices"];
+import { devicesKey, listDevices, revokeDevice, type Device } from "@/web/devices";
 
 function DeviceRow({ device }: { device: Device }) {
   const { locale, m } = useI18n();

@@ -12,6 +12,7 @@ import {
   renderWorkspace,
   row,
   setUpApp,
+  showSettings,
   task,
   taskList,
   toodo,
@@ -235,13 +236,13 @@ describe("App: workspaces and settings", () => {
     expect(within(panel).queryByRole("button", { name: "Copy connection settings" })).not.toBeInTheDocument();
   });
 
-  it("flags a failed automatic backup on the Settings button and the Backup & restore tab", async () => {
+  it("flags a failed automatic backup on the account button and the Backup & restore tab", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     mocked.getBackupStatus.mockResolvedValue({ lastFailure: { at: 1_791_970_205, message: "file error: disk full" } });
     renderApp();
 
-    const settings = await screen.findByRole("button", { name: /^Settings.*Backup failed$/ });
-    fireEvent.click(settings);
+    fireEvent.click(await screen.findByRole("button", { name: /^Account.*Backup failed$/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Settings" }));
     const dialog = screen.getByRole("dialog", { name: "Settings" });
     expect(within(dialog).getByRole("tab", { name: /^Backup & restore.*Backup failed/ })).toBeInTheDocument();
   });
@@ -268,7 +269,7 @@ describe("App: workspaces and settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
     const chat = await screen.findByRole("dialog", { name: "Chat" });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    await showSettings();
     const general = within(screen.getByRole("dialog", { name: "Settings" })).getByRole("tab", { name: "General" });
     expect(chat).toBeInTheDocument();
     expect(chat).toHaveAttribute("data-state", "open");
@@ -281,12 +282,11 @@ describe("App: workspaces and settings", () => {
   it("groups the settings in a dialog that Escape and a click beside it close", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    const settings = await screen.findByRole("button", { name: /^Settings/ });
+    const account = await screen.findByRole("button", { name: /^Account/ });
     expect(screen.queryByRole("region", { name: "Backup & restore" })).not.toBeInTheDocument();
 
-    fireEvent.click(settings);
+    await showSettings();
     const dialog = screen.getByRole("dialog", { name: "Settings" });
-    expect(settings).toHaveAttribute("aria-expanded", "true");
     const general = within(dialog).getByRole("tab", { name: "General" });
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(general).toHaveFocus();
@@ -308,9 +308,9 @@ describe("App: workspaces and settings", () => {
 
     fireEvent.keyDown(advanced, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
-    expect(settings).toHaveFocus();
+    expect(account).toHaveFocus();
 
-    fireEvent.click(settings);
+    await showSettings();
     fireEvent.click(document.querySelector("[aria-hidden].bg-black\\/40")!);
     expect(screen.queryByRole("dialog", { name: "Settings" })).not.toBeInTheDocument();
   });
@@ -319,7 +319,7 @@ describe("App: workspaces and settings", () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     mocked.checkUpdate.mockResolvedValue({ current: "1.2.3", channel: "latest", latest: "1.3.0", newer: true, error: null });
     renderApp();
-    fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }));
+    await showSettings();
     const dialog = screen.getByRole("dialog", { name: "Settings" });
     const general = within(dialog).getByRole("region", { name: "General" });
     // Buttons carry live regions of their own, so the update notice is the status with text.

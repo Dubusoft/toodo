@@ -19,7 +19,7 @@ import {
   SunMoon,
   X,
 } from "lucide-react";
-import { BackupStatusLabel } from "@/components/backup-panel";
+import { AccountMenu } from "@/components/account-menu";
 import { Chat } from "@/components/chat-panel";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -350,22 +350,9 @@ export default function App() {
             onShowLane={showLane}
           />
         </ErrorBoundary>
-        <Button
-          variant="ghost"
-          className="mt-auto shrink-0 justify-start max-md:min-h-11"
-          label={m.settings.title}
-          icon={<Settings />}
-          // The backup status is part of the button's name, so it is read with it.
-          endContent={
-            <span className="ml-auto flex flex-col items-end text-xs font-normal">
-              <BackupStatusLabel />
-            </span>
-          }
-          aria-haspopup="dialog"
-          aria-expanded={settingsOpen}
-          ref={settingsButton}
-          onClick={showSettings}
-        />
+        <ErrorBoundary label="the account menu">
+          <AccountMenu onOpenSettings={showSettings} triggerRef={settingsButton} />
+        </ErrorBoundary>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col" inert={menuOpen || settingsOpen}>
         <header className="flex items-center gap-2 border-b px-2 py-1.5 md:hidden print:hidden">

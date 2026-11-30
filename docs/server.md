@@ -216,7 +216,7 @@ directory stay there and are no longer listed. There are three kinds:
 Each backup is a `VACUUM INTO` snapshot that must pass `PRAGMA integrity_check` before it
 takes its name; a damaged one is deleted. Automatic backups and exports read the
 database through a connection of their own, so requests keep being served while they
-run. When an automatic backup fails, the Settings button and *Settings > Backup & restore* say so,
+run. When an automatic backup fails, the account button and *Settings > Backup & restore* say so,
 with the reason, until one succeeds again.
 
 ### Import

@@ -181,9 +181,15 @@ export function renderApp() {
   );
 }
 
+/** Opens the settings dialog from the account menu at the sidebar's foot. */
+export async function showSettings() {
+  fireEvent.click(await screen.findByRole("button", { name: /^Account/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Settings" }));
+}
+
 /** Opens the settings dialog on one of its sections. */
 export async function openSettings(section: string) {
-  fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }));
+  await showSettings();
   const dialog = screen.getByRole("dialog", { name: "Settings" });
   fireEvent.click(within(dialog).getByRole("tab", { name: new RegExp(`^${section}`) }));
   return dialog;

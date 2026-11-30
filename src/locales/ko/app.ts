@@ -22,6 +22,16 @@ export const app: Partial<Messages["app"]> = {
   resizeReset: (label) => `${label} (두 번 클릭해 초기화)`,
   markdownDone: "완료",
   markdownNotDone: "미완료",
+  account: {
+    button: (name: string) => `계정: ${name}`,
+    fallbackName: "계정",
+    thisBrowser: (label: string) => `이 브라우저: ${label}`,
+    language: "언어",
+    usage: "사용량",
+    usageIntro: "도리가 마지막으로 읽은 AI 계정별 사용량입니다.",
+    signOut: "로그아웃",
+    signOutTitle: "이 브라우저에서 로그아웃할까요?",
+  },
   palette: {
     title: "명령 팔레트",
     noMatches: "일치하는 작업이나 태스크가 없습니다.",
