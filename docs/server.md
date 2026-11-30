@@ -955,8 +955,9 @@ command without a toodo.dev account.
   (`{ok, addresses}`, each `http://<ip>:<port>`): the private IPv4 addresses the server listens on, LAN (10.x,
   172.16-31.x, 192.168.x) before Tailscale (100.64-127.x). Listening on every interface (`TOODO_LISTEN=0.0.0.0:<port>`)
   those are its network interfaces' private addresses; on one private address, that one; on loopback or a public
-  address, none. The web app opened through toodo.dev makes the command with the first of them, offers the others,
-  and asks for an address only when there is none. The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
+  address, none. Add a computer shows only the name and the commands, made again by themselves when the name changes
+  or the code expires; opened through toodo.dev, the commands use the first of these addresses, Advanced offers the
+  others and takes any address, and asks for one only when there is none. The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
   latest state with the last 32 KB of its output (credentials masked) and, for a sign-in,
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,
   `secret` for an API key); a new stream first gets the updates kept in memory. A sign-in
