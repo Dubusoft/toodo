@@ -9,7 +9,6 @@ import {
   Keyboard,
   Layers,
   List,
-  ListTodo,
   Menu,
   Moon,
   Plus,
@@ -38,6 +37,7 @@ import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
+import appIcon from "@/web/pwa/icon.svg";
 import { useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
@@ -296,12 +296,7 @@ export default function App() {
       >
         <div className="flex items-center gap-2">
           <h1 className="flex items-center gap-2 px-1 text-lg font-semibold tracking-tight">
-            <span
-              aria-hidden
-              className="flex size-6 items-center justify-center rounded-md bg-primary text-primary-foreground"
-            >
-              <ListTodo className="size-4" />
-            </span>
+            <img src={appIcon} alt="" className="size-6" />
             Toodo
           </h1>
           <IconButton
