@@ -25,6 +25,7 @@ import * as runnerEnroll from "./runner-enroll.ts";
 import * as push from "./push.ts";
 import * as rpc from "./rpc.ts";
 import type { Services } from "./services.ts";
+import * as setup from "./setup.ts";
 import * as schedules from "./supervisor-schedules.ts";
 import { SupervisorStatusFeed } from "./supervisor-status.ts";
 
@@ -81,6 +82,8 @@ export type Connection = {
   /** Whether the client is on a private network (`isPrivateNetwork`), directly or through a proxy on this
    * machine. A relayed request never is. */
   readonly privateNetwork: boolean;
+  /** Whether the host's relay uplink forwarded the request (`Core.remoteFetch`). */
+  readonly relayed: boolean;
   readonly keepOpen: () => void;
 };
 
@@ -246,8 +249,20 @@ export function createHandler(options: RouterOptions): Handler {
     // The gate guards every `/api` path: other paths stay 404 (or the web app) rather than
     // 401, and unknown API paths are 404 behind the token instead of the web app. Starting a
     // sign-in and waiting for it are how a browser without a token gets one, so they alone are
-    // open, with a sign-in by a toodo.dev grant or the server password; approving a command's code
-    // takes the shared token.
+    // open, with a sign-in by a toodo.dev grant or the server password, and the first-run setup
+    // (`setup.ts`) of a fresh server; approving a command's code takes the shared token.
+    if (pathname === "/api/setup") {
+      if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
+      return setup.state(gate, password, remoteBridge, connection);
+    }
+    if (pathname === "/api/setup/password" || pathname === "/api/setup/hosted") {
+      if (request.method !== "POST") return methodNotAllowed(["POST"]);
+      const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
+      if (body === null) return text(413, `Toodo API: a setup request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
+      return pathname === "/api/setup/password"
+        ? setup.setPassword(gate, password, remoteBridge, body, connection)
+        : setup.startHosted(gate, password, remoteBridge, body, connection);
+    }
     if (pathname === "/api/sign-in/password" && (request.method === "GET" || request.method === "HEAD")) {
       return devices.passwordState(password, connection);
     }

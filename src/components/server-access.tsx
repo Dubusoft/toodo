@@ -1,9 +1,10 @@
-import { useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useState, useSyncExternalStore, type ReactNode } from "react";
 import { LockOpen } from "lucide-react";
-import { useI18n } from "@/lib/i18n";
+import { useI18n, useMessages } from "@/lib/i18n";
 import { tonePanel } from "@/lib/status-styles";
 import { formatFull } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -19,6 +20,7 @@ import {
   signInWithPassword,
   startSignIn,
   waitForSignIn,
+  type DeviceAccess,
   type DeviceScope,
   type PasswordSignInState,
   type PendingSignIn,
@@ -26,9 +28,13 @@ import {
 } from "@/web/devices";
 import { accountGrant, relayHost } from "@/web/server";
 import { isSignedIn, setToken, subscribeToken } from "@/web/session";
+import { setupState, type SetupState } from "@/web/setup";
 
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
+
+/** The first-run setup, loaded only for a server that needs it. */
+const SetupWizard = lazy(() => import("@/components/setup-wizard").then((module) => ({ default: module.SetupWizard })));
 
 /**
  * The grant this page was opened with, until the sign-in screen trades it: a grant works once. A page opened while this
@@ -52,21 +58,153 @@ export function overPlainHttp(page: Pick<Window, "isSecureContext"> = window): b
  * directly that has a password set also takes it where the server allows: over HTTPS, on its own machine, or over
  * plain HTTP from a private network, where the screen warns that the password crosses it unencrypted. A server the
  * app reaches through the relay is linked to a toodo.dev account, so its screen offers only that account's
- * sign-in, and the command only once that sign-in failed.
+ * sign-in, and the command only once that sign-in failed. A server reached directly that nobody has set up yet
+ * shows its first-run setup instead.
  */
 export function ServerAccess({ children }: { children: ReactNode }) {
   const signedIn = useSyncExternalStore(subscribeToken, isSignedIn);
-  return signedIn ? children : <SignIn />;
+  return signedIn ? children : <SignedOut />;
+}
+
+/**
+ * The screens of a browser that is not signed in. A server reached directly is asked once whether it still needs
+ * setting up; one that cannot say, such as a server from before setup, gets the sign-in screen. A server reached
+ * through the relay is linked to an account, so it is set up already.
+ */
+function SignedOut() {
+  const [setup, setSetup] = useState<SetupState | "asking" | null>(relayHost === null ? "asking" : null);
+  useEffect(() => {
+    if (relayHost !== null) return;
+    let live = true;
+    setupState().then(
+      (state) => {
+        if (live) setSetup(state.needed ? state : null);
+      },
+      () => {
+        if (live) setSetup(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (setup === "asking") return <Checking />;
+  if (setup === null) return <SignIn />;
+  return (
+    <Suspense fallback={<Checking />}>
+      <SetupWizard state={setup} onSignIn={() => setSetup(null)} />
+    </Suspense>
+  );
+}
+
+function Checking() {
+  const m = useMessages();
+  return (
+    <AccessCard title={m.settings.serverAccess.title}>
+      <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
+    </AccessCard>
+  );
+}
+
+/**
+ * The card each screen of a browser that is not signed in shows under `title`: a form that calls `onSubmit` rather
+ * than sending itself. On a page opened over plain HTTP from another machine it warns first that the sign-in crosses
+ * the network unencrypted.
+ */
+export function AccessCard({ title, onSubmit, children }: { title: string; onSubmit?: () => void; children: ReactNode }) {
+  const t = useMessages().settings.serverAccess;
+  return (
+    <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit?.();
+        }}
+        aria-label={t.region}
+        className="break-words-keep flex w-full max-w-xl flex-col gap-3 rounded-lg border p-5"
+      >
+        <h1 className="text-lg font-semibold">{title}</h1>
+        {/* Only a warning: a VPN the browser cannot see may already encrypt this connection. */}
+        {overPlainHttp() && (
+          <div role="note" className={cn("flex items-center gap-x-3 rounded-md px-3 py-2 text-sm", tonePanel.attention)}>
+            <LockOpen aria-hidden className="size-4 shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <p className="font-medium">{t.unencrypted}</p>
+              <p className="text-xs">{t.unencryptedHelp}</p>
+            </div>
+          </div>
+        )}
+        {children}
+      </form>
+    </main>
+  );
+}
+
+/** The warning beside a password field on a page opened over plain HTTP, where the password crosses unencrypted. */
+export function PasswordUnencrypted() {
+  const t = useMessages().settings.serverAccess;
+  if (!overPlainHttp()) return null;
+  return (
+    <p role="note" className={cn("flex items-center gap-x-2 rounded-md px-3 py-2 text-xs", tonePanel.attention)}>
+      <LockOpen aria-hidden className="size-3.5 shrink-0" />
+      {t.passwordUnencrypted}
+    </p>
+  );
+}
+
+/** The name and access this browser signs in as: its own name and the server's defaults until they are changed. */
+export function useDeviceChoice() {
+  const m = useMessages();
+  const [label, setLabel] = useState(() => guessDeviceLabel(navigator.userAgent, m));
+  const [scope, setScope] = useState<DeviceScope>(DEFAULT_ACCESS.scope);
+  const [lifetime, setLifetime] = useState(String(DEFAULT_ACCESS.expiresInDays));
+  const access: DeviceAccess = { scope, expiresInDays: lifetime === "never" ? null : Number(lifetime) };
+  return { label, setLabel, scope, setScope, lifetime, setLifetime, access };
+}
+
+export type DeviceChoice = ReturnType<typeof useDeviceChoice>;
+
+/** The fields of `choice`, folded away under its defaults, with `children` below them. */
+export function DeviceSettings({ choice, children }: { choice: DeviceChoice; children?: ReactNode }) {
+  const m = useMessages();
+  const t = m.settings.serverAccess;
+  const scopeOptions = [{ value: "full", label: t.full }, { value: "read", label: m.settings.readOnly }];
+  const lifetimeOptions = LIFETIMES.map(({ label, days }) => ({ value: days === null ? "never" : String(days), label: t.lifetimes[label] }));
+  return (
+    <details className="text-sm">
+      <summary className="cursor-pointer text-muted-foreground">{t.settings}</summary>
+      <div className="mt-2 flex flex-col gap-3">
+        <TextInput
+          label={t.device}
+          description={t.deviceHint}
+          value={choice.label}
+          onChange={(value) => choice.setLabel(value.slice(0, 80))}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Selector
+            label={t.access}
+            options={scopeOptions}
+            value={choice.scope}
+            onChange={(value) => choice.setScope(value as DeviceScope)}
+          />
+          <Selector label={t.expiry} options={lifetimeOptions} value={choice.lifetime} onChange={choice.setLifetime} />
+        </div>
+        {children}
+      </div>
+    </details>
+  );
+}
+
+/** What went wrong, as these screens say it: that the server cannot be reached, or the server's own message. */
+export function failureText(failure: unknown, m: Messages): string {
+  if (failure instanceof TypeError) return m.settings.serverAccess.unreachable(String(failure));
+  return failure instanceof Error ? failure.message : String(failure);
 }
 
 function SignIn() {
   const { locale, m } = useI18n();
   const t = m.settings.serverAccess;
-  const scopeOptions = [{ value: "full", label: t.full }, { value: "read", label: m.settings.readOnly }];
-  const lifetimeOptions = LIFETIMES.map(({ label, days }) => ({ value: days === null ? "never" : String(days), label: t.lifetimes[label] }));
-  const [label, setLabel] = useState(() => guessDeviceLabel(navigator.userAgent, m));
-  const [scope, setScope] = useState<DeviceScope>(DEFAULT_ACCESS.scope);
-  const [lifetime, setLifetime] = useState(String(DEFAULT_ACCESS.expiresInDays));
+  const device = useDeviceChoice();
   const [pending, setPending] = useState<PendingSignIn | null>(null);
   const [platform, setPlatform] = useState<SignInPlatform>("linux");
   const [over, setOver] = useState(false);
@@ -83,20 +221,17 @@ function SignIn() {
   const panelId = `${id}-command`;
   const commandSignIn = relayHost === null || accountError !== null;
 
-  const failureText = (failure: unknown) =>
-    failure instanceof TypeError ? t.unreachable(String(failure)) : failure instanceof Error ? failure.message : String(failure);
-
   async function start() {
     setStarting(true);
     setError(null);
     setOver(false);
     setCopied(false);
     try {
-      const shown = await startSignIn(label.trim(), { scope, expiresInDays: lifetime === "never" ? null : Number(lifetime) });
+      const shown = await startSignIn(device.label.trim(), device.access);
       setPending(shown);
       setPlatform(shown.platform);
     } catch (failure) {
-      setError(failureText(failure));
+      setError(failureText(failure, m));
     } finally {
       setStarting(false);
     }
@@ -110,13 +245,13 @@ function SignIn() {
   }, []);
 
   async function signInByPassword() {
-    if (passwordSigningIn || password === "" || !label.trim()) return;
+    if (passwordSigningIn || password === "" || !device.label.trim()) return;
     setPasswordSigningIn(true);
     setPasswordError(null);
     try {
-      setToken(await signInWithPassword(password, label.trim(), { scope, expiresInDays: lifetime === "never" ? null : Number(lifetime) }));
+      setToken(await signInWithPassword(password, device.label.trim(), device.access));
     } catch (failure) {
-      setPasswordError(failureText(failure));
+      setPasswordError(failureText(failure, m));
       setPasswordSigningIn(false);
     }
   }
@@ -132,7 +267,7 @@ function SignIn() {
     if (grant === null) return;
     unusedGrant = null;
     signInWithAccount(grant, guessDeviceLabel(navigator.userAgent, m)).then(setToken, (failure: unknown) => {
-      setAccountError(t.accountFailed(failureText(failure)));
+      setAccountError(t.accountFailed(failureText(failure, m)));
       setAccountSigningIn(false);
     });
   }, []);
@@ -157,7 +292,7 @@ function SignIn() {
       } catch (failure) {
         // The server may be restarting: say so and keep asking until the code expires.
         if (!live) return;
-        setError(failureText(failure));
+        setError(failureText(failure, m));
       }
       timer = setTimeout(() => void ask(), WAIT_INTERVAL_MS);
     };
@@ -168,151 +303,110 @@ function SignIn() {
     };
   }, [pending]);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void start();
-  }
-
   const command = pending?.commands[platform] ?? "";
   const canCopy = typeof navigator.clipboard?.writeText === "function";
 
   return (
-    <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
-      <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-xl flex-col gap-3 rounded-lg border p-5">
-        <h1 className="text-lg font-semibold">{t.title}</h1>
-        {/* Only a warning: a VPN the browser cannot see may already encrypt this connection. */}
-        {overPlainHttp() && (
-          <div role="note" className={cn("flex items-center gap-x-3 rounded-md px-3 py-2 text-sm", tonePanel.attention)}>
-            <LockOpen aria-hidden className="size-4 shrink-0" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <p className="font-medium">{t.unencrypted}</p>
-              <p className="text-xs">{t.unencryptedHelp}</p>
-            </div>
-          </div>
-        )}
-        {relayHost !== null && (
-          <div className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t.accountIntro}</p>
-            {accountSigningIn ? (
-              <p role="status" className="text-sm">{t.accountSigningIn}</p>
+    <AccessCard title={t.title} onSubmit={() => void start()}>
+      {relayHost !== null && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm text-muted-foreground">{t.accountIntro}</p>
+          {accountSigningIn ? (
+            <p role="status" className="text-sm">{t.accountSigningIn}</p>
+          ) : (
+            <a
+              href={accountSignInUrl(relayHost)}
+              className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+            >
+              {t.account}
+            </a>
+          )}
+          {accountError && <p role="alert" className="text-sm text-destructive">{accountError}</p>}
+        </div>
+      )}
+      {commandSignIn && (
+        <>
+          {passwordState?.enabled && relayHost === null && (
+            !passwordState.available ? (
+              <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
             ) : (
-              <a
-                href={accountSignInUrl(relayHost)}
-                className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
-              >
-                {t.account}
-              </a>
-            )}
-            {accountError && <p role="alert" className="text-sm text-destructive">{accountError}</p>}
-          </div>
-        )}
-        {commandSignIn && (
-          <>
-            {passwordState?.enabled && relayHost === null && (
-              !passwordState.available ? (
-                <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
-                  {overPlainHttp() && (
-                    <p role="note" className={cn("flex items-center gap-x-2 rounded-md px-3 py-2 text-xs", tonePanel.attention)}>
-                      <LockOpen aria-hidden className="size-3.5 shrink-0" />
-                      {t.passwordUnencrypted}
-                    </p>
-                  )}
-                  <TextInput
-                    type="password"
-                    label={t.password}
-                    value={password}
-                    autoComplete="current-password"
-                    onChange={setPassword}
-                    onKeyDown={(event) => {
-                      // Enter signs in with the password rather than submitting the form, which shows a new command.
-                      if (event.key !== "Enter") return;
-                      event.preventDefault();
-                      void signInByPassword();
+              <div className="flex flex-col gap-2">
+                <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
+                <PasswordUnencrypted />
+                <TextInput
+                  type="password"
+                  label={t.password}
+                  value={password}
+                  autoComplete="current-password"
+                  onChange={setPassword}
+                  onKeyDown={(event) => {
+                    // Enter signs in with the password rather than submitting the form, which shows a new command.
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    void signInByPassword();
+                  }}
+                />
+                {passwordError && <p role="alert" className="text-xs text-destructive">{passwordError}</p>}
+                <Button
+                  variant="primary"
+                  className="self-start"
+                  label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
+                  isDisabled={passwordSigningIn || password === "" || !device.label.trim()}
+                  onClick={() => void signInByPassword()}
+                />
+                <p className="mt-2 text-sm font-medium">{t.passwordOr}</p>
+              </div>
+            )
+          )}
+          <p className="text-sm text-muted-foreground">{t.intro}</p>
+          {pending && (
+            <div className="flex flex-col gap-2">
+              <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
+                {SIGN_IN_PLATFORMS.map((name) => (
+                  <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
+                ))}
+              </TabList>
+              <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
+                <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
+                {canCopy && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="self-start"
+                    label={copied ? t.copied : t.copy}
+                    onClick={() => {
+                      void navigator.clipboard.writeText(command).then(
+                        () => setCopied(true),
+                        (failure: unknown) => setError(failureText(failure, m)),
+                      );
                     }}
                   />
-                  {passwordError && <p role="alert" className="text-xs text-destructive">{passwordError}</p>}
-                  <Button
-                    variant="primary"
-                    className="self-start"
-                    label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
-                    isDisabled={passwordSigningIn || password === "" || !label.trim()}
-                    onClick={() => void signInByPassword()}
-                  />
-                  <p className="mt-2 text-sm font-medium">{t.passwordOr}</p>
-                </div>
-              )
-            )}
-            <p className="text-sm text-muted-foreground">{t.intro}</p>
-            {pending && (
-              <div className="flex flex-col gap-2">
-                <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
-                  {SIGN_IN_PLATFORMS.map((name) => (
-                    <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
-                  ))}
-                </TabList>
-                <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
-                  <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
-                  {canCopy && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="self-start"
-                      label={copied ? t.copied : t.copy}
-                      onClick={() => {
-                        void navigator.clipboard.writeText(command).then(
-                          () => setCopied(true),
-                          (failure: unknown) => setError(failureText(failure)),
-                        );
-                      }}
-                    />
-                  )}
-                </div>
-                <p className="text-xs text-muted-foreground">{t.codeExpires(pending.code, formatFull(pending.expiresAt, locale))}</p>
-                {over ? (
-                  <p role="alert" className="text-sm text-destructive">{t.over}</p>
-                ) : (
-                  <p role="status" className="text-sm">{t.waiting}</p>
                 )}
               </div>
-            )}
-            <details className="text-sm">
-              <summary className="cursor-pointer text-muted-foreground">{t.settings}</summary>
-              <div className="mt-2 flex flex-col gap-3">
-                <TextInput
-                  label={t.device}
-                  description={t.deviceHint}
-                  value={label}
-                  onChange={(value) => setLabel(value.slice(0, 80))}
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <Selector
-                    label={t.access}
-                    options={scopeOptions}
-                    value={scope}
-                    onChange={(value) => setScope(value as DeviceScope)}
-                  />
-                  <Selector label={t.expiry} options={lifetimeOptions} value={lifetime} onChange={setLifetime} />
-                </div>
-                <p className="text-xs text-muted-foreground">{t.settingsHelp}</p>
-              </div>
-            </details>
-            {error && (
-              <p role="alert" className="text-xs text-destructive">
-                {error}
-              </p>
-            )}
-            <Button
-              type="submit"
-              variant={over || pending === null ? "primary" : "secondary"}
-              label={starting ? t.starting : t.newCommand}
-              isDisabled={starting || !label.trim()}
-            />
-          </>
-        )}
-      </form>
-    </main>
+              <p className="text-xs text-muted-foreground">{t.codeExpires(pending.code, formatFull(pending.expiresAt, locale))}</p>
+              {over ? (
+                <p role="alert" className="text-sm text-destructive">{t.over}</p>
+              ) : (
+                <p role="status" className="text-sm">{t.waiting}</p>
+              )}
+            </div>
+          )}
+          <DeviceSettings choice={device}>
+            <p className="text-xs text-muted-foreground">{t.settingsHelp}</p>
+          </DeviceSettings>
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
+          <Button
+            type="submit"
+            variant={over || pending === null ? "primary" : "secondary"}
+            label={starting ? t.starting : t.newCommand}
+            isDisabled={starting || !device.label.trim()}
+          />
+        </>
+      )}
+    </AccessCard>
   );
 }

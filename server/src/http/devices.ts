@@ -29,6 +29,8 @@
 //   this machine, over HTTPS through a proxy on it, or over plain HTTP from a private network (unless
 //   `TOODO_PASSWORD_OVER_HTTP` is `off`), and every attempt counts toward its limits before the password is
 //   checked, so neither guessing in parallel nor a right password gets past them.
+// - `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/hosted`, which need no token, let a
+//   browser claim a fresh server by setting the server password or starting the toodo.dev connect (`setup.ts`).
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
 //   answer `410`.
 
@@ -141,7 +143,7 @@ export function list(services: Services, caller: Caller): Response {
 type NewDevice = { label: string; scope: "full" | "read"; expiresInDays: number | null; browserKey?: string };
 
 /** A JSON object body, or the message of its rejection. */
-function objectBody(body: string, name: string): Record<string, unknown> | string {
+export function objectBody(body: string, name: string): Record<string, unknown> | string {
   let value: unknown;
   try {
     value = JSON.parse(body);
@@ -281,7 +283,7 @@ export function collectSignIn(services: Services, signIns: SignIns, body: string
 }
 
 /** Registers the device a sign-in asked for: its view and its token, which is shown this once. */
-function register(services: Services, { label, scope, lifetimeDays, browserKey }: DeviceRequest): Response {
+export function register(services: Services, { label, scope, lifetimeDays, browserKey }: DeviceRequest): Response {
   return answer(() => {
     const token = randomToken();
     const device = createDevice(
@@ -339,14 +341,14 @@ export type PasswordSignIn = {
 };
 
 /** How a request reached the server, as far as password sign-in cares (`Connection`). */
-type PasswordConnection = { readonly secure: boolean; readonly privateNetwork: boolean };
+export type PasswordConnection = { readonly secure: boolean; readonly privateNetwork: boolean };
 
 /**
  * Whether a request may send the server password: it did not cross the network in clear (`secure`), or it crossed
  * only a private network, such as a home LAN or a VPN, where the owner has not turned that off. Plain HTTP from the
  * internet never may.
  */
-function passwordAllowed(password: PasswordSignIn, { secure, privateNetwork }: PasswordConnection): boolean {
+export function passwordAllowed(password: PasswordSignIn, { secure, privateNetwork }: PasswordConnection): boolean {
   return secure || (password.overPrivateHttp && privateNetwork);
 }
 
@@ -367,6 +369,36 @@ function tooManyPasswords(waitMs: number, everyAddress: boolean): Response {
     `Toodo API: too many password attempts reached ${who}. Wait ${seconds} seconds, or sign in with the command the sign-in screen shows, which these attempts do not hold up.\n`,
     { "retry-after": String(seconds) },
   );
+}
+
+/** The answer refusing `peer` while it, or every address, is over the password attempt limits, else `null`. */
+export function passwordLockout(gate: Gate, password: PasswordSignIn, peer: string): Response | null {
+  const locked = gate.attempts.lockedOut(peer);
+  if (locked !== null) return tooMany("API", locked);
+  const own = password.perPeer.lockedOut(peer);
+  if (own !== null) return tooManyPasswords(own, false);
+  const every = password.all.lockedOut(EVERY_ADDRESS);
+  if (every !== null) return tooManyPasswords(every, true);
+  return null;
+}
+
+/** Counts one password attempt of `peer` toward its limit and toward that of every address. */
+export function recordPasswordAttempt(password: PasswordSignIn, peer: string): void {
+  password.perPeer.record(peer);
+  password.all.record(EVERY_ADDRESS);
+}
+
+/** The password and the device a password body asks for, or the answer refusing it. */
+export function passwordRequest(body: string): { presented: string; asked: DeviceRequest } | Response {
+  const value = objectBody(body, "PasswordSignIn");
+  if (typeof value === "string") return badArguments(value);
+  const { password: presented, ...fields } = value;
+  if (typeof presented !== "string") {
+    return badArguments(presented === undefined ? "missing field `password`" : "invalid type, expected a string");
+  }
+  const asked = deviceRequest(JSON.stringify(fields));
+  if (asked instanceof Response) return asked;
+  return { presented, asked };
 }
 
 /**
@@ -398,22 +430,12 @@ export async function passwordSignIn(
       ),
     );
   }
-  const locked = gate.attempts.lockedOut(peer);
-  if (locked !== null) return tooMany("API", locked);
-  const own = password.perPeer.lockedOut(peer);
-  if (own !== null) return tooManyPasswords(own, false);
-  const every = password.all.lockedOut(EVERY_ADDRESS);
-  if (every !== null) return tooManyPasswords(every, true);
-  const value = objectBody(body, "PasswordSignIn");
-  if (typeof value === "string") return badArguments(value);
-  const { password: presented, ...fields } = value;
-  if (typeof presented !== "string") {
-    return badArguments(presented === undefined ? "missing field `password`" : "invalid type, expected a string");
-  }
-  const asked = deviceRequest(JSON.stringify(fields));
-  if (asked instanceof Response) return asked;
-  password.perPeer.record(peer);
-  password.all.record(EVERY_ADDRESS);
+  const lockout = passwordLockout(gate, password, peer);
+  if (lockout !== null) return lockout;
+  const parsed = passwordRequest(body);
+  if (parsed instanceof Response) return parsed;
+  const { presented, asked } = parsed;
+  recordPasswordAttempt(password, peer);
   let matches: boolean;
   try {
     matches = [...presented].length <= MAX_PASSWORD_LENGTH && (await verifyPassword(presented, hash));

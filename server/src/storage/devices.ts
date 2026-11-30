@@ -149,6 +149,11 @@ export function listDevices(db: Database): Device[] {
     .map(device);
 }
 
+/** Whether any device was ever registered, revoked ones included. */
+export function anyDeviceRegistered(db: Database): boolean {
+  return db.query<{ found: number }, []>("SELECT EXISTS (SELECT 1 FROM devices) AS found").get()!.found === 1;
+}
+
 /**
  * The device whose token hashes to `tokenHash`, as of `at`. It only reads, so it runs on
  * the reader and leaves moving the last-seen time to `markDeviceSeen`.

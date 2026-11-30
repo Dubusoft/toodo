@@ -327,8 +327,41 @@ that machine with `toodo password` (asked twice, at least 12 characters; without
 terminal, the first line of stdin); `toodo password off` turns it off and `toodo password
 status` tells whether it is on. Only an argon2id hash is kept, in `web-password` in the data
 directory, readable by the owner alone, and the server reads it on every attempt, so a
-change needs no restart. Nothing sets it over the network, so only someone who can write the
-data directory sets it, as only someone who can read `web-token` runs the sign-in command.
+change needs no restart. After setup, nothing sets it over the network, so only someone who
+can write the data directory changes it, as only someone who can read `web-token` runs the
+sign-in command.
+
+**First-run setup.** While the server is fresh, a browser that reaches it directly can claim
+it once. A server is fresh while no server password is set, no device was ever registered
+(revoked ones count), and remote access is off or absent. Requests the toodo.dev relay
+forwards never see setup. Setup is open only on a connection that may send the server
+password (the rule below), and every attempt counts toward the password attempt limits.
+Opened that way, the web app offers a choice:
+
+- **Self-hosted** sets the server password from the browser and signs that browser in.
+  Change it later with `toodo password`.
+- **Hosted** turns on remote access and sends the browser to toodo.dev to sign in and
+  approve this machine.
+
+The first browser to reach a fresh server can claim it, so open it right after install.
+The routes need no token:
+
+- `GET /api/setup` (and `HEAD`) answers `{ "needed": boolean, "password": boolean,
+  "hosted": boolean }`: whether the server is fresh, whether this connection may set the
+  password, and whether it may start the toodo.dev connect (remote access is available and
+  the connection is allowed). Through the relay every field is `false`.
+- `POST /api/setup/password` takes the body of `POST /api/sign-in/password`. It checks the
+  attempt limits first (`429` with `Retry-After` when locked out), then answers `403` on a
+  connection that may not send the password, `400` when the password is too weak, and
+  `409` once the server is set up. Freshness is checked again right before the hash is
+  written, so of two setups sent at once only one wins and the other gets `409`. On success
+  it registers the browser as a right password does and answers the same `201` with the
+  device and its token.
+- `POST /api/setup/hosted` takes an empty body or `{}`. It answers `409` once set up,
+  `403` on a connection that isn't allowed, and `404` when the server has no remote access.
+  Otherwise it starts the toodo.dev connect and answers `{ "signInUrl": string }`, the
+  toodo.dev account page that signs the owner in and then approves this machine's code;
+  `502` when the connect fails.
 The sign-in screen asks for it above the command when one is set
 (`GET /api/sign-in/password` answers `{ "enabled": boolean, "available": boolean }`, whether
 one is set and whether this request may send it, and needs no token), and a
@@ -1115,6 +1148,8 @@ command without a toodo.dev account.
   sign-in by command (see [Devices](#devices)).
 - `GET /api/sign-in/password` and `POST /api/sign-in/password`: whether a server password
   is set, and sign-in with it (see [Devices](#devices)).
+- `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/hosted`: first-run
+  setup of a fresh server (see [Devices](#devices)).
 - `POST /api/devices/{id}/revoke`: revokes the device for good and returns it; `404` for
   an unknown id. Revoking it again keeps the first revocation time.
 - `GET /api/push`, `PUT /api/push/settings`, and `POST /api/push/test`: the notification
@@ -1125,8 +1160,8 @@ command without a toodo.dev account.
 Reports are downloaded in the browser, and backups go over the endpoints above and the
 `restore_backup { name }` command.
 
-Except for starting and collecting a sign-in and signing in with the server password or a
-toodo.dev grant, API routes require `Authorization: Bearer <token>`
+Except for starting and collecting a sign-in, first-run setup, and signing in with the
+server password or a toodo.dev grant, API routes require `Authorization: Bearer <token>`
 with the shared web token or an active device token. Approving a sign-in requires the shared
 token. Local `/mcp` requires the MCP token. The
 generated bindings in `src/lib/bindings.ts` call the API through `src/web/core.ts` and

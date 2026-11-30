@@ -80,7 +80,7 @@ describe("supervisor status", () => {
           headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" },
           body: JSON.stringify(snapshot(1)),
         }),
-        { peer, local: isLoopback(peer), secure: isLoopback(peer), privateNetwork: false, keepOpen: () => {} },
+        { peer, local: isLoopback(peer), secure: isLoopback(peer), privateNetwork: false, relayed: false, keepOpen: () => {} },
       );
     const remote = await request("203.0.113.9");
     expect(remote.status).toBe(409);

@@ -215,10 +215,10 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     machineJob: (job) => { machineJobs.push(job); },
     fetch: (request, server) => {
       const client = mainPortClient(server.requestIP(request)?.address ?? null, request.headers);
-      return handle(request, { ...client, keepOpen: () => server.timeout(request, 0) });
+      return handle(request, { ...client, relayed: false, keepOpen: () => server.timeout(request, 0) });
     },
     remoteFetch: (request, server) =>
-      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, privateNetwork: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, privateNetwork: false, relayed: true, keepOpen: () => server.timeout(request, 0) }),
     listening: (listened) => {
       port = listened;
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;

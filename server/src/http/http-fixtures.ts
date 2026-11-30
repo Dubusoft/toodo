@@ -134,6 +134,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     fetch: (request, server) =>
       handle(request, {
         ...mainPortClient(server.requestIP(request)?.address ?? null, request.headers),
+        relayed: false,
         keepOpen: () => server.timeout(request, 0),
       }),
   });
@@ -141,7 +142,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request, server) =>
-      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, privateNetwork: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, privateNetwork: false, relayed: true, keepOpen: () => server.timeout(request, 0) }),
   });
   url = `http://127.0.0.1:${server.port}`;
   const fetchFrom: TestServer["fetch"] = (method, path, init = {}) =>
