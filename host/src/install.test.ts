@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { VERSION } from "../../server/src/http/version.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
-import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit } from "./install.ts";
+import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, update } from "./install.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };
 
@@ -26,6 +26,7 @@ const deps = (answers: () => boolean, lines: string[] = []): Deps => {
   return {
     env: { HOME: home },
     run: async () => ({ code: 1, out: "" }),
+    attach: async () => 1,
     platform: "linux",
     exe: join(home, "bundle", "bin", "toodo"),
     log: (line) => { lines.push(line); },
@@ -216,5 +217,75 @@ describe("init with Dori", () => {
     const d = deps(() => false);
     rmSync(join(home, "bundle", "dori-src"), { recursive: true });
     await expect(init(d, ["--no-service"])).rejects.toThrow("this release carries no Dori");
+  });
+});
+
+describe("update", () => {
+  const dev = VERSION.includes("-");
+
+  /** `deps` with an install recorded as `install` and every attached command kept in `attached`, answering `code`. */
+  const updateDeps = (install: Partial<Install>, attached: { argv: string[]; env?: Readonly<Record<string, string | undefined>> }[], lines: string[] = []): Deps => {
+    const d = deps(() => true, lines);
+    const p = paths(d.env);
+    mkdirSync(p.config, { recursive: true });
+    writeFileSync(join(p.config, "install.json"), JSON.stringify({ ...INSTALL, lib: p.lib, ...install }));
+    return { ...d, attach: async (argv, env) => { attached.push({ argv: [...argv], ...(env ? { env } : {}) }); return 0; } };
+  };
+
+  /** Makes `d` an npm install: its binary in @dubusoft/toodo's vendor/, whose registry answers `tags`. */
+  const npmInstall = (d: Deps, tags: Record<string, string>, prefix: string): { d: Deps; stop: () => Promise<void> } => {
+    const pkg = join(prefix, "lib", "node_modules", "@dubusoft", "toodo");
+    mkdirSync(join(pkg, "vendor", "bin"), { recursive: true });
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@dubusoft/toodo" }));
+    const registry = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => Response.json(tags) });
+    return {
+      d: {
+        ...d,
+        exe: join(pkg, "vendor", "bin", "toodo"),
+        env: { ...d.env, TOODO_NPM_REGISTRY: `http://127.0.0.1:${registry.port}` },
+        run: async (argv) => (argv.join(" ") === "npm prefix -g" ? { code: 0, out: `${prefix}\n` } : { code: 1, out: "" }),
+      },
+      stop: () => registry.stop(true),
+    };
+  };
+
+  test("an install.sh install hands over to dori update of the installed bundle", async () => {
+    const attached: { argv: string[]; env?: Readonly<Record<string, string | undefined>> }[] = [];
+    const d = updateDeps({ dori: { bun: "/opt/bun", path: "/opt:/usr/bin" } }, attached);
+    expect(await update(d, ["--force"])).toBe(0);
+    const cli = join(paths(d.env).lib, "dori-src", "dori", "skills", "dori-mode", "scripts", "src", "cli.ts");
+    expect(attached).toEqual([{ argv: ["/opt/bun", cli, "update", ...(dev ? ["--dev"] : []), "--force"], env: { PATH: "/opt:/usr/bin", DORI_BUN: "/opt/bun" } }]);
+  });
+
+  test("an install.sh install without Dori is told to run install.sh again", async () => {
+    const d = updateDeps({}, []);
+    await expect(update(d, [])).rejects.toThrow("run install.sh again to update");
+  });
+
+  test("an npm install installs the newer version of its channel globally and runs its toodo init", async () => {
+    const attached: { argv: string[] }[] = [];
+    const base = updateDeps({ manager: "process" }, attached);
+    const { d, stop } = npmInstall(base, { latest: "99.0.0", dev: "99.0.0-dev.1" }, join(home, "npm"));
+    try {
+      expect(await update(d, [])).toBe(0);
+    } finally {
+      await stop();
+    }
+    const spec = `@dubusoft/toodo@${dev ? "99.0.0-dev.1" : "99.0.0"}`;
+    expect(attached).toEqual([{ argv: ["npm", "install", "-g", spec] }, { argv: [join(home, "npm", "bin", "toodo"), "init", "--no-service"] }]);
+  });
+
+  test("an npm install on the newest version installs nothing", async () => {
+    const attached: { argv: string[] }[] = [];
+    const lines: string[] = [];
+    const base = updateDeps({}, attached, lines);
+    const { d, stop } = npmInstall(base, { latest: VERSION, dev: VERSION }, join(home, "npm"));
+    try {
+      expect(await update(d, [])).toBe(0);
+    } finally {
+      await stop();
+    }
+    expect(attached).toEqual([]);
+    expect(lines).toEqual([`Toodo ${VERSION} is the newest ${dev ? "dev" : "latest"} version of @dubusoft/toodo`]);
   });
 });

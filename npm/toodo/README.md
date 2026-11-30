@@ -8,7 +8,7 @@ Installs [Toodo](https://github.com/Dubusoft/toodo), a task tracker that keeps t
 npx @dubusoft/toodo init
 ```
 
-or `npm i -g @dubusoft/toodo && toodo init`. The package is a launcher: it downloads the Toodo release of its version for your platform from GitHub, checks it against the SHA-256 the package was published with, and runs it. `toodo init` installs it to `~/.local/lib/toodo`, starts it on `127.0.0.1:47616` as a systemd user service (Linux) or a launchd agent (macOS), and prints the web app URL and the file that holds the web access token. Run `toodo init` of a newer version to update; the data stays.
+or `npm i -g @dubusoft/toodo && toodo init`. The package is a launcher: it downloads the Toodo release of its version for your platform from GitHub, checks it against the SHA-256 the package was published with, and runs it. `toodo init` installs it to `~/.local/lib/toodo`, starts it on `127.0.0.1:47616` as a systemd user service (Linux) or a launchd agent (macOS), and prints the web app URL and the file that holds the web access token. `toodo update` updates it: it installs the newest version of this package's channel with `npm install -g` and runs that version's `toodo init`; the data stays.
 
 Without Node.js, the release's install script does the same:
 
@@ -18,4 +18,4 @@ curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh
 
 Supported: Linux x86_64 and aarch64 (glibc or musl), macOS x86_64 and arm64. `toodo init` also sets up Dori, Toodo's executor and part of every install, with omo and hc from their own installers (it needs git).
 
-`toodo status`, `toodo stop`, `toodo start`, and `toodo restart` control the server. On a server with no screen, `toodo remote connect` turns on remote access through toodo.dev from the terminal: it prints the approval link and code and waits until the relay is online. See [docs/server.md](https://github.com/Dubusoft/toodo/blob/main/docs/server.md) and, coming from 1.x, the [2.0.0 release notes](https://github.com/Dubusoft/toodo/blob/main/docs/releases/v2.0.0.md).
+`toodo status`, `toodo stop`, `toodo start`, `toodo restart`, and `toodo update` control the server. On a server with no screen, `toodo remote connect` turns on remote access through toodo.dev from the terminal: it prints the approval link and code and waits until the relay is online. See [docs/server.md](https://github.com/Dubusoft/toodo/blob/main/docs/server.md) and, coming from 1.x, the [2.0.0 release notes](https://github.com/Dubusoft/toodo/blob/main/docs/releases/v2.0.0.md).

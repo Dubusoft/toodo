@@ -84,7 +84,7 @@ export function fromDistTags(current: string, tags: unknown): UpdateCheck {
     latest,
     newer: latest !== null && (compareVersions(latest, current) ?? 0) > 0,
     error: latest === null
-      ? `npm has no ${channel} version of ${PACKAGE}; check for updates on the server with: toodo update --check`
+      ? `npm has no ${channel} version of ${PACKAGE}; see the releases at https://github.com/Dubusoft/toodo/releases`
       : null,
   };
 }
@@ -127,7 +127,7 @@ export async function checkUpdate(
       channel: channelOf(current),
       latest: null,
       newer: false,
-      error: `cannot reach the npm registry ${registry}: ${cause instanceof Error ? cause.message : String(cause)}; check the server's network, or check for updates on the server with: toodo update --check`,
+      error: `cannot reach the npm registry ${registry}: ${cause instanceof Error ? cause.message : String(cause)}; check the server's network`,
     };
   }
 }

@@ -1,4 +1,4 @@
-// The commands of a Toodo release install (`toodo init`, `start`, `stop`, `restart`, `status`): the release bundle, the
+// The commands of a Toodo release install (`toodo init`, `update`, `start`, `stop`, `restart`, `status`): the release bundle, the
 // `toodo` binary in `bin/` with the web app in `web/`, is copied to ~/.local/lib/toodo and runs `toodo serve` as a
 // systemd user service on Linux, a launchd agent on macOS, or a background process with a pid file where neither is
 // available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
@@ -7,9 +7,10 @@
 import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, type Listen } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DORI_SRC, type DoriSetup, installDori, registerMcp } from "./dori-install.ts";
@@ -132,6 +133,8 @@ export const renderPlist = (install: Install): string => {
 export type Deps = {
   readonly env: Env;
   readonly run: Run;
+  /** Runs `argv` on this terminal (output passed through as it comes), with `env` over the environment; its exit code. */
+  readonly attach: (argv: readonly string[], env?: Env) => Promise<number>;
   readonly platform: string;
   /** The running `toodo` binary; its bundle is the directory above it. */
   readonly exe: string;
@@ -266,6 +269,7 @@ const logHint = (install: Install): string =>
   install.manager === "systemd" ? `journalctl --user -u ${UNIT}` : `the log ${join(install.dataDir, "server.log")}`;
 
 const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
+       toodo update [--force]
        toodo start | stop | restart | status
        toodo remote connect | status | disconnect | forget
        toodo serve
@@ -286,6 +290,11 @@ Commands:
              --data-dir DIR      database, backups, and tokens (default
                                  $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
              --no-mcp            do not print how to connect coding agents over MCP
+  update   install the newest version of this install's channel (prereleases when this is
+           a -dev version) and restart on it; the data stays. Installed with npm, it runs
+           npm install -g ${PACKAGE}@<version> and that version's toodo init; installed
+           with install.sh, dori update, which runs the new release's install.sh
+             --force             install even when this version is the newest
   start    start the installed server
   stop     stop it
   restart  restart it
@@ -418,10 +427,54 @@ export const status = async (d: Deps): Promise<number> => {
   return problem === undefined ? 0 : 3;
 };
 
+/** The root of the npm package `@dubusoft/toodo` when `exe` is the binary its launcher fetched (vendor/bin/toodo), else undefined. */
+export const npmPackageOf = (exe: string): string | undefined => {
+  const vendor = resolve(dirname(exe), "..");
+  const manifest = readText(join(vendor, "..", "package.json"));
+  if (basename(vendor) !== "vendor" || manifest === undefined) return undefined;
+  return (JSON.parse(manifest) as { name?: unknown }).name === PACKAGE ? resolve(vendor, "..") : undefined;
+};
+
+/**
+ * `toodo update`: an npm install installs the newest version of its npm channel globally and runs that version's
+ * `toodo init`; an install.sh install hands over to `dori update` of the installed bundle, which runs the newest
+ * release's install.sh (dori/skills/dori-mode/scripts/src/update.ts).
+ */
+export const update = async (d: Deps, argv: readonly string[]): Promise<number> => {
+  const { values } = parseArgs({ args: [...argv], options: { force: { type: "boolean", default: false } }, strict: true });
+  const install = installed(d);
+  const noService = install.manager === "process" ? ["--no-service"] : [];
+  if (npmPackageOf(d.exe) === undefined) {
+    if (!install.dori) throw new Error("Dori, whose dori update updates this install, is not set up; run install.sh again to update");
+    const cli = join(install.lib, DORI_SRC, "dori", "skills", "dori-mode", "scripts", "src", "cli.ts");
+    const args = ["update", ...(channelOf(VERSION) === "dev" ? ["--dev"] : []), ...(values.force ? ["--force"] : [])];
+    d.log(`toodo: dori ${args.join(" ")} (release ${install.lib})`);
+    return d.attach([install.dori.bun, cli, ...args], { PATH: install.dori.path, DORI_BUN: install.dori.bun });
+  }
+  const check = await checkUpdate(VERSION, d.env.TOODO_NPM_REGISTRY || undefined);
+  if (check.latest === null) throw new Error(check.error ?? `npm has no ${check.channel} version of ${PACKAGE}`);
+  if (!check.newer && !values.force) {
+    d.log(`Toodo ${VERSION} is the newest ${check.channel} version of ${PACKAGE}`);
+    return 0;
+  }
+  const spec = `${PACKAGE}@${check.latest}`;
+  d.log(`Updating Toodo ${VERSION} to ${check.latest}: npm install -g ${spec}`);
+  if ((await d.attach(["npm", "install", "-g", spec])) !== 0) {
+    d.log(`toodo: npm install -g ${spec} failed; Toodo ${VERSION} keeps running`);
+    return 1;
+  }
+  const prefix = await d.run(["npm", "prefix", "-g"]);
+  if (prefix.code !== 0) throw new Error(`npm prefix -g failed (exit ${prefix.code}): ${prefix.out.trim()}`);
+  // The prefix is the first line: `out` is stdout followed by stderr, where npm prints its warnings.
+  return d.attach([join(prefix.out.trim().split("\n")[0] ?? "", "bin", "toodo"), "init", ...noService]);
+};
+
 export const installCommand = async (d: Deps, command: string, argv: readonly string[]): Promise<number> => {
   switch (command) {
     case "init":
       return init(d, argv);
+    case "update":
+      return update(d, argv);
     case "start":
     case "restart": {
       const install = installed(d);

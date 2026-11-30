@@ -35,7 +35,7 @@ describe("update check", () => {
     const check = fromDistTags("1.3.3-dev.9", { latest: "1.3.2" });
     expect(check.latest).toBeNull();
     expect(check.newer).toBe(false);
-    expect(check.error).toContain("toodo update --check");
+    expect(check.error).toBe("npm has no dev version of @dubusoft/toodo; see the releases at https://github.com/Dubusoft/toodo/releases");
   });
 
   test("the registry's dist-tags of the package decide, and a closed registry is an error", async () => {
@@ -52,7 +52,7 @@ describe("update check", () => {
         current: "1.11.0", channel: "latest", latest: "1.12.0", newer: true, error: null,
       });
       expect((await checkUpdate("1.11.0", `${url}/nested`)).error).toBe(
-        `cannot reach the npm registry ${url}/nested: GET ${url}/nested/-/package/@dubusoft/toodo/dist-tags answered 404 Not Found; check the server's network, or check for updates on the server with: toodo update --check`,
+        `cannot reach the npm registry ${url}/nested: GET ${url}/nested/-/package/@dubusoft/toodo/dist-tags answered 404 Not Found; check the server's network`,
       );
     } finally {
       await registry.stop(true);
@@ -60,7 +60,7 @@ describe("update check", () => {
     const closed = await checkUpdate("1.11.0", url);
     expect(closed.latest).toBeNull();
     expect(closed.error).toBe(
-      `cannot reach the npm registry ${url}: error sending request for url (${url}/-/package/@dubusoft/toodo/dist-tags); check the server's network, or check for updates on the server with: toodo update --check`,
+      `cannot reach the npm registry ${url}: error sending request for url (${url}/-/package/@dubusoft/toodo/dist-tags); check the server's network`,
     );
   });
 });

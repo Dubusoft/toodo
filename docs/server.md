@@ -89,8 +89,12 @@ npx @dubusoft/toodo init         # or: npm i -g @dubusoft/toodo && toodo init
 ```
 
 `toodo status` prints whether the server runs and answers (exit `0`, else `3`), and
-`toodo start`, `toodo stop`, and `toodo restart` control it. To update, run `install.sh`
-again (or `toodo init` of a newer npm package); the data directory stays. `toodo init`
+`toodo start`, `toodo stop`, and `toodo restart` control it. `toodo update` updates it to
+the newest version of its channel (prereleases when it runs a `-dev` version); the data
+directory stays. Installed with npm, it runs `npm install -g @dubusoft/toodo@<version>` and
+that version's `toodo init`; installed with `install.sh`, it runs `dori update` (below),
+which runs the new release's `install.sh`. `--force` reinstalls the newest version.
+Running `install.sh` again, or `toodo init` of a newer npm package, updates it too. `toodo init`
 refuses a `toodo.service` it did not write (a checkout's, see [host.md](host.md)), a 1.x
 `toodo-server.service` or `toodo-server` agent that is still installed, and an address a
 server already answers on.
