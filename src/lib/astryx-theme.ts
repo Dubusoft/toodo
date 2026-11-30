@@ -47,6 +47,13 @@ const menuRowTouch = { base: { minHeight: "2.25rem" } };
 const radioIndicator = { base: { width: "1rem", height: "1rem" } };
 
 /**
+ * A menu radio row's circle before its label under a finger too, where it is under a mouse and
+ * where radios conventionally go. Astryx moves it to the row's end on a coarse pointer, so the
+ * account menu's Language choices put it on opposite sides on a phone and on a laptop.
+ */
+const menuRadioAtStart = { base: { order: "0", marginInlineStart: "0" } };
+
+/**
  * A dialog's header (DialogHeader) in line with the dialog's body: the app's dialogs put their
  * content straight in the dialog, inside the dialog's own padding, so the header adds none of its
  * own across. The Astryx default indented the title and the close button by a further 16px.
@@ -85,6 +92,7 @@ export const toodoTheme = defineTheme({
     "dropdown-menu-item": menuRow,
     "selector-option-row": menuRow,
     "radio-indicator": radioIndicator,
+    "dropdown-menu-radio": menuRadioAtStart,
     "layout-header": dialogHeader,
     "chat-message-bubble": chatMessageBubble,
   },
