@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
-import { RemoteAccessPanel } from "@/components/remote-access-panel";
+import { RemoteAccessPanel, RemoteAccessSwitch } from "@/components/remote-access-panel";
 import type { RemoteAccessView } from "@/lib/remote-access";
 
 const service = "https://toodo.dev";
@@ -59,6 +59,33 @@ describe("RemoteAccessPanel", () => {
     expect(link).toHaveAttribute("href", `https://app.toodo.dev/#host=${relayHost}`);
     expect(screen.getAllByRole("img", { name: "QR code of this server's app link" })).toHaveLength(1);
     expect(screen.queryByText(/toodo\.dev\/?$/)).not.toBeInTheDocument();
+  });
+
+  it("keeps turning off out of the panel and in the switch of Settings > Advanced, which turns it back on once off", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-locale", "en");
+    const posted: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (path !== "/api/remote") return new Response(null, { status: 404 });
+      if (init?.method !== "POST") return Response.json(online);
+      posted.push(JSON.parse(String(init.body)));
+      return Response.json({ state: "stopped", handle: "home", service });
+    }));
+    render(
+      <I18nProvider>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RemoteAccessPanel active />
+          <RemoteAccessSwitch view={online} />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    const panel = await screen.findByRole("region", { name: "Remote access" });
+    expect(within(panel).queryByRole("button", { name: "Turn off" })).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Sign this machine out" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    expect(await within(panel).findByRole("button", { name: "Turn on remote access" })).toBeInTheDocument();
+    expect(posted).toEqual([{ op: "disconnect" }]);
   });
 
   it("links a host of the dev channel to the app on dev.toodo.dev", async () => {
