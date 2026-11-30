@@ -322,6 +322,13 @@ describe("laneOps failures", () => {
     await expect(ops.resume(local)).rejects.toMatchObject({ code: "LANE_OP_FAILED", detail: "malformed cmd.result lane.resume" });
   });
 
+  test("a verified lane.start without a result is LANE_OP_AMBIGUOUS, since the runner says the agent was started", async () => {
+    const recovered = (): CallResult<unknown> => ({ cmdId: "c1", state: "verified", detail: "interrupted lane.start; observed present", result: undefined });
+    const ops = laneOps(recording({ calls: { "lane.start": recovered } }), clock());
+    const start = ops.start({ key: "k", briefText: "B", done: "d", thread: "t", cwd: "/x", sandbox: false, mode: "ulw", model: "m", keywords: "ulw" });
+    await expect(start).rejects.toMatchObject({ code: "LANE_OP_AMBIGUOUS", detail: "malformed cmd.result lane.start (interrupted lane.start; observed present)" });
+  });
+
   test("status and notify never throw", async () => {
     const lines: string[] = [];
     const ops = laneOps(recording({ queries: { "q.panes": down("local") }, calls: { "lane.notify": down("local") } }), { now: () => 0, log: (l) => lines.push(l) });

@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ran } from "../src/run.ts";
-import { COMMAND_RETENTION_MS, type Observation, pruneCommandRecords, resolveInterrupted, settleAttempted } from "../src/runner/durability.ts";
+import { RESULT_GUARDS } from "../src/lane-ops.ts";
+import { COMMAND_RETENTION_MS, type LaneSighting, type Observation, pruneCommandRecords, resolveInterrupted, settleAttempted } from "../src/runner/durability.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { DEFAULT_POLICY } from "../src/runner/policy.ts";
 import type { CommandStatusState, RunnerEventBodies } from "../src/runner/protocol.ts";
@@ -33,7 +34,7 @@ const fakeHc = () => {
   return { opened: () => [...world.opened.keys()], run };
 };
 
-test("a runner that crashed after lane.start's effect and before its result settles it as verified on restart, with one terminal", async () => {
+test("a runner that crashed after lane.start's effect and before its result settles it as verified on restart, with one terminal and a result the supervisor accepts", async () => {
   const dir = runnerDir();
   const hc = fakeHc();
   const clock = fakeClock(1_000);
@@ -41,18 +42,22 @@ test("a runner that crashed after lane.start's effect and before its result sett
   before.boot();
   expect(before.recordIntent({ cmdId: START.cmdId, cmdSeq: 1, type: "lane.start", epoch: 1, key: "lane-a" }).fresh).toBe(true);
   const lanes = new RunnerLanes({ runnerDir: dir, run: hc.run, clock, publish: () => {}, policy: { agents: { default: ["omo", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow" } });
-  await lanes.start(START);
+  const started = await lanes.start(START);
   before.close();
 
   const after = new RunnerState(dir, { now: clock.now });
   after.boot();
   const published: unknown[] = [];
-  const observeLane = async (key: string): Promise<Observation> => (Object.keys(lanes.records()).includes(key) && hc.opened().length ? "present" : "absent");
+  const observeLane = async (key: string): Promise<LaneSighting> =>
+    (Object.keys(lanes.records()).includes(key) && hc.opened().length ? { seen: "present", pane: started.result.pane, tab: "t1" } : { seen: "absent" });
   const lines = await resolveInterrupted({ state: after, observeLane, publish: (body) => { published.push(body); } });
   expect(hc.opened()).toEqual(["t1"]);
   expect(after.command(START.cmdId)?.state).toBe("verified");
   expect(after.pendingIntents()).toEqual([]);
-  expect(published).toEqual([{ cmdId: START.cmdId, cmdSeq: 1, state: "verified", detail: "interrupted lane.start; observed present" }]);
+  const detail = "interrupted lane.start; observed present";
+  const result = { pane: started.result.pane, tab: "t1", startup: { verdict: "unconfirmed", detail } };
+  expect(published).toEqual([{ cmdId: START.cmdId, cmdSeq: 1, state: "verified", detail, result }]);
+  expect(RESULT_GUARDS["lane.start"](result)).toBe(true);
   expect(lines).toHaveLength(1);
   after.close();
 });
