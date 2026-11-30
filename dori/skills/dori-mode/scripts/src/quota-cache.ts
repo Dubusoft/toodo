@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { omoQuotaLookup, type QuotaResult, type UsageLookup } from "./claude-quota.ts";
+import { omoQuotaLookup, type QuotaResult, quotaText, type UsageLookup } from "./claude-quota.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import type { QuotaCacheNote, QuotaNoteAccount } from "./quota-presentation.ts";
@@ -19,6 +19,8 @@ import type { QuotaCacheNote, QuotaNoteAccount } from "./quota-presentation.ts";
  * - A good read is as old as its provider's report (omo keeps an account's last report while it cannot poll it), and
  *   one older than STALE_READ_MAX_MS is no longer served as usage: the account reads as `stale-read`, so the
  *   judge holds `quota-unreadable` once no account has a read that recent.
+ * - The quota block is drawn from the results as served, so it never shows windows the results no longer count, and
+ *   the cache note gives every account's read older than the TTL with its time, a `stale-read` one included.
  */
 
 /** Seconds an account backs off after a 429 that carried no Retry-After. */
@@ -43,7 +45,7 @@ type CacheEntry = {
   readonly backoffUntil?: number;
 };
 
-type CacheFile = { readonly version: 1; readonly fetchedAt: number; readonly text: string; readonly entries: Readonly<Record<string, CacheEntry>> };
+type CacheFile = { readonly version: 1; readonly fetchedAt: number; readonly entries: Readonly<Record<string, CacheEntry>> };
 
 /** How a cache note names the account of `r`. */
 const noteAccountOf = (r: QuotaResult): QuotaNoteAccount =>
@@ -60,7 +62,7 @@ const isRateLimited = (r: QuotaResult): boolean => {
 const readCache = (path: string): CacheFile | undefined => {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<CacheFile>;
-    return parsed.version === 1 && typeof parsed.fetchedAt === "number" && typeof parsed.text === "string" && parsed.entries && typeof parsed.entries === "object"
+    return parsed.version === 1 && typeof parsed.fetchedAt === "number" && parsed.entries && typeof parsed.entries === "object"
       ? parsed as CacheFile : undefined;
   } catch { return undefined; }
 };
@@ -77,7 +79,7 @@ const servable = (file: CacheFile | undefined, now: number, ttlMs: number): file
   file !== undefined && (now - file.fetchedAt < ttlMs || backingOff(file, now));
 
 /** The lookup's answers laid over the previous file. An account the lookup no longer reports is dropped. */
-const merge = (prev: CacheFile | undefined, looked: { readonly results: readonly QuotaResult[]; readonly text: string }, now: number): CacheFile => {
+const merge = (prev: CacheFile | undefined, looked: { readonly results: readonly QuotaResult[] }, now: number): CacheFile => {
   const entries: Record<string, CacheEntry> = {};
   for (const result of looked.results) {
     const key = keyOf(result);
@@ -86,7 +88,7 @@ const merge = (prev: CacheFile | undefined, looked: { readonly results: readonly
     const backoffUntil = isRateLimited(result) ? now + (result.retryAfterSeconds ?? DEFAULT_BACKOFF_SEC) * 1000 : undefined;
     entries[key] = { latest: { at, result }, ...(good ? { good } : {}), ...(backoffUntil !== undefined ? { backoffUntil } : {}) };
   }
-  return { version: 1, fetchedAt: now, text: looked.text, entries };
+  return { version: 1, fetchedAt: now, entries };
 };
 
 const serve = (file: CacheFile, now: number, ttlMs: number, refreshed: boolean) => {
@@ -98,15 +100,15 @@ const serve = (file: CacheFile, now: number, ttlMs: number, refreshed: boolean) 
     if ((entry.backoffUntil ?? 0) > now) backoff.push({ ...noteAccountOf(latest.result), until: entry.backoffUntil ?? 0 });
     const served = isRateLimited(latest.result) && good ? good : latest;
     if (!isGood(served.result)) { results.push(served.result); continue; }
+    if (now - served.at >= ttlMs) stale.push({ ...noteAccountOf(served.result), at: served.at });
     if (now - served.at > STALE_READ_MAX_MS) {
       results.push({ kind: "unavailable", provider: served.result.provider, ...(served.result.account !== undefined ? { account: served.result.account } : {}), reason: "stale-read" });
       continue;
     }
-    if (now - served.at >= ttlMs) stale.push({ ...noteAccountOf(served.result), at: served.at });
     results.push(served.result);
   }
   const cache: QuotaCacheNote = { fetchedAt: file.fetchedAt, refreshed, backoff, stale };
-  return { results, text: file.text, cache };
+  return { results, text: quotaText(results, now), cache };
 };
 
 export type QuotaCacheOptions = { readonly path: string; readonly ttlMs: number; readonly now: () => number };

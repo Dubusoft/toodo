@@ -580,7 +580,7 @@ export const settings = {
     used: (percent: number) => `${percent}% used`,
     resetsIn: (left: Duration) => (spanText(left) === null ? "Resets now" : `Resets in ${spanText(left)}`),
     rateLimited: (left: Duration) => `Rate-limited; asked again in ${spanText(left) ?? "a moment"}`,
-    staleRead: (age: string) => `Stale: last good read ${age} ago`,
+    staleRead: (age: string) => `Last good read ${age} ago`,
     readAgo: (age: string) => `Read ${age} ago`,
     unavailable: (reason: string) => `No usage read (${reason})`,
     noAccounts: "No AI account reported its usage.",

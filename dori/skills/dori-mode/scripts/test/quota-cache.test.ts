@@ -51,7 +51,7 @@ test("a read within the TTL is served from the shared file without calling the e
   const third = await cached()(SIGNAL);
   expect(calls).toBe(2);
   expect(third.results).toEqual([good("a", 40)]);
-  expect(third.text).toBe("pi-quota text 2");
+  expect(third.text).toContain("40%");
 });
 
 test("after a 429 no lookup runs until Retry-After passes, and the account is served from its last good read", async () => {
@@ -63,14 +63,14 @@ test("after a 429 no lookup runs until Retry-After passes, and the account is se
   expect(hit.results).toEqual([good("a", 60), good("b", 80)]);
   expect(hit.cache?.backoff).toEqual([{ name: "a", provider: "claude-sdk-oauth", account: "a", until: now + 600_000 }]);
   expect(cacheNoteLines(hit.cache, now, "UTC")).toEqual([
-    "QUOTA | a: stale, last good read 1m ago",
-    "QUOTA | a: rate-limited (HTTP 429), no usage call until 11-12 03:11 UTC",
+    "QUOTA | Claude SDK a: last good read 1m ago",
+    "QUOTA | Claude SDK a: rate-limited (HTTP 429), no usage call until 11-12 03:11 UTC",
   ]);
   now += 599_000;
   const waiting = await cached()(SIGNAL);
   expect(calls).toBe(2);
   expect(waiting.cache?.stale.map((s) => s.name)).toEqual(["a", "b"]);
-  expect(cacheNoteLines(waiting.cache, now)).toContain("QUOTA | a: stale, last good read 11m ago");
+  expect(cacheNoteLines(waiting.cache, now)).toContain("QUOTA | Claude SDK a: last good read 11m ago");
   now += 1_000;
   const after = await cached()(SIGNAL);
   expect(calls).toBe(3);
@@ -94,8 +94,22 @@ test("a 429 without Retry-After backs off for the default; with no good read yet
 test("a good read is as old as omo's report: an old report is stale at once, and unreadable past the stale bound", async () => {
   answers = [[{ ...good("a", 60), reportedAt: T0 - 5 * 60_000 }, { ...good("b", 70), reportedAt: T0 - STALE_READ_MAX_MS - 1 }]];
   const read = await cached()(SIGNAL);
-  expect(read.cache?.stale).toEqual([{ name: "a", provider: "claude-sdk-oauth", account: "a", at: T0 - 5 * 60_000 }]);
+  expect(read.cache?.stale).toEqual([
+    { name: "a", provider: "claude-sdk-oauth", account: "a", at: T0 - 5 * 60_000 },
+    { name: "b", provider: "claude-sdk-oauth", account: "b", at: T0 - STALE_READ_MAX_MS - 1 },
+  ]);
   expect(classifyClaude(read.results, now).skipped).toEqual([{ name: "b", reason: "stale-read" }]);
+  // The block shows b as unread, not with the windows of its old report, and the note says how old that report is.
+  expect(read.text).toContain("[Claude SDK: b]: stale-read");
+  expect(read.text).not.toContain("30%");
+  expect(cacheNoteLines(read.cache, now)).toContain("QUOTA | Claude SDK b: last good read 30m ago");
+});
+
+test("cache notes name the provider, so same-named accounts of different providers stay apart", async () => {
+  const old = T0 - 5 * 60_000;
+  answers = [[{ ...good("default", 60), reportedAt: old }, { kind: "success", provider: "openai-codex", account: "default", windows: [{ label: "Weekly", remainingPercent: 90 }], reportedAt: old }]];
+  const read = await cached()(SIGNAL);
+  expect(cacheNoteLines(read.cache, now)).toEqual(["QUOTA | Claude SDK default: last good read 5m ago", "QUOTA | OpenAI default: last good read 5m ago"]);
 });
 
 test("the judge counts a stale read with its age as readable, and holds quota-unreadable once it passes the stale bound", async () => {

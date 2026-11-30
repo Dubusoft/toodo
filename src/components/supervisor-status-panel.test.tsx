@@ -112,7 +112,7 @@ describe("Quota", () => {
     expect(within(card).getByText("Resets in 2h")).toBeInTheDocument();
     expect(within(card).getByText("40% used")).not.toHaveClass("text-destructive");
     expect(within(card).getByText("Resets in 3d")).toBeInTheDocument();
-    expect(within(card).getByText("Stale: last good read 5 min ago")).toBeInTheDocument();
+    expect(within(card).getByText("Last good read 5 min ago")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "account-2" })).getByText("No usage read (token-expired)")).toBeInTheDocument();
     expect(screen.queryByText("QUOTA | raw")).toBeNull();
   });
