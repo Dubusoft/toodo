@@ -140,10 +140,11 @@ fi
 case "$E" in
   3) echo "No usable bun: on Linux, install bun (https://bun.sh) so it is on the PATH, then make a new command in the web app." >&2 ;;
   4) echo "This system cannot take a runner: Linux and macOS can (Windows takes the PowerShell command)." >&2 ;;
-  5) echo "The enrollment was refused: make a new command in the web app and run it within 10 minutes." >&2 ;;
+  5) echo "The enrollment did not go through; the lines above say why. Only when they say the command expired, make a new one in the web app." >&2 ;;
   6) echo "The service manager (systemd or launchd) refused the runner service; see the lines above." >&2 ;;
-  7) echo "hc could not be installed (see the lines above): install it with curl -fsSL @HC_INSTALL_URL@ | sh, then run this same command again (within 10 minutes of making it, else make a new one in the web app)." >&2 ;;
+  7) echo "hc could not be installed (see the lines above): install it with curl -fsSL @HC_INSTALL_URL@ | sh, then run this same command again (within 30 minutes; after that make a new one in the web app)." >&2 ;;
   8) echo "This is a POSIX shell on Windows: run the PowerShell command from the web app instead." >&2 ;;
+  11) echo "The runner directory ~/.dori/runner failed its safety check, so nothing was enrolled: fix it as the To fix line above says, then run this same command again (within 10 minutes of making it, else make a new one in the web app)." >&2 ;;
   *) echo "The install failed with exit code $E; see the lines above." >&2 ;;
 esac
 exit "$E"

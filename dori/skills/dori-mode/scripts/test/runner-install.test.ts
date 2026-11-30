@@ -646,15 +646,26 @@ test("an omo that cannot be installed is printed and does not stop the install",
   expect(result.out).toContain("DORI_HC enabled\n");
 });
 
-test("without hc on the login PATH and a failing hc installer the script exits with the no-hc code before writing anything", async () => {
+test("without hc on the login PATH and a failing hc installer the script enrolls, then exits with the no-hc code before writing any service", async () => {
   for (const [host, runIt] of [[fakeHost(), runScript], [darwinHost(), runDarwin]] as const) {
     rmSync(join(host.bin, "hc"));
     installerCurl(host, ["hc"]);
     expect((await runIt(host, runIt === runScript ? linuxScript() : darwinScript())).code).toBe(INSTALL_EXIT.noHc);
-    expect(existsSync(join(host.home, ".dori"))).toBe(false);
-    expect(existsSync(join(host.home, ".config"))).toBe(false);
-    expect(existsSync(join(host.home, "Library"))).toBe(false);
+    expect(existsSync(join(host.home, ".dori/runner/keys/supervisor.pub"))).toBe(true);
+    expect(existsSync(join(host.home, ".config/systemd/user/dori-runner.service"))).toBe(false);
+    expect(existsSync(join(host.home, "Library/LaunchAgents/com.dori.runner.plist"))).toBe(false);
   }
+});
+
+test("an unsafe runner directory at enrollment exits with its own code, not the refused-enrollment one, and installs nothing after", async () => {
+  const host = fakeHost();
+  host.tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; echo "RUNNER_DIR_UNSAFE $HOME/.dori/runner/bun/bun mode mode=0775" >&2; exit ${INSTALL_EXIT.runnerDir}`);
+  rmSync(join(host.bin, "hc"));
+  installerCurl(host, ["hc"]);
+  const result = await runScript(host, linuxScript());
+  expect(result.code).toBe(INSTALL_EXIT.runnerDir);
+  expect(readFileSync(host.log, "utf8")).not.toContain("curl ");
+  expect(existsSync(join(host.home, ".config/systemd/user/dori-runner.service"))).toBe(false);
 });
 
 test("hc found only on the login shell's PATH is accepted", async () => {

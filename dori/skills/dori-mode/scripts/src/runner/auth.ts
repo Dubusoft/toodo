@@ -74,6 +74,12 @@ export class BadMacTally {
     return `frames dropped: bad mac count=${this.count} last type=${this.last}, ${tail}`;
   }
 }
+/**
+ * How long a code stays live after its enrollment used it: the pasted command's second installer download, the hc and
+ * omo installs and its wait for the runner's hello come after the exchange and need the code, however much of its
+ * 10 minutes was left.
+ */
+export const ENROLL_CODE_FINISH_MS = 30 * 60_000;
 /** Used codes are kept this long after they expire, so a reuse is refused as used rather than unknown. */
 export const ENROLL_CODE_RETENTION_MS = 24 * 60 * 60_000;
 
@@ -355,11 +361,14 @@ export class SupervisorAuth {
   }
 
   /**
-   * The label's codes that have not expired, used or not: a pasted enrollment (runner/paste-enroll.ts) matches its
-   * download token against them, and may fetch its installer again after the enrollment used the code.
+   * The label's codes that have not expired, used or not, and those used within `ENROLL_CODE_FINISH_MS`: a pasted
+   * enrollment (runner/paste-enroll.ts) matches its download token against them, and may fetch its installer again and
+   * ask for its status after the enrollment used the code.
    */
   liveCodes(label: string): string[] {
-    const rows = this.db.query("SELECT code FROM enroll_codes WHERE label = ? AND expiresAt > ?").all(label, this.options.now()) as { code: string }[];
+    const now = this.options.now();
+    const rows = this.db.query("SELECT code FROM enroll_codes WHERE label = ? AND (expiresAt > ? OR usedAt > ?)")
+      .all(label, now, now - ENROLL_CODE_FINISH_MS) as { code: string }[];
     return rows.map((row) => row.code);
   }
 

@@ -31,7 +31,7 @@ if [ -z "$BUN" ]; then
   mkdir -p "$R/bun" && chmod 700 "$HOME/.dori" "$R" "$R/bun" || exit 3
   D=$(mktemp -d "$R/bun-download.XXXXXX") || exit 3
   if curl -fsSL -o "$D/bun.zip" "https://github.com/oven-sh/bun/releases/latest/download/bun-$OS-$A.zip" \
-    && unzip -q "$D/bun.zip" -d "$D" && mv -f "$D/bun-$OS-$A/bun" "$R/bun/bun"; then
+    && unzip -q "$D/bun.zip" -d "$D" && mv -f "$D/bun-$OS-$A/bun" "$R/bun/bun" && chmod 700 "$R/bun/bun"; then
     BUN="$R/bun/bun"
   fi
   rm -rf "$D"

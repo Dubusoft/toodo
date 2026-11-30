@@ -16,6 +16,7 @@ import { stepper, type Progress } from "./steps.ts";
 import { HC_CORE_UNIT, HC_CORE_UNIT_TEMPLATE, HC_INSTALL_URL, HC_LAUNCHD_LABEL, HC_LAUNCHD_PLIST_TEMPLATE, hcMachineNames, hcRuntime } from "../runtime/hc.ts";
 import { HC_PANE_PREFIX } from "../runtime/types.ts";
 import { OMO_INSTALL_URL, OMO_WINDOWS_INSTALL_URL } from "../tool-jobs.ts";
+import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
 
 /**
  * Installs or upgrades the runner on a remote Linux or macOS machine over ssh, as design 3.2 and 5.4 lay out. The ssh
@@ -45,8 +46,9 @@ import { OMO_INSTALL_URL, OMO_WINDOWS_INSTALL_URL } from "../tool-jobs.ts";
  * hc (herdr-core), the only terminal runtime, is looked up on the user's login-shell PATH, which becomes its core's
  * PATH (every lane shell hc opens inherits it). An hc it lacks is taken from `~/.local/bin`, or installed there with its
  * release installer, and so is omo (the lanes' agent) with its own; that directory then joins the script's PATH and the
- * login PATH, so nothing needs a new terminal. When hc's installer fails the script exits 7 before writing anything
- * under `~/.dori`; an omo that could not be installed is printed (`RUNNER_OMO_MISSING`) and the install goes on. Its core gets an
+ * login PATH, so nothing needs a new terminal. Both installs come after the enrollment, so their time does not count
+ * against the one-time code's 10 minutes. When hc's installer fails the script exits 7 before any service or agent is
+ * written; an omo that could not be installed is printed (`RUNNER_OMO_MISSING`) and the install goes on. Its core gets an
  * autostart (runtime/hc.ts HC_CORE_UNIT, HC_LAUNCHD_LABEL): Linux writes `~/.config/systemd/user/hc-core.service`, which
  * the runner unit only Wants= and is After=, enables it and starts it (`hc server start` is a no-op while a core runs);
  * macOS writes `~/Library/LaunchAgents/com.dori.hc.plist` (`hc serve`) into the runner's launchd domain and bootstraps
@@ -55,7 +57,9 @@ import { OMO_INSTALL_URL, OMO_WINDOWS_INSTALL_URL } from "../tool-jobs.ts";
  *
  * Script exit codes: 0 installed; 3 no usable `bun`; 4 unsupported OS; 5 enrollment refused or failed; 6 service
  * manager (systemd, linger or launchd) failed; 7 no `hc` on the login PATH and its installer failed; 8 a POSIX shell on Windows (Git Bash,
- * MSYS, Cygwin), which `installRunner` retries as a Windows install; 9 enrollment response needed; anything else is a generic failure.
+ * MSYS, Cygwin), which `installRunner` retries as a Windows install; 9 enrollment response needed; 11 the runner
+ * directory failed its safety check before enrolling (fs-safety.ts prints `RUNNER_DIR_UNSAFE` and a `To fix:` line; the
+ * code is not used); anything else is a generic failure.
  * ssh's own 255 or a timeout is unreachable.
  *
  * An hc host (`InstallRequest.transport` "hc") is reached through the supervisor host's hc instead of ssh, and its runner
@@ -87,7 +91,9 @@ const HEREDOC = "DORI_RUNNER_EOF";
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ENROLL_VALUE = /^[A-Za-z0-9_:=+/.-]+$/;
 
-export const INSTALL_EXIT = { noBun: 3, notLinux: 4, enroll: 5, systemd: 6, noHc: 7, windowsShell: 8, enrollPending: 9 } as const;
+export const INSTALL_EXIT = {
+  noBun: 3, notLinux: 4, enroll: 5, systemd: 6, noHc: 7, windowsShell: 8, enrollPending: 9, runnerDir: ENROLL_DIR_UNSAFE_EXIT,
+} as const;
 
 export type InstallFailure =
   | "RUNNER_INSTALL_UNREACHABLE"
@@ -237,33 +243,6 @@ export const installScript = (
     'SH=${SHELL:-/bin/sh}',
     String.raw`LP=$("$SH" -lc 'printf "\nDORI_LOGIN_PATH=%s\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^DORI_LOGIN_PATH=//p' | tail -n 1)`,
     '[ -n "$LP" ] || LP=$PATH',
-    // hc and omo the login PATH lacks are taken from ~/.local/bin (LB), where their installers put them, and installed
-    // there with those installers when they are not there either; LB then joins this script's PATH and LP, so the
-    // runner, hc's core and the lane shells find them without a new terminal. hc is required (exit 7 when its installer
-    // fails); an omo that could not be installed is printed and the install goes on.
-    'LB="$HOME/.local/bin"',
-    'NEW=',
-    'HC=$(PATH="$LP:$PATH"; command -v hc) || HC=',
-    'if [ -z "$HC" ]; then',
-    '  if [ ! -x "$LB/hc" ] && [ ! -x "$LB/herdr-core" ]; then',
-    `    printf 'Installing hc (${HC_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
-    `    curl -fsSL ${HC_INSTALL_URL} </dev/null | HC_INSTALL_DIR="$LB" sh >&2`,
-    '  fi',
-    '  for B in "$LB/hc" "$LB/herdr-core"; do if [ -x "$B" ]; then HC=$B; NEW=1; break; fi; done',
-    `  [ -n "$HC" ] || exit ${INSTALL_EXIT.noHc}`,
-    'fi',
-    'if ! (PATH="$LP:$PATH"; command -v omo) >/dev/null 2>&1; then',
-    '  if [ ! -x "$LB/omo" ]; then',
-    `    printf 'Installing omo (${OMO_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
-    `    curl -fsSL ${OMO_INSTALL_URL} </dev/null | bash >&2`,
-    '  fi',
-    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Machines & accounts\\n'; fi`,
-    'fi',
-    'if [ -n "$NEW" ]; then',
-    '  case ":$LP:" in *":$LB:"*) ;; *) LP="$LB:$LP" ;; esac',
-    '  case ":$PATH:" in *":$LB:"*) ;; *) PATH="$LB:$PATH" ;; esac',
-    'fi',
-    'unset NEW B',
     String.raw`esc() { printf '%s' "$1" | sed -e 's/[\|&]/\\&/g'; }`,
     // A plist value is XML text as well.
     String.raw`xesc() { esc "$(printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"; }`,
@@ -342,6 +321,36 @@ export const installScript = (
     // The `dori` a runner lane runs (its footer names this path): the bundle in lane mode.
     `printf '#!/bin/sh\\nexec "%s" "$HOME/.dori/runner/bin/dori.js" "$@"\\n' "$BUN" > "$R/bin/dori" || exit 1`,
     'chmod 700 "$R/bin/dori" || exit 1',
+    // Enrollment comes before the hc and omo installs below: a first pass stops here (exit 9) for the exchange, so the
+    // time those installers take does not count against the one-time code's 10 minutes.
+    ...enrollLines(label, issue),
+    // hc and omo the login PATH lacks are taken from ~/.local/bin (LB), where their installers put them, and installed
+    // there with those installers when they are not there either; LB then joins this script's PATH and LP, so the
+    // runner, hc's core and the lane shells find them without a new terminal. hc is required (exit 7 when its installer
+    // fails, before any service or agent is written); an omo that could not be installed is printed and the install goes on.
+    'LB="$HOME/.local/bin"',
+    'NEW=',
+    'HC=$(PATH="$LP:$PATH"; command -v hc) || HC=',
+    'if [ -z "$HC" ]; then',
+    '  if [ ! -x "$LB/hc" ] && [ ! -x "$LB/herdr-core" ]; then',
+    `    printf 'Installing hc (${HC_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
+    `    curl -fsSL ${HC_INSTALL_URL} </dev/null | HC_INSTALL_DIR="$LB" sh >&2`,
+    '  fi',
+    '  for B in "$LB/hc" "$LB/herdr-core"; do if [ -x "$B" ]; then HC=$B; NEW=1; break; fi; done',
+    `  [ -n "$HC" ] || exit ${INSTALL_EXIT.noHc}`,
+    'fi',
+    'if ! (PATH="$LP:$PATH"; command -v omo) >/dev/null 2>&1; then',
+    '  if [ ! -x "$LB/omo" ]; then',
+    `    printf 'Installing omo (${OMO_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
+    `    curl -fsSL ${OMO_INSTALL_URL} </dev/null | bash >&2`,
+    '  fi',
+    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Machines & accounts\\n'; fi`,
+    'fi',
+    'if [ -n "$NEW" ]; then',
+    '  case ":$LP:" in *":$LB:"*) ;; *) LP="$LB:$LP" ;; esac',
+    '  case ":$PATH:" in *":$LB:"*) ;; *) PATH="$LB:$PATH" ;; esac',
+    'fi',
+    'unset NEW B',
     // A Mac's lanes run omo under the dori-lane profile (the wrapper sets OMO_PROFILE), which keeps omo's memory
     // reflection from nesting a sandbox-exec inside the lane's; the profile goes into ~/.omo/omo.jsonc. A failure is
     // printed and does not stop the install: lanes then run as before, with reflection failing.
@@ -361,6 +370,7 @@ const enrollLines = (label: string, issue: EnrollIssue): string[] => [
   `  printf 'code=%s\\nfingerprint=%s\\n${issue.reply ? `reply=${issue.reply}\\n` : ""}' "$C" "$F" | "$BUN" "$R/bin/dori.js" runner serve --enroll-only --label ${quote(label)}`,
   '  E=$?',
   `  [ "$E" -ne ${INSTALL_EXIT.enrollPending} ] || exit ${INSTALL_EXIT.enrollPending}`,
+  `  [ "$E" -ne ${INSTALL_EXIT.runnerDir} ] || exit ${INSTALL_EXIT.runnerDir}`,
   `  [ "$E" -eq 0 ] || exit ${INSTALL_EXIT.enroll}`,
   "fi",
   "unset C F",
@@ -402,7 +412,6 @@ const hcModeTail = (label: string, issue: EnrollIssue): string[] => [
   `    printf 'RUNNER_UNIT_REMOVED %s\\n' ${RUNNER_LAUNCHD_LABEL}`,
   "  fi",
   "fi",
-  ...enrollLines(label, issue),
   `printf 'DORI_BUN %s\\n' "$BUN"`,
   "exit 0",
   "",
@@ -439,7 +448,6 @@ const unitModeTail = (
     // launchd appends the agent's output here; created 0600 beforehand so the runner's directory check accepts it.
     ': >> "$R/runner.log" && chmod 600 "$R/runner.log" || exit 1',
     "fi",
-    ...enrollLines(label, issue),
     'if [ "$OS" = Linux ]; then',
     `loginctl enable-linger "$(id -un)" || exit ${INSTALL_EXIT.systemd}`,
     `systemctl --user daemon-reload || exit ${INSTALL_EXIT.systemd}`,
@@ -715,6 +723,7 @@ export const windowsInstallScript = (
     "  $Enroll.StandardInput.Close()",
     "  $Enroll.WaitForExit()",
     `  if ($Enroll.ExitCode -eq ${INSTALL_EXIT.enrollPending}) { exit ${INSTALL_EXIT.enrollPending} }`,
+    `  if ($Enroll.ExitCode -eq ${INSTALL_EXIT.runnerDir}) { Exit-Dori ${INSTALL_EXIT.runnerDir} 'the runner directory failed its safety check (RUNNER_DIR_UNSAFE above); nothing was enrolled' }`,
     `  if ($Enroll.ExitCode -ne 0) { Exit-Dori ${INSTALL_EXIT.enroll} ('enrollment failed with exit ' + $Enroll.ExitCode) }`,
     "}",
     "Remove-Variable C, F",
@@ -782,6 +791,7 @@ const installResult = (kind: InstallKind, r: Ran, bundle: string): InstallResult
   }
   if (!windows && r.code === INSTALL_EXIT.noHc) return { ok: false, code: "RUNNER_INSTALL_NO_HC", detail: `no hc on the remote host's login PATH and its installer failed (${detail}): install hc (curl -fsSL ${HC_INSTALL_URL} | sh) there and try again` };
   if (r.code === INSTALL_EXIT.enroll) return { ok: false, code: "RUNNER_INSTALL_ENROLL_FAILED", detail };
+  if (r.code === INSTALL_EXIT.runnerDir) return { ok: false, code: "RUNNER_INSTALL_FAILED", detail: `the runner directory failed its safety check, so nothing was enrolled: ${detail}` };
   return { ok: false, code: "RUNNER_INSTALL_FAILED", detail: r.code === INSTALL_EXIT.systemd ? `${windows ? "task scheduler" : "service manager"}: ${detail}` : detail };
 };
 
