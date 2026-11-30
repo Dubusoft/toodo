@@ -790,8 +790,31 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
     expect(await screen.findByRole("heading", { name: /^In progress\s*0$/ })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^In progress/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^In progress/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("heading", { name: /^Needs answer/ })).not.toBeInTheDocument();
+  });
+
+  it("opens Channels and In progress at first, folds each from its heading, and keeps that across starts", async () => {
+    serve([], [channel(1, "general"), channel(2, "work")], [thread(5, "#7 Ship", { taskId: 7 })]);
+    serveTasks([task(7, "in_progress", ["lane:ap-7"])]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    expect(await screen.findByRole("list", { name: "Channels" })).toBeInTheDocument();
+    expect(await screen.findByRole("list", { name: "In progress" })).toHaveTextContent("#7");
+    fireEvent.click(screen.getByRole("button", { name: /^Channels\s*2$/, expanded: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^In progress\s*1$/, expanded: true }));
+    expect(screen.queryByRole("list", { name: "Channels" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "In progress" })).not.toBeInTheDocument();
+    cleanup();
+
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Channels/, expanded: false }));
+    expect(await screen.findByRole("list", { name: "Channels" })).toBeInTheDocument();
+    expect(localStorage.getItem("toodo-chat-channels-shown")).toBeNull();
+    expect(screen.getByRole("button", { name: /^In progress/, expanded: false })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "In progress" })).not.toBeInTheDocument();
   });
 
   it("lists the latest completed chats and more each time the list is scrolled to its end, and keeps the section open across starts", async () => {

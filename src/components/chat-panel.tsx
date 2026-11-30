@@ -120,20 +120,35 @@ const selectionKey = "toodo-chat-place";
 /** The channel every chat has. */
 const firstChannel: ChatChannelId = 1;
 
-/** Whether the chat list's Completed section is open, kept in this browser. */
-const completedShownKey = "toodo-chat-completed-shown";
+/**
+ * The chat list's sections that their heading opens and folds: the key that keeps in this browser
+ * whether each is open, and whether it is open by default. Only a state other than the default is kept.
+ */
+const sections = {
+  channels: { key: "toodo-chat-channels-shown", shown: true },
+  inProgress: { key: "toodo-chat-in-progress-shown", shown: true },
+  completed: { key: "toodo-chat-completed-shown", shown: false },
+} as const;
+
+type Section = keyof typeof sections;
 
 /** How many past chats the open Completed section lists at first, and how many more each scroll to its end adds. */
 const recentPast = 5;
 const morePast = 20;
 
-function storedCompletedShown(): boolean {
-  return localStorage.getItem(completedShownKey) === "true";
-}
-
-function storeCompletedShown(shown: boolean) {
-  if (shown) localStorage.setItem(completedShownKey, "true");
-  else localStorage.removeItem(completedShownKey);
+/** Whether a section of the chat list is open, and the toggle that opens or folds it and keeps that. */
+function useSectionShown(section: Section): [boolean, () => void] {
+  const { key, shown: byDefault } = sections[section];
+  const [shown, setShown] = useState(() => {
+    const stored = localStorage.getItem(key);
+    return stored === null ? byDefault : stored === "true";
+  });
+  const toggle = () => {
+    if (!shown === byDefault) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(!shown));
+    setShown(!shown);
+  };
+  return [shown, toggle];
 }
 
 function storedSelection(): Selection {
@@ -998,13 +1013,52 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
 }
 
 /**
+ * The heading of a chat list section with how many it lists, which opens and folds the section.
+ * Its mark sits where the items' text starts, so every section's heading and items line up; the
+ * `children` go at its end.
+ */
+function SectionHeading({
+  label,
+  count,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-7 items-center justify-between px-2 pb-1">
+      <h3 className="text-xs font-medium text-muted-foreground">
+        <button
+          type="button"
+          aria-expanded={open}
+          className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={onToggle}
+        >
+          <ChevronDown aria-hidden className={cn("size-3 transition-transform", !open && "-rotate-90")} />
+          {label}
+          <span className="tabular-nums font-normal">{count}</span>
+        </button>
+      </h3>
+      {children}
+    </div>
+  );
+}
+
+/**
  * A group of listed tasks under a heading with their count, left out while it is empty unless
- * it is `kept`.
+ * it is `kept`. Given `onToggle`, its heading opens and folds it.
  */
 function TaskGroup({
   label,
   icon,
   kept = false,
+  open = true,
+  onToggle,
   chats,
   selection,
   onOpenTask,
@@ -1012,6 +1066,8 @@ function TaskGroup({
   label: string;
   icon?: ReactNode;
   kept?: boolean;
+  open?: boolean;
+  onToggle?: () => void;
   chats: readonly TaskChat[];
   selection: Selection;
   onOpenTask: (chat: TaskChat) => void;
@@ -1019,21 +1075,27 @@ function TaskGroup({
   if (chats.length === 0 && !kept) return null;
   return (
     <div className="flex flex-col gap-0.5 pt-2">
-      <h3 className="flex items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
-        {icon}
-        {label}
-        <span className="tabular-nums font-normal">{chats.length}</span>
-      </h3>
-      <ul aria-label={label} className="flex flex-col gap-0.5">
-        {chats.map((chat) => (
-          <TaskPlace
-            key={chat.task.id}
-            chat={chat}
-            selected={chat.thread !== null && selection.thread === chat.thread.id}
-            onOpen={() => onOpenTask(chat)}
-          />
-        ))}
-      </ul>
+      {onToggle === undefined ? (
+        <h3 className="flex min-h-7 items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
+          {icon}
+          {label}
+          <span className="tabular-nums font-normal">{chats.length}</span>
+        </h3>
+      ) : (
+        <SectionHeading label={label} count={chats.length} open={open} onToggle={onToggle} />
+      )}
+      {open && (
+        <ul aria-label={label} className="flex flex-col gap-0.5">
+          {chats.map((chat) => (
+            <TaskPlace
+              key={chat.task.id}
+              chat={chat}
+              selected={chat.thread !== null && selection.thread === chat.thread.id}
+              onOpen={() => onOpenTask(chat)}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -1070,7 +1132,9 @@ function PlaceList({
   const m = useMessages();
   const [adding, setAdding] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [showPast, setShowPast] = useState(storedCompletedShown);
+  const [showChannels, toggleChannels] = useSectionShown("channels");
+  const [showInProgress, toggleInProgress] = useSectionShown("inProgress");
+  const [showPast, togglePast] = useSectionShown("completed");
   const createChannel = useCreateChatChannel();
   const loose = threads.filter((thread) => thread.taskId === null);
   const archived = loose.filter((thread) => thread.status === "archived").length;
@@ -1178,11 +1242,20 @@ function PlaceList({
 
   return (
     <div className="flex flex-col gap-0.5 p-2">
-      <div className="flex items-center justify-between px-2 pb-1">
-        <h3 className="text-xs font-medium text-muted-foreground">{m.chat.channels}</h3>
-        <IconButton variant="ghost" size="sm" label={m.chat.newChannel} icon={<Plus />} onClick={() => setAdding(!adding)} />
-      </div>
-      {adding && (
+      <SectionHeading label={m.chat.channels} count={channels.length} open={showChannels} onToggle={toggleChannels}>
+        <IconButton
+          variant="ghost"
+          size="sm"
+          label={m.chat.newChannel}
+          icon={<Plus />}
+          onClick={() => {
+            // A new channel's name is asked for in the section, so a folded one opens.
+            if (!showChannels) toggleChannels();
+            setAdding(!adding || !showChannels);
+          }}
+        />
+      </SectionHeading>
+      {showChannels && adding && (
         <NameForm
           label={m.chat.channelName}
           submitLabel={m.chat.add}
@@ -1199,9 +1272,11 @@ function PlaceList({
           }
         />
       )}
-      <ul ref={drag.listRef} aria-label={m.chat.channels} className="flex flex-col gap-0.5">
-        {channels.map(place)}
-      </ul>
+      {showChannels && (
+        <ul ref={drag.listRef} aria-label={m.chat.channels} className="flex flex-col gap-0.5">
+          {channels.map(place)}
+        </ul>
+      )}
       <span id={reorderHint} className="sr-only">
         {m.chat.reorderChannelsHint}
       </span>
@@ -1218,6 +1293,8 @@ function PlaceList({
       <TaskGroup
         label={m.chat.inProgress}
         kept
+        open={showInProgress}
+        onToggle={toggleInProgress}
         chats={tasks.inProgress}
         selection={selection}
         onOpenTask={onOpenTask}
@@ -1225,10 +1302,7 @@ function PlaceList({
       <PastChats
         threads={past}
         open={showPast}
-        onToggle={() => {
-          storeCompletedShown(!showPast);
-          setShowPast(!showPast);
-        }}
+        onToggle={togglePast}
         nameOf={nameOf}
         selection={selection}
         onSelect={onSelect}
@@ -1274,22 +1348,16 @@ function PastChats({
   }, [open, limit, hidden]);
   return (
     <div className="flex flex-col gap-0.5 pt-2">
-      <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">
-        <button
-          type="button"
-          aria-expanded={open}
-          className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          onClick={() => {
-            // Opening again starts with the latest few.
-            setLimit(recentPast);
-            onToggle();
-          }}
-        >
-          <ChevronDown aria-hidden className={cn("size-3 transition-transform", !open && "-rotate-90")} />
-          {m.chat.completed}
-          <span className="tabular-nums font-normal">{threads.length}</span>
-        </button>
-      </h3>
+      <SectionHeading
+        label={m.chat.completed}
+        count={threads.length}
+        open={open}
+        onToggle={() => {
+          // Opening again starts with the latest few.
+          setLimit(recentPast);
+          onToggle();
+        }}
+      />
       {!open ? null : threads.length === 0 ? (
         <p className="px-2 text-xs text-muted-foreground">{m.chat.noCompleted}</p>
       ) : (
