@@ -854,7 +854,7 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 6 }, null));
   });
 
-  it("badges each section heading with its unread messages, folded too, and marks a section read from its heading", async () => {
+  it("badges each folded section heading with its unread messages and marks a section read from its heading", async () => {
     serve([message(1, "agent", "One"), message(2, "agent", "Two")], [channel(1, "general"), channel(2, "work", { unread: 150 })], [
       thread(7, "Loose", { channelId: 2, unread: 3 }),
       thread(5, "#7 Ship", { taskId: 7, unread: 4 }),
@@ -865,13 +865,22 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
 
     const heading = async (section: string) =>
-      (await screen.findByRole("button", { name: `Mark everything in ${section} as read` })).parentElement;
-    expect(await heading("Channels")).toHaveTextContent(/99\+/);
-    expect(await heading("In progress")).toHaveTextContent(/1\s*4/);
-    // Completed starts folded and still shows its count.
+      (await screen.findByRole("button", { name: `Mark everything in ${section} as read` })).closest("div");
+    // Open sections leave the count to the places they list.
+    expect(await heading("Channels")).not.toHaveTextContent(/99\+/);
+    expect(screen.getByRole("list", { name: "Channels" })).toHaveTextContent(/99\+/);
+    expect(await heading("In progress")).not.toHaveTextContent(/4/);
+    // Completed starts folded and shows its count; a thread that follows no task is counted there.
     expect(screen.getByRole("button", { name: /^Completed/, expanded: false })).toBeInTheDocument();
-    // A thread that follows no task is listed, and counted, under Completed.
     expect(await heading("Completed")).toHaveTextContent(/5/);
+
+    // Folding and opening move the count to the heading and back at once.
+    fireEvent.click(screen.getByRole("button", { name: /^Channels/, expanded: true }));
+    expect(await heading("Channels")).toHaveTextContent(/99\+/);
+    fireEvent.click(screen.getByRole("button", { name: /^In progress/, expanded: true }));
+    expect(await heading("In progress")).toHaveTextContent(/1\s*4/);
+    fireEvent.click(screen.getByRole("button", { name: /^Completed/, expanded: false }));
+    expect(await heading("Completed")).not.toHaveTextContent(/5/);
 
     fireEvent.click(screen.getByRole("button", { name: "Mark everything in Channels as read" }));
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 2 }, 2));
