@@ -15,8 +15,16 @@ test("endpoint discovery is a private label map separate from config, preserving
   writeRunnerEndpoint(state.dir, "b", "[fd12::1]:7411");
   writeRunnerEndpoint(state.dir, "a", "10.1.2.3:7411");
   const path = join(state.dir, RUNNER_ENDPOINTS_FILE);
-  expect(readRunnerEndpoints(state.dir)).toEqual({ a: "10.1.2.3:7411", b: "[fd12::1]:7411" });
-  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(readRunnerEndpoints(state.dir));
+  expect(readRunnerEndpoints(state.dir)).toEqual({ a: ["10.1.2.3:7411"], b: ["[fd12::1]:7411"] });
+  expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ a: "10.1.2.3:7411", b: "[fd12::1]:7411" });
+  // A runner added by a pasted command: its private address first, then the relay, tried in that order.
+  const relay = `relay:${"a".repeat(26)}`;
+  writeRunnerEndpoint(state.dir, "c", ["192.168.1.30:7411", relay]);
+  expect(readRunnerEndpoints(state.dir).c).toEqual(["192.168.1.30:7411", relay]);
+  expect(JSON.parse(readFileSync(path, "utf8")).c).toEqual(["192.168.1.30:7411", relay]);
+  for (const bad of [[], ["192.168.1.30:7411", "192.168.1.30:7411"], ["192.168.1.30:7411", "8.8.8.8:7411"]]) {
+    expect(() => writeRunnerEndpoint(state.dir, "c", bad)).toThrow("RUNNER_LISTEN_REFUSED");
+  }
   expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(() => writeRunnerEndpoint(state.dir, "public", "8.8.8.8:7411")).toThrow("RUNNER_LISTEN_REFUSED");
   writeFileSync(path, '{"worker":"0.0.0.0:7411"}');

@@ -20,6 +20,8 @@ import type {
   RemoteOp,
   ServiceError,
 } from "../../../src/lib/remote-access.ts";
+import type { RunnerRelayLink } from "../../../src/lib/machines.ts";
+import type { LinkCodeReply } from "../../../src/lib/remote-access.ts";
 import { relayLink } from "../../../src/lib/remote-access.ts";
 
 export const STATE_FILE = "remote-access.json";
@@ -39,6 +41,8 @@ export type RemoteAccessOptions = {
   readonly machine: string;
   /** The host id of the relay uplink, when the host keeps one: the view names it while remote access is on. */
   readonly relayHost?: string;
+  /** The relay's origin (`TOODO_RELAY`) when the host keeps an uplink: a Dori runner this machine adds uplinks there too. */
+  readonly relay?: string;
   /** The app for this host's channel (`RELAY_APPS`): the view names it, and the service opens this machine there. */
   readonly relayApp: RelayApp;
   /** The first wait before a start the service or the network failed is tried again; it doubles up to five minutes. */
@@ -139,6 +143,20 @@ export class RemoteAccess {
       if (error instanceof ServiceFailure && error.status < 500) return false;
       throw error;
     }
+  }
+
+  /**
+   * A one-time link code for the account this machine is signed in to, for a Dori runner a pasted command adds: it links
+   * itself with it and uplinks to the same relay, so the supervisor reaches it there when its private address does not
+   * answer. Null while this machine is not signed in or keeps no relay uplink; a refusal or a failure of the service
+   * throws.
+   */
+  async relayLink(): Promise<RunnerRelayLink | null> {
+    const saved = this.#saved;
+    const relay = this.options.relay;
+    if (saved === null || relay === undefined) return null;
+    const { linkCode } = await this.#call<LinkCodeReply>("/api/v1/relay/link-code", {}, saved.machineToken);
+    return { service: saved.service, relay, linkCode };
   }
 
   /** One change; a `connect` with `linkCode` signs a machine not yet signed in to the code's account at once. */

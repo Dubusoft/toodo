@@ -2,7 +2,8 @@
 # Makes this computer a Dori runner of the Toodo server it was downloaded from. The command Settings > Machines &
 # accounts > Add a computer shows runs it with DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and
 # DORI_FINGERPRINT (the supervisor key) in its environment (runner/paste-enroll.ts). DORI_ADDRESS, when set, is this
-# computer's private IP the supervisor dials; otherwise the script finds it (address below).
+# computer's private IP the supervisor dials; otherwise the script finds it (address below). It says Done only once the
+# supervisor has admitted the runner's hello, on its private address or, when that does not answer, through the relay.
 set -u
 umask 077
 for V in DORI_SERVER DORI_LABEL DORI_CODE DORI_FINGERPRINT; do
@@ -61,13 +62,39 @@ T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT
 trap 'exit 130' INT TERM
 
-# get <out file> <curl args...>: true on HTTP 200, else the server's answer is printed.
+# web <file>: true when the file is a web page, which is what an address that is not the Toodo server itself answers
+# (app.toodo.dev serves the web app for every path).
+web() {
+  [ "$(head -c 256 "$1" 2>/dev/null | tr -d ' \t\r\n' | cut -c 1)" = "<" ]
+}
+
+# get <out file> <curl args...>: true on HTTP 200 with an answer that is not a web page, else the answer is printed.
 get() {
   O=$1
   shift
   C=$(curl -sS -o "$O" -w '%{http_code}' -H "X-Dori-Enroll: $TOKEN" "$@") || { echo "Could not reach $S." >&2; return 1; }
+  if web "$O"; then
+    printf '%s answered with a web page, not the Toodo server: make the command in the web app opened at the server'"'"'s own address (on the LAN or Tailscale), not at app.toodo.dev; stopping.\n' "$S" >&2
+    return 1
+  fi
   [ "$C" = 200 ] && return 0
   printf 'The Toodo server answered HTTP %s: %s\n' "$C" "$(head -c 400 "$O" 2>/dev/null)" >&2
+  return 1
+}
+
+# connected: waits up to 3 minutes for the supervisor to admit the runner's hello; true once it did, with the endpoint
+# it reached the runner on in EP.
+connected() {
+  N=0
+  while [ "$N" -lt 90 ]; do
+    if curl -sS -o "$T/status" -H "X-Dori-Enroll: $TOKEN" "$S/runner-enroll/status?label=$DORI_LABEL" 2>/dev/null \
+      && grep -q '"connected":true' "$T/status"; then
+      EP=$(sed -n 's/.*"endpoint":"\([^"]*\)".*/\1/p' "$T/status")
+      return 0
+    fi
+    N=$((N + 1))
+    sleep 2
+  done
   return 1
 }
 
@@ -81,7 +108,7 @@ fetch() {
 
 # One install pass, its output shown as it runs (the enrollment request line kept back) and saved; its exit code in E.
 pass() {
-  { sh "$T/install.sh"; echo $? > "$T/code"; } 2>&1 | tee "$T/out" | grep -v '^RUNNER_ENROLL_REQUEST '
+  { sh "$T/install.sh"; echo $? > "$T/code"; } 2>&1 | tee "$T/out" | grep -v -e '^RUNNER_ENROLL_REQUEST ' -e '^RUNNER_RELAY_HOST '
   E=$(cat "$T/code")
 }
 
@@ -90,13 +117,26 @@ fetch
 pass
 if [ "$E" = 9 ]; then
   REQ=$(sed -n 's/^RUNNER_ENROLL_REQUEST //p' "$T/out" | tail -n 1)
-  get "$T/answer" -X POST -H 'content-type: text/plain' --data-binary "$REQ" "$S/runner-enroll/exchange?label=$DORI_LABEL" || exit 5
+  # The relay host id the runner uplinks under: the supervisor's fallback when its private address does not answer.
+  RH=$(sed -n 's/^RUNNER_RELAY_HOST //p' "$T/out" | tail -n 1)
+  get "$T/answer" -X POST -H 'content-type: text/plain' --data-binary "$REQ" "$S/runner-enroll/exchange?label=$DORI_LABEL${RH:+&relay=$RH}" || exit 5
   echo "The supervisor accepted this computer. Finishing the install ..."
   fetch
   pass
 fi
+if [ "$E" = 0 ]; then
+  echo "Installed. Waiting for the server to connect to $DORI_LABEL ..."
+  if ! connected; then
+    echo "$DORI_LABEL is installed, but the server has not connected to it within 3 minutes: check that this computer reaches the server at $ADDR on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev, then see Settings > Machines & accounts." >&2
+    exit 10
+  fi
+  case "$EP" in
+    relay:*) echo "Done: $DORI_LABEL is a Dori runner, connected through the relay (toodo.dev): the server did not reach $ADDR directly, and switches to it once it does." ;;
+    *) echo "Done: $DORI_LABEL is a Dori runner, connected directly at ${EP:-$ADDR}." ;;
+  esac
+  exit 0
+fi
 case "$E" in
-  0) echo "Done: $DORI_LABEL is a Dori runner. It shows as connected in Settings > Machines & accounts once the server reaches it over the LAN or Tailscale." ;;
   3) echo "No usable bun: on Linux, install bun (https://bun.sh) so it is on the PATH, then make a new command in the web app." >&2 ;;
   4) echo "This system cannot take a runner: Linux and macOS can (Windows takes the PowerShell command)." >&2 ;;
   5) echo "The enrollment was refused: make a new command in the web app and run it within 10 minutes." >&2 ;;

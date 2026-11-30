@@ -13,7 +13,7 @@
 import { join } from "node:path";
 
 import {
-  HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
+  type EnrollStatus, HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
   type MachineRequest, type MachineRow, type MachineTool, type ProviderAuthType, type RunnerConfigView,
 } from "../../../../../src/lib/machines.ts";
 import type { DoriConfigEntry } from "../../../../../src/lib/dori-config.ts";
@@ -24,7 +24,7 @@ import type { Lane } from "./registry.ts";
 import { listGuardMachines, machineKind } from "./remote-guard.ts";
 import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
-import { removeRunnerEndpoint } from "./runner/endpoints.ts";
+import { readRunnerLinks, removeRunnerEndpoint } from "./runner/endpoints.ts";
 import { forgetRunner, readRunnerRows } from "./runner/hub.ts";
 import { buildBundle } from "./runner/install.ts";
 import { PLACEMENT_ONLY_KEYS } from "./runner/local-policy.ts";
@@ -137,11 +137,12 @@ export class MachineAdmin {
         case "cancel": return { ok: true, job: await this.#cancel(request.job) };
         case "precheck": return { ok: true, precheck: await precheckRunner(this.#deps, request) };
         case "add-ssh": return { ok: true, job: this.#addRunner(request.target, request.label) };
-        case "enroll-code": return { ok: true, enrollment: this.#enrollments.issue(request.label, request.address) };
+        case "enroll-code": return { ok: true, enrollment: this.#enrollments.issue(request.label, request.address, request.relay, request.relayError) };
         case "revoke": return { ok: true, revoked: await this.#revoke(request.machine) };
         case "enroll-bootstrap": return { ok: true, script: bootstrapScript(request.shell) };
         case "enroll-script": return { ok: true, script: await this.#enrollments.script(request.label, request.shell, request.token, request.address) };
-        case "enroll-exchange": return { ok: true, enrolled: this.#enrollments.exchange(request.label, request.token, request.request) };
+        case "enroll-exchange": return { ok: true, enrolled: this.#enrollments.exchange(request.label, request.token, request.request, request.relayHost) };
+        case "enroll-status": return { ok: true, status: this.#enrollStatus(request.label, request.token) };
       }
     } catch (e) {
       return e instanceof EnrollRefused ? { ok: false, error: e.message, refused: true } : { ok: false, error: errorText(e) };
@@ -163,6 +164,15 @@ export class MachineAdmin {
     removeRunnerMachine(stateDir, label);
     if (!forgetRunner(stateDir, label) && !revoked) throw new Error(`${label} is not a runner Dori knows`);
     return label;
+  }
+
+  /** Whether `label`'s runner said hello since its pasted enrollment (PasteEnrollments.connectedSince), and on which endpoint. */
+  #enrollStatus(label: string, token: string): EnrollStatus {
+    const since = this.#enrollments.connectedSince(label, token);
+    const row = readRunnerRows(this.#deps.stateDir).find((r) => r.label === label);
+    const view = row === undefined ? undefined : runnerViews([row], this.#deps.now()).find((v) => v.label === label);
+    const connected = row?.lastHelloAt !== undefined && row.lastHelloAt >= since && view?.state === "connected";
+    return { connected, endpoint: connected ? readRunnerLinks(this.#deps.stateDir)[label]?.endpoint ?? null : null };
   }
 
   jobs(): MachineJob[] {

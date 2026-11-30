@@ -105,3 +105,12 @@ export interface Listener {
   close(): void;
 }
 
+/** One listener over several: a connection on any of them is offered to every handler, and closing closes them all. */
+export const mergeListeners = (listeners: readonly Listener[]): Listener => ({
+  onConnection(handler) {
+    const stops = listeners.map((listener) => listener.onConnection(handler));
+    return () => { for (const stop of stops) stop(); };
+  },
+  close() { for (const listener of listeners) listener.close(); },
+});
+

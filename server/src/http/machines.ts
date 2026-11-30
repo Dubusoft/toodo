@@ -17,6 +17,7 @@ import {
   PROVIDER_AUTH_TYPES,
   PROVIDER_ID_PATTERN,
   type ProviderAuthType,
+  type RunnerRelayLink,
   SIGN_IN_ANSWER_LIMIT,
 } from "../../../src/lib/machines.ts";
 import { json } from "./auth.ts";
@@ -109,10 +110,28 @@ export function config(bridge: MachineBridge | null, machine: string): Promise<R
 }
 
 /**
- * `POST /api/machines`: one change or one job, answered with the config after it or the job.
- * `onRevoked` is called with a machine the supervisor removed, before the answer.
+ * The relay link a pasted enrollment's runner gets (RemoteBridge.relayLink): the link, or why there is none when
+ * toodo.dev refused or could not be reached. Without remote access on this server the request goes without either.
  */
-export async function change(bridge: MachineBridge | null, request: Request, onRevoked: (machine: string) => void): Promise<Response> {
+async function withRelayLink(
+  request: Extract<MachineRequest, { op: "enroll-code" }>, relayLink: () => Promise<RunnerRelayLink | null>,
+): Promise<MachineRequest> {
+  try {
+    const relay = await relayLink();
+    return relay === null ? request : { ...request, relay };
+  } catch (error) {
+    return { ...request, relayError: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * `POST /api/machines`: one change or one job, answered with the config after it or the job.
+ * `onRevoked` is called with a machine the supervisor removed, before the answer. An `enroll-code`
+ * request gets the relay link `relayLink` makes, so the new computer can be reached through the relay too.
+ */
+export async function change(
+  bridge: MachineBridge | null, request: Request, onRevoked: (machine: string) => void, relayLink: () => Promise<RunnerRelayLink | null>,
+): Promise<Response> {
   const body = await request.text();
   if (new TextEncoder().encode(body).length > REQUEST_LIMIT) {
     return json(413, { ok: false, error: `the request is larger than ${REQUEST_LIMIT} bytes` } satisfies MachineReply);
@@ -124,7 +143,7 @@ export async function change(bridge: MachineBridge | null, request: Request, onR
     parsed = null;
   }
   if (parsed === null) return json(400, { ok: false, error: "the request is not a machines request" } satisfies MachineReply);
-  const reply = await ask(bridge, parsed);
+  const reply = await ask(bridge, parsed.op === "enroll-code" && bridge !== null ? await withRelayLink(parsed, relayLink) : parsed);
   if (reply instanceof Response) return reply;
   if (reply.ok && parsed.op === "revoke") onRevoked(parsed.machine);
   return json(replyStatus(reply), reply);

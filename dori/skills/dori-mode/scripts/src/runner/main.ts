@@ -53,8 +53,10 @@ import { POLICY_FILE } from "./policy.ts";
 import { commandDispatcher, type DispatchDeps, LOCAL_RUNNER, loadIdentity, parseEnrollInput, realEvery, serveRunner, trackedConnector } from "./serve.ts";
 import { RunnerState } from "./state.ts";
 import { connectUnix, controlSocketPath } from "./unix-transport.ts";
-import { acceptOne, acceptWs } from "./ws-transport.ts";
-import { linkRelayRunner, startRelayRunner } from "./relay-transport.ts";
+import { mergeListeners } from "./transport.ts";
+import { acceptOne, listenWs } from "./ws-transport.ts";
+import { linkRelayRunner, readRelayLink, startRelayRunner } from "./relay-transport.ts";
+import { loadRelayKey } from "../../../../../../host/src/relay/uplink.ts";
 import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.ts";
 
 /**
@@ -63,7 +65,7 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT | --relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] | runner probe [--json] | runner omo-profile";
+export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner omo-profile";
 
 /** How long a runner that replaced its bundle keeps running, so the upgrade's result reaches the supervisor first. */
 const SELF_UPGRADE_EXIT_DELAY_MS = 1_000;
@@ -151,18 +153,42 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       auth, ...input, expectedFingerprint: input.fingerprint, label: identity.label, hostId: identity.hostId,
     }, reply);
     if (request) {
+      // The relay host id this runner uplinks under once it is linked: a pasted enrollment records it as the fallback.
+      const { hostId } = await loadRelayKey(ensureRunnerSubdir(runnerDir, RUNNER_PATHS.relay));
+      console.log(`RUNNER_RELAY_HOST ${hostId}`);
       console.log(`RUNNER_ENROLL_REQUEST ${request}`);
       return 9;
     }
     console.log(`RUNNER_ENROLLED runner=${identity.label} supervisor=${input.fingerprint}`);
     return 0;
   }
-  if (values.listen !== undefined && values.relay !== undefined) return fail(RUNNER_HOST_USAGE, 2);
-  // A worker the supervisor cannot dial on a private address is reached through the relay (relay-transport.ts).
-  const relayed = values.relay === undefined ? undefined : await startRelayRunner(runnerDir, values.relay, (line) => { console.log(line); }).catch(failWith);
-  const accepting = values.listen ? acceptWs(values.listen) : relayed ? acceptOne(relayed.listener) : undefined;
+  // A worker the supervisor cannot dial on a private address is reached through the relay (relay-transport.ts): with
+  // --relay, or with --listen once the machine is linked (`runner relay-link`), when it serves both and the supervisor
+  // takes whichever answers, the private address first.
+  const log0 = (line: string): void => { console.log(line); };
+  // A relay the link alone turned on is the fallback: when it cannot start, the runner still serves its private address.
+  const relayed = values.relay !== undefined
+    ? await startRelayRunner(runnerDir, values.relay, log0).catch(failWith)
+    : values.listen !== undefined && readRelayLink(runnerDir) !== undefined
+      ? await startRelayRunner(runnerDir, undefined, log0).catch((error: unknown) => {
+        log0(`RUNNER_RELAY_FAILED ${error instanceof Error ? error.message : String(error)}; serving ${values.listen} only`);
+        return undefined;
+      })
+      : undefined;
+  let listening: ReturnType<typeof listenWs> | undefined;
+  if (values.listen !== undefined) {
+    try {
+      listening = listenWs(values.listen);
+    } catch (error) {
+      // An address this machine no longer has (it moved to another network): the relay still reaches it.
+      if (relayed === undefined) failWith(error);
+      console.log(`RUNNER_LISTEN_FAILED ${values.listen} ${error instanceof Error ? error.message : String(error)}; serving through the relay only`);
+    }
+  }
+  const listeners = [...(listening ? [listening] : []), ...(relayed ? [relayed.listener] : [])];
+  const accepting = listeners.length ? acceptOne(mergeListeners(listeners)) : undefined;
   const connector = accepting?.connect ?? connectUnix(controlSocketPath(runnerDir));
-  const endpoint = values.listen ?? (relayed ? `relay:${relayed.hostId}` : controlSocketPath(runnerDir));
+  const endpoint = [...(listening ? [values.listen] : []), ...(relayed ? [`relay:${relayed.hostId}`] : [])].join(",") || controlSocketPath(runnerDir);
   try {
     if (values.enroll) {
       // The one-time code and the supervisor fingerprint arrive on stdin (`dori runner enroll` output), never in argv.
@@ -493,7 +519,7 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
       args: [...args], allowPositionals: true,
       options: {
         label: { type: "string" }, enroll: { type: "boolean" }, "enroll-only": { type: "boolean" }, listen: { type: "string" },
-        relay: { type: "string" }, service: { type: "string" }, json: { type: "boolean" },
+        relay: { type: "string" }, service: { type: "string" }, json: { type: "boolean" }, "link-code-stdin": { type: "boolean" },
       },
     });
     const [sub, ...extra] = parsed.positionals;
@@ -522,9 +548,13 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
     if (sub === "relay-link") {
       // Links this runner machine to the owner's toodo.dev account, so `serve --relay` can uplink (relay-transport.ts).
       const label = parsed.values.label ?? LOCAL_RUNNER;
+      // A pasted enrollment's install passes the link code on stdin (`link=<code>`), never in an argv.
+      const linkCode = parsed.values["link-code-stdin"] ? /^link=([0-9a-f]{64})$/m.exec(await Bun.stdin.text())?.[1] : undefined;
+      if (parsed.values["link-code-stdin"] && linkCode === undefined) fail("RUNNER_RELAY_LINK_INPUT_INVALID stdin must carry link=<64 hex>");
+      const { relay } = parsed.values;
       await linkRelayRunner(defaultRunnerDir(), parsed.values.service ?? DEFAULT_REMOTE_SERVICE, `${label} (Dori runner on ${hostname()})`, {
         log: (line) => { console.log(line); },
-      }).catch(failWith);
+      }, { ...(relay === undefined ? {} : { relay }), ...(linkCode === undefined ? {} : { linkCode }) }).catch(failWith);
       return 0;
     }
     if (sub === "serve") return await serveMain(parsed.values);

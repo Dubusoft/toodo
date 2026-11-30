@@ -3,6 +3,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { fill, useMessages } from "@/lib/i18n";
 import { ENROLL_SHELLS, type EnrollShell, enrollCommands, type RunnerProblem } from "@/lib/machines";
+import { isRelayApp } from "@/lib/remote-access";
 import type { Messages } from "@/locales/en";
 import { useEnrollCode, useMachineJobAction, useMachines, usePrecheck } from "@/web/machines";
 
@@ -74,6 +75,19 @@ function SshForm({ t }: { t: Texts }) {
   );
 }
 
+/**
+ * Whether `server` is an address a new computer can download the runner from: http or https, and not the app served
+ * through toodo.dev, which answers every path with its web page.
+ */
+const serverAddress = (server: string): boolean => {
+  if (!/^https?:\/\/\S+$/.test(server.trim())) return false;
+  try {
+    return !isRelayApp(new URL(server.trim()).origin);
+  } catch {
+    return false;
+  }
+};
+
 const minutesSeconds = (ms: number) => {
   const seconds = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -114,7 +128,8 @@ function CommandBlock({ shell, command, isDisabled, t }: { shell: EnrollShell; c
 
 /**
  * The one-line commands for macOS or Linux and for PowerShell, made as soon as the section opens for a free name, and
- * their countdown until the computer connects. The new computer finds its own private address.
+ * their countdown until the computer connects. The new computer finds its own private address. No command is made for a
+ * server address the new computer cannot download from (`serverAddress`).
  */
 function PasteForm({ server, t }: { server: string; t: Texts }) {
   const issue = useEnrollCode();
@@ -127,14 +142,15 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
   const connected = enrollment !== undefined && (rows ?? []).some((row) => row.label === enrollment.label && row.state === "connected");
   const remaining = enrollment === undefined ? 0 : enrollment.expiresAt - now;
   const current = enrollment !== undefined && enrollment.label === name && remaining > 0;
-  const commands = enrollment === undefined ? null : enrollCommands(server.trim(), enrollment);
+  const downloadable = serverAddress(server);
+  const commands = enrollment === undefined || !downloadable ? null : enrollCommands(server.trim(), enrollment);
   const make = () => {
     // The name stays put once a command carries it, even after that computer joins the list.
     setLabel(name);
     issue.mutate({ op: "enroll-code", label: name });
   };
   // The first command is made by itself once the machines are known, so its name is free; later ones on request.
-  const ready = rows !== undefined;
+  const ready = rows !== undefined && downloadable;
   const started = useRef(false);
   useEffect(() => {
     if (!ready || started.current) return;
@@ -151,11 +167,12 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
       <div className="flex flex-wrap items-end gap-2">
         <TextInput size="sm" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />
         {!current && !connected && (
-          <Button type="submit" changesData size="sm" variant="secondary" label={t.add.makeCommand} isDisabled={issue.isPending || name === "" || !/^https?:\/\/\S+$/.test(server.trim())} />
+          <Button type="submit" changesData size="sm" variant="secondary" label={t.add.makeCommand} isDisabled={issue.isPending || name === "" || !downloadable} />
         )}
       </div>
       {issue.isPending && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
+      {!downloadable && <p role="status" className="text-muted-foreground">{t.add.serverNeeded}</p>}
       {enrollment && commands && (
         <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">
           {ENROLL_SHELLS.map((shell) => <CommandBlock key={shell} shell={shell} command={commands[shell]} isDisabled={remaining <= 0} t={t} />)}
@@ -163,6 +180,8 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
             {connected ? t.add.connected(enrollment.label) : remaining > 0 ? t.add.expiresIn(minutesSeconds(remaining)) : t.add.expired}
           </p>
           {!connected && remaining > 0 && <p className="text-muted-foreground">{t.add.waiting(enrollment.label)}</p>}
+          {enrollment.relay && <p className="text-muted-foreground">{t.add.relayFallback}</p>}
+          {enrollment.relayError !== null && <p className="break-words text-muted-foreground">{t.add.relayUnavailable(enrollment.relayError)}</p>}
         </div>
       )}
     </form>
@@ -171,19 +190,24 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
 
 /**
  * Settings > Machines & accounts > Add a computer: the commands to paste on the new one, and under Advanced the
- * address it downloads from and the install over ssh from this server.
+ * address it downloads from and the install over ssh from this server. Opened through toodo.dev, the page asks for
+ * the server's own address first, since the new computer cannot download the runner from toodo.dev.
  */
 export function AddMachine() {
   const t = useMessages().settings.machines;
-  const [server, setServer] = useState(() => window.location.origin);
+  const throughRelay = isRelayApp(window.location.origin);
+  const [server, setServer] = useState(() => (throughRelay ? "" : window.location.origin));
+  const serverInput = <TextInput size="sm" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />;
   return (
     <div className="flex flex-col gap-3 pt-2">
+      {throughRelay && <p role="note" className="rounded-md border border-primary/40 px-3 py-2">{t.add.relayOrigin}</p>}
+      {throughRelay && serverInput}
       <PasteForm server={server} t={t} />
       <p className="rounded-md bg-muted px-3 py-2">{t.add.privateNetwork}</p>
       <details>
         <summary className="cursor-pointer text-muted-foreground">{t.add.advanced}</summary>
         <div className="flex flex-col gap-4 pt-2">
-          <TextInput size="sm" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />
+          {!throughRelay && serverInput}
           <SshForm t={t} />
         </div>
       </details>

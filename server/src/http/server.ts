@@ -178,7 +178,7 @@ export function createHandler(options: RouterOptions): Handler {
     // A removed machine's workspaces stay, under no machine.
     ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request, (machine) => {
       if (clearWorkspaceMachine(services.storage, machine) > 0) services.workspacesChanged();
-    })],
+    }, async () => remoteBridge === null ? null : remoteBridge.relayLink())],
     ["GET", /^\/api\/machines\/jobs$/, (_request, _caller, _params, connection) => {
       connection.keepOpen();
       return machineJobs.stream();

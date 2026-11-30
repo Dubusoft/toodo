@@ -183,16 +183,27 @@ export const listenWs = (hostPort: string): WsListener => {
   };
 };
 
-/** Opens a WebSocket transport; rejects when the socket cannot be opened. */
-export const connectWs = (url: string): Connector => () =>
+/**
+ * How long a dial may take to open its socket: an address that drops packets (a runner that left the network) would
+ * otherwise hold the dial for the system's TCP timeout, more than a minute, before the next endpoint is tried.
+ */
+export const CONNECT_TIMEOUT_MS = 10_000;
+
+/** Opens a WebSocket transport; rejects when the socket cannot be opened within `timeoutMs`. */
+export const connectWs = (url: string, timeoutMs = CONNECT_TIMEOUT_MS): Connector => () =>
   new Promise<Transport>((resolve, reject) => {
     const socket = new WebSocket(url);
+    const timer = setTimeout(() => {
+      reject(new Error(`RUNNER_CONNECT_TIMEOUT ${url} did not open within ${timeoutMs} ms`));
+      socket.close();
+    }, timeoutMs);
     const transport = new WsTransport({
       send: (data) => { socket.send(data); return undefined; },
       close: (code, reason) => socket.close(code, reason),
     });
     let opened = false;
     socket.addEventListener("open", () => {
+      clearTimeout(timer);
       opened = true;
       resolve(transport);
     });
@@ -200,10 +211,12 @@ export const connectWs = (url: string): Connector => () =>
       transport.receive(event.data as string | ArrayBuffer);
     });
     socket.addEventListener("error", () => {
+      clearTimeout(timer);
       if (!opened) reject(new Error(`RUNNER_CONNECT_FAILED ${url}`));
       else transport.ended("socket error");
     });
     socket.addEventListener("close", (event: CloseEvent) => {
+      clearTimeout(timer);
       if (!opened) reject(new Error(`RUNNER_CONNECT_FAILED ${url}`));
       transport.ended(event.reason || `peer closed (${event.code})`);
     });
@@ -265,61 +278,139 @@ export const acceptOne = (listener: Listener): Pick<AcceptingConnector, "connect
 };
 
 export type DialingOptions = {
-  readonly endpoints: () => Readonly<Record<string, string>>;
+  /** Each label's endpoints: one, or a list tried in order (runner/endpoints.ts). */
+  readonly endpoints: () => Readonly<Record<string, string | readonly string[]>>;
   readonly timers?: Timers;
   readonly random?: () => number;
+  readonly now?: () => number;
   readonly dial?: (url: string) => Promise<Transport>;
+  /** Whether a private host:port accepts a TCP connection now: the check for an earlier endpoint answering again. */
+  readonly reachable?: (hostPort: string) => Promise<boolean>;
   readonly refreshMs?: number;
+  /** How often a runner reached on a later endpoint is checked for an earlier one that answers again. */
+  readonly recheckMs?: number;
+  /** Called with the endpoint each link opened on. */
+  readonly onConnected?: (label: string, endpoint: string) => void;
   readonly log?: (line: string) => void;
 };
 export type DialingListener = Listener & { refresh(): void };
 
-/** Dial each recorded worker, redial broken links, and periodically discover endpoint file changes. */
+/** A link that closes sooner than this after it opened did not get through its handshake: its endpoint failed. */
+export const SHORT_LINK_MS = 15_000;
+/** How often a runner reached through a later endpoint (the relay) is checked for its private address answering again. */
+export const RECHECK_MS = 2 * 60_000;
+const REACHABLE_TIMEOUT_MS = 3_000;
+
+/** Whether `hostPort` accepts a TCP connection within REACHABLE_TIMEOUT_MS; the connection is closed at once. */
+export const tcpReachable = (hostPort: string): Promise<boolean> => {
+  const parsed = splitHostPort(hostPort);
+  if (!parsed) return Promise.resolve(false);
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => { finish(false); }, REACHABLE_TIMEOUT_MS);
+    Bun.connect({
+      hostname: parsed.host, port: parsed.port,
+      socket: { open(socket) { socket.end(); finish(true); }, data() {}, error() { finish(false); }, connectError() { finish(false); } },
+    }).catch(() => { finish(false); });
+  });
+};
+
+/**
+ * Dial each recorded worker, redial broken links, and periodically discover endpoint file changes. A worker with several
+ * endpoints is dialed on them in order: a failed dial, or a link that closes within SHORT_LINK_MS, moves on to the next
+ * one at once, and after the last the backoff starts over at the first. While a link runs on a later endpoint, the
+ * earlier private ones are checked every RECHECK_MS; when one accepts a connection again the link is closed so the
+ * redial takes it.
+ */
 export const dialWs = (options: DialingOptions): DialingListener => {
   const timers = options.timers ?? realTimers;
   const random = options.random ?? Math.random;
+  const now = options.now ?? Date.now;
   const dial = options.dial ?? ((url: string) => (parseRelayEndpoint(url) ? connectRelay(url) : connectWs(url)()));
+  const reachable = options.reachable ?? tcpReachable;
   const handlers = new Set<(transport: Transport) => void>();
-  type Peer = { endpoint: string; attempt: number; transport?: Transport; timer?: unknown };
+  type Peer = { endpoints: readonly string[]; key: string; index: number; attempt: number; transport?: Transport; timer?: unknown; recheck?: unknown };
   const peers = new Map<string, Peer>();
   let closed = false;
   let started = false;
   let refreshTimer: unknown;
   const current = (label: string, peer: Peer): boolean => !closed && peers.get(label) === peer;
+  const clearRecheck = (peer: Peer): void => {
+    if (peer.recheck !== undefined) timers.clear(peer.recheck);
+    peer.recheck = undefined;
+  };
   const connect = (label: string, peer: Peer): void => {
+    const endpoint = peer.endpoints[peer.index] as string;
     const retry = (): void => {
       if (!current(label, peer)) return;
+      peer.index = 0;
       peer.timer = timers.set(() => { peer.timer = undefined; connect(label, peer); }, backoffMs(peer.attempt++, random));
     };
-    void dial(parseRelayEndpoint(peer.endpoint) ? peer.endpoint : `ws://${peer.endpoint}`).then((transport) => {
+    // The next endpoint at once, or after the last one the backoff from the first.
+    const next = (): void => {
+      if (!current(label, peer)) return;
+      if (peer.index + 1 >= peer.endpoints.length) { retry(); return; }
+      peer.index++;
+      options.log?.(`RUNNER_CONNECT_NEXT runner=${label} endpoint=${peer.endpoints[peer.index]} after ${endpoint}`);
+      connect(label, peer);
+    };
+    const recheck = (transport: Transport): void => {
+      peer.recheck = timers.set(() => {
+        peer.recheck = undefined;
+        const earlier = peer.endpoints.slice(0, peer.index).filter(isPrivateListen);
+        void Promise.all(earlier.map(reachable)).then((answers) => {
+          if (!current(label, peer) || peer.transport !== transport || !transport.open) return;
+          const back = earlier[answers.indexOf(true)];
+          if (back === undefined) { recheck(transport); return; }
+          options.log?.(`RUNNER_ENDPOINT_BACK runner=${label} endpoint=${back}; leaving ${endpoint}`);
+          transport.close(`${back} answers again`);
+        });
+      }, options.recheckMs ?? RECHECK_MS);
+    };
+    void dial(parseRelayEndpoint(endpoint) ? endpoint : `ws://${endpoint}`).then((transport) => {
       if (!current(label, peer)) { transport.close("endpoint removed"); return; }
       peer.transport = transport;
-      if (!transport.open) { retry(); return; }
+      if (!transport.open) { next(); return; }
       peer.attempt = 0;
-      transport.onClose(retry);
+      const opened = now();
+      transport.onClose(() => {
+        clearRecheck(peer);
+        if (now() - opened < SHORT_LINK_MS) next();
+        else retry();
+      });
+      options.onConnected?.(label, endpoint);
+      if (peer.index > 0) recheck(transport);
       for (const handler of [...handlers]) handler(transport);
     }, (error: unknown) => {
       if (!current(label, peer)) return;
-      options.log?.(`RUNNER_CONNECT_FAILED runner=${label} endpoint=${peer.endpoint} ${error instanceof Error ? error.message : String(error)}`);
-      retry();
+      options.log?.(`RUNNER_CONNECT_FAILED runner=${label} endpoint=${endpoint} ${error instanceof Error ? error.message : String(error)}`);
+      next();
     });
   };
   const remove = (label: string, peer: Peer): void => {
     peers.delete(label);
     if (peer.timer !== undefined) timers.clear(peer.timer);
+    clearRecheck(peer);
     peer.transport?.close("endpoint removed");
   };
   const refresh = (): void => {
     if (closed || !started) return;
-    const endpoints = options.endpoints();
-    for (const [label, peer] of peers) if (endpoints[label] !== peer.endpoint) remove(label, peer);
-    for (const [label, endpoint] of Object.entries(endpoints)) {
+    const wanted = new Map(Object.entries(options.endpoints()).map(([label, value]) => [label, typeof value === "string" ? [value] : value] as const));
+    for (const [label, peer] of peers) if (wanted.get(label)?.join(" ") !== peer.key) remove(label, peer);
+    for (const [label, endpoints] of wanted) {
       if (peers.has(label)) continue;
-      if (!isRunnerEndpoint(endpoint)) {
-        options.log?.(`RUNNER_LISTEN_REFUSED runner=${label} endpoint=${endpoint} is not a private host:port or relay:<hostId>`);
+      const refused = endpoints.find((endpoint) => !isRunnerEndpoint(endpoint));
+      if (refused !== undefined || endpoints.length === 0) {
+        options.log?.(`RUNNER_LISTEN_REFUSED runner=${label} endpoint=${refused ?? "(none)"} is not a private host:port or relay:<hostId>`);
         continue;
       }
-      const peer: Peer = { endpoint, attempt: 0 };
+      const peer: Peer = { endpoints, key: endpoints.join(" "), index: 0, attempt: 0 };
       peers.set(label, peer);
       connect(label, peer);
     }

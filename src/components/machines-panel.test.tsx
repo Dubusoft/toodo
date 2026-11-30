@@ -231,7 +231,7 @@ describe("MachinesPanel", () => {
     const opened = Date.now();
     const enrollment: Enrollment = {
       label: "computer-2", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: null,
-      expiresAt: opened + 60_000 + 10 * 60_000,
+      relay: true, relayError: null, expiresAt: opened + 60_000 + 10 * 60_000,
     };
     const posted = serve([host], [], { enrollment });
     renderPanel();
@@ -248,11 +248,32 @@ describe("MachinesPanel", () => {
     );
     expect(within(form).getByLabelText("Windows (PowerShell)").textContent).toContain(`irm '${location.origin}/runner-enroll/install.ps1' | iex`);
     expect(screen.getByText("Waiting for computer-2 to connect...")).toBeInTheDocument();
+    expect(screen.getByText(/connects through the toodo\.dev relay\.$/)).toBeInTheDocument();
     expect(await screen.findByText("It works once, for 10:00 more.")).toBeInTheDocument();
     expect(within(form).queryByRole("button", { name: "Make a new command" })).not.toBeInTheDocument();
 
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "studio" } });
     fireEvent.click(within(form).getByRole("button", { name: "Make a new command" }));
     await vi.waitFor(() => expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }, { op: "enroll-code", label: "studio" }]));
+  });
+
+  it("opened through toodo.dev, asks for the server's own address before it makes a command", async () => {
+    vi.stubGlobal("location", { ...window.location, origin: "https://dev.toodo.dev" });
+    const enrollment: Enrollment = {
+      label: "computer-2", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: null,
+      relay: false, relayError: null, expiresAt: Date.now() + 10 * 60_000,
+    };
+    const posted = serve([host], [], { enrollment });
+    renderPanel();
+    fireEvent.click(await screen.findByText("Add a computer"));
+    expect(await screen.findByRole("note")).toHaveTextContent("open through toodo.dev");
+    const form = await screen.findByRole("form", { name: "Paste a command" });
+    expect(screen.getByText("Enter this server's own address above to make the command.")).toBeInTheDocument();
+    expect(within(form).queryByLabelText("macOS or Linux (Terminal)")).not.toBeInTheDocument();
+    expect(posted).toEqual([]);
+    fireEvent.change(screen.getByLabelText("This server's address"), { target: { value: "http://192.168.1.10:47616" } });
+    const posix = await within(form).findByLabelText("macOS or Linux (Terminal)");
+    expect(posix.textContent).toContain("curl -fsSL 'http://192.168.1.10:47616/runner-enroll/install.sh'");
+    expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }]);
   });
 });

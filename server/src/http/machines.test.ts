@@ -3,10 +3,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { MachineJob, MachineReply, MachineRequest } from "../../../src/lib/machines.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { type MachineBridge, MachineJobFeed } from "./machines.ts";
+import type { RemoteBridge } from "./remote.ts";
 
 let servers: TestServer[] = [];
 
-async function start(options: { machines?: MachineBridge; machineJobs?: MachineJobFeed } = {}): Promise<TestServer> {
+async function start(options: { machines?: MachineBridge; machineJobs?: MachineJobFeed; remote?: RemoteBridge } = {}): Promise<TestServer> {
   const server = await startTestServer(options);
   servers.push(server);
   return server;
@@ -110,6 +111,7 @@ describe("machines", () => {
         if (request.op === "enroll-bootstrap") return { ok: true, script: `#!/bin/sh\necho ${request.shell}\n` };
         if ("token" in request && request.token !== token) return { ok: false, error: "no live enrollment code of studio matches", refused: true };
         if (request.op === "enroll-script") return { ok: true, script: "F='sha256:ab'\n" };
+        if (request.op === "enroll-status") return { ok: true, status: { connected: true, endpoint: "192.168.1.30:7411" } };
         return { ok: true, enrolled: "studio" };
       },
     });
@@ -125,11 +127,47 @@ describe("machines", () => {
     const exchange = await fetch(`${server.url}/runner-enroll/exchange?label=studio`, { method: "POST", headers: { "x-dori-enroll": token }, body: "FRAME" });
     expect(await exchange.json()).toEqual({ ok: true, enrolled: "studio" });
     expect((await fetch(`${server.url}/runner-enroll/exchange?label=studio`, { headers: { "x-dori-enroll": token } })).status).toBe(405);
+    const relayHost = "a".repeat(26);
+    const relayed = await fetch(`${server.url}/runner-enroll/exchange?label=studio&relay=${relayHost}`, { method: "POST", headers: { "x-dori-enroll": token }, body: "FRAME" });
+    expect(relayed.status).toBe(200);
+    expect((await fetch(`${server.url}/runner-enroll/exchange?label=studio&relay=nope`, { method: "POST", headers: { "x-dori-enroll": token }, body: "FRAME" })).status).toBe(400);
+    const status = await fetch(`${server.url}/runner-enroll/status?label=studio`, { headers: { "x-dori-enroll": token } });
+    expect(await status.json()).toEqual({ ok: true, status: { connected: true, endpoint: "192.168.1.30:7411" } });
+    expect((await server.fetch("GET", "/runner-enroll/status?label=studio")).status).toBe(401);
     expect(seen).toEqual([
       { op: "enroll-bootstrap", shell: "posix" },
       { op: "enroll-script", label: "studio", shell: "posix", token: "d".repeat(64) },
       { op: "enroll-script", label: "studio", shell: "posix", token, address: "192.168.1.30" },
       { op: "enroll-exchange", label: "studio", token, request: "FRAME" },
+      { op: "enroll-exchange", label: "studio", token, request: "FRAME", relayHost },
+      { op: "enroll-status", label: "studio", token },
+    ]);
+  });
+
+  test("gives a pasted enrollment the server's relay link, or why toodo.dev gave none, and never one the browser sent", async () => {
+    const seen: MachineRequest[] = [];
+    const link = { service: "https://toodo.dev", relay: "wss://relay.toodo.dev", linkCode: "e".repeat(64) };
+    let relayLink: RemoteBridge["relayLink"] = async () => link;
+    const remote: RemoteBridge = {
+      view: () => ({ state: "off", service: link.service }), change: async () => ({ state: "off", service: link.service }),
+      redeemGrant: async () => false, relayLink: () => relayLink(),
+    };
+    const server = await start({
+      remote,
+      machines: async (request): Promise<MachineReply> => { seen.push(request); return { ok: true, machines: [], jobs: [] }; },
+    });
+    const forged = { service: "https://evil.example", relay: "wss://evil.example", linkCode: "f".repeat(64) };
+    await server.send("POST", "/api/machines", WEB, { op: "enroll-code", label: "studio", relay: forged });
+    relayLink = async () => { throw new Error("toodo.dev answered HTTP 429"); };
+    await server.send("POST", "/api/machines", WEB, { op: "enroll-code", label: "studio" });
+    relayLink = async () => null;
+    await server.send("POST", "/api/machines", WEB, { op: "enroll-code", label: "studio" });
+    await server.send("POST", "/api/machines", WEB, { op: "list" });
+    expect(seen).toEqual([
+      { op: "enroll-code", label: "studio", relay: link },
+      { op: "enroll-code", label: "studio", relayError: "toodo.dev answered HTTP 429" },
+      { op: "enroll-code", label: "studio" },
+      { op: "list" },
     ]);
   });
 

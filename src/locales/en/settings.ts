@@ -497,7 +497,12 @@ export const settings = {
     runnerAdded: (label: string) => `${label} is installed. It shows in the list once this server reaches it.`,
     add: {
       privateNetwork:
-        "Dori reaches each runner over a private network: the LAN or Tailscale. The new computer needs a private address this server can reach (10.x, 172.16-31.x, 192.168.x, or 100.64-127.x on Tailscale).",
+        "Dori reaches each runner on its private address first: the LAN or Tailscale (10.x, 172.16-31.x, 192.168.x, or 100.64-127.x). While this server is signed in to toodo.dev (Remote access), a runner it cannot reach there connects through the toodo.dev relay instead, and goes back to its private address once that answers again.",
+      relayOrigin:
+        "This page is open through toodo.dev, which a new computer cannot download the runner from. Enter this server's own address on the LAN or Tailscale (for example http://192.168.1.10:47616), or open Toodo at that address, to make the command.",
+      serverNeeded: "Enter this server's own address above to make the command.",
+      relayFallback: "If the server cannot reach it on the LAN or Tailscale, it connects through the toodo.dev relay.",
+      relayUnavailable: (error: string) => `It connects on the LAN or Tailscale only: toodo.dev gave no relay link (${error}).`,
       advanced: "Advanced: another address for this server, or install over ssh",
       methods: { ssh: "Over ssh from this server", paste: "Paste a command" },
       sshIntro: "This server installs the runner over ssh. Its ssh key must already be allowed on the new computer, with no password prompt.",
@@ -527,7 +532,7 @@ export const settings = {
       },
       detail: (detail: string) => `Details: ${detail}`,
       pasteIntro:
-        "Paste one of these commands into a terminal on the new computer. It installs the runner, finds the computer's address on the LAN or Tailscale, and connects it to this server. A command works once, within 10 minutes.",
+        "Paste one of these commands into a terminal on the new computer. It installs the runner, finds the computer's address on the LAN or Tailscale, and finishes once this server has connected to it. A command works once, within 10 minutes.",
       pasteLabelHelp: "How Dori and the lanes call this computer. After a change, make a new command.",
       making: "Making the command...",
       server: "This server's address",

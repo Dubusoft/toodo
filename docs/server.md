@@ -976,8 +976,8 @@ command without a toodo.dev account.
   beside the server or it does not answer within 60 seconds. A read-only device may read
   but not change anything.
 - `GET /runner-enroll/install.sh`, `GET /runner-enroll/install.ps1`,
-  `GET /runner-enroll/script?label=&shell=posix|windows&address=` and
-  `POST /runner-enroll/exchange?label=`: what a computer enrolled by a pasted command
+  `GET /runner-enroll/script?label=&shell=posix|windows&address=`,
+  `POST /runner-enroll/exchange?label=&relay=` and `GET /runner-enroll/status?label=`: what a computer enrolled by a pasted command
   downloads and sends. These are outside the `/api` gate, since that computer has no token:
   the two bootstrap scripts hold no secret, and the installer and the enrollment exchange
   need the download token in `X-Dori-Enroll` (hex sha256 of a tag, the label and the
@@ -989,7 +989,17 @@ command without a toodo.dev account.
   becomes the runner's endpoint, and a public one is refused (`400`). The bootstrap checks that the installer pins
   the supervisor key fingerprint from the command, runs it, posts its enrollment request to
   `exchange` (which uses up the code and records the runner's private endpoint), and runs
-  the installer again with the supervisor's reply. The server runs nothing here either: the
+  the installer again with the supervisor's reply. It says Done only once `status` reports that the
+  supervisor admitted the runner's hello (`{connected, endpoint}`, asked for up to 3 minutes), and
+  stops when the address answers with a web page (the app through toodo.dev), which is not this server.
+  While this server is signed in to toodo.dev, `POST /api/machines` `enroll-code` also asks toodo.dev
+  for a link code (`POST /api/v1/relay/link-code` with the machine token) and hands it to the supervisor,
+  never to the browser: the installer's first pass prints the relay host id the runner will uplink under,
+  the bootstrap sends it as `relay` with the exchange, the supervisor records it after the private
+  endpoint (`[host:port, relay:<hostId>]`), and the second pass links the runner with the code. The
+  supervisor then dials the private address first and the relay when that does not answer. A link code
+  toodo.dev refused or could not give leaves the command working on the private address only, and the
+  page says why. The server runs nothing here either: the
   host hands each request to the supervisor Worker.
 - `GET /api/backups/export`: a consistent snapshot of the database, as an
   `application/vnd.sqlite3` attachment named `toodo-backup-<date>.sqlite3`.

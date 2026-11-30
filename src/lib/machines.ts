@@ -155,7 +155,29 @@ export type Enrollment = {
   readonly fingerprint: string;
   /** The private host:port the supervisor will dial the runner on; null until the new computer sends its address. */
   readonly listen: string | null;
+  /**
+   * Whether the new computer also links to the server's toodo.dev account, so the supervisor reaches it through the
+   * relay when its private address does not answer: true when this server is signed in to toodo.dev.
+   */
+  readonly relay: boolean;
+  /** Why the server could not get the new computer a relay link (toodo.dev refused or did not answer); null otherwise. */
+  readonly relayError: string | null;
   readonly expiresAt: number;
+};
+
+/**
+ * What a pasted enrollment links the new computer to the relay with: a one-time toodo.dev link code for the account
+ * this server is signed in to (`POST /api/v1/relay/link-code`), that service, and the relay the runner uplinks to. The
+ * core gets it from the host's remote access and adds it to an `enroll-code` request; the web app never sends it.
+ */
+export type RunnerRelayLink = { readonly service: string; readonly relay: string; readonly linkCode: string };
+
+/** How a runner enrolled by a pasted command is connected, as the bootstrap asks for it until it is. */
+export type EnrollStatus = {
+  /** Whether the supervisor admitted the runner's hello. */
+  readonly connected: boolean;
+  /** The endpoint the supervisor reached it on (`host:port` or `relay:<hostId>`), once connected. */
+  readonly endpoint: string | null;
 };
 
 /** The header that carries a pasted enrollment's download token (`/runner-enroll/script`, `/exchange`). */
@@ -231,8 +253,13 @@ export type EnrollRequest =
   | { readonly op: "enroll-bootstrap"; readonly shell: EnrollShell }
   /** `address`: the private IP the new computer found for itself, for a code issued without one. */
   | { readonly op: "enroll-script"; readonly label: string; readonly shell: EnrollShell; readonly token: string; readonly address?: string }
-  /** `request`: the `RUNNER_ENROLL_REQUEST` frame the installer's first pass printed. */
-  | { readonly op: "enroll-exchange"; readonly label: string; readonly token: string; readonly request: string };
+  /**
+   * `request`: the `RUNNER_ENROLL_REQUEST` frame the installer's first pass printed; `relayHost`: the relay host id it
+   * printed (`RUNNER_RELAY_HOST`), the supervisor's fallback endpoint when the code came with a relay link.
+   */
+  | { readonly op: "enroll-exchange"; readonly label: string; readonly token: string; readonly request: string; readonly relayHost?: string }
+  /** Whether the runner of an enrollment, its code used up or not, has connected; the bootstrap waits on it to say Done. */
+  | { readonly op: "enroll-status"; readonly label: string; readonly token: string };
 
 export type MachineRequest =
   | EnrollRequest
@@ -257,7 +284,7 @@ export type MachineRequest =
    * `address`: the new computer's private IP address on the LAN or Tailscale. Left out, the
    * new computer finds it and sends it with its first installer download.
    */
-  | { readonly op: "enroll-code"; readonly label: string; readonly address?: string }
+  | { readonly op: "enroll-code"; readonly label: string; readonly address?: string; readonly relay?: RunnerRelayLink; readonly relayError?: string }
   /**
    * Removes an added machine: revokes its runner's key, closes its connection and forgets it. The
    * host (`HOST_MACHINE`) and a machine an open lane runs on are refused.
@@ -282,6 +309,7 @@ export type MachineResults = {
   readonly "enroll-bootstrap": { readonly script: string };
   readonly "enroll-script": { readonly script: string };
   readonly "enroll-exchange": { readonly enrolled: string };
+  readonly "enroll-status": { readonly status: EnrollStatus };
 };
 
 /** The answer to a request, or why it was refused; `refused` when a download token or code did not match. */

@@ -140,7 +140,7 @@ export type RunnerAdminDeps = { readonly die: (message: string, code?: number) =
  */
 export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number> => {
   // enroll, install, revoke, rotate, reset-gen and upgrade run on the supervisor host against <stateDir>.
-  const usage = "usage: dori runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT | --relay WSS_ORIGIN] | relay-link [--label LABEL] [--service URL] | probe [--json] | enroll --machine LABEL | relay --machine LABEL HOST_ID | install (TARGET [--label LABEL] | --machine LABEL) [--hc] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] | setup [--machine LABEL] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] [--new] | remove LABEL | revoke LABEL | rotate LABEL | reset-gen LABEL | upgrade";
+  const usage = "usage: dori runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | probe [--json] | enroll --machine LABEL | relay --machine LABEL HOST_ID | install (TARGET [--label LABEL] | --machine LABEL) [--hc] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] | setup [--machine LABEL] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] [--new] | remove LABEL | revoke LABEL | rotate LABEL | reset-gen LABEL | upgrade";
   const parsed = parseArgs({
     args: process.argv.slice(3), allowPositionals: true,
     options: {

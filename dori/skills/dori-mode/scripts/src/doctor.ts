@@ -536,7 +536,7 @@ export const runnerChecks = (d: Pick<DoctorDeps, "config" | "clock" | "home" | "
   try {
     const endpoints = Object.entries(readRunnerEndpoints(d.config.stateDir));
     checks.push(endpoints.length
-      ? ok("runner endpoints", endpoints.map(([label, endpoint]) => `${label}=${endpoint}`).join(", "))
+      ? ok("runner endpoints", endpoints.map(([label, endpoint]) => `${label}=${endpoint.join("|")}`).join(", "))
       : warn("runner endpoints", "no worker endpoints recorded", "dori runner install --machine LABEL"));
   } catch (error) {
     checks.push(fail("runner endpoints", error instanceof Error ? error.message : String(error), "repair runner-endpoints.json or reinstall the worker"));

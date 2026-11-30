@@ -225,7 +225,9 @@ response, or a token of a host. Chat apps that call `/mcp` over plain HTTPS need
   owner's account and uplinks under its own host id, and the supervisor dials it through a session; see "Relay link"
   in [`runner-protocol.md`](../dori/skills/dori-mode/references/runner-protocol.md). One account links any number of
   machines, each with its own host id (`GET /api/v1/relay/machines` on toodo.dev lists them for a machine of the
-  account).
+  account). A runner added by a pasted command on a host signed in to toodo.dev links itself with a link code the host
+  got (`POST /api/v1/relay/link-code`) and serves both its private address and the relay; the supervisor takes the
+  private address first and the relay when that does not answer.
 
 ### Measuring a host
 
