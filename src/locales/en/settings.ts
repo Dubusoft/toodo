@@ -500,26 +500,11 @@ export const settings = {
     machineOnlyKeys: (count: number) => `Changed only on that machine (${count})`,
     runnerAdded: (label: string) => `${label} is installed. It shows in the list once this server reaches it.`,
     add: {
-      privateNetwork:
-        "Dori reaches each runner on its private address first: the LAN or Tailscale (10.x, 172.16-31.x, 192.168.x, or 100.64-127.x). While this server is signed in to toodo.dev (Remote access), a runner it cannot reach there connects through the toodo.dev relay instead, and goes back to its private address once that answers again.",
-      serverNeeded:
-        "This server found no address of its own on the LAN or Tailscale that a new computer could download the runner from. Enter one under Advanced (for example http://192.168.1.10:47616) to make the commands.",
-      serverFound: "Addresses this server found for itself",
-      relayFallback: "If the server cannot reach it on the LAN or Tailscale, it connects through the toodo.dev relay.",
+      remoteNeeded:
+        "Turn on remote access (Settings > Machines & accounts) to add a computer: the commands then reach this server through toodo.dev from any network.",
       relayUnavailable: (error: string) => `It connects on the LAN or Tailscale only: toodo.dev gave no relay link (${error}).`,
-      advanced: "Advanced: another address for this server, or install over ssh",
-      methods: { ssh: "Over ssh from this server", paste: "Paste a command" },
-      sshIntro: "This server installs the runner over ssh. Its ssh key must already be allowed on the new computer, with no password prompt.",
-      target: "ssh target",
-      targetHelp: "user@host, or a Host from this server's ~/.ssh/config",
+      methods: { paste: "Paste a command" },
       label: "Name",
-      labelHelp: "How Dori and the lanes call this computer. Left empty, it comes from the host name.",
-      check: "Check",
-      checking: "Checking the computer...",
-      ready: (label: string, os: string) => `${label} is ready (${os}).`,
-      fix: "Fix these, then check again:",
-      install: (label: string) => `Install the runner on ${label}`,
-      started: "The install runs as a job below, with its log.",
       problems: {
         "target-invalid": "That is not an ssh target. Write user@host, or a Host from this server's ~/.ssh/config.",
         "label-invalid": "That name cannot be used. Use letters, digits, dots, dashes and underscores, and not local.",
@@ -536,11 +521,9 @@ export const settings = {
       },
       detail: (detail: string) => `Details: ${detail}`,
       pasteIntro:
-        "Paste one of these commands into a terminal on the new computer. It installs the runner, finds the computer's address on the LAN or Tailscale, and finishes once this server has connected to it. A command works once, within 10 minutes.",
+        "Paste one of these commands into a terminal on the new computer, on any network. It installs the runner and finishes once this server has connected to it. A command works once, within 10 minutes.",
       pasteLabelHelp: "How Dori and the lanes call this computer. The commands follow a new name by themselves.",
       making: "Making the command...",
-      server: "This server's address",
-      serverHelp: "Where the new computer downloads the runner from. It must reach this server at that address.",
       shells: { posix: "macOS or Linux (Terminal)", windows: "Windows (PowerShell)" },
       copy: "Copy",
       copied: "Copied",

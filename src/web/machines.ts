@@ -72,22 +72,15 @@ export function useMachines(active: boolean, waiting = false) {
   });
 }
 
-/** This server's own addresses a new computer can download the runner from, for a pasted command. */
-export function useServerAddresses() {
+/** This server's own addresses a new computer can download the runner from, for a pasted command, fetched while `active`. */
+export function useServerAddresses(active: boolean) {
   const t = useMessages().settings.machines;
   return useQuery({
     queryKey: ["machines", "addresses"] as const,
     queryFn: async () => (await answer<MachineAddresses>(t, `${MACHINES_PATH}/addresses`)).addresses,
+    enabled: active,
     retry: false,
     staleTime: Infinity,
-  });
-}
-
-/** Checks an ssh target before a runner is installed there. */
-export function usePrecheck() {
-  const t = useMessages().settings.machines;
-  return useMutation({
-    mutationFn: async (request: MachineRequest & { op: "precheck" }) => (await call<"precheck">(t, MACHINES_PATH, request)).precheck,
   });
 }
 

@@ -496,26 +496,11 @@ export const settings: Partial<Messages["settings"]> = {
     machineOnlyKeys: (count: number) => `그 머신에서만 바꾸는 키 (${count})`,
     runnerAdded: (label: string) => `${label}에 러너를 설치했습니다. 이 서버가 연결하면 목록에 나타납니다.`,
     add: {
-      privateNetwork:
-        "Dori는 먼저 러너의 사설 주소(같은 LAN 또는 Tailscale의 10.x, 172.16-31.x, 192.168.x, 100.64-127.x)로 연결합니다. 이 서버가 toodo.dev에 로그인되어 있으면(원격 접속), 그 주소로 닿지 않는 러너는 toodo.dev 릴레이로 연결되고, 사설 주소가 다시 닿으면 그쪽으로 돌아갑니다.",
-      serverNeeded:
-        "새 컴퓨터가 러너를 내려받을 수 있는 이 서버의 LAN 또는 Tailscale 주소를 서버가 찾지 못했습니다. 명령을 만들려면 고급에서 주소(예: http://192.168.1.10:47616)를 입력하세요.",
-      serverFound: "서버가 찾은 이 서버 주소",
-      relayFallback: "서버가 LAN이나 Tailscale로 닿지 못하면 toodo.dev 릴레이로 연결됩니다.",
+      remoteNeeded:
+        "컴퓨터를 추가하려면 원격 접속을 켜세요(설정 > 머신 및 계정). 그러면 명령이 어느 네트워크에서든 toodo.dev를 거쳐 이 서버에 닿습니다.",
       relayUnavailable: (error: string) => `LAN이나 Tailscale로만 연결됩니다: toodo.dev에서 릴레이 연결을 받지 못했습니다 (${error}).`,
-      advanced: "고급: 이 서버의 다른 주소, 또는 ssh로 설치",
-      methods: { ssh: "이 서버에서 ssh로", paste: "명령 붙여넣기" },
-      sshIntro: "이 서버가 ssh로 러너를 설치합니다. 이 서버의 ssh 키가 새 컴퓨터에 이미 등록되어 있어 비밀번호를 묻지 않아야 합니다.",
-      target: "ssh 대상",
-      targetHelp: "user@host 또는 이 서버 ~/.ssh/config의 Host 이름",
+      methods: { paste: "명령 붙여넣기" },
       label: "이름",
-      labelHelp: "Dori와 레인이 이 컴퓨터를 부르는 이름입니다. 비워 두면 호스트 이름에서 만듭니다.",
-      check: "점검",
-      checking: "컴퓨터를 점검하는 중...",
-      ready: (label: string, os: string) => `${label}에 설치할 수 있습니다 (${os}).`,
-      fix: "아래 문제를 해결한 뒤 다시 점검하세요:",
-      install: (label: string) => `${label}에 러너 설치`,
-      started: "설치는 아래 작업으로 실행되며 로그가 함께 표시됩니다.",
       problems: {
         "target-invalid": "ssh 대상 형식이 아닙니다. user@host 또는 이 서버 ~/.ssh/config의 Host 이름을 쓰세요.",
         "label-invalid": "쓸 수 없는 이름입니다. 영문자, 숫자, 점, 대시, 밑줄만 쓰고 local은 쓸 수 없습니다.",
@@ -532,11 +517,9 @@ export const settings: Partial<Messages["settings"]> = {
       },
       detail: (detail: string) => `자세히: ${detail}`,
       pasteIntro:
-        "새 컴퓨터의 터미널에 아래 명령 중 하나를 붙여 넣으세요. 러너를 설치하고, LAN이나 Tailscale에서 그 컴퓨터의 주소를 찾고, 이 서버가 연결되면 끝납니다. 명령은 10분 안에 한 번만 쓸 수 있습니다.",
+        "새 컴퓨터의 터미널에 아래 명령 중 하나를 붙여 넣으세요. 어느 네트워크에서든 됩니다. 러너를 설치하고, 이 서버가 연결되면 끝납니다. 명령은 10분 안에 한 번만 쓸 수 있습니다.",
       pasteLabelHelp: "Dori와 레인이 이 컴퓨터를 부르는 이름입니다. 이름을 바꾸면 명령도 저절로 바뀝니다.",
       making: "명령을 만드는 중...",
-      server: "이 서버 주소",
-      serverHelp: "새 컴퓨터가 러너를 내려받을 주소입니다. 새 컴퓨터에서 이 주소로 이 서버에 닿아야 합니다.",
       shells: { posix: "macOS 또는 Linux (터미널)", windows: "Windows (PowerShell)" },
       copy: "복사",
       copied: "복사했습니다",
