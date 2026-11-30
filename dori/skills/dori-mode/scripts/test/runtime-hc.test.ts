@@ -155,7 +155,7 @@ test("an hc lane opens a terminal running only the shell, types the launch line 
   const typed = hc.calls.find((c) => c[2] === "send")!;
   expect(typed.slice(0, 5)).toEqual(["hc", "--json", "send", "t1", "--"]);
   expect(typed[5]).toContain("DORI_LANE_TOKEN_FILE=");
-  expect(typed[5]).toContain('eval "$(dori secret env)"');
+  expect(typed[5]).toContain('eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"');
   expect(hc.calls.flat().join(" ")).not.toContain("secret-token");
   expect(lanes.records()["lane-a"]).toMatchObject({ pane: "hc:t1", tab: "", hcInstance: "hc:core-1", terminalId: "hc:t1@5" });
   const closed = await lanes.close("lane-a");

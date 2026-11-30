@@ -10,6 +10,8 @@ import { memoryNetwork } from "./support/memory-transport.ts";
 
 const VALUE = "dori-test-throwaway-123";
 const env = { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN: "tok-a", PATH: "/bin" };
+/** The launch line's environment for its one `secret env` call. */
+const launch = { ...env, DORI_SECRET_ENV_LOAD: "1" };
 
 const io = () => {
   const out: string[] = [];
@@ -41,7 +43,7 @@ test("env exports every value with POSIX quoting and no names in the request", a
   const values = { API_TOKEN: VALUE, QUOTED: "it's $safe;\nsecond line" };
   const sock = socket(async (key) => { calls.push(key); return { ok: true, values }; });
   const r = io();
-  expect(await laneCliMain(["secret", "env"], { env, connect: sock.connect, ...r.deps })).toBe(0);
+  expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
   expect(calls).toEqual(["lane-a"]);
   expect(r.out).toEqual([`export API_TOKEN='${VALUE}'`, "export QUOTED='it'\\''s $safe;\nsecond line'"]);
   expect(r.err).toEqual([]);
@@ -59,6 +61,20 @@ test("env refusals and failures print only code and detail to stderr", async () 
     expect(await laneCliMain(["secret", "env"], { env, connect: sock.connect, ...r.deps })).toBe(1);
     expect(r.out).toEqual([]);
     expect(r.err[0]).toMatch(/^RUNNER_SECRET_(UNSUPPORTED|DENIED|FAILED) /);
+  }
+});
+
+test("env without the launch marker prints no value, only the stored names on stderr", async () => {
+  const sock = socket(async () => ({ ok: true, values: { API_TOKEN: VALUE, OTHER_KEY: `${VALUE}-2` } }));
+  for (const marker of [undefined, "", "0", "yes"]) {
+    const r = io();
+    const lane = marker === undefined ? env : { ...env, DORI_SECRET_ENV_LOAD: marker };
+    expect(await laneCliMain(["secret", "env"], { env: lane, connect: sock.connect, ...r.deps })).toBe(2);
+    expect(r.out).toEqual([]);
+    expect(r.err).toHaveLength(1);
+    expect(r.err[0]).toStartWith("SECRET_ENV_VALUES_WITHHELD ");
+    expect(r.err[0]).toEndWith("Stored names: API_TOKEN, OTHER_KEY");
+    expect(r.err[0]).not.toContain(VALUE);
   }
 });
 
@@ -181,7 +197,7 @@ test("env pulls a local store through the granter without publishing values", as
     const masked: string[] = [];
     const sock = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); } }));
     const r = io();
-    expect(await laneCliMain(["secret", "env"], { env, connect: sock.connect, ...r.deps })).toBe(0);
+    expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
     expect(r.out).toEqual(["export LOCAL_TOKEN='local throwaway'"]);
     expect(masked).toEqual(["local throwaway"]);
     expect(sock.published).toEqual([]);
