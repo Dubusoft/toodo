@@ -39,6 +39,13 @@ const menuRow = {
 };
 const menuRowTouch = { base: { minHeight: "2.25rem" } };
 
+/**
+ * A dialog's header (DialogHeader) in line with the dialog's body: the app's dialogs put their
+ * content straight in the dialog, inside the dialog's own padding, so the header adds none of its
+ * own across. The Astryx default indented the title and the close button by a further 16px.
+ */
+const dialogHeader = { "container:dialog": { "--layout-padding-own-outer-x": "0px" } };
+
 export const toodoTheme = defineTheme({
   name: "toodo",
   // Geist, loaded in `src/index.css`; Hangul and other scripts it lacks fall back to the
@@ -64,6 +71,7 @@ export const toodoTheme = defineTheme({
     "segmented-control": compactControl,
     "dropdown-menu-item": menuRow,
     "selector-option-row": menuRow,
+    "layout-header": dialogHeader,
   },
   adaptations: {
     rules: [
