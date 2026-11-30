@@ -75,6 +75,35 @@ export const MIGRATIONS: readonly string[] = [
        ELSE min(3650, max(1, (expires_at - last_seen_at + 86399) / 86400))
      END
    WHERE expires_at IS NOT NULL;`,
+  // 63: a chat thread is open or closed. An archived thread becomes closed, keeping when it
+  // was closed; it comes over read up to its latest message and waiting on nobody, as the
+  // app showed it. The table is rebuilt without `archived_at`, keeping each thread's id and
+  // the next id to hand out.
+  `UPDATE chat_threads
+   SET read_id = max(read_id, coalesce((SELECT max(m.id) FROM chat_messages m WHERE m.thread_id = chat_threads.id), 0)),
+       awaiting_at = NULL
+   WHERE status = 'archived';
+  CREATE TABLE chat_threads_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_id INTEGER NOT NULL REFERENCES chat_channels (id),
+        title TEXT NOT NULL CHECK (trim(title) <> ''),
+        task_id INTEGER REFERENCES tasks (id) ON DELETE SET NULL,
+        status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+        created_at INTEGER NOT NULL,
+        closed_at INTEGER CHECK ((closed_at IS NULL) = (status = 'open')),
+        read_id INTEGER NOT NULL DEFAULT 0,
+        awaiting_at INTEGER
+    );
+  INSERT INTO chat_threads_new (id, channel_id, title, task_id, status, created_at, closed_at, read_id, awaiting_at)
+   SELECT id, channel_id, title, task_id, CASE WHEN status = 'open' THEN 'open' ELSE 'closed' END,
+          created_at, closed_at, read_id, awaiting_at
+   FROM chat_threads;
+  DELETE FROM sqlite_sequence WHERE name = 'chat_threads_new';
+  INSERT INTO sqlite_sequence (name, seq) SELECT 'chat_threads_new', seq FROM sqlite_sequence WHERE name = 'chat_threads';
+  DROP TABLE chat_threads;
+  ALTER TABLE chat_threads_new RENAME TO chat_threads;
+  CREATE INDEX chat_threads_channel ON chat_threads (channel_id);
+  CREATE UNIQUE INDEX chat_threads_task ON chat_threads (task_id) WHERE task_id IS NOT NULL;`,
 ];
 
 /** The schema version this server reads and writes. */

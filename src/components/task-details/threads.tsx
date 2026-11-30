@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
  */
 export function TaskThreads({ task }: { task: Task }) {
   const m = useMessages();
-  const threads = useChatThreads({ taskId: task.id, archived: true });
+  const threads = useChatThreads({ taskId: task.id });
   const channels = useChatChannels();
   const [shown, setShown] = useState<ChatThreadId | null>(null);
   const list = threads.data ?? [];
@@ -39,7 +39,7 @@ export function TaskThreads({ task }: { task: Task }) {
                 </button>
                 <span className="shrink-0 text-muted-foreground">{`#${channelName(thread.channelId)}`}</span>
                 <ThreadStatusBadge status={thread.status} />
-                {thread.unread > 0 && thread.status !== "archived" && (
+                {thread.unread > 0 && (
                   <span className="shrink-0 font-medium text-destructive">{m.details.threads.unread(thread.unread)}</span>
                 )}
                 {open && (

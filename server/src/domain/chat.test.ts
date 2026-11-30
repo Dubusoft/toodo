@@ -24,10 +24,10 @@ describe("chat", () => {
   });
 
   test("thread statuses round trip their stored names", () => {
-    for (const status of ["open", "closed", "archived"] satisfies ThreadStatus[]) {
+    for (const status of ["open", "closed"] satisfies ThreadStatus[]) {
       expect(parseThreadStatus(status)).toBe(status);
     }
-    expect(parseThreadStatus("deleted")).toBeNull();
+    expect(parseThreadStatus("archived")).toBeNull();
   });
 
   test("action styles round trip their stored names", () => {

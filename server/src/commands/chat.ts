@@ -203,6 +203,6 @@ export const createChatThread: Command<"createChatThread"> = command((storage, c
     storage.now(),
   )));
 
-/** Retitles a thread, links or unlinks its task, or opens, closes, or archives it. */
+/** Retitles a thread, links or unlinks its task, or opens or closes it. */
 export const updateChatThread: Command<"updateChatThread"> = command((storage, id, edit) =>
   thread(threads.updateChatThread(storage.db, chatThreadId(id), threadEdit(edit), storage.now())));

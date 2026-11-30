@@ -39,7 +39,7 @@ export const chat = {
   threadClosed: "This thread is closed. Reopen it to write in it.",
   decision: "Decision",
   decisionHint: ", waiting on your answer",
-  threadStatus: { closed: "Closed", archived: "Archived" },
+  threadStatus: { closed: "Closed" },
   inReview: "In review",
   notificationsOff: "Notifications off",
   channels: "Channels",
@@ -56,7 +56,6 @@ export const chat = {
   noCompleted: "No finished or closed chats yet.",
   closeThread: "Close thread",
   reopenThread: "Reopen thread",
-  archiveThread: "Archive thread",
   confirmDeleteChannel: (channel: string) => `Delete #${channel}?`,
   deleteChannelExplanation: (channel: string) =>
     `Every thread and message in #${channel}, with their attachments, is deleted with it. This cannot be undone.`,

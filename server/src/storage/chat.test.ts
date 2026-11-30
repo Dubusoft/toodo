@@ -235,7 +235,7 @@ describe("chat channels and threads", () => {
     expect(deleteChatChannel(db, work.id)).toEqual(["k-shot"]);
 
     expect(listChatChannels(db).map((c) => c.name)).toEqual(["general"]);
-    expect(listChatThreads(db, { archived: true }).map((t) => t.id)).toEqual([stays.id]);
+    expect(listChatThreads(db, {}).map((t) => t.id)).toEqual([stays.id]);
     expect(allMessages(db).map((m) => m.id)).toEqual([asked.id]);
     expect([own.id, inThread.id, answer.id].filter((id) => allMessages(db).some((m) => m.id === id))).toEqual([]);
     expect([count("chat_attachments"), count("chat_actions"), count("chat_choices")]).toEqual([0, 0, 0]);
@@ -320,26 +320,25 @@ describe("chat channels and threads", () => {
     expect(listed()).toEqual([[recent.id, null], [other.id, null], [older.id, null]]);
   });
 
-  test("closed and archived threads refuse messages until reopened", () => {
+  test("closed threads stay listed and refuse messages until reopened", () => {
     const db = openMemoryDatabase();
     const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
     const place: ChatPlace = { kind: "thread", id: thread.id };
     const closed = updateChatThread(db, thread.id, { status: "closed" }, 200);
-    expect([closed.status, closed.closedAt, closed.archivedAt]).toEqual(["closed", 200, null]);
+    expect([closed.status, closed.closedAt]).toEqual(["closed", 200]);
     expect(failure(() => say(db, place, "Hi", "c1"))).toMatchObject({
       kind: "chat_thread_not_open",
       status: "closed",
     });
-    const archived = updateChatThread(db, thread.id, { status: "archived" }, 300);
-    expect([archived.status, archived.closedAt, archived.archivedAt]).toEqual(["archived", 200, 300]);
     expect(failure(() => reply(db, { place, body: "Hi" }))).toMatchObject({
       kind: "chat_thread_not_open",
-      status: "archived",
+      status: "closed",
     });
-    expect(listChatThreads(db, {})).toEqual([]);
-    expect(listChatThreads(db, { archived: true })).toHaveLength(1);
+    // Closing again keeps the first closed time.
+    expect(updateChatThread(db, thread.id, { status: "closed" }, 300).closedAt).toBe(200);
+    expect(listChatThreads(db, {}).map((t) => [t.id, t.status])).toEqual([[thread.id, "closed"]]);
     const reopened = updateChatThread(db, thread.id, { status: "open" }, 300);
-    expect([reopened.closedAt, reopened.archivedAt]).toEqual([null, null]);
+    expect(reopened.closedAt).toBeNull();
     say(db, place, "Hi", "c1");
   });
 

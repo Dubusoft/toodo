@@ -216,7 +216,7 @@ export function useCreateChatThread() {
   });
 }
 
-/** Retitles a thread, links or unlinks its task, or opens, closes, or archives it. */
+/** Retitles a thread, links or unlinks its task, or opens or closes it. */
 export function useUpdateChatThread() {
   const queryClient = useQueryClient();
   return useMutation({

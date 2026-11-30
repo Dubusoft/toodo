@@ -53,7 +53,7 @@ export type StorageFailure =
   | { readonly kind: "chat_channel_permanent"; readonly channel: number }
   | { readonly kind: "chat_thread_not_found"; readonly thread: number }
   /** Messages go only to open threads. */
-  | { readonly kind: "chat_thread_not_open"; readonly thread: number; readonly status: "closed" | "archived" }
+  | { readonly kind: "chat_thread_not_open"; readonly thread: number; readonly status: "closed" }
   /** The agent's message offers no action with the key. */
   /** A task has one chat thread; linking it to another is refused. */
   | { readonly kind: "chat_thread_task_taken"; readonly task: number; readonly thread: number }

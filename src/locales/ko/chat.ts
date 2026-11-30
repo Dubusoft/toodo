@@ -40,7 +40,7 @@ export const chat: Partial<Messages["chat"]> = {
   threadClosed: "닫힌 스레드입니다. 메시지를 쓰려면 다시 여세요.",
   decision: "결정",
   decisionHint: ", 답변 대기 중",
-  threadStatus: { closed: "닫힘", archived: "보관됨" },
+  threadStatus: { closed: "닫힘" },
   inReview: "리뷰 중",
   notificationsOff: "알림 꺼짐",
   channels: "채널",
@@ -57,7 +57,6 @@ export const chat: Partial<Messages["chat"]> = {
   noCompleted: "아직 완료되거나 닫힌 채팅이 없습니다.",
   closeThread: "스레드 닫기",
   reopenThread: "스레드 다시 열기",
-  archiveThread: "스레드 보관",
   confirmDeleteChannel: (channel) => `#${channel} 채널을 삭제할까요?`,
   deleteChannelExplanation: (channel) =>
     `#${channel} 채널의 스레드와 메시지, 첨부 파일도 모두 함께 삭제됩니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,

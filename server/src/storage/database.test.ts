@@ -256,6 +256,53 @@ describe("schema creation and migrations", () => {
     db.close();
   });
 
+  test("version 63 closes archived chat threads, read and waiting on nobody, and allows only open and closed", () => {
+    const db = baseline();
+    migrate(db, MIGRATIONS.slice(0, 6));
+    db.run("INSERT INTO workspaces (name) VALUES ('toodo')");
+    db.run("INSERT INTO tasks (workspace_id, type, title, status) VALUES (1, 'feat', 'Ship', 'planned')");
+    const thread = (task: number | null, status: string, closed: number | null, archived: number | null, awaiting: number | null) =>
+      Number(
+        db.run(
+          `INSERT INTO chat_threads (channel_id, title, task_id, status, created_at, closed_at, archived_at, awaiting_at)
+           VALUES (1, 'Thread', ?1, ?2, 0, ?3, ?4, ?5)`,
+          [task, status, closed, archived, awaiting],
+        ).lastInsertRowid,
+      );
+    const say = (thread: number, author: string) =>
+      Number(db.run("INSERT INTO chat_messages (author, body, at, channel_id, thread_id) VALUES (?1, 'Hi', 0, 1, ?2)", [author, thread]).lastInsertRowid);
+    const archived = thread(1, "archived", 10, 20, 15);
+    const closed = thread(null, "closed", 30, null, null);
+    const open = thread(null, "open", null, null, 40);
+    const gone = thread(null, "open", null, null, null);
+    db.run("DELETE FROM chat_threads WHERE id = ?1", [gone]);
+    say(archived, "lead");
+    const last = say(archived, "user");
+    say(closed, "lead");
+
+    migrate(db, MIGRATIONS.slice(0, 7));
+
+    expect(schemaVersion(db)).toBe(63);
+    expect(db.query("SELECT id, task_id, status, closed_at, read_id, awaiting_at FROM chat_threads ORDER BY id").all()).toEqual([
+      { id: archived, task_id: 1, status: "closed", closed_at: 10, read_id: last, awaiting_at: null },
+      { id: closed, task_id: null, status: "closed", closed_at: 30, read_id: 0, awaiting_at: null },
+      { id: open, task_id: null, status: "open", closed_at: null, read_id: 0, awaiting_at: 40 },
+    ]);
+    expect(db.query("SELECT thread_id, count(*) AS n FROM chat_messages GROUP BY 1 ORDER BY 1").all()).toEqual([
+      { thread_id: archived, n: 2 },
+      { thread_id: closed, n: 1 },
+    ]);
+    expect(db.query("SELECT name FROM pragma_table_info('chat_threads') WHERE name = 'archived_at'").all()).toEqual([]);
+    expect(() => db.run("INSERT INTO chat_threads (channel_id, title, status, created_at, closed_at) VALUES (1, 'Put away', 'archived', 0, 50)"))
+      .toThrow("CHECK constraint failed");
+    // The task keeps its one thread, and a new thread never takes the id of a deleted one.
+    expect(() => db.run("INSERT INTO chat_threads (channel_id, title, task_id, created_at) VALUES (1, 'Again', 1, 0)"))
+      .toThrow("UNIQUE constraint failed: chat_threads.task_id");
+    expect(Number(db.run("INSERT INTO chat_threads (channel_id, title, created_at) VALUES (1, 'New', 0)").lastInsertRowid)).toBe(gone + 1);
+    expect(integrityCheck(db)).toEqual(["ok"]);
+    db.close();
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>
