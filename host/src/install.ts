@@ -14,6 +14,7 @@ import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updat
 import { configFromEnv, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DORI_SRC, type DoriSetup, installDori, registerMcp } from "./dori-install.ts";
+import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -272,6 +273,7 @@ const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR
        toodo update [--force]
        toodo start | stop | restart | status
        toodo remote connect [--link CODE] | status | disconnect | forget
+       toodo password [set | off | status]
        toodo serve
        toodo --version | --help
 
@@ -302,6 +304,9 @@ Commands:
   remote   turn remote access through toodo.dev on or off from this terminal, with no web
            app needed: connect prints the approval link and code to open on any device and
            waits until the relay is online; see toodo remote --help
+  password set the server password, which signs a new browser in from another machine over
+           HTTPS without running the sign-in command here; off turns it off, status shows
+           whether it is on; see toodo password --help
   serve    run the server in the foreground (what the service runs)`;
 
 // `--scope user` makes Toodo reach Claude Code in every project, not only the directory the
@@ -498,6 +503,8 @@ export const installCommand = async (d: Deps, command: string, argv: readonly st
       const install = installed(d);
       return remoteCommand(d, { base: localUrl(install.listen), dataDir: install.dataDir }, argv);
     }
+    case "password":
+      return passwordCommand({ log: d.log, ask: askSecret, terminal: process.stdin.isTTY === true }, installed(d).dataDir, argv);
     default:
       d.log(USAGE);
       return command === "--help" || command === "-h" || command === "help" ? 0 : 2;

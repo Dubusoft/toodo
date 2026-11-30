@@ -19,6 +19,7 @@ import { DATABASE_FILE } from "../../server/src/main.ts";
 import { openReader, schemaVersion } from "../../server/src/storage/database.ts";
 import { Storage } from "../../server/src/storage/storage.ts";
 import { healthcheckPaths, parsePingFile } from "./healthcheck.ts";
+import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
 
 export const ROOT = resolve(import.meta.dir, "..", "..");
@@ -36,6 +37,7 @@ const USAGE = `Usage: toodo update [--dev | --main] [--force]
        toodo logs [--follow] [--lines N]
        toodo restart
        toodo remote connect [--link CODE] | status | disconnect | forget [--data-dir DIR]
+       toodo password [set | off | status] [--data-dir DIR]
        toodo review [--period week|month|quarter|year|custom] [--date DAY] [--from DAY] [--to DAY]
                     [--format markdown|csv] [--workspace ID] [--label LABEL] [--time-zone ZONE]
                     [--data-dir DIR]
@@ -66,6 +68,9 @@ Commands:
                    as Settings > Machines & accounts > Remote access does: connect prints
                    the approval link and code and waits until the relay is online; status,
                    disconnect, and forget (also signs the machine out); see toodo remote --help
+  password         set the server password, which signs a new browser in from another
+                   machine over HTTPS without running the sign-in command here; off turns
+                   it off, status shows whether it is on; see toodo password --help
   review           print the review of a period as Markdown or CSV, read from the
                    database with the TypeScript storage (the running service may keep
                    serving)
@@ -407,6 +412,14 @@ const main = async (args: string[]): Promise<number> => {
         { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }), log: (line) => { console.log(line); }, sleep: (ms) => Bun.sleep(ms) },
         { base: loopbackOrigin(config.listen), dataDir: config.dataDir },
         values.link === undefined ? positionals : [...positionals, "--link", values.link],
+      );
+    }
+    if (command === "password") {
+      const { values, positionals } = parseArgs({ args: rest, options: { "data-dir": { type: "string" } }, strict: true, allowPositionals: true });
+      return await passwordCommand(
+        { log: (line) => { console.log(line); }, ask: askSecret, terminal: process.stdin.isTTY === true },
+        hostConfig(process.env, values["data-dir"]).dataDir,
+        positionals,
       );
     }
     if (command === "service" && rest.length === 1 && rest[0] === "install") {
