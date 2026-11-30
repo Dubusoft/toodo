@@ -52,6 +52,30 @@ test("base, branch, mode and model refs set the contract", () => {
   expect(contract).toMatchObject({ base: "main", branch: "feat/autopilot-contract-958", done: "pr dubusoft/dori-mode feat/autopilot-contract-958", mode: "mass-ulw", model: "anthropic/claude-x" });
 });
 
+test("without a mode: ref the mode is judged from the content: investigation or wide work runs mass-ulw, contained work ulw", () => {
+  const mode = (over: Partial<ToodoTask>) => ready(plan(task(958, over))).contract;
+  // A contained fix whose description carries the usual investigate-first line stays ulw.
+  expect(mode({ title: "Chat: the mute toggle shows late", description: "Investigate first; fix only if needed, otherwise conclude as not_adopted." }))
+    .toMatchObject({ mode: "ulw", modeReason: "judged from the task: no investigation or wide-scope signal" });
+  expect(mode({ title: "Relay usage 점검: requests vs limits" }))
+    .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: title names an investigation (\"점검\")" });
+  // The in_review status is not a review to do.
+  expect(mode({ title: "읽기 전용 RPC가 검토 대기 알림을 삼킴" })).toMatchObject({ mode: "ulw" });
+  // One weak signal is not enough; two are.
+  expect(mode({ description: "Measure first." })).toMatchObject({ mode: "ulw" });
+  const five = Array.from({ length: 5 }, (_, i) => ({ text: `criterion ${i}`, kind: "manual" as const }));
+  expect(mode({ description: "Split it across repos.", criteria: five }))
+    .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: wide scope (\"across repos\"), 5 criteria" });
+});
+
+test("a mode: ref wins over the judged mode either way", () => {
+  const investigation = { title: "Relay usage 점검", description: "Rank them and recommend one." };
+  expect(ready(plan(task(958, { ...investigation, refs: [...task(958).refs, "mode:ulw"] }))).contract)
+    .toMatchObject({ mode: "ulw", modeReason: "mode:ulw ref" });
+  expect(ready(plan(task(958, { refs: [...task(958).refs, "mode:mass-ulw"] }))).contract)
+    .toMatchObject({ mode: "mass-ulw", modeReason: "mode:mass-ulw ref" });
+});
+
 test("a machine: ref pins the contract and the brief to that machine; without one the contract names none", () => {
   const pinned = ready(plan(task(1951, { refs: ["owner:discord:c/m", "machine:home-server"] }), { reportFile: REPORT }));
   expect(pinned.contract).toMatchObject({ repo: null, machine: "home-server" });
@@ -173,7 +197,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 결과와 근거(링크, 파일, 확인한 내용)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고 태스크는 기준 체크 후 완료(completed)된다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",
-    "- 모드 ulw",
+    "- 모드 ulw (judged from the task: no investigation or wide-scope signal)",
     `- 계약 버전 ${contract.version}, 가이드라인 스냅샷 ${contract.guidelines.hash}`,
     "",
   ].join("\n"));

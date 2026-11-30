@@ -21,7 +21,8 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  * - `base:<branch>` (optional, default `autopilot.mergeBase`): the branch the lane starts from and opens its PR into;
  *   it must be `autopilot.mergeBase`, since autopilot lanes merge there only.
  * - `branch:<name>` (optional, default `autopilot/<taskId>`): the lane's branch; Done is `pr <repo> <branch>`.
- * - `mode:<ulw|mass-ulw>` (optional, default `ulw`) and `model:<id>` (optional, default the config's defaultModel).
+ * - `mode:<ulw|mass-ulw>` (optional; without it judgeMode picks the mode from the task's content) and `model:<id>`
+ *   (optional, default the config's defaultModel).
  * - `machine:<label>` (optional): the machine the lane must run on (`local`: this host), placed as `dori launch
  *   --machine` places it; without it the task is placed like any launch with no repo flag.
  * - `approved:<version>`: the lead reviewed the task at that contract version. It binds only while the version holds;
@@ -34,7 +35,42 @@ import type { ToodoGuideline } from "./toodo-client.ts";
 export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine"] as const;
 type ContractKey = (typeof CONTRACT_REF_KEYS)[number];
 const APPROVED_PREFIX = "approved:";
-export const DEFAULT_MODE: LaneMode = "ulw";
+/**
+ * A title that names an investigation: a review, survey, audit or diagnosis is the deliverable, so the lane must look
+ * before it can decide what to change. `검토 대기` is the in_review status, not a review to do.
+ */
+const INVESTIGATION_TITLE = /(검토|조사|실태|점검|진단|리서치|research|investigat\w*|audit)(?!\s*대기)/i;
+/** Description or criteria that ask for a choice among options rather than one stated change. */
+const DECISION_ASK = /권장 설계|권고|가능 여부|방안|recommend|trade-?offs?|rank them|find ways|measure first|root cause|원인을 찾/i;
+/** Work stated to span many places or to split into parallel parts. */
+const WIDE_SCOPE = /병렬|parallel|여러 저장소|multiple repos|across (?:the )?repos|전수|every screen|모든 화면/i;
+const WIDE_CRITERIA = 5;
+const LONG_DESCRIPTION = 1800;
+/** Weight at which the signals send a task to mass-ulw: an investigation title alone, or two other signals. */
+const MASS_ULW_SCORE = 2;
+
+/**
+ * The lane mode for a task without a `mode:` ref, read from its content as the dori-mode routing describes it: ulw for
+ * clear, contained work, mass-ulw for work that spans many places, splits into parallel parts, or must be investigated
+ * before deciding what to change. Deterministic, so the same content always gets the same mode; `reason` names the
+ * signals found, for the launch record.
+ */
+export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "criteria">): { readonly mode: LaneMode; readonly reason: string } => {
+  const body = `${task.description}\n${task.criteria.map((c) => c.text).join("\n")}`;
+  const signals: { readonly weight: number; readonly text: string }[] = [];
+  const investigation = INVESTIGATION_TITLE.exec(task.title);
+  if (investigation) signals.push({ weight: 2, text: `title names an investigation ("${investigation[0]}")` });
+  const decision = DECISION_ASK.exec(body);
+  if (decision) signals.push({ weight: 1, text: `asks for a choice among options ("${decision[0]}")` });
+  const wide = WIDE_SCOPE.exec(body);
+  if (wide) signals.push({ weight: 1, text: `wide scope ("${wide[0]}")` });
+  if (task.criteria.length >= WIDE_CRITERIA) signals.push({ weight: 1, text: `${task.criteria.length} criteria` });
+  if (task.description.length > LONG_DESCRIPTION) signals.push({ weight: 1, text: `description of ${task.description.length} characters` });
+  const score = signals.reduce((sum, s) => sum + s.weight, 0);
+  const mode: LaneMode = score >= MASS_ULW_SCORE ? "mass-ulw" : "ulw";
+  const found = signals.length ? signals.map((s) => s.text).join(", ") : "no investigation or wide-scope signal";
+  return { mode, reason: `judged from the task: ${found}` };
+};
 /** Hex digits of a contract version and of a guideline snapshot hash. */
 const VERSION_LENGTH = 12;
 
@@ -61,6 +97,8 @@ export type AutopilotContract = {
   /** The lane's Done expression: `pr <repo> <branch>`, or `file "<reportFile>"` for a repo-less task. */
   readonly done: string;
   readonly mode: LaneMode;
+  /** Why the lane runs in `mode`: its `mode:` ref, or the signals judgeMode found. Absent in executions planned before it. */
+  readonly modeReason?: string;
   /** Absent: the config's defaultModel. */
   readonly model?: string;
   /** The `machine:` ref: the machine the lane is pinned to. Absent: placed like a launch without --machine. */
@@ -180,7 +218,8 @@ export const planTask = (input: PlanInput): Plan => {
   const base = pick("base", validBranch) ?? config.mergeBase;
   if (base !== config.mergeBase) reasons.add("base-not-allowed");
   const branch = pick("branch", (v) => validBranch(v) && v !== config.mergeBase) ?? `autopilot/${task.id}`;
-  const mode = (pick("mode", (v) => (LANE_MODES as readonly string[]).includes(v)) ?? DEFAULT_MODE) as LaneMode;
+  const modeRef = pick("mode", (v) => (LANE_MODES as readonly string[]).includes(v)) as LaneMode | undefined;
+  const { mode, reason: modeReason } = modeRef ? { mode: modeRef, reason: `mode:${modeRef} ref` } : judgeMode(task);
   const model = pick("model", (v) => MODEL.test(v));
   const machine = pick("machine", (v) => LABEL_PATTERN.test(v));
 
@@ -193,7 +232,7 @@ export const planTask = (input: PlanInput): Plan => {
   const done = repo === null ? `file ${JSON.stringify(input.reportFile)}` : `pr ${repo} ${branch}`;
   parseSignal(done); // a valid repo and branch (or a quoted path) always parse; a throw here is a bug, not a review case
   const contract: AutopilotContract = {
-    taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, ...(model === undefined ? {} : { model }),
+    taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, modeReason, ...(model === undefined ? {} : { model }),
     ...(machine === undefined ? {} : { machine }),
     guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
   };
@@ -247,7 +286,7 @@ export const renderBrief = (task: ToodoTask, contract: AutopilotContract, tasks:
   }
   out.push(
     bullet(`Done = ${contract.done}`),
-    bullet(`모드 ${contract.mode}${contract.model ? `, 모델 ${contract.model}` : ""}`),
+    bullet(`모드 ${contract.mode}${contract.model ? `, 모델 ${contract.model}` : ""}${contract.modeReason ? ` (${contract.modeReason})` : ""}`),
     ...(contract.machine ? [bullet(`실행 머신 ${contract.machine}`)] : []),
     bullet(`계약 버전 ${contract.version}, 가이드라인 스냅샷 ${contract.guidelines.hash}`),
   );
