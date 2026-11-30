@@ -57,6 +57,12 @@ server's system and run it in a terminal on the server; it reads the server's ac
 there, and the waiting browser signs in on its own within a few seconds. The browser then
 gets a device token of its own, which Settings > Devices & sign-in lists.
 
+A fresh server opened from another device on the LAN shows a setup choice instead. Pick
+**self-hosted** to set the server password right there and sign that browser in, or
+**hosted** to sign in with toodo.dev and approve the machine for remote access. Whoever
+reaches a fresh server first can claim it, so open it right after install. See
+[Devices](server.md#devices) for when setup is offered.
+
 ## 4. Create a Workspace
 
 A workspace groups related tasks. Add one from the sidebar and give it a name. A

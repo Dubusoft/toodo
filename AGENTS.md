@@ -88,6 +88,9 @@ Layout:
   - `src/components/button.tsx`: the app's `Button` and `IconButton`, the Astryx ones plus
     `changesData` (disabled while the server is unreachable; on for submit buttons) and
     `autoFocus`. Use them instead of importing the Astryx buttons directly.
+  - `src/components/setup-wizard.tsx`: the first-run choice between self-hosted (set the
+    server password and sign in) and hosted (go to toodo.dev and approve the machine) that
+    a fresh server shows, over `src/web/setup.ts`.
   - `src/lib/i18n.tsx` and `src/locales/`: the web app's UI language and time zone. The
     Time zone setting in Settings > General (Dori's `displayTimeZone`) sets the zone the
     shared formatters of `src/lib/timeline.ts` show dates in. The account menu (the account
@@ -161,7 +164,9 @@ Layout:
     (`host/src/password-cli.ts`) sets on the server's machine, taken only from this machine,
     over HTTPS through a proxy on it, or over plain HTTP from a private network unless
     `TOODO_PASSWORD_OVER_HTTP` is `off` (`password.ts`, `Connection.secure`,
-    `Connection.privateNetwork`), the same routes for requests the host's relay uplink
+    `Connection.privateNetwork`), first-run setup of a fresh server, which sets the server
+    password or starts the toodo.dev connect from a browser on such a connection
+    (`setup.ts`), the same routes for requests the host's relay uplink
     forwards (`Core.remoteFetch`), where no request is local and the client address is the
     one the relay saw, backup export, download, and restore
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the
