@@ -28,6 +28,19 @@
 @custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
 
+/*
+ * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a
+ * pointer that hovers, while the row is neither hovered nor holds focus nor an open menu. Its
+ * buttons then take no room, so the machine's state sits at the row's right edge.
+ */
+@custom-variant machine-idle {
+    @media (width >= 48rem) and (hover: hover) {
+        :where(.group\/machine:not(:hover, :focus-within, :has([aria-expanded="true"]))) & {
+            @slot;
+        }
+    }
+}
+
 :root {
     --details-beside-chat: min(var(--details-width, 0px), max(22.5rem, 30vw));
     --chat-beside-details: min(24rem, calc(100vw - var(--details-beside-chat) - 3rem));

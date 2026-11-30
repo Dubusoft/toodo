@@ -240,8 +240,17 @@ function AddWorkspaceButton({ name, machine, onAdd }: { name: string; machine: s
   );
 }
 
-/** Where a machine row's buttons show: on hover or focus with a pointer that hovers, always on a touch screen. */
-const ROW_BUTTON = "shrink-0 opacity-0 group-hover/machine:opacity-100 focus-visible:opacity-100 max-md:min-h-11 max-md:min-w-11 max-md:opacity-100 [@media(hover:none)]:opacity-100";
+/** A machine row's button, as large as a fingertip on a phone. */
+const ROW_BUTTON = "shrink-0 max-md:min-h-11 max-md:min-w-11";
+
+/**
+ * A machine row's buttons, last in the row: they show on hover or focus with a pointer that
+ * hovers, and always on a touch screen or a phone. Hidden, they take no room but stay in the tab
+ * order, and focusing one shows them.
+ */
+function RowButtons({ children }: { children: ReactNode }) {
+  return <span className="ml-1.5 flex shrink-0 items-center gap-1.5 machine-idle:ml-0 machine-idle:max-w-0 machine-idle:overflow-hidden">{children}</span>;
+}
 
 /**
  * An added machine's menu, offering to remove it: refused, saying so, while a lane that is not
@@ -259,7 +268,7 @@ function MachineMenu({ label, lanes }: { label: string; lanes: readonly Supervis
       <MoreMenu
         label={t.more(label)}
         variant="ghost"
-        className={cn(ROW_BUTTON, "aria-expanded:opacity-100")}
+        className={ROW_BUTTON}
         actions={[{
           key: "remove",
           label: running > 0 ? t.removeBlocked(running) : t.remove,
@@ -341,12 +350,16 @@ export function MachineTree({
                 <span className="min-w-0 truncate text-sm font-medium" title={name}>
                   {name}
                 </span>
-                {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} className="ml-auto" />}
-                <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
-                {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
-                {node.label !== SERVER_RUNNER && node.machine !== null && (
-                  <MachineMenu label={node.label} lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []} />
-                )}
+                <span className="ml-auto flex shrink-0 items-center">
+                  {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
+                  <RowButtons>
+                    <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
+                    {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
+                    {node.label !== SERVER_RUNNER && node.machine !== null && (
+                      <MachineMenu label={node.label} lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []} />
+                    )}
+                  </RowButtons>
+                </span>
               </div>
               {snapshot !== null && <MachineFacts machine={node.machine} />}
               {node.workspaces.length === 0 && node.loose.length === 0 ? (
@@ -376,7 +389,9 @@ export function MachineTree({
           <li aria-label={t.noMachine} data-machine="" className="flex flex-col gap-1">
             <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5">
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">{t.noMachine}</span>
-              <AddWorkspaceButton name={t.noMachine} machine={null} onAdd={onAddWorkspace} />
+              <RowButtons>
+                <AddWorkspaceButton name={t.noMachine} machine={null} onAdd={onAddWorkspace} />
+              </RowButtons>
             </div>
             <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
               {tree.unassigned.map((workspace) => (
