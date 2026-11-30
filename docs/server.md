@@ -903,7 +903,9 @@ command without a toodo.dev account.
   panels are open with `GET /mcp/supervisor-status` (`{ "watchers": n }`): both take the
   MCP token from loopback only, even in public mode, and a push is refused with `400`
   when it is not a snapshot or `413` above 2 MB. Lane screens and the quota are read only
-  while a panel is open. A screen from a runner at protocol 12 or later also carries `styled`, the same
+  while a panel is open. The supervisor pushes every 30 seconds (10 while a panel is open), and on its next pass, within
+  5 seconds, once a runner joins or leaves; a machine removed through `POST /api/machines` leaves the kept snapshot
+  and every stream at once. A screen from a runner at protocol 12 or later also carries `styled`, the same
   lines with their SGR colors, read as a watch-only viewer that never types into or resizes the lane's
   terminal; the lane view draws them in the terminal's colors, scaled down to the panel's width instead
   of scrolling sideways.
@@ -964,6 +966,8 @@ command without a toodo.dev account.
   and serves only the `/runner-enroll/` routes below on loopback through it, and runs this server's own bootstrap
   against that. Without a relay uplink the commands download from the page's own address, or, opened on the server's
   loopback, from the first of these addresses; with neither the dialog asks for remote access to be turned on. The
+  dialog closes by itself once the computer its command names connects (a machine already connected when the command
+  was made does not count). The
   runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
   latest state with the last 32 KB of its output (credentials masked) and, for a sign-in,
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,

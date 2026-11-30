@@ -1018,6 +1018,7 @@ export const supervise = async (
           if (!lane) throw new Error(`lane ${key} is not open`);
           return deps.ops.styledScreen(lane, STATUS_PANEL_SCREEN_LINES);
         },
+        machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
       })),
     ]);
     probe.close();

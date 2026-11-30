@@ -523,7 +523,6 @@ export const settings: Partial<Messages["settings"]> = {
       copied: "복사했습니다",
       expiresIn: (time: string) => `한 번만 쓸 수 있고, ${time} 남았습니다.`,
       waiting: (label: string) => `${label}이(가) 연결되기를 기다리는 중...`,
-      connected: (label: string) => `${label}이(가) 연결되었습니다.`,
     },
   },
   about: {

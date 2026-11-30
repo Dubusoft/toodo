@@ -527,7 +527,6 @@ export const settings = {
       copied: "Copied",
       expiresIn: (time: string) => `It works once, for ${time} more.`,
       waiting: (label: string) => `Waiting for ${label} to connect...`,
-      connected: (label: string) => `${label} is connected.`,
     },
   },
   about: {

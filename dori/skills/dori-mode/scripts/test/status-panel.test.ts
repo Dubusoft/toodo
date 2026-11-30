@@ -203,6 +203,28 @@ test("the pass pushes every 30 s while no panel is open, asks between pushes, an
   expect(server.calls.map((call) => call.method)).toEqual(["PUT", "GET", "GET", "PUT", "PUT", "PUT", "GET"]);
 });
 
+test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {
+  let now = AT;
+  let machines = ["local"];
+  const server = core(() => 0);
+  const pass = statusPanelPass(deps({ now: () => now, fetch: server.fetch, machines: () => machines }));
+
+  await pass();
+  now += 5_000;
+  await pass();
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "GET"]);
+
+  machines = ["local", "studio"];
+  now += 5_000;
+  await pass();
+  machines = ["local"];
+  now += 5_000;
+  await pass();
+  now += 5_000;
+  await pass();
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "GET", "PUT", "PUT", "GET"]);
+});
+
 test("a core that refuses the push is logged once, retried on schedule, and its recovery logged", async () => {
   let now = AT;
   let answer = 404;

@@ -34,6 +34,11 @@ export type StatusPanelDeps = {
   readonly quota: UsageLookup;
   /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
   readonly screen: (key: string) => Promise<SupervisorScreen>;
+  /**
+   * The runners' labels, read each pass: when they differ from the last push's, the pass pushes at once, so the app's
+   * navigation shows a machine that just joined or left within one pass rather than at the next scheduled push.
+   */
+  readonly machines?: () => readonly string[];
   readonly fetch?: ToodoFetch;
   readonly log?: (line: string) => void;
 };
@@ -94,6 +99,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
   const log = deps.log ?? ((line: string) => { console.error(line); });
   let watchers = 0;
   let lastPush = Number.NEGATIVE_INFINITY;
+  let pushedMachines: string | undefined;
   let failure: string | undefined;
 
   const call = async (token: string, method: "GET" | "PUT", body?: string): Promise<number> => {
@@ -114,11 +120,14 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
     const now = deps.now();
     try {
       const token = readToken(deps.endpoint.tokenFile, (text) => new Error(text));
-      if (watchers === 0 && now - lastPush < STATUS_PANEL_IDLE_MS) watchers = await call(token, "GET");
+      const machines = deps.machines?.().join("\n");
+      const moved = machines !== pushedMachines;
+      if (!moved && watchers === 0 && now - lastPush < STATUS_PANEL_IDLE_MS) watchers = await call(token, "GET");
       const every = watchers > 0 ? STATUS_PANEL_WATCHED_MS : STATUS_PANEL_IDLE_MS;
-      if (now - lastPush < every) return;
+      if (!moved && now - lastPush < every) return;
       // Counted as pushed before it is sent: a core that is down is tried again on the same schedule, not every pass.
       lastPush = now;
+      pushedMachines = machines;
       watchers = await call(token, "PUT", JSON.stringify(await collectPanel(deps, watchers > 0)));
       if (failure !== undefined) log(`STATUS_PANEL_RECOVERED ${url}`);
       failure = undefined;
