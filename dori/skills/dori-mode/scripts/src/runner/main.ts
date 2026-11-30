@@ -36,6 +36,8 @@ import { enrollOverStdio, enrollRunner, RunnerAuth } from "./auth.ts";
 import { GUARD_SAMPLE_MS, RunnerGuard } from "./guard.ts";
 import { jobRunEffect, waitCheckEffect } from "./jobs.ts";
 import { RunnerToolJobs } from "./tool-jobs.ts";
+import type { CommandResults, SupervisorCommandBodies } from "./protocol.ts";
+import { stageBundlePart } from "./self-upgrade.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import { spawnHcEvents, watchHcEvents } from "../runtime/hc-events.ts";
 import { selectPlatform } from "./platform.ts";
@@ -63,6 +65,9 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
 
 export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT | --relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] | runner probe [--json] | runner omo-profile";
 
+/** How long a runner that replaced its bundle keeps running, so the upgrade's result reaches the supervisor first. */
+const SELF_UPGRADE_EXIT_DELAY_MS = 1_000;
+
 class Exit extends Error {
   constructor(readonly code: number, message: string) { super(message); }
 }
@@ -85,6 +90,8 @@ export const runnerEffects = (deps: {
   readonly publish?: ConstructorParameters<typeof RunnerLanes>[0]["publish"];
   /** Runs tool.job, tool.answer and tool.cancel; a caller that never receives those commands may omit it. */
   readonly toolJobs?: RunnerToolJobs;
+  /** Takes one runner.upgrade part (a worker's runner only); without it the command is refused. */
+  readonly upgrade?: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => { detail: string; result: CommandResults["runner.upgrade"] };
 }): DispatchDeps["effects"] => {
   const effectPublish: NonNullable<typeof deps.publish> = deps.publish ?? (() => { throw new Error("runner publish is not wired"); });
   const toolJobs = (): RunnerToolJobs => {
@@ -118,6 +125,10 @@ export const runnerEffects = (deps: {
   "tool.job": async (command) => toolJobs().start(command.body),
   "tool.answer": async (command) => toolJobs().answer(command.body.job, command.body.value),
   "tool.cancel": async (command) => toolJobs().cancel(command.body.job),
+  "runner.upgrade": async (command) => {
+    if (!deps.upgrade) throw new Error("the local runner runs the supervisor's own source; dori update restarts it instead");
+    return deps.upgrade(command.body);
+  },
   };
 };
 
@@ -244,6 +255,17 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       publish: (body) => { client?.publish("cmd.result", body); },
       effects: runnerEffects({
         lanes: runnerLanes, guard, run, publish, toolJobs,
+        // A worker's service starts bin/dori.js again once this process exits, so the new bundle runs after the last part.
+        ...(remote ? {
+          upgrade: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => {
+            const result = stageBundlePart(join(runnerDir, RUNNER_PATHS.bin), part);
+            if (!result.installed) return { detail: `staged ${result.received} of ${part.total} bytes`, result };
+            log(`RUNNER_SELF_UPGRADED runner=${identity.label} bundle=${part.sha256.slice(0, 12)}; restarting on it`);
+            // The result is recorded and queued before this returns; the pause lets it reach the supervisor first.
+            setTimeout(() => { controller.abort(); }, SELF_UPGRADE_EXIT_DELAY_MS);
+            return { detail: `bundle ${part.sha256.slice(0, 12)} installed; restarting`, result };
+          },
+        } : {}),
       }),
     });
     // Read-only q.* control frames: answered on this host, never queued or recorded.

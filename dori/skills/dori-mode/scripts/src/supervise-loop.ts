@@ -229,6 +229,7 @@ export const supervisorSweeps = (
   io: PressureIo = pressureIo(deps),
   runnerGuard: () => RunnerGuardBoard | undefined = () => undefined,
   openPulls: () => readonly OpenPull[] = () => [],
+  ownerAlert: (text: string) => void = () => undefined,
 ): readonly Sweep[] => {
   const guard: GuardState = { alerting: false };
   const critical = new Map<string, boolean>();
@@ -254,6 +255,7 @@ export const supervisorSweeps = (
     platform: process.platform,
     command: [doriBun(), join(PACKAGE_DIR, "src", "cli.ts"), "update", ...(release ? [] : ["--dev"])],
     ...(release ? { release: releaseUpdates(deps.run, release.bundle) } : {}),
+    alert: (line) => { ownerAlert(`Toodo 자동 업데이트가 끝까지 되지 않았습니다. ${line}`); },
   });
   return [
     ["snapshot", async (emit) => {
@@ -607,6 +609,7 @@ type SweepTaskParts = {
   readonly reports: () => LaneReportStore | undefined;
   readonly runnerGuard: () => RunnerGuardBoard | undefined;
   readonly openPulls: () => readonly OpenPull[];
+  readonly ownerAlert: (text: string) => void;
 };
 
 /**
@@ -630,7 +633,7 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
   });
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
   const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport }, p.review);
-  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls).map(([name, step]): Sweep => [name, async (emit) =>
+  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert).map(([name, step]): Sweep => [name, async (emit) =>
     p.watchdog.track(`sweep:${name}`, sweepProbe.step(`loop:sweep:${name}`, () => step(emit)))]);
   const recentWarnings = new Map<string, number>();
   let sequence = 0;
@@ -931,6 +934,10 @@ export const supervise = async (
     const sweep = sweepTask({
       deps, supervisor, review, registry, enqueue: enqueueSweep, home, boot, watchdog, probe,
       reports: () => reports, runnerGuard: () => runners?.guard, openPulls: () => github.openPulls(),
+      // A failed automatic update is also a system notice in the Toodo chat's default room; a failed post is only logged.
+      ownerAlert: (text) => {
+        void systemPost(undefined, scrubForThread(text, home)).catch((e: unknown) => { console.error(`AUTO_UPDATE_NOTIFY_FAILED ${e instanceof Error ? e.message : String(e)}`); });
+      },
     });
     const retry = leadDelivery(deps, supervisor, systemPost, boot);
     let deliveryError: unknown;

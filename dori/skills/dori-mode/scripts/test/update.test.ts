@@ -36,8 +36,11 @@ const runner: Runner = async (argv, opts) => {
 const update = (branch: "main" | "dev", force = false) =>
   updateInstall({ run: runner, sleep: async () => undefined, log: (l) => lines.push(l) }, { packageDir: pkg, branch, force });
 
-const updateWith = (upgradeRunners: () => Promise<number>, branch: "main" | "dev") =>
-  updateInstall({ run: runner, sleep: async () => undefined, log: (l) => lines.push(l), upgradeRunners }, { packageDir: pkg, branch, force: false });
+const updateWith = (upgradeRunners: () => Promise<number>, branch: "main" | "dev", output = "") =>
+  updateInstall({
+    run: runner, sleep: async () => undefined, log: (l) => lines.push(l),
+    upgradeRunners: async () => ({ code: await upgradeRunners(), output }),
+  }, { packageDir: pkg, branch, force: false });
 
 beforeEach(async () => {
   dir = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "dori-update-"));
@@ -144,6 +147,17 @@ test("workers are migrated on UP_TO_DATE and on UPDATED, and a failure or except
   expect(n).toBe(2);
   expect(lines).toContain("WARN runners: boom");
   expect(lines.some((l) => l.startsWith("UPDATED main "))).toBe(true);
+});
+
+test("the summary names each runner the rollout could not upgrade or whose config is missing", async () => {
+  const output = [
+    "RUNNER_UPGRADED runner=mac-mini version=0123456789ab",
+    "RUNNER_UPGRADE_FAILED runner=windows-pc no ssh machine windows-pc, and its runner did not connect within 2 minutes",
+    "RUNNER_POLICY_MISSING runner=worker-b; run: dori runner setup --machine worker-b",
+    "RUNNER_POLICY_CHECKED runners=3 missing=worker-b failed=none",
+  ].join("\n");
+  expect(await updateWith(async () => 1, "dev", output)).toBe(2);
+  expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: none; failed: runner windows-pc upgrade, runner worker-b config");
 });
 
 test("the lane sandbox is refreshed on UP_TO_DATE and on UPDATED, its line logged and a throw kept as a WARN", async () => {

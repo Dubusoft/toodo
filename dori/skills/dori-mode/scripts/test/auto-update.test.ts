@@ -117,6 +117,22 @@ test("a failed update wakes the lead with its stop line", async () => {
   expect(eventClass(events[0]![1])).toBe("lead-urgent");
 });
 
+test("a failed update also reaches the owner's alert with the lead's line; a finished one does not", async () => {
+  const alerts: string[] = [];
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  await auto(undefined, { alert: (line) => { alerts.push(line); } }).tick(emit);
+  finish(2, ["UPDATE_SUMMARY changed: supervisor restarted; failed: runner windows-pc upgrade"]);
+  await auto(undefined, { alert: (line) => { alerts.push(line); } }).tick(emit);
+  expect(alerts).toEqual([events[0]![1]]);
+  expect(alerts[0]).toContain("failed: runner windows-pc upgrade");
+  noteDevMerge(dir, "Dubusoft/dori-mode#6");
+  await auto(undefined, { alert: (line) => { alerts.push(line); } }).tick(emit);
+  finish(0, ["UPDATE_SUMMARY changed: supervisor restarted; failed: none"]);
+  await auto(undefined, { alert: (line) => { alerts.push(line); } }).tick(emit);
+  expect(events.at(-1)![1]).toStartWith("AUTO_UPDATE_DONE");
+  expect(alerts).toHaveLength(1);
+});
+
 test("an update a step degraded (exit 2) wakes the lead with its summary", async () => {
   noteDevMerge(dir, "Dubusoft/dori-mode#5");
   await auto().tick(emit);

@@ -241,6 +241,8 @@ export type CommandResults = {
   readonly "tool.job": { readonly command: string };
   readonly "tool.answer": Record<never, never>;
   readonly "tool.cancel": Record<never, never>;
+  /** The bytes of the new bundle the runner holds so far; `installed` once the last part replaced its bundle. */
+  readonly "runner.upgrade": { readonly received: number; readonly installed: boolean };
 };
 /** The commands a supervisor awaits a structured result for. */
 export type DurableCommandType = keyof CommandResults;
@@ -559,6 +561,13 @@ const COMMAND_SCHEMAS = {
   "tool.answer": cmd({ job: req("string"), value: req("string") }),
   /** Stops the runner's running tool job `job`. */
   "tool.cancel": cmd({ job: req("string") }),
+  /**
+   * One part of a new runner bundle, sent over the link to a worker the supervisor reaches no other way (one added by
+   * a pasted command or over the relay): `data` is the base64 of the `total`-byte bundle's bytes from `offset`. The
+   * last part is checked against `sha256` and replaces the runner's bundle, then the runner exits so its service
+   * starts the new one. No proto bump: an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
+   */
+  "runner.upgrade": cmd({ sha256: req("string"), offset: req("int"), total: req("int"), data: req("string") }),
   "runner.rotate": cmd({}),
 } satisfies Readonly<Record<string, Shape>>;
 

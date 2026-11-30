@@ -92,6 +92,8 @@ export type LaneOps = {
   // effects (durable commands)
   /** Starts tool job `body.job` on that machine's runner; throws like `start` (an older runner: RUNNER_CMD_REJECTED unknown-type). */
   readonly toolJob: (machine: string, body: Omit<SupervisorCommandBodies["tool.job"], "cmdId">) => Promise<CommandResults["tool.job"]>;
+  /** Sends one part of a new bundle to that machine's runner; throws like `start` (an older runner: RUNNER_CMD_REJECTED unknown-type). */
+  readonly runnerUpgrade: (machine: string, body: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => Promise<CommandResults["runner.upgrade"]>;
   /** Passes the owner's answer to sign-in `job` on that machine's runner. */
   readonly toolAnswer: (machine: string, job: string, value: string) => Promise<void>;
   readonly toolCancel: (machine: string, job: string) => Promise<void>;
@@ -198,6 +200,7 @@ export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) =
   "tool.job": (v) => isObj(v) && isStr(v.command),
   "tool.answer": (v) => v === undefined || isObj(v),
   "tool.cancel": (v) => v === undefined || isObj(v),
+  "runner.upgrade": (v) => isObj(v) && isNum(v.received) && isBool(v.installed),
 };
 
 /** A RunnerUnavailable from call.ts (or rebuilt by the CLI relay): matched by shape, not class identity. */
@@ -331,6 +334,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     observeMachine: (machine, opts = {}) => query(machineRunner(machine), "q.machine.observe", opts.tools ? { tools: true } : {}),
     toolJobState: (machine, job) => query(machine, "q.tool.job", { job }),
     toolJob: (machine, body) => effect(machine, "tool.job", body),
+    runnerUpgrade: (machine, body) => effect(machine, "runner.upgrade", body),
     toolAnswer: async (machine, job, value) => { await effect(machine, "tool.answer", { job, value }); },
     toolCancel: async (machine, job) => { await effect(machine, "tool.cancel", { job }); },
 

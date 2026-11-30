@@ -65,7 +65,7 @@ test("an up-to-date dori update still runs the runner rollout, without restartin
   };
   const log: string[] = [];
   const code = await updateInstall(
-    { run, sleep: async () => {}, log: (l) => { log.push(l); }, upgradeRunners: async () => { order.push("runners"); return 0; } },
+    { run, sleep: async () => {}, log: (l) => { log.push(l); }, upgradeRunners: async () => { order.push("runners"); return { code: 0, output: "" }; } },
     { packageDir: "/repo/skills/dori-mode/scripts", branch: "dev", force: false },
   );
   expect(code).toBe(0);
@@ -90,7 +90,7 @@ test("dori update restarts the supervisor before it upgrades any runner", async 
     return { code: 0, out: "", err: "" };
   };
   const code = await updateInstall(
-    { run, sleep: async () => {}, log: () => {}, upgradeRunners: async () => { order.push("runners"); return 0; } },
+    { run, sleep: async () => {}, log: () => {}, upgradeRunners: async () => { order.push("runners"); return { code: 0, output: "" }; } },
     { packageDir: "/repo/skills/dori-mode/scripts", branch: "dev", force: false },
   );
   expect(code).toBe(0);
