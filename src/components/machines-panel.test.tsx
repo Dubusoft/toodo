@@ -8,11 +8,11 @@ import type { MachineAccount, MachineJob, MachineRequest, MachineRow } from "@/l
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
-  label: "local", state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, jobsUnavailable: null,
+  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, jobsUnavailable: null,
   accounts: null, config: true,
 };
 const mini: MachineRow = {
-  label: "mac-mini", state: "connected", version: "1e37e35", os: "darwin", tools: null,
+  label: "mac-mini", name: null, state: "connected", version: "1e37e35", os: "darwin", tools: null,
   toolsError: "the runner does not report tool versions yet; update it (dori update)", jobsUnavailable: null, accounts: null, config: false,
 };
 const account = (id: string, name: string, authType: MachineAccount["authType"], more: Partial<MachineAccount> = {}): MachineAccount => ({

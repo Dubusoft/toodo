@@ -38,6 +38,8 @@ export type SupervisorLane = {
 /** One runner machine Dori knows, connected or not, `local` (this host) first. */
 export type SupervisorMachine = {
   readonly label: string;
+  /** The name the owner gave it, shown in place of the label; absent when it has none, and from an older supervisor. */
+  readonly name?: string;
   readonly state: "connected" | "stale" | "offline" | "lost" | "revoked";
   /** The runner's version, when it reported one. */
   readonly version: string | null;

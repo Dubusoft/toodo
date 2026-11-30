@@ -25,7 +25,7 @@ type Texts = Messages["settings"]["machines"];
 
 const JOB_VARIANTS = { running: toneBadges.info, succeeded: toneBadges.success, failed: toneBadges.danger, cancelled: toneBadges.neutral };
 
-const machineName = (label: string, t: Texts) => (label === HOST_MACHINE ? t.host : label);
+const machineName = (row: MachineRow, t: Texts) => row.name ?? (row.label === HOST_MACHINE ? t.host : row.label);
 /** The machine inside a sentence: "this server" or the runner's label. */
 const machineHere = (label: string, t: Texts) => (label === HOST_MACHINE ? t.here : label);
 
@@ -140,11 +140,11 @@ function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Te
     <div className="flex flex-col gap-2">
       <span className="text-muted-foreground">{t.accounts}</span>
       {signedIn.length === 0 && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
-      <ul aria-label={t.accountsOf(machineName(row.label, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>
+      <ul aria-label={t.accountsOf(machineName(row, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>
       {others.length > 0 && (
         <details>
           <summary className="cursor-pointer text-muted-foreground">{t.otherProviders(others.length)}</summary>
-          <ul aria-label={t.otherProvidersOf(machineName(row.label, t))} className="flex flex-col gap-2 pt-2">{others.map(item)}</ul>
+          <ul aria-label={t.otherProvidersOf(machineName(row, t))} className="flex flex-col gap-2 pt-2">{others.map(item)}</ul>
         </details>
       )}
     </div>
@@ -189,7 +189,7 @@ function RunnerConfig({ machine, t }: { machine: string; t: Texts }) {
 /** One machine's runner settings, read only once they are opened. */
 function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
   const [open, setOpen] = useState(false);
-  const name = machineName(row.label, t);
+  const name = machineName(row, t);
   if (!row.config) {
     return (
       <div className="flex flex-col gap-1">
@@ -226,10 +226,10 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
   const busy = (tool: MachineTool) => jobs.some((job) => job.machine === row.label && job.tool === tool && job.state === "running");
   const meta = [row.os, row.version === null ? null : t.runnerVersion(row.version)].filter(Boolean).join(" \u00b7 ");
   return (
-    <li aria-label={t.machine(machineName(row.label, t))} className="flex flex-col gap-2 rounded-lg border p-3">
+    <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
-        <span className="font-medium">{machineName(row.label, t)}</span>
+        <span className="font-medium">{machineName(row, t)}</span>
         {host && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
       </div>
       {meta && <p className="text-muted-foreground">{meta}</p>}

@@ -82,6 +82,8 @@ export type MachineJobsUnavailable = (typeof MACHINE_JOBS_UNAVAILABLE)[number];
 /** One machine as the section lists it: the server host (`local`) first, then every enrolled runner. */
 export type MachineRow = {
   readonly label: string;
+  /** The name the owner gave it (`rename`), shown in place of the label; `null` when it has none. */
+  readonly name: string | null;
   readonly state: SupervisorMachine["state"];
   /** The Dori runner's version (the commit it runs), when it reported one. */
   readonly version: string | null;
@@ -238,8 +240,14 @@ export const MACHINE_JOB_EVENT = "job";
 
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
-  "list", "config", "config-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke",
+  "list", "config", "config-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke", "rename",
 ] as const;
+
+/**
+ * The longest name a machine takes, in characters. A name is shown in place of the machine's label everywhere and is
+ * accepted wherever Dori takes a machine (`--machine`); the label, which lanes, keys and placement use, never changes.
+ */
+export const MACHINE_NAME_LIMIT = 40;
 
 /** The longest answer a sign-in takes: a pasted code, the address the sign-in page ended on, or an API key. */
 export const SIGN_IN_ANSWER_LIMIT = 4096;
@@ -289,7 +297,12 @@ export type MachineRequest =
    * Removes an added machine: revokes its runner's key, closes its connection and forgets it. The
    * host (`HOST_MACHINE`) and a machine an open lane runs on are refused.
    */
-  | { readonly op: "revoke"; readonly machine: string };
+  | { readonly op: "revoke"; readonly machine: string }
+  /**
+   * Gives `machine` (the host or a runner's label) the name `name`, "" to go back to its label. Refused when the name
+   * is another machine's label or name, so `--machine` still names one machine.
+   */
+  | { readonly op: "rename"; readonly machine: string; readonly name: string };
 
 export type MachineOp = MachineRequest["op"];
 
@@ -306,6 +319,8 @@ export type MachineResults = {
   readonly "add-ssh": { readonly job: MachineJob };
   readonly "enroll-code": { readonly enrollment: Enrollment };
   readonly revoke: { readonly revoked: string };
+  /** The name it has now; `null` once it goes by its label again. */
+  readonly rename: { readonly name: string | null };
   readonly "enroll-bootstrap": { readonly script: string };
   readonly "enroll-script": { readonly script: string };
   readonly "enroll-exchange": { readonly enrolled: string };

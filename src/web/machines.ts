@@ -5,7 +5,7 @@
  * command, and `GET /api/machines/jobs` streams each job's state while it runs, so its log grows on
  * screen as the supervisor reads it.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMessages } from "@/lib/i18n";
 import {
@@ -109,6 +109,46 @@ export function useRevokeMachine() {
   return useMutation({
     mutationFn: async (machine: string) => (await call<"revoke">(t, MACHINES_PATH, { op: "revoke", machine })).revoked,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: machinesKey }),
+  });
+}
+
+// The names this page saved, by label, until the Dori status shows them: the status reaches the page on its next push,
+// seconds later, and a renamed machine shows its new name at once meanwhile. `null`: it went back to its label.
+const savedNames = new Map<string, string | null>();
+const savedNamesListeners = new Set<() => void>();
+let savedNamesVersion = 0;
+const subscribeSavedNames = (listener: () => void) => {
+  savedNamesListeners.add(listener);
+  return () => savedNamesListeners.delete(listener);
+};
+
+/**
+ * The name of machine `label` as `reported` by the Dori status (absent: none), or the one this page saved since, until
+ * the status reports that one too.
+ */
+export function useSavedMachineNames(): (label: string, reported: string | undefined) => string | null {
+  useSyncExternalStore(subscribeSavedNames, () => savedNamesVersion);
+  return (label, reported) => {
+    if (!savedNames.has(label)) return reported ?? null;
+    const saved = savedNames.get(label) ?? null;
+    if (saved === (reported ?? null)) savedNames.delete(label);
+    return saved;
+  };
+}
+
+/** Gives a machine a name ("" goes back to its label); the name it has after shows at once. */
+export function useRenameMachine() {
+  const t = useMessages().settings.machines;
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ machine, name }: { machine: string; name: string }) =>
+      (await call<"rename">(t, MACHINES_PATH, { op: "rename", machine, name })).name,
+    onSuccess: (name, { machine }) => {
+      savedNames.set(machine, name);
+      savedNamesVersion++;
+      for (const listener of savedNamesListeners) listener();
+      return queryClient.invalidateQueries({ queryKey: machinesKey });
+    },
   });
 }
 

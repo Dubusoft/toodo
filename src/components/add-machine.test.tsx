@@ -8,7 +8,7 @@ import type { Enrollment, MachineRequest, MachineRow, RunnerPrecheck } from "@/l
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
-  label: "local", state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, jobsUnavailable: null,
+  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, jobsUnavailable: null,
   accounts: null, config: true,
 };
 

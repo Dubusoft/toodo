@@ -233,6 +233,13 @@ export const app = {
     addUnassignedWorkspace: "Add a workspace with no machine",
     noMachine: "Machine not set",
     more: (name: string) => `More for ${name}`,
+    rename: "Rename",
+    renameName: (name: string) => `Rename machine ${name}`,
+    renameTitle: (name: string) => `Rename ${name}`,
+    nameLabel: "Name",
+    nameHint: (label: string) =>
+      `Shown here and by Dori, which also takes it for the machine. Its ID stays ${label}, so its lanes and workspaces are unaffected. Leave it empty to show the default name.`,
+    renaming: "Saving...",
     remove: "Remove machine",
     removeName: (name: string) => `Remove machine ${name}`,
     removeTitle: (name: string) => `Remove ${name}?`,

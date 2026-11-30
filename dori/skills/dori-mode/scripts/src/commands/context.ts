@@ -2,6 +2,7 @@ import type { ParseArgsOptionsConfig } from "node:util";
 
 import type { FlowDeps } from "../done-flow.ts";
 import { laneOps, type LaneOps } from "../lane-ops.ts";
+import { machineLabelOf } from "../machine-names.ts";
 import { type Registry, statusOf } from "../registry.ts";
 import { realClock, run } from "../run.ts";
 import { RunnerUnavailable } from "../runner/call.ts";
@@ -90,9 +91,11 @@ export const leadContext = (config: FlowDeps["config"], registry: Registry, comm
     run, clock: realClock, registry, config, tunables: BUILT_IN,
     get ops(): LaneOps { return cliOps ??= laneOps(relay(), { now: realClock.now, log: (line) => { console.error(line); } }); },
   };
+  // `--machine` takes the name the owner gave a machine as well as its label, and every command reads the label.
   const opt = (name: string): string | undefined => {
     const v = flags.values[name];
-    return typeof v === "string" ? v.trim() : undefined;
+    if (typeof v !== "string") return undefined;
+    return name === "machine" ? machineLabelOf(config.stateDir, v.trim()) : v.trim();
   };
   const need = (name: string): string => opt(name) || die(`--${name} is required`);
   return {

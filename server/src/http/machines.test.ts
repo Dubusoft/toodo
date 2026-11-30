@@ -46,6 +46,7 @@ describe("machines", () => {
     expect(refused).toEqual({ status: 400, body: { ok: false, error: "agents is changed only on that machine (dori runner setup)" } });
     expect((await server.send("POST", "/api/machines", WEB, { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" })).status).toBe(200);
     expect((await server.send("POST", "/api/machines", WEB, { op: "login-answer", job: "job-1", value: "code" })).status).toBe(200);
+    expect((await server.send("POST", "/api/machines", WEB, { op: "rename", machine: "mac-mini", name: "Living room Mac" })).status).toBe(200);
     expect(seen).toEqual([
       { op: "list" },
       { op: "config", machine: "mac-mini" },
@@ -53,6 +54,7 @@ describe("machines", () => {
       { op: "config-set", machine: "local", key: "agents", value: "{}" },
       { op: "login", machine: "mac-mini", provider: "openrouter", authType: "api_key" },
       { op: "login-answer", job: "job-1", value: "code" },
+      { op: "rename", machine: "mac-mini", name: "Living room Mac" },
     ]);
   });
 
@@ -93,6 +95,8 @@ describe("machines", () => {
       { op: "login-answer", job: "job-1", value: "x".repeat(4097) },
       { op: "cancel" },
       { op: "revoke" },
+      { op: "rename", machine: "mac-mini" },
+      { op: "rename", machine: "mac-mini", name: "x".repeat(81) },
       { op: "precheck", target: "" },
       { op: "enroll-code", label: "studio", address: "" },
       { op: "enroll-script", label: "studio", shell: "posix", token: "a".repeat(64) },

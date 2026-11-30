@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite";
 
 import type { MachineJob, MachineReply } from "../../../../../src/lib/machines.ts";
 import { MachineAdmin } from "../src/machine-admin.ts";
+import { MACHINE_NAMES_FILE, machineLabelOf } from "../src/machine-names.ts";
 import type { Lane } from "../src/registry.ts";
 import { HUB_FILE } from "../src/runner/hub.ts";
 import { readProviderAccounts } from "../src/provider-login.ts";
@@ -164,6 +165,46 @@ test("removes an added machine, and refuses the server's own machine and one an 
   try {
     expect(db.query("SELECT label FROM runners ORDER BY label").all()).toEqual([{ label: "mac-mini" }]);
     expect(db.query("SELECT label, pubKey FROM runner_keys ORDER BY label").all()).toEqual([{ label: "mac-mini", pubKey: "key" }, { label: "studio", pubKey: null }]);
+  } finally {
+    db.close();
+  }
+});
+
+test("names a machine without touching its label, refuses a name another machine goes by, and forgets it on removal", async () => {
+  const { admin, root } = world({ lanes: [] });
+  const stateDir = join(root, "state");
+  mkdirSync(stateDir);
+  const hub = new Database(join(stateDir, HUB_FILE), { create: true });
+  hub.run("CREATE TABLE runners (label TEXT PRIMARY KEY, hostId TEXT, maxGen INTEGER NOT NULL DEFAULT 0)");
+  hub.run("CREATE TABLE runner_keys (label TEXT PRIMARY KEY, hostId TEXT NOT NULL, pubKey TEXT, enrolledAt INTEGER NOT NULL, rotatedAt INTEGER, revokedAt INTEGER)");
+  for (const label of ["mac-mini", "studio"]) {
+    hub.query("INSERT INTO runners (label, hostId) VALUES (?, 'h')").run(label);
+    hub.query("INSERT INTO runner_keys VALUES (?, 'h', 'key', 1, NULL, NULL)").run(label);
+  }
+  hub.close();
+  const names = (): unknown => JSON.parse(readFileSync(join(stateDir, MACHINE_NAMES_FILE), "utf8"));
+
+  expect(await admin.handle({ op: "rename", machine: "mac-mini", name: "  Living room Mac  " })).toEqual({ ok: true, name: "Living room Mac" });
+  expect(await admin.handle({ op: "rename", machine: "local", name: "Home server" })).toEqual({ ok: true, name: "Home server" });
+  expect(names()).toEqual({ "mac-mini": "Living room Mac", local: "Home server" });
+  expect(machineLabelOf(stateDir, "living ROOM mac")).toBe("mac-mini");
+  expect(machineLabelOf(stateDir, "studio")).toBe("studio");
+
+  expect(await admin.handle({ op: "rename", machine: "studio", name: "living room mac" })).toEqual({ ok: false, error: "mac-mini already has that name" });
+  expect(await admin.handle({ op: "rename", machine: "studio", name: "MAC-MINI" })).toEqual({ ok: false, error: "mac-mini already has that name" });
+  expect(await admin.handle({ op: "rename", machine: "studio", name: "a\nb" })).toEqual({ ok: false, error: "a machine's name cannot hold control characters" });
+  expect(await admin.handle({ op: "rename", machine: "studio", name: "x".repeat(41) })).toEqual({ ok: false, error: "a machine's name is at most 40 characters" });
+  expect(await admin.handle({ op: "rename", machine: "gone", name: "Gone" })).toEqual({ ok: false, error: "gone is not a machine Dori knows" });
+
+  const listed = await admin.handle({ op: "list" });
+  expect(listed.ok && listed.machines.map((m) => [m.label, m.name])).toEqual([["local", "Home server"], ["mac-mini", "Living room Mac"], ["studio", null]]);
+
+  expect(await admin.handle({ op: "rename", machine: "local", name: "" })).toEqual({ ok: true, name: null });
+  expect(await admin.handle({ op: "revoke", machine: "mac-mini" })).toEqual({ ok: true, revoked: "mac-mini" });
+  expect(names()).toEqual({});
+  const db = new Database(join(stateDir, HUB_FILE), { readonly: true });
+  try {
+    expect(db.query("SELECT label FROM runners ORDER BY label").all()).toEqual([{ label: "studio" }]);
   } finally {
     db.close();
   }

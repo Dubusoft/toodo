@@ -21,6 +21,7 @@ import { ConfigKeyError, formatValue, type Json, parseValue, RUNNER_CONFIG_KEYS 
 import type { LaneOps } from "./lane-ops.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Lane } from "./registry.ts";
+import { checkMachineName, readMachineNames, writeMachineName } from "./machine-names.ts";
 import { listGuardMachines, machineKind } from "./remote-guard.ts";
 import { doriBun, type Runner } from "./run.ts";
 import { SupervisorAuth } from "./runner/auth.ts";
@@ -139,6 +140,7 @@ export class MachineAdmin {
         case "add-ssh": return { ok: true, job: this.#addRunner(request.target, request.label) };
         case "enroll-code": return { ok: true, enrollment: this.#enrollments.issue(request.label, request.address, request.relay, request.relayError) };
         case "revoke": return { ok: true, revoked: await this.#revoke(request.machine) };
+        case "rename": return { ok: true, name: this.#rename(request.machine, request.name) };
         case "enroll-bootstrap": return { ok: true, script: bootstrapScript(request.shell) };
         case "enroll-script": return { ok: true, script: await this.#enrollments.script(request.label, request.shell, request.token, request.address) };
         case "enroll-exchange": return { ok: true, enrolled: this.#enrollments.exchange(request.label, request.token, request.request, request.relayHost) };
@@ -162,8 +164,31 @@ export class MachineAdmin {
     if (revoked) queueRunnerAdmin(stateDir, "revoke", label, now());
     removeRunnerEndpoint(stateDir, label);
     removeRunnerMachine(stateDir, label);
+    writeMachineName(stateDir, label, undefined);
     if (!forgetRunner(stateDir, label) && !revoked) throw new Error(`${label} is not a runner Dori knows`);
     return label;
+  }
+
+  /**
+   * Names machine `label` (the host or a runner Dori knows) `name`, or drops its name for "" or its own label. A name
+   * another machine has as its label or name is refused, case-insensitively, so `--machine` names one machine.
+   */
+  #rename(label: string, name: string): string | null {
+    const { stateDir, now } = this.#deps;
+    const labels = runnerViews(readRunnerRows(stateDir), now()).map((view) => view.label);
+    if (!labels.includes(label)) throw new Error(`${label} is not a machine Dori knows`);
+    const checked = checkMachineName(name);
+    if ("error" in checked) throw new Error(checked.error);
+    const wanted = checked.name.toLowerCase();
+    if (wanted === "" || wanted === label.toLowerCase()) {
+      writeMachineName(stateDir, label, undefined);
+      return null;
+    }
+    const names = readMachineNames(stateDir);
+    const taken = labels.find((other) => other !== label && (other.toLowerCase() === wanted || names[other]?.toLowerCase() === wanted));
+    if (taken !== undefined) throw new Error(`${taken} already has that name`);
+    writeMachineName(stateDir, label, checked.name);
+    return checked.name;
   }
 
   /** Whether `label`'s runner said hello since its pasted enrollment (PasteEnrollments.connectedSince), and on which endpoint. */
@@ -182,6 +207,7 @@ export class MachineAdmin {
   async #machines(): Promise<MachineRow[]> {
     const ssh = new Set(listGuardMachines(this.#deps.guardMachines, this.#deps.stateDir).map((m) => m.label));
     const views = runnerViews(readRunnerRows(this.#deps.stateDir), this.#deps.now());
+    const names = readMachineNames(this.#deps.stateDir);
     const unavailable = (os: string, runsJobs: boolean): MachineJobsUnavailable | null =>
       toolJobsUnsupported(os as NodeJS.Platform) ? "unsupported-os" : runsJobs ? null : "runner-outdated";
     return Promise.all(views.map(async (view): Promise<MachineRow> => {
@@ -208,7 +234,7 @@ export class MachineAdmin {
         }
       }
       return {
-        label: view.label, state: view.state, version: view.version ?? null, os, tools, toolsError, jobsUnavailable, accounts,
+        label: view.label, name: names[view.label] ?? null, state: view.state, version: view.version ?? null, os, tools, toolsError, jobsUnavailable, accounts,
         config: host || ssh.has(view.label),
       };
     }));

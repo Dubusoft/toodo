@@ -10,6 +10,7 @@ import { type ScheduleRow, scheduleRow, type ScheduleSpec } from "./schedule.ts"
 import { githubSummary } from "./github-events.ts";
 import { gatewayView, readGatewayStatus, type GatewayView } from "./gateway-status.ts";
 import { type LaneReport, latestLaneReports } from "./lane-report-store.ts";
+import { readMachineNames } from "./machine-names.ts";
 import { pendingLeadRestart, type LeadRestartRequest } from "./lead-restart.ts";
 import { WAKE_SOURCES, wakeSource, type WakeSource } from "./lead-wakes.ts";
 import { paneRow } from "./panes.ts";
@@ -102,6 +103,8 @@ export type StatusLane = {
 /** One runner's working lanes as `dori status` groups them. `state` is absent for a machine no runner row names. */
 export type LaneGroup = {
   readonly machine: string;
+  /** The name the owner gave the machine; absent when it has none. */
+  readonly name?: string;
   readonly state?: RunnerView["state"];
   /** Not offline, lost or revoked (the same reading as a wait's "@machine offline" mark). */
   readonly online: boolean;
@@ -120,9 +123,10 @@ export const laneGroups = (runners: readonly RunnerView[] | undefined, lanes: St
   const labels = (runners ?? []).map((r) => r.label);
   for (const lane of lanes) if (!labels.includes(laneMachine(lane))) labels.push(laneMachine(lane));
   return labels.map((machine) => {
-    const state = runners?.find((r) => r.label === machine)?.state;
+    const runner = runners?.find((r) => r.label === machine);
+    const state = runner?.state;
     return {
-      machine, ...(state ? { state } : {}), online: state !== undefined && !OFFLINE_STATES.has(state),
+      machine, ...(runner?.name ? { name: runner.name } : {}), ...(state ? { state } : {}), online: state !== undefined && !OFFLINE_STATES.has(state),
       lanes: lanes.filter((lane) => laneMachine(lane) === machine).map((lane) => lane.key),
     };
   });
@@ -131,6 +135,8 @@ export const laneGroups = (runners: readonly RunnerView[] | undefined, lanes: St
 /** One runner as `dori status` shows it. Fields the hub does not track yet are absent and print `-`. */
 export type RunnerView = {
   readonly label: string;
+  /** The name the owner gave the machine (machine-names.ts); absent when it has none. */
+  readonly name?: string;
   readonly state: "connected" | "stale" | "offline" | "lost" | "revoked";
   readonly proto?: number;
   readonly version?: string;
@@ -406,6 +412,8 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
       unsandboxed: (label, os) => (label === LOCAL_RUNNER ? undefined : unsandboxedReason(d.config, label, os)),
       ...(d.runnerDir ? { child: localChildState(d.runnerDir, now) } : {}),
     });
+    const names = readMachineNames(d.config.stateDir);
+    runners = runners.map((r) => (names[r.label] ? { ...r, name: names[r.label] } : r));
   } finally {
     ops.close();
   }
@@ -520,6 +528,9 @@ const RUNNER_WORDS: Readonly<Record<RunnerView["state"], string>> = { connected:
 const CHILD_WORDS: Readonly<Record<Verdict, string>> = { healthy: "정상", stalled: "멈춤", dead: "없음" };
 const LEVEL_WORDS: Readonly<Record<RunnerMachine["level"], string>> = { ok: "정상", alert: "경고", critical: "위험" };
 
+/** A machine as the owner reads it: "Living room Mac [mac-mini]" once it has a name, else its label. */
+const machineTitle = (label: string, name: string | undefined): string => (name ? `${name} [${label}]` : label);
+
 /** "120GB", "8.5GB": free space or memory in GB, one decimal under 10. */
 const gb = (n: number): string => `${n < 10 ? n.toFixed(1) : Math.round(n)}GB`;
 
@@ -544,7 +555,7 @@ export const machineLines = (r: RunnerView): string[] => {
     ...(r.version ? [`버전 ${r.version}`] : []),
   ];
   const os = m?.os ? ` (${m.os})` : "";
-  const first = `- ${level}${r.label}${os}: ${head.join(" · ")}`;
+  const first = `- ${level}${machineTitle(r.label, r.name)}${os}: ${head.join(" · ")}`;
   if (!m) return [first, "  머신 샘플 없음"];
   const known = (n: number | undefined): n is number => n !== undefined && n >= 0;
   const facts = [
@@ -674,7 +685,7 @@ const laneLine = (lane: Lanes[number], progress: number): string => {
 
 /** "▸ local: connected · lanes 2", "▸ mac-mini: offline · no lanes" in the owner's wording: a runner's heading over its lanes. */
 const groupLine = (g: LaneGroup): string =>
-  `▸ ${g.machine}: ${g.state ? RUNNER_WORDS[g.state] : "미확인"} · ${g.lanes.length ? count(g.lanes.length, "레인") : "레인 없음"}`;
+  `▸ ${machineTitle(g.machine, g.name)}: ${g.state ? RUNNER_WORDS[g.state] : "미확인"} · ${g.lanes.length ? count(g.lanes.length, "레인") : "레인 없음"}`;
 
 /** The lanes in runner-group order, each with its group; pages 2.. continue from page 1 in this order. */
 const groupedLanes = (s: Status): { readonly lane: Lanes[number]; readonly group: LaneGroup }[] => {
@@ -807,7 +818,7 @@ export const statusPages = (s: Status): string[] => {
     const line = clip(laneLine(lane, PAGE_PROGRESS), PAGE_LINE_MAX);
     let head = group.machine !== prev ? groupLine(group) : undefined;
     if (chunk.length && size + line.length + 1 + (head ? head.length + 1 : 0) > PAGE_BODY_MAX) { chunks.push(chunk); chunk = []; size = 0; }
-    if (!chunk.length && !head) head = `▸ ${group.machine} 이어서`;
+    if (!chunk.length && !head) head = `▸ ${machineTitle(group.machine, group.name)} 이어서`;
     if (head) { chunk.push(head); size += head.length + 1; }
     chunk.push(line);
     size += line.length + 1;
