@@ -72,19 +72,23 @@ const NAME_SETTLE_MS = 600;
 
 /**
  * The one-line commands for macOS or Linux and for PowerShell, made as soon as the section opens for a free name, and
- * their countdown until the computer connects. They follow the name by themselves: a changed name, once it stays put
- * for a moment, and an expired code get new ones, each asked for once. None is asked for while `finding` where the new
- * computer reaches this server, or when it has nowhere to (`source` null).
+ * their countdown until the computer connects, when `onConnected` is called. They follow the name by themselves: a
+ * changed name, once it stays put for a moment, and an expired code get new ones, each asked for once. None is asked
+ * for while `finding` where the new computer reaches this server, or when it has nowhere to (`source` null).
  */
-function PasteForm({ source, finding, t }: { source: EnrollSource | null; finding: boolean; t: Texts }) {
+function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource | null; finding: boolean; onConnected: () => void; t: Texts }) {
   const issue = useEnrollCode();
   const enrollment = issue.data;
   const now = useNow(enrollment?.expiresAt);
   const machines = useMachines(true, enrollment !== undefined);
   const rows = machines.data?.machines;
   const [label, setLabel] = useState<string | null>(null);
+  // The machines already connected when the last command was asked for: one of them connected is no sign that the
+  // computer the command is for has joined.
+  const [connectedBefore, setConnectedBefore] = useState<readonly string[]>([]);
   const name = (label ?? (rows === undefined ? "" : freeLabel(rows.map((row) => row.label)))).trim();
-  const connected = enrollment !== undefined && (rows ?? []).some((row) => row.label === enrollment.label && row.state === "connected");
+  const connected = enrollment !== undefined && !connectedBefore.includes(enrollment.label) &&
+    (rows ?? []).some((row) => row.label === enrollment.label && row.state === "connected");
   const remaining = enrollment === undefined ? 0 : enrollment.expiresAt - now;
   const current = enrollment !== undefined && enrollment.label === name && remaining > 0;
   const downloadable = source !== null;
@@ -100,6 +104,7 @@ function PasteForm({ source, finding, t }: { source: EnrollSource | null; findin
     asked.current = wanted;
     // The name stays put once a command carries it, even after that computer joins the list.
     setLabel(name);
+    setConnectedBefore((rows ?? []).filter((row) => row.state === "connected").map((row) => row.label));
     issue.mutate({ op: "enroll-code", label: name });
   };
   useEffect(() => {
@@ -107,6 +112,9 @@ function PasteForm({ source, finding, t }: { source: EnrollSource | null; findin
     const timer = setTimeout(make, asked.current === null || enrollment?.label === name ? 0 : NAME_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [wanted]);
+  useEffect(() => {
+    if (connected) onConnected();
+  }, [connected]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     make();
@@ -118,13 +126,11 @@ function PasteForm({ source, finding, t }: { source: EnrollSource | null; findin
       {(issue.isPending || finding || (wanted !== null && issue.error === null)) && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
       {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.remoteNeeded}</p>}
-      {enrollment && commands && (current || connected) && (
+      {enrollment && commands && current && (
         <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">
           {ENROLL_SHELLS.map((shell) => <CommandBlock key={shell} shell={shell} command={commands[shell]} isDisabled={remaining <= 0} t={t} />)}
-          <p role="status" className="text-muted-foreground">
-            {connected ? t.add.connected(enrollment.label) : t.add.expiresIn(minutesSeconds(remaining))}
-          </p>
-          {!connected && remaining > 0 && <p className="text-muted-foreground">{t.add.waiting(enrollment.label)}</p>}
+          <p role="status" className="text-muted-foreground">{t.add.expiresIn(minutesSeconds(remaining))}</p>
+          <p className="text-muted-foreground">{t.add.waiting(enrollment.label)}</p>
           {enrollment.relayError !== null && <p className="break-words text-muted-foreground">{t.add.relayUnavailable(enrollment.relayError)}</p>}
         </div>
       )}
@@ -139,7 +145,7 @@ function PasteForm({ source, finding, t }: { source: EnrollSource | null; findin
  * loopback, the first private address the server found for itself (`useServerAddresses`); with neither there is no
  * command, only a note to turn remote access on.
  */
-function AddMachine() {
+function AddMachine({ onConnected }: { onConnected: () => void }) {
   const t = useMessages().settings.machines;
   const remote = useRemoteAccess(relayHost === null);
   const host = relayHost ?? remote.data?.relayHost ?? null;
@@ -151,12 +157,15 @@ function AddMachine() {
   const finding = !relayKnown || (host === null && loopback(origin) && found.isPending);
   return (
     <div className="flex flex-col gap-3 pt-2">
-      <PasteForm source={source} finding={finding} t={t} />
+      <PasteForm source={source} finding={finding} onConnected={onConnected} t={t} />
     </div>
   );
 }
 
-/** The navigation's Add machine: Add a computer in a dialog of its own, opened on its one-line commands. */
+/**
+ * The navigation's Add machine: Add a computer in a dialog of its own, opened on its one-line commands, which closes by
+ * itself once the new computer connects.
+ */
 export function AddMachineDialog({ onClose }: { onClose: () => void }) {
   const t = useMessages().settings.machines;
   const narrow = useNarrow();
@@ -171,7 +180,7 @@ export function AddMachineDialog({ onClose }: { onClose: () => void }) {
     >
       <DialogHeader title={t.addMachine} onOpenChange={(open) => !open && onClose()} />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 text-sm break-words-keep">
-        <AddMachine />
+        <AddMachine onConnected={onClose} />
       </div>
     </Dialog>
   );

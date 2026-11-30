@@ -57,13 +57,13 @@ function serve(
   return posted;
 }
 
-function renderDialog() {
+function renderDialog(onClose: () => void = () => {}) {
   localStorage.setItem("toodo-locale", "en");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <AddMachineDialog onClose={() => {}} />
+        <AddMachineDialog onClose={onClose} />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -106,6 +106,32 @@ describe("AddMachineDialog", () => {
     const renamed = await within(form).findByLabelText("macOS or Linux (Terminal)", {}, { timeout: 3000 });
     expect(renamed.textContent).toContain("DORI_LABEL='studio'");
     expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }, { op: "enroll-code", label: "studio" }]);
+  });
+
+  it("closes by itself once the computer its command is for connects, and not for a machine connected before", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const enrollment: Enrollment = {
+      label: "computer-2", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: null,
+      relay: true, relayError: null, expiresAt: Date.now() + 10 * 60_000,
+    };
+    const machines: MachineRow[] = [host, { ...host, label: "studio" }];
+    serve(machines, { enrollment, remote: online });
+    const onClose = vi.fn();
+    renderDialog(onClose);
+    const form = await screen.findByRole("form", { name: "Paste a command" });
+
+    // A name already connected gets its command, but that machine being connected does not close the dialog.
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "studio" } });
+    expect((await within(form).findByLabelText("macOS or Linux (Terminal)", {}, { timeout: 3000 })).textContent).toContain("DORI_LABEL='studio'");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "computer-2" } });
+    expect((await within(form).findByLabelText("macOS or Linux (Terminal)", {}, { timeout: 3000 })).textContent).toContain("DORI_LABEL='computer-2'");
+    expect(onClose).not.toHaveBeenCalled();
+    machines.push({ ...host, label: "computer-2" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
   it("without remote access, opened at the server on a private address, makes the command from that address", async () => {

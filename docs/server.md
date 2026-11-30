@@ -966,6 +966,8 @@ command without a toodo.dev account.
   and serves only the `/runner-enroll/` routes below on loopback through it, and runs this server's own bootstrap
   against that. Without a relay uplink the commands download from the page's own address, or, opened on the server's
   loopback, from the first of these addresses; with neither the dialog asks for remote access to be turned on. The
+  dialog closes by itself once the computer its command names connects (a machine already connected when the command
+  was made does not count). The
   runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
   latest state with the last 32 KB of its output (credentials masked) and, for a sign-in,
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,
