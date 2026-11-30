@@ -34,7 +34,9 @@ in a new data directory.
   connector for `https://<handle>.toodo.dev` and serves the tunnel port it points at (see
   [Remote Access through toodo.dev](server.md#remote-access-through-toododev)). The
   journal shows `REMOTE_ACCESS_CONNECTING`, `REMOTE_ACCESS_ONLINE`, and
-  `REMOTE_ACCESS_FAILED` lines.
+  `REMOTE_ACCESS_FAILED` lines. A start that toodo.dev or the network fails (an outage,
+  a `5xx`) logs `REMOTE_ACCESS_RETRY` and is tried again, from 5 s up to every 5 minutes,
+  until toodo.dev answers; once it is back on, the relay uplink dials again at once.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
 `toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.dori/env`,
