@@ -781,9 +781,9 @@ export const launchMergeLane = async (deps: FlowDeps, request: MergeLaneRequest)
   mkdirSync(briefs, { recursive: true });
   const brief = join(briefs, `${key}.md`);
   await Bun.write(brief, mergeLaneBrief(request, worktree));
-  // A refused sandbox (or an allowed unsandboxed run) reaches the owner in the source lane's thread; a notice that could
-  // not be posted is logged, since this path returns only a detail line.
-  const notice = { key, thread: source.thread };
+  // A refused sandbox (or an allowed unsandboxed run) reaches the owner in the source lane's task thread; a notice that
+  // could not be posted is logged, since this path returns only a detail line.
+  const notice = { key, thread: source.thread, ...(source.task !== undefined ? { task: source.task } : {}), title: source.title };
   const logged = (lines: readonly string[]): void => { for (const line of lines) console.error(line); };
   try {
     const { startup, notes } = await launchLane(deps, {
