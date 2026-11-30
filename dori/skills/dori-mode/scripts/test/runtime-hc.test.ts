@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listPanes, readScreen } from "../src/panes.ts";
 import type { Ran } from "../src/run.ts";
-import { ensureHc, HC_MIN_VERSION, hcRuntime } from "../src/runtime/hc.ts";
+import { ensureHc, hcExecutable, HC_MIN_VERSION, hcRuntime } from "../src/runtime/hc.ts";
 import { sessionRuntime } from "../src/runtime/index.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { localPolicy, localRunnerPolicy } from "../src/runner/local-policy.ts";
@@ -129,6 +129,16 @@ test("on Windows ensureHc installs with install.ps1 under Windows PowerShell, an
   const posix = fakeHc();
   await hcRuntime(posix.run, "zsh", "linux").instance();
   expect(posix.calls.slice(1)).toEqual([["hc", "--json", "server", "status"]]);
+});
+
+test("on Windows an hc command runs the installed hc.exe, else herdr-core.exe, by its path; elsewhere and before an install it is hc on the PATH", () => {
+  const env = { LOCALAPPDATA: "C:\\Users\\ana\\AppData\\Local" };
+  const dir = "C:\\Users\\ana\\AppData\\Local\\Programs\\herdr-core";
+  expect(hcExecutable("win32", env, (p) => p === `${dir}\\hc.exe` || p === `${dir}\\herdr-core.exe`)).toBe(`${dir}\\hc.exe`);
+  expect(hcExecutable("win32", env, (p) => p === `${dir}\\herdr-core.exe`)).toBe(`${dir}\\herdr-core.exe`);
+  expect(hcExecutable("win32", env, () => false)).toBe("hc");
+  expect(hcExecutable("linux", env, () => true)).toBe("hc");
+  expect(hcExecutable("darwin", {}, () => true)).toBe("hc");
 });
 
 test("an hc lane opens a terminal running only the shell, types the launch line into it, and is killed and removed on close", async () => {

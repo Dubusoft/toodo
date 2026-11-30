@@ -7,6 +7,7 @@
 // SGR sequences ended by CRLF (trailing blank rows left out); last the cursor put back with `ESC[<row>;<col>H`. For a
 // full-screen app the alternate screen follows (`ESC[?1049h`) in the same shape. The rows are what is kept; the cursor
 // move, once no alternate screen follows it, ends the paint, so the viewer is stopped there instead of after a wait.
+import { spawnArgv } from "./hc.ts";
 import { HC_PANE_PREFIX } from "./types.ts";
 
 /** How long a paint may take to arrive before the viewer is stopped with what it has. */
@@ -106,7 +107,7 @@ export const observeArgv = (pane: string, history: number): string[] =>
   ["hc", "attach", "--observe", "--history", String(history), pane.slice(HC_PANE_PREFIX.length)];
 
 export const spawnObserve: ObserveSpawn = (argv) => {
-  const child = Bun.spawn([...argv], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn(spawnArgv(argv), { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   return { stdout: child.stdout, kill: () => { child.kill(); } };
 };
 

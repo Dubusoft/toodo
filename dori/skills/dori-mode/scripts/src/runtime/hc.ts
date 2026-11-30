@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join, win32 } from "node:path";
 import type { Pane } from "../panes.ts";
 import type { Ran, Runner } from "../run.ts";
@@ -7,7 +8,10 @@ import { HC_PANE_PREFIX, type OpenSpec, type OpenedSession, type SessionRuntime 
 /** The oldest hc the adapter is tested against; an older one is updated before a lane opens on it. */
 export const HC_MIN_VERSION = "0.1.22";
 export const HC_INSTALL_URL = "https://releases.herdr.dev/core/install.sh";
-/** hc's Windows installer: x64 only, no admin, into `%LOCALAPPDATA%\Programs\herdr-core` (HC_WINDOWS_DIR). */
+/**
+ * hc's Windows installer: x64 only, no admin, into `%LOCALAPPDATA%\Programs\herdr-core` (HC_WINDOWS_DIR) as
+ * `herdr-core.exe`, with an `hc.exe` hard link beside it only when no hc was on the PATH.
+ */
 export const HC_WINDOWS_INSTALL_URL = "https://releases.herdr.dev/core/install.ps1";
 const HC_WINDOWS_DIR = ["Programs", "herdr-core"];
 const INSTALL_TIMEOUT_MS = 180_000;
@@ -62,16 +66,22 @@ export const hcInstallCommand = (installed: boolean): string[] =>
   installed ? ["hc", "update"] : ["sh", "-c", `curl -fsSL ${HC_INSTALL_URL} | sh`];
 
 /**
- * On Windows, puts hc's install folder on this process's PATH: the installer adds it to the user's PATH in the
- * registry, which a runner started before the install (or the install it just ran) does not see.
+ * The program an `hc` command runs: on Windows the installer's `hc.exe` (else the `herdr-core.exe` it links to) by its
+ * path when it is there, else `hc` from the PATH. The installer adds its folder to the user's PATH in the registry, which
+ * a runner started before the install (or the install it just ran) does not see, and Bun.spawn looks a bare name up on
+ * the PATH the process started with, whatever it later sets in `process.env`.
  */
-const windowsHcPath = (): void => {
-  const local = process.env.LOCALAPPDATA;
-  if (!local) return;
-  const dir = win32.join(local, ...HC_WINDOWS_DIR);
-  const path = process.env.PATH ?? "";
-  if (!path.split(win32.delimiter).some((entry) => entry.toLowerCase() === dir.toLowerCase())) process.env.PATH = path ? `${dir}${win32.delimiter}${path}` : dir;
+export const hcExecutable = (
+  platform: NodeJS.Platform = process.platform, env: Readonly<Record<string, string | undefined>> = process.env,
+  exists: (path: string) => boolean = existsSync,
+): string => {
+  if (platform !== "win32" || !env.LOCALAPPDATA) return "hc";
+  const dir = win32.join(env.LOCALAPPDATA, ...HC_WINDOWS_DIR);
+  return ["hc.exe", "herdr-core.exe"].map((name) => win32.join(dir, name)).find((path) => exists(path)) ?? "hc";
 };
+
+/** `argv` as it is spawned: an `hc` command runs hcExecutable, anything else as it is. */
+export const spawnArgv = (argv: readonly string[]): string[] => (argv[0] === "hc" ? [hcExecutable(), ...argv.slice(1)] : [...argv]);
 
 /**
  * Makes sure hc is on this host at HC_MIN_VERSION or later: a missing hc is installed with the release installer
@@ -80,7 +90,6 @@ const windowsHcPath = (): void => {
  */
 export const ensureHc = async (run: Runner, platform: NodeJS.Platform = process.platform): Promise<string> => {
   const windows = platform === "win32";
-  if (windows) windowsHcPath();
   let version = await hcVersion(run);
   if (version === undefined) {
     await run(windows
