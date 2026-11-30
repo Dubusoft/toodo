@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { displayTime } from "./display-time.ts";
 import { cacheNoteLines, type QuotaCacheNote } from "./quota-presentation.ts";
+import { doriBun } from "./run.ts";
 
 /** The subset of pi-quota's ProviderResult this module reads. */
 export type QuotaResult = {
@@ -121,8 +122,12 @@ export const NO_CLAUDE = "QUOTA | no Claude subscription usage reported";
 /** A Claude usage read: pi-quota's results plus its formatted text, and where a cached read came from (quota-cache.ts). */
 export type UsageLookup = (signal: AbortSignal) => Promise<{ readonly results: readonly QuotaResult[]; readonly text: string; readonly cache?: QuotaCacheNote }>;
 
-/** pi-quota through senpi's native auth storage (omo's accounts, no session or model turn). */
-export const lookupQuotaResults = (agentDir = join(homedir(), ".omo", "agent")): UsageLookup => async (signal) => {
+type Looked = Awaited<ReturnType<UsageLookup>>;
+
+const DEFAULT_AGENT_DIR = join(homedir(), ".omo", "agent");
+
+/** pi-quota through senpi's native auth storage (omo's accounts, no session or model turn), in this process. */
+const lookupHere = async (agentDir: string, signal: AbortSignal): Promise<Looked> => {
   const { ModelRuntime, ModelRegistry } = await import("@code-yeongyu/senpi");
   const { lookupQuota } = await import("pi-quota");
   signal.throwIfAborted();
@@ -135,6 +140,27 @@ export const lookupQuotaResults = (agentDir = join(homedir(), ".omo", "agent")):
   });
   return lookupQuota(new ModelRegistry(runtime, runtime.authStorage), signal);
 };
+
+/** lookupHere under `bun`, by running this file, which prints the lookup as JSON. */
+const lookupUnder = async (bun: string, agentDir: string, signal: AbortSignal): Promise<Looked> => {
+  const child = Bun.spawn([bun, import.meta.path, agentDir], { stdin: "ignore", stdout: "pipe", stderr: "pipe", signal });
+  const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  signal.throwIfAborted();
+  if (code !== 0) throw new Error(`quota lookup under ${bun} failed (exit ${code}): ${err.trim().split("\n").slice(-3).join("\n")}`);
+  return JSON.parse(out) as Looked;
+};
+
+/**
+ * pi-quota's read of omo's accounts. A Toodo release runs the supervisor inside the `toodo` binary, whose runtime does
+ * not resolve a package's entry point (package.json `main`/`exports`) from dori-src's node_modules, so senpi and
+ * pi-quota cannot load there: when this process is not the bun Dori's CLI runs with, the lookup runs under that bun.
+ */
+export const lookupQuotaResults = (agentDir = DEFAULT_AGENT_DIR): UsageLookup => async (signal) => {
+  const bun = doriBun();
+  return bun === process.execPath ? lookupHere(agentDir, signal) : lookupUnder(bun, agentDir, signal);
+};
+
+if (import.meta.main) console.log(JSON.stringify(await lookupHere(process.argv[2] ?? DEFAULT_AGENT_DIR, AbortSignal.timeout(60_000))));
 
 /** pi-quota's text, the Claude usage when a Claude account answered, and the Claude accounts left out. */
 export type UsageRead = { readonly text: string; readonly usage?: ClaudeUsage; readonly skipped: readonly ClaudeSkip[]; readonly cache?: QuotaCacheNote };
