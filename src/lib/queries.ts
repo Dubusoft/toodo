@@ -181,7 +181,7 @@ export function useReorderChatChannels() {
   });
 }
 
-/** Deletes a channel; its threads and messages move to the default room. */
+/** Deletes a channel with its threads and messages. */
 export function useDeleteChatChannel() {
   const queryClient = useQueryClient();
   return useMutation({

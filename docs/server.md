@@ -483,8 +483,8 @@ messages and answers them.
 **Channels and threads.** The chat has channels, starting with `#general` (channel 1,
 which holds the messages of versions before channels), and threads under each channel.
 People add, rename, and delete channels in the web app, and the agent adds them too. The
-default room can be renamed but not deleted; deleting another channel moves its threads to
-the default room and keeps its own messages there in an archived thread named after it.
+default room can be renamed but not deleted; deleting another channel deletes its threads
+and messages with it, attachments included, for good.
 Threads are opened by the agent (Dori opens one per task it works on) and, for a listed
 task without one, by opening the task in the chat; the web app has no form to start one.
 A thread may follow a task, and the task's

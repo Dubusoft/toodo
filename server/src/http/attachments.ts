@@ -68,12 +68,17 @@ export async function upload(services: Services, uploader: ChatAuthor, name: str
   const { storage } = services;
   try {
     const created = createChatAttachment(storage.db, { fileKey: key, uploader, name: kept, contentType: type, size }, storage.now());
-    for (const stale of removeStaleChatAttachments(storage.db, storage.now() - UNSENT_FOR)) remove(join(dir, stale));
+    removeAttachmentFiles(services, removeStaleChatAttachments(storage.db, storage.now() - UNSENT_FOR));
     return json(201, attachment(created));
   } catch (failure) {
     remove(path);
     return failed(commandError(failure));
   }
+}
+
+/** Removes the bytes stored under `keys`, of attachments the database no longer keeps. */
+export function removeAttachmentFiles(services: Services, keys: readonly string[]): void {
+  for (const key of keys) remove(join(services.attachmentDir, key));
 }
 
 export function send(services: Services, id: ChatAttachmentId): Response {

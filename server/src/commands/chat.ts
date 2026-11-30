@@ -185,12 +185,11 @@ export const updateChatChannel: Command<"updateChatChannel"> = command((storage,
 export const reorderChatChannels: Command<"reorderChatChannels"> = command((storage, ids) =>
   channels.reorderChatChannels(storage.db, channelOrder(ids)).map(channel));
 
-/** Deletes a channel other than the default room; its threads and messages move to the
- * default room. */
-export const deleteChatChannel: Command<"deleteChatChannel"> = command((storage, id) => {
-  channels.deleteChatChannel(storage.db, chatChannelId(id), storage.now());
-  return null;
-});
+/** Deletes a channel other than the default room with its threads and messages. Returns the
+ * keys of the deleted attachments' bytes, which the caller removes. */
+export const deleteChatChannel: (storage: Storage, ...args: Args<"deleteChatChannel">) => string[] = command(
+  (storage, id) => channels.deleteChatChannel(storage.db, chatChannelId(id)),
+);
 
 /** The threads `filter` selects, the latest active first. */
 export const listChatThreads: Command<"listChatThreads"> = command((storage, filter) =>

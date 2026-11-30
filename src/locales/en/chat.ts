@@ -61,8 +61,8 @@ export const chat = {
   reopenThread: "Reopen thread",
   archiveThread: "Archive thread",
   confirmDeleteChannel: (channel: string) => `Delete #${channel}?`,
-  deleteChannelExplanation: (room: string, channel: string) =>
-    `Its threads move to #${room}, and the messages posted in #${channel} itself are kept there in an archived thread named #${channel}. Nothing is lost, but the channel cannot be brought back.`,
+  deleteChannelExplanation: (channel: string) =>
+    `Every thread and message in #${channel}, with their attachments, is deleted with it. This cannot be undone.`,
   deleting: "Deleting...",
   deleteChannel: "Delete channel",
   rename: "Rename",

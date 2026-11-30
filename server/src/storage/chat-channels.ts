@@ -128,37 +128,29 @@ export function updateChatChannel(db: Database, id: ChatChannelId, edit: Channel
 }
 
 /**
- * Deletes a channel other than the default room, keeping what was said in it: its threads
- * move to the default room, and its own messages, if any, into an archived thread there named
- * after it (`#<name>`), which keeps how far people read them.
+ * Deletes a channel other than the default room with everything said in it: its threads, its
+ * own messages and those of its threads, with their actions, choices, and attachments. A
+ * message elsewhere that named one of them as its reply or report keeps nothing of it.
+ * Returns the keys the deleted attachments' bytes are stored under, for removing them.
  */
-export function deleteChatChannel(db: Database, id: ChatChannelId, at: number): void {
-  db.transaction(() => {
+export function deleteChatChannel(db: Database, id: ChatChannelId): string[] {
+  return db.transaction(() => {
     if (id === FIRST_CHANNEL) {
       throw new StorageError({ kind: "chat_channel_permanent", channel: id });
     }
-    const row = db
-      .query<{ name: string; read_id: number }, [number]>("SELECT name, read_id FROM chat_channels WHERE id = ?1")
-      .get(id);
-    if (row === null) {
-      throw new StorageError({ kind: "chat_channel_not_found", channel: id });
-    }
-    const own = db
-      .query<{ 1: number }, [number]>("SELECT 1 FROM chat_messages WHERE channel_id = ?1 AND thread_id IS NULL LIMIT 1")
-      .get(id);
-    if (own !== null) {
-      const kept = Number(
-        db.run(
-          `INSERT INTO chat_threads (channel_id, title, status, created_at, closed_at, archived_at, read_id)
-           VALUES (?1, ?2, 'archived', ?3, ?3, ?3, ?4)`,
-          [FIRST_CHANNEL, `#${row.name}`, at, row.read_id],
-        ).lastInsertRowid,
-      );
-      db.run("UPDATE chat_messages SET thread_id = ?2 WHERE channel_id = ?1 AND thread_id IS NULL", [id, kept]);
-    }
-    db.run("UPDATE chat_threads SET channel_id = ?2 WHERE channel_id = ?1", [id, FIRST_CHANNEL]);
-    db.run("UPDATE chat_messages SET channel_id = ?2 WHERE channel_id = ?1", [id, FIRST_CHANNEL]);
+    channelExists(db, id);
+    const gone = `SELECT id FROM chat_messages WHERE channel_id = ?1
+       OR thread_id IN (SELECT id FROM chat_threads WHERE channel_id = ?1)`;
+    const files = db
+      .query<{ file_key: string }, [number]>(`SELECT file_key FROM chat_attachments WHERE message_id IN (${gone})`)
+      .all(id)
+      .map((row) => row.file_key);
+    db.run(`UPDATE chat_messages SET handled_reply_id = NULL WHERE handled_reply_id IN (${gone})`, [id]);
+    db.run(`UPDATE task_events SET report_id = NULL WHERE report_id IN (${gone})`, [id]);
+    db.run(`DELETE FROM chat_messages WHERE id IN (${gone})`, [id]);
+    db.run("DELETE FROM chat_threads WHERE channel_id = ?1", [id]);
     db.run("DELETE FROM chat_channels WHERE id = ?1", [id]);
+    return files;
   })();
 }
 

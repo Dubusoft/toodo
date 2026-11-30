@@ -62,8 +62,8 @@ export const chat: Partial<Messages["chat"]> = {
   reopenThread: "스레드 다시 열기",
   archiveThread: "스레드 보관",
   confirmDeleteChannel: (channel) => `#${channel} 채널을 삭제할까요?`,
-  deleteChannelExplanation: (room, channel) =>
-    `스레드는 #${room} 채널로 옮겨집니다. #${channel} 채널에 직접 올린 메시지는 그곳의 #${channel} 스레드에 보관됩니다. 스레드와 메시지는 그대로 남지만 삭제한 채널은 복구할 수 없습니다.`,
+  deleteChannelExplanation: (channel) =>
+    `#${channel} 채널의 스레드와 메시지, 첨부 파일도 모두 함께 삭제됩니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
   deleting: "삭제 중...",
   deleteChannel: "채널 삭제",
   rename: "이름 변경",

@@ -214,39 +214,41 @@ describe("chat channels and threads", () => {
     expect(names()).toEqual(["work", "ops", "general", "docs"]);
   });
 
-  test("deleting a channel moves its threads and messages to the default room", () => {
+  test("deleting a channel deletes its threads and messages with it", () => {
     const db = openMemoryDatabase();
     const ship = taskId(insertTask(db, insertWorkspace(db, "toodo"), "Ship"));
     const work = createChatChannel(db, "work", 100);
     const here: ChatPlace = { kind: "channel", id: work.id };
-    const read = reply(db, { place: here, body: "Read" });
-    markChatRead(db, here, read.id);
-    const unread = reply(db, { place: here, body: "Unread" });
+    const file = createChatAttachment(db, { fileKey: "k-shot", uploader: "user", name: "shot.png", contentType: "image/png", size: 3 }, 100);
+    const own = postUserMessage(db, { place: here, body: "Own", clientId: "c1", attachments: [file.id] }, 100);
     const thread = createChatThread(db, { channel: work.id, title: "Deploy", task: ship }, 100);
-    const inThread = reply(db, { place: { kind: "thread", id: thread.id }, body: "In thread" });
+    const inThread = reply(db, { place: { kind: "thread", id: thread.id }, body: "In thread", actions: yesNo() });
+    chooseChatAction(db, { message: inThread.id, key: "yes", clientId: "c2" }, 100);
+    // A person's message in the default room that the agent answered in the deleted channel.
+    const asked = say(db, GENERAL, "Status?", "c3");
+    ackChatMessages(db, [asked.id], 100);
+    const answer = reply(db, { place: here, body: "Answered" });
+    markChatHandled(db, { message: asked.id, reply: answer.id, task: null }, 100);
+    const stays = createChatThread(db, { channel: FIRST_CHANNEL, title: "Stays", task: null }, 100);
+    const count = (table: string) => (db.query(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-    deleteChatChannel(db, work.id, 300);
+    expect(deleteChatChannel(db, work.id)).toEqual(["k-shot"]);
 
     expect(listChatChannels(db).map((c) => c.name)).toEqual(["general"]);
-    const threads = listChatThreads(db, { archived: true });
-    const kept = threads.find((t) => t.title === "#work");
-    expect(kept).toMatchObject({ channelId: FIRST_CHANNEL, status: "archived", archivedAt: 300, taskId: null, unread: 1 });
-    expect(allMessages(db, { kind: "thread", id: kept!.id }).map((m) => m.id)).toEqual([read.id, unread.id]);
-    // The task's thread keeps its id, so the agent's ref to it still works.
-    expect(threads.find((t) => t.id === thread.id)).toMatchObject({ channelId: FIRST_CHANNEL, taskId: ship });
-    expect(allMessages(db, { kind: "thread", id: thread.id }).map((m) => m.id)).toEqual([inThread.id]);
-    expect(allMessages(db, GENERAL)).toEqual([]);
+    expect(listChatThreads(db, { archived: true }).map((t) => t.id)).toEqual([stays.id]);
+    expect(allMessages(db).map((m) => m.id)).toEqual([asked.id]);
+    expect([own.id, inThread.id, answer.id].filter((id) => allMessages(db).some((m) => m.id === id))).toEqual([]);
+    expect([count("chat_attachments"), count("chat_actions"), count("chat_choices")]).toEqual([0, 0, 0]);
+    expect(db.query("SELECT rowid FROM chat_search WHERE chat_search MATCH 'Own'").all()).toEqual([]);
+    expect(db.query("SELECT handled_reply_id FROM chat_messages WHERE id = ?1").get(asked.id)).toEqual({ handled_reply_id: null });
+    // The task no longer has a thread, so it can open a new one.
+    expect(createChatThread(db, { channel: FIRST_CHANNEL, title: "Ship", task: ship }, 200).taskId).toBe(ship);
 
-    // A channel without messages of its own leaves no thread behind.
-    const quiet = createChatChannel(db, "quiet", 100);
-    deleteChatChannel(db, quiet.id, 300);
-    expect(listChatThreads(db, { archived: true }).filter((t) => t.title === "#quiet")).toEqual([]);
-
-    expect(failure(() => deleteChatChannel(db, FIRST_CHANNEL, 300))).toEqual({
+    expect(failure(() => deleteChatChannel(db, FIRST_CHANNEL))).toEqual({
       kind: "chat_channel_permanent",
       channel: FIRST_CHANNEL,
     });
-    expect(failure(() => deleteChatChannel(db, work.id, 300))).toEqual({
+    expect(failure(() => deleteChatChannel(db, work.id))).toEqual({
       kind: "chat_channel_not_found",
       channel: work.id,
     });

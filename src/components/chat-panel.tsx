@@ -1366,19 +1366,8 @@ export function ThreadActions({ thread }: { thread: ChatThread }) {
   );
 }
 
-/**
- * Asks before deleting a channel, saying where what was said in it goes: its threads to the
- * default room, its own messages into an archived thread there named after it.
- */
-function DeleteChannelDialog({
-  channel,
-  defaultRoom,
-  onClose,
-}: {
-  channel: ChatChannel;
-  defaultRoom: string;
-  onClose: () => void;
-}) {
+/** Asks before deleting a channel, saying that its threads and messages go with it for good. */
+function DeleteChannelDialog({ channel, onClose }: { channel: ChatChannel; onClose: () => void }) {
   const { locale, m } = useI18n();
   const remove = useDeleteChatChannel();
   useCloseOnBack(true, () => close());
@@ -1390,7 +1379,7 @@ function DeleteChannelDialog({
       <DialogHeader title={m.chat.confirmDeleteChannel(channel.name)} onOpenChange={(open) => !open && close()} />
       <div className="flex flex-col gap-2 py-3 text-sm">
         <p>
-          {m.chat.deleteChannelExplanation(defaultRoom, channel.name)}
+          {m.chat.deleteChannelExplanation(channel.name)}
         </p>
         {remove.isError && (
           <p role="alert" className="text-xs break-words-keep text-destructive">
@@ -1421,11 +1410,9 @@ function DeleteChannelDialog({
 /** Renames, deletes, or mutes the shown channel; the default room is never deleted. */
 function ChannelActions({
   channel,
-  defaultRoom,
   onRename,
 }: {
   channel: ChatChannel;
-  defaultRoom: string;
   onRename: () => void;
 }) {
   const m = useMessages();
@@ -1453,7 +1440,7 @@ function ChannelActions({
         changesData
         onClick={() => updateChannel.mutate({ id: channel.id, edit: { push: !channel.push } })}
       />
-      {deleting && <DeleteChannelDialog channel={channel} defaultRoom={defaultRoom} onClose={() => setDeleting(false)} />}
+      {deleting && <DeleteChannelDialog channel={channel} onClose={() => setDeleting(false)} />}
     </>
   );
 }
@@ -1466,7 +1453,6 @@ function PlaceHeader({
   channel,
   thread,
   threadLabel,
-  defaultRoom,
   waiting,
   onBack,
   onClose,
@@ -1476,7 +1462,6 @@ function PlaceHeader({
   channel: ChatChannel | undefined;
   thread: ChatThread | undefined;
   threadLabel: string;
-  defaultRoom: string;
   /** The threads other than the shown one that wait on an answer, the longest waiting first. */
   waiting: readonly ChatThread[];
   onBack: () => void;
@@ -1576,7 +1561,6 @@ function PlaceHeader({
         channel !== undefined && (
           <ChannelActions
             channel={channel}
-            defaultRoom={defaultRoom}
             onRename={() => {
               rename.reset();
               setRenaming(true);
@@ -1888,7 +1872,6 @@ function ChatPanel({
                 channel={channel}
                 thread={thread}
                 threadLabel={threadLabel}
-                defaultRoom={defaultRoom}
                 waiting={waiting.filter((candidate) => candidate.id !== selection.thread)}
                 onBack={() => setListShown(true)}
                 onClose={onClose}
