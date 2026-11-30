@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { compareVersions, PACKAGE } from "../../../../../server/src/commands/updates.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { HOST_UNIT } from "./host-runtimes.ts";
 import type { Runner } from "./run.ts";
@@ -249,26 +250,83 @@ const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev
   return list.find((release) => !release.draft && release.tag_name !== undefined && tag.test(release.tag_name))?.tag_name;
 };
 
+/** The version the release bundle's toodo prints (`toodo <version>`), undefined when it prints none. */
+export const bundleVersion = async (run: Runner, bundle: string): Promise<string | undefined> =>
+  /^toodo (\S+)$/.exec((await run([join(bundle, "bin", "toodo"), "--version"], { timeoutMs: 10_000 })).out.trim())?.[1];
+
+/** What a release update does from the new source once the bundle is current: the refreshes, config.json, the runners. */
+const settle = async (s: UpdateSteps): Promise<number> => {
+  s.refreshSandbox();
+  s.refreshBootPrep();
+  await s.migrateConfig();
+  await s.upgradeRunners();
+  return s.finish(0);
+};
+
 /**
- * `dori update` of a release install: when `releases` has a newer tag than the bundle's `toodo --version` (or `force`),
- * runs that release's install.sh, which installs (Dori included) the bundle over the old one and restarts the service
- * with the new supervisor; then migrates config.json and upgrades the runners from the new source, as a checkout does.
+ * The global npm prefix whose `@dubusoft/toodo` is `version`, i.e. the npm install `toodo init` copied this bundle from;
+ * undefined when npm is missing or its global package is absent or another version (an install.sh install).
+ */
+export const npmPrefixOf = async (d: UpdateDeps, version: string): Promise<string | undefined> => {
+  const r = await d.run(["npm", "prefix", "-g"], { timeoutMs: 30_000 });
+  const prefix = r.code === 0 ? r.out.trim().split("\n")[0] : undefined;
+  if (!prefix) return undefined;
+  const manifest = join(prefix, "lib", "node_modules", ...PACKAGE.split("/"), "package.json");
+  if (!existsSync(manifest)) return undefined;
+  return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown }).version === version ? prefix : undefined;
+};
+
+/**
+ * The release update of an npm install: installs the newest version of the npm dist-tag (`dev` for `branch` dev, else
+ * `latest`) globally and runs its `toodo init`, as `toodo update` does, so the npm package and the bundle stay one
+ * version. A dist-tag that is not newer than `current` installs nothing unless `force`.
+ */
+const updateNpm = async (
+  d: UpdateDeps, branch: "main" | "dev", force: boolean, current: string, prefix: string, noService: boolean, s: UpdateSteps,
+): Promise<number> => {
+  const tag = branch === "dev" ? "dev" : "latest";
+  const viewed = await d.run(["npm", "view", `${PACKAGE}@${tag}`, "version"], { timeoutMs: 60_000 });
+  const target = viewed.code === 0 ? viewed.out.trim() : "";
+  if (compareVersions(target, current) === null) {
+    d.log(`UPDATE_FAILED npm view ${PACKAGE}@${tag} version: ${(viewed.err || viewed.out).trim().split("\n")[0] || "no version"}`);
+    return 1;
+  }
+  if (!force && (compareVersions(target, current) ?? 0) <= 0) {
+    d.log(`UP_TO_DATE npm ${PACKAGE}@${current}${target === current ? "" : ` (${tag} is ${target})`}`);
+    return settle(s);
+  }
+  const spec = `${PACKAGE}@${target}`;
+  const installed = await d.run(["npm", "install", "-g", spec], { timeoutMs: 600_000 });
+  if (installed.code !== 0) {
+    d.log(`UPDATE_FAILED npm install -g ${spec} exited ${installed.code}: ${(installed.err || installed.out).trim().split("\n").at(-1)}`);
+    return 1;
+  }
+  const init = await d.run([join(prefix, "bin", "toodo"), "init", ...(noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
+  for (const line of `${init.out}${init.err}`.trim().split("\n").slice(-12)) d.log(`  ${line}`);
+  if (init.code !== 0) { d.log(`UPDATE_FAILED toodo init of ${spec} exited ${init.code}`); return 1; }
+  d.log(`UPDATED release v${current} -> v${target}`);
+  s.changed.push(`release v${current}..v${target}`);
+  return settle(s);
+};
+
+/**
+ * `dori update` of a release install. An npm install (npmPrefixOf) updates through npm (updateNpm). Otherwise, when
+ * `releases` has a newer tag than the bundle's `toodo --version` (or `force`), it runs that release's install.sh, which
+ * installs (Dori included) the bundle over the old one and restarts the service with the new supervisor; then migrates
+ * config.json and upgrades the runners from the new source, as a checkout does.
  */
 const updateRelease = async (
   d: UpdateDeps, branch: "main" | "dev", force: boolean, release: NonNullable<UpdateOptions["release"]>, s: UpdateSteps,
 ): Promise<number> => {
-  const toodo = join(release.bundle, "bin", "toodo");
-  const current = /^toodo (\S+)$/.exec((await d.run([toodo, "--version"], { timeoutMs: 10_000 })).out.trim())?.[1];
-  if (current === undefined) { d.log(`UPDATE_FAILED ${toodo} --version printed no version`); return 1; }
+  const current = await bundleVersion(d.run, release.bundle);
+  if (current === undefined) { d.log(`UPDATE_FAILED ${join(release.bundle, "bin", "toodo")} --version printed no version`); return 1; }
+  const prefix = await npmPrefixOf(d, current);
+  if (prefix !== undefined) return updateNpm(d, branch, force, current, prefix, release.noService === true, s);
   const tag = await releaseTag(d, release.releases, branch);
   if (tag === undefined) { d.log(`UPDATE_FAILED found no ${branch === "dev" ? "release or prerelease" : "release"} at ${release.releases}`); return 1; }
   if (tag === `v${current}` && !force) {
     d.log(`UP_TO_DATE release ${tag}`);
-    s.refreshSandbox();
-    s.refreshBootPrep();
-    await s.migrateConfig();
-    await s.upgradeRunners();
-    return s.finish(0);
+    return settle(s);
   }
   const work = mkdtempSync(join(tmpdir(), "dori-update-"));
   try {
@@ -283,10 +341,6 @@ const updateRelease = async (
   }
   d.log(`UPDATED release v${current} -> ${tag}`);
   s.changed.push(`release v${current}..${tag}`);
-  s.refreshSandbox();
-  s.refreshBootPrep();
-  await s.migrateConfig();
-  await s.upgradeRunners();
-  return s.finish(0);
+  return settle(s);
 };
 

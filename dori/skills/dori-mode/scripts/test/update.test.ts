@@ -249,12 +249,26 @@ test("a branch that cannot fast-forward stops and restores the checkout", async 
 
 describe("a release install", () => {
   const RELEASES = "https://github.com/Dubusoft/toodo/releases";
-  /** A bundle whose toodo is `installed`; curl answers `latest` with the release page of `newest` and fetches install.sh. */
-  const releaseUpdate = (installed: string, newest: string) => {
+  /**
+   * A bundle whose toodo is `installed`; curl answers `latest` with the release page of `newest` and fetches install.sh.
+   * npm's global prefix is <dir>/npm, holding @dubusoft/toodo `npmPackage` when set; its dist-tags have `newest`.
+   */
+  const releaseUpdate = (installed: string, newest: string, branch: "main" | "dev" = "main", npmPackage?: string) => {
     const bundle = join(dir, "bundle");
     mkdirSync(join(bundle, "bin"), { recursive: true });
     writeFileSync(join(bundle, "bin", "toodo"), `#!/bin/sh\necho toodo ${installed}\n`, { mode: 0o755 });
+    const prefix = join(dir, "npm");
+    if (npmPackage !== undefined) {
+      mkdirSync(join(prefix, "lib", "node_modules", "@dubusoft", "toodo"), { recursive: true });
+      writeFileSync(join(prefix, "lib", "node_modules", "@dubusoft", "toodo", "package.json"), JSON.stringify({ name: "@dubusoft/toodo", version: npmPackage }));
+    }
     const recording: Runner = async (argv, opts) => {
+      if (argv[0] === "npm" || argv[0] === join(prefix, "bin", "toodo")) {
+        calls.push(argv.join(" "));
+        if (argv[1] === "prefix") return { code: 0, out: `${prefix}\n`, err: "" };
+        if (argv[1] === "view") return { code: 0, out: `${newest.replace(/^v/, "")}\n`, err: "" };
+        return { code: 0, out: argv[1] === "init" ? "Toodo is running\n" : "", err: "" };
+      }
       if (argv[0] === "curl" || argv[0] === "bash") {
         calls.push(argv.join(" "));
         if (argv.includes("%{url_effective}")) return { code: 0, out: `${RELEASES}/tag/${newest}`, err: "" };
@@ -265,7 +279,7 @@ describe("a release install", () => {
       return run(argv, opts);
     };
     return updateInstall({ run: recording, sleep: async () => undefined, log: (l) => lines.push(l) },
-      { packageDir: pkg, branch: "main", force: false, release: { bundle, releases: RELEASES } });
+      { packageDir: pkg, branch, force: false, release: { bundle, releases: RELEASES } });
   };
 
   test("is told apart from a checkout by the toodo binary beside dori-src and no git", () => {
@@ -304,5 +318,29 @@ describe("a release install", () => {
     expect(calls).toContainEqual(expect.stringMatching(/^bash \S+\/install\.sh --version v2\.0\.1$/));
     expect(lines).toContain("UPDATED release v2.0.0 -> v2.0.1");
     expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: release v2.0.0..v2.0.1; failed: none");
+  });
+
+  test("installed from npm, updates through npm to its dist-tag and runs that version's toodo init", async () => {
+    expect(await releaseUpdate("2.0.1-dev.290", "2.0.1-dev.292", "dev", "2.0.1-dev.290")).toBe(0);
+    expect(calls).toEqual([
+      "npm prefix -g",
+      "npm view @dubusoft/toodo@dev version",
+      "npm install -g @dubusoft/toodo@2.0.1-dev.292",
+      `${join(dir, "npm", "bin", "toodo")} init`,
+    ]);
+    expect(lines).toContain("UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292");
+    expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: release v2.0.1-dev.290..v2.0.1-dev.292; failed: none");
+  });
+
+  test("installed from npm, never moves to a dist-tag older than the running version", async () => {
+    expect(await releaseUpdate("2.0.1-dev.290", "1.11.0", "main", "2.0.1-dev.290")).toBe(0);
+    expect(lines).toContain("UP_TO_DATE npm @dubusoft/toodo@2.0.1-dev.290 (latest is 1.11.0)");
+    expect(calls.some((c) => c.startsWith("npm install"))).toBe(false);
+  });
+
+  test("a global npm package of another version is not this install: install.sh updates it", async () => {
+    expect(await releaseUpdate("2.0.0", "v2.0.1", "main", "1.11.0")).toBe(0);
+    expect(calls).toContainEqual(expect.stringMatching(/^bash \S+\/install\.sh --version v2\.0\.1$/));
+    expect(calls.some((c) => c.startsWith("npm install"))).toBe(false);
   });
 });
