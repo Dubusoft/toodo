@@ -193,16 +193,38 @@ function deviceLabel(label: string): DeviceLabel | Response {
   }
 }
 
-/** Starts the sign-in of a browser without a token: its code and the commands that approve it. */
+/** `429` for an address that started too many sign-ins within `ATTEMPT_WINDOW_MS`. */
+function tooManySignIns(waitMs: number): Response {
+  const seconds = Math.ceil(waitMs / 1000);
+  return text(429, `Toodo API: too many sign-ins were started from this address. Wait ${seconds} seconds, then show a new command on the sign-in screen.\n`, {
+    "retry-after": String(seconds),
+  });
+}
+
+/** Starts the sign-in of a browser without a token: its code and the commands that approve it.
+ * `peer` is refused while locked out for wrong tokens or after `starts` counted too many starts. */
 export function startSignIn(
+  attempts: FailedAttempts,
+  starts: FailedAttempts,
   signIns: SignIns,
   body: string,
   platform: SignInPlatform,
   commands: (code: string) => SignInCommands,
+  peer: string,
 ): Response {
+  const locked = attempts.lockedOut(peer);
+  if (locked !== null) return tooMany("API", locked);
+  const crowded = starts.lockedOut(peer);
+  if (crowded !== null) return tooManySignIns(crowded);
+  starts.record(peer);
   const asked = deviceRequest(body);
   if (asked instanceof Response) return asked;
-  const issued = signIns.issue(asked);
+  const issued = signIns.issue(asked, peer);
+  // Full because of other addresses' waiting sign-ins, not this caller's doing, so `503`: they
+  // free up as they expire, and the screen may ask again then.
+  if (issued === null) {
+    return text(503, "Toodo API: too many sign-ins are waiting for approval. Try again in a minute.\n", { "retry-after": "60" });
+  }
   return json(201, { ...issued, platform, commands: commands(issued.code) });
 }
 

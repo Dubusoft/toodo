@@ -28,6 +28,9 @@ import type { Services } from "./services.ts";
 import * as schedules from "./supervisor-schedules.ts";
 import { SupervisorStatusFeed } from "./supervisor-status.ts";
 
+/** The sign-ins one address may start per minute. */
+const SIGN_IN_STARTS_PER_MINUTE = 20;
+
 export type RouterOptions = {
   readonly services: Services;
   readonly webToken: string;
@@ -145,6 +148,8 @@ export function createHandler(options: RouterOptions): Handler {
     attempts: new FailedAttempts(),
   };
   const signIns = new SignIns();
+  // Every start counts, so one address cannot flood sign-ins even with bodies that fail.
+  const signInStarts = new FailedAttempts(SIGN_IN_STARTS_PER_MINUTE);
   const platform = serverPlatform();
   const commands = (code: string) => signInCommands(code, options.signIn.origin(), options.signIn.webTokenFile);
   const supervisorStatus = new SupervisorStatusFeed();
@@ -229,7 +234,7 @@ export function createHandler(options: RouterOptions): Handler {
       if (body === null) return text(413, `Toodo API: a sign-in request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
       if (pathname === "/api/sign-in/account") return devices.accountSignIn(gate, remoteBridge, body, connection.peer);
       return pathname === "/api/sign-in"
-        ? devices.startSignIn(signIns, body, platform, commands)
+        ? devices.startSignIn(gate.attempts, signInStarts, signIns, body, platform, commands, connection.peer)
         : devices.collectSignIn(services, signIns, body);
     }
     if (pathname === "/api/pairing" || pathname === "/api/pairing/redeem") return devices.pairingGone();

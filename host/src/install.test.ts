@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
 import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, update } from "./install.ts";
@@ -136,6 +137,14 @@ describe("init", () => {
     });
     expect(readFileSync(join(p.config, "data-dir"), "utf8")).toBe(`${data()}\n`);
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47998`);
+    expect(lines.some((line) => line.includes(PLAIN_HTTP_WARNING))).toBe(false);
+  });
+
+  test("warns about plain HTTP when it listens beyond loopback", async () => {
+    const lines: string[] = [];
+    const d = doriDeps(() => undefined, lines, []);
+    expect(await init(d, ["--no-service", "--no-mcp", "--listen", "0.0.0.0:47997", "--data-dir", join(home, "data")])).toBe(0);
+    expect(lines.some((line) => line.includes(PLAIN_HTTP_WARNING))).toBe(true);
   });
 });
 

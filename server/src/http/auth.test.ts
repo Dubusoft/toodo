@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { deviceId } from "../domain/device.ts";
-import { ATTEMPT_WINDOW_MS, bearer, FailedAttempts, MAX_FAILURES, peerAddress, readOnlyAllows, sameSecret, tokenHash, tooMany } from "./auth.ts";
+import { ATTEMPT_WINDOW_MS, bearer, FailedAttempts, mainPortClient, MAX_FAILURES, peerAddress, readOnlyAllows, sameSecret, tokenHash, tooMany } from "./auth.ts";
 import { READ_COMMANDS } from "./rpc.ts";
 
 const PHONE = "192.168.1.2";
@@ -50,6 +50,23 @@ describe("failed attempts", () => {
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("2");
     expect(await response.text()).toContain("too many requests");
+  });
+});
+
+describe("main port client", () => {
+  test("a loopback peer with a proxy header is the remote client the header names", () => {
+    for (const name of ["x-forwarded-for", "cf-connecting-ip"]) {
+      expect(mainPortClient("127.0.0.1", new Headers({ [name]: "203.0.113.9" }))).toEqual({ peer: "203.0.113.9", local: false });
+    }
+    expect(mainPortClient("::1", new Headers({ forwarded: "for=203.0.113.9" })).local).toBe(false);
+  });
+
+  test("a direct loopback request stays local", () => {
+    expect(mainPortClient("::ffff:127.0.0.1", new Headers())).toEqual({ peer: "127.0.0.1", local: true });
+  });
+
+  test("a non-loopback peer keeps its address and ignores the headers", () => {
+    expect(mainPortClient("192.168.1.2", new Headers({ "x-forwarded-for": "127.0.0.1" }))).toEqual({ peer: "192.168.1.2", local: false });
   });
 });
 

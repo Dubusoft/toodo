@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/http/config.ts";
+import { mainPortClient } from "../../server/src/http/auth.ts";
 import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
 import { channelOf } from "../../server/src/commands/updates.ts";
 import { VERSION } from "../../server/src/http/version.ts";
@@ -44,7 +45,7 @@ export type CoreFetch = (request: Request, server: Server<undefined>) => Respons
 
 export type HostOptions = {
   readonly listen: { readonly hostname: string; readonly port: number };
-  /** The core's handler for every request but the host's own `/api/host`. */
+  /** The core's handler for every request except a local caller's `/api/host`. */
   readonly core: CoreFetch;
   /** The supervisor Worker's entry, or `off` for safe mode: the core alone. */
   readonly supervisor: URL | string | "off";
@@ -92,7 +93,13 @@ export const startHost = (options: HostOptions): Host => {
     hostname: options.listen.hostname,
     port: options.listen.port,
     ...SERVE_OPTIONS,
-    fetch: (request, server) => new URL(request.url).pathname === "/api/host" ? Response.json(status()) : options.core(request, server),
+    fetch: (request, server) => {
+      if (new URL(request.url).pathname !== "/api/host") return options.core(request, server);
+      const local = mainPortClient(server.requestIP(request)?.address ?? null, request.headers).local;
+      return local
+        ? Response.json(status())
+        : options.core(request, server);
+    },
   });
   if (supervisor) supervisor.start();
   else log("HOST_SAFE_MODE TOODO_SUPERVISOR=off: the supervisor Worker is not started");

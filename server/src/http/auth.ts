@@ -184,6 +184,17 @@ export function remoteClient(headers: Headers): string {
   return UNKNOWN_REMOTE_CLIENT;
 }
 
+/**
+ * The client of a request on the main port. A socket peer that is loopback and carries a proxy header came
+ * through a reverse proxy on this machine: it counts as the remote client the header names. Headers of any
+ * other peer are ignored, since there a client could send them itself.
+ */
+export function mainPortClient(socketAddress: string | null, headers: Headers): { peer: string; local: boolean } {
+  const peer = peerAddress(socketAddress);
+  const proxied = isLoopback(peer) && ["x-forwarded-for", "forwarded", "cf-connecting-ip"].some((name) => headers.has(name));
+  return proxied ? { peer: remoteClient(headers), local: false } : { peer, local: isLoopback(peer) };
+}
+
 /** `429` for an address that is locked out for `waitMs`, with `Retry-After` in whole
  * seconds, rounded up. */
 export function tooMany(surface: "API" | "MCP", waitMs: number): Response {

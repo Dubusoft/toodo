@@ -320,6 +320,8 @@ export const settings = {
     access: "Access",
     region: "Server access",
     title: "Toodo server",
+    unencrypted: "This connection is not encrypted, so the sign-in and this browser's device token cross the network as plain text.",
+    unencryptedHelp: "Use HTTPS, for example through a reverse proxy with a certificate, or reach this server only over a VPN.",
     intro: "To sign this browser in, run this command in a terminal on the server's machine. It reads the server's access token there, so nothing is pasted here, and this browser gets a sign-in of its own that you can revoke under Devices.",
     accountIntro: "This server is linked to a toodo.dev account. Signing in to that account signs this browser in, with nothing to run on the server; you can revoke it under Devices.",
     account: "Sign in with your toodo.dev account",

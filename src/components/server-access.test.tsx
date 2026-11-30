@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ServerAccess } from "@/components/server-access";
+import { overPlainHttp, ServerAccess } from "@/components/server-access";
 import { guessDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";
 
@@ -139,6 +139,16 @@ describe("ServerAccess", () => {
     expect(JSON.parse(String(waited?.[1]?.body))).toEqual({ request: "request-7K2M-9QXD-4TRB" });
   });
 
+  it("warns that the sign-in is unencrypted on a page opened over plain HTTP, and still signs in", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("fetch", fakeServer("approved"));
+    renderAccess();
+
+    expect(screen.getByRole("note")).toBeInTheDocument();
+    expect(await screen.findByText("App")).toBeInTheDocument();
+    expect(getToken()).toBe(deviceToken);
+  });
+
   it("says when the command expired and shows a new one", async () => {
     const server = fakeServer("over", "waiting");
     vi.stubGlobal("fetch", server);
@@ -247,5 +257,12 @@ describe("guessDeviceLabel", () => {
     expect(guessDeviceLabel(iphone)).toBe("Safari on iOS");
     expect(guessDeviceLabel(edge)).toBe("Edge on Windows");
     expect(guessDeviceLabel("curl/8.5")).toBe("Browser");
+  });
+});
+
+describe("overPlainHttp", () => {
+  it("is true only on a page that is not a secure context", () => {
+    expect(overPlainHttp({ isSecureContext: false })).toBe(true);
+    expect(overPlainHttp({ isSecureContext: true })).toBe(false);
   });
 });

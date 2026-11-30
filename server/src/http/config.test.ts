@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { configFromEnv, DEFAULT_PORT } from "./config.ts";
+import { configFromEnv, DEFAULT_PORT, listensBeyondLoopback } from "./config.ts";
 
 function config(vars: Record<string, string>) {
   return configFromEnv((name) => (name === "HOME" ? "/home/me" : vars[name]));
@@ -30,6 +30,11 @@ describe("config", () => {
       'TOODO_LISTEN "localhost:8080" is not an address: invalid socket address syntax',
     );
     expect(failure({ TOODO_PUSH_SUBJECT: "toodo@example.com" })).toContain("is not a mailto: or https: URL");
+  });
+
+  test("only a non-loopback address listens beyond loopback", () => {
+    for (const listen of ["127.0.0.1:1", "127.1.2.3:1", "[::1]:1"]) expect(listensBeyondLoopback(config({ TOODO_LISTEN: listen }).listen)).toBe(false);
+    for (const listen of ["0.0.0.0:1", "[::]:1", "192.168.1.5:1"]) expect(listensBeyondLoopback(config({ TOODO_LISTEN: listen }).listen)).toBe(true);
   });
 
   test("the chat agent avatar is an https URL or a path on the server", () => {

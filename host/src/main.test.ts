@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 /** Starts a host on a free loopback port; `next(pattern)` resolves on the first log line from now on that matches. */
-const launch = (supervisor: HostOptions["supervisor"]) => {
+const launch = (supervisor: HostOptions["supervisor"], core: HostOptions["core"] = () => new Response("core", { status: 200 })) => {
   const lines: string[] = [];
   const waiters: { pattern: RegExp; resolve: (line: string) => void }[] = [];
   const log = (line: string) => {
@@ -36,7 +36,7 @@ const launch = (supervisor: HostOptions["supervisor"]) => {
   const firstReady = next(/^HOST_SUPERVISOR_READY start=1$/);
   const firstFailure = next(/^HOST_SUPERVISOR_FAILED start=1 /);
   const restarted = next(/^HOST_SUPERVISOR_STARTED start=2$/);
-  running = startHost({ listen: { hostname: "127.0.0.1", port: 0 }, core: () => new Response("core"), supervisor, tunables: FAST, log });
+  running = startHost({ listen: { hostname: "127.0.0.1", port: 0 }, core, supervisor, tunables: FAST, log });
   return { host: running, lines, next, firstReady, firstFailure, restarted };
 };
 
@@ -53,6 +53,18 @@ describe("startHost", () => {
     expect(await hostReply(host)).toEqual({ status: 200, body: { supervisor: { state: "off" } } });
     expect(await coreStatus(host)).toBe(200);
     expect(lines.some((line) => line.startsWith("HOST_SAFE_MODE"))).toBe(true);
+  });
+
+  test("only direct loopback requests use the unauthenticated host status shortcut", async () => {
+    let coreRequests = 0;
+    const { host } = launch("off", () => {
+      coreRequests++;
+      return new Response(null, { status: 401 });
+    });
+    expect((await hostReply(host)).status).toBe(200);
+    expect(coreRequests).toBe(0);
+    expect((await fetch(new URL("/api/host", host.url), { headers: { "X-Forwarded-For": "203.0.113.9" } })).status).toBe(401);
+    expect(coreRequests).toBe(1);
   });
 
   for (const fault of ["throw", "reject", "loop", "exit"]) {
