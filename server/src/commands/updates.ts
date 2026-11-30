@@ -2,15 +2,14 @@
 
 import { STATUS_CODES } from "node:http";
 
-import type { Reply } from "./types.ts";
+// The reply type straight from the shared API, which imports nothing: Dori's update imports this module too.
+import type { UpdateCheck } from "../../../src/lib/api.ts";
 
 /** The npm package Toodo is published as. */
 export const PACKAGE = "@dubusoft/toodo";
 /** The registry the server asks, unless `TOODO_NPM_REGISTRY` names another one. */
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const TIMEOUT_MS = 10_000;
-
-type UpdateCheck = Reply<"checkUpdate">;
 
 /** The npm dist-tag an installed `version` follows: prereleases come from `dev`. */
 export function channelOf(version: string): "dev" | "latest" {

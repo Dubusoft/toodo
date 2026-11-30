@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { eventClass } from "../src/event-policy.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import {
-  AUTO_UPDATE_RESULT, AUTO_UPDATE_UNIT, AutoUpdate, noteDevMerge, readAutoUpdateState, writeUpdateResult,
+  AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge, readAutoUpdateState, RELEASE_CHECK_MS,
+  writeUpdateResult,
 } from "../src/auto-update.ts";
 
 let dir = "";
@@ -22,13 +23,41 @@ const runner: Runner = async (argv): Promise<Ran> => {
     if (startCode === 0) unit = "active";
     return { code: startCode, out: "", err: startCode ? "Failed to connect to bus" : "" };
   }
+  // launchd: a job never bootstrapped is unknown (113); a bootstrapped one runs until finish() and then stays loaded.
+  if (argv[0] === "launchctl" && argv[1] === "print" && !argv[2]!.endsWith(`/${AUTO_UPDATE_UNIT}`)) return { code: argv[2]!.startsWith("gui/") && !gui ? 113 : 0, out: "", err: "" };
+  if (argv[0] === "launchctl" && argv[1] === "print") return unit === "inactive" && !loaded ? { code: 113, out: "", err: "Could not find service" } : { code: 0, out: `gui/501/${AUTO_UPDATE_UNIT} = {\n\tstate = ${unit === "active" ? "running" : "not running"}\n}`, err: "" };
+  if (argv[0] === "launchctl" && argv[1] === "bootout") return { code: loaded ? 0 : 3, out: "", err: "" };
+  if (argv[0] === "launchctl" && argv[1] === "bootstrap") {
+    loaded = true;
+    unit = "active";
+    return { code: 0, out: "", err: "" };
+  }
   throw new Error(`unexpected ${argv.join(" ")}`);
 };
-const starts = (): string[][] => calls.filter((c) => c[0] === "systemd-run");
+let loaded = false;
+/** Whether a GUI session exists (a Mac logged in at its screen); a headless one has only the user domain. */
+let gui = true;
+const starts = (): string[][] => calls.filter((c) => c[0] === "systemd-run" || (c[0] === "launchctl" && c[1] === "bootstrap"));
 const emit = async (line: string, id: string): Promise<void> => { events.push([id, line]); };
-const auto = (env: Record<string, string> = { PATH: "/usr/bin", HOME: "/home/u" }): AutoUpdate => new AutoUpdate({
-  stateDir: dir, run: runner, now: () => now, env, log: () => {},
+const auto = (env: Record<string, string> = { PATH: "/usr/bin", HOME: "/home/u" }, more: Partial<AutoUpdateDeps> = {}): AutoUpdate => new AutoUpdate({
+  stateDir: dir, run: runner, now: () => now, env, log: () => {}, platform: "linux",
   command: ["/bin/bun", "/dori/src/cli.ts", "update", "--dev"],
+  ...more,
+});
+/** A release install running `installed`, whose npm channel has `latest`; the checks it made. */
+let installed = "";
+let latest = "";
+let checks = 0;
+const release = (platform = "linux"): AutoUpdate => auto({ PATH: "/usr/bin", HOME: "/home/u" }, {
+  platform,
+  command: ["/bin/bun", "/dori/src/cli.ts", "update"],
+  release: {
+    installed: async () => installed,
+    check: async (current) => {
+      checks++;
+      return { current, channel: current.includes("-") ? "dev" : "latest", latest, newer: latest !== current, error: null };
+    },
+  },
 });
 /** The unit finished: it wrote its result and exited. */
 const finish = (code: number, lines: string[]): void => {
@@ -38,7 +67,8 @@ const finish = (code: number, lines: string[]): void => {
 
 beforeEach(() => {
   dir = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "dori-auto-update-"));
-  calls = []; unit = "inactive"; startCode = 0; events = []; now = 1_000;
+  calls = []; unit = "inactive"; startCode = 0; events = []; now = 1_000; loaded = false; gui = true;
+  installed = "2.0.1-dev.290"; latest = "2.0.1-dev.290"; checks = 0;
 });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
@@ -160,4 +190,84 @@ test("a state file left by an older supervisor with lanes recorded as blockers s
   await auto().tick(emit);
   expect(starts()).toHaveLength(1);
   expect(readAutoUpdateState(dir)).toEqual({ pending: [], running: { at: 1_000, merges: ["Dubusoft/dori-mode#5"] } });
+});
+
+test("a release install starts dori update --dev once npm's dev channel has a newer version, and tries each version once", async () => {
+  const a = release();
+  await a.tick(emit);
+  expect(starts()).toEqual([]);
+  latest = "2.0.1-dev.292";
+  // Checked at most once per RELEASE_CHECK_MS.
+  await a.tick(emit);
+  expect(checks).toBe(1);
+  now += RELEASE_CHECK_MS;
+  await a.tick(emit);
+  expect(starts()).toEqual([[
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
+    "--", "/bin/bun", "/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT),
+  ]]);
+  finish(1, ["UPDATE_FAILED npm install -g @dubusoft/toodo@2.0.1-dev.292 exited 243: npm error code EACCES"]);
+  await release().tick(emit);
+  expect(events.map(([, l]) => l)).toEqual([
+    `AUTO_UPDATE_FAILED exit 1 after @dubusoft/toodo@2.0.1-dev.292: UPDATE_FAILED npm install -g @dubusoft/toodo@2.0.1-dev.292 exited 243: npm error code EACCES; log: journalctl --user -u ${AUTO_UPDATE_UNIT}; run toodo update by hand once fixed`,
+  ]);
+  expect(eventClass(events[0]![1])).toBe("lead-urgent");
+  // The version that failed is not tried again; the next one is.
+  now += RELEASE_CHECK_MS;
+  await release().tick(emit);
+  expect(starts()).toHaveLength(1);
+  latest = "2.0.1-dev.293";
+  now += RELEASE_CHECK_MS;
+  await release().tick(emit);
+  expect(starts()).toHaveLength(2);
+  finish(0, ["UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.293", "UPDATE_SUMMARY changed: release v2.0.1-dev.290..v2.0.1-dev.293; failed: none"]);
+  installed = "2.0.1-dev.293";
+  await release().tick(emit);
+  expect(events[1]![1]).toBe("AUTO_UPDATE_DONE after @dubusoft/toodo@2.0.1-dev.293: UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.293; UPDATE_SUMMARY changed: release v2.0.1-dev.290..v2.0.1-dev.293; failed: none");
+  expect(eventClass(events[1]![1])).toBe("lead-digest");
+  expect(readAutoUpdateState(dir)).toEqual({ pending: [], tried: "2.0.1-dev.293" });
+});
+
+test("a stable release follows the latest channel: its update runs without --dev", async () => {
+  installed = "2.0.1";
+  latest = "2.0.2";
+  await release().tick(emit);
+  expect(starts()[0]!.slice(-4)).toEqual(["/dori/src/cli.ts", "update", "--result", join(dir, AUTO_UPDATE_RESULT)]);
+});
+
+test("on macOS the update runs as a one-shot launchd job outside the supervisor's agent", async () => {
+  latest = "2.0.1-dev.292";
+  await release("darwin").tick(emit);
+  const uid = process.getuid?.() ?? 0;
+  const plist = join(dir, `${AUTO_UPDATE_UNIT}.plist`);
+  expect(calls.filter((c) => c[0] === "launchctl" && c[1] !== "print")).toEqual([
+    ["launchctl", "bootout", `gui/${uid}/${AUTO_UPDATE_UNIT}`],
+    ["launchctl", "bootstrap", `gui/${uid}`, plist],
+  ]);
+  const text = readFileSync(plist, "utf8");
+  expect(text).toContain(`<key>ProgramArguments</key><array><string>/bin/bun</string><string>/dori/src/cli.ts</string><string>update</string><string>--dev</string><string>--result</string><string>${join(dir, AUTO_UPDATE_RESULT)}</string></array>`);
+  expect(text).toContain("<key>RunAtLoad</key><true/>");
+  expect(text).not.toContain("KeepAlive");
+  // Still running: nothing is started again.
+  await release("darwin").tick(emit);
+  expect(starts()).toHaveLength(1);
+  finish(0, ["UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292"]);
+  await release("darwin").tick(emit);
+  expect(events.map(([, l]) => l)).toEqual(["AUTO_UPDATE_DONE after @dubusoft/toodo@2.0.1-dev.292: UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292"]);
+});
+
+test("on a Mac with no GUI session the job goes to the user domain", async () => {
+  gui = false;
+  latest = "2.0.1-dev.292";
+  await release("darwin").tick(emit);
+  const uid = process.getuid?.() ?? 0;
+  expect(starts()).toEqual([["launchctl", "bootstrap", `user/${uid}`, join(dir, `${AUTO_UPDATE_UNIT}.plist`)]]);
+});
+
+test("on macOS a job that ended without a result points at its log file", async () => {
+  latest = "2.0.1-dev.292";
+  await release("darwin").tick(emit);
+  unit = "inactive";
+  await release("darwin").tick(emit);
+  expect(events.map(([, l]) => l)).toEqual([`AUTO_UPDATE_FAILED after @dubusoft/toodo@2.0.1-dev.292: unit ${AUTO_UPDATE_UNIT} ended without a result; log: ${join(dir, AUTO_UPDATE_LOG)}; run toodo update by hand`]);
 });
