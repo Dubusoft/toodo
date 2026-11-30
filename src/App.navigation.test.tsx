@@ -9,6 +9,7 @@ import {
   renderApp,
   renderWorkspace,
   setUpApp,
+  showSettings,
   task,
   taskList,
   toodo,
@@ -352,7 +353,7 @@ describe("App: search, command palette, and navigation", () => {
 
     // Back closes the settings opened over a task's details, then the details, on the same page.
     await openDetails("Fix redirect");
-    fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+    await showSettings();
     await waitFor(() => expect(window.history.length).toBe(page + 2));
     await goBack();
     expect(settings()).not.toBeInTheDocument();
@@ -364,7 +365,7 @@ describe("App: search, command palette, and navigation", () => {
 
     // Closed with their close buttons, they take their entries back off, however often they open.
     for (let round = 0; round < 2; round++) {
-      fireEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+      await showSettings();
       await waitFor(() => expect(window.history.length).toBe(page + 1));
       await closeBy(() => fireEvent.click(within(settings()!).getAllByRole("button", { name: "Close settings" })[0]));
       expect(settings()).not.toBeInTheDocument();

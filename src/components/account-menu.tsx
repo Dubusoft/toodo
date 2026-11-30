@@ -1,0 +1,178 @@
+import { useCallback, useState, type Ref } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Avatar } from "@astryxdesign/core/Avatar";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import {
+  DropdownMenu,
+  DropdownMenuDivider,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSubMenu,
+  type DropdownMenuTriggerProps,
+} from "@astryxdesign/core/DropdownMenu";
+import { Item } from "@astryxdesign/core/Item";
+import { Gauge, Languages, LogOut, Settings } from "lucide-react";
+import { useAppLanguageChoice } from "@/components/app-language-setting";
+import { BackupStatusLabel } from "@/components/backup-panel";
+import { Quota } from "@/components/supervisor-status-panel";
+import { useServerDown } from "@/components/task-common";
+import { useMessages } from "@/lib/i18n";
+import { useBackupStatus } from "@/lib/queries";
+import { devicesKey, listDevices, revokeDevice } from "@/web/devices";
+import { useSupervisorNotice } from "@/web/host-status";
+import { useRemoteAccess } from "@/web/remote-access";
+import { forgetToken } from "@/web/session";
+import { useSupervisorStatus } from "@/web/supervisor-status";
+
+/** Who is signed in here: the toodo.dev handle once this machine has one, and this browser's device name. */
+function useAccount() {
+  const m = useMessages();
+  const remote = useRemoteAccess(true);
+  const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
+  const handle = remote.data && "handle" in remote.data ? remote.data.handle : null;
+  const device = devices.data?.find((entry) => entry.current)?.label ?? null;
+  return { name: handle ?? device ?? m.app.account.fallbackName, device: handle === null ? null : device };
+}
+
+/**
+ * One ref for the menu's trigger and the caller's. It stays the same between renders, so the
+ * trigger is never detached for a moment while Settings, closing, return the focus to it.
+ */
+function useTriggerRef(menu: (element: HTMLElement | null) => void, caller: Ref<HTMLButtonElement>) {
+  return useCallback(
+    (element: HTMLButtonElement | null) => {
+      menu(element);
+      if (typeof caller === "function") caller(element);
+      else if (caller) caller.current = element;
+    },
+    [menu, caller],
+  );
+}
+
+/** Dori's usage of its AI accounts, following the supervisor's snapshots while it is shown. */
+function UsageDialog({ onClose }: { onClose: () => void }) {
+  const m = useMessages();
+  const { snapshot, error } = useSupervisorStatus(true);
+  const notice = useSupervisorNotice(true);
+  const problem = notice ?? (snapshot === null ? error : null);
+  return (
+    <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()} width={560}>
+      <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
+      <div className="flex flex-col gap-3 py-4 text-sm">
+        <p className="text-muted-foreground">{m.app.account.usageIntro}</p>
+        {problem !== null ? (
+          <p role="alert" className="break-words text-destructive">
+            {problem}
+          </p>
+        ) : snapshot === null ? (
+          <p className="text-muted-foreground">{m.settings.supervisorPanel.waiting}</p>
+        ) : (
+          <Quota quota={snapshot.quota} />
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/** The row that opens the account menu: this account's avatar and name, and a failed backup. */
+function AccountButton({
+  trigger,
+  triggerRef,
+  account,
+}: {
+  trigger: DropdownMenuTriggerProps;
+  triggerRef: Ref<HTMLButtonElement>;
+  account: ReturnType<typeof useAccount>;
+}) {
+  const m = useMessages();
+  const backupFailed = Boolean(useBackupStatus().data?.lastFailure);
+  return (
+    <button
+      {...trigger}
+      ref={useTriggerRef(trigger.ref, triggerRef)}
+      type="button"
+      aria-label={[m.app.account.button(account.name), backupFailed && m.settings.backupPanel.failed].filter(Boolean).join(", ")}
+      className="mt-auto shrink-0 rounded-md text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-sidebar-accent max-md:min-h-11"
+    >
+      <Item
+        as="span"
+        density="compact"
+        startContent={<Avatar name={account.name} size="sm" tooltip={false} />}
+        label={account.name}
+        labelLines={1}
+        description={account.device ?? undefined}
+        descriptionLines={1}
+        endContent={
+          <span className="text-xs">
+            <BackupStatusLabel />
+          </span>
+        }
+      />
+    </button>
+  );
+}
+
+/**
+ * The account row at the foot of the sidebar: who is signed in, opening a menu of Settings, the
+ * app's language, Dori's usage, and logging this browser out.
+ */
+export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: () => void; triggerRef: Ref<HTMLButtonElement> }) {
+  const m = useMessages();
+  const t = m.app.account;
+  const account = useAccount();
+  const language = useAppLanguageChoice();
+  const serverDown = useServerDown();
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [confirmingSignOut, setConfirmingSignOut] = useState(false);
+  const signOut = useMutation({
+    mutationFn: async () => {
+      // A browser signed in with the shared web token, from before devices, has no device to revoke.
+      const current = (await listDevices()).find((device) => device.current);
+      if (current) await revokeDevice(current.id);
+    },
+    onSuccess: forgetToken,
+  });
+  return (
+    <>
+      <DropdownMenu
+        placement="above"
+        menuWidth={232}
+        header={
+          <div className="flex flex-col px-3 pt-2 pb-1 text-sm">
+            <span className="truncate font-medium">{account.name}</span>
+            {account.device !== null && <span className="truncate text-xs text-muted-foreground">{t.thisBrowser(account.device)}</span>}
+          </div>
+        }
+        renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
+      >
+        <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
+        <DropdownMenuSubMenu icon={<Languages />} label={t.language} isDisabled={language.value === null || serverDown}>
+          <DropdownMenuRadioGroup label={t.language} value={language.value ?? undefined} onChange={language.choose}>
+            {language.options.map((option) => (
+              <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuSubMenu>
+        <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
+        <DropdownMenuDivider />
+        <DropdownMenuItem icon={<LogOut />} label={t.signOut} isDisabled={serverDown} onClick={() => setConfirmingSignOut(true)} />
+      </DropdownMenu>
+      {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
+      {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} />}
+      {confirmingSignOut && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => !signOut.isPending && setConfirmingSignOut(isOpen)}
+          title={t.signOutTitle}
+          description={signOut.error?.message ?? m.settings.devicesPanel.revokeCurrent}
+          actionLabel={t.signOut}
+          cancelLabel={m.common.cancel}
+          isActionLoading={signOut.isPending}
+          onAction={() => signOut.mutate()}
+        />
+      )}
+    </>
+  );
+}

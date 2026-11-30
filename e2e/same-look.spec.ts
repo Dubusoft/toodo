@@ -14,7 +14,8 @@ test("edits a task through a labelled pencil action", async ({ app, server }) =>
 });
 
 test("gives the backup actions one style and names the restore of a file", async ({ app }) => {
-  await app.getByRole("button", { name: /^Settings/ }).click();
+  await app.getByRole("button", { name: /^Account/ }).click();
+  await app.getByRole("menuitem", { name: "Settings" }).click();
   await app.getByRole("tab", { name: "Backups" }).click();
   // The server writes a backup each time it starts.
   const backup = app.getByRole("list", { name: "Saved backups" }).getByRole("listitem").first();

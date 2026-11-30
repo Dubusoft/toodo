@@ -30,7 +30,7 @@ const preformatted = `${monospace} overflow-x-auto whitespace-pre`;
 /** `/status` is prose lines, which wrap to the width so a phone shows them whole. */
 const wrapped = `${monospace} whitespace-pre-wrap wrap-anywhere`;
 
-function Quota({ quota }: { quota: SupervisorStatusSnapshot["quota"] }) {
+export function Quota({ quota }: { quota: SupervisorStatusSnapshot["quota"] }) {
   const m = useMessages();
   const t = m.settings.supervisorPanel;
   if (quota === null) return <p className="text-muted-foreground">{t.readingQuota}</p>;

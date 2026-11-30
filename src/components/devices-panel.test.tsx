@@ -5,6 +5,7 @@ import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
 import { listDevices, revokeDevice, type Device } from "@/web/devices";
 
 vi.mock("@/web/devices", () => ({
+  devicesKey: ["devices"],
   listDevices: vi.fn(),
   revokeDevice: vi.fn(),
 }));
