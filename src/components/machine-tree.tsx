@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Laptop, Monitor, Plus, Server, Trash2 } from "lucide-react";
+import { Bot, Laptop, Monitor, Plus, Server, Trash2 } from "lucide-react";
 import { IconButton } from "@/components/button";
 import { MoreMenu } from "@/components/more-menu";
 import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
@@ -11,7 +11,7 @@ import { TypingDots } from "@/components/typing-dots";
 import type { Task, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { useTasks } from "@/lib/queries";
-import { toneText } from "@/lib/status-styles";
+import { toneChip, toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import { useRevokeMachine } from "@/web/machines";
@@ -104,6 +104,33 @@ export function machineTree(
   };
 }
 
+/** How many of `lanes` are working. */
+export const workingCount = (lanes: readonly SupervisorLane[]): number =>
+  lanes.filter((lane) => laneStatus(lane) === "working").length;
+
+/**
+ * A machine's or a workspace's count of working lanes, a small pill with the typing dots of a
+ * working lane; nothing when none works.
+ */
+export function WorkingCount({ count, className }: { count: number; className?: string }) {
+  const t = useMessages().app.machines;
+  if (count === 0) return null;
+  return (
+    <span
+      role="img"
+      data-working-count={count}
+      aria-label={t.working(count)}
+      title={t.working(count)}
+      className={cn("flex h-4.5 shrink-0 items-center gap-1 rounded-full px-1.5 text-[11px] font-semibold tabular-nums", toneChip[laneTones.working], className)}
+    >
+      <span aria-hidden className="flex items-center gap-0.5">
+        <TypingDots className="size-1" />
+      </span>
+      {count}
+    </span>
+  );
+}
+
 function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
   const t = useMessages().app.machines;
   const sample = machine?.sample;
@@ -148,7 +175,8 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
         onClick={() => onShowLane(lane)}
       >
         <span className="flex w-full min-w-0 items-center gap-1.5">
-          <span className={cn("min-w-0 flex-1 truncate", working && "font-medium")}>
+          <Bot aria-hidden className={cn("size-3.5 shrink-0", working ? toneText[laneTones.working] : "text-muted-foreground")} />
+          <span className={cn("min-w-0 flex-1 truncate", working ? "font-medium" : "text-muted-foreground")}>
             {lane.task === null ? lane.key : `#${lane.task}`}
           </span>
           {working && (
@@ -159,7 +187,7 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
           <LaneStatusBadge lane={lane} className="shrink-0" />
         </span>
         {working && lane.progress !== null && (
-          <span className="w-full truncate text-[11px] text-muted-foreground">{lane.progress}</span>
+          <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{lane.progress}</span>
         )}
       </button>
     </li>
@@ -169,7 +197,7 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
 function LaneList({ name, lanes, onShowLane }: { name: string; lanes: readonly SupervisorLane[]; onShowLane: (lane: SupervisorLane) => void }) {
   const t = useMessages().app.machines;
   return (
-    <ul aria-label={t.lanesOf(name)} className="ml-3 flex flex-col gap-0.5 border-l pl-1">
+    <ul aria-label={t.lanesOf(name)} className="ml-5 flex flex-col gap-0.5 border-l border-dashed pl-1">
       {lanes.map((lane) => (
         <LaneItem key={lane.key} lane={lane} onShowLane={onShowLane} />
       ))}
@@ -249,7 +277,8 @@ const ROW_BUTTON = "shrink-0 max-md:min-h-11 max-md:min-w-11";
  * tab order, and focusing one shows them.
  */
 function RowButtons({ children }: { children: ReactNode }) {
-  return <span className="ml-auto flex shrink-0 items-center gap-1.5 machine-idle:max-w-0 machine-idle:overflow-hidden">{children}</span>;
+  // A phone's buttons are a fingertip wide already, so they sit with no gap between them.
+  return <span className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0 machine-idle:max-w-0 machine-idle:overflow-hidden">{children}</span>;
 }
 
 /**
@@ -319,8 +348,11 @@ export function MachineTree({
   onAddWorkspace,
 }: {
   workspaces: readonly Workspace[];
-  /** A workspace's item, with the list of its lanes on that machine (`null` for none) inside it. */
-  renderWorkspace: (workspace: Workspace, lanes: ReactNode) => ReactNode;
+  /**
+   * A workspace's item, with the list of its lanes on that machine (`null` for none) inside it
+   * and the count of those that work.
+   */
+  renderWorkspace: (workspace: Workspace, lanes: ReactNode, working: number) => ReactNode;
   onShowLane: (lane: SupervisorLane) => void;
   /** Adds a workspace on `machine` (`null`: on none), from the button `opener`. */
   onAddWorkspace: (machine: string | null, opener: HTMLElement) => void;
@@ -345,12 +377,17 @@ export function MachineTree({
           const name = node.label === SERVER_RUNNER ? serverName : node.label;
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
-              <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5">
+              <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5 max-md:gap-1">
                 <MachineIcon label={node.label} />
                 <span className="min-w-0 truncate text-sm font-medium" title={name}>
                   {name}
                 </span>
                 {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
+                {/* On a phone the row's buttons always show, so the count drops its dots to leave the name room. */}
+                <WorkingCount
+                  count={workingCount([...node.workspaces.flatMap(({ lanes }) => lanes), ...node.loose])}
+                  className="max-md:px-1 max-md:[&>[aria-hidden]]:hidden"
+                />
                 <RowButtons>
                   <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
                   {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
@@ -369,6 +406,7 @@ export function MachineTree({
                       {renderWorkspace(
                         workspace,
                         lanes.length > 0 ? <LaneList name={workspace.name} lanes={lanes} onShowLane={onShowLane} /> : null,
+                        workingCount(lanes),
                       )}
                     </Fragment>
                   ))}
@@ -393,7 +431,7 @@ export function MachineTree({
             </div>
             <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
               {tree.unassigned.map((workspace) => (
-                <Fragment key={workspace.id}>{renderWorkspace(workspace, null)}</Fragment>
+                <Fragment key={workspace.id}>{renderWorkspace(workspace, null, 0)}</Fragment>
               ))}
             </ul>
           </li>

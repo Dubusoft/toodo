@@ -252,6 +252,7 @@ export const app = {
     noSample: "No reading yet",
     noLanes: "No lanes",
     lanesOf: (name: string) => `Lanes in ${name}`,
+    working: (count: number) => `${count} ${count === 1 ? "agent" : "agents"} working`,
     noWorkspace: "No workspace",
     laneStatus: {
       working: "Working",

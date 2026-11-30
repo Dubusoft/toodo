@@ -1,10 +1,10 @@
 import { useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Plus, X } from "lucide-react";
+import { Folder, Plus, X } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
-import { MachineSelector, MachineTree } from "@/components/machine-tree";
+import { MachineSelector, MachineTree, WorkingCount } from "@/components/machine-tree";
 import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
@@ -87,8 +87,8 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }
             opener.current = button;
             setAdding({ machine });
           }}
-          renderWorkspace={(workspace, lanes) => (
-            <WorkspaceItem workspace={workspace} selected={workspace.id === selectedId} onSelect={onSelect}>
+          renderWorkspace={(workspace, lanes, working) => (
+            <WorkspaceItem workspace={workspace} selected={workspace.id === selectedId} working={working} onSelect={onSelect}>
               {lanes}
             </WorkspaceItem>
           )}
@@ -111,13 +111,18 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }
 type WorkspaceItemProps = {
   workspace: Workspace;
   selected: boolean;
+  /** How many of its lanes work, counted on its row. */
+  working: number;
   onSelect: (id: WorkspaceId) => void;
   /** The workspace's lanes, shown under it. */
   children?: ReactNode;
 };
 
-/** A workspace in the list; removing it asks for confirmation first. */
-function WorkspaceItem({ workspace, selected, onSelect, children }: WorkspaceItemProps) {
+/**
+ * A workspace in the list, with a folder icon and the count of its working lanes, so it reads
+ * apart from the smaller lane rows under it; removing it asks for confirmation first.
+ */
+function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const deleteWorkspace = useDeleteWorkspace();
@@ -135,17 +140,21 @@ function WorkspaceItem({ workspace, selected, onSelect, children }: WorkspaceIte
           type="button"
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelect(workspace.id)}
-          className="flex min-w-0 flex-1 flex-col px-2.5 py-1.5 text-left max-md:min-h-11 max-md:justify-center"
+          className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left max-md:min-h-11 max-md:items-center"
         >
-          <span className="truncate text-sm font-medium" title={workspace.name}>
-            {workspace.name}
-          </span>
-          {workspace.repository && (
-            <span className="truncate text-xs text-muted-foreground" title={workspace.repository}>
-              {workspace.repository}
+          <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground max-md:mt-0" />
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-semibold" title={workspace.name}>
+              {workspace.name}
             </span>
-          )}
+            {workspace.repository && (
+              <span className="truncate text-xs text-muted-foreground" title={workspace.repository}>
+                {workspace.repository}
+              </span>
+            )}
+          </span>
         </button>
+        <WorkingCount count={working} />
         {!confirming && (
           <IconButton
             size="sm"

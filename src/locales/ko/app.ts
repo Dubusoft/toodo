@@ -246,6 +246,7 @@ export const app: Partial<Messages["app"]> = {
     noSample: "아직 측정값 없음",
     noLanes: "레인 없음",
     lanesOf: (name) => `${name}의 레인`,
+    working: (count) => `에이전트 ${count}개 작업 중`,
     noWorkspace: "워크스페이스 없음",
     laneStatus: {
       working: "작업 중",
