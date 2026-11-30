@@ -30,6 +30,7 @@ import {
 import { formatScopes } from "../oauth/scopes.ts";
 import { appLanguage, setAppLanguage } from "../storage/app-language.ts";
 import { oauthListGrants, oauthRevokeGrant } from "../storage/oauth.ts";
+import { removeAttachmentFiles } from "./attachments.ts";
 import { failed, json } from "./auth.ts";
 import type { Services } from "./services.ts";
 import { VERSION } from "./version.ts";
@@ -230,7 +231,10 @@ const ENTRIES: readonly Entry[] = [
   def("updateChatChannel", ["id:int", "edit:object:ChatChannelEdit"], (s, id, edit) =>
     chatChanged(s, chat.updateChatChannel(s.storage, id, edit))),
   def("reorderChatChannels", ["ids:ints"], (s, ids) => chatChanged(s, chat.reorderChatChannels(s.storage, ids))),
-  def("deleteChatChannel", ["id:int"], (s, id) => chatChanged(s, chat.deleteChatChannel(s.storage, id))),
+  def("deleteChatChannel", ["id:int"], (s, id) => {
+    removeAttachmentFiles(s, chat.deleteChatChannel(s.storage, id));
+    return chatChanged(s, null);
+  }),
   def("listChatThreads", ["filter:object:ChatThreadFilter"], (s, filter) => chat.listChatThreads(s.reader, filter)),
   def("createChatThread", ["thread:object:NewChatThread"], (s, thread) =>
     chatChanged(s, chat.createChatThread(s.storage, thread))),

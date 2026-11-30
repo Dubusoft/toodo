@@ -675,7 +675,7 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.updateChatChannel).toHaveBeenCalledWith(2, { name: "ops" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete #work" }));
-    expect(await screen.findByText(/Its threads move to #general/)).toBeInTheDocument();
+    expect(await screen.findByText(/Every thread and message in #work, with their attachments, is deleted with it/)).toBeInTheDocument();
     expect(mocked.deleteChatChannel).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Delete channel" }));
     await waitFor(() => expect(mocked.deleteChatChannel).toHaveBeenCalledWith(2));
