@@ -21,7 +21,8 @@ export type Device = {
   /** Set once the device's token stops working; it never works again. */
   readonly revokedAt: number | null;
   /** When the device's token stops working on its own, in Unix seconds; `null` for a token
-   * that does not expire. */
+   * that does not expire. A token with a lifetime expires that long after the device was
+   * last seen, so it moves with `lastSeenAt` and a device in use stays signed in. */
   readonly expiresAt: number | null;
   readonly scope: DeviceScope;
 };
@@ -55,8 +56,8 @@ export function parseDeviceScope(stored: string): DeviceScope | null {
   }
 }
 
-/** How stale a device's last-seen time may get, so that a request writes it at most this
- * often instead of on every request. */
+/** How stale a device's last-seen time, and with it the expiry of its token, may get, so
+ * that a request writes them at most this often instead of on every request. */
 export const LAST_SEEN_PRECISION = 60;
 
 /** How many days a new device's token lasts when its registration does not say. */
@@ -66,7 +67,8 @@ export const DEFAULT_LIFETIME_DAYS = 90;
  * that does not expire instead. */
 export const MAX_LIFETIME_DAYS = 3650;
 
-const DAY = 24 * 60 * 60;
+/** Seconds in a day of a token's lifetime. */
+export const DAY = 24 * 60 * 60;
 
 /** When a token issued at `at` for `days` days expires; `null` days never expire. */
 export function expiry(at: number, days: number | null): number | null {

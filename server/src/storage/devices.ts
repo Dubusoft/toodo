@@ -4,6 +4,7 @@
 import type { Database } from "bun:sqlite";
 
 import {
+  DAY,
   type Device,
   type DeviceId,
   DeviceLabel,
@@ -79,7 +80,7 @@ export interface NewDevice {
   label: DeviceLabel;
   tokenHash: string;
   scope: DeviceScope;
-  /** Days until the token expires; `null` never. */
+  /** Days the token lasts unused, see `markDeviceSeen`; `null` never expires. */
   lifetimeDays: number | null;
 }
 
@@ -107,16 +108,17 @@ export function createDevice(db: Database, created: NewDevice, at: number): Devi
     if (kept === undefined) {
       id = Number(
         db.run(
-          `INSERT INTO devices (label, token_hash, created_at, last_seen_at, expires_at, scope)
-           VALUES (?1, ?2, ?3, ?3, ?4, ?5)`,
-          [created.label.value, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope)],
+          `INSERT INTO devices (label, token_hash, created_at, last_seen_at, expires_at, scope, lifetime_days)
+           VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6)`,
+          [created.label.value, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope), created.lifetimeDays],
         ).lastInsertRowid,
       );
     } else {
       db.run(
-        `UPDATE devices SET token_hash = ?2, last_seen_at = ?3, expires_at = ?4, scope = ?5
+        `UPDATE devices SET token_hash = ?2, last_seen_at = ?3, expires_at = ?4, scope = ?5,
+           lifetime_days = ?6
          WHERE id = ?1`,
-        [kept, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope)],
+        [kept, created.tokenHash, at, expiresAt, deviceScopeAsStr(created.scope), created.lifetimeDays],
       );
       for (const other of others) {
         db.run("UPDATE devices SET revoked_at = ?2 WHERE id = ?1", [other, at]);
@@ -163,14 +165,18 @@ export function authenticateDevice(db: Database, tokenHash: string, at: number):
 
 /**
  * Marks the device as seen at `at`, once its last-seen time is `LAST_SEEN_PRECISION`
- * seconds old; requests that race to it write it once.
+ * seconds old; requests that race to it write it once. A token with a lifetime then
+ * expires that lifetime after `at`, so a device in use stays signed in and one left unused
+ * for its lifetime expires. A revoked or expired device is left as it is.
  */
 export function markDeviceSeen(db: Database, id: DeviceId, at: number): void {
-  db.run("UPDATE devices SET last_seen_at = ?2 WHERE id = ?1 AND last_seen_at <= ?2 - ?3", [
-    id,
-    at,
-    LAST_SEEN_PRECISION,
-  ]);
+  db.run(
+    `UPDATE devices SET last_seen_at = ?2,
+       expires_at = CASE WHEN lifetime_days IS NULL THEN expires_at ELSE ?2 + lifetime_days * ?4 END
+     WHERE id = ?1 AND last_seen_at <= ?2 - ?3 AND revoked_at IS NULL
+       AND (expires_at IS NULL OR expires_at > ?2)`,
+    [id, at, LAST_SEEN_PRECISION, DAY],
+  );
 }
 
 /**

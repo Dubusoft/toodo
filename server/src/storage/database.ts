@@ -61,6 +61,20 @@ export const MIGRATIONS: readonly string[] = [
   // 61: the machine a workspace lives on, as Dori names its runner (`local` for the server's
   // host); unset leaves the navigation to place the workspace by its lanes.
   "ALTER TABLE workspaces ADD COLUMN machine TEXT",
+  // 62: the lifetime a device token was registered with, in days, so that each use moves
+  // its expiry to that long after the use; unset for a token that does not expire. A device
+  // that has not signed in again since it was added expires a whole number of days after
+  // it was created, which is its lifetime. For any other one the registration time is
+  // lost, so it gets the days left after its last use, rounded up, which is never longer
+  // than the lifetime it was registered with.
+  `ALTER TABLE devices ADD COLUMN lifetime_days INTEGER;
+   UPDATE devices SET lifetime_days = CASE
+       WHEN (expires_at - created_at) % 86400 = 0
+         AND expires_at - created_at BETWEEN 86400 AND 3650 * 86400
+         THEN (expires_at - created_at) / 86400
+       ELSE min(3650, max(1, (expires_at - last_seen_at + 86399) / 86400))
+     END
+   WHERE expires_at IS NOT NULL;`,
 ];
 
 /** The schema version this server reads and writes. */

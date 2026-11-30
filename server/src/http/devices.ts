@@ -5,8 +5,8 @@
 // someone on the server's machine approves its code with the shared token, and the browser
 // then keeps a token of its own, which can be revoked alone. Neither the shared token nor a
 // device token registers a device directly, so a lost device's token cannot outlive its
-// revocation through another one, and the shared token never has to leave the machine. A device token expires on its own after the lifetime it
-// was registered with, and a read-only one may only read. With Cloudflare Access
+// revocation through another one, and the shared token never has to leave the machine. A device token expires on its own once it
+// goes unused for the lifetime it was registered with, and a read-only one may only read. With Cloudflare Access
 // configured, a request with a valid Access JWT needs no token: it counts as the device
 // whose token it bears, else as the `access` caller. A token that works decides alone, so
 // Access does not lift a read-only device's limits.
@@ -272,7 +272,7 @@ export function approveSignIn(signIns: SignIns, caller: Caller, code: string | n
   const device = code === null ? null : signIns.approve(code);
   if (device === null) return text(404, NO_SIGN_IN);
   const access = device.scope === "read_only" ? "read-only" : "full access";
-  const lifetime = device.lifetimeDays === null ? "a token that does not expire" : `a token for ${device.lifetimeDays} days`;
+  const lifetime = device.lifetimeDays === null ? "a token that does not expire" : `a token that expires after ${device.lifetimeDays} days unused`;
   return text(
     200,
     `Toodo: signed in "${device.label.value}" with ${access} and ${lifetime}. The browser opens Toodo within a few seconds; revoke it under Settings > Devices.\n`,

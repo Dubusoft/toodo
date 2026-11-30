@@ -117,7 +117,7 @@ describe("ServerAccess", () => {
     fireEvent.change(screen.getByLabelText("Device name"), { target: { value: " Work laptop " } });
     fireEvent.click(screen.getByRole("combobox", { name: "Access" }));
     fireEvent.click(await screen.findByRole("option", { name: "Read-only" }));
-    fireEvent.click(screen.getByRole("combobox", { name: "Token expires after" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Token expires when unused for" }));
     fireEvent.click(await screen.findByRole("option", { name: "Never expires" }));
     fireEvent.click(screen.getByRole("button", { name: "Show a new command" }));
 

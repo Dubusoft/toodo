@@ -255,15 +255,20 @@ because it clears site data on exit, signs in again and keeps one device; older 
 that share the name are revoked. Two browsers that should both stay signed in need
 different names.
 
-A device token expires 90 days after it is registered unless the registration picks
-another lifetime (30 days, a year, or never in the web app); the device then signs in
-again by command. Tokens registered before expiry existed expire 90 days after
-the upgrade that added it. A device registered read-only may read everything the app
-shows, keep its own notifications, and revoke itself; every other request gets `403`.
+A device token expires once it goes unused for its lifetime: 90 days unless the
+registration picks another one (30 days, a year, or never in the web app). Each use moves
+its expiry to that long after the use, so a device in use stays signed in, and one left
+unused signs in again by command. Tokens registered before their lifetime was kept count
+the days they had left after their last use, rounded up, as their lifetime, unless they
+expire a whole number of days after they were added, which is then their lifetime. An
+expired or revoked token never comes back by being used. A device registered read-only
+may read everything the app shows, keep its own notifications, and revoke itself; every
+other request gets `403`.
 Read-only devices cannot see the MCP token, which can change data.
 
-The last-seen time is checked on the database's read-only connection and written at most
-once a minute per device, so requests do not wait for the database's writer.
+The last-seen time is checked on the database's read-only connection and written, with
+the expiry it moves, at most once a minute per device, so requests do not wait for the
+database's writer.
 
 A browser without a token shows a **sign-in command** for Linux, macOS, and Windows
 (PowerShell), the one for the server's own system first, with a one-time code in it
@@ -285,7 +290,7 @@ is shown. Pairing codes and signing in by pasting `web-token` are gone: `/api/pa
 Cloudflare Access signs in.
 
 The web app asks for the access and lifetime on the sign-in screen,
-lists the devices under **Devices** in Settings with their expiry and whether they are
+lists the devices under **Devices** in Settings with when they expire if unused and whether they are
 read-only, marks the current one, and revokes them. Devices live in the database, so restoring a backup also restores the
 devices of that backup: devices registered after it sign in again.
 
