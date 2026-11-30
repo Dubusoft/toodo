@@ -395,15 +395,23 @@ function minHeap<T>(compare: (a: T, b: T) => number) {
   };
 }
 
+const isActive = (task: Task) => task.status === "in_progress" || task.status === "in_review";
+
 /**
  * Orders tasks so that every task comes after the tasks it depends on; among the tasks
  * whose prerequisites are all placed, the earliest start (then the lowest id) goes first.
+ * Work in progress keeps its chain together: a task that depends, directly or through others,
+ * on an active (in progress or in review) task comes right after its last prerequisite, depth
+ * first, instead of at its own start; and a done prerequisite of an active task comes right
+ * before that task instead of at its own start. Both follow only from statuses and
+ * dependencies, so the rows stay put until one of those changes.
  *
  * It runs on every render of the timeline and the task list, so it keeps to O(n log n): placing
  * a task visits only the tasks that depend on it, and the next task comes off a heap.
  */
 function dependencyOrder(placed: Placed[]): Placed[] {
   const ids = new Set(placed.map(({ task }) => task.id));
+  const byId = new Map(placed.map((item) => [item.task.id, item]));
   const remaining = new Map(placed.map(({ task }) => [task.id, task.dependsOn.filter((id) => ids.has(id)).length]));
   const dependents = new Map<TaskId, Placed[]>();
   for (const item of placed) {
@@ -414,24 +422,56 @@ function dependencyOrder(placed: Placed[]): Placed[] {
       else waiting.push(item);
     }
   }
-  const compare = (a: Placed, b: Placed) => a.interval.start - b.interval.start || a.task.id - b.task.id;
+  // Every task that depends, directly or through others, on an active task.
+  const following = new Set<TaskId>();
+  const reached = placed.filter(({ task }) => isActive(task));
+  for (let item = reached.pop(); item !== undefined; item = reached.pop()) {
+    for (const dependent of dependents.get(item.task.id) ?? []) {
+      if (following.has(dependent.task.id)) continue;
+      following.add(dependent.task.id);
+      reached.push(dependent);
+    }
+  }
+  const byStart = (a: Placed, b: Placed) => a.interval.start - b.interval.start || a.task.id - b.task.id;
+  // A done prerequisite of active tasks is sorted as the earliest of them, just ahead of it.
+  const sortedAs = new Map<TaskId, Placed>();
+  for (const item of placed) {
+    if (!isActive(item.task)) continue;
+    for (const id of item.task.dependsOn) {
+      const prerequisite = byId.get(id)?.task;
+      if (prerequisite?.status !== "done" || isNotAdopted(prerequisite)) continue;
+      const current = sortedAs.get(id);
+      if (current === undefined || byStart(item, current) < 0) sortedAs.set(id, item);
+    }
+  }
+  const compare = (a: Placed, b: Placed) =>
+    byStart(sortedAs.get(a.task.id) ?? a, sortedAs.get(b.task.id) ?? b) ||
+    Number(sortedAs.has(b.task.id)) - Number(sortedAs.has(a.task.id)) ||
+    a.task.id - b.task.id;
   const done = new Set<TaskId>();
   const ordered: Placed[] = [];
   const available = minHeap(compare);
+  // Followers of active work freed by the tasks placed last, taken depth first before the rest.
+  const followers: Placed[] = [];
   for (const item of placed) {
     if (remaining.get(item.task.id) === 0) available.push(item);
   }
   while (ordered.length < placed.length) {
     // Nothing available is only reachable with a cycle, which the backend rejects; fall back to time order.
-    const next = available.pop() ?? placed.filter(({ task }) => !done.has(task.id)).sort(compare)[0];
+    const next = followers.pop() ?? available.pop() ?? placed.filter(({ task }) => !done.has(task.id)).sort(compare)[0];
     ordered.push(next);
     done.add(next.task.id);
+    const freed: Placed[] = [];
     for (const item of dependents.get(next.task.id) ?? []) {
       if (done.has(item.task.id)) continue;
       const left = remaining.get(item.task.id)! - 1;
       remaining.set(item.task.id, left);
-      if (left === 0) available.push(item);
+      if (left === 0) {
+        if (following.has(item.task.id)) freed.push(item);
+        else available.push(item);
+      }
     }
+    followers.push(...freed.sort(compare).reverse());
   }
   return ordered;
 }

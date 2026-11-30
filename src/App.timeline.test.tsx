@@ -455,12 +455,13 @@ describe("App: timeline", () => {
       within(within(tasks).getByRole("list", { name: "Task list" }))
         .getAllByRole("listitem")
         .map((item) => item.querySelector("[data-task-row] button")?.textContent);
-    expect(titles()).toEqual(["Build API", "Add UI", "Fix crash", "Plan docs", "Add search"]);
+    // Plan docs waits on Build API, which is in progress, so it follows it.
+    expect(titles()).toEqual(["Build API", "Plan docs", "Add UI", "Fix crash", "Add search"]);
 
     const done = within(tasks).getByRole("button", { name: "Done 1" });
     expect(done).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(done);
     expect(done).toHaveAttribute("aria-expanded", "true");
-    expect(titles()).toEqual(["Ship v1", "Build API", "Add UI", "Fix crash", "Plan docs", "Add search"]);
+    expect(titles()).toEqual(["Ship v1", "Build API", "Plan docs", "Add UI", "Fix crash", "Add search"]);
   });
 });

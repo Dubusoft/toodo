@@ -274,7 +274,12 @@ the task list with its done tasks unfolded), "Load older finished tasks" loads t
   the `completedAt` of its last prerequisite when the task became ready later than it
   was planned. The axis starts early enough to show the earliest `plannedAt`.
 - Every task has its own row. Rows are in dependency order: a task comes after all the
-  tasks it depends on, otherwise in order of start time. A task that hasn't started is
+  tasks it depends on, otherwise in order of start time. Work in progress keeps its chain
+  together: the tasks that depend on an active task (in progress or in review), directly
+  or through others, follow right after their last prerequisite, and a done prerequisite
+  of an active task (shown when the status filter includes done ones) sits right above
+  it. Only statuses and dependencies move a row, so the order holds while time passes and
+  through filter changes. A task that hasn't started is
   also placed to the right of its prerequisites' bars, so a chain of waiting tasks reads
   left to right from the current time. Its bar is as long as its estimate at the current
   scale, or a small fixed box without one; its label sits past the bar's right end when
