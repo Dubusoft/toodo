@@ -10,6 +10,7 @@ import {
   relatedTasks,
   timelineAxis,
   timelineEdgePath,
+  timelineOrder,
   timelineYears,
   yearPeriod,
 } from "@/lib/task-graph";
@@ -398,6 +399,32 @@ describe("layoutTimeline", () => {
     expect(x.get(5)).toBe(layout.nowX! + 28 + 16);
     expect(x.get(7)).toBe(layout.nowX! + 2 * (28 + 16));
     expect(x.get(8)).toBe(layout.nowX);
+  });
+
+  it("keeps the chain of work in progress together: done prerequisite above it, followers right below", () => {
+    const older = task(10, {
+      status: "done",
+      milestones: milestones({ plannedAt: jan(1), startedAt: jan(2), completedAt: jan(3) }),
+    });
+    const prerequisite = task(11, {
+      status: "done",
+      milestones: milestones({ plannedAt: jan(1), startedAt: jan(1), completedAt: jan(4) }),
+    });
+    const active = task(12, {
+      status: "in_progress",
+      dependsOn: [11],
+      milestones: milestones({ plannedAt: jan(4), startedAt: jan(5) }),
+    });
+    const unrelated = task(13, { status: "planned" });
+    const follower = task(14, { status: "planned", dependsOn: [12] });
+    const next = task(15, { status: "planned", dependsOn: [14] });
+    const shown = [next, unrelated, follower, active, prerequisite, older];
+
+    const rows = (tasks: typeof shown) =>
+      layoutTimeline(tasks, { now, scale: "day", period: null }).bars.map((bar) => bar.task.id);
+    expect(rows(shown)).toEqual([10, 11, 12, 14, 15, 13]);
+    expect(rows(shown.filter((each) => each.status !== "done"))).toEqual([12, 14, 15, 13]);
+    expect(timelineOrder(shown, now).map((each) => each.id)).toEqual(rows(shown));
   });
 
   it("draws a task not started as long as its estimate, but never narrower than one without", () => {
