@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type * as B from "../../../src/lib/api.ts";
 import { debugString } from "../domain/rust.ts";
 import { DEFAULT_SUBJECT } from "../push/push.ts";
+import { isLoopback } from "./auth.ts";
 
 /** The default port for the API, app, and MCP endpoint. */
 export const DEFAULT_PORT = 47616;
@@ -35,6 +36,15 @@ function parseListen(value: string): Listen {
     throw new Error(`TOODO_LISTEN ${debugString(value)} is not an address: invalid socket address syntax`);
   }
   return { hostname: v4 ?? match[2]!, port };
+}
+
+/** The warning for a server that listens beyond loopback: it speaks plain HTTP. */
+export const PLAIN_HTTP_WARNING =
+  "listening on a non-loopback address over plain HTTP: tokens and data cross the network unencrypted; put the server behind HTTPS (a TLS reverse proxy that sets X-Forwarded-For) or reach it over a VPN or SSH tunnel";
+
+/** Whether the server listens beyond loopback, where plain HTTP exposes tokens and data to the network. */
+export function listensBeyondLoopback(listen: Listen): boolean {
+  return !isLoopback(listen.hostname);
 }
 
 /** Whether `url` is one a browser may be sent to (`valid_web_url` of the Rust server): HTTPS,

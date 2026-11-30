@@ -20,8 +20,12 @@ export const SIGN_IN_LIFETIME_MS = 5 * 60_000;
 /** How long an approved sign-in waits for its browser when the code was approved late. */
 const COLLECT_GRACE_MS = 60_000;
 
-/** The most sign-ins waiting at once; a new one beyond it drops the oldest. */
+/** The most sign-ins waiting at once. */
 const MAX_PENDING = 16;
+
+/** The most sign-ins one address keeps waiting; a new one beyond it drops that address's oldest,
+ * so a client flooding starts only evicts its own. */
+const MAX_PENDING_PER_PEER = 4;
 
 /** Crockford's base32: no I, L, O, or U, so a code read off a screen is typed back right. */
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -59,7 +63,7 @@ export type Collected =
   | { readonly kind: "pending"; readonly expiresAt: number }
   | { readonly kind: "unknown" };
 
-type Pending = { readonly device: DeviceRequest; readonly code: string; expires: number; approved: boolean };
+type Pending = { readonly peer: string; readonly device: DeviceRequest; readonly code: string; expires: number; approved: boolean };
 
 /** The sign-ins shown and not yet collected. */
 export class SignIns {
@@ -73,17 +77,28 @@ export class SignIns {
     this.#now = now;
   }
 
-  issue(device: DeviceRequest): IssuedSignIn {
+  /** Shows a sign-in for `peer`, the address that asked, or `null` when the table is full of
+   * other addresses' sign-ins: the oldest is dropped only if its address holds more than one,
+   * so one waiting sign-in is never evicted by a newcomer. */
+  issue(device: DeviceRequest, peer: string): IssuedSignIn | null {
     const now = this.#now();
     this.#dropExpired(now);
-    if (this.#pending.size >= MAX_PENDING) this.#forget(this.#pending.keys().next().value!);
+    const own = [...this.#pending].filter(([, pending]) => pending.peer === peer);
+    if (own.length >= MAX_PENDING_PER_PEER) this.#forget(own[0]![0]);
+    if (this.#pending.size >= MAX_PENDING) {
+      const [oldest, { peer: owner }] = this.#pending.entries().next().value!;
+      let held = 0;
+      for (const pending of this.#pending.values()) if (pending.peer === owner) held += 1;
+      if (held < 2) return null;
+      this.#forget(oldest);
+    }
     let code = "";
     for (let i = 0; i < LENGTH; i += 1) code += ALPHABET[randomInt(ALPHABET.length)];
     const request = randomToken();
     const expires = now + SIGN_IN_LIFETIME_MS;
     const requestHash = tokenHash(request);
     const codeHash = tokenHash(code);
-    this.#pending.set(requestHash, { device, code: codeHash, expires, approved: false });
+    this.#pending.set(requestHash, { peer, device, code: codeHash, expires, approved: false });
     this.#byCode.set(codeHash, requestHash);
     return { request, code: code.match(/.{4}/g)!.join("-"), expiresAt: Math.floor(expires / 1000) };
   }

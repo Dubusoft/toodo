@@ -213,7 +213,7 @@ Layout:
   a 30 second heartbeat watchdog, a restart backoff, and a breaker that stops restarting a
   Worker that keeps failing. `TOODO_SUPERVISOR=off` is safe mode (the core alone); `SIGHUP`
   reloads only the Worker, with the code on disk. `GET /api/host` answers with the
-  supervisor's state. `host/src/healthcheck.ts` pings the healthchecks.io URLs of
+  supervisor's state, without a token only on direct loopback (`mainPortClient`). `host/src/healthcheck.ts` pings the healthchecks.io URLs of
   `~/.config/host-healthcheck.env` every minute. The host's own code on the main thread
   makes no `*Sync` calls (`host/src/sync-check.test.ts` walks its imports, stopping at the
   core). `host/src/protocol.ts` holds the messages both threads exchange. `host/src/remote/`

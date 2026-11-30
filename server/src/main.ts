@@ -9,9 +9,9 @@ import { join } from "node:path";
 import { Backups, importFile, startAutomaticBackups } from "./commands/backup.ts";
 import { ChatState } from "./commands/chat.ts";
 import { storageMessage } from "./commands/errors.ts";
-import { type Config, configFromEnv, type Listen } from "./http/config.ts";
+import { type Config, configFromEnv, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "./http/config.ts";
 import { EventLog } from "./http/event-log.ts";
-import { isLoopback, peerAddress, remoteClient } from "./http/auth.ts";
+import { mainPortClient, remoteClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed, serverAddresses } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
 import type { RemoteBridge } from "./http/remote.ts";
@@ -204,8 +204,8 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   return {
     machineJob: (job) => { machineJobs.push(job); },
     fetch: (request, server) => {
-      const peer = peerAddress(server.requestIP(request)?.address ?? null);
-      return handle(request, { peer, local: isLoopback(peer), keepOpen: () => server.timeout(request, 0) });
+      const client = mainPortClient(server.requestIP(request)?.address ?? null, request.headers);
+      return handle(request, { ...client, keepOpen: () => server.timeout(request, 0) });
     },
     remoteFetch: (request, server) =>
       handle(request, { peer: remoteClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
@@ -216,6 +216,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       console.log(
         `${programVersion()}: listening on http://${address(config.listen)} (data in ${config.dataDir}, web access token in ${webTokenPath}, MCP token for agents in ${mcpTokenPath}, instance ${instance})`,
       );
+      if (listensBeyondLoopback(config.listen)) console.error(`toodo-server: warning: ${PLAIN_HTTP_WARNING}`);
       console.log(
         config.webDir === null
           ? "toodo-server: TOODO_WEB_DIR is not set; serving the API only"

@@ -563,6 +563,33 @@ describe("remote port", () => {
     expect(big.status).toBe(413);
   });
 
+  test("one address flooding sign-in starts cannot evict another's, and is rate limited or locked out", async () => {
+    const server = await start();
+    const from = (ip: string, path: string, body: unknown) =>
+      remoteFetch(server, "POST", path, { "content-type": "application/json", "cf-connecting-ip": ip }, JSON.stringify(body));
+    const calm = await from("203.0.113.20", "/api/sign-in", { label: "Phone" });
+    expect(calm.status).toBe(201);
+    const { request, code } = (await calm.json()) as { request: string; code: string };
+
+    for (let i = 0; i < 20; i += 1) expect((await from("203.0.113.21", "/api/sign-in", { label: "Flood" })).status).toBe(201);
+    const limited = await from("203.0.113.21", "/api/sign-in", { label: "Flood" });
+    expect(limited.status).toBe(429);
+    const wait = Number(limited.headers.get("retry-after"));
+    expect(wait >= 1 && wait <= 60).toBe(true);
+
+    expect((await from("203.0.113.20", "/api/sign-in/wait", { request })).status).toBe(202);
+    expect((await server.fetch("POST", `/api/sign-in/approve/${code}`, { token: WEB })).status).toBe(200);
+    expect((await from("203.0.113.20", "/api/sign-in/wait", { request })).status).toBe(201);
+
+    // An address locked out for wrong tokens cannot start sign-ins either.
+    for (let i = 0; i < MAX_FAILURES; i += 1) {
+      await remoteFetch(server, "GET", "/api/devices", { authorization: "Bearer nope", "cf-connecting-ip": "203.0.113.22" });
+    }
+    const locked = await from("203.0.113.22", "/api/sign-in", { label: "Phone" });
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
   test("a browser signs in with the grant of its toodo.dev sign-in once the service confirms it for this machine", async () => {
     const asked: string[] = [];
     const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };

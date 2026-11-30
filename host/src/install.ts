@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
-import { configFromEnv, type Listen } from "../../server/src/http/config.ts";
+import { configFromEnv, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DORI_SRC, type DoriSetup, installDori, registerMcp } from "./dori-install.ts";
 import { remoteCommand } from "./remote-cli.ts";
@@ -396,6 +396,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const lines = [
     "",
     `Toodo ${VERSION} is running on ${url}`,
+    ...(listensBeyondLoopback(config.listen) ? [`  Warning: ${PLAIN_HTTP_WARNING}`] : []),
     `  Web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
     `  Remote access from your phone: run toodo remote connect here, or "Turn on remote access" in the web app's Settings`,
     `  Data: ${install.dataDir}`,

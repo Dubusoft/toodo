@@ -1,6 +1,9 @@
 import { useEffect, useId, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { LockOpen } from "lucide-react";
 import { useI18n } from "@/lib/i18n";
+import { tonePanel } from "@/lib/status-styles";
 import { formatFull } from "@/lib/timeline";
+import { cn } from "@/lib/utils";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -29,6 +32,15 @@ const WAIT_INTERVAL_MS = 2000;
  * browser is signed in drops it, or logging out there would trade it and sign the browser straight back in.
  */
 let unusedGrant = isSignedIn() ? null : accountGrant;
+
+/**
+ * Whether this page was opened over plain HTTP from another machine, so that its sign-in and the device token it gets
+ * cross the network unencrypted. Browsers count HTTPS pages and loopback addresses (localhost, 127.0.0.1, [::1]) as
+ * secure contexts, so that alone decides it.
+ */
+export function overPlainHttp(page: Pick<Window, "isSecureContext"> = window): boolean {
+  return !page.isSecureContext;
+}
 
 /**
  * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
@@ -140,6 +152,16 @@ function SignIn() {
     <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
       <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-xl flex-col gap-3 rounded-lg border p-5">
         <h1 className="text-lg font-semibold">{t.title}</h1>
+        {/* Only a warning: a VPN the browser cannot see may already encrypt this connection. */}
+        {overPlainHttp() && (
+          <div role="note" className={cn("flex items-center gap-x-3 rounded-md px-3 py-2 text-sm", tonePanel.attention)}>
+            <LockOpen aria-hidden className="size-4 shrink-0" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <p className="font-medium">{t.unencrypted}</p>
+              <p className="text-xs">{t.unencryptedHelp}</p>
+            </div>
+          </div>
+        )}
         {relayHost !== null && (
           <div className="flex flex-col gap-2">
             <p className="text-sm text-muted-foreground">{t.accountIntro}</p>

@@ -200,8 +200,9 @@ Wrong tokens are rate limited per client address and per surface: after 20 wrong
 within a minute, every request from that address to that surface (`/api` or `/mcp`) gets
 `429` with `Retry-After` until the minute since the first of them is over, even with the
 right token. Missing headers and the other surface's token do not count. Behind a reverse
-proxy on the main port every client shares the proxy's address, so one client that keeps
-sending an old token locks out the others for that minute; stop it, or replace its token.
+proxy on the same machine that sets `X-Forwarded-For`, each client is limited on its own
+address; a proxy that sets none makes every client share the proxy's address, so one
+client sending an old token locks out the others for that minute.
 For requests through the [relay](relay.md), the host uses the forwarded client address,
 so a client sending wrong tokens locks out only itself.
 
@@ -296,6 +297,11 @@ once approved, gets its device token, once. Running the command proves what read
 server. A code works once, for 5 minutes (an approved sign-in waits a minute
 more for its browser); a wrong, used, or expired code is `404`, and a sign-in that expired
 or was collected is `410`. At most 16 sign-ins wait at a time, and a restart drops them.
+One address keeps at most 4 waiting; a fifth drops that address's oldest. When all 16 are
+taken, the oldest is dropped only if its address holds more than one, so a new start never
+evicts another client's only sign-in; otherwise it gets `503` with `Retry-After: 60`. An
+address may start 20 sign-ins a minute, counting failed ones; the 21st gets `429` with
+`Retry-After`, and so does an address locked out for wrong tokens.
 The device name, access, and lifetime are chosen on the sign-in screen before the command
 is shown.
 
@@ -322,7 +328,35 @@ devices of that backup: devices registered after it sign in again.
 the app, including ones that download or replace the whole database. `mcp-token` gives the MCP
 tools only, but still lets an agent start, complete, and conclude tasks.
 
-The server speaks plain HTTP. Keep the default loopback address; never expose the port.
+#### Reaching the Server from Other Devices
+
+Without the [relay](#remote-access-through-toododev), other devices can reach the server
+on the LAN, over a VPN, through a forwarded port, or at your own domain. What stays
+protected: every `/api` route except sign-in needs a token, wrong tokens lock an address
+out (see above), a sign-in command is approved only on the server's machine, and `/mcp`
+answers only over loopback unless `TOODO_PUBLIC_URL` is set.
+
+The server speaks plain HTTP, so on a non-loopback `TOODO_LISTEN` tokens and data cross
+the network unencrypted. It warns about that at startup (and `toodo init --listen` does in
+its summary), and the sign-in screen shows a notice on any page that isn't HTTPS or
+loopback. Pick one of these instead of exposing the port:
+
+- **VPN or SSH tunnel.** Keep the loopback address and reach it through WireGuard,
+  Tailscale, or `ssh -L 47616:127.0.0.1:47616 server`.
+- **HTTPS reverse proxy on the same machine.** Keep the loopback address and let the proxy
+  terminate TLS. It must set `X-Forwarded-For`: a loopback request carrying
+  `X-Forwarded-For`, `Forwarded`, or `CF-Connecting-IP` counts as that remote client, so
+  each client is locked out on its own and none gets the rights of a local caller. Caddy
+  sets the header by itself:
+
+  ```
+  toodo.example.com {
+    reverse_proxy 127.0.0.1:47616
+  }
+  ```
+
+Sign-in and the installable web app work at your own domain without `TOODO_PUBLIC_URL`;
+that setting is only for [Chat Apps over OAuth](#chat-apps-over-oauth).
 
 ### Notifications
 
