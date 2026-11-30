@@ -535,6 +535,30 @@ describe("Chat", () => {
     expect(mocked.sendChatMessage.mock.calls[0][3]).toEqual([41]);
   });
 
+  it("attaches the same pasted image once and a different one beside it", async () => {
+    serve([]);
+    vi.mocked(uploadChatAttachment).mockImplementation(async (file) => ({
+      id: 41,
+      name: file.name,
+      contentType: file.type,
+      size: file.size,
+    }) as Awaited<ReturnType<typeof uploadChatAttachment>>);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const input = await screen.findByRole("combobox");
+
+    fireEvent.paste(input, { clipboardData: { files: [new File(["png"], "image.png", { type: "image/png" })], getData: () => "" } });
+    await waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledOnce());
+    // The files of one paste are read in order, so the other image's upload follows the decision on the copy.
+    const again = new File(["png"], "image.png", { type: "image/png" });
+    const other = new File(["jpg"], "diagram.jpg", { type: "image/jpeg" });
+    fireEvent.paste(input, { clipboardData: { files: [again, other], getData: () => "" } });
+
+    await waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(uploadChatAttachment).mock.calls[1][0].name).toBe("diagram.jpg");
+    expect(within(screen.getByRole("list", { name: "Files to send" })).getAllByRole("listitem")).toHaveLength(2);
+  });
+
   it("pastes text as text without uploading anything", async () => {
     serve([]);
     renderChat();

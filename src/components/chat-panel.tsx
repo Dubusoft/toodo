@@ -503,8 +503,14 @@ function useTriggerMenuAboveComposer(composer: RefObject<HTMLElement | null>) {
   }, [composer]);
 }
 
-/** A file picked for the next message: uploading, uploaded, or failed. */
-type Upload = { key: string; file: File; preview: string | null; attachment: ChatAttachment | null; error: string | null };
+/** A file picked for the next message: uploading, uploaded, or failed, with the digest of its bytes. */
+type Upload = { key: string; file: File; digest: string; preview: string | null; attachment: ChatAttachment | null; error: string | null };
+
+/** The SHA-256 of a file's bytes, which tells the same image pasted again from a different one. */
+async function fileDigest(file: File): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+  return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 /**
  * A pasted file under a name that tells it apart: browsers name a copied screenshot `image.png` (or leave
@@ -561,6 +567,9 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
   loadedTasks.current = tasks.data ?? [];
   const triggers = useMemo(() => [taskTrigger(() => loadedTasks.current, m.chat)], [m]);
   const [uploads, setUploads] = useState<readonly Upload[]>([]);
+  // The digests of the files held for the next message, kept outside state so a paste that lands while an
+  // earlier one is still being read sees it.
+  const heldDigests = useRef(new Set<string>());
   const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(composer);
@@ -587,23 +596,33 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
     markRead.mutate({ place, upTo: newest });
   }, [newest]);
 
-  const pick = (files: readonly File[]) => {
+  // A file whose bytes are already held for the next message, such as the same screenshot pasted twice,
+  // attaches once; a failed upload lets it go, so pasting it again tries again.
+  const pick = async (files: readonly File[]) => {
     for (const file of files) {
+      const digest = await fileDigest(file);
+      if (heldDigests.current.has(digest)) continue;
+      heldDigests.current.add(digest);
       const key = crypto.randomUUID();
       const preview = inlineImages.includes(file.type) ? URL.createObjectURL(file) : null;
-      setUploads((current) => [...current, { key, file, preview, attachment: null, error: null }]);
+      setUploads((current) => [...current, { key, file, digest, preview, attachment: null, error: null }]);
       const settle = (change: Partial<Upload>) =>
         setUploads((current) => current.map((upload) => (upload.key === key ? { ...upload, ...change } : upload)));
       uploadChatAttachment(file).then(
         (attachment) => settle({ attachment }),
-        (error: unknown) => settle({ error: error instanceof Error ? error.message : String(error) }),
+        (error: unknown) => {
+          heldDigests.current.delete(digest);
+          settle({ error: error instanceof Error ? error.message : String(error) });
+        },
       );
     }
   };
+  const attach = (files: readonly File[]) => void pick(files).catch((error: unknown) => console.error("toodo: reading a file to attach failed", error));
   const unpick = (key: string) =>
     setUploads((current) => {
       const removed = current.find((upload) => upload.key === key);
       if (removed?.preview) URL.revokeObjectURL(removed.preview);
+      if (removed?.error === null) heldDigests.current.delete(removed.digest);
       return current.filter((upload) => upload.key !== key);
     });
   const uploading = uploads.some((upload) => upload.attachment === null && upload.error === null);
@@ -621,6 +640,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
     void queueChatMessage({ clientId: crypto.randomUUID(), place, body, attachments }, refreshChat);
     setDraft("");
     for (const upload of uploads) if (upload.preview) URL.revokeObjectURL(upload.preview);
+    heldDigests.current.clear();
     setUploads([]);
   };
   sendDictated.current = () => sendDraft(draft);
@@ -708,7 +728,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
               hidden
               aria-label={m.chat.filesToAttach}
               onChange={(event) => {
-                pick([...(event.currentTarget.files ?? [])]);
+                attach([...(event.currentTarget.files ?? [])]);
                 event.currentTarget.value = "";
               }}
             />
@@ -777,7 +797,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
                 // Files pasted or dropped on the input attach as the + button's do; pasted text stays text.
                 onFiles={(files) => {
                   const at = new Date();
-                  pick(files.map((file) => namedPaste(file, at)));
+                  attach(files.map((file) => namedPaste(file, at)));
                 }}
                 enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
                 onKeyDown={(event) => {
