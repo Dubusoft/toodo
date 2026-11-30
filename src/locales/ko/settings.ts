@@ -266,8 +266,8 @@ export const settings: Partial<Messages["settings"]> = {
     count: (count: number) => ` (서버 시작 후 ${count}회)`,
   },
   devicesPanel: {
-    passwordOn: "비밀번호 로그인이 켜져 있습니다. HTTPS로 이 서버에 직접 접속한 브라우저는 서버 비밀번호로도 로그인할 수 있습니다. 서버 컴퓨터에서 toodo password off를 실행하면 국니다.",
-    passwordOff: "서버 컴퓨터 밖의 브라우저가 명령어 대신 비밀번호로 로그인하게 하려면 서버 컴퓨터에서 toodo password를 실행하세요. 비밀번호는 HTTPS에서만 묻습니다.",
+    passwordOn: "비밀번호 로그인이 켜져 있습니다. HTTPS나 사설망(LAN, VPN 주소)으로 이 서버에 직접 접속한 브라우저는 서버 비밀번호로도 로그인할 수 있습니다. 서버 컴퓨터에서 toodo password off를 실행하면 꺼집니다.",
+    passwordOff: "서버 컴퓨터 밖의 브라우저가 명령어 대신 비밀번호로 로그인하게 하려면 서버 컴퓨터에서 toodo password를 실행하세요. 비밀번호는 HTTPS나 사설망에서만 묻습니다.",
     thisBrowser: "이 브라우저",
     thisBrowserPrefix: "이 브라우저: ",
     current: "(이 기기)",
@@ -330,7 +330,8 @@ export const settings: Partial<Messages["settings"]> = {
     password: "서버 비밀번호",
     passwordSignIn: "비밀번호로 로그인",
     passwordSigningIn: "로그인하는 중...",
-    passwordNeedsHttps: "이 서버는 HTTPS나 서버 컴퓨터에서만 비밀번호를 받으므로, 암호화되지 않은 이 페이지에서는 비밀번호를 묻지 않습니다. HTTPS로 Toodo를 열어 비밀번호로 로그인하거나, 아래 명령어를 실행하세요.",
+    passwordNeedsHttps: "이 서버는 암호화되지 않은 이 페이지에서는 비밀번호를 받지 않습니다. 비밀번호는 HTTPS, 서버 컴퓨터, 또는 꺼 두지 않았다면 LAN·VPN 같은 사설망에서만 받습니다. 아래 명령어로 로그인하세요.",
+    passwordUnencrypted: "암호화되지 않은 연결이라 비밀번호가 네트워크에 평문으로 전송됩니다. 집 LAN이나 VPN처럼 믿을 수 있는 네트워크에서만 입력하세요.",
     passwordOr: "또는 서버 컴퓨터에서 명령어를 실행하세요:",
     platforms: {
       linux: "Linux",

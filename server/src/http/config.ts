@@ -25,6 +25,9 @@ export type Config = {
   readonly pushSubject: string;
   /** How the chat shows the agent connected over MCP. */
   readonly chatAgent: B.ChatAgent;
+  /** Whether the server password is taken over plain HTTP from a client on a private network
+   * (`TOODO_PASSWORD_OVER_HTTP`: `private`, the default, or `off`). */
+  readonly passwordOverPrivateHttp: boolean;
 };
 
 /** A socket address as Rust's `SocketAddr` parses it: `a.b.c.d:port` or `[v6]:port`. */
@@ -104,6 +107,10 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
       `TOODO_CHAT_AGENT_AVATAR ${debugString(avatar)} is not an https: URL or a path such as /avatar.png`,
     );
   }
+  const passwordOverHttp = variable("TOODO_PASSWORD_OVER_HTTP") ?? "private";
+  if (passwordOverHttp !== "private" && passwordOverHttp !== "off") {
+    throw new Error(`TOODO_PASSWORD_OVER_HTTP ${debugString(passwordOverHttp)} is not private or off`);
+  }
   return {
     listen,
     dataDir,
@@ -111,5 +118,6 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
     publicUrl: publicValue === undefined ? null : parsePublicUrl(publicValue),
     pushSubject: subject ?? DEFAULT_SUBJECT,
     chatAgent: { name: name === undefined || name === "" ? DEFAULT_AGENT_NAME : name, avatarUrl: avatar ?? null },
+    passwordOverPrivateHttp: passwordOverHttp === "private",
   };
 }

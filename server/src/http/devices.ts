@@ -22,12 +22,13 @@
 //   share its label), which needs no token, registers a browser signed in to the toodo.dev account this machine is linked to:
 //   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
 //   before the browser gets its device token. Wrong grants count toward the lockout.
-// - `GET /api/sign-in/password`, which needs no token, answers `{ "enabled": boolean }`: whether a server
-//   password is set (`password.ts`).
+// - `GET /api/sign-in/password`, which needs no token, answers `{ "enabled": boolean, "available": boolean }`:
+//   whether a server password is set (`password.ts`), and whether this request's connection may send it.
 // - `POST /api/sign-in/password` with the fields of `POST /api/sign-in` and `"password"`, which needs no
 //   token, registers a browser that knows the server password. It is refused unless the request came from
-//   this machine or over HTTPS through a proxy on it, and every attempt counts toward its limits before the
-//   password is checked, so neither guessing in parallel nor a right password gets past them.
+//   this machine, over HTTPS through a proxy on it, or over plain HTTP from a private network (unless
+//   `TOODO_PASSWORD_OVER_HTTP` is `off`), and every attempt counts toward its limits before the password is
+//   checked, so neither guessing in parallel nor a right password gets past them.
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
 //   answer `410`.
 
@@ -328,19 +329,34 @@ export const PASSWORD_ALL_WINDOW_MS = 60 * 60_000;
 /** The address the attempts of every address are counted under. */
 const EVERY_ADDRESS = "*";
 
-/** What password sign-in reads: the hash's file and the attempts per address and in all. */
+/** What password sign-in reads: the hash's file, whether plain HTTP from a private network may send the password,
+ * and the attempts per address and in all. */
 export type PasswordSignIn = {
   readonly file: string;
+  readonly overPrivateHttp: boolean;
   readonly perPeer: FailedAttempts;
   readonly all: FailedAttempts;
 };
 
+/** How a request reached the server, as far as password sign-in cares (`Connection`). */
+type PasswordConnection = { readonly secure: boolean; readonly privateNetwork: boolean };
+
+/**
+ * Whether a request may send the server password: it did not cross the network in clear (`secure`), or it crossed
+ * only a private network, such as a home LAN or a VPN, where the owner has not turned that off. Plain HTTP from the
+ * internet never may.
+ */
+function passwordAllowed(password: PasswordSignIn, { secure, privateNetwork }: PasswordConnection): boolean {
+  return secure || (password.overPrivateHttp && privateNetwork);
+}
+
 const PASSWORD_OFF =
   "Toodo API: password sign-in is off on this server. Run `toodo password` on the server's machine to set a password, or sign in with the command the sign-in screen shows.\n";
 
-/** Whether a server password is set, which the sign-in screen asks before it offers the password field. */
-export function passwordState(password: PasswordSignIn): Response {
-  return answer(() => json(200, { enabled: readPasswordHash(password.file) !== null }));
+/** Whether a server password is set and this request may send it, which the sign-in screen asks before it offers
+ * the password field. */
+export function passwordState(password: PasswordSignIn, connection: PasswordConnection): Response {
+  return answer(() => json(200, { enabled: readPasswordHash(password.file) !== null, available: passwordAllowed(password, connection) }));
 }
 
 function tooManyPasswords(waitMs: number, everyAddress: boolean): Response {
@@ -354,17 +370,17 @@ function tooManyPasswords(waitMs: number, everyAddress: boolean): Response {
 }
 
 /**
- * Registers a browser that sent the server password. Refused while no password is set, unless `secure` (the
- * request came from this machine, or over HTTPS through a proxy on it, so the password did not cross the
- * network in clear), and while `peer` or every address is over the attempt limits. An attempt counts before
- * its password is checked.
+ * Registers a browser that sent the server password. Refused while no password is set, unless the connection may
+ * send it (`passwordAllowed`), and while `peer` or every address is over the attempt limits. An attempt counts
+ * before its password is checked.
  */
 export async function passwordSignIn(
   gate: Gate,
   password: PasswordSignIn,
   body: string,
-  { peer, secure }: { readonly peer: string; readonly secure: boolean },
+  connection: PasswordConnection & { readonly peer: string },
 ): Promise<Response> {
+  const { peer } = connection;
   let hash: string | null;
   try {
     hash = readPasswordHash(password.file);
@@ -372,11 +388,13 @@ export async function passwordSignIn(
     return failed(commandError(error));
   }
   if (hash === null) return text(404, PASSWORD_OFF);
-  if (!secure) {
+  if (!passwordAllowed(password, connection)) {
     return json(
       403,
       rejected(
-        "password sign-in needs HTTPS: this request reached the server over plain HTTP from another machine, where the password would cross the network in clear. Open Toodo through an HTTPS reverse proxy on the server's machine, or an SSH tunnel to its loopback address, or sign in with the command the sign-in screen shows",
+        password.overPrivateHttp
+          ? "password sign-in needs HTTPS: this request reached the server over plain HTTP from outside a private network, where the password would cross the internet in clear. Open Toodo through an HTTPS reverse proxy on the server's machine, over a LAN or VPN address, or an SSH tunnel to its loopback address, or sign in with the command the sign-in screen shows"
+          : "password sign-in needs HTTPS: this request reached the server over plain HTTP from another machine, and TOODO_PASSWORD_OVER_HTTP set to off keeps the password off plain HTTP. Open Toodo through an HTTPS reverse proxy on the server's machine, or an SSH tunnel to its loopback address, or sign in with the command the sign-in screen shows",
       ),
     );
   }

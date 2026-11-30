@@ -158,8 +158,10 @@ Layout:
     tokens, read-only devices, the lockout of wrong tokens, sign-in by command (a browser's
     one-time code, approved on the server's machine with the shared token) (`auth.ts`,
     `devices.ts`, `sign-in.ts`), sign-in with the server password that `toodo password`
-    (`host/src/password-cli.ts`) sets on the server's machine, taken only from this machine
-    or over HTTPS through a proxy on it (`password.ts`, `Connection.secure`), the same routes for requests the host's relay uplink
+    (`host/src/password-cli.ts`) sets on the server's machine, taken only from this machine,
+    over HTTPS through a proxy on it, or over plain HTTP from a private network unless
+    `TOODO_PASSWORD_OVER_HTTP` is `off` (`password.ts`, `Connection.secure`,
+    `Connection.privateNetwork`), the same routes for requests the host's relay uplink
     forwards (`Core.remoteFetch`), where no request is local and the client address is the
     one the relay saw, backup export, download, and restore
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the

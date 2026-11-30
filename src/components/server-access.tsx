@@ -13,13 +13,14 @@ import {
   DEFAULT_ACCESS,
   guessDeviceLabel,
   LIFETIMES,
-  passwordSignInEnabled,
+  passwordSignInState,
   SIGN_IN_PLATFORMS,
   signInWithAccount,
   signInWithPassword,
   startSignIn,
   waitForSignIn,
   type DeviceScope,
+  type PasswordSignInState,
   type PendingSignIn,
   type SignInPlatform,
 } from "@/web/devices";
@@ -48,7 +49,8 @@ export function overPlainHttp(page: Pick<Window, "isSecureContext"> = window): b
  * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
  * system that, run on the server's machine, approves this browser's one-time code. The browser
  * then gets a device token of its own without the server's token ever being pasted here. A server reached
- * directly that has a password set also takes it, on a page the browser counts as secure. A server the
+ * directly that has a password set also takes it where the server allows: over HTTPS, on its own machine, or over
+ * plain HTTP from a private network, where the screen warns that the password crosses it unencrypted. A server the
  * app reaches through the relay is linked to a toodo.dev account, so its screen offers only that account's
  * sign-in, and the command only once that sign-in failed.
  */
@@ -73,7 +75,7 @@ function SignIn() {
   const [copied, setCopied] = useState(false);
   const [accountSigningIn, setAccountSigningIn] = useState(unusedGrant !== null);
   const [accountError, setAccountError] = useState<string | null>(null);
-  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [passwordState, setPasswordState] = useState<PasswordSignInState | null>(null);
   const [password, setPassword] = useState("");
   const [passwordSigningIn, setPasswordSigningIn] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -104,7 +106,7 @@ function SignIn() {
   // that does not answer offers none: the command's start says why the server cannot be reached.
   useEffect(() => {
     if (relayHost !== null) return;
-    passwordSignInEnabled().then(setPasswordEnabled, () => setPasswordEnabled(false));
+    passwordSignInState().then(setPasswordState, () => setPasswordState(null));
   }, []);
 
   async function signInByPassword() {
@@ -206,12 +208,18 @@ function SignIn() {
         )}
         {commandSignIn && (
           <>
-            {passwordEnabled && relayHost === null && (
-              overPlainHttp() ? (
+            {passwordState?.enabled && relayHost === null && (
+              !passwordState.available ? (
                 <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
+                  {overPlainHttp() && (
+                    <p role="note" className={cn("flex items-center gap-x-2 rounded-md px-3 py-2 text-xs", tonePanel.attention)}>
+                      <LockOpen aria-hidden className="size-3.5 shrink-0" />
+                      {t.passwordUnencrypted}
+                    </p>
+                  )}
                   <TextInput
                     type="password"
                     label={t.password}

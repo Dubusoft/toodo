@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { deviceId } from "../domain/device.ts";
-import { ATTEMPT_WINDOW_MS, bearer, FailedAttempts, mainPortClient, MAX_FAILURES, peerAddress, readOnlyAllows, sameSecret, tokenHash, tooMany } from "./auth.ts";
+import { ATTEMPT_WINDOW_MS, bearer, FailedAttempts, isPrivateNetwork, mainPortClient, MAX_FAILURES, peerAddress, readOnlyAllows, sameSecret, tokenHash, tooMany } from "./auth.ts";
 import { READ_COMMANDS } from "./rpc.ts";
 
 const PHONE = "192.168.1.2";
@@ -56,7 +56,8 @@ describe("failed attempts", () => {
 describe("main port client", () => {
   test("a loopback peer with a proxy header is the remote client the header names", () => {
     for (const name of ["x-forwarded-for", "cf-connecting-ip"]) {
-      expect(mainPortClient("127.0.0.1", new Headers({ [name]: "203.0.113.9" }))).toEqual({ peer: "203.0.113.9", local: false, secure: false });
+      expect(mainPortClient("127.0.0.1", new Headers({ [name]: "203.0.113.9" }))).toEqual({ peer: "203.0.113.9", local: false, secure: false, privateNetwork: false });
+    expect(mainPortClient("127.0.0.1", new Headers({ "x-forwarded-for": "192.168.0.20" })).privateNetwork).toBe(true);
     }
     expect(mainPortClient("::1", new Headers({ forwarded: "for=203.0.113.9" })).local).toBe(false);
   });
@@ -72,7 +73,7 @@ describe("main port client", () => {
   });
 
   test("a direct loopback request stays local and secure", () => {
-    expect(mainPortClient("::ffff:127.0.0.1", new Headers())).toEqual({ peer: "127.0.0.1", local: true, secure: true });
+    expect(mainPortClient("::ffff:127.0.0.1", new Headers())).toEqual({ peer: "127.0.0.1", local: true, secure: true, privateNetwork: false });
   });
 
   test("a non-loopback peer keeps its address and ignores the headers", () => {
@@ -80,7 +81,18 @@ describe("main port client", () => {
       peer: "192.168.1.2",
       local: false,
       secure: false,
+      privateNetwork: true,
     });
+    expect(mainPortClient("203.0.113.9", new Headers()).privateNetwork).toBe(false);
+  });
+
+  test("private networks are the LAN, link-local, shared, and unique local ranges", () => {
+    for (const ip of ["10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.0.10", "169.254.1.1", "100.64.0.1", "100.127.255.255", "::ffff:192.168.1.2", "fd12:3456::1", "fc00::1", "fe80::1", "FEBF::1"]) {
+      expect([ip, isPrivateNetwork(ip)]).toEqual([ip, true]);
+    }
+    for (const ip of ["127.0.0.1", "::1", "8.8.8.8", "172.32.0.1", "172.15.0.1", "192.169.0.1", "100.128.0.1", "100.63.0.1", "2001:db8::1", "fec0::1", "fc::1", "remote", "0.0.0.0"]) {
+      expect([ip, isPrivateNetwork(ip)]).toEqual([ip, false]);
+    }
   });
 });
 

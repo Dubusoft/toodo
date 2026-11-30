@@ -2,12 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { listDevices, passwordSignInEnabled, revokeDevice, type Device } from "@/web/devices";
+import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
 
 vi.mock("@/web/devices", () => ({
   devicesKey: ["devices"],
   listDevices: vi.fn(),
-  passwordSignInEnabled: vi.fn(),
+  passwordSignInState: vi.fn(),
   revokeDevice: vi.fn(),
 }));
 
@@ -28,7 +28,7 @@ describe("DevicesPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(listDevices).mockResolvedValue([laptop, phone, tablet]);
-    vi.mocked(passwordSignInEnabled).mockResolvedValue(false);
+    vi.mocked(passwordSignInState).mockResolvedValue({ enabled: false, available: true });
   });
 
   it("lists devices with this one marked and revoked ones without a revoke button", async () => {
@@ -92,14 +92,14 @@ describe("DevicesPanel", () => {
   it("says while shown whether password sign-in is on and how to turn it on or off", async () => {
     renderPanel();
     await screen.findByRole("list", { name: "Signed-in devices" });
-    expect(passwordSignInEnabled).not.toHaveBeenCalled();
+    expect(passwordSignInState).not.toHaveBeenCalled();
     cleanup();
 
     renderPanel(true);
     expect(await screen.findByText(/run toodo password there/)).toBeInTheDocument();
     cleanup();
 
-    vi.mocked(passwordSignInEnabled).mockResolvedValue(true);
+    vi.mocked(passwordSignInState).mockResolvedValue({ enabled: true, available: true });
     renderPanel(true);
     expect(await screen.findByText(/Password sign-in is on/)).toBeInTheDocument();
   });

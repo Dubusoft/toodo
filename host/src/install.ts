@@ -305,7 +305,8 @@ Commands:
            app needed: connect prints the approval link and code to open on any device and
            waits until the relay is online; see toodo remote --help
   password set the server password, which signs a new browser in from another machine over
-           HTTPS without running the sign-in command here; off turns it off, status shows
+           HTTPS or a private network without running the sign-in command here; off turns
+           it off, status shows
            whether it is on; see toodo password --help
   serve    run the server in the foreground (what the service runs)`;
 

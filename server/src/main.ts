@@ -63,6 +63,10 @@ Environment:
   TOODO_CHAT_AGENT_AVATAR
                   avatar of that agent, an https: URL or a path on this
                   server such as /avatar.png (unset by default)
+  TOODO_PASSWORD_OVER_HTTP
+                  private takes the server password over plain HTTP from a private
+                  network (LAN, VPN), off only over HTTPS or from this machine
+                  (default private)
 `;
 
 function address(listen: Listen): string {
@@ -200,7 +204,12 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
-    signIn: { webTokenFile: webTokenPath, passwordFile: join(config.dataDir, WEB_PASSWORD_FILE), origin: () => origin },
+    signIn: {
+      webTokenFile: webTokenPath,
+      passwordFile: join(config.dataDir, WEB_PASSWORD_FILE),
+      passwordOverPrivateHttp: config.passwordOverPrivateHttp,
+      origin: () => origin,
+    },
   });
   return {
     machineJob: (job) => { machineJobs.push(job); },
@@ -209,7 +218,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       return handle(request, { ...client, keepOpen: () => server.timeout(request, 0) });
     },
     remoteFetch: (request, server) =>
-      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, privateNetwork: false, keepOpen: () => server.timeout(request, 0) }),
     listening: (listened) => {
       port = listened;
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;

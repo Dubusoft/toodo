@@ -291,8 +291,8 @@ export const settings = {
     browser: "Browser",
     browserOn: (browser: string, system: string) => `${browser} on ${system}`,
     signInOther: "To sign in a phone or another browser, open Toodo there and run the command it shows on the server's machine.",
-    passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS can also sign in with the server password. toodo password off on the server's machine turns it off.",
-    passwordOff: "To let a browser away from the server's machine sign in with a password instead, run toodo password there. The password is asked for only over HTTPS.",
+    passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS or from a private network (a LAN or VPN address) can also sign in with the server password. toodo password off on the server's machine turns it off.",
+    passwordOff: "To let a browser away from the server's machine sign in with a password instead, run toodo password there. The password is asked for only over HTTPS or from a private network.",
   },
   remoteAccess: {
     title: "Remote access",
@@ -333,7 +333,8 @@ export const settings = {
     password: "Server password",
     passwordSignIn: "Sign in with password",
     passwordSigningIn: "Signing in...",
-    passwordNeedsHttps: "This server takes its password only over HTTPS or on its own machine, so it is not asked for on this unencrypted page. Open Toodo over HTTPS to sign in with it, or run the command below.",
+    passwordNeedsHttps: "This server does not take its password on this unencrypted page: it takes it over HTTPS, on its own machine, or, unless that is turned off, from a private network such as your LAN or VPN. Sign in with the command below instead.",
+    passwordUnencrypted: "This connection is not encrypted, so the password crosses the network as plain text. Enter it only on a network you trust, such as your home LAN or a VPN.",
     passwordOr: "Or run a command on the server's machine:",
     platforms: {
       linux: "Linux",

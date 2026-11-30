@@ -69,7 +69,8 @@ Commands:
                    the approval link and code and waits until the relay is online; status,
                    disconnect, and forget (also signs the machine out); see toodo remote --help
   password         set the server password, which signs a new browser in from another
-                   machine over HTTPS without running the sign-in command here; off turns
+                   machine over HTTPS or a private network without running the sign-in
+                   command here; off turns
                    it off, status shows whether it is on; see toodo password --help
   review           print the review of a period as Markdown or CSV, read from the
                    database with the TypeScript storage (the running service may keep

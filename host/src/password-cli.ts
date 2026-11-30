@@ -12,9 +12,10 @@ Sets the server password, which signs a new browser or phone in to this server f
 machine without running the sign-in command here. A right password registers the device as
 the command does: it gets its own token, listed and revoked under Settings > Devices.
 
-Password sign-in works only over HTTPS (a reverse proxy on this machine that sets
-X-Forwarded-Proto) or from this machine, never over plain HTTP from the network or through
-the toodo.dev relay. One address may try 5 times in 15 minutes, and all addresses together 20
+Password sign-in works over HTTPS (a reverse proxy on this machine that sets
+X-Forwarded-Proto), from this machine, or over plain HTTP from a private network (a LAN or
+VPN address; TOODO_PASSWORD_OVER_HTTP set to off turns that off), never over plain HTTP from a
+public address or through the toodo.dev relay. One address may try 5 times in 15 minutes, and all addresses together 20
 times an hour; the sign-in command keeps working when they are used up.
 
   set     ask for a new password twice (at least 12 characters) and keep its hash in
@@ -57,7 +58,7 @@ export const passwordCommand = async (d: PasswordDeps, dataDir: string, argv: re
     return 1;
   }
   writePasswordHash(file, await hashPassword(password));
-  d.log(`Password sign-in is on: the sign-in screen asks for this password over HTTPS or on this machine (hash in ${file}).`);
+  d.log(`Password sign-in is on: the sign-in screen asks for this password over HTTPS, on this machine, or from a private network (hash in ${file}).`);
   return 0;
 };
 
