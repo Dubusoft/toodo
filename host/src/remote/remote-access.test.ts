@@ -126,6 +126,38 @@ describe("RemoteAccess", () => {
     expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: false });
   });
 
+  test("a start the service or the network failed is tried again until it answers, without a restart", async () => {
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
+    const service = fakeService({
+      "/api/v1/remote/enable": [{ status: 503, body: { error: "upstream", message: "toodo.dev is down" } }, { status: 500, body: null }, { body: ENABLED }],
+    });
+    let offline = true;
+    const fetcher = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (offline) {
+        offline = false;
+        throw new TypeError("fetch failed");
+      }
+      return service.fetcher(input, init);
+    }) as typeof fetch;
+    const connector = fakeConnector();
+    const lines: string[] = [];
+    const access = await RemoteAccess.load({
+      dataDir, service: SERVICE, machine: "desk", tunnelPort: async () => 47617, startConnector: connector.start, fetch: fetcher,
+      log: (line) => { lines.push(line.split(" ")[0] ?? ""); }, retryMs: 1,
+    });
+
+    const online = reach(access, "online");
+    await access.resume();
+    expect(access.view()).toMatchObject({ state: "failed", handle: "alice", error: "fetch failed" });
+    expect(access.relayToken()).toBe("machine-token");
+    await online;
+
+    expect(service.calls.map((call) => call.path)).toEqual(Array(3).fill("/api/v1/remote/enable"));
+    expect(connector.started).toEqual([ENABLED.connector]);
+    expect(lines).toEqual([...Array(3).fill(["REMOTE_ACCESS_FAILED", "REMOTE_ACCESS_RETRY"]).flat(), "REMOTE_ACCESS_ONLINE"]);
+    await access.stop();
+  });
+
   test("a machine token the service no longer knows (a released handle) signs the machine out", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "old", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
     const service = fakeService({ "/api/v1/remote/enable": [{ status: 401, body: { error: "unauthorized", message: "unknown machine token" } }] });

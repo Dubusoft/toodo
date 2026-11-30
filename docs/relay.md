@@ -212,7 +212,7 @@ The tunnel address `https://<handle>.toodo.dev` keeps working beside it, serving
   runs while remote access is on. `GET /api/host` reports it as `relay`: `off`, `connecting`, `online` (with the
   handle and the open sessions), or `offline` (with the last close and when it dials again). The host logs
   `HOST_RELAY_ONLINE` and `HOST_RELAY_OFFLINE` lines, and dials again after a drop with a backoff from 1 s to a
-  minute (5 minutes after `4401` or `4403`).
+  minute (5 minutes after `4401` or `4403`, or at once when remote access comes back on).
 - The relay: see [`relay/README.md`](../relay/README.md) for configuration, local runs, and deployment.
 - Dori's runner link: a worker runner that the supervisor cannot reach on a private address links itself to the
   owner's account and uplinks under its own host id, and the supervisor dials it through a session; see "Relay link"

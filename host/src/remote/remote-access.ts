@@ -51,9 +51,14 @@ export type RemoteAccessOptions = {
   readonly startConnector: StartConnector;
   /** The host id of the relay uplink, when the host keeps one: the view names it while remote access is on. */
   readonly relayHost?: string;
+  /** The first wait before a start the service or the network failed is tried again; it doubles up to five minutes. */
+  readonly retryMs?: number;
   readonly fetch?: typeof fetch;
   readonly log?: (line: string) => void;
 };
+
+const FIRST_RETRY_MS = 5_000;
+const MAX_RETRY_MS = 5 * 60_000;
 
 class ServiceFailure extends Error {
   constructor(readonly status: number, readonly code: ServiceError["error"] | null, message: string) {
@@ -72,6 +77,8 @@ export class RemoteAccess {
   #saved: Saved | null;
   #connector: RunningConnector | null = null;
   #poll: ReturnType<typeof setTimeout> | null = null;
+  #retry: ReturnType<typeof setTimeout> | null = null;
+  #retryDelay: number;
   /** Bumped by every change, so a sign-in or start that a later change overtook drops its result. */
   #generation = 0;
   readonly #listeners = new Set<(view: RemoteAccessView) => void>();
@@ -80,6 +87,7 @@ export class RemoteAccess {
 
   private constructor(private readonly options: RemoteAccessOptions, saved: Saved | null) {
     this.#saved = saved;
+    this.#retryDelay = options.retryMs ?? FIRST_RETRY_MS;
     this.#fetch = options.fetch ?? fetch;
     this.#log = options.log ?? ((line) => { console.log(line); });
     if (saved !== null) this.#set({ state: "stopped", handle: saved.handle, url: `https://${saved.hostname}` });
@@ -126,7 +134,7 @@ export class RemoteAccess {
 
   async change(op: RemoteOp): Promise<RemoteAccessView> {
     const generation = ++this.#generation;
-    this.#cancelPoll();
+    this.#cancelTimers();
     switch (op) {
       case "connect":
         if (this.#saved === null) await this.#startSignIn(generation);
@@ -163,7 +171,7 @@ export class RemoteAccess {
 
   async stop(): Promise<void> {
     this.#generation++;
-    this.#cancelPoll();
+    this.#cancelTimers();
     await this.#stopConnector();
   }
 
@@ -234,10 +242,13 @@ export class RemoteAccess {
         this.#fail(null, `this machine is no longer signed in to ${this.options.service}; turn remote access on to sign in again`);
       } else {
         this.#fail(saved.handle, error instanceof Error ? error.message : String(error));
+        // The service or the network failed for a while (an outage, a deploy): try again until it answers.
+        if (!(error instanceof ServiceFailure) || error.status >= 500) this.#scheduleRetry(generation);
       }
       throw error;
     }
     if (generation !== this.#generation) return;
+    this.#retryDelay = this.options.retryMs ?? FIRST_RETRY_MS;
     await this.#stopConnector();
     const enabled: Saved = { ...saved, handle: reply.handle, hostname: reply.hostname, enabled: true };
     await this.#save(enabled);
@@ -276,9 +287,23 @@ export class RemoteAccess {
     this.#log(`REMOTE_ACCESS_FAILED ${error}`);
   }
 
-  #cancelPoll(): void {
+  #scheduleRetry(generation: number): void {
+    const wait = this.#retryDelay;
+    this.#retryDelay = Math.min(wait * 2, MAX_RETRY_MS);
+    if (this.#retry !== null) clearTimeout(this.#retry);
+    this.#log(`REMOTE_ACCESS_RETRY in ${wait} ms`);
+    this.#retry = setTimeout(() => {
+      this.#retry = null;
+      if (generation === this.#generation) void this.#enable(generation).catch(() => undefined);
+    }, wait);
+  }
+
+  #cancelTimers(): void {
     if (this.#poll !== null) clearTimeout(this.#poll);
     this.#poll = null;
+    if (this.#retry !== null) clearTimeout(this.#retry);
+    this.#retry = null;
+    this.#retryDelay = this.options.retryMs ?? FIRST_RETRY_MS;
   }
 
   async #stopConnector(): Promise<void> {

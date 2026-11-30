@@ -121,6 +121,14 @@ export class RelayUplink {
     this.setToken(null);
   }
 
+  /** Dials at once when the uplink is offline, for a caller that learned toodo.dev answers again. */
+  redial(): void {
+    if (this.#state.state !== "offline") return;
+    clearTimeout(this.#retry);
+    this.#delay = FIRST_RETRY_MS;
+    this.#dial();
+  }
+
   #dial(): void {
     const token = this.#token;
     if (token === null) return;

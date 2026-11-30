@@ -202,7 +202,12 @@ export const runHost = async (): Promise<void> => {
   void remote.resume();
   if (relay !== undefined) {
     console.log(`HOST_RELAY host ${relay.state.hostId} at ${relayOrigin}, online while remote access is on`);
-    const follow = () => { relay.setToken(remote.relayToken()); };
+    const follow = () => {
+      relay.setToken(remote.relayToken());
+      // Remote access came on, so toodo.dev answers: an uplink the relay refused while it could not tell dials now.
+      const { state } = remote.view();
+      if (state === "online" || state === "relay") relay.redial();
+    };
     remote.subscribe(follow);
     follow();
   }
