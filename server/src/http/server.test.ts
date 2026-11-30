@@ -488,7 +488,7 @@ describe("remote port", () => {
 
   test("a relay web address does not turn on public MCP or OAuth", async () => {
     const view: RemoteAccessView = { state: "online", handle: "qa", service: "https://toodo.dev" };
-    const remote: RemoteBridge = { view: () => view, change: async () => view, redeemGrant: async () => false };
+    const remote: RemoteBridge = { view: () => view, change: async () => view, redeemGrant: async () => false, relayLink: async () => null };
     const server = await start({ remote });
     const metadata = () =>
       remoteFetch(server, "GET", "/.well-known/oauth-protected-resource/mcp", { host: "qa.toodo.dev" });
@@ -570,6 +570,7 @@ describe("remote port", () => {
       view: () => view,
       change: async () => view,
       redeemGrant: async (grant) => { asked.push(grant); return grant === "a".repeat(64); },
+      relayLink: async () => null,
     };
     const signIn = (server: TestServer, body: unknown) =>
       remoteFetch(server, "POST", "/api/sign-in/account", { "content-type": "application/json", "cf-connecting-ip": "203.0.113.8" }, JSON.stringify(body));

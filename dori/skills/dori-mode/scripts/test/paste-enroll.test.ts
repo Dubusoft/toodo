@@ -44,7 +44,7 @@ test("a pasted enrollment downloads with the code's token, enrolls once, and the
   const request = enrollOverStdio(params) as string;
   expect(() => enrollments.exchange("studio", "f".repeat(64), request)).toThrow(EnrollRefused);
   expect(enrollments.exchange("studio", token, request)).toBe("studio");
-  expect(readRunnerEndpoints(join(root, "state"))).toEqual({ studio: "100.70.1.2:7411" });
+  expect(readRunnerEndpoints(join(root, "state"))).toEqual({ studio: ["100.70.1.2:7411"] });
   expect(() => enrollments.exchange("studio", token, request)).toThrow("enrollment code already used");
 
   const second = await enrollments.script("studio", "posix", token);
@@ -72,7 +72,7 @@ test("a code made without an address takes the private one the first installer d
   expect(again).toContain("192.168.1.30:7411");
   expect(again).not.toContain("10.0.0.9");
   expect(enrollments.exchange("studio", token, request)).toBe("studio");
-  expect(readRunnerEndpoints(join(root, "state"))).toEqual({ studio: "192.168.1.30:7411" });
+  expect(readRunnerEndpoints(join(root, "state"))).toEqual({ studio: ["192.168.1.30:7411"] });
 });
 
 test("the POSIX bootstrap sends DORI_ADDRESS with its installer download", async () => {
@@ -98,6 +98,85 @@ test("the POSIX bootstrap sends DORI_ADDRESS with its installer download", async
     expect(await new Response(run.stdout).text()).toContain("the supervisor reaches it at 192.168.7.7");
     expect(await new Response(run.stderr).text()).toContain("HTTP 403");
     expect(asked).toEqual(["?label=studio&shell=posix&address=192.168.7.7"]);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("a code with a relay link records the relay after the private endpoint and hands the link over only after the exchange", async () => {
+  const { auth, enrollments, runner, root, clock } = setup();
+  const link = { service: "https://toodo.example", relay: "wss://relay.toodo.example", linkCode: "e".repeat(64) };
+  const enrollment = enrollments.issue("studio", "192.168.1.30", link);
+  expect(enrollment).toMatchObject({ relay: true, relayError: null });
+  expect(enrollments.issue("other", "192.168.1.31", undefined, "toodo.dev answered HTTP 429")).toMatchObject({ relay: false, relayError: "toodo.dev answered HTTP 429" });
+  const token = downloadToken("studio", enrollment.code);
+  expect(await enrollments.script("studio", "posix", token)).not.toContain(link.linkCode);
+  expect(enrollments.connectedSince("studio", token)).toBe(clock.now);
+  const request = enrollOverStdio({ auth: runner, code: enrollment.code, label: "studio", hostId: "studio-host", expectedFingerprint: auth.fingerprint }) as string;
+  clock.now += 5_000;
+  const relayHost = `${"b".repeat(25)}a`;
+  expect(enrollments.exchange("studio", token, request, relayHost)).toBe("studio");
+  expect(readRunnerEndpoints(join(root, "state"))).toEqual({ studio: ["192.168.1.30:7411", `relay:${relayHost}@${link.relay}`] });
+  expect(enrollments.connectedSince("studio", token)).toBe(clock.now);
+  const second = await enrollments.script("studio", "posix", token);
+  expect(second).toContain(`K='${link.linkCode}'`);
+  expect(second).toContain("runner relay-link --link-code-stdin --label 'studio' --service 'https://toodo.example' --relay 'wss://relay.toodo.example'");
+  expect(await enrollments.script("studio", "windows", token)).toContain("runner relay-link --link-code-stdin --label ");
+});
+
+test("the POSIX bootstrap stops at an address that answers with a web page", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paste-enroll-web-"));
+  dirs.push(root);
+  writeFileSync(join(root, "enroll.sh"), bootstrapScript("posix"));
+  const asked: string[] = [];
+  const server = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch: (request) => { asked.push(new URL(request.url).pathname); return new Response("<!doctype html><html></html>", { headers: { "content-type": "text/html" } }); },
+  });
+  try {
+    const run = Bun.spawn(["sh", join(root, "enroll.sh")], {
+      env: { PATH: process.env.PATH, DORI_SERVER: `http://127.0.0.1:${server.port}`, DORI_LABEL: "studio", DORI_CODE: "code", DORI_FINGERPRINT: "sha256:ab", DORI_ADDRESS: "192.168.7.7" },
+      stdout: "pipe", stderr: "pipe",
+    });
+    expect(await run.exited).toBe(1);
+    expect(await new Response(run.stderr).text()).toContain("answered with a web page, not the Toodo server");
+    expect(asked).toEqual(["/runner-enroll/script"]);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("the POSIX bootstrap sends the relay host id with the exchange and says Done once the server reports the runner connected", async () => {
+  const root = mkdtempSync(join(tmpdir(), "paste-enroll-done-"));
+  dirs.push(root);
+  writeFileSync(join(root, "enroll.sh"), bootstrapScript("posix"));
+  const relayHost = "c".repeat(26);
+  const asked: string[] = [];
+  let downloads = 0;
+  const server = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch: (request) => {
+      const url = new URL(request.url);
+      asked.push(`${url.pathname}${url.pathname.endsWith("/script") ? "" : url.search}`);
+      if (url.pathname.endsWith("/script")) {
+        // The first pass asks for the exchange, the second installs.
+        const first = downloads++ === 0;
+        return new Response(`F='sha256:ab'\n${first ? `echo RUNNER_RELAY_HOST ${relayHost}\necho RUNNER_ENROLL_REQUEST frame\nexit 9` : "exit 0"}\n`);
+      }
+      if (url.pathname.endsWith("/exchange")) return Response.json({ ok: true, enrolled: "studio" });
+      return Response.json({ ok: true, status: { connected: true, endpoint: `relay:${relayHost}` } });
+    },
+  });
+  try {
+    const run = Bun.spawn(["sh", join(root, "enroll.sh")], {
+      env: { PATH: process.env.PATH, DORI_SERVER: `http://127.0.0.1:${server.port}`, DORI_LABEL: "studio", DORI_CODE: "code", DORI_FINGERPRINT: "sha256:ab", DORI_ADDRESS: "192.168.7.7" },
+      stdout: "pipe", stderr: "pipe",
+    });
+    expect(await run.exited).toBe(0);
+    expect(await new Response(run.stdout).text()).toContain("Done: studio is a Dori runner, connected through the relay (toodo.dev)");
+    expect(asked).toEqual([
+      "/runner-enroll/script", `/runner-enroll/exchange?label=studio&relay=${relayHost}`, "/runner-enroll/script", "/runner-enroll/status?label=studio",
+    ]);
   } finally {
     await server.stop(true);
   }

@@ -656,6 +656,22 @@ test("the install command's link code approves the machine that connects with it
   expect((await f.post("/account/link-code")).status).toBe(401);
 });
 
+test("a linked machine's link code links another machine to the same handle without a sign-in", async () => {
+  using f = fixture();
+  const { cookie, handle, auth } = await machine(f);
+  const issued = await f.post("/relay/link-code", undefined, auth);
+  expect(issued.status).toBe(200);
+  const { linkCode } = await issued.json<LinkCodeReply>();
+  const started = await f.post("/connect", { machine: "runner", linkCode });
+  const { deviceCode } = await started.json<ConnectRequest>();
+  expect(await (await f.post("/connect/token", { deviceCode })).json<ConnectPollReply>()).toMatchObject({ status: "approved", handle });
+  expect((await accountOf(f, cookie)).handles[0]?.machines).toEqual([
+    expect.objectContaining({ name: "Workshop", primary: true }), expect.objectContaining({ name: "runner", primary: false }),
+  ]);
+  expect((await f.post("/relay/link-code", undefined, { Authorization: `Bearer ${"0".repeat(64)}` })).status).toBe(401);
+  expect((await f.post("/relay/link-code")).status).toBe(401);
+});
+
 test("a grant signs a browser in to the account's own machine only, once and within two minutes", async () => {
   using f = fixture();
   const owner = await machine(f);

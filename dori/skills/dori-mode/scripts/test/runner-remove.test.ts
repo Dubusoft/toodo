@@ -117,10 +117,10 @@ test("removing an endpoint or a machine keeps the other labels, and a missing fi
   writeRunnerMachine(stateDir, "worker-b", "dori@worker-b");
   removeRunnerEndpoint(stateDir, "worker-a");
   removeRunnerMachine(stateDir, "worker-a");
-  expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-b": "100.101.1.3:7411" });
+  expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-b": ["100.101.1.3:7411"] });
   expect(readRunnerMachines(stateDir)).toEqual({ "worker-b": "dori@worker-b" });
   removeRunnerEndpoint(stateDir, "worker-c");
-  expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-b": "100.101.1.3:7411" });
+  expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-b": ["100.101.1.3:7411"] });
 });
 
 /** A runners.sqlite with the hub's two tables and auth's runner_keys, holding worker-a (revoked) and worker-b. */

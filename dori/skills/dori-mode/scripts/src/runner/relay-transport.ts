@@ -171,12 +171,16 @@ export const relayListener = (): Listener & { readonly forward: Forward } => {
   };
 };
 
-/** What `dori runner relay-link` keeps: the toodo.dev machine token the runner's uplink proves its link with. */
-export type RelayLink = { readonly service: string; readonly machineToken: string; readonly handle: string };
+/**
+ * What `dori runner relay-link` keeps: the toodo.dev machine token the runner's uplink proves its link with, and the
+ * relay it uplinks to (absent in a link from before it was kept: relay.toodo.dev).
+ */
+export type RelayLink = { readonly service: string; readonly machineToken: string; readonly handle: string; readonly relay?: string };
 
 const isRelayLink = (value: unknown): value is RelayLink =>
   typeof value === "object" && value !== null
-  && ["service", "machineToken", "handle"].every((key) => typeof (value as Record<string, unknown>)[key] === "string");
+  && ["service", "machineToken", "handle"].every((key) => typeof (value as Record<string, unknown>)[key] === "string")
+  && ["undefined", "string"].includes(typeof (value as Record<string, unknown>).relay);
 
 export const readRelayLink = (runnerDir: string): RelayLink | undefined => {
   const path = join(runnerDir, RUNNER_PATHS.relay, LINK_FILE);
@@ -186,10 +190,14 @@ export const readRelayLink = (runnerDir: string): RelayLink | undefined => {
   return value;
 };
 
-/** Starts the runner's relay uplink with its saved link; its host id is what the supervisor's endpoint names. */
-export const startRelayRunner = async (runnerDir: string, relay: string, log: (line: string) => void) => {
+/**
+ * Starts the runner's relay uplink with its saved link, to `relay` or else the relay the link names; its host id is what
+ * the supervisor's endpoint names.
+ */
+export const startRelayRunner = async (runnerDir: string, relay: string | undefined, log: (line: string) => void) => {
   const link = readRelayLink(runnerDir);
   if (link === undefined) throw new Error("RUNNER_RELAY_NOT_LINKED run `dori runner relay-link` on this machine first");
+  relay ??= link.relay ?? DEFAULT_RELAY;
   const dir = ensureRunnerSubdir(runnerDir, RUNNER_PATHS.relay);
   const key = await loadRelayKey(dir);
   const listener = relayListener();
@@ -212,13 +220,17 @@ export type RelayLinkDeps = {
   readonly sleep?: (ms: number) => Promise<void>;
 };
 
+/** How a runner machine links: the relay it uplinks to, and a link code that approves it at once (no code to approve). */
+export type RelayLinkOptions = { readonly relay?: string; readonly linkCode?: string };
+
 /**
  * Links this runner machine to the owner's toodo.dev account with the device flow, as Toodo's remote access does: it
- * prints the code to approve on toodo.dev, waits for the approval, and keeps the machine token. The machine then
- * appears on the account page next to the account's other machines.
+ * prints the code to approve on toodo.dev, waits for the approval, and keeps the machine token. With a link code (a
+ * pasted enrollment's, from the server's own link) the request is approved at once and nothing is printed to approve.
+ * The machine then appears on the account page next to the account's other machines.
  */
 export const linkRelayRunner = async (
-  runnerDir: string, service: string, machine: string, deps: RelayLinkDeps,
+  runnerDir: string, service: string, machine: string, deps: RelayLinkDeps, options: RelayLinkOptions = {},
 ): Promise<{ readonly handle: string; readonly hostId: string }> => {
   // A machine without a runner directory yet gets it first: once approved, the token has to land somewhere.
   ensureRunnerDir(runnerDir);
@@ -236,14 +248,16 @@ export const linkRelayRunner = async (
     }
     return reply as T;
   };
-  const request = await call<ConnectRequest>("/api/v1/connect", { machine });
-  deps.log(`RUNNER_RELAY_APPROVE code=${request.userCode} url=${request.verificationUrl}`);
-  for (;;) {
-    await sleep(Math.max(1, request.interval) * 1000);
+  const { linkCode } = options;
+  const request = await call<ConnectRequest>("/api/v1/connect", linkCode === undefined ? { machine } : { machine, linkCode });
+  if (linkCode === undefined) deps.log(`RUNNER_RELAY_APPROVE code=${request.userCode} url=${request.verificationUrl}`);
+  // A link code approved the request already: its token is collected at once.
+  for (let first = linkCode !== undefined; ; first = false) {
+    if (!first) await sleep(Math.max(1, request.interval) * 1000);
     const reply = await call<ConnectPollReply>("/api/v1/connect/token", { deviceCode: request.deviceCode });
     if (reply.status === "pending") continue;
     if (reply.status !== "approved") throw new Error(`RUNNER_RELAY_LINK_FAILED the sign-in was ${reply.status}`);
-    const link: RelayLink = { service, machineToken: reply.machineToken, handle: reply.handle };
+    const link: RelayLink = { service, machineToken: reply.machineToken, handle: reply.handle, ...(options.relay === undefined ? {} : { relay: options.relay }) };
     writeRunnerFile(join(dir, LINK_FILE), `${JSON.stringify(link, null, 2)}\n`);
     const { hostId } = await loadRelayKey(dir);
     deps.log(`RUNNER_RELAY_LINKED handle=${reply.handle} hostId=${hostId} endpoint=${PREFIX}${hostId}`);

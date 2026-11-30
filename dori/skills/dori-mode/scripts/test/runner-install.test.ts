@@ -169,7 +169,7 @@ test("real runner enroll-only completes two SSH stdio passes without a superviso
     const worker = new RunnerAuth(join(host.home, ".dori/runner"));
     expect(worker.supervisorKey()).toBe(auth.publicKey);
     expect(auth.key(req.label)?.pubKey).toBe(worker.keyPair().pub);
-    expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": req.listenAddress });
+    expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
     const log = readFileSync(host.log, "utf8");
     expect(log.match(/systemctl --user restart dori-runner.service/g)).toHaveLength(1);
   } finally { auth.close(); }
@@ -656,7 +656,7 @@ test("over hc, the machine is added once, files go up with hc file write, the sc
     "run", "--on", "worker-a", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "dori-runner", "--label", "dori.runner=worker-a",
     "--", "sh", "-c", 'umask 077 && exec "$@"', "sh", "/opt/bun/bun", ".dori/runner/bin/dori.js", ...ARGS,
   ]]);
-  expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": req.listenAddress });
+  expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
   expect(hcInstallNote("terminal")).toBe("hc=terminal (the runner runs in the kept hc terminal dori-runner)");
 
   const known = hcHost((args) => (args[0] === "machine" ? { out: '{"machines":[{"name":"worker-a"}]}' } : args[0] === "exec" ? HC_OK : undefined));

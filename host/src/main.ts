@@ -169,7 +169,7 @@ export const runHost = async (): Promise<void> => {
     dataDir: config.dataDir,
     service,
     machine: hostname(),
-    ...(relayKey === undefined ? {} : { relayHost: relayKey.hostId }),
+    ...(relayKey === undefined ? {} : { relayHost: relayKey.hostId, relay: relayOrigin }),
     relayApp: RELAY_APPS[channelOf(VERSION)],
   });
   try {

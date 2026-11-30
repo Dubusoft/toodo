@@ -18,7 +18,7 @@ import {
 import type { Listener } from "./runner/transport.ts";
 import { controlSocketPath, listenUnix } from "./runner/unix-transport.ts";
 import { dialWs, type DialingListener, type DialingOptions } from "./runner/ws-transport.ts";
-import { readRunnerEndpoints } from "./runner/endpoints.ts";
+import { readRunnerEndpoints, writeRunnerLink } from "./runner/endpoints.ts";
 
 /** Supervisor-owned progress through the private runner journal, committed only after successful lane processing. */
 export const RUNNER_LANE_CURSOR_FILE = "runner-lane-cursor.json";
@@ -141,7 +141,15 @@ export const openRunnerHub = (
     enrollLocalRunner(auth, hub, runnerDir, options.hostId ?? hostname(), log);
     listener = listenUnix(controlSocketPath(runnerDir));
   } catch (e) { auth?.close(); hub.close(); journal.close(); throw e; }
-  const network = dialWs({ endpoints: () => readRunnerEndpoints(stateDir), log, ...options.network });
+  const network = dialWs({
+    endpoints: () => readRunnerEndpoints(stateDir), log,
+    // Which endpoint each runner was reached on: a runner added by a pasted command reports it when it is done.
+    onConnected: (label, endpoint) => {
+      try { writeRunnerLink(stateDir, label, endpoint, now()); }
+      catch (error) { log(`RUNNER_LINK_RECORD_FAILED runner=${label} ${error instanceof Error ? error.message : String(error)}`); }
+    },
+    ...options.network,
+  });
   const guard = new RunnerGuardBoard(monotonic);
   // The proto each label said hello with on its current connection: RunnerCalls refuses newer types to a proto-2 runner.
   const protos = new Map<string, number>();

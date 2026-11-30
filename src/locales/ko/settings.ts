@@ -493,7 +493,12 @@ export const settings: Partial<Messages["settings"]> = {
     runnerAdded: (label: string) => `${label}에 러너를 설치했습니다. 이 서버가 연결하면 목록에 나타납니다.`,
     add: {
       privateNetwork:
-        "Dori는 사설망(같은 LAN 또는 Tailscale)으로만 러너에 연결합니다. 새 컴퓨터에는 이 서버가 닿는 사설 주소(10.x, 172.16-31.x, 192.168.x, Tailscale의 100.64-127.x)가 있어야 합니다.",
+        "Dori는 먼저 러너의 사설 주소(같은 LAN 또는 Tailscale의 10.x, 172.16-31.x, 192.168.x, 100.64-127.x)로 연결합니다. 이 서버가 toodo.dev에 로그인되어 있으면(원격 접속), 그 주소로 닿지 않는 러너는 toodo.dev 릴레이로 연결되고, 사설 주소가 다시 닿으면 그쪽으로 돌아갑니다.",
+      relayOrigin:
+        "이 페이지는 toodo.dev를 거쳐 열려 있어 새 컴퓨터가 여기서 러너를 내려받을 수 없습니다. 명령을 만들려면 LAN 또는 Tailscale에서 쓰는 이 서버 주소(예: http://192.168.1.10:47616)를 입력하거나, 그 주소로 Toodo를 여세요.",
+      serverNeeded: "명령을 만들려면 위에 이 서버 주소를 입력하세요.",
+      relayFallback: "서버가 LAN이나 Tailscale로 닿지 못하면 toodo.dev 릴레이로 연결됩니다.",
+      relayUnavailable: (error: string) => `LAN이나 Tailscale로만 연결됩니다: toodo.dev에서 릴레이 연결을 받지 못했습니다 (${error}).`,
       advanced: "고급: 이 서버의 다른 주소, 또는 ssh로 설치",
       methods: { ssh: "이 서버에서 ssh로", paste: "명령 붙여넣기" },
       sshIntro: "이 서버가 ssh로 러너를 설치합니다. 이 서버의 ssh 키가 새 컴퓨터에 이미 등록되어 있어 비밀번호를 묻지 않아야 합니다.",
@@ -523,7 +528,7 @@ export const settings: Partial<Messages["settings"]> = {
       },
       detail: (detail: string) => `자세히: ${detail}`,
       pasteIntro:
-        "새 컴퓨터의 터미널에 아래 명령 중 하나를 붙여 넣으세요. 러너를 설치하고, LAN이나 Tailscale에서 그 컴퓨터의 주소를 찾아 이 서버에 연결합니다. 명령은 10분 안에 한 번만 쓸 수 있습니다.",
+        "새 컴퓨터의 터미널에 아래 명령 중 하나를 붙여 넣으세요. 러너를 설치하고, LAN이나 Tailscale에서 그 컴퓨터의 주소를 찾고, 이 서버가 연결되면 끝납니다. 명령은 10분 안에 한 번만 쓸 수 있습니다.",
       pasteLabelHelp: "Dori와 레인이 이 컴퓨터를 부르는 이름입니다. 바꾼 뒤에는 명령을 새로 만드세요.",
       making: "명령을 만드는 중...",
       server: "이 서버 주소",

@@ -90,6 +90,35 @@ test("relay-link on a machine with no runner directory yet keeps the approved to
   }
 });
 
+test("relay-link with a link code collects the token at once, asks nothing to approve, and keeps the relay it uplinks to", async () => {
+  const home = mkdtempSync(join(tmpdir(), "relay-link-code-"));
+  const runnerDir = join(home, ".dori", "runner");
+  const asked: { path: string; body: unknown }[] = [];
+  const fake = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    asked.push({ path, body: JSON.parse(String(init?.body)) });
+    return Response.json(path === "/api/v1/connect"
+      ? { deviceCode: "d", userCode: "ABCD-EFGH", verificationUrl: "https://toodo.dev/connect/?code=ABCD-EFGH", expiresAt: 0, interval: 5 }
+      : { status: "approved", machineToken: "t".repeat(64), handle: "ada", hostname: "ada.toodo.dev" });
+  }) as typeof fetch;
+  const lines: string[] = [];
+  const slept: number[] = [];
+  try {
+    await linkRelayRunner(runnerDir, "https://toodo.dev", "studio (Dori runner on box)", {
+      fetch: fake, log: (line) => { lines.push(line); }, sleep: async (ms) => { slept.push(ms); },
+    }, { linkCode: "c".repeat(64), relay: "wss://relay.example" });
+    expect(asked).toEqual([
+      { path: "/api/v1/connect", body: { machine: "studio (Dori runner on box)", linkCode: "c".repeat(64) } },
+      { path: "/api/v1/connect/token", body: { deviceCode: "d" } },
+    ]);
+    expect(slept).toEqual([]);
+    expect(lines.some((line) => line.startsWith("RUNNER_RELAY_APPROVE"))).toBe(false);
+    expect(readRelayLink(runnerDir)).toEqual({ service: "https://toodo.dev", machineToken: "t".repeat(64), handle: "ada", relay: "wss://relay.example" });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 describe("the runner link over a relay session", () => {
   test("carries lines both ways, refuses a second link while one is open, and ends on either side's close", async () => {
     const listener = relayListener();

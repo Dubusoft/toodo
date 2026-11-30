@@ -158,6 +158,16 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           return json({ handle: row.handle });
         }
 
+        if (method === "POST" && route === "/relay/link-code") {
+          // A linked machine links another of its owner's machines without a sign-in: the Dori runner a pasted command
+          // adds from it, which then reaches the supervisor through the relay when no private address does.
+          const { row } = await machineHandle(store, bearer(request));
+          if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
+          if (row.user_id === null) throw new ApiError("unauthorized", "This machine's handle has no account.");
+          await emptyBody(request);
+          return json(await issueLinkCode(store, row.user_id));
+        }
+
         if (method === "GET" && route === "/relay/machines") {
           const { row, digest } = await machineHandle(store, bearer(request));
           const machines = await store.sql(`SELECT id, name, host_id, is_primary, token_hash = ? AS self FROM machine_links

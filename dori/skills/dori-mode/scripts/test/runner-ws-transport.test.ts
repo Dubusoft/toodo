@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { MAX_FRAME_BYTES } from "../src/runner/protocol.ts";
 import type { Transport } from "../src/runner/transport.ts";
 import { memoryPair } from "./support/memory-transport.ts";
-import { acceptWs, connectWs, dialWs, isPrivateListen, listenWs } from "../src/runner/ws-transport.ts";
+import { acceptWs, connectWs, dialWs, isPrivateListen, listenWs, RECHECK_MS, SHORT_LINK_MS } from "../src/runner/ws-transport.ts";
 
 const nextLine = (transport: Transport): Promise<string> =>
   new Promise((resolve) => {
@@ -167,4 +167,79 @@ test("the dialing listener backs off failed dials, discovers replacements and di
   expect(afterClose.runner.open).toBe(false);
   expect(scheduled.size).toBe(0);
   expect(accepted).toHaveLength(1);
+});
+
+test("the dialing listener falls back to the next endpoint, goes back to the private one once it answers, and moves on past a link that drops at once", async () => {
+  const scheduled = new Map<number, { fn: () => void; ms: number }>();
+  let nextTimer = 0;
+  let clock = 0;
+  let answers = false;
+  const relay = `relay:${"a".repeat(26)}`;
+  const attempts: { url: string; resolve: (transport: Transport) => void; reject: (error: Error) => void }[] = [];
+  const accepted: Transport[] = [];
+  const connected: string[] = [];
+  const probed: string[] = [];
+  const listener = dialWs({
+    endpoints: () => ({ worker: ["192.168.1.30:7411", relay] }), random: () => 0.5, refreshMs: 99_000, now: () => clock,
+    timers: {
+      set(fn, ms) { scheduled.set(++nextTimer, { fn, ms }); return nextTimer; },
+      clear(handle) { scheduled.delete(handle as number); },
+    },
+    dial: (url) => new Promise((resolve, reject) => { attempts.push({ url, resolve, reject }); }),
+    reachable: async (hostPort) => { probed.push(hostPort); return answers; },
+    onConnected: (_label, endpoint) => { connected.push(endpoint); },
+  });
+  const fire = (ms: number) => {
+    const entry = [...scheduled].find(([, timer]) => timer.ms === ms);
+    expect(entry).toBeDefined();
+    const [id, timer] = entry!;
+    scheduled.delete(id);
+    timer.fn();
+  };
+  const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  listener.onConnection((transport) => accepted.push(transport));
+  expect(attempts.map((a) => a.url)).toEqual(["ws://192.168.1.30:7411"]);
+  // The private address does not answer: the relay is dialed at once, with no backoff in between.
+  attempts[0]!.reject(new Error("offline"));
+  await settle();
+  expect(attempts.map((a) => a.url)).toEqual(["ws://192.168.1.30:7411", relay]);
+  const relayed = memoryPair();
+  attempts[1]!.resolve(relayed.supervisor);
+  await settle();
+  expect(accepted).toEqual([relayed.supervisor]);
+  expect(connected).toEqual([relay]);
+  // Every RECHECK_MS the private address is checked; it stays on the relay while that does not answer.
+  clock += RECHECK_MS;
+  fire(RECHECK_MS);
+  await settle();
+  expect(probed).toEqual(["192.168.1.30:7411"]);
+  expect(relayed.supervisor.open).toBe(true);
+  answers = true;
+  clock += RECHECK_MS;
+  fire(RECHECK_MS);
+  await settle();
+  expect(relayed.supervisor.open).toBe(false);
+  fire(1000);
+  expect(attempts.at(-1)?.url).toBe("ws://192.168.1.30:7411");
+  // A link on the private address that closes before SHORT_LINK_MS did not get through: the relay is next at once.
+  const short = memoryPair();
+  attempts.at(-1)!.resolve(short.supervisor);
+  await settle();
+  clock += SHORT_LINK_MS - 1;
+  short.sever();
+  await settle();
+  expect(attempts.at(-1)?.url).toBe(relay);
+  expect(connected).toEqual([relay, "192.168.1.30:7411"]);
+  listener.close();
+  expect(scheduled.size).toBe(0);
+});
+
+test("a dial whose socket never opens gives up after its timeout, so the next endpoint is tried", async () => {
+  // Accepts TCP but never answers the upgrade, as an address that swallows the dial does for the system's TCP timeout.
+  const silent = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  try {
+    await expect(connectWs(`ws://127.0.0.1:${silent.port}`, 200)()).rejects.toThrow("RUNNER_CONNECT_TIMEOUT");
+  } finally {
+    silent.stop(true);
+  }
 });

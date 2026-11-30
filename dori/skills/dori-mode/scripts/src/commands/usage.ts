@@ -66,7 +66,7 @@ export const USAGE = `dori <command> [options]
   resume <key> [--note TEXT]           undo pause: goal resumed (read back), lane back to its earlier status; an agent that exited is relaunched
   watch                                long-running: emits LANE_* lines every 30 s
   supervise                            own inbound/sweeps and restart a cold idle lead
-  runner serve [--label LABEL] [--enroll] [--listen HOST:PORT]
+  runner serve [--label LABEL] [--enroll] [--listen HOST:PORT] [--relay WSS_ORIGIN]
                                        a worker listens on its private address; the local runner connects over
                                        ~/.dori/runner/sock/control; signed handshake, heartbeats, reports lane
                                        observations; commands are checked against ~/.dori/runner/runner-config.json;

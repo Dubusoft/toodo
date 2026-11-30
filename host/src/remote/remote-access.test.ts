@@ -116,6 +116,19 @@ describe("RemoteAccess", () => {
     expect(await access.change("disconnect")).not.toHaveProperty("relayHost");
   });
 
+  test("gets a link code for a runner it adds with its machine token while signed in, off or on, and none before", async () => {
+    const relay = "wss://relay.toodo.example";
+    const service = fakeService({ "/api/v1/relay/link-code": [{ body: { linkCode: "c".repeat(64), expiresAt: 1 } }, { status: 429, body: { error: "rate_limited", message: "Too many requests." } }] });
+    const load = () => RemoteAccess.load({ dataDir, service: SERVICE, machine: "desk", relayApp: RELAY_APPS.latest, relay, fetch: service.fetcher, log: () => {} });
+    expect(await (await load()).relayLink()).toBeNull();
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", enabled: false }));
+    const access = await load();
+    expect(await access.relayLink()).toEqual({ service: SERVICE, relay, linkCode: "c".repeat(64) });
+    expect(service.calls).toEqual([{ path: "/api/v1/relay/link-code", body: {}, token: "machine-token" }]);
+    await expect(access.relayLink()).rejects.toThrow("Too many requests.");
+    expect(await (await open(service.fetcher)).relayLink()).toBeNull();
+  });
+
   test("comes back on after a restart, and turning it off closes the relay link and keeps the sign-in", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: true }));
     const service = fakeService({ "/api/v1/remote/enable": [{ body: ENABLED }], "/api/v1/remote/disable": [{ body: { ok: true } }] });

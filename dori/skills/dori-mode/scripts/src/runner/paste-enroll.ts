@@ -8,13 +8,20 @@
 // web app gave one with the code (the runner listens there and the supervisor dials it), checks that it pins the fingerprint from the command, and runs it. Its first pass prints the
 // runner's enrollment request and exits 9; the bootstrap posts that request back, SupervisorAuth accepts it (the code is
 // then used up) and the runner's private endpoint is recorded, and the second download carries the `enroll.ok` reply,
-// which the runner checks against the fingerprint before it pins the supervisor key and starts its service.
+// which the runner checks against the fingerprint before it pins the supervisor key and starts its service. When the
+// server is signed in to toodo.dev, the code also carries a link code for the same account (RunnerRelayLink): the first
+// pass prints the relay host id the runner will uplink under, the exchange records it after the private endpoint as
+// the supervisor's fallback (relay:<hostId>), and the second download carries the link code, with which the runner links
+// itself before its service starts and then serves both. The bootstrap says Done once the supervisor admitted the
+// runner's hello (connectedSince).
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { HOST_MACHINE, type EnrollShell, type Enrollment } from "../../../../../../src/lib/machines.ts";
+import { DEFAULT_RELAY } from "../../../../../../host/src/relay/uplink.ts";
+import { HOST_MACHINE, type EnrollShell, type Enrollment, type RunnerRelayLink } from "../../../../../../src/lib/machines.ts";
+import { HOST_ID_PATTERN } from "../../../../../../src/lib/relay/wire.ts";
 import { HC_INSTALL_URL } from "../runtime/hc.ts";
 import type { SupervisorAuth } from "./auth.ts";
 import { RUNNER_PORT, writeRunnerEndpoint } from "./endpoints.ts";
@@ -52,8 +59,17 @@ export const enrollListen = (address: string): string => {
   return listen;
 };
 
-/** `listen` is null until the first installer download sends the new computer's address; that one then stands. */
-type Pending = { readonly label: string; listen: string | null; readonly expiresAt: number; reply?: string };
+/**
+ * `listen` is null until the first installer download sends the new computer's address; that one then stands.
+ * `relay` is the link the runner gets once its enrollment was accepted (`exchangedAt`).
+ */
+type Pending = {
+  readonly label: string; listen: string | null; readonly issuedAt: number; readonly expiresAt: number; reply?: string;
+  readonly relay?: RunnerRelayLink; exchangedAt?: number;
+};
+
+/** The supervisor's endpoint for a runner uplinked under `hostId` to `relay`: `relay:<hostId>`, with `@<relay>` unless the default. */
+export const relayEndpoint = (hostId: string, relay: string): string => `relay:${hostId}${relay === DEFAULT_RELAY ? "" : `@${relay}`}`;
 
 export type PasteEnrollDeps = {
   readonly auth: () => SupervisorAuth;
@@ -74,8 +90,12 @@ export class PasteEnrollments {
     this.#deps = deps;
   }
 
-  /** A code for `label`; without `address` the new computer sends its own with its first installer download. */
-  issue(label: string, address?: string): Enrollment {
+  /**
+   * A code for `label`; without `address` the new computer sends its own with its first installer download. With
+   * `relay` the runner also links to toodo.dev and the relay is its fallback endpoint; `relayError` says why the
+   * server has no relay link to give.
+   */
+  issue(label: string, address?: string, relay?: RunnerRelayLink, relayError?: string): Enrollment {
     if (!LABEL_PATTERN.test(label)) throw new Error(`${label || "(empty)"} is not a label: letters, digits, dot, dash and underscore`);
     if (label === HOST_MACHINE) throw new Error(`${HOST_MACHINE} is the server host's own runner`);
     const listen = address === undefined || address.trim() === "" ? null : enrollListen(address);
@@ -83,10 +103,10 @@ export class PasteEnrollments {
     const now = this.#deps.now();
     for (const [code, pending] of this.#pending) if (pending.expiresAt <= now) this.#pending.delete(code);
     const { code, expiresAt } = auth.issueCode(label);
-    this.#pending.set(code, { label, listen, expiresAt });
+    this.#pending.set(code, { label, listen, issuedAt: now, expiresAt, ...(relay === undefined ? {} : { relay }) });
     // Built now so the new computer's download does not wait for it; a failed build is reported by that download.
     this.#deps.bundle().catch(() => undefined);
-    return { label, code, fingerprint: auth.fingerprint, listen, expiresAt };
+    return { label, code, fingerprint: auth.fingerprint, listen, relay: relay !== undefined, relayError: relayError ?? null, expiresAt };
   }
 
   #match(label: string, token: string): { readonly code: string; readonly pending: Pending } {
@@ -113,12 +133,19 @@ export class PasteEnrollments {
       }
       pending.listen = enrollListen(address);
     }
-    const issue = { code, fingerprint: this.#deps.auth().fingerprint, ...(pending.reply === undefined ? {} : { reply: pending.reply }) };
+    // The relay link only after the exchange: the runner links itself with it on the pass that installs its service.
+    const issue = {
+      code, fingerprint: this.#deps.auth().fingerprint,
+      ...(pending.reply === undefined ? {} : { reply: pending.reply, ...(pending.relay === undefined ? {} : { relayLink: pending.relay }) }),
+    };
     return pasteInstallScript(shell, await this.#deps.bundle(), label, pending.listen, issue, this.#deps.agentCommand);
   }
 
-  /** Accepts the runner's enrollment request (the code is used up) and records its endpoint; answers the enrolled label. */
-  exchange(label: string, token: string, request: string): string {
+  /**
+   * Accepts the runner's enrollment request (the code is used up) and records its endpoints: the private one, then the
+   * relay under `relayHost` when the code came with a relay link. Answers the enrolled label.
+   */
+  exchange(label: string, token: string, request: string, relayHost?: string): string {
     const { pending } = this.#match(label, token);
     const listen = pending.listen;
     if (listen === null) throw new EnrollRefused("the enrollment came before its installer was downloaded; run the whole command again");
@@ -130,7 +157,20 @@ export class PasteEnrollments {
       throw new EnrollRefused(e instanceof Error ? e.message : String(e));
     }
     pending.reply = reply;
-    writeRunnerEndpoint(this.#deps.stateDir, label, listen);
+    pending.exchangedAt = this.#deps.now();
+    const fallback = pending.relay !== undefined && relayHost !== undefined && HOST_ID_PATTERN.test(relayHost)
+      ? relayEndpoint(relayHost, pending.relay.relay)
+      : undefined;
+    writeRunnerEndpoint(this.#deps.stateDir, label, fallback === undefined ? listen : [listen, fallback]);
     return label;
+  }
+
+  /**
+   * The time from which a hello of `label`'s runner counts as this enrollment's: its exchange, or for a computer that
+   * was enrolled before (a reinstall skips the exchange) the code's issue. The bootstrap asks until one came after it.
+   */
+  connectedSince(label: string, token: string): number {
+    const { pending } = this.#match(label, token);
+    return pending.exchangedAt ?? pending.issuedAt;
   }
 }

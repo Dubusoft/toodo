@@ -164,9 +164,14 @@ connection while one is open is refused. Both ends bound the handshake to 10 s: 
 has not answered its `hello` with `hello.ok` or `hello.reject` by then (`RUNNER_HELLO_TIMEOUT`) and reconnects after
 the backoff, and the supervisor closes a connection it has not admitted, refused or answered `enroll.ok` within 10 s
 of accepting it. A peer that takes the runner's slot and stays silent therefore holds it for at most 10 s. The supervisor reads `<stateDir>/runner-endpoints.json`, an object mapping
-labels to `host:port` (`{"worker-a":"100.101.1.2:7411","worker-b":"[fd12::1]:7411"}`), dials each endpoint next to
-its local unix socket, and redials after a failure or close with backoff: 1 s doubling to 60 s, scaled by a random
-0.8 to 1.2. It rereads the file every second, so an added, changed or removed endpoint takes effect without a
+labels to `host:port` (`{"worker-a":"100.101.1.2:7411","worker-b":"[fd12::1]:7411"}`), or to a list of endpoints tried
+in order (`{"studio":["192.168.1.30:7411","relay:<hostId>"]}`, as a pasted enrollment records it), dials each endpoint
+next to its local unix socket, and redials after a failure or close with backoff: 1 s doubling to 60 s, scaled by a
+random 0.8 to 1.2. With a list, a failed dial or a link that closes within 15 s of opening (it did not get through the
+handshake) moves on to the next endpoint at once (`RUNNER_CONNECT_NEXT`), and after the last the backoff starts over
+at the first. While a link runs on a later endpoint, the earlier private ones are checked with a TCP connect every 2
+minutes; when one answers, the link is closed (`RUNNER_ENDPOINT_BACK`) and the redial takes it. The endpoint each link
+opened on is kept in `<stateDir>/runner-links.json`. It rereads the file every second, so an added, changed or removed endpoint takes effect without a
 restart; a removed one stops its retries and closes its connection. `dori runner install` writes the entry (mode 0600,
 replaced atomically, other labels kept). The host is the worker's ssh target with the user and port stripped,
 resolved on the supervisor to one private address: 127.0.0.0/8, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
@@ -184,7 +189,8 @@ A worker the supervisor cannot reach on a private address (no shared tailnet or 
    `<runnerDir>/relay/relay-identity.json`, and prints `RUNNER_RELAY_LINKED handle=<handle> hostId=<hostId>
    endpoint=relay:<hostId>`. The machine appears on the toodo.dev account page next to the account's other machines;
    any machine of the account finds its host id with `GET /api/v1/relay/machines`.
-2. The worker runs `dori runner serve --label <label> --relay wss://relay.toodo.dev`, which keeps an uplink to the
+2. The worker runs `dori runner serve --label <label> --relay wss://relay.toodo.dev` (or `--listen <host>:7411`, which
+   uplinks as well once the machine is linked, to the relay `relay-link --relay` kept), which keeps an uplink to the
    relay under that host id (it logs `HOST_RELAY_ONLINE` and `HOST_RELAY_OFFLINE` and dials again with the host's
    backoff) instead of listening on a port.
 3. On the supervisor host, `dori runner relay --machine <label> <hostId>` writes `relay:<hostId>` as the label's
@@ -196,6 +202,16 @@ supervisor's frames and whose response body the runner's, one line each. Lines a
 one body chunk, and the receiver splits chunks back into lines. The session is encrypted end to end; the
 handshake, frame MACs, the one-connection rule, the 10 s handshake bound and the redial backoff above apply inside
 it unchanged. Enrollment (`serve --enroll --relay ...`) runs over the same link.
+
+A runner added by a pasted command (Settings > Machines & accounts) of a server signed in to toodo.dev needs none of
+these steps. The server gets a one-time link code for its own account (`POST /api/v1/relay/link-code`), the installer's
+first pass prints `RUNNER_RELAY_HOST <hostId>` with the enrollment request, the supervisor records `relay:<hostId>` after
+the private endpoint when it accepts the enrollment, and the second pass runs `runner relay-link --link-code-stdin` with
+the code on stdin, which links the machine at once (no code to approve). Its service runs `serve --listen`, which then
+serves the private address and the relay together: one connection at a time across both, so whichever the supervisor
+reaches first holds the link. A listen address the machine no longer has (it moved to another network) is logged as
+`RUNNER_LISTEN_FAILED` and the runner serves through the relay only; a relay that cannot start is logged as
+`RUNNER_RELAY_FAILED` and the runner serves its private address only.
 
 ## Command policy
 

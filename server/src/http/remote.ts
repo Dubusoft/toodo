@@ -4,6 +4,7 @@
 // uplink. A server without the host answers 404. A remote device may not make changes that
 // could disconnect other devices; changes need a local request or the shared token.
 
+import type { RunnerRelayLink } from "../../../src/lib/machines.ts";
 import { REMOTE_OPS, type RemoteAccessView, type RemoteOp } from "../../../src/lib/remote-access.ts";
 import { CommandError, invalidInput } from "../commands/errors.ts";
 import { type Caller, failed, json } from "./auth.ts";
@@ -16,6 +17,9 @@ export type RemoteBridge = {
   /** Whether toodo.dev used up `grant`, which a browser brought, for this machine: false when the service refused it or
    * remote access is off; a service or network failure throws. */
   readonly redeemGrant: (grant: string) => Promise<boolean>;
+  /** A toodo.dev link code for a Dori runner a pasted command adds, or null while this machine is not signed in there or
+   * keeps no relay uplink; a refusal of the service or a network failure throws. */
+  readonly relayLink: () => Promise<RunnerRelayLink | null>;
 };
 
 const LINK_CODE = /^[0-9a-f]{64}$/;

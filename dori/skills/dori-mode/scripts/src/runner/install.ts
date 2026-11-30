@@ -7,6 +7,7 @@ import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript }
 import { RUN_TIMEOUT_CODE, type Ran, type Runner } from "../run.ts";
 import { RUNNER_UNIT, WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
 import { RUNNER_VERSION_DEFINE, sourceVersion } from "./version.ts";
+import type { RunnerRelayLink } from "../../../../../../src/lib/machines.ts";
 import type { SupervisorAuth } from "./auth.ts";
 import { writeRunnerEndpoint } from "./endpoints.ts";
 import { decodeFrame, encodeFrame, supervisorControl, type RunnerControlBodies } from "./protocol.ts";
@@ -117,7 +118,12 @@ const HC_UPLOADS = { bundle: ".dori/runner/bin/dori.js.tmp", linux: ".dori/runne
 export type HcTemplates = { readonly unit: string; readonly plist: string };
 const hcTemplates = (): HcTemplates => ({ unit: readFileSync(HC_CORE_UNIT_TEMPLATE, "utf8"), plist: readFileSync(HC_LAUNCHD_PLIST_TEMPLATE, "utf8") });
 
-export type EnrollIssue = { readonly code: string; readonly fingerprint: string; readonly reply?: string };
+/**
+ * The enrollment a script carries: the one-time code, the supervisor fingerprint it pins, the supervisor's reply after
+ * the exchange, and for a pasted enrollment of a server signed in to toodo.dev the relay link the runner links itself
+ * with (once: a runner that has `relay/link.json` keeps it).
+ */
+export type EnrollIssue = { readonly code: string; readonly fingerprint: string; readonly reply?: string; readonly relayLink?: RunnerRelayLink };
 
 export type InstallDeps = {
   readonly run: Runner;
@@ -327,6 +333,20 @@ const enrollLines = (label: string, issue: EnrollIssue): string[] => [
   `  [ "$E" -eq 0 ] || exit ${INSTALL_EXIT.enroll}`,
   "fi",
   "unset C F",
+  ...(issue.relayLink ? relayLinkLines(label, issue.relayLink) : []),
+];
+
+/**
+ * Links the runner to toodo.dev with the link code (through a pipe, never an argv), unless it is linked already; its
+ * `runner serve --listen` then uplinks to the relay as well. A failure is printed and the install goes on: the
+ * supervisor still reaches the runner on its private address.
+ */
+const relayLinkLines = (label: string, link: RunnerRelayLink): string[] => [
+  'if [ ! -f "$R/relay/link.json" ]; then',
+  `  K=${quote(link.linkCode)}`,
+  `  printf 'link=%s\\n' "$K" | "$BUN" "$R/bin/dori.js" runner relay-link --link-code-stdin --label ${quote(label)} --service ${quote(link.service)} --relay ${quote(link.relay)} || printf 'RUNNER_RELAY_LINK_FAILED the supervisor reaches this runner on its private address only\\n'`,
+  "  unset K",
+  "fi",
 ];
 
 /**
@@ -666,6 +686,22 @@ export const windowsInstallScript = (
     `  if ($Enroll.ExitCode -ne 0) { Exit-Dori ${INSTALL_EXIT.enroll} ('enrollment failed with exit ' + $Enroll.ExitCode) }`,
     "}",
     "Remove-Variable C, F",
+    ...(issue.relayLink ? [
+      "Step 'relay-link'",
+      "if (-not (Test-Path -LiteralPath (Join-Path $R 'relay\\link.json'))) {",
+      "  $Psi = New-Object System.Diagnostics.ProcessStartInfo",
+      "  $Psi.FileName = $Bun",
+      `  $Psi.Arguments = '"' + (Join-Path $Bin 'dori.js') + '" runner relay-link --link-code-stdin --label ' + ${psq(label)} + ' --service ' + ${psq(issue.relayLink.service)} + ' --relay ' + ${psq(issue.relayLink.relay)}`,
+      "  $Psi.UseShellExecute = $false",
+      "  $Psi.RedirectStandardInput = $true",
+      "  $Psi.WorkingDirectory = $R",
+      "  $Link = [System.Diagnostics.Process]::Start($Psi)",
+      `  $Link.StandardInput.Write('link=' + ${psq(issue.relayLink.linkCode)} + [char]10)`,
+      "  $Link.StandardInput.Close()",
+      "  $Link.WaitForExit()",
+      "  if ($Link.ExitCode -ne 0) { Write-Output 'RUNNER_RELAY_LINK_FAILED the supervisor reaches this runner on its private address only' }",
+      "}",
+    ] : []),
     "Set-DoriOwner",
     "Step 'task'",
     "try {",
@@ -946,6 +982,10 @@ export const pasteInstallScript = (
   if (!isPrivateListen(listenAddress)) throw new Error(`RUNNER_LISTEN_REFUSED ${listenAddress} is not a private host:port`);
   if (!ENROLL_VALUE.test(issue.code) || !ENROLL_VALUE.test(issue.fingerprint) || (issue.reply !== undefined && !ENROLL_VALUE.test(issue.reply))) {
     throw new Error("bad enrollment code, fingerprint or reply");
+  }
+  const link = issue.relayLink;
+  if (link !== undefined && (!/^[0-9a-f]{64}$/.test(link.linkCode) || !/^https?:\/\/[^\s'"/]+$/.test(link.service) || !/^wss?:\/\/[^\s'"/@]+$/.test(link.relay))) {
+    throw new Error("bad relay link");
   }
   if (kind === "windows") return windowsInstallScript(bundle, label, listenAddress, issue, agentCommand);
   const unit = remoteUnit(readFileSync(RUNNER_REMOTE_UNIT_TEMPLATE, "utf8"), label, listenAddress);
