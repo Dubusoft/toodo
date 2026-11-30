@@ -60,4 +60,20 @@ describe("RemoteAccessPanel", () => {
     expect(screen.getAllByRole("img", { name: "QR code of this server's app link" })).toHaveLength(1);
     expect(screen.queryByText(/toodo\.dev\/?$/)).not.toBeInTheDocument();
   });
+
+  it("links a host of the dev channel to the app on dev.toodo.dev", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-locale", "en");
+    const dev: RemoteAccessView = { ...online, relayApp: "https://dev.toodo.dev" };
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => (path === "/api/remote" ? Response.json(dev) : new Response(null, { status: 404 }))));
+    render(
+      <I18nProvider>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RemoteAccessPanel active />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    const link = await screen.findByRole("link", { name: `https://dev.toodo.dev/#host=${relayHost}` });
+    expect(link).toHaveAttribute("href", `https://dev.toodo.dev/#host=${relayHost}`);
+  });
 });
