@@ -1070,8 +1070,9 @@ const sectionItems = "flex flex-col gap-0.5 pl-5";
 /**
  * The heading of a chat list section with how many it lists, which opens and folds the section.
  * Every section's heading lines up, and its items sit further in than its label (`sectionItems`).
- * At its end, shown folded too, are the unread messages of everything the section lists and a
- * button that marks them all read; the `children` go after them.
+ * At its end are the unread messages of everything the section lists, only while it is folded
+ * (open, each listed place shows its own), and a button that marks them all read; the `children`
+ * go after them.
  */
 function SectionHeading({
   label,
@@ -1104,19 +1105,21 @@ function SectionHeading({
           <span className="tabular-nums font-normal">{count}</span>
         </button>
       </h3>
-      <UnreadBadge count={unread.count} />
-      {unread.count > 0 && (
-        <IconButton
-          variant="ghost"
-          size="sm"
-          label={m.chat.markSectionRead(label)}
-          icon={<CheckCheck />}
-          changesData
-          isDisabled={markRead.isPending}
-          onClick={() => markRead.mutate(unread.places)}
-        />
-      )}
-      {children !== undefined && <span className={cn(unread.count === 0 && "ml-auto")}>{children}</span>}
+      <span className="ml-auto flex items-center gap-1">
+        {!open && <UnreadBadge count={unread.count} />}
+        {unread.count > 0 && (
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label={m.chat.markSectionRead(label)}
+            icon={<CheckCheck />}
+            changesData
+            isDisabled={markRead.isPending}
+            onClick={() => markRead.mutate(unread.places)}
+          />
+        )}
+        {children}
+      </span>
     </div>
   );
 }
