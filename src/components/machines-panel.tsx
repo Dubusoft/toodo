@@ -4,6 +4,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { AddMachine, ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
+import { MachineStateIcon } from "@/components/machine-state";
 import { RemoteAccessPanel } from "@/components/remote-access-panel";
 import { toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
@@ -23,13 +24,6 @@ import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useS
 
 type Texts = Messages["settings"]["machines"];
 
-const STATE_VARIANTS = {
-  connected: toneBadges.success,
-  stale: toneBadges.attention,
-  offline: toneBadges.neutral,
-  lost: toneBadges.danger,
-  revoked: toneBadges.danger,
-};
 const JOB_VARIANTS = { running: toneBadges.info, succeeded: toneBadges.success, failed: toneBadges.danger, cancelled: toneBadges.neutral };
 
 const machineName = (label: string, t: Texts) => (label === HOST_MACHINE ? t.host : label);
@@ -201,9 +195,9 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
   return (
     <li aria-label={t.machine(machineName(row.label, t))} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
+        <MachineStateIcon state={row.state} label={t.states[row.state]} />
         <span className="font-medium">{machineName(row.label, t)}</span>
         {host && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
-        <Badge variant={STATE_VARIANTS[row.state]} label={t.states[row.state]} />
       </div>
       {meta && <p className="text-muted-foreground">{meta}</p>}
       <ToolVersions row={row} t={t} />

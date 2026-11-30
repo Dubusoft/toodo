@@ -2,12 +2,13 @@ import { useId, useState, type ReactNode } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
+import { MachineStateIcon } from "@/components/machine-state";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
-import { toneText, type Tone } from "@/lib/status-styles";
-import type { SupervisorLane, SupervisorLaneStatus, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { Tone } from "@/lib/status-styles";
+import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
 import { openUrl } from "@/web/opener";
 import { useSupervisorStatus } from "@/web/supervisor-status";
@@ -19,14 +20,6 @@ export const laneTones: Record<SupervisorLaneStatus, Tone> = {
   "verified-done": "success",
   "not-done": "danger",
   closed: "neutral",
-};
-
-export const machineTones: Record<SupervisorMachine["state"], Tone> = {
-  connected: "success",
-  stale: "attention",
-  offline: "danger",
-  lost: "danger",
-  revoked: "danger",
 };
 
 /** The status a snapshot gives a lane; one from an older supervisor names working lanes only. */
@@ -114,7 +107,7 @@ export function LaneView({
       <dl className="flex flex-col gap-1 text-xs">
         <Fact label={t.machine}>
           {lane.machine}
-          {machine && <span className={cn("ml-2", toneText[machineTones[machine.state]])}>{m.app.machines.states[machine.state]}</span>}
+          {machine && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" />}
         </Fact>
         {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>

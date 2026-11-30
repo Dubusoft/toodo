@@ -1,7 +1,8 @@
 import { Fragment, type ReactNode } from "react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Laptop, Monitor, Server } from "lucide-react";
-import { laneStatus, LaneStatusBadge, laneTones, machineTones } from "@/components/lane-view";
+import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
+import { MachineStateIcon } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";
 import type { Task, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
@@ -249,7 +250,6 @@ export function MachineTree({
       <ul className="flex flex-col gap-3">
         {tree.map((node) => {
           const name = node.label === SERVER_RUNNER ? serverName : node.label;
-          const tone = node.machine ? machineTones[node.machine.state] : "neutral";
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
               <div className="flex min-w-0 items-center gap-1.5 px-2.5">
@@ -257,9 +257,7 @@ export function MachineTree({
                 <span className="min-w-0 truncate text-sm font-medium" title={name}>
                   {name}
                 </span>
-                {node.machine && (
-                  <span className={cn("ml-auto shrink-0 text-xs", toneText[tone])}>{t.states[node.machine.state]}</span>
-                )}
+                {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} className="ml-auto" />}
               </div>
               {snapshot !== null && <MachineFacts machine={node.machine} />}
               {node.workspaces.length === 0 && node.loose.length === 0 ? (
