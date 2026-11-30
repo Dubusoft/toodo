@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { channelOf, checkUpdate, compareVersions, fromDistTags } from "./updates.ts";
+import { appUpdateCheck, channelOf, checkUpdate, compareVersions, fromDistTags } from "./updates.ts";
 
 describe("update check", () => {
   test("prereleases follow dev and releases latest", () => {
@@ -51,10 +51,16 @@ describe("update check", () => {
       expect(await checkUpdate("1.11.0", `${url}/`)).toEqual({
         current: "1.11.0", channel: "latest", latest: "1.12.0", newer: true, error: null,
       });
+      process.env.TOODO_NPM_REGISTRY = url;
+      expect((await appUpdateCheck("1.11.0")).newer).toBe(true);
+      const checkout = await appUpdateCheck("1.12.1-dev+2dc7be1");
+      expect([checkout.channel, checkout.latest, checkout.newer]).toEqual(["dev", null, false]);
+      expect(checkout.error).toContain("source checkout");
       expect((await checkUpdate("1.11.0", `${url}/nested`)).error).toBe(
         `cannot reach the npm registry ${url}/nested: GET ${url}/nested/-/package/@dubusoft/toodo/dist-tags answered 404 Not Found; check the server's network`,
       );
     } finally {
+      delete process.env.TOODO_NPM_REGISTRY;
       await registry.stop(true);
     }
     const closed = await checkUpdate("1.11.0", url);
