@@ -56,7 +56,7 @@
             calc(100vw - 2rem - var(--list-room))
         );
         --beside-room: calc(100vw - 3rem - var(--list-room));
-        --chat-beside-details: max(20rem, min(var(--chat-width, 46rem), calc(var(--beside-room) - 20rem)));
+        --chat-beside-details: max(20rem, min(var(--chat-width, 48rem), calc(var(--beside-room) - 20rem)));
         --details-beside-chat: max(
             20rem,
             min(
