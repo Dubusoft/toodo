@@ -45,6 +45,7 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
     case "list":
       return { op };
     case "config":
+    case "revoke":
       return isName(value.machine) ? { op, machine: value.machine } : null;
     case "config-set":
       return isName(value.machine) && isName(value.key) && typeof value.value === "string"
@@ -107,8 +108,11 @@ export function config(bridge: MachineBridge | null, machine: string): Promise<R
   return relay(bridge, { op: "config", machine });
 }
 
-/** `POST /api/machines`: one change or one job, answered with the config after it or the job. */
-export async function change(bridge: MachineBridge | null, request: Request): Promise<Response> {
+/**
+ * `POST /api/machines`: one change or one job, answered with the config after it or the job.
+ * `onRevoked` is called with a machine the supervisor removed, before the answer.
+ */
+export async function change(bridge: MachineBridge | null, request: Request, onRevoked: (machine: string) => void): Promise<Response> {
   const body = await request.text();
   if (new TextEncoder().encode(body).length > REQUEST_LIMIT) {
     return json(413, { ok: false, error: `the request is larger than ${REQUEST_LIMIT} bytes` } satisfies MachineReply);
@@ -120,7 +124,10 @@ export async function change(bridge: MachineBridge | null, request: Request): Pr
     parsed = null;
   }
   if (parsed === null) return json(400, { ok: false, error: "the request is not a machines request" } satisfies MachineReply);
-  return relay(bridge, parsed);
+  const reply = await ask(bridge, parsed);
+  if (reply instanceof Response) return reply;
+  if (reply.ok && parsed.op === "revoke") onRevoked(parsed.machine);
+  return json(replyStatus(reply), reply);
 }
 
 /** The jobs' latest states as the supervisor sends them, and the streams that follow them. */

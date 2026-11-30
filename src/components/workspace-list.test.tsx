@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as renderInto, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkspaceList } from "@/components/workspace-list";
 import type { Workspace } from "@/lib/bindings";
@@ -16,7 +18,7 @@ vi.mock("@/lib/queries", async (importOriginal) => ({
   useDeleteWorkspace: () => mutation,
 }));
 
-// Dori never reported unless a test sets a snapshot, so every workspace is under the server.
+// Dori never reported unless a test sets a snapshot, so the server is the only machine.
 let snapshot: SupervisorStatusSnapshot | null = null;
 vi.mock("@/web/supervisor-status", () => ({ useSupervisorStatus: () => ({ snapshot, error: null }) }));
 
@@ -36,15 +38,18 @@ beforeEach(() => {
   mutation.mutate.mockClear();
 });
 
-/** Renders the list and opens the new workspace dialog. */
-function openNewWorkspace() {
-  render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
-  fireEvent.click(screen.getByRole("button", { name: "Add workspace" }));
+/** Renders `ui` with a query client, which an added machine's menu uses. */
+const render = (ui: ReactNode) => renderInto(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+
+/** Renders the list and opens the new workspace dialog with the add button `opener` (the server's, by default). */
+function openNewWorkspace(opener = "Add a workspace on Local") {
+  render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: opener }));
   return screen.getByRole("dialog", { name: "New workspace" });
 }
 
 describe("New workspace", () => {
-  it("adds a workspace with only a name", () => {
+  it("adds a workspace with only a name, on the machine whose add button opened it", () => {
     const dialog = openNewWorkspace();
     const add = within(dialog).getByRole("button", { name: "Add workspace" });
     // Astryx buttons are disabled through aria-disabled.
@@ -52,6 +57,18 @@ describe("New workspace", () => {
 
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "notes" } });
     fireEvent.click(add);
+
+    expect(mutation.mutate).toHaveBeenCalledWith(
+      { name: "notes", description: null, repository: null, machine: "local" },
+      expect.anything(),
+    );
+  });
+
+  it("adds a workspace on no machine from the Machine not set group", () => {
+    workspaces = [{ id: 1, name: "ops", description: null, repository: null, machine: null, archivedAt: null }];
+    const dialog = openNewWorkspace("Add a workspace with no machine");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "notes" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add workspace" }));
 
     expect(mutation.mutate).toHaveBeenCalledWith(
       { name: "notes", description: null, repository: null, machine: null },
@@ -67,12 +84,12 @@ describe("New workspace", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Add workspace" }));
 
     expect(mutation.mutate).toHaveBeenCalledWith(
-      { name: "site", description: "The **website**", repository: "o/site", machine: null },
+      { name: "site", description: "The **website**", repository: "o/site", machine: "local" },
       expect.anything(),
     );
   });
 
-  it("offers the server and each runner Dori knows as the machine, and adds the workspace on the one picked", async () => {
+  it("starts on the runner whose add button opened it, offering the server and each runner Dori knows", async () => {
     snapshot = {
       at: Date.now(),
       status: [],
@@ -83,7 +100,7 @@ describe("New workspace", () => {
         { label: "mac-mini", state: "connected", version: null, sample: null },
       ],
     };
-    const dialog = openNewWorkspace();
+    const dialog = openNewWorkspace("Add a workspace on mac-mini");
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "site" } });
     fireEvent.click(within(dialog).getByRole("combobox", { name: /Machine/ }));
     expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
@@ -92,6 +109,7 @@ describe("New workspace", () => {
       "Local",
       "mac-mini",
     ]);
+    expect(screen.getByRole("option", { name: "mac-mini" })).toHaveAttribute("aria-selected", "true");
     fireEvent.click(screen.getByRole("option", { name: "mac-mini" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Add workspace" }));
 
@@ -109,18 +127,34 @@ describe("New workspace", () => {
     fireEvent.keyDown(name, { key: "Escape" });
 
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add workspace" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Add a workspace on Local" })).toHaveFocus();
     expect(mutation.mutate).not.toHaveBeenCalled();
   });
 });
 
 describe("Workspace list", () => {
+  it("is headed Machines, whose add button adds a machine, with each workspace under its machine or Machine not set", () => {
+    workspaces = [
+      { id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null },
+      { id: 2, name: "ops", description: null, repository: null, machine: null, archivedAt: null },
+    ];
+    const onAddMachine = vi.fn();
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={onAddMachine} />);
+
+    const list = screen.getByRole("region", { name: "Machines" });
+    expect(within(list).queryByText("Workspaces")).toBeNull();
+    fireEvent.click(within(list).getByRole("button", { name: "Add machine" }));
+    expect(onAddMachine).toHaveBeenCalledOnce();
+    expect(within(screen.getByRole("listitem", { name: "Machine Local" })).getByRole("button", { name: /^toodo/ })).toBeInTheDocument();
+    expect(within(screen.getByRole("listitem", { name: "Machine not set" })).getByRole("button", { name: /^ops/ })).toBeInTheDocument();
+  });
+
   it("shows each workspace with its repository reference", () => {
     workspaces = [
       { id: 1, name: "toodo", description: null, repository: "dev-bokdong/toodo", machine: null, archivedAt: null },
       { id: 2, name: "ops", description: "Server chores", repository: null, machine: null, archivedAt: null },
     ];
-    render(<WorkspaceList selectedId={1} onSelect={() => {}} onShowLane={() => {}} />);
+    render(<WorkspaceList selectedId={1} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
 
     const toodo = screen.getByRole("button", { name: /^toodo/ });
     expect(toodo).toHaveAttribute("aria-current", "true");

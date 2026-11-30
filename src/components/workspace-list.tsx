@@ -23,28 +23,35 @@ type WorkspaceListProps = {
   onSelect: (id: WorkspaceId) => void;
   /** Shows a lane, from the machine tree. */
   onShowLane: (lane: SupervisorLane) => void;
+  /** Starts adding a machine. */
+  onAddMachine: () => void;
 };
 
-/** The workspaces, each under the machines whose lanes work in it (see `MachineTree`). */
-export function WorkspaceList({ selectedId, onSelect, onShowLane }: WorkspaceListProps) {
+/**
+ * The machines, each with its workspaces (see `MachineTree`): the heading's button adds a machine
+ * and each machine's button adds a workspace on it.
+ */
+export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }: WorkspaceListProps) {
   const m = useMessages();
   const copy = m.app.workspace;
+  const t = m.app.machines;
   const workspaces = useWorkspaces();
   const reach = useSyncExternalStore(subscribeReachability, reachability);
   const serverDown = reach === "unreachable" || reach === "retrying";
-  const [adding, setAdding] = useState(false);
+  // The machine a new workspace is being added on (`null`: on none), while one is.
+  const [adding, setAdding] = useState<{ machine: string | null } | null>(null);
   // The new workspace dialog gives the focus back to the button that opened it.
   const opener = useRef<HTMLElement | null>(null);
   const stopAdding = () => {
-    setAdding(false);
+    setAdding(null);
     opener.current?.focus();
   };
 
   return (
-    <section aria-labelledby="workspaces-heading" className="flex shrink-0 flex-col gap-2">
+    <section aria-labelledby="machines-heading" className="flex shrink-0 flex-col gap-2">
       <div className="flex items-center gap-1">
-        <h2 id="workspaces-heading" className="min-w-0 flex-1 text-xs font-medium uppercase text-muted-foreground">
-          {copy.title}
+        <h2 id="machines-heading" className="min-w-0 flex-1 text-xs font-medium uppercase text-muted-foreground">
+          {t.title}
         </h2>
         <Button
           size="sm"
@@ -52,14 +59,10 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane }: WorkspaceLis
           className="max-md:min-h-11"
           label={m.app.add}
           icon={<Plus />}
-          aria-label={copy.add}
-          tooltip={copy.addTooltip}
+          aria-label={t.add}
+          tooltip={t.addTooltip}
           aria-haspopup="dialog"
-          aria-expanded={adding}
-          onClick={(event) => {
-            opener.current = event.currentTarget;
-            setAdding(true);
-          }}
+          onClick={onAddMachine}
         />
       </div>
       {workspaces.isPending && !serverDown && (
@@ -73,13 +76,17 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane }: WorkspaceLis
           <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void workspaces.refetch()} />
         </div>
       )}
-      {workspaces.data?.length === 0 && !adding && (
+      {workspaces.data?.length === 0 && adding === null && (
         <p className="text-sm text-muted-foreground">{copy.empty}</p>
       )}
       {workspaces.data && (
         <MachineTree
           workspaces={workspaces.data}
           onShowLane={onShowLane}
+          onAddWorkspace={(machine, button) => {
+            opener.current = button;
+            setAdding({ machine });
+          }}
           renderWorkspace={(workspace, lanes) => (
             <WorkspaceItem workspace={workspace} selected={workspace.id === selectedId} onSelect={onSelect}>
               {lanes}
@@ -89,6 +96,7 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane }: WorkspaceLis
       )}
       {adding && (
         <NewWorkspaceDialog
+          machine={adding.machine}
           onCreated={(workspace) => {
             stopAdding();
             onSelect(workspace.id);
@@ -211,6 +219,8 @@ export function escapeCloses(close: () => void, busy = false) {
 }
 
 type NewWorkspaceDialogProps = {
+  /** The machine it starts on; none when absent. */
+  machine?: string | null;
   onCreated: (workspace: Workspace) => void;
   onClose: () => void;
 };
@@ -219,7 +229,7 @@ type NewWorkspaceDialogProps = {
  * Adds a workspace: a name, an optional Markdown description, an optional repository reference,
  * and the machine it lives on, if any.
  */
-export function NewWorkspaceDialog({ onCreated, onClose }: NewWorkspaceDialogProps) {
+export function NewWorkspaceDialog({ machine: initialMachine = null, onCreated, onClose }: NewWorkspaceDialogProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const createWorkspace = useCreateWorkspace();
@@ -227,7 +237,7 @@ export function NewWorkspaceDialog({ onCreated, onClose }: NewWorkspaceDialogPro
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [repository, setRepository] = useState("");
-  const [machine, setMachine] = useState<string | null>(null);
+  const [machine, setMachine] = useState(initialMachine);
   const busy = createWorkspace.isPending;
   useCloseOnBack(true, () => close());
 

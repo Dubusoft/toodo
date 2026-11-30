@@ -2,9 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 
 import type { MachineJob, MachineReply } from "../../../../../src/lib/machines.ts";
 import { MachineAdmin } from "../src/machine-admin.ts";
+import type { Lane } from "../src/registry.ts";
+import { HUB_FILE } from "../src/runner/hub.ts";
 import { readProviderAccounts } from "../src/provider-login.ts";
 import { envRunner } from "../src/tool-jobs.ts";
 import { RunnerToolJobs } from "../src/runner/tool-jobs.ts";
@@ -71,7 +74,7 @@ for await (const chunk of Bun.stdin.stream()) {
  * signed-in Claude account and no Codex one, `omo --mode rpc` the FAKE_RPC sign-in), and a runner `mac-mini` whose
  * tool jobs run with the same scripts (`oldRunner`: one that predates the provider list, reporting no `accounts`).
  */
-const world = (omo: { readonly update?: string; readonly oldRunner?: boolean } = {}) => {
+const world = (omo: { readonly update?: string; readonly oldRunner?: boolean; readonly lanes?: readonly Partial<Lane>[] } = {}) => {
   const root = mkdtempSync(join(tmpdir(), "machine-admin-"));
   dirs.push(root);
   const bin = join(root, "bin");
@@ -113,6 +116,7 @@ const world = (omo: { readonly update?: string; readonly oldRunner?: boolean } =
       toolAnswer: async (_machine, job, value) => { runnerJobs.answer(job, value); },
       toolCancel: async (_machine, job) => { runnerJobs.cancel(job); },
     },
+    openLanes: async () => (omo.lanes ?? []) as Lane[],
     publish: (job) => {
       published.push(job);
       for (const waiter of waiters.splice(0)) {
@@ -136,6 +140,34 @@ const ok = <T extends MachineReply>(reply: T): Extract<T, { ok: true }> => {
   if (!reply.ok) throw new Error(reply.error);
   return reply as Extract<T, { ok: true }>;
 };
+
+test("removes an added machine, and refuses the server's own machine and one an open lane runs on", async () => {
+  const { admin, root } = world({ lanes: [{ key: "ap-1", machine: "mac-mini" }, { key: "ap-2", machine: "studio", closedAt: "2026-11-30T00:00:00Z" }] });
+  const stateDir = join(root, "state");
+  mkdirSync(stateDir);
+  const hub = new Database(join(stateDir, HUB_FILE), { create: true });
+  hub.run("CREATE TABLE runners (label TEXT PRIMARY KEY, hostId TEXT, maxGen INTEGER NOT NULL DEFAULT 0)");
+  hub.run("CREATE TABLE runner_keys (label TEXT PRIMARY KEY, hostId TEXT NOT NULL, pubKey TEXT, enrolledAt INTEGER NOT NULL, rotatedAt INTEGER, revokedAt INTEGER)");
+  for (const label of ["mac-mini", "studio"]) {
+    hub.query("INSERT INTO runners (label, hostId) VALUES (?, 'h')").run(label);
+    hub.query("INSERT INTO runner_keys VALUES (?, 'h', 'key', 1, NULL, NULL)").run(label);
+  }
+  hub.close();
+
+  expect(await admin.handle({ op: "revoke", machine: "local" })).toEqual({ ok: false, error: "the Toodo server's own machine cannot be removed" });
+  expect(await admin.handle({ op: "revoke", machine: "mac-mini" })).toEqual({ ok: false, error: "a lane runs on mac-mini; close it first" });
+  // studio's only lane is closed.
+  expect(await admin.handle({ op: "revoke", machine: "studio" })).toEqual({ ok: true, revoked: "studio" });
+  expect(await admin.handle({ op: "revoke", machine: "gone" })).toEqual({ ok: false, error: "gone is not a runner Dori knows" });
+
+  const db = new Database(join(stateDir, HUB_FILE), { readonly: true });
+  try {
+    expect(db.query("SELECT label FROM runners ORDER BY label").all()).toEqual([{ label: "mac-mini" }]);
+    expect(db.query("SELECT label, pubKey FROM runner_keys ORDER BY label").all()).toEqual([{ label: "mac-mini", pubKey: "key" }, { label: "studio", pubKey: null }]);
+  } finally {
+    db.close();
+  }
+});
 
 test("lists the server host with hc's and omo's versions, the providers omo signs in there and its runner settings", async () => {
   const { admin } = world();

@@ -216,7 +216,7 @@ export const MACHINE_JOB_EVENT = "job";
 
 /** The requests the web app makes (`POST /api/machines`). */
 export const MACHINE_OPS = [
-  "list", "config", "config-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code",
+  "list", "config", "config-set", "install", "login", "login-answer", "cancel", "precheck", "add-ssh", "enroll-code", "revoke",
 ] as const;
 
 /** The longest answer a sign-in takes: a pasted code, the address the sign-in page ended on, or an API key. */
@@ -257,7 +257,12 @@ export type MachineRequest =
    * `address`: the new computer's private IP address on the LAN or Tailscale. Left out, the
    * new computer finds it and sends it with its first installer download.
    */
-  | { readonly op: "enroll-code"; readonly label: string; readonly address?: string };
+  | { readonly op: "enroll-code"; readonly label: string; readonly address?: string }
+  /**
+   * Removes an added machine: revokes its runner's key, closes its connection and forgets it. The
+   * host (`HOST_MACHINE`) and a machine an open lane runs on are refused.
+   */
+  | { readonly op: "revoke"; readonly machine: string };
 
 export type MachineOp = MachineRequest["op"];
 
@@ -273,6 +278,7 @@ export type MachineResults = {
   readonly precheck: { readonly precheck: RunnerPrecheck };
   readonly "add-ssh": { readonly job: MachineJob };
   readonly "enroll-code": { readonly enrollment: Enrollment };
+  readonly revoke: { readonly revoked: string };
   readonly "enroll-bootstrap": { readonly script: string };
   readonly "enroll-script": { readonly script: string };
   readonly "enroll-exchange": { readonly enrolled: string };

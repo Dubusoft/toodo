@@ -90,14 +90,14 @@ describe("App: workspaces and settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove toodo" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm remove toodo" }));
     expect(await findAlert()).toHaveTextContent("database is locked");
-    expect(screen.getByRole("region", { name: "Workspaces" })).toHaveTextContent("toodo");
+    expect(screen.getByRole("region", { name: "Machines" })).toHaveTextContent("toodo");
 
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [herdr] });
     fireEvent.click(screen.getByRole("button", { name: "Confirm remove toodo" }));
 
     expect(await screen.findByText("Fix ssh")).toBeInTheDocument();
     expect(mocked.deleteWorkspace).toHaveBeenLastCalledWith(1);
-    expect(within(screen.getByRole("region", { name: "Workspaces" })).queryByRole("button", { name: /^toodo/ })).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Machines" })).queryByRole("button", { name: /^toodo/ })).toBeNull();
     expect(screen.getByRole("heading", { name: "herdr" })).toBeInTheDocument();
   });
 

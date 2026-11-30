@@ -31,7 +31,7 @@ describe("machineTree", () => {
       [10 as TaskId, task(10, 2)],
       [11 as TaskId, task(11, 1)],
     ]);
-    const tree = machineTree(
+    const { machines, unassigned } = machineTree(
       snapshot(
         [lane("a", "local", 10), lane("b", "local", 11), lane("c", "local", null), lane("d", "local", 99)],
         [
@@ -42,33 +42,34 @@ describe("machineTree", () => {
       tasks,
       workspaces,
     );
-    expect(tree.map((node) => node.label)).toEqual(["local", "gpu"]);
-    // The server also holds the workspace no lane works in.
-    expect(tree[0]!.workspaces.map((group) => [group.workspace.name, group.lanes.map((l) => l.key)])).toEqual([
+    expect(machines.map((node) => node.label)).toEqual(["local", "gpu"]);
+    expect(machines[0]!.workspaces.map((group) => [group.workspace.name, group.lanes.map((l) => l.key)])).toEqual([
       ["toodo", ["b"]],
       ["dori", ["a"]],
-      ["idle", []],
     ]);
-    expect(tree[0]!.loose.map((l) => l.key)).toEqual(["c", "d"]);
-    expect(tree[1]).toMatchObject({ workspaces: [], loose: [] });
+    expect(machines[0]!.loose.map((l) => l.key)).toEqual(["c", "d"]);
+    expect(machines[1]).toMatchObject({ workspaces: [], loose: [] });
+    // The workspace with no machine set that no lane works in is under no machine.
+    expect(unassigned.map((w) => w.name)).toEqual(["idle"]);
   });
 
-  it("lists a machine only a lane names, as from a supervisor that sends no machines, after the server with the workspaces no lane works in", () => {
+  it("lists a machine only a lane names, as from a supervisor that sends no machines, after the server", () => {
     const workspaces = [workspace(1, "toodo"), workspace(2, "dori")];
-    const tree = machineTree(
+    const { machines, unassigned } = machineTree(
       snapshot([lane("a", "mac-mini", 10)]),
       new Map([[10 as TaskId, task(10, 1)]]),
       workspaces,
     );
-    expect(tree.map((node) => [node.label, node.workspaces.map((group) => group.workspace.name)])).toEqual([
-      ["local", ["dori"]],
+    expect(machines.map((node) => [node.label, node.workspaces.map((group) => group.workspace.name)])).toEqual([
+      ["local", []],
       ["mac-mini", ["toodo"]],
     ]);
+    expect(unassigned.map((w) => w.name)).toEqual(["dori"]);
   });
 
   it("puts a workspace under the machine it is set to, also one Dori does not know, and under its lanes' machines", () => {
     const workspaces = [workspace(1, "toodo", "mac-mini"), workspace(2, "dori", "gone"), workspace(3, "site"), workspace(4, "notes", "local")];
-    const tree = machineTree(
+    const { machines, unassigned } = machineTree(
       snapshot([lane("a", "local", 10)], [
         { label: "local", state: "connected", version: null, sample: null },
         { label: "mac-mini", state: "connected", version: null, sample: null },
@@ -76,20 +77,23 @@ describe("machineTree", () => {
       new Map([[10 as TaskId, task(10, 1)]]),
       workspaces,
     );
-    expect(tree.map((node) => [node.label, node.workspaces.map((group) => [group.workspace.name, group.lanes.map((l) => l.key)])])).toEqual([
-      // Its lane keeps toodo under the server too; site has no machine set and no lane.
-      ["local", [["toodo", ["a"]], ["site", []], ["notes", []]]],
+    expect(machines.map((node) => [node.label, node.workspaces.map((group) => [group.workspace.name, group.lanes.map((l) => l.key)])])).toEqual([
+      // Its lane keeps toodo under the server too.
+      ["local", [["toodo", ["a"]], ["notes", []]]],
       ["mac-mini", [["toodo", []]]],
       ["gone", [["dori", []]]],
     ]);
-    expect(tree[2]!.machine).toBeNull();
+    expect(machines[2]!.machine).toBeNull();
+    // site has no machine set and no lane.
+    expect(unassigned.map((w) => w.name)).toEqual(["site"]);
   });
 
-  it("puts every workspace under the server when Dori never reported", () => {
-    const workspaces = [workspace(1, "toodo"), workspace(2, "dori")];
-    expect(machineTree(null, new Map(), workspaces)).toEqual([
-      { label: "local", machine: null, workspaces: workspaces.map((w) => ({ workspace: w, lanes: [] })), loose: [] },
-    ]);
+  it("keeps the server, and the workspaces with no machine set apart from it, when Dori never reported", () => {
+    const workspaces = [workspace(1, "toodo"), workspace(2, "dori", "local")];
+    expect(machineTree(null, new Map(), workspaces)).toEqual({
+      machines: [{ label: "local", machine: null, workspaces: [{ workspace: workspaces[1], lanes: [] }], loose: [] }],
+      unassigned: [workspaces[0]],
+    });
   });
 });
 

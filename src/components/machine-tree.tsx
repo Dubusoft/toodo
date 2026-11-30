@@ -1,6 +1,9 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Laptop, Monitor, Server } from "lucide-react";
+import { Laptop, Monitor, Plus, Server, Trash2 } from "lucide-react";
+import { IconButton } from "@/components/button";
+import { MoreMenu } from "@/components/more-menu";
 import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
 import { MachineStateIcon } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
@@ -11,6 +14,7 @@ import { useTasks } from "@/lib/queries";
 import { toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
+import { useRevokeMachine } from "@/web/machines";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 /** Dori's name for the runner on the host it runs on, which is the Toodo server's host. */
@@ -48,27 +52,31 @@ export type MachineNode = {
    * for the server before Dori reports.
    */
   readonly machine: SupervisorMachine | null;
-  /**
-   * The workspaces set to live on the machine, and those its lanes work in; the server's node
-   * also holds every workspace with no machine set that no lane works in.
-   */
+  /** The workspaces set to live on the machine, and those its lanes work in. */
   readonly workspaces: readonly { readonly workspace: Workspace; readonly lanes: readonly SupervisorLane[] }[];
   /** Lanes with no task, or whose task is in no workspace listed. */
   readonly loose: readonly SupervisorLane[];
+};
+
+/** The machines with their workspaces, and the workspaces of no machine. */
+export type MachineTreeData = {
+  readonly machines: readonly MachineNode[];
+  /** The workspaces with no machine set that no lane works in, in the workspace list's order. */
+  readonly unassigned: readonly Workspace[];
 };
 
 /**
  * The snapshot's machines in Dori's order (the server first), then any other machine a lane runs
  * on or a workspace is set to; under each, in the workspace list's order, the workspaces set to
  * live there and those its lanes work in, each with its lanes on that machine, then the lanes of
- * no workspace. The server is always there, so a workspace with no machine set that no lane
- * works in, or every such workspace when Dori never reported (`snapshot` `null`), sits under it.
+ * no workspace. The server is always there, also when Dori never reported (`snapshot` `null`).
+ * A workspace with no machine set that no lane works in is under no machine but `unassigned`.
  */
 export function machineTree(
   snapshot: SupervisorStatusSnapshot | null,
   tasks: ReadonlyMap<TaskId, Task>,
   workspaces: readonly Workspace[],
-): MachineNode[] {
+): MachineTreeData {
   const machines = snapshot?.machines ?? [];
   const allLanes = snapshot?.lanes ?? [];
   const labels = machines.map((machine) => machine.label);
@@ -80,20 +88,20 @@ export function machineTree(
     return workspaces.find((workspace) => workspace.id === task?.workspaceId)?.id;
   };
   const worked = new Set(allLanes.map(workspaceOf));
-  return labels.map((label) => {
-    const lanes = allLanes.filter((lane) => lane.machine === label);
-    return {
-      label,
-      machine: machines.find((machine) => machine.label === label) ?? null,
-      workspaces: workspaces
-        .map((workspace) => ({ workspace, lanes: lanes.filter((lane) => workspaceOf(lane) === workspace.id) }))
-        .filter(({ workspace, lanes }) =>
-          lanes.length > 0 ||
-          workspace.machine === label ||
-          (workspace.machine === null && label === SERVER_RUNNER && !worked.has(workspace.id))),
-      loose: lanes.filter((lane) => workspaceOf(lane) === undefined),
-    };
-  });
+  return {
+    machines: labels.map((label) => {
+      const lanes = allLanes.filter((lane) => lane.machine === label);
+      return {
+        label,
+        machine: machines.find((machine) => machine.label === label) ?? null,
+        workspaces: workspaces
+          .map((workspace) => ({ workspace, lanes: lanes.filter((lane) => workspaceOf(lane) === workspace.id) }))
+          .filter(({ workspace, lanes }) => lanes.length > 0 || workspace.machine === label),
+        loose: lanes.filter((lane) => workspaceOf(lane) === undefined),
+      };
+    }),
+    unassigned: workspaces.filter((workspace) => workspace.machine === null && !worked.has(workspace.id)),
+  };
 }
 
 function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
@@ -212,31 +220,107 @@ export function MachineSelector({
 }
 
 /**
- * The navigation's workspaces by machine: the server and each runner Dori knows with its state
- * and last reading, and under each the workspaces set to live on it and those its lanes work in,
- * each lane with a chip of its live status; lanes of no workspace come last. Workspaces with no
- * machine set that no lane works in sit under the server, which is named Local when this page
- * was opened on its host and Server otherwise. It follows
- * the Dori status without counting as a status panel, so it makes Dori read no lane screens or
- * quota; on a server Dori never reported to, it is the server with every workspace. A lane opens
- * its lane view, with its task's details beside it when it has a task.
+ * A machine row's add button, which adds a workspace on that machine (`null`: on none). It shows
+ * on hover or focus where there is a pointer that hovers, and always on a touch screen.
+ */
+function AddWorkspaceButton({ name, machine, onAdd }: { name: string; machine: string | null; onAdd: (machine: string | null, opener: HTMLElement) => void }) {
+  const t = useMessages().app.machines;
+  const label = machine === null ? t.addUnassignedWorkspace : t.addWorkspace(name);
+  return (
+    <IconButton
+      size="sm"
+      variant="ghost"
+      label={label}
+      tooltip={label}
+      icon={<Plus />}
+      aria-haspopup="dialog"
+      className={ROW_BUTTON}
+      onClick={(event) => onAdd(machine, event.currentTarget)}
+    />
+  );
+}
+
+/** Where a machine row's buttons show: on hover or focus with a pointer that hovers, always on a touch screen. */
+const ROW_BUTTON = "shrink-0 opacity-0 group-hover/machine:opacity-100 focus-visible:opacity-100 max-md:min-h-11 max-md:min-w-11 max-md:opacity-100 [@media(hover:none)]:opacity-100";
+
+/**
+ * An added machine's menu, offering to remove it: refused, saying so, while a lane that is not
+ * closed runs there, and otherwise confirmed first. Its workspaces then move to Machine not set.
+ */
+function MachineMenu({ label, lanes }: { label: string; lanes: readonly SupervisorLane[] }) {
+  const m = useMessages();
+  const t = m.app.machines;
+  const revoke = useRevokeMachine();
+  const [confirming, setConfirming] = useState(false);
+  const running = lanes.filter((lane) => laneStatus(lane) !== "closed").length;
+  const close = () => !revoke.isPending && setConfirming(false);
+  return (
+    <>
+      <MoreMenu
+        label={t.more(label)}
+        variant="ghost"
+        className={cn(ROW_BUTTON, "aria-expanded:opacity-100")}
+        actions={[{
+          key: "remove",
+          label: running > 0 ? t.removeBlocked(running) : t.remove,
+          ariaLabel: t.removeName(label),
+          title: running > 0 ? t.removeRefused(label, running) : undefined,
+          disabled: running > 0,
+          icon: <Trash2 />,
+          destructive: true,
+          changesData: true,
+          onSelect: () => {
+            revoke.reset();
+            setConfirming(true);
+          },
+        }]}
+      />
+      {confirming && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => !open && close()}
+          title={t.removeTitle(label)}
+          description={revoke.error?.message ?? t.removeQuestion(label)}
+          actionLabel={revoke.isPending ? t.removing : t.remove}
+          actionVariant="destructive"
+          cancelLabel={m.common.cancel}
+          isActionLoading={revoke.isPending}
+          onAction={() => revoke.mutate(label, { onSuccess: () => setConfirming(false) })}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The navigation's machines, each with its workspaces: the server and each runner Dori knows with
+ * its state and last reading, and under each the workspaces set to live on it and those its lanes
+ * work in, each lane with a chip of its live status; lanes of no workspace come last. The
+ * workspaces with no machine set that no lane works in follow under Machine not set. Each machine
+ * row, and that group, has a button adding a workspace there. The server is named Local when this
+ * page was opened on its host and Server otherwise. It follows the Dori status without counting
+ * as a status panel, so it makes Dori read no lane screens or quota; on a server Dori never
+ * reported to, it is the server. A lane opens its lane view, with its task's details beside it
+ * when it has a task.
  */
 export function MachineTree({
   workspaces,
   renderWorkspace,
   onShowLane,
+  onAddWorkspace,
 }: {
   workspaces: readonly Workspace[];
   /** A workspace's item, with the list of its lanes on that machine (`null` for none) inside it. */
   renderWorkspace: (workspace: Workspace, lanes: ReactNode) => ReactNode;
   onShowLane: (lane: SupervisorLane) => void;
+  /** Adds a workspace on `machine` (`null`: on none), from the button `opener`. */
+  onAddWorkspace: (machine: string | null, opener: HTMLElement) => void;
 }) {
   const t = useMessages().app.machines;
   const { snapshot } = useSupervisorStatus(true, { watch: false });
   const tasks = useTasks(snapshot?.lanes.map((lane) => lane.task as TaskId | null) ?? []);
   const now = useNow();
   const serverName = useServerName();
-  if (snapshot === null && workspaces.length === 0) return null;
   const byId = new Map((tasks.data ?? []).map((task) => [task.id, task]));
   const tree = machineTree(snapshot, byId, workspaces);
 
@@ -248,16 +332,21 @@ export function MachineTree({
         </p>
       )}
       <ul className="flex flex-col gap-3">
-        {tree.map((node) => {
+        {tree.machines.map((node) => {
           const name = node.label === SERVER_RUNNER ? serverName : node.label;
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
-              <div className="flex min-w-0 items-center gap-1.5 px-2.5">
+              <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5">
                 <MachineIcon label={node.label} />
                 <span className="min-w-0 truncate text-sm font-medium" title={name}>
                   {name}
                 </span>
                 {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} className="ml-auto" />}
+                <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
+                {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
+                {node.label !== SERVER_RUNNER && node.machine !== null && (
+                  <MachineMenu label={node.label} lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []} />
+                )}
               </div>
               {snapshot !== null && <MachineFacts machine={node.machine} />}
               {node.workspaces.length === 0 && node.loose.length === 0 ? (
@@ -283,6 +372,19 @@ export function MachineTree({
             </li>
           );
         })}
+        {tree.unassigned.length > 0 && (
+          <li aria-label={t.noMachine} data-machine="" className="flex flex-col gap-1">
+            <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">{t.noMachine}</span>
+              <AddWorkspaceButton name={t.noMachine} machine={null} onAdd={onAddWorkspace} />
+            </div>
+            <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
+              {tree.unassigned.map((workspace) => (
+                <Fragment key={workspace.id}>{renderWorkspace(workspace, null)}</Fragment>
+              ))}
+            </ul>
+          </li>
+        )}
       </ul>
     </>
   );
