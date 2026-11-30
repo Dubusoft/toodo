@@ -3,6 +3,7 @@
   "compatibility_date": "2026-11-01",
   // The web app built for the relay (VITE_TOODO_RELAY), as static files with no Worker code: it reaches each host
   // through relay.toodo.dev, so the Worker sees no request of a host. A link names the host with `#host=<hostId>`.
+  // This is app.toodo.dev, for hosts of the latest channel; `--env dev` deploys dev.toodo.dev for the dev channel.
   "assets": {
     "directory": "../dist-web",
     "not_found_handling": "single-page-application"
@@ -10,5 +11,16 @@
   "routes": [
     { "pattern": "app.toodo.dev", "custom_domain": true }
   ],
-  "workers_dev": false
+  "workers_dev": false,
+  "env": {
+    "dev": {
+      "name": "toodo-app-dev",
+      "routes": [
+        { "pattern": "dev.toodo.dev", "custom_domain": true },
+        // A route outranks a custom domain on the same hostname, so this one keeps dev.toodo.dev here even while a
+        // "*.toodo.dev/*" route of the handles' former addresses is left in the zone.
+        { "pattern": "dev.toodo.dev/*", "zone_name": "toodo.dev" }
+      ]
+    }
+  }
 }
