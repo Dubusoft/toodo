@@ -2,6 +2,7 @@ import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { outcomeLane } from "./lane-outcomes.ts";
+import { toodoChatEventId } from "./messenger/toodo-chat.ts";
 import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
 
 /**
@@ -141,6 +142,57 @@ export const take = (stateDir: string, options: { readonly maxBytes: number; rea
   if (!printed.length || options.peek) return { events, offset: start, ...(more ? { more } : {}) };
   const path = publishReceipt(stateDir, TAKES_DIR, options.now, { offset: start, ids: events.map((event) => event.id), at: options.now, session: options.session ?? "" });
   return { events, offset: start, ...(more ? { more } : {}), receipt: path };
+};
+
+/** Event ids the lead has seen without taking them (acked, or printed by SEND_STALE); the newest SEEN_MAX are kept. */
+export const SEEN_FILE = "seen-owner.json";
+const SEEN_MAX = 500;
+const readSeen = (stateDir: string): string[] => {
+  try {
+    const ids: unknown = JSON.parse(readFileSync(join(stateDir, SEEN_FILE), "utf8"));
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+};
+export const recordSeen = (stateDir: string, ids: readonly string[]): void => {
+  if (!ids.length) return;
+  const merged = [...new Set([...readSeen(stateDir), ...ids])];
+  writeDurable(join(stateDir, SEEN_FILE), JSON.stringify(merged.slice(-SEEN_MAX)));
+};
+
+/** How many unseen owner messages SEND_STALE prints, and how much of each it shows. */
+export const STALE_PREVIEW_MAX = 5;
+const STALE_PREVIEW_CHARS = 160;
+const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
+
+/**
+ * `dori send`'s stale guard: owner messages at `ref` (a canonical Toodo chat ref) that reached the journal and the lead
+ * has not seen. Seen = taken (at or before the take cursor), acked, printed by an earlier SEND_STALE, or among
+ * `answered` (the messages the post marks handled). Returns their count and at most `max` lines
+ * `UNREAD <ref> <messageId> <preview>` (then `UNREAD_MORE <ref> <n>`), and records the printed ones as seen, so a resend
+ * after merging them goes through. No published cursor: nothing to compare, not stale.
+ */
+export const staleOwnerMessages = (
+  stateDir: string, ref: string, answered: readonly number[] = [], max = STALE_PREVIEW_MAX,
+): { readonly count: number; readonly lines: string[] } => {
+  const from = takeCursor(stateDir);
+  if (from === undefined) return { count: 0, lines: [] };
+  const seen = new Set([...readSeen(stateDir), ...answered.map(toodoChatEventId)]);
+  const unseen: { readonly id: string; readonly text: string }[] = [];
+  for (const { text } of completeLines(join(stateDir, EVENT_LOG), from)) {
+    const event = parseLogLine(text);
+    const m = OWNER_INBOUND.exec(event.line);
+    if (!m || m[1] !== ref || event.id !== toodoChatEventId(Number(m[2])) || seen.has(event.id)) continue;
+    const body = (m[3] ?? "").replace(/\s+/g, " ").trim();
+    const preview = body.length > STALE_PREVIEW_CHARS ? `${body.slice(0, STALE_PREVIEW_CHARS)}...` : body;
+    unseen.push({ id: event.id, text: `UNREAD ${ref} ${m[2]}${preview ? ` ${preview}` : ""}` });
+  }
+  if (!unseen.length) return { count: 0, lines: [] };
+  const shown = unseen.slice(0, max);
+  recordSeen(stateDir, shown.map((event) => event.id));
+  return {
+    count: unseen.length,
+    lines: [...shown.map((event) => event.text), ...(unseen.length > max ? [`UNREAD_MORE ${ref} ${unseen.length - max}`] : [])],
+  };
 };
 
 /** Held launches carried across a cold start, printed until the launch queue clears. */

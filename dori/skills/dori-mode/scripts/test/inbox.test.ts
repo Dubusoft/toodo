@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 
 import { defaultConfig, deliveryConfigError, loadConfig } from "../src/config.ts";
-import { checklistLine, EVENT_LOG, InboxError, readCursorFile, take, takeCursor, takeOutput, takesDir, writeCursorFile } from "../src/inbox.ts";
+import {
+  checklistLine, EVENT_LOG, InboxError, readCursorFile, recordSeen, staleOwnerMessages, take, takeCursor, takeOutput, takesDir, writeCursorFile,
+} from "../src/inbox.ts";
 import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
 import { Supervisor } from "../src/supervise.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
@@ -23,6 +25,32 @@ const line = (id: string, text: string): string => `${JSON.stringify({ id, line:
 const log = (dir: string, text: string): void => { appendFileSync(join(dir, EVENT_LOG), text); };
 const receipts = (dir: string): string[] => (existsSync(takesDir(dir)) ? readdirSync(takesDir(dir)) : []);
 const NOW = 1_800_000_000_000;
+
+test("send's stale guard shows the owner messages at the ref the lead has not seen, once, and a resend goes through", () => {
+  const dir = state();
+  log(dir, line("toodo-chat:7", "INBOUND toodo:channel/1 7 owner first"));
+  take(dir, { maxBytes: 16_384, now: NOW });
+  log(dir, line("toodo-chat:8", "INBOUND toodo:channel/1 8 owner go ahead")
+    + line("toodo-chat:9", "INBOUND toodo:thread/4 9 owner elsewhere")
+    + line("visitor:1", "VISITOR toodo:channel/1 10 someone hi")
+    + line("toodo-chat:11", "INBOUND toodo:channel/1 11 owner hold the   journal"));
+  // 7 was taken; 9 is at another ref; the visitor line is no owner message.
+  expect(staleOwnerMessages(dir, "toodo:channel/1")).toEqual({ count: 2, lines: ["UNREAD toodo:channel/1 8 go ahead", "UNREAD toodo:channel/1 11 hold the journal"] });
+  expect(staleOwnerMessages(dir, "toodo:channel/1")).toEqual({ count: 0, lines: [] });
+  expect(staleOwnerMessages(dir, "toodo:thread/4").count).toBe(1);
+});
+
+test("send's stale guard counts acked and answered messages as seen, cuts the preview at max, and is off without a cursor", () => {
+  const dir = state();
+  log(dir, [1, 2, 3, 4].map((n) => line(`toodo-chat:${n}`, `INBOUND toodo:channel/1 ${n} owner m${n}`)).join(""));
+  recordSeen(dir, ["toodo-chat:1"]);
+  expect(staleOwnerMessages(dir, "toodo:channel/1", [2], 1)).toEqual({ count: 2, lines: ["UNREAD toodo:channel/1 3 m3", "UNREAD_MORE toodo:channel/1 1"] });
+  // Only the printed one became seen.
+  expect(staleOwnerMessages(dir, "toodo:channel/1", [2])).toEqual({ count: 1, lines: ["UNREAD toodo:channel/1 4 m4"] });
+  const fresh = state(null);
+  log(fresh, line("toodo-chat:5", "INBOUND toodo:channel/1 5 owner m5"));
+  expect(staleOwnerMessages(fresh, "toodo:channel/1")).toEqual({ count: 0, lines: [] });
+});
 
 test("take prints from the cursor to the last complete line and its receipt covers exactly that; a second take is empty", () => {
   const dir = state();

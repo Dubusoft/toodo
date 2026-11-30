@@ -175,9 +175,12 @@ export const USAGE = `dori <command> [options]
                                        REF is toodo:channel/<id>, toodo:thread/<id> or toodo
   handled REF ID (--reply ID | --task ID)
                                        link the reply message or the Toodo task that handled an owner message
-  send [toodo] --to REF|alerts --text TEXT [--handles ID,...] [--file PATH ...]
+  send [toodo] --to REF|alerts --text TEXT [--handles ID,...] [--file PATH ...] [--force]
                                        post on the Toodo chat; --to alerts is its default room; --handles marks those owner
-                                       messages handled by this post; --file attaches a file (repeatable)
+                                       messages handled by this post; --file attaches a file (repeatable). Refused with
+                                       SEND_STALE <n> (the unseen owner messages follow as UNREAD lines, exit 3) when REF got
+                                       owner messages you have not taken, acked or been shown; merge them and resend.
+                                       --force skips the check
   typing REF [--off]                   show (or clear with --off) Dori's typing indicator in a Toodo chat channel or thread
   transcribe <audio-file>              run hooks.transcribe and print the text`;
 
