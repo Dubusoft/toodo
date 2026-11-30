@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_RELAY, type Forward, loadRelayKey, RelayUplink } from "../../../../../../host/src/relay/uplink.ts";
 import { type ClientSession, connectSession } from "../../../../../../src/lib/relay/session.ts";
-import { CloseCode, HOST_ID_PATTERN } from "../../../../../../src/lib/relay/wire.ts";
+import { CloseCode, concat, HOST_ID_PATTERN } from "../../../../../../src/lib/relay/wire.ts";
 import type { ConnectPollReply, ConnectRequest } from "../../../../../../src/lib/remote-access.ts";
 import { ensureRunnerDir, ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
@@ -35,10 +35,15 @@ export const parseRelayEndpoint = (endpoint: string): RelayEndpoint | undefined 
 const encoder = new TextEncoder();
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** One side of the exchange as a `Transport`: lines out through `output`, lines in from the stream `read` is given. */
+/**
+ * One side of the exchange as a `Transport`: lines out through `output`, lines in from the stream `read` is given.
+ * Lines sent in the same task leave as one chunk, so a burst costs one relay message instead of one per line.
+ */
 class StreamTransport extends LineTransport {
   readonly output: ReadableStream<Uint8Array>;
   #controller!: ReadableStreamDefaultController<Uint8Array>;
+  #pending: Uint8Array[] = [];
+  #pendingBytes = 0;
 
   constructor(private readonly onEnd: (reason: string) => void) {
     super();
@@ -57,11 +62,22 @@ class StreamTransport extends LineTransport {
     const text = line.endsWith("\n") ? line.slice(0, line.endsWith("\r\n") ? -2 : -1) : line;
     const bytes = encoder.encode(`${text}\n`);
     if (bytes.byteLength - 1 > MAX_FRAME_BYTES) throw new Error(`frame over ${MAX_FRAME_BYTES} bytes`);
-    this.#controller.enqueue(bytes);
+    if (this.#pending.length === 0) queueMicrotask(() => { this.#flush(); });
+    this.#pending.push(bytes);
+    this.#pendingBytes += bytes.byteLength;
+  }
+
+  /** Hands the lines sent since the last flush to `output` as one chunk. */
+  #flush(): void {
+    if (this.#pending.length === 0) return;
+    const chunk = concat(...this.#pending);
+    this.#pending = [];
+    this.#pendingBytes = 0;
+    try { this.#controller.enqueue(chunk); } catch { /* the reader cancelled it */ }
   }
 
   protected backlogged(): boolean {
-    return (this.#controller.desiredSize ?? 0) <= 0;
+    return (this.#controller.desiredSize ?? 0) - this.#pendingBytes <= 0;
   }
 
   /** Delivers the peer's lines until its body ends, which closes the link. */
@@ -90,6 +106,7 @@ class StreamTransport extends LineTransport {
   close(reason = "closed"): void {
     if (this.closed) return;
     this.ended(reason);
+    this.#flush();
     try { this.#controller.close(); } catch { /* the reader cancelled it */ }
     this.onEnd(reason);
   }

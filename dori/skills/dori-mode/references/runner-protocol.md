@@ -191,7 +191,8 @@ A worker the supervisor cannot reach on a private address (no shared tailnet or 
 
 The supervisor dials a `relay:` endpoint by opening a relay session to the host id, which checks that the far end
 holds the host id's key, and running one exchange on it: `POST /dori/runner-link`, whose request body carries the
-supervisor's frames and whose response body the runner's, one line each. The session is encrypted end to end; the
+supervisor's frames and whose response body the runner's, one line each. Lines a side sends in the same task leave as
+one body chunk, and the receiver splits chunks back into lines. The session is encrypted end to end; the
 handshake, frame MACs, the one-connection rule, the 10 s handshake bound and the redial backoff above apply inside
 it unchanged. Enrollment (`serve --enroll --relay ...`) runs over the same link.
 

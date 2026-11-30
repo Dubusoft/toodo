@@ -419,6 +419,8 @@ export class ClientSession extends Channel {
     // The listener stays while the response body streams, so an abort then fails the body.
     signal?.addEventListener("abort", abort, { once: true });
     await this.sendFrame(Frame.Request, id, utf8(JSON.stringify(head)));
+    // The host takes a GET or HEAD as complete with its REQUEST: it reads no body for one, so no END follows.
+    if (method === "GET" || method === "HEAD") return response;
     void sendBody(encoded?.body ?? null, (type, payload) => this.sendFrame(type, id, payload), () => !this.#streams.has(id)).catch(
       () => this.#reset(id, "request body failed"),
     );
