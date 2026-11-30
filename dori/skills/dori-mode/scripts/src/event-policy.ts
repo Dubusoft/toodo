@@ -91,6 +91,8 @@ const URGENT_KINDS = [
   "TOODO_TASK_READY",
   // The supervisor's autopilot tick found a new set of tasks it may launch, or the same set still waiting after 30 min.
   "AUTOPILOT_READY",
+  // A marked task the tick refuses for a contract only the lead can add (owner ref, criteria): it never starts until fixed.
+  "AUTOPILOT_CONTRACT_MISSING",
   // Review gate (review-gate.ts): review runs that failed until the lead decides, a merge that landed on another base than
   // the one the review approved, and an owner decision for a reached review limit that could not be opened (review-status.ts).
   "REVIEW_ESCALATED", "REVIEW_BASE_RACE", "REVIEW_DECISION_FAILED",

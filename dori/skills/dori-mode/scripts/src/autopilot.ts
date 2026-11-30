@@ -359,6 +359,8 @@ export type JudgeContext = {
   readonly ledger: readonly Operation[];
   /** Keys of open registry lanes. */
   readonly openLanes: ReadonlySet<string>;
+  /** The Toodo task each open lane that names one works on (the registry lane's `task`), by lane key. */
+  readonly laneTasks: ReadonlyMap<string, number>;
   /** Each readable Claude account's highest 5h/7d use. */
   readonly quota: QuotaSummary;
   readonly hosts: Hosts;
@@ -369,6 +371,17 @@ export type JudgeInput = JudgeContext & { readonly taskId: number };
 
 const REFUSE_SET: ReadonlySet<string> = new Set(REFUSE_REASONS);
 const ORDER: readonly Reason[] = [...REFUSE_REASONS, ...HOLD_REASONS];
+
+/**
+ * Whether the task's ref `lane:<key>` names a lane still running for it: the lane is open and works on this task or on
+ * none named. An open lane that works on another task (its registry `task`, else the autopilot reservation it was
+ * launched for) is that task's, e.g. the lane whose finding the task was written from.
+ */
+const laneRefLive = (input: JudgeInput, key: string): boolean => {
+  if (!input.openLanes.has(key)) return false;
+  const owner = input.laneTasks.get(key) ?? reservedTaskOf(input.ledger, key);
+  return owner === undefined || owner === input.taskId;
+};
 
 /** A dependency counts as satisfied only when done with resolution merged or completed. */
 export const depSatisfied = (dep: ToodoTask): boolean => dep.status === "done" && (dep.resolution === "merged" || dep.resolution === "completed");
@@ -398,7 +411,7 @@ export const judge = (input: JudgeInput): Verdict => {
     if (task.criteria.length === 0) found.add("criteria-missing");
     if (task.wait !== null) found.add("waiting");
     else if (task.status !== "planned") found.add("not-planned");
-    if (task.refs.some((ref) => ref.startsWith("lane:") && input.openLanes.has(ref.slice("lane:".length)))) found.add("lane-live");
+    if (task.refs.some((ref) => ref.startsWith("lane:") && laneRefLive(input, ref.slice("lane:".length)))) found.add("lane-live");
     for (const depId of new Set(task.dependsOn)) {
       const dep = tasks.get(depId);
       if (!dep) { found.add("prerequisite-missing"); continue; }

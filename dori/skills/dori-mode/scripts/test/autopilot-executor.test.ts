@@ -70,6 +70,7 @@ const harness = (initial = task(), attempt = 1) => {
       workspaceRepository: async () => { checkpoint(); return workspaceRepository; },
     }),
     openLanes: async () => new Set(lanes.keys()),
+    laneTasks: async () => new Map([...lanes].flatMap(([key, lane]) => lane.task === undefined ? [] : [[key, lane.task] as const])),
     quota: async () => ({ readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] }),
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 10 }]]), targets: new Map() }),
     writer: {

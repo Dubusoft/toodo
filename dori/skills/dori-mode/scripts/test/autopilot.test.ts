@@ -30,7 +30,7 @@ const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
 const merged = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => task(id, { status: "done", resolution: "merged", ...over });
 
 const ctx = (tasks: readonly ToodoTask[], over: Partial<JudgeContext> = {}): JudgeContext => ({
-  tasks: new Map(tasks.map((t) => [t.id, t])), ledger: [], openLanes: new Set(), quota: { readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] },
+  tasks: new Map(tasks.map((t) => [t.id, t])), ledger: [], openLanes: new Set(), laneTasks: new Map(), quota: { readable: true, accounts: [{ name: "default", maxUsedPct: 10 }] },
   hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT, ...over,
 });
 
@@ -100,6 +100,19 @@ test("a waiting task holds waiting; with a live lane ref also lane-live", () => 
   expect(outcome(ctx([task(12, { wait })]), 12)).toEqual(["HOLD", ["waiting"]]);
   expect(outcome(ctx([task(12, { wait, refs: ["owner:discord:c/m", "lane:fix-12"] })], { openLanes: new Set(["fix-12"]) }), 12))
     .toEqual(["HOLD", ["waiting", "lane-live"]]);
+});
+
+test("a lane: ref holds lane-live only while that open lane works on this task or names none", () => {
+  const refs = ["owner:discord:c/m", "lane:ap-11-1"];
+  const open = new Set(["ap-11-1"]);
+  // Another task's autopilot lane, known by its reservation or by the registry's task.
+  expect(outcome(ctx([task(12, { refs })], { openLanes: open, ledger: [attempt(11, 1, "verified", "ap-11-1")] }), 12)).toEqual(["LAUNCH", []]);
+  expect(outcome(ctx([task(12, { refs })], { openLanes: open, laneTasks: new Map([["ap-11-1", 11]]) }), 12)).toEqual(["LAUNCH", []]);
+  // The task's own lane, and an open lane that names no task, still hold.
+  expect(outcome(ctx([task(12, { refs })], { openLanes: open, laneTasks: new Map([["ap-11-1", 12]]) }), 12)).toEqual(["HOLD", ["lane-live"]]);
+  expect(outcome(ctx([task(12, { refs })], { openLanes: open }), 12)).toEqual(["HOLD", ["lane-live"]]);
+  // A closed lane holds nothing.
+  expect(outcome(ctx([task(12, { refs })], { laneTasks: new Map([["ap-11-1", 12]]) }), 12)).toEqual(["LAUNCH", []]);
 });
 
 test("any earlier attempt refuses already-attempted: no automatic retry", () => {

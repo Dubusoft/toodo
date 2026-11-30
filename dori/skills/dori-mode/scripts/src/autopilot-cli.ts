@@ -85,6 +85,8 @@ export type JudgeDeps = {
   readonly toodo: () => ToodoReader;
   /** Keys of open registry lanes. */
   readonly openLanes: () => Promise<ReadonlySet<string>>;
+  /** The Toodo task of each open registry lane that names one, by lane key. */
+  readonly laneTasks: () => Promise<ReadonlyMap<string, number>>;
   /**
    * Each readable account's highest 5h/7d use, of the provider serving the lanes' default model; must not throw (an
    * unreadable read is `{ readable: false }`).
@@ -153,6 +155,7 @@ export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry"
   config: flow.config.autopilot, store, pauseFile: autopilotPausePath(flow.config.stateDir),
   toodo: () => new ToodoClient(flow.tunables.toodoEvents),
   openLanes: async () => new Set((await flow.registry.open()).map((l) => l.key)),
+  laneTasks: async () => new Map((await flow.registry.open()).flatMap((l) => l.task === undefined ? [] : [[l.key, l.task] as const])),
   quota: () => within(PROBE_MS, async () => {
     const read = await readUsage(sharedQuotaLookup(flow.config), flow.clock.now(), AbortSignal.timeout(PROBE_MS), quotaProvidersFor(flow.config.defaultModel));
     return quotaSummary(read.usage, read.skipped, read.cache, flow.clock.now());
@@ -235,10 +238,10 @@ export const judgeCandidates = async (deps: JudgeDeps, extraIds: readonly number
   const { tasks, ids } = await loadTasks(deps, extraIds);
   const paused = readPause(deps.pauseFile) !== undefined;
   if (!ids.length) return { paused, slots: null, verdicts: [] };
-  const [openLanes, quota, found] = await Promise.all([deps.openLanes(), deps.quota(), deps.hosts(ids)]);
+  const [openLanes, laneTasks, quota, found] = await Promise.all([deps.openLanes(), deps.laneTasks(), deps.quota(), deps.hosts(ids)]);
   const ledger = ledgerRows(deps.store);
   const hosts = slotted(found, pendingReservations(ledger, new Set([...openLanes, ...[...found.machines.values()].flatMap((h) => h.reservedKeys ?? [])]), found.defaultMachine));
-  const verdicts = judgeAll({ tasks, ledger, openLanes, quota, hosts, config: deps.config }, ids);
+  const verdicts = judgeAll({ tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config }, ids);
   const { over, room } = quotaSplit(quota);
   return {
     paused, ...slotsOf(hosts), verdicts,
@@ -279,9 +282,9 @@ export const reserveAutopilot = async (deps: AutopilotDeps, taskId: number): Pro
   const read = await readTasks(deps, [taskId]);
   if (!read) return 1;
   const ledger = ledgerRows(deps.store);
-  const [openLanes, quota, found] = await Promise.all([deps.openLanes(), deps.quota(), deps.hosts(read.ids)]);
+  const [openLanes, laneTasks, quota, found] = await Promise.all([deps.openLanes(), deps.laneTasks(), deps.quota(), deps.hosts(read.ids)]);
   const hosts = slotted(found, pendingReservations(ledger, new Set([...openLanes, ...[...found.machines.values()].flatMap((h) => h.reservedKeys ?? [])]), found.defaultMachine, taskId));
-  const verdict = judgeAll({ tasks: read.tasks, ledger, openLanes, quota, hosts, config: deps.config }, read.ids)
+  const verdict = judgeAll({ tasks: read.tasks, ledger, openLanes, laneTasks, quota, hosts, config: deps.config }, read.ids)
     .find((v) => v.taskId === taskId)!;
   if (verdict.verdict !== "LAUNCH") {
     deps.err(`AUTOPILOT_LAUNCH_REFUSED #${taskId} ${verdict.verdict} ${verdict.reasons.join(", ")}`);
