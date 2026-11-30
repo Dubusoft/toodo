@@ -18,4 +18,4 @@ curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh
 
 Supported: Linux x86_64 and aarch64 (glibc or musl), macOS x86_64 and arm64. `toodo init` also sets up Dori, Toodo's executor and part of every install, with omo and hc from their own installers (it needs git).
 
-`toodo status`, `toodo stop`, `toodo start`, and `toodo restart` control the server. See [docs/server.md](https://github.com/Dubusoft/toodo/blob/main/docs/server.md) and, coming from 1.x, the [2.0.0 release notes](https://github.com/Dubusoft/toodo/blob/main/docs/releases/v2.0.0.md).
+`toodo status`, `toodo stop`, `toodo start`, and `toodo restart` control the server. On a server with no screen, `toodo remote connect` turns on remote access through toodo.dev from the terminal: it prints the approval link and code and waits until the relay is online. See [docs/server.md](https://github.com/Dubusoft/toodo/blob/main/docs/server.md) and, coming from 1.x, the [2.0.0 release notes](https://github.com/Dubusoft/toodo/blob/main/docs/releases/v2.0.0.md).

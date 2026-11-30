@@ -29,7 +29,8 @@ in a new data directory.
 - `systemctl --user reload toodo.service` (`SIGHUP`) replaces only the Worker with the code
   on disk. `TOODO_SUPERVISOR=off` in the unit runs the core alone (safe mode).
 - Every minute the host pings healthchecks.io (see [Health Checks](#health-checks)).
-- With remote access on (Settings > Machines & accounts), the host keeps its uplink to
+- With remote access on (Settings > Machines & accounts, or `toodo remote connect` in a
+  terminal on the host), the host keeps its uplink to
   `relay.toodo.dev`, and `https://<handle>.toodo.dev` opens the web app built for the relay
   at it (see [Remote Access through toodo.dev](server.md#remote-access-through-toododev) and
   [`relay.md`](relay.md)). The journal shows `REMOTE_ACCESS_CONNECTING`,

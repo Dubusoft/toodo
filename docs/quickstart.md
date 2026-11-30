@@ -40,7 +40,15 @@ server over MCP, and starts Dori with the server. It needs git. If Dori's setup 
 Open `http://127.0.0.1:47616` in a browser on the same machine. To use the app from
 another device over the internet, see
 [Remote Access through toodo.dev](server.md#remote-access-through-toododev) in
-`docs/server.md`.
+`docs/server.md`. On a server with no screen and no inbound port, turn remote access on
+from its terminal:
+
+```sh
+toodo remote connect
+```
+
+Open the link it prints on any device, approve the code it shows with your toodo.dev
+account, and it waits until the relay is online, then prints the app link to open.
 
 The sign-in screen shows a command for Linux, macOS, and Windows. Copy the one for the
 server's system and run it in a terminal on the server; it reads the server's access token
