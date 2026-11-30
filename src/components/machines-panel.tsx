@@ -1,11 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { AddMachine, ProblemText } from "@/components/add-machine";
+import { ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
 import { MachineStateIcon } from "@/components/machine-state";
-import { RemoteAccessPanel } from "@/components/remote-access-panel";
 import { toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
 import { fill, useMessages } from "@/lib/i18n";
@@ -187,8 +186,42 @@ function RunnerConfig({ machine, t }: { machine: string; t: Texts }) {
   );
 }
 
+/** One machine's runner settings, read only once they are opened. */
+function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
+  const [open, setOpen] = useState(false);
+  const name = machineName(row.label, t);
+  if (!row.config) {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="font-medium">{name}</span>
+        <p className="text-muted-foreground">{t.configElsewhere}</p>
+      </div>
+    );
+  }
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">{name}</summary>
+      {open && <RunnerConfig machine={row.label} t={t} />}
+    </details>
+  );
+}
+
+/** Settings > Advanced > Runner settings: each machine's runner settings. It asks the server only while shown (`active`). */
+export function RunnerSettings({ active }: { active: boolean }) {
+  const t = useMessages().settings.machines;
+  const machines = useMachines(active);
+  const rows = machines.data?.machines ?? [];
+  return (
+    <div className="flex flex-col gap-3">
+      {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
+      {machines.error && <p role="alert" className="break-words text-destructive">{machines.error.message}</p>}
+      {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
+      {rows.map((row) => <MachineConfig key={row.label} row={row} t={t} />)}
+    </div>
+  );
+}
+
 function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
-  const [configOpen, setConfigOpen] = useState(false);
   const host = row.label === HOST_MACHINE;
   const busy = (tool: MachineTool) => jobs.some((job) => job.machine === row.label && job.tool === tool && job.state === "running");
   const meta = [row.os, row.version === null ? null : t.runnerVersion(row.version)].filter(Boolean).join(" \u00b7 ");
@@ -210,14 +243,6 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
       )}
       {row.tools?.omo != null && row.jobsUnavailable === null && <AgentAccounts row={row} busy={busy("omo")} t={t} />}
       {row.tools && row.jobsUnavailable !== null && <p className="text-muted-foreground">{t.jobsUnavailable[row.jobsUnavailable]}</p>}
-      {row.config ? (
-        <details onToggle={(event) => setConfigOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer text-muted-foreground">{t.config}</summary>
-          {configOpen && <RunnerConfig machine={row.label} t={t} />}
-        </details>
-      ) : (
-        <p className="text-muted-foreground">{t.configElsewhere}</p>
-      )}
     </li>
   );
 }
@@ -338,29 +363,20 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
 
 /**
  * Settings > Machines & accounts: the server host and every runner Dori knows, with their state
- * and hc's and omo's versions, the provider accounts omo signs in there, each runner's settings,
- * the jobs that install or update hc and omo or sign those accounts in on the host or a runner,
- * their logs streamed while they run, and adding another
- * computer as a runner (AddMachine), opened at once when `addOpen` turns on. On a server whose
- * Dori setup has not finished it is the Set up Dori entry (`setup`). It asks the server only
- * while shown (`active`).
+ * and hc's and omo's versions, the provider accounts omo signs in there, and the jobs that
+ * install or update hc and omo or sign those accounts in on the host or a runner, their logs
+ * streamed while they run. On a server whose Dori setup has not finished it is the Set up Dori
+ * entry (`setup`). It asks the server only while shown (`active`).
  */
-export function MachinesPanel({ setup = false, active = false, addOpen = false }: { setup?: boolean; active?: boolean; addOpen?: boolean }) {
+export function MachinesPanel({ setup = false, active = false }: { setup?: boolean; active?: boolean }) {
   const m = useMessages();
   const t = m.settings.machines;
   const machines = useMachines(active && !setup);
   const jobs = useMachineJobs(active && !setup, machines.data?.jobs ?? []);
   const rows = machines.data?.machines ?? [];
-  // Add a computer makes its command when it first opens, not whenever this section shows.
-  const [adding, setAdding] = useState(false);
-  const addSection = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    if (addOpen && addSection.current) addSection.current.open = true;
-  }, [addOpen]);
   return (
     <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
-      <RemoteAccessPanel active={active} />
       {!setup && (
         <>
           {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
@@ -381,15 +397,10 @@ export function MachinesPanel({ setup = false, active = false, addOpen = false }
           )}
         </>
       )}
-      {setup ? (
+      {setup && (
         <details open>
           <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
           <p className="pt-2">{fill(t.how, { init: <code>toodo init</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
-        </details>
-      ) : (
-        <details ref={addSection} onToggle={(event) => event.currentTarget.open && setAdding(true)}>
-          <summary className="cursor-pointer font-medium">{t.addMachine}</summary>
-          {adding && <AddMachine />}
         </details>
       )}
     </section>

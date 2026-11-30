@@ -29,7 +29,7 @@ import { LoneLane, type DetailLane } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { EmptyState, TaskList, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { useServerDown } from "@/components/task-common";
-import { SettingsDialog, type SettingsTarget } from "@/components/settings-dialog";
+import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList } from "@/components/workspace-list";
 import type { Task, TaskId, WorkspaceId } from "@/lib/bindings";
@@ -91,9 +91,9 @@ export default function App() {
   const settingsButton = useRef<HTMLButtonElement>(null);
   // Opened from the drawer, which closes, they give the focus back to the menu button.
   const settingsFromDrawer = useRef(false);
-  // Where they open, when something opens them for a section or for adding a machine.
-  const [settingsAt, setSettingsAt] = useState<SettingsTarget | null>(null);
-  const openSettings = (at: SettingsTarget | null) => {
+  // Where they open, when something opens them for a section.
+  const [settingsAt, setSettingsAt] = useState<SettingsSection | null>(null);
+  const openSettings = (at: SettingsSection | null) => {
     if (!settingsOpen) settingsFromDrawer.current = menuOpen;
     setSettingsAt(at);
     setSettingsOpen(true);
@@ -345,7 +345,7 @@ export default function App() {
               selectedId={reviewing || showingAll ? null : (selected?.id ?? null)}
               onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
               onShowLane={showLane}
-              onAddMachine={() => openSettings(doriConnected === false ? "dori-setup" : "add-machine")}
+              onSetUpDori={doriConnected === false ? () => openSettings("dori-setup") : undefined}
             />
           </ErrorBoundary>
         </div>

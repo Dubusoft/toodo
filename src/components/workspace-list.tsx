@@ -3,6 +3,7 @@ import { Folder, Plus, X } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { AddMachineDialog } from "@/components/add-machine";
 import { Button, IconButton } from "@/components/button";
 import { MachineSelector, MachineTree, WorkingCount } from "@/components/machine-tree";
 import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
@@ -23,15 +24,15 @@ type WorkspaceListProps = {
   onSelect: (id: WorkspaceId) => void;
   /** Shows a lane, from the machine tree. */
   onShowLane: (lane: SupervisorLane) => void;
-  /** Starts adding a machine. */
-  onAddMachine: () => void;
+  /** Set while Dori is not set up on the server: Add machine opens its setup, which a machine needs first. */
+  onSetUpDori?: () => void;
 };
 
 /**
  * The machines, each with its workspaces (see `MachineTree`): the heading's button adds a machine
  * and each machine's button adds a workspace on it.
  */
-export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }: WorkspaceListProps) {
+export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }: WorkspaceListProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const t = m.app.machines;
@@ -46,6 +47,8 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }
     setAdding(null);
     opener.current?.focus();
   };
+  const [addingMachine, setAddingMachine] = useState(false);
+  const addMachineButton = useRef<HTMLButtonElement>(null);
 
   return (
     <section aria-labelledby="machines-heading" className="flex shrink-0 flex-col gap-2">
@@ -62,7 +65,8 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }
           aria-label={t.add}
           tooltip={t.addTooltip}
           aria-haspopup="dialog"
-          onClick={onAddMachine}
+          ref={addMachineButton}
+          onClick={onSetUpDori ?? (() => setAddingMachine(true))}
         />
       </div>
       {workspaces.isPending && !serverDown && (
@@ -102,6 +106,14 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onAddMachine }
             onSelect(workspace.id);
           }}
           onClose={stopAdding}
+        />
+      )}
+      {addingMachine && (
+        <AddMachineDialog
+          onClose={() => {
+            setAddingMachine(false);
+            addMachineButton.current?.focus();
+          }}
         />
       )}
     </section>

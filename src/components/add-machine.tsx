@@ -1,7 +1,10 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { fill, useMessages } from "@/lib/i18n";
+import { useNarrow } from "@/lib/narrow";
 import { ENROLL_SHELLS, type EnrollShell, enrollCommands, type RunnerProblem } from "@/lib/machines";
 import { isRelayApp } from "@/lib/remote-access";
 import type { Messages } from "@/locales/en";
@@ -189,11 +192,11 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
 }
 
 /**
- * Settings > Machines & accounts > Add a computer: the commands to paste on the new one, and under Advanced the
- * address it downloads from and the install over ssh from this server. Opened through toodo.dev, the page asks for
- * the server's own address first, since the new computer cannot download the runner from toodo.dev.
+ * Add a computer: the commands to paste on the new one, and under Advanced the address it downloads from and the
+ * install over ssh from this server. Opened through toodo.dev, the page asks for the server's own address first,
+ * since the new computer cannot download the runner from toodo.dev.
  */
-export function AddMachine() {
+function AddMachine() {
   const t = useMessages().settings.machines;
   const throughRelay = isRelayApp(window.location.origin);
   const [server, setServer] = useState(() => (throughRelay ? "" : window.location.origin));
@@ -212,5 +215,26 @@ export function AddMachine() {
         </div>
       </details>
     </div>
+  );
+}
+
+/** The navigation's Add machine: Add a computer in a dialog of its own, opened on its one-line commands. */
+export function AddMachineDialog({ onClose }: { onClose: () => void }) {
+  const t = useMessages().settings.machines;
+  const narrow = useNarrow();
+  useCloseOnBack(true, onClose);
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(open) => !open && onClose()}
+      variant={narrow ? "fullscreen" : "standard"}
+      width={640}
+      maxHeight="min(44rem, calc(100dvh - 4rem))"
+    >
+      <DialogHeader title={t.addMachine} onOpenChange={(open) => !open && onClose()} />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4 text-sm break-words-keep">
+        <AddMachine />
+      </div>
+    </Dialog>
   );
 }

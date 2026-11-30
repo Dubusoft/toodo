@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AgentConnectionDetails } from "@/components/agent-access-panel";
 import { DoriConfigPanel, useDoriConfig } from "@/components/dori-config-panel";
+import { RunnerSettings } from "@/components/machines-panel";
 import { SupervisorStatusPanel } from "@/components/supervisor-status-panel";
 import { useMessages } from "@/lib/i18n";
 
@@ -16,7 +17,8 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 /**
  * Settings > Advanced, the last section: what whoever runs the server and Dori looks at when
  * something is wrong. The coding agents' token, Dori's status in full, its config file key by
- * key, and why the update check failed. It follows Dori only while `active` (shown).
+ * key, each machine's runner settings, and why the update check failed. It follows Dori only
+ * while `active` (shown).
  */
 export function AdvancedSettings({ active, updateError }: { active: boolean; updateError: string | null }) {
   const m = useMessages();
@@ -36,6 +38,11 @@ export function AdvancedSettings({ active, updateError }: { active: boolean; upd
       {dori && (
         <Block title={t.doriConfig}>
           <DoriConfigPanel active={active} />
+        </Block>
+      )}
+      {dori?.present && (
+        <Block title={m.settings.machines.config}>
+          <RunnerSettings active={active} />
         </Block>
       )}
       {updateError !== null && (

@@ -8,7 +8,7 @@ request, a response, or a token.
 
 The relay is for remote paths only. A Toodo server used on its own machine or its LAN never talks to it and needs no
 toodo.dev account. A server takes remote paths through the relay once it is linked to a toodo.dev account with
-remote access (Settings > Machines & accounts, or `toodo remote connect`); turning
+remote access (Settings > Devices & sign-in, or `toodo remote connect`); turning
 remote access off takes the uplink down.
 
 The code:
@@ -195,7 +195,7 @@ the host by command inside the session, as anywhere else (`server/src/http/sign-
 `app.toodo.dev`'s local storage under the host's id; the token never reaches the relay or the Worker.
 
 The app learns the host from its link, `#host=<hostId>`, and keeps it. While remote access is on, the host's
-Settings > Machines & accounts > Remote access shows `https://app.toodo.dev/#host=<hostId>` and the QR code a phone
+Settings > Devices & sign-in > Remote access shows `https://app.toodo.dev/#host=<hostId>` and the QR code a phone
 scans opens it: the phone reaches the host from anywhere, the host id in the link is the one its identity check pins,
 and the phone signs in with the command its screen shows. A build without a host asks for the link and starts nothing
 else.

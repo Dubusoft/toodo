@@ -38,9 +38,6 @@ export type SettingsSection =
   | "about"
   | "advanced";
 
-/** Where an opening starts: a section, or Machines & accounts with Add a computer open. */
-export type SettingsTarget = SettingsSection | "add-machine";
-
 type Section = {
   id: SettingsSection;
   icon: ReactNode;
@@ -159,7 +156,7 @@ export function SettingsDialog({
 }: {
   open: boolean;
   /** Where an opening starts; null starts at the list, or General from `md` up. */
-  openAt?: SettingsTarget | null;
+  openAt?: SettingsSection | null;
   onClose: () => void;
   returnFocus: () => HTMLElement | null | undefined;
 }) {
@@ -169,14 +166,9 @@ export function SettingsDialog({
   // Null shows the list below `md`.
   const [section, setSection] = useState<SettingsSection | null>(null);
   const [wasOpen, setWasOpen] = useState(open);
-  // Whether this opening was for adding a machine.
-  const [addingMachine, setAddingMachine] = useState(false);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) {
-      setSection(openAt === "add-machine" ? "machines" : openAt);
-      setAddingMachine(openAt === "add-machine");
-    }
+    if (open) setSection(openAt);
   }
   const groups = groupsFor(useDoriConnected());
   const sections = groups.flatMap((group) => group.sections);
@@ -363,7 +355,7 @@ export function SettingsDialog({
                   ) : item.id === "notifications" ? (
                     <NotificationsPanel />
                   ) : item.id === "devices" ? (
-                    <DevicesPanel />
+                    <DevicesPanel active={open && shown === "devices"} />
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
                   ) : item.id === "dori-setup" ? (
@@ -371,7 +363,7 @@ export function SettingsDialog({
                   ) : item.id === "dori" ? (
                     <DoriPanel active={open && shown === "dori"} />
                   ) : item.id === "machines" ? (
-                    <MachinesPanel active={open && shown === "machines"} addOpen={open && addingMachine} />
+                    <MachinesPanel active={open && shown === "machines"} />
                   ) : item.id === "backups" ? (
                     <BackupPanel />
                   ) : item.id === "trash" ? (

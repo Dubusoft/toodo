@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
+import { RemoteAccessPanel } from "@/components/remote-access-panel";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, listDevices, revokeDevice, type Device } from "@/web/devices";
@@ -102,7 +103,11 @@ export function DevicesStatus() {
   return <>{t.signedIn(signedIn.length)}</>;
 }
 
-export function DevicesPanel() {
+/**
+ * Settings > Devices: the browsers signed in to this server, and remote access for a phone or any browser away from
+ * its machine, which asks the server only while shown (`active`).
+ */
+export function DevicesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
   const t = m.settings.devicesPanel;
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
@@ -134,6 +139,7 @@ export function DevicesPanel() {
           ))}
         </ul>
       )}
+      <RemoteAccessPanel active={active} />
     </section>
   );
 }
