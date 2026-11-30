@@ -506,6 +506,19 @@ function useTriggerMenuAboveComposer(composer: RefObject<HTMLElement | null>) {
 /** A file picked for the next message: uploading, uploaded, or failed. */
 type Upload = { key: string; file: File; preview: string | null; attachment: ChatAttachment | null; error: string | null };
 
+/**
+ * A pasted file under a name that tells it apart: browsers name a copied screenshot `image.png` (or leave
+ * it blank), so every paste would look the same in the message; those take the time they were pasted.
+ */
+function namedPaste(file: File, at: Date): File {
+  if (file.name !== "" && !/^image\.\w+$/i.test(file.name)) return file;
+  const extension = file.type.startsWith("image/") ? `.${file.type.slice("image/".length).replace("jpeg", "jpg")}` : "";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const date = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+  const time = `${pad(at.getHours())}-${pad(at.getMinutes())}-${pad(at.getSeconds())}`;
+  return new File([file], `Pasted ${date} ${time}${extension}`, { type: file.type, lastModified: file.lastModified });
+}
+
 /** Whether the agent is writing in `place`: the chat's answer, then its chat-typing events
  * for that place. */
 function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): boolean {
@@ -761,6 +774,11 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
                   setDraft(value);
                 }}
                 onSubmit={sendDraft}
+                // Files pasted or dropped on the input attach as the + button's do; pasted text stays text.
+                onFiles={(files) => {
+                  const at = new Date();
+                  pick(files.map((file) => namedPaste(file, at)));
+                }}
                 enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.nativeEvent.isComposing || !hasTouchKeyboard()) return;
