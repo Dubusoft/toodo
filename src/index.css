@@ -284,6 +284,17 @@
 }
 
 /*
+ * Popup menu rows draw a Lucide icon passed as an element at its own 24px; Astryx sizes only the
+ * icons it renders itself. They take the 16px of those icons, with the row's 13px text
+ * (`menuRow` in `src/lib/astryx-theme.ts`).
+ */
+.astryx-dropdown-menu-item svg.lucide,
+.astryx-selector-option-row svg.lucide {
+  width: 1rem;
+  height: 1rem;
+}
+
+/*
  * The chat composer's `#` menu is as wide as the input box it opens above: its layer is anchored
  * to a span covering the box (`useTriggerMenuAboveComposer` in `chat-panel.tsx`). On a phone the
  * box sits 0.5rem from the screen's edges, inside a layer's usual spacing-4 gutter, so this layer's
