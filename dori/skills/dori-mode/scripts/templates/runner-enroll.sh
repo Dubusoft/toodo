@@ -4,6 +4,7 @@
 # DORI_FINGERPRINT (the supervisor key) in its environment (runner/paste-enroll.ts). DORI_ADDRESS, when set, is this
 # computer's private IP the supervisor dials; otherwise the script finds it (address below). It says Done only once the
 # supervisor has admitted the runner's hello, on its private address or, when that does not answer, through the relay.
+# DORI_VIA names where DORI_SERVER leads when it is the loopback proxy of toodo.dev's bootstrap (site/public).
 set -u
 umask 077
 for V in DORI_SERVER DORI_LABEL DORI_CODE DORI_FINGERPRINT; do
@@ -112,7 +113,7 @@ pass() {
   E=$(cat "$T/code")
 }
 
-echo "Installing the Dori runner $DORI_LABEL from $S; the supervisor reaches it at $ADDR (DORI_ADDRESS=<ip> before sh picks another) ..."
+echo "Installing the Dori runner $DORI_LABEL from ${DORI_VIA:-$S}; the supervisor reaches it at $ADDR (DORI_ADDRESS=<ip> before sh picks another) ..."
 fetch
 pass
 if [ "$E" = 9 ]; then
