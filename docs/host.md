@@ -140,7 +140,7 @@ after a merge, which runs it outside the service) fast-forwards `~/.dori/src` an
    `index.html`, `vite.config.ts`, or the manifests changed;
 3. restarts `toodo.service` when `server/`, `host/`, or the manifests changed, or with
    `--force`;
-4. otherwise reloads it when `dori/` or pi-quota changed, which replaces only the
+4. otherwise reloads it when `dori/` changed, which replaces only the
    supervisor Worker, and leaves it running after a web-only change.
 
 A failed `npm ci` or web build stops the update before the restart, with the checkout

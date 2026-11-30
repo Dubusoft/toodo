@@ -107,7 +107,7 @@ test("a normal start logs one STARTUP_TIMINGS line for the steps up to READY=1 a
     if (home === undefined) delete process.env.HOME; else process.env.HOME = home;
     if (socket === undefined) delete process.env.NOTIFY_SOCKET; else process.env.NOTIFY_SOCKET = socket;
   });
-  spyOn(quota, "lookupQuotaResults").mockReturnValue(async () => ({ results: [], text: "" }));
+  spyOn(quota, "omoQuotaLookup").mockReturnValue(async () => ({ results: [], text: "" }));
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response("[]", { status: 404 }), { preconnect: fetch.preconnect }));
   const controller = new AbortController();
   const lines: string[] = [];
@@ -163,7 +163,7 @@ test("supervise starts the local runner child before SUPERVISOR_READY and serves
     if (socket === undefined) delete process.env.NOTIFY_SOCKET; else process.env.NOTIFY_SOCKET = socket;
     delete process.env.DORI_LANE_KEY;
   });
-  spyOn(quota, "lookupQuotaResults").mockReturnValue(async () => ({ results: [], text: "" }));
+  spyOn(quota, "omoQuotaLookup").mockReturnValue(async () => ({ results: [], text: "" }));
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response("[]", { status: 404 }), { preconnect: fetch.preconnect }));
   const logged: string[] = [];
   spyOn(console, "log").mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(" ")); });

@@ -314,7 +314,7 @@ test("the real supervisor runs the built-ins and the user sources through the re
   const error = console.error;
   console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")); };
   cleanups.push(() => { console.error = error; });
-  spyOn(quota, "lookupQuotaResults").mockReturnValue(async () => ({ results: [], text: "" }));
+  spyOn(quota, "omoQuotaLookup").mockReturnValue(async () => ({ results: [], text: "" }));
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response(JSON.stringify({ id: "33" }), { status: 200 }), { preconnect: fetch.preconnect }));
   const clock = fakeClock(T0);
   const world = newWorld();

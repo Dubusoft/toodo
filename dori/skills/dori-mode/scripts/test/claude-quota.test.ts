@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { classifyClaude, NO_CLAUDE, quotaReportText, readUsage, resetIn, usageLine, type QuotaResult, type UsageLookup } from "../src/claude-quota.ts";
+import { classifyClaude, NO_CLAUDE, quotaReportText, quotaResultsOf, quotaText, readUsage, resetIn, usageLine, type OmoLimits, type QuotaResult, type UsageLookup } from "../src/claude-quota.ts";
 
 const NOW = Date.parse("2026-10-22T03:00:00.000Z");
 const RESET_5H = Date.parse("2026-10-22T06:10:00.000Z"); // 15:10 KST
@@ -36,6 +36,46 @@ test("the dori quota line names every account with each window's usage and reset
   expect(usageLine(read.usage ?? { at: NOW, accounts: [] })).toContain("(resets in 3h, 10-22 06:10 UTC)");
   expect(await readUsage(lookupOf(openai), NOW, AbortSignal.timeout(5_000))).toEqual({ text: "pi-quota text", skipped: [] });
   expect(NO_CLAUDE).toBe("QUOTA | no Claude subscription usage reported");
+});
+
+const codex = (account: string, windows: OmoLimits["windows"]): OmoLimits => ({ provider: "chatgpt-subscription", account, windows, reportedAt: "2026-11-30T02:09:00.000Z" });
+const OMO_RECORDS: OmoLimits[] = [
+  { provider: "anthropic-subscription", account: "default", reportedAt: "2026-11-29T02:49:08.781Z", windows: [
+    { label: "7d", usedPercent: 55, resetsAt: "2026-12-03T02:00:00.044Z" }, { label: "7d fable", usedPercent: 0 }, { label: "5h", usedPercent: 20 }] },
+  codex("default", [{ label: "7d", usedPercent: 9, resetsAt: "2026-11-30T07:43:46.000Z" }]),
+  codex("login-2", [{ label: "5h", usedPercent: 53, resetsAt: "2026-11-30T04:58:40.000Z" }, { label: "7d", usedPercent: 8, resetsAt: "2026-12-06T23:58:40.000Z" }]),
+  { provider: "cursor-subscription", account: "default", windows: [{ label: "7d", usedPercent: 1 }] },
+];
+
+test("omo's records become one quota result per account under its quota provider, 5h before 7d, unread ones unavailable", () => {
+  const results = quotaResultsOf([...OMO_RECORDS, { provider: "anthropic-subscription", account: "b", windows: [], error: "auth stale - run /login" }]);
+  expect(results).toEqual([
+    { kind: "success", provider: "claude-sdk-oauth", account: "default", reportedAt: Date.parse("2026-11-29T02:49:08.781Z"), windows: [
+      { label: "Five-hour", remainingPercent: 80 }, { label: "Weekly", remainingPercent: 45, resetAt: "2026-12-03T02:00:00.044Z" }] },
+    { kind: "success", provider: "openai-codex", account: "default", reportedAt: Date.parse("2026-11-30T02:09:00.000Z"), windows: [{ label: "Weekly", remainingPercent: 91, resetAt: "2026-11-30T07:43:46.000Z" }] },
+    { kind: "success", provider: "openai-codex", account: "login-2", reportedAt: Date.parse("2026-11-30T02:09:00.000Z"), windows: [
+      { label: "Five-hour", remainingPercent: 47, resetAt: "2026-11-30T04:58:40.000Z" }, { label: "Weekly", remainingPercent: 92, resetAt: "2026-12-06T23:58:40.000Z" }] },
+    { kind: "unavailable", provider: "claude-sdk-oauth", account: "b", reason: "auth stale - run /login" },
+  ]);
+  // A provider with one account stays unlabelled, as the quota block always showed it.
+  expect(quotaResultsOf(OMO_RECORDS.slice(0, 1))[0]?.account).toBeUndefined();
+  expect(classifyClaude(results, NOW).skipped).toEqual([{ name: "b", reason: "auth stale - run /login" }]);
+});
+
+test("the quota block is the one pi-quota printed for the same windows", () => {
+  const now = Date.parse("2026-11-30T02:10:00.000Z");
+  expect(quotaText(quotaResultsOf(OMO_RECORDS.slice(1, 3)), now)).toBe([
+    "   [OpenAI: default]",
+    "     Weekly               5.5h",
+    "     ███████████████████████░░ 91%",
+    "",
+    "   [OpenAI: login-2]",
+    "     Five-hour            2.5h",
+    "     ████████████░░░░░░░░░░░░░ 47%",
+    "     Weekly             6d 21h",
+    "     ███████████████████████░░ 92%",
+  ].join("\n"));
+  expect(quotaText([{ kind: "unavailable", provider: "claude-sdk-oauth", reason: "auth stale - run /login" }], now)).toBe("   [Claude SDK]: auth stale - run /login");
 });
 
 test("the time to a reset reads like pi-quota: days plus whole hours from 24h, half-hours below, minutes below 1h", () => {

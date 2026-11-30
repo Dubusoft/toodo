@@ -123,7 +123,7 @@ Every quota caller (the judge, `dori quota`, the status panel) reads through one
 
 - A read younger than `quotaCacheSec` is served from the file without calling the endpoints.
 - An expired read is refreshed by one caller under a state lock (`quota-cache.json.lock`); concurrent callers wait for it and reuse its answer, or serve the old file when the lock is still held after 10 s.
-- An account that answers HTTP 429 backs off for its `Retry-After` (5 minutes when absent). pi-quota reads every account in one lookup, so no lookup runs until every backoff has passed; meanwhile each account is served from its last answer, and the rate-limited one from its last good read.
+- An account that answers HTTP 429 backs off for its `Retry-After` (5 minutes when absent). One lookup reads every account, so no lookup runs until every backoff has passed; meanwhile each account is served from its last answer, and the rate-limited one from its last good read.
 - A last good read is used for at most 30 minutes; after that the account is skipped as `stale-read`, and with no other readable account the judge holds `quota-unreadable`.
 
 ## Slots

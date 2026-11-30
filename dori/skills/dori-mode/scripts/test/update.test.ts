@@ -14,7 +14,6 @@ let pkg = "";
 let calls: string[] = [];
 let lines: string[] = [];
 let unitState = "active";
-let quotaBump = false;
 
 const sh = async (cwd: string, ...argv: string[]) => {
   const r = await run(argv, { cwd });
@@ -30,7 +29,6 @@ const commit = async (cwd: string, file: string, text: string) => {
 const runner: Runner = async (argv, opts) => {
   if (["systemctl", "bun", "npm", "npx"].includes(argv[0]!)) {
     calls.push(argv.join(" "));
-    if (argv[1] === "update" && quotaBump) writeFileSync(join(pkg, "bun.lock"), "pi-quota newer\n");
     return { code: 0, out: argv[2] === "is-active" ? unitState : "", err: "" };
   }
   return run(argv, opts);
@@ -43,7 +41,7 @@ const updateWith = (upgradeRunners: () => Promise<number>, branch: "main" | "dev
 
 beforeEach(async () => {
   dir = mkdtempSync(join(process.env.TMPDIR ?? "/tmp", "dori-update-"));
-  calls = []; lines = []; unitState = "active"; quotaBump = false;
+  calls = []; lines = []; unitState = "active";
   origin = join(dir, "origin");
   mkdirSync(join(origin, "pkg"), { recursive: true });
   await sh(origin, "git", "init", "-q", "-b", "main");
@@ -72,27 +70,27 @@ describe("with toodo.service running the supervisor", () => {
   test("a change in dori/ alone reloads only the supervisor Worker", async () => {
     await change("dori/x.ts");
     expect(await hostUpdate()).toBe(0);
-    expect(calls).toEqual(["bun update pi-quota", "systemctl --user reload toodo.service", "systemctl --user is-active toodo.service"]);
+    expect(calls).toEqual(["systemctl --user reload toodo.service", "systemctl --user is-active toodo.service"]);
     expect(lines.at(-2)).toMatch(/ supervisor=active \(toodo\.service reloaded the supervisor Worker\)$/);
   });
 
   test("a change in the core restarts toodo.service", async () => {
     await change("server/src/x.ts");
     expect(await hostUpdate()).toBe(0);
-    expect(calls).toEqual(["bun update pi-quota", "systemctl --user restart toodo.service", "systemctl --user is-active toodo.service"]);
+    expect(calls).toEqual(["systemctl --user restart toodo.service", "systemctl --user is-active toodo.service"]);
     expect(lines.at(-1)).toMatch(/, toodo\.service restarted; failed: none$/);
   });
 
   test("a lockfile change installs the core's dependencies and builds the web app before the restart", async () => {
     await change("package-lock.json");
     expect(await hostUpdate()).toBe(0);
-    expect(calls).toEqual(["bun update pi-quota", "npm ci --no-audit --no-fund", "npx vite build", "systemctl --user restart toodo.service", "systemctl --user is-active toodo.service"]);
+    expect(calls).toEqual(["npm ci --no-audit --no-fund", "npx vite build", "systemctl --user restart toodo.service", "systemctl --user is-active toodo.service"]);
   });
 
   test("a change in the web app alone builds it and leaves toodo.service running", async () => {
     await change("src/app.tsx");
     expect(await hostUpdate()).toBe(0);
-    expect(calls).toEqual(["bun update pi-quota", "npx vite build"]);
+    expect(calls).toEqual(["npx vite build"]);
     expect(lines.at(-2)).toMatch(/ web app only; toodo\.service left running$/);
   });
 });
@@ -101,7 +99,7 @@ test("nothing new: UP_TO_DATE, no restart; --force restarts anyway", async () =>
   expect(await update("dev")).toBe(0);
   expect(lines.at(-2)).toMatch(/^UP_TO_DATE dev [0-9a-f]{7}$/);
   expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: none; failed: none");
-  expect(calls).toEqual(["bun update pi-quota"]);
+  expect(calls).toEqual([]);
   expect(await update("dev", true)).toBe(0);
   expect(calls).toContain("systemctl --user restart dori-supervisor.service");
 });
@@ -114,7 +112,7 @@ test("a new commit outside codeDir fast-forwards the checkout without restarting
   const now = (await sh(install, "git", "rev-parse", "HEAD")).slice(0, 7);
   expect(now).not.toBe(old);
   expect(lines.at(-1)).toBe(`UPDATE_SUMMARY changed: checkout ${old}..${now}; failed: none`);
-  expect(calls).toEqual(["bun update pi-quota"]);
+  expect(calls).toEqual([]);
   await commit(origin, "pkg/bun.lock", "v2\n");
   expect(await updateInstall({ run: runner, sleep: async () => undefined, log: (l) => lines.push(l) }, opts)).toBe(0);
   expect(calls).toContain("systemctl --user restart dori-supervisor.service");
@@ -133,7 +131,7 @@ test("switches dev -> main, keeps local changes, installs on a lockfile change, 
   expect(lines.at(-1)).toBe(`UPDATE_SUMMARY changed: checkout ${old}..${now}, dependencies, supervisor restarted; failed: none`);
   expect(readFileSync(join(install, "local.txt"), "utf8")).toBe("untracked\n");
   expect(await sh(install, "git", "stash", "list")).toBe("");
-  expect(calls).toEqual(["bun install --frozen-lockfile", "bun update pi-quota", "systemctl --user restart dori-supervisor.service", "systemctl --user is-active dori-supervisor.service"]);
+  expect(calls).toEqual(["bun install --frozen-lockfile", "systemctl --user restart dori-supervisor.service", "systemctl --user is-active dori-supervisor.service"]);
 });
 
 test("workers are migrated on UP_TO_DATE and on UPDATED, and a failure or exception is summarized and exits 2", async () => {
@@ -201,7 +199,7 @@ test("a degraded migrate (exit 2) still restarts, lists the changed and missing 
 test("workers are migrated only after the restarted supervisor is active", async () => {
   await commit(origin, "notes.txt", "two\n");
   expect(await updateWith(async () => { calls.push("migrate"); return 0; }, "main")).toBe(0);
-  expect(calls).toEqual(["bun update pi-quota", "systemctl --user restart dori-supervisor.service", "systemctl --user is-active dori-supervisor.service", "migrate"]);
+  expect(calls).toEqual(["systemctl --user restart dori-supervisor.service", "systemctl --user is-active dori-supervisor.service", "migrate"]);
   await commit(origin, "notes.txt", "three\n");
   unitState = "failed";
   calls = [];
@@ -217,17 +215,6 @@ test("workers are not migrated when the update fails", async () => {
   expect(await updateWith(async () => { n++; return 0; }, "main")).toBe(1);
   expect(lines.at(-1)).toMatch(/^UPDATE_NOT_FAST_FORWARD /);
   expect(n).toBe(0);
-});
-
-test("a newer pi-quota restarts the supervisor without a new commit and leaves the lockfile clean", async () => {
-  quotaBump = true;
-  const head = (await sh(install, "git", "rev-parse", "HEAD")).slice(0, 7);
-  expect(await update("dev")).toBe(0);
-  expect(lines).toContain(`PI_QUOTA_UPDATED ${pkg}`);
-  expect(lines.at(-2)).toBe(`UPDATED dev ${head}..${head} supervisor=active`);
-  expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: pi-quota, supervisor restarted; failed: none");
-  expect(calls).toEqual(["bun update pi-quota", "systemctl --user restart dori-supervisor.service", "systemctl --user is-active dori-supervisor.service"]);
-  expect(await sh(install, "git", "status", "--porcelain")).toBe("");
 });
 
 test("a supervisor that is not active afterwards exits 1", async () => {

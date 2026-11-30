@@ -91,6 +91,13 @@ test("a 429 without Retry-After backs off for the default; with no good read yet
   expect(calls).toBe(2);
 });
 
+test("a good read is as old as omo's report: an old report is stale at once, and unreadable past the stale bound", async () => {
+  answers = [[{ ...good("a", 60), reportedAt: T0 - 5 * 60_000 }, { ...good("b", 70), reportedAt: T0 - STALE_READ_MAX_MS - 1 }]];
+  const read = await cached()(SIGNAL);
+  expect(read.cache?.stale).toEqual([{ name: "a", at: T0 - 5 * 60_000 }]);
+  expect(classifyClaude(read.results, now).skipped).toEqual([{ name: "b", reason: "stale-read" }]);
+});
+
 test("the judge counts a stale read with its age as readable, and holds quota-unreadable once it passes the stale bound", async () => {
   answers = [[good("a", 60)], [limited("a", 3 * 3600)]];
   await cached()(SIGNAL);

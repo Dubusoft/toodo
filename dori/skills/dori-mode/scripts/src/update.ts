@@ -84,11 +84,11 @@ const KEY_PROBLEM = /^SETUP_KEY_(MISSING|INVALID) (\S+)/;
 
 /**
  * Updates the install checkout that holds `packageDir` to `origin/<branch>` (fast-forward only), keeping local changes
- * through a stash, runs `bun install` when the package manifest or lockfile changed, re-resolves the unpinned pi-quota
- * dependency to its newest commit, and restarts the supervisor when `codeDir` changed or pi-quota moved (or `force`). Every outcome is
+ * through a stash, runs `bun install` when the package manifest or lockfile changed, and restarts the supervisor when
+ * `codeDir` changed (or `force`). Every outcome is
  * logged as one line; a finished run ends with `UPDATE_SUMMARY changed: ...; failed: ...`. Returns 1 when the update
  * stopped or the restarted supervisor is not active, 2 when it finished but a step failed (config migrate degraded, a
- * runner upgrade, a refresh, the restart command or pi-quota), else 0. A failed step never blocks the restart.
+ * runner upgrade, a refresh or the restart command), else 0. A failed step never blocks the restart.
  */
 export const updateInstall = async (d: UpdateDeps, o: UpdateOptions): Promise<number> => {
   const git = async (args: readonly string[], cwd = root): Promise<string> => {
@@ -166,23 +166,13 @@ export const updateInstall = async (d: UpdateDeps, o: UpdateOptions): Promise<nu
       changed.push("dependencies");
     }
     if (now !== old) changed.unshift(`checkout ${short(old)}..${short(now)}`);
-    // pi-quota is not pinned: re-resolve it on every run so its newest commit installs even when this checkout did not
-    // move. A lockfile that was clean is put back afterwards, so later fast-forwards never carry it through a stash.
-    const lockHash = () => git(["hash-object", "bun.lock"], o.packageDir);
-    const lockClean = (await git(["status", "--porcelain", "--", "bun.lock"], o.packageDir)) === "";
-    const lockBefore = await lockHash();
-    const refresh = await d.run(["bun", "update", "pi-quota"], { cwd: o.packageDir, timeoutMs: 600_000 });
-    const quotaMoved = refresh.code === 0 && (await lockHash()) !== lockBefore;
-    if (lockClean) await git(["checkout", "-q", "--", "bun.lock"], o.packageDir);
-    if (refresh.code !== 0) { d.log(`WARN bun update pi-quota: ${(refresh.err || refresh.out).split("\n").at(-1)}`); failed.push("pi-quota"); }
-    else if (quotaMoved) { d.log(`PI_QUOTA_UPDATED ${o.packageDir}`); changed.push("pi-quota"); }
     const movedIn = async (paths: readonly string[]): Promise<boolean> => now !== old && (await git(["diff", "--name-only", old, now, "--", ...paths])) !== "";
     const unit = o.unit ?? SUPERVISOR_UNIT;
     const host = unit === HOST_UNIT;
     const codeMoved = await movedIn([o.codeDir ?? root]);
     const coreMoved = host && await movedIn(CORE_PATHS);
     const webMoved = host && await movedIn(WEB_PATHS);
-    if (!codeMoved && !coreMoved && !webMoved && !quotaMoved && !o.force) {
+    if (!codeMoved && !coreMoved && !webMoved && !o.force) {
       d.log(`UP_TO_DATE ${o.branch} ${short(now)}`);
       refreshSandbox();
       refreshBootPrep();
@@ -207,7 +197,7 @@ export const updateInstall = async (d: UpdateDeps, o: UpdateOptions): Promise<nu
     await migrateConfig();
     // toodo.service: a reload (SIGHUP) replaces only the supervisor Worker and leaves the core serving.
     const action = host && !coreMoved && !o.force ? "reload" : "restart";
-    if (host && action === "reload" && !codeMoved && !quotaMoved) {
+    if (host && action === "reload" && !codeMoved) {
       d.log(`UPDATED ${o.branch} ${short(old)}..${short(now)} web app only; ${unit} left running`);
       await upgradeRunners();
       return finish(0);
