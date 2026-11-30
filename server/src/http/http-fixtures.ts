@@ -13,7 +13,7 @@ import { FakeTransport, testPush } from "../push/testing.ts";
 import { openConnections } from "../storage/database.ts";
 import { Storage } from "../storage/storage.ts";
 import { createDatabase } from "../storage/testing.ts";
-import { isLoopback, peerAddress, remoteClient } from "./auth.ts";
+import { mainPortClient, remoteClient } from "./auth.ts";
 import { EventLog } from "./event-log.ts";
 import { createHandler } from "./server.ts";
 import { Services } from "./services.ts";
@@ -119,15 +119,14 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.serverAddresses ? { serverAddresses: options.serverAddresses } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
-    signIn: { webTokenFile: join(dir, "web-token"), origin: () => url },
+    signIn: { webTokenFile: join(dir, "web-token"), passwordFile: join(dir, "web-password"), origin: () => url },
   });
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request, server) =>
       handle(request, {
-        peer: peerAddress(server.requestIP(request)?.address ?? null),
-        local: isLoopback(peerAddress(server.requestIP(request)?.address ?? null)),
+        ...mainPortClient(server.requestIP(request)?.address ?? null, request.headers),
         keepOpen: () => server.timeout(request, 0),
       }),
   });
@@ -135,7 +134,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request, server) =>
-      handle(request, { peer: remoteClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, keepOpen: () => server.timeout(request, 0) }),
   });
   url = `http://127.0.0.1:${server.port}`;
   const fetchFrom: TestServer["fetch"] = (method, path, init = {}) =>

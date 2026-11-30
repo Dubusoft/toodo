@@ -56,17 +56,31 @@ describe("failed attempts", () => {
 describe("main port client", () => {
   test("a loopback peer with a proxy header is the remote client the header names", () => {
     for (const name of ["x-forwarded-for", "cf-connecting-ip"]) {
-      expect(mainPortClient("127.0.0.1", new Headers({ [name]: "203.0.113.9" }))).toEqual({ peer: "203.0.113.9", local: false });
+      expect(mainPortClient("127.0.0.1", new Headers({ [name]: "203.0.113.9" }))).toEqual({ peer: "203.0.113.9", local: false, secure: false });
     }
     expect(mainPortClient("::1", new Headers({ forwarded: "for=203.0.113.9" })).local).toBe(false);
   });
 
-  test("a direct loopback request stays local", () => {
-    expect(mainPortClient("::ffff:127.0.0.1", new Headers())).toEqual({ peer: "127.0.0.1", local: true });
+  test("a proxied request is secure only when the nearest proxy says it came over HTTPS", () => {
+    const secure = (headers: Record<string, string>) => mainPortClient("127.0.0.1", new Headers({ "x-forwarded-for": "203.0.113.9", ...headers })).secure;
+    expect(secure({ "x-forwarded-proto": "https" })).toBe(true);
+    expect(secure({ "x-forwarded-proto": "https, http" })).toBe(false);
+    expect(secure({ "x-forwarded-proto": "http" })).toBe(false);
+    expect(secure({ forwarded: "for=203.0.113.9;proto=https" })).toBe(true);
+    expect(secure({ forwarded: "for=198.51.100.1;proto=https, for=203.0.113.9;proto=http" })).toBe(false);
+    expect(secure({})).toBe(false);
+  });
+
+  test("a direct loopback request stays local and secure", () => {
+    expect(mainPortClient("::ffff:127.0.0.1", new Headers())).toEqual({ peer: "127.0.0.1", local: true, secure: true });
   });
 
   test("a non-loopback peer keeps its address and ignores the headers", () => {
-    expect(mainPortClient("192.168.1.2", new Headers({ "x-forwarded-for": "127.0.0.1" }))).toEqual({ peer: "192.168.1.2", local: false });
+    expect(mainPortClient("192.168.1.2", new Headers({ "x-forwarded-for": "127.0.0.1", "x-forwarded-proto": "https" }))).toEqual({
+      peer: "192.168.1.2",
+      local: false,
+      secure: false,
+    });
   });
 });
 

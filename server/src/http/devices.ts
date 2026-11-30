@@ -22,6 +22,12 @@
 //   share its label), which needs no token, registers a browser signed in to the toodo.dev account this machine is linked to:
 //   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
 //   before the browser gets its device token. Wrong grants count toward the lockout.
+// - `GET /api/sign-in/password`, which needs no token, answers `{ "enabled": boolean }`: whether a server
+//   password is set (`password.ts`).
+// - `POST /api/sign-in/password` with the fields of `POST /api/sign-in` and `"password"`, which needs no
+//   token, registers a browser that knows the server password. It is refused unless the request came from
+//   this machine or over HTTPS through a proxy on it, and every attempt counts toward its limits before the
+//   password is checked, so neither guessing in parallel nor a right password gets past them.
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
 //   answer `410`.
 
@@ -51,6 +57,7 @@ import {
   tooMany,
   unauthorized,
 } from "./auth.ts";
+import { MAX_PASSWORD_LENGTH, readPasswordHash, verifyPassword } from "./password.ts";
 import { type DeviceRequest, type SignInCommands, type SignInPlatform, type SignIns } from "./sign-in.ts";
 import type { RemoteBridge } from "./remote.ts";
 import { badArguments, READ_COMMANDS } from "./rpc.ts";
@@ -306,6 +313,101 @@ export async function accountSignIn(gate: Gate, bridge: RemoteBridge | null, bod
     gate.attempts.record(peer);
     return json(403, rejected("toodo.dev did not confirm this sign-in for this machine; sign in on toodo.dev again, or run the sign-in command on the server's machine"));
   }
+  return register(gate.services, asked);
+}
+
+/** Password attempts one address may make within `PASSWORD_PEER_WINDOW_MS`. */
+export const PASSWORD_ATTEMPTS_PER_PEER = 5;
+export const PASSWORD_PEER_WINDOW_MS = 15 * 60_000;
+
+/** Password attempts every address together may make within `PASSWORD_ALL_WINDOW_MS`: guesses spread over
+ * many addresses meet this one. Reaching it stops only password sign-in; the command still signs in. */
+export const PASSWORD_ATTEMPTS_IN_ALL = 20;
+export const PASSWORD_ALL_WINDOW_MS = 60 * 60_000;
+
+/** The address the attempts of every address are counted under. */
+const EVERY_ADDRESS = "*";
+
+/** What password sign-in reads: the hash's file and the attempts per address and in all. */
+export type PasswordSignIn = {
+  readonly file: string;
+  readonly perPeer: FailedAttempts;
+  readonly all: FailedAttempts;
+};
+
+const PASSWORD_OFF =
+  "Toodo API: password sign-in is off on this server. Run `toodo password` on the server's machine to set a password, or sign in with the command the sign-in screen shows.\n";
+
+/** Whether a server password is set, which the sign-in screen asks before it offers the password field. */
+export function passwordState(password: PasswordSignIn): Response {
+  return answer(() => json(200, { enabled: readPasswordHash(password.file) !== null }));
+}
+
+function tooManyPasswords(waitMs: number, everyAddress: boolean): Response {
+  const seconds = Math.ceil(waitMs / 1000);
+  const who = everyAddress ? "this server" : "this address";
+  return text(
+    429,
+    `Toodo API: too many password attempts reached ${who}. Wait ${seconds} seconds, or sign in with the command the sign-in screen shows, which these attempts do not hold up.\n`,
+    { "retry-after": String(seconds) },
+  );
+}
+
+/**
+ * Registers a browser that sent the server password. Refused while no password is set, unless `secure` (the
+ * request came from this machine, or over HTTPS through a proxy on it, so the password did not cross the
+ * network in clear), and while `peer` or every address is over the attempt limits. An attempt counts before
+ * its password is checked.
+ */
+export async function passwordSignIn(
+  gate: Gate,
+  password: PasswordSignIn,
+  body: string,
+  { peer, secure }: { readonly peer: string; readonly secure: boolean },
+): Promise<Response> {
+  let hash: string | null;
+  try {
+    hash = readPasswordHash(password.file);
+  } catch (error) {
+    return failed(commandError(error));
+  }
+  if (hash === null) return text(404, PASSWORD_OFF);
+  if (!secure) {
+    return json(
+      403,
+      rejected(
+        "password sign-in needs HTTPS: this request reached the server over plain HTTP from another machine, where the password would cross the network in clear. Open Toodo through an HTTPS reverse proxy on the server's machine, or an SSH tunnel to its loopback address, or sign in with the command the sign-in screen shows",
+      ),
+    );
+  }
+  const locked = gate.attempts.lockedOut(peer);
+  if (locked !== null) return tooMany("API", locked);
+  const own = password.perPeer.lockedOut(peer);
+  if (own !== null) return tooManyPasswords(own, false);
+  const every = password.all.lockedOut(EVERY_ADDRESS);
+  if (every !== null) return tooManyPasswords(every, true);
+  const value = objectBody(body, "PasswordSignIn");
+  if (typeof value === "string") return badArguments(value);
+  const { password: presented, ...fields } = value;
+  if (typeof presented !== "string") {
+    return badArguments(presented === undefined ? "missing field `password`" : "invalid type, expected a string");
+  }
+  const asked = deviceRequest(JSON.stringify(fields));
+  if (asked instanceof Response) return asked;
+  password.perPeer.record(peer);
+  password.all.record(EVERY_ADDRESS);
+  let matches: boolean;
+  try {
+    matches = [...presented].length <= MAX_PASSWORD_LENGTH && (await verifyPassword(presented, hash));
+  } catch (error) {
+    return failed(
+      new CommandError(
+        "internal",
+        `the server password file is not a password hash (${error instanceof Error ? error.message : String(error)}); run \`toodo password\` on the server's machine to set the password again`,
+      ),
+    );
+  }
+  if (!matches) return json(403, rejected("the password is wrong"));
   return register(gate.services, asked);
 }
 

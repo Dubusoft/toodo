@@ -101,25 +101,27 @@ const TRACKED = 1024;
 
 /**
  * Wrong tokens per address, shared by the requests of one surface: once an address presents
- * `limit` wrong tokens within `ATTEMPT_WINDOW_MS`, every request from it is turned away
- * with `429` until the window ends. Only wrong tokens count; a missing header or the other
+ * `limit` wrong tokens within the window (`ATTEMPT_WINDOW_MS` unless given), every request from
+ * it is turned away with `429` until the window ends. Only wrong tokens count; a missing header or the other
  * surface's token does not.
  */
 export class FailedAttempts {
   readonly #tracked = new Map<string, { since: number; count: number }>();
   readonly #limit: number;
   readonly #now: () => number;
+  readonly #window: number;
 
-  constructor(limit = MAX_FAILURES, now: () => number = () => performance.now()) {
+  constructor(limit = MAX_FAILURES, now: () => number = () => performance.now(), windowMs = ATTEMPT_WINDOW_MS) {
     this.#limit = limit;
     this.#now = now;
+    this.#window = windowMs;
   }
 
   /** How many milliseconds `peer` must wait before it is heard again, if it is locked out. */
   lockedOut(peer: string): number | null {
     const failures = this.#tracked.get(peer);
     if (failures === undefined) return null;
-    const ends = failures.since + ATTEMPT_WINDOW_MS;
+    const ends = failures.since + this.#window;
     const now = this.#now();
     return failures.count >= this.#limit && now < ends ? ends - now : null;
   }
@@ -128,7 +130,7 @@ export class FailedAttempts {
     const now = this.#now();
     if (this.#tracked.size >= TRACKED && !this.#tracked.has(peer)) {
       for (const [address, failures] of this.#tracked) {
-        if (now >= failures.since + ATTEMPT_WINDOW_MS) this.#tracked.delete(address);
+        if (now >= failures.since + this.#window) this.#tracked.delete(address);
       }
       if (this.#tracked.size >= TRACKED) {
         let oldest: string | null = null;
@@ -140,7 +142,7 @@ export class FailedAttempts {
       }
     }
     let failures = this.#tracked.get(peer);
-    if (failures === undefined || now >= failures.since + ATTEMPT_WINDOW_MS) {
+    if (failures === undefined || now >= failures.since + this.#window) {
       failures = { since: now, count: 0 };
       this.#tracked.set(peer, failures);
     }
@@ -185,14 +187,29 @@ export function remoteClient(headers: Headers): string {
 }
 
 /**
- * The client of a request on the main port. A socket peer that is loopback and carries a proxy header came
- * through a reverse proxy on this machine: it counts as the remote client the header names. Headers of any
- * other peer are ignored, since there a client could send them itself.
+ * Whether the proxy in front of this server says the client reached it over HTTPS: the last `X-Forwarded-Proto`
+ * entry, else the `proto` of the last `Forwarded` element, the ones the nearest proxy wrote.
  */
-export function mainPortClient(socketAddress: string | null, headers: Headers): { peer: string; local: boolean } {
+function forwardedHttps(headers: Headers): boolean {
+  const proto = headers.get("x-forwarded-proto");
+  if (proto !== null) return proto.split(",").at(-1)?.trim().toLowerCase() === "https";
+  const element = headers.get("forwarded")?.split(",").at(-1) ?? "";
+  return element.split(";").some((pair) => /^\s*proto\s*=\s*"?https"?\s*$/i.test(pair));
+}
+
+/**
+ * The client of a request on the main port. A socket peer that is loopback and carries a proxy header came
+ * through a reverse proxy on this machine: it counts as the remote client the header names, and as secure
+ * when the proxy says it took the request over HTTPS. Headers of any other peer are ignored, since there a
+ * client could send them itself; such a peer is secure only on loopback, as the server itself speaks plain
+ * HTTP.
+ */
+export function mainPortClient(socketAddress: string | null, headers: Headers): { peer: string; local: boolean; secure: boolean } {
   const peer = peerAddress(socketAddress);
   const proxied = isLoopback(peer) && ["x-forwarded-for", "forwarded", "cf-connecting-ip"].some((name) => headers.has(name));
-  return proxied ? { peer: remoteClient(headers), local: false } : { peer, local: isLoopback(peer) };
+  if (proxied) return { peer: remoteClient(headers), local: false, secure: forwardedHttps(headers) };
+  const local = isLoopback(peer);
+  return { peer, local, secure: local };
 }
 
 /** `429` for an address that is locked out for `waitMs`, with `Retry-After` in whole

@@ -18,6 +18,7 @@ import type { RemoteBridge } from "./http/remote.ts";
 import { loopbackOrigin } from "./http/sign-in.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
+import { WEB_PASSWORD_FILE } from "./http/password.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
 import { programVersion } from "./http/version.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
@@ -199,7 +200,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
-    signIn: { webTokenFile: webTokenPath, origin: () => origin },
+    signIn: { webTokenFile: webTokenPath, passwordFile: join(config.dataDir, WEB_PASSWORD_FILE), origin: () => origin },
   });
   return {
     machineJob: (job) => { machineJobs.push(job); },
@@ -208,7 +209,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
       return handle(request, { ...client, keepOpen: () => server.timeout(request, 0) });
     },
     remoteFetch: (request, server) =>
-      handle(request, { peer: remoteClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
+      handle(request, { peer: remoteClient(request.headers), local: false, secure: false, keepOpen: () => server.timeout(request, 0) }),
     listening: (listened) => {
       port = listened;
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;
