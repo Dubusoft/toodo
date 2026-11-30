@@ -15,6 +15,7 @@ import { isPrivateListen } from "./ws-transport.ts";
 import { stepper, type Progress } from "./steps.ts";
 import { HC_CORE_UNIT, HC_CORE_UNIT_TEMPLATE, HC_INSTALL_URL, HC_LAUNCHD_LABEL, HC_LAUNCHD_PLIST_TEMPLATE, hcMachineNames, hcRuntime } from "../runtime/hc.ts";
 import { HC_PANE_PREFIX } from "../runtime/types.ts";
+import { OMO_INSTALL_URL, OMO_WINDOWS_INSTALL_URL } from "../tool-jobs.ts";
 
 /**
  * Installs or upgrades the runner on a remote Linux or macOS machine over ssh, as design 3.2 and 5.4 lay out. The ssh
@@ -41,8 +42,11 @@ import { HC_PANE_PREFIX } from "../runtime/types.ts";
  * when no GUI session exists), kickstarts it, and records that domain in `~/.dori/runner/launchd-domain`. Nothing
  * outside `~/.dori` and that plist is touched.
  *
- * hc (herdr-core), the only terminal runtime, must be found on the user's login-shell PATH, which becomes its core's
- * PATH (every lane shell hc opens inherits it); without it the script exits 7 before writing anything. Its core gets an
+ * hc (herdr-core), the only terminal runtime, is looked up on the user's login-shell PATH, which becomes its core's
+ * PATH (every lane shell hc opens inherits it). An hc it lacks is taken from `~/.local/bin`, or installed there with its
+ * release installer, and so is omo (the lanes' agent) with its own; that directory then joins the script's PATH and the
+ * login PATH, so nothing needs a new terminal. When hc's installer fails the script exits 7 before writing anything
+ * under `~/.dori`; an omo that could not be installed is printed (`RUNNER_OMO_MISSING`) and the install goes on. Its core gets an
  * autostart (runtime/hc.ts HC_CORE_UNIT, HC_LAUNCHD_LABEL): Linux writes `~/.config/systemd/user/hc-core.service`, which
  * the runner unit only Wants= and is After=, enables it and starts it (`hc server start` is a no-op while a core runs);
  * macOS writes `~/Library/LaunchAgents/com.dori.hc.plist` (`hc serve`) into the runner's launchd domain and bootstraps
@@ -50,7 +54,7 @@ import { HC_PANE_PREFIX } from "../runtime/types.ts";
  * prints `DORI_HC enabled` on success.
  *
  * Script exit codes: 0 installed; 3 no usable `bun`; 4 unsupported OS; 5 enrollment refused or failed; 6 service
- * manager (systemd, linger or launchd) failed; 7 no `hc` on the login PATH; 8 a POSIX shell on Windows (Git Bash,
+ * manager (systemd, linger or launchd) failed; 7 no `hc` on the login PATH and its installer failed; 8 a POSIX shell on Windows (Git Bash,
  * MSYS, Cygwin), which `installRunner` retries as a Windows install; 9 enrollment response needed; anything else is a generic failure.
  * ssh's own 255 or a timeout is unreachable.
  *
@@ -64,7 +68,8 @@ import { HC_PANE_PREFIX } from "../runtime/types.ts";
  * tells the script's own exit codes from hc's.
  *
  * Windows workers (`machineKind` says `windows`) get `windowsInstallScript` instead, with the same exit code meanings
- * (a Windows install never exits 7: the runner installs hc there itself when its first lane opens, runtime/hc.ts ensureHc).
+ * (a Windows install never exits 7: the runner installs hc there itself when its first lane opens, runtime/hc.ts ensureHc;
+ * the script installs a missing omo with omo's install.ps1).
  * Nothing travels on ssh's stdin there (a large script streamed into a PowerShell console host's stdin does not reliably
  * finish): each pass uploads the script with scp as `.dori-runner-install-<random>.ps1` into the user's profile directory
  * (the scp start directory on Windows OpenSSH), then runs the short `winRun` encoded command over ssh, which reads that
@@ -232,7 +237,33 @@ export const installScript = (
     'SH=${SHELL:-/bin/sh}',
     String.raw`LP=$("$SH" -lc 'printf "\nDORI_LOGIN_PATH=%s\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^DORI_LOGIN_PATH=//p' | tail -n 1)`,
     '[ -n "$LP" ] || LP=$PATH',
-    `HC=$(PATH="$LP:$PATH"; command -v hc) || exit ${INSTALL_EXIT.noHc}`,
+    // hc and omo the login PATH lacks are taken from ~/.local/bin (LB), where their installers put them, and installed
+    // there with those installers when they are not there either; LB then joins this script's PATH and LP, so the
+    // runner, hc's core and the lane shells find them without a new terminal. hc is required (exit 7 when its installer
+    // fails); an omo that could not be installed is printed and the install goes on.
+    'LB="$HOME/.local/bin"',
+    'NEW=',
+    'HC=$(PATH="$LP:$PATH"; command -v hc) || HC=',
+    'if [ -z "$HC" ]; then',
+    '  if [ ! -x "$LB/hc" ] && [ ! -x "$LB/herdr-core" ]; then',
+    `    printf 'Installing hc (${HC_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
+    `    curl -fsSL ${HC_INSTALL_URL} </dev/null | HC_INSTALL_DIR="$LB" sh >&2`,
+    '  fi',
+    '  for B in "$LB/hc" "$LB/herdr-core"; do if [ -x "$B" ]; then HC=$B; NEW=1; break; fi; done',
+    `  [ -n "$HC" ] || exit ${INSTALL_EXIT.noHc}`,
+    'fi',
+    'if ! (PATH="$LP:$PATH"; command -v omo) >/dev/null 2>&1; then',
+    '  if [ ! -x "$LB/omo" ]; then',
+    `    printf 'Installing omo (${OMO_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
+    `    curl -fsSL ${OMO_INSTALL_URL} </dev/null | bash >&2`,
+    '  fi',
+    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Machines & accounts\\n'; fi`,
+    'fi',
+    'if [ -n "$NEW" ]; then',
+    '  case ":$LP:" in *":$LB:"*) ;; *) LP="$LB:$LP" ;; esac',
+    '  case ":$PATH:" in *":$LB:"*) ;; *) PATH="$LB:$PATH" ;; esac',
+    'fi',
+    'unset NEW B',
     String.raw`esc() { printf '%s' "$1" | sed -e 's/[\|&]/\\&/g'; }`,
     // A plist value is XML text as well.
     String.raw`xesc() { esc "$(printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"; }`,
@@ -531,6 +562,7 @@ const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
  *   (`RUNNER_CONFIG_SANDBOX_REQUIRED`), since its lanes are refused;
  * - enrolls once, skipped when `keys\supervisor.pub` exists: the code and fingerprint go to the enrolling process's
  *   stdin through a ProcessStartInfo, never its argv (exit 5 when it fails);
+ * - installs omo with its install.ps1 when none is found (a failure is printed as `RUNNER_OMO_MISSING`);
  * - registers and starts the `\dori\dori-runner` task (exit 6 when the Task Scheduler refuses).
  */
 export const windowsInstallScript = (
@@ -703,6 +735,16 @@ export const windowsInstallScript = (
       "}",
     ] : []),
     "Set-DoriOwner",
+    // omo, the lanes' agent, with its own installer (into %USERPROFILE%\.local\bin, which it adds to the user's PATH) when
+    // none is found, in a child PowerShell so its exit cannot end this script; a failure is printed and the install goes
+    // on. hc is not installed here: the runner installs it when its first lane opens (runtime/hc.ts ensureHc).
+    "Step 'omo'",
+    "$Omo = Join-Path $env:USERPROFILE '.local\\bin\\omo.exe'",
+    "if (-not (Get-Command omo -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath $Omo)) {",
+    "  Write-Output 'Installing omo ...'",
+    `  try { & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command 'irm ${OMO_WINDOWS_INSTALL_URL} | iex' | ForEach-Object { Write-Output "$_" } } catch { Write-Output $_.Exception.Message }`,
+    `  if (-not (Test-Path -LiteralPath $Omo)) { Write-Output 'RUNNER_OMO_MISSING omo could not be installed: run irm ${OMO_WINDOWS_INSTALL_URL} | iex in PowerShell on this computer' }`,
+    "}",
     "Step 'task'",
     "try {",
     "  $Xml = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $Bin 'dori-runner-task.xml'))).Replace('@RUNNER@', [Security.SecurityElement]::Escape($R)).Replace('@USER@', $Sid)",
@@ -738,7 +780,7 @@ const installResult = (kind: InstallKind, r: Ran, bundle: string): InstallResult
   if (r.code === INSTALL_EXIT.noBun) {
     return { ok: false, code: "RUNNER_INSTALL_NO_BUN", detail: windows ? `no usable bun: the pinned Windows build could not be downloaded, verified or run (${detail})` : "no usable bun on the remote host (Linux needs it on PATH; on macOS it could not be found or downloaded)" };
   }
-  if (!windows && r.code === INSTALL_EXIT.noHc) return { ok: false, code: "RUNNER_INSTALL_NO_HC", detail: `no hc on the remote host's login PATH: install hc (curl -fsSL ${HC_INSTALL_URL} | sh) there first` };
+  if (!windows && r.code === INSTALL_EXIT.noHc) return { ok: false, code: "RUNNER_INSTALL_NO_HC", detail: `no hc on the remote host's login PATH and its installer failed (${detail}): install hc (curl -fsSL ${HC_INSTALL_URL} | sh) there and try again` };
   if (r.code === INSTALL_EXIT.enroll) return { ok: false, code: "RUNNER_INSTALL_ENROLL_FAILED", detail };
   return { ok: false, code: "RUNNER_INSTALL_FAILED", detail: r.code === INSTALL_EXIT.systemd ? `${windows ? "task scheduler" : "service manager"}: ${detail}` : detail };
 };

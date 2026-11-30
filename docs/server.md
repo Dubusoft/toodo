@@ -946,7 +946,7 @@ command without a toodo.dev account.
   `authType` on a `machine`, `login-answer` of a running sign-in's `job` with the `value` it
   asked for, `cancel` of a running job, or adding another computer as a
   runner: `precheck` of an ssh `target` and `label` (whether the target resolves to a private
-  address, ssh reaches it, and hc and bun are there; it answers the problems found),
+  address, ssh reaches it, and bun is there (the install brings hc and omo itself); it answers the problems found),
   `add-ssh` (a job that runs `dori runner install <target> --label <label>`), or
   `enroll-code` of a `label` and, optionally, the computer's private `address` (a one-time
   code valid for 10 minutes, for the command pasted on the new computer; without an

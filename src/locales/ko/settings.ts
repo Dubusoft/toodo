@@ -507,7 +507,7 @@ export const settings: Partial<Messages["settings"]> = {
           "이 서버가 ssh로 닿지 못합니다. 컴퓨터가 켜져 있는지, 주소가 맞는지, 이 서버의 ssh 키가 그 컴퓨터의 ~/.ssh/authorized_keys에 있는지 확인하세요.",
         unsupported: "러너를 설치할 수 없는 시스템입니다. Linux, macOS, Windows 10(1809 이상)에 설치할 수 있습니다.",
         "no-bun": "그 컴퓨터에 Bun이 없습니다. bun.sh에서 설치해 PATH에 잡히게 한 뒤 다시 점검하세요.",
-        "no-hc": "그 컴퓨터에 hc가 없습니다. 그 컴퓨터에서 {command}를 실행하고 새 터미널을 연 뒤 다시 점검하세요.",
+        "no-hc": "그 컴퓨터에 hc를 설치하지 못했습니다. 그 컴퓨터에서 {command}를 실행한 뒤 다시 시도하세요.",
         "not-private":
           "주소가 사설망에 있지 않습니다. Dori는 같은 LAN이나 Tailscale로만 러너에 연결합니다. 두 컴퓨터를 같은 네트워크나 Tailscale에 연결하고 그 주소를 쓰세요.",
         "enroll-failed": "새 컴퓨터가 이 서버에 등록하지 못했습니다. 다시 시도하고, 또 실패하면 이 서버에서 dori doctor를 실행하세요.",

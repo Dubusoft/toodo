@@ -15,6 +15,8 @@ export type ToolJobState = "running" | "succeeded" | "failed" | "cancelled";
 
 /** omo's one-line installer (into ~/.local/bin, checked against the release SHA256SUMS). */
 export const OMO_INSTALL_URL = "https://get.omo.dev/install.sh";
+/** omo's Windows installer (into %USERPROFILE%\.local\bin, which it adds to the user's PATH). */
+export const OMO_WINDOWS_INSTALL_URL = "https://get.omo.dev/install.ps1";
 
 export const TOOL_INSTALL_TIMEOUT_MS = 10 * 60_000;
 const VERSION_TIMEOUT_MS = 10_000;

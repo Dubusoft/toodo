@@ -1,8 +1,8 @@
 // The checks Settings > Machines & accounts runs before it installs a runner over ssh (machine-admin.ts): that the target
 // and label are well formed, that the label is not another machine's, that the target resolves to a private address the
 // supervisor can dial, that ssh reaches it and which system it runs, and that what `dori runner install` needs there is
-// present: hc on the login PATH (Linux and macOS), bun on the ssh PATH (Linux; macOS downloads it, Windows gets a pinned
-// build). Each failure is a RunnerProblem the web app explains in plain words.
+// present: bun on the ssh PATH (Linux; macOS downloads it, Windows gets a pinned build). hc and omo are not checked: the
+// install brings them itself. Each failure is a RunnerProblem the web app explains in plain words.
 
 import { HOST_MACHINE, type RunnerPrecheck, type RunnerProblem, type RunnerProblemCode } from "../../../../../../src/lib/machines.ts";
 import { listGuardMachines, machineKind, sshArgv } from "../remote-guard.ts";
@@ -14,15 +14,10 @@ import { LABEL_PATTERN } from "./protocol.ts";
 const PROBE_TIMEOUT_MS = 20_000;
 
 /**
- * What the POSIX probe prints: the system, and whether hc is on the login shell's PATH (read the way the install script
- * reads it) and bun on the ssh command's own PATH.
+ * What the POSIX probe prints: the system, and whether bun is on the ssh command's own PATH.
  */
 export const PRECHECK_PROBE = [
   "printf 'DORI_OS=%s\\n' \"$(uname -s)\"",
-  "SH=${SHELL:-/bin/sh}",
-  String.raw`LP=$("$SH" -lc 'printf "\nDORI_LOGIN_PATH=%s\n" "$PATH"' </dev/null 2>/dev/null | sed -n 's/^DORI_LOGIN_PATH=//p' | tail -n 1)`,
-  '[ -n "$LP" ] || LP=$PATH',
-  'if (PATH="$LP:$PATH"; command -v hc) >/dev/null 2>&1; then echo DORI_HC=yes; else echo DORI_HC=no; fi',
   "if command -v bun >/dev/null 2>&1; then echo DORI_BUN=yes; else echo DORI_BUN=no; fi",
   "",
 ].join("\n");
@@ -85,7 +80,6 @@ export const precheckRunner = async (deps: PrecheckDeps, input: { readonly targe
     problem("unsupported", `the machine runs ${system || "an unknown system"}; a runner takes Linux, macOS or Windows`);
     return answer(label, system || null, listen);
   }
-  if (value("DORI_HC") !== "yes") problem("no-hc", "hc is not on the login PATH there");
   if (os === "linux" && value("DORI_BUN") !== "yes") problem("no-bun", "bun is not on the PATH there");
   return answer(label, os, listen);
 };
