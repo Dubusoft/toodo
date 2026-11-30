@@ -140,9 +140,9 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
         placement="above"
         menuWidth={232}
         header={
-          <div className="flex flex-col px-3 pt-2 pb-1 text-sm">
+          <div className="flex flex-col px-2 pt-2 pb-1 text-xs">
             <span className="truncate font-medium">{account.name}</span>
-            {account.device !== null && <span className="truncate text-xs text-muted-foreground">{t.thisBrowser(account.device)}</span>}
+            {account.device !== null && <span className="truncate text-muted-foreground">{t.thisBrowser(account.device)}</span>}
           </div>
         }
         renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}

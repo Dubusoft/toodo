@@ -22,6 +22,23 @@ const compactControl = {
   },
 };
 
+/**
+ * The rows of every popup menu (DropdownMenu items, its submenus, radio and checkbox rows, and
+ * Selector options): 13px text on a 28px row. The Astryx default (14px with 6px padding, 36px
+ * with an icon) made the account, More, and selector menus larger than the sidebar beside them.
+ * Under a finger the rows keep that 36px (`menuRowTouch`), so they stay as easy to hit.
+ */
+const menuRow = {
+  base: {
+    "--text-label-size": "0.8125rem",
+    "--text-label-leading": "1.25rem",
+    "--text-body-size": "0.8125rem",
+    "--text-body-leading": "1.25rem",
+    paddingBlock: "var(--spacing-1)",
+  },
+};
+const menuRowTouch = { base: { minHeight: "2.25rem" } };
+
 export const toodoTheme = defineTheme({
   name: "toodo",
   // Geist, loaded in `src/index.css`; Hangul and other scripts it lacks fall back to the
@@ -45,5 +62,15 @@ export const toodoTheme = defineTheme({
     "number-input": compactControl,
     typeahead: compactControl,
     "segmented-control": compactControl,
+    "dropdown-menu-item": menuRow,
+    "selector-option-row": menuRow,
+  },
+  adaptations: {
+    rules: [
+      {
+        when: { pointer: "coarse" },
+        value: { components: { "dropdown-menu-item": menuRowTouch, "selector-option-row": menuRowTouch } },
+      },
+    ],
   },
 });
