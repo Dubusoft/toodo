@@ -10,6 +10,7 @@ export const chat = {
   decisionsElsewhere: (count: number) => `${count} waiting on your decision in other threads`,
   openWaiting: (count: number) => `Open the longest waiting decision (${count} waiting in other threads)`,
   unreadCount: (count: number) => `${count} unread`,
+  markSectionRead: (section: string) => `Mark everything in ${section} as read`,
   waitingForAnswer: "Waiting for an answer",
   outboxWaiting: "Not sent yet: it goes out once the server answers.",
   discard: "Discard",

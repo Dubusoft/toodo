@@ -140,6 +140,24 @@ export function useMarkChatRead() {
   });
 }
 
+/**
+ * Records that each of `places` was read up to its latest message, as showing it would, which
+ * clears their unread counts. A message that arrives meanwhile stays unread.
+ */
+export function useMarkChatPlacesRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (places: readonly ChatPlace[]) =>
+      Promise.all(
+        places.map(async (place) => {
+          const newest = (await unwrap(commands.listChat(place, null))).messages.at(-1)?.id;
+          if (newest !== undefined) await unwrap(commands.markChatRead(place, newest));
+        }),
+      ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+  });
+}
+
 export function useCreateChatChannel() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   Bell,
   BellOff,
+  CheckCheck,
   ChevronDown,
   Flag,
   Lock,
@@ -96,6 +97,7 @@ import {
   useCreateChatChannel,
   useCreateChatThread,
   useDeleteChatChannel,
+  useMarkChatPlacesRead,
   useMarkChatRead,
   useReorderChatChannels,
   useSearchChat,
@@ -185,6 +187,18 @@ export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: 
 /** The unread messages of a thread; an archived thread has none. */
 function threadUnread(thread: ChatThread | null): number {
   return thread === null || thread.status === "archived" ? 0 : thread.unread;
+}
+
+/** The unread messages a chat list section lists and the places they are in. */
+type SectionUnread = { count: number; places: readonly ChatPlace[] };
+
+/** The unread messages of `threads` and the threads they are in. */
+function threadsUnread(threads: readonly (ChatThread | null)[]): SectionUnread {
+  const unread = threads.filter((thread): thread is ChatThread => threadUnread(thread) > 0);
+  return {
+    count: unread.reduce((total, thread) => total + thread.unread, 0),
+    places: unread.map((thread) => ({ thread: thread.id })),
+  };
 }
 
 /**
@@ -1050,29 +1064,34 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
   );
 }
 
-/**
- * The heading of a chat list section with how many it lists, which opens and folds the section.
- * Every section's heading lines up, and its items sit further in than its label (`sectionItems`);
- * the `children` go at its end.
- */
 /** A chat list section's items, indented past their heading's label. */
 const sectionItems = "flex flex-col gap-0.5 pl-5";
 
+/**
+ * The heading of a chat list section with how many it lists, which opens and folds the section.
+ * Every section's heading lines up, and its items sit further in than its label (`sectionItems`).
+ * At its end, shown folded too, are the unread messages of everything the section lists and a
+ * button that marks them all read; the `children` go after them.
+ */
 function SectionHeading({
   label,
   count,
+  unread,
   open,
   onToggle,
   children,
 }: {
   label: string;
   count: number;
+  unread: SectionUnread;
   open: boolean;
   onToggle: () => void;
   children?: ReactNode;
 }) {
+  const m = useMessages();
+  const markRead = useMarkChatPlacesRead();
   return (
-    <div className="flex min-h-7 items-center justify-between px-2 pb-1">
+    <div className="flex min-h-7 items-center gap-1 px-2 pb-1">
       <h3 className="text-xs font-medium text-muted-foreground">
         <button
           type="button"
@@ -1085,7 +1104,19 @@ function SectionHeading({
           <span className="tabular-nums font-normal">{count}</span>
         </button>
       </h3>
-      {children}
+      <UnreadBadge count={unread.count} />
+      {unread.count > 0 && (
+        <IconButton
+          variant="ghost"
+          size="sm"
+          label={m.chat.markSectionRead(label)}
+          icon={<CheckCheck />}
+          changesData
+          isDisabled={markRead.isPending}
+          onClick={() => markRead.mutate(unread.places)}
+        />
+      )}
+      {children !== undefined && <span className={cn(unread.count === 0 && "ml-auto")}>{children}</span>}
     </div>
   );
 }
@@ -1123,7 +1154,13 @@ function TaskGroup({
           <span className="tabular-nums font-normal">{chats.length}</span>
         </h3>
       ) : (
-        <SectionHeading label={label} count={chats.length} open={open} onToggle={onToggle} />
+        <SectionHeading
+          label={label}
+          count={chats.length}
+          unread={threadsUnread(chats.map((chat) => chat.thread))}
+          open={open}
+          onToggle={onToggle}
+        />
       )}
       {open && (
         <ul aria-label={label} className={sectionItems}>
@@ -1171,6 +1208,10 @@ function PlaceList({
   const [showInProgress, toggleInProgress] = useSectionShown("inProgress");
   const [showPast, togglePast] = useSectionShown("completed");
   const createChannel = useCreateChatChannel();
+  const channelsUnread: SectionUnread = {
+    count: channels.reduce((total, channel) => total + channel.unread, 0),
+    places: channels.filter((channel) => channel.unread > 0).map((channel) => ({ channel: channel.id })),
+  };
   const reorder = useReorderChatChannels();
   const reorderHint = useId();
   const [moved, setMoved] = useState("");
@@ -1226,7 +1267,13 @@ function PlaceList({
 
   return (
     <div className="flex flex-col gap-0.5 p-2">
-      <SectionHeading label={m.chat.channels} count={channels.length} open={showChannels} onToggle={toggleChannels}>
+      <SectionHeading
+        label={m.chat.channels}
+        count={channels.length}
+        unread={channelsUnread}
+        open={showChannels}
+        onToggle={toggleChannels}
+      >
         <IconButton
           variant="ghost"
           size="sm"
@@ -1335,6 +1382,7 @@ function PastChats({
       <SectionHeading
         label={m.chat.completed}
         count={threads.length}
+        unread={threadsUnread(threads)}
         open={open}
         onToggle={() => {
           // Opening again starts with the latest few.
