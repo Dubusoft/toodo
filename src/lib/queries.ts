@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type Query,
   type QueryClient,
 } from "@tanstack/react-query";
 import {
@@ -19,6 +20,7 @@ import {
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
+  type ChatThread,
   type ChatThreadEdit,
   type ChatThreadFilter,
   type ChatThreadId,
@@ -101,6 +103,8 @@ export const queryKeys = {
   chatMessages: (place: ChatPlace) => ["chat", "messages", place] as const,
   chatChannels: ["chat", "channels"] as const,
   chatThreads: (filter: ChatThreadFilter) => ["chat", "threads", filter] as const,
+  /** Every cached thread list, whatever its filter. */
+  chatThreadLists: ["chat", "threads"] as const,
   /** Messages matching a search; under "chat", so new messages refresh the results. */
   chatSearch: (query: string, place: ChatPlace | null) => ["chat", "search", query, place] as const,
   /** The bytes of an attachment as an object URL; not under "chat": a file never changes. */
@@ -130,19 +134,51 @@ export function useChatThreads(filter: ChatThreadFilter) {
   return useQuery({ queryKey: queryKeys.chatThreads(filter), queryFn: () => unwrap(commands.listChatThreads(filter)) });
 }
 
-/** Records that a channel or thread was read up to a message, which clears its unread count. */
+/**
+ * Clears the unread counts of `places` in the cached channel and thread lists at once, before
+ * the server records the read, so every badge and total drawn from them clears with it. Fetches
+ * of those lists still on their way are dropped, since their counts predate the read; the lists
+ * fetched after the read carry the server's counts.
+ */
+export async function showChatRead(queryClient: QueryClient, places: readonly ChatPlace[]) {
+  const channels = new Set(places.flatMap((place) => (place.channel === undefined ? [] : [place.channel])));
+  const threads = new Set(places.flatMap((place) => (place.thread === undefined ? [] : [place.thread])));
+  // A first load has nothing to fall back to, so only refetches are dropped.
+  const refetching = (query: Query) => query.state.data !== undefined;
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: queryKeys.chatChannels, predicate: refetching }),
+    queryClient.cancelQueries({ queryKey: queryKeys.chatThreadLists, predicate: refetching }),
+  ]);
+  queryClient.setQueryData<ChatChannel[]>(queryKeys.chatChannels, (list) =>
+    list?.map((channel) => (channels.has(channel.id) && channel.unread > 0 ? { ...channel, unread: 0 } : channel)),
+  );
+  queryClient.setQueriesData<ChatThread[]>({ queryKey: queryKeys.chatThreadLists }, (list) =>
+    list?.map((thread) => (threads.has(thread.id) && thread.unread > 0 ? { ...thread, unread: 0 } : thread)),
+  );
+}
+
+/**
+ * Records that a channel or thread was read up to a message, which clears its unread count: at
+ * once in the lists (see `showChatRead`), then as the server counts it.
+ */
 export function useMarkChatRead() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ place, upTo }: { place: ChatPlace; upTo: ChatMessageId }) =>
       unwrap(commands.markChatRead(place, upTo)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chatChannels }),
+    onMutate: ({ place }) => showChatRead(queryClient, [place]),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.chatChannels }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.chatThreadLists }),
+      ]),
   });
 }
 
 /**
  * Records that each of `places` was read up to its latest message, as showing it would, which
- * clears their unread counts. A message that arrives meanwhile stays unread.
+ * clears their unread counts: at once in the lists (see `showChatRead`), then as the server
+ * counts them. A message that arrives meanwhile stays unread.
  */
 export function useMarkChatPlacesRead() {
   const queryClient = useQueryClient();
@@ -154,7 +190,8 @@ export function useMarkChatPlacesRead() {
           if (newest !== undefined) await unwrap(commands.markChatRead(place, newest));
         }),
       ),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
+    onMutate: (places) => showChatRead(queryClient, places),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.chat }),
   });
 }
 
