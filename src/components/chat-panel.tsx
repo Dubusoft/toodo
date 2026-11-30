@@ -1222,8 +1222,8 @@ function PlaceList({
             describedBy={channels.length > 1 ? reorderHint : undefined}
             onClick={() => onSelect({ channel: channel.id, thread: null })}
           >
-            <span className="text-muted-foreground">#</span>
             <span data-place-title className="min-w-0 truncate">
+              <span className="text-muted-foreground">#</span>
               {channel.name}
             </span>
             {!channel.push && <BellOff aria-label={m.chat.notificationsOff} className="size-3 shrink-0 text-muted-foreground" />}
