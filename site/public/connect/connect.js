@@ -40,7 +40,7 @@ async function load() {
 element("approve-button").addEventListener("click", () => void run(async () => {
   await api("/connect/approve", "POST", { userCode: deviceCode });
   element("review").hidden = true;
-  notice("Machine approved. Return to Toodo to turn on remote access.");
+  notice("Machine approved. Toodo on that machine picks this up by itself and shows your address once it is online.");
 }));
 element("approve").addEventListener("submit", event => event.preventDefault());
 element("deny").addEventListener("click", () => void run(async () => {
