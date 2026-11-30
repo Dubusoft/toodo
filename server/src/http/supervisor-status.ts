@@ -112,6 +112,7 @@ export class SupervisorStatusFeed {
   // views that show only lanes and machines (the app's navigation) follow `#quiet`.
   readonly #log = new EventLog(undefined, 1);
   readonly #quiet = new EventLog(undefined, 1);
+  #latest: SupervisorStatusSnapshot | null = null;
 
   /** How many panels that show screens and the quota are open now. */
   get watchers(): number {
@@ -131,9 +132,25 @@ export class SupervisorStatusFeed {
       return text(400, "the snapshot is not JSON");
     }
     if (!isSnapshot(snapshot)) return text(400, "the snapshot is not a supervisor status snapshot");
+    this.#send(snapshot, body);
+    return this.count();
+  }
+
+  /**
+   * Drops a machine the supervisor just removed from the kept snapshot and sends that to every open panel, so the
+   * navigation stops showing it at once instead of at the supervisor's next push, up to half a minute later.
+   */
+  forget(machine: string): void {
+    const latest = this.#latest;
+    if (latest?.machines === undefined || !latest.machines.some((m) => m.label === machine)) return;
+    const snapshot = { ...latest, machines: latest.machines.filter((m) => m.label !== machine) };
+    this.#send(snapshot, JSON.stringify(snapshot));
+  }
+
+  #send(snapshot: SupervisorStatusSnapshot, body: string): void {
+    this.#latest = snapshot;
     this.#log.send(SUPERVISOR_STATUS_EVENT, body);
     this.#quiet.send(SUPERVISOR_STATUS_EVENT, body);
-    return this.count();
   }
 
   /** `GET /mcp/supervisor-status`: how many panels are open, so the supervisor reads screens

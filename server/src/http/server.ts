@@ -177,9 +177,10 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/supervisor\/schedules$/, () => schedules.list(scheduleBridge)],
     ["POST", /^\/api\/supervisor\/schedules$/, (request) => schedules.change(scheduleBridge, request)],
     ["GET", /^\/api\/machines$/, () => machines.list(machineBridge)],
-    // A removed machine's workspaces stay, under no machine.
+    // A removed machine's workspaces stay, under no machine, and the navigation drops it at once.
     ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request, (machine) => {
       if (clearWorkspaceMachine(services.storage, machine) > 0) services.workspacesChanged();
+      supervisorStatus.forget(machine);
     }, async () => remoteBridge === null ? null : remoteBridge.relayLink())],
     ["GET", /^\/api\/machines\/addresses$/, () => machines.addresses(options.serverAddresses?.() ?? [])],
     ["GET", /^\/api\/machines\/jobs$/, (_request, _caller, _params, connection) => {

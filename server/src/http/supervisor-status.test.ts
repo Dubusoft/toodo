@@ -153,4 +153,20 @@ describe("supervisor status", () => {
     const seen = await events(quiet, 2);
     expect(seen.map((event) => JSON.parse(event.data))).toEqual([snapshot(1), snapshot(2)]);
   });
+
+  test("a removed machine leaves the open panels at once, and a refused removal changes nothing", async () => {
+    const server = await start({
+      machines: async (request) =>
+        request.op === "revoke" && request.machine === "studio" ? { ok: true, revoked: "studio" } : { ok: false, error: "a lane runs there" },
+    });
+    const machine = (label: string) => ({ label, state: "connected" as const, version: null, sample: null });
+    const full: SupervisorStatusSnapshot = { ...snapshot(1), machines: [machine("local"), machine("studio"), machine("mac-mini")] };
+    await server.send("PUT", "/mcp/supervisor-status", AGENT, full);
+    const quiet = await server.fetch("GET", "/api/supervisor/status?watch=0", { token: WEB });
+
+    expect((await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "mac-mini" })).status).toBe(400);
+    expect((await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "studio" })).status).toBe(200);
+    const seen = await events(quiet, 2);
+    expect(seen.map((event) => JSON.parse(event.data))).toEqual([full, { ...full, machines: [machine("local"), machine("mac-mini")] }]);
+  });
 });
