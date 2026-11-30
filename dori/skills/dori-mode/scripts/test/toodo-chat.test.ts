@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseToodoRef, supervisorToodoChat, ToodoChat, ToodoChatError, toodoInbound } from "../src/messenger/toodo-chat.ts";
+import { replaceKnownSecrets } from "../src/redact.ts";
 import type { ToodoAttachment, ToodoFile, ToodoMcp } from "../src/toodo-client.ts";
 
 const message = (id: number, body: string, thread: number | null = null, attachments: ToodoAttachment[] = []) => ({
@@ -108,6 +109,31 @@ test("Dori's message carries the ids of its uploaded files and may then have no 
   expect(sent).toEqual([{ body: "", thread_id: 4, handles: [], attachments: [41] }]);
   expect(reply.attachments.map((a) => a.id)).toEqual([41]);
   await expect(chat.reply({ kind: "thread", id: 4 }, " ")).rejects.toThrow(ToodoChatError);
+});
+
+/** A chat whose `reply_in_chat` records the body it was sent. */
+const replyChat = (bodies: string[]) => new ToodoChat(mcp(async (name, args) => {
+  if (name !== "reply_in_chat") throw new Error(`unexpected tool ${name}`);
+  bodies.push(String(args.body));
+  return { id: 60, channelId: 1, threadId: null, author: "agent", body: String(args.body), attachments: [] };
+}));
+
+afterEach(() => replaceKnownSecrets([]));
+
+test("a literal backslash-n in Dori's message is posted as a real line break, except inside code", async () => {
+  const bodies: string[] = [];
+  const chat = replyChat(bodies);
+  await chat.reply({ kind: "thread", id: 4 }, "done\\nnext: `a\\nb`\\r\\nC:\\\\new\n```\nx\\ny\n```");
+  expect(bodies).toEqual(["done\nnext: `a\\nb`\nC:\\\\new\n```\nx\\ny\n```"]);
+});
+
+test("secrets stay masked whether they hold a literal backslash-n or are typed with one", async () => {
+  const escaped = "{\"blob\":\"k9-part-one\\nk9-part-two\"}";
+  replaceKnownSecrets([escaped, "abcd1234\nefgh5678"]);
+  const bodies: string[] = [];
+  const chat = replyChat(bodies);
+  await chat.reply({ kind: "thread", id: 4 }, `key ${escaped}\\nnext abcd1234\\nefgh5678 end`);
+  expect(bodies).toEqual(["key [REDACTED]\nnext [REDACTED] end"]);
 });
 
 test("an INBOUND line without files flattens the text", () => {
