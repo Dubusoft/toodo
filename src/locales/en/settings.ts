@@ -306,6 +306,7 @@ export const settings = {
     relayOnly: (url: string) =>
       `Remote access is on. Another machine of your account serves ${url}; this one is reached through the relay. Choose it on the account page to serve the address from here.`,
     onlineAt: "This server is online at",
+    relayAt: "Without the tunnel, through the end-to-end encrypted relay:",
     phoneSteps: "On a phone: scan the code below to open this address, run the command the phone then shows on this machine, add Toodo to the home screen, and allow notifications.",
     addressQr: "QR code of this server's remote address",
     turnOff: "Turn off",
@@ -342,6 +343,10 @@ export const settings = {
       never: "Never expires",
     },
     unreachable: (error: string) => `Could not reach the server: ${error}`,
+    relayHostIntro: "This page reaches your Toodo server through the relay, without a tunnel. Paste the relay link shown under Settings > Machines & accounts > Remote access on the server, or scan its QR code.",
+    relayHost: "Relay link or host ID",
+    relayHostInvalid: "This is not a relay link or a host ID. Copy the link again from the server's Settings.",
+    relayHostOpen: "Open",
   },
   pushPanel: {
     sections: { chat: "Chat", tasks: "Tasks" },

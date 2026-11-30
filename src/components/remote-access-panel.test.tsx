@@ -42,4 +42,20 @@ describe("RemoteAccessPanel", () => {
     expect(await screen.findByRole("link", { name: "https://home.toodo.dev" })).toBeInTheDocument();
     expect(screen.queryByText("WDJB-MJHT")).not.toBeInTheDocument();
   });
+
+  it("links a machine the relay alone reaches to the app built for the relay at its host id", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    localStorage.setItem("toodo-locale", "en");
+    const relayed: RemoteAccessView = { state: "relay", handle: "home", url: "https://home.toodo.dev", service, relayHost: "abcdefghijklmnopqrstuvwxya" };
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => (path === "/api/remote" ? Response.json(relayed) : new Response(null, { status: 404 }))));
+    render(
+      <I18nProvider>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <RemoteAccessPanel active />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    const link = await screen.findByRole("link", { name: "https://app.toodo.dev/#host=abcdefghijklmnopqrstuvwxya" });
+    expect(link).toHaveAttribute("href", "https://app.toodo.dev/#host=abcdefghijklmnopqrstuvwxya");
+  });
 });

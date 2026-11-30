@@ -19,6 +19,7 @@ import { checkForNewBuild, watchBuild } from "@/web/build";
 import { watchConnection } from "@/web/connection";
 import { watchInstallOffer } from "@/web/install";
 import { indexedDbStore, pauseQueriesWhileUnreachable, restoreQueries, saveQueries } from "@/web/query-cache";
+import { needsRelayHost } from "@/web/server";
 
 initTheme();
 initPanelSizes();
@@ -57,43 +58,52 @@ function render(app: ReactNode) {
   );
 }
 
-// The app signs in to the server that serves it and follows it.
-// The browser may announce that it can install the app before the app has loaded.
-watchInstallOffer();
-watchConnection();
-watchActivity();
-pauseQueriesWhileUnreachable();
-watchBuild();
-void Promise.all([
-  import("@/components/server-access"),
-  import("@/components/offline-screen"),
-  import("@/web/event"),
-  restoreQueries(queryClient, savedQueries),
-]).then(
-  ([{ ServerAccess }, { ConnectionGate }, { onReconnect }]) => {
-    // Events sent while the stream was down are lost, and what failed while the server was
-    // unreachable shows its data again; one recovery tells once (see event.ts).
-    onReconnect(() => void queryClient.invalidateQueries());
-    // A reconnect or recovery often means the server restarted, perhaps into a new build.
-    onReconnect(() => void checkForNewBuild());
-    // Chat messages sent while the server was unreachable, or before a reload, go out now.
-    const sendChatOutbox = () =>
-      void flushChatOutbox(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat }));
-    onReconnect(sendChatOutbox);
-    sendChatOutbox();
-    saveQueries(queryClient, savedQueries);
-    // The service worker comes with the built app (see vite-pwa.ts), not the dev server.
-    if (import.meta.env.PROD && "serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
-        console.error("Toodo: could not register the service worker", error);
-      });
-    }
-    render(
-      <ConnectionGate>
-        <ServerAccess>
-          <App />
-        </ServerAccess>
-      </ConnectionGate>,
-    );
-  },
-);
+function start() {
+  // The app signs in to the server that serves it and follows it.
+  // The browser may announce that it can install the app before the app has loaded.
+  watchInstallOffer();
+  watchConnection();
+  watchActivity();
+  pauseQueriesWhileUnreachable();
+  watchBuild();
+  void Promise.all([
+    import("@/components/server-access"),
+    import("@/components/offline-screen"),
+    import("@/web/event"),
+    restoreQueries(queryClient, savedQueries),
+  ]).then(
+    ([{ ServerAccess }, { ConnectionGate }, { onReconnect }]) => {
+      // Events sent while the stream was down are lost, and what failed while the server was
+      // unreachable shows its data again; one recovery tells once (see event.ts).
+      onReconnect(() => void queryClient.invalidateQueries());
+      // A reconnect or recovery often means the server restarted, perhaps into a new build.
+      onReconnect(() => void checkForNewBuild());
+      // Chat messages sent while the server was unreachable, or before a reload, go out now.
+      const sendChatOutbox = () =>
+        void flushChatOutbox(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat }));
+      onReconnect(sendChatOutbox);
+      sendChatOutbox();
+      saveQueries(queryClient, savedQueries);
+      // The service worker comes with the built app (see vite-pwa.ts), not the dev server.
+      if (import.meta.env.PROD && "serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
+          console.error("Toodo: could not register the service worker", error);
+        });
+      }
+      render(
+        <ConnectionGate>
+          <ServerAccess>
+            <App />
+          </ServerAccess>
+        </ConnectionGate>,
+      );
+    },
+  );
+}
+
+// The app built for the relay has no server to follow until a link names its host.
+if (needsRelayHost) {
+  void import("@/components/relay-host-form").then(({ RelayHostForm }) => render(<RelayHostForm />));
+} else {
+  start();
+}

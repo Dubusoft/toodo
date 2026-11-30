@@ -162,12 +162,14 @@ export const runHost = async (): Promise<void> => {
     tunnel ??= Bun.serve({ hostname: "127.0.0.1", port: 0, ...SERVE_OPTIONS, fetch: core.tunnelFetch });
     return tunnel.port!;
   };
+  const relayKey = relayOrigin === "off" ? undefined : await loadRelayKey(config.dataDir);
   const remote = await RemoteAccess.load({
     dataDir: config.dataDir,
     service,
     machine: hostname(),
     tunnelPort,
     startConnector: cloudflaredStarter(join(config.dataDir, "connector")),
+    ...(relayKey === undefined ? {} : { relayHost: relayKey.hostId }),
   });
   try {
     core = await openCore(config, {
@@ -183,9 +185,9 @@ export const runHost = async (): Promise<void> => {
     process.exit(1);
   }
   // Remote paths through the relay run only while remote access is on (signed in to toodo.dev and switched on).
-  const relay = relayOrigin === "off"
+  const relay = relayKey === undefined
     ? undefined
-    : new RelayUplink({ relay: relayOrigin, key: await loadRelayKey(config.dataDir), forward: tunnelForward(tunnelPort) });
+    : new RelayUplink({ relay: relayOrigin, key: relayKey, forward: tunnelForward(tunnelPort) });
   const host = startHost({
     listen: config.listen,
     core: core.fetch,

@@ -4,6 +4,7 @@ import { useI18n, useMessages } from "@/lib/i18n";
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { formatFull } from "@/lib/timeline";
 import { useRemoteAccess, useRemoteAccessChange } from "@/web/remote-access";
+import { relayLink } from "@/web/server";
 
 /** A QR code of the remote address: the phone opens it and shows the command that signs it in. */
 function AddressCode({ url }: { url: string }) {
@@ -15,6 +16,27 @@ function AddressCode({ url }: { url: string }) {
       className="size-44 rounded-md bg-white p-2 [&>svg]:size-full"
       dangerouslySetInnerHTML={{ __html: renderSVG(url, { border: 0 }) }}
     />
+  );
+}
+
+/**
+ * The address a phone opens, as a link and a QR code: the app built for the relay at this host while the host keeps a
+ * relay uplink, which needs no tunnel, else `url`.
+ */
+function PhoneAddress({ url, relayHost }: { url: string; relayHost: string | undefined }) {
+  const t = useMessages().settings.remoteAccess;
+  const relayed = relayHost === undefined ? null : relayLink(relayHost);
+  return (
+    <>
+      {relayed !== null && (
+        <p>
+          {t.relayAt}{" "}
+          <a className="font-medium text-primary underline break-all" href={relayed} target="_blank" rel="noreferrer">{relayed}</a>
+        </p>
+      )}
+      <p className="text-muted-foreground">{t.phoneSteps}</p>
+      <AddressCode url={relayed ?? url} />
+    </>
   );
 }
 
@@ -41,7 +63,12 @@ function Status({ view }: { view: RemoteAccessView }) {
     case "starting":
       return <p className="text-muted-foreground">{t.starting(view.url)}</p>;
     case "relay":
-      return <p className="text-muted-foreground">{t.relayOnly(view.url)}</p>;
+      return (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-muted-foreground">{t.relayOnly(view.url)}</p>
+          {view.relayHost !== undefined && <PhoneAddress url={view.url} relayHost={view.relayHost} />}
+        </div>
+      );
     case "online":
       return (
         <div className="flex flex-col items-start gap-2">
@@ -49,8 +76,7 @@ function Status({ view }: { view: RemoteAccessView }) {
             {t.onlineAt}{" "}
             <a className="font-medium text-primary underline break-all" href={view.url} target="_blank" rel="noreferrer">{view.url}</a>
           </p>
-          <p className="text-muted-foreground">{t.phoneSteps}</p>
-          <AddressCode url={view.url} />
+          <PhoneAddress url={view.url} relayHost={view.relayHost} />
         </div>
       );
     case "failed":

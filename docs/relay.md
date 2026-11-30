@@ -22,6 +22,8 @@ The code:
 | The host's uplink and the forwarding to the core | `host/src/relay/uplink.ts` |
 | The link check on toodo.dev | `POST /api/v1/relay/host` in `site/src/worker.ts` |
 | A measuring client | `host/src/relay/probe.ts` |
+| The web app over the relay (`activeServer` of a `VITE_TOODO_RELAY` build) | `src/web/server.ts` |
+| `app.toodo.dev`, which serves that build | `app/` |
 
 ## Identities
 
@@ -180,6 +182,29 @@ unread: past that it resets the stream.
 
 Web Push does not travel over the relay. The host sends notifications to the browser's push service directly, as it
 always does; a phone only registers its subscription with the host, which is an ordinary request through a session.
+
+## The web app over the relay
+
+`https://app.toodo.dev` serves the web app built with `VITE_TOODO_RELAY=wss://relay.toodo.dev` (`app/`), the same app a
+server serves. Its every request (commands, the event stream, devices, push subscriptions) goes through one session
+to the host instead of to the page's own origin: the session opens on the first request and again after it closed,
+a host that cannot be reached counts as a network failure (the offline screen and its probes work as they do
+against a server), and the event stream arrives event by event as on a direct connection. The browser signs in to
+the host by command inside the session, as anywhere else (`server/src/http/sign-in.ts`), and keeps its device token in
+`app.toodo.dev`'s local storage under the host's id; the token never reaches the relay or the Worker.
+
+The app learns the host from its link, `#host=<hostId>`, and keeps it. While remote access is on, the host's
+Settings > Machines & accounts > Remote access shows `https://app.toodo.dev/#host=<hostId>` and the QR code a phone
+scans opens it: the phone reaches the host from anywhere with no tunnel in the way, the host id in the link is the
+one its identity check pins, and the phone signs in with the command its screen shows. A machine that another machine
+of its handle serves the address for is reached this way alone. A build without a host asks for the link and starts
+nothing else.
+
+Requests inside a session carry only the headers the app sets: no `Origin`, no cookies. The host serves them on its
+tunnel port as remote requests, so they need nothing of the page's origin. A service worker on `app.toodo.dev` caches
+the app and shows the host's pushes; a notification opens the app there.
+
+The tunnel address `https://<handle>.toodo.dev` keeps working beside it, serving the host's own build.
 
 ## Running it
 
