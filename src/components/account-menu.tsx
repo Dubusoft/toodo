@@ -60,7 +60,8 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()} width={560}>
       <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
-      <div className="flex flex-col gap-3 py-4 text-sm">
+      {/* The dialog keeps to the screen's height, so the accounts scroll inside it rather than run off its foot. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-4 text-sm">
         <p className="text-muted-foreground">{m.app.account.usageIntro}</p>
         {problem !== null ? (
           <p role="alert" className="break-words text-destructive">
