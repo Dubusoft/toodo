@@ -19,6 +19,7 @@ import { DATABASE_FILE } from "../../server/src/main.ts";
 import { openReader, schemaVersion } from "../../server/src/storage/database.ts";
 import { Storage } from "../../server/src/storage/storage.ts";
 import { healthcheckPaths, parsePingFile } from "./healthcheck.ts";
+import { remoteCommand } from "./remote-cli.ts";
 
 export const ROOT = resolve(import.meta.dir, "..", "..");
 export const UNIT = "toodo.service";
@@ -34,6 +35,7 @@ const USAGE = `Usage: toodo update [--dev | --main] [--force]
        toodo doctor [--data-dir DIR]
        toodo logs [--follow] [--lines N]
        toodo restart
+       toodo remote connect | status | disconnect | forget [--data-dir DIR]
        toodo review [--period week|month|quarter|year|custom] [--date DAY] [--from DAY] [--to DAY]
                     [--format markdown|csv] [--workspace ID] [--label LABEL] [--time-zone ZONE]
                     [--data-dir DIR]
@@ -60,6 +62,10 @@ Commands:
   logs             print the journal of ${UNIT}; --follow keeps printing new lines,
                    --lines N starts N lines back (default 100)
   restart          restart ${UNIT} (the core and the supervisor)
+  remote           turn remote access through toodo.dev on or off from this terminal,
+                   as Settings > Machines & accounts > Remote access does: connect prints
+                   the approval link and code and waits until the relay is online; status,
+                   disconnect, and forget (also signs the machine out); see toodo remote --help
   review           print the review of a period as Markdown or CSV, read from the
                    database with the TypeScript storage (the running service may keep
                    serving)
@@ -393,6 +399,15 @@ const main = async (args: string[]): Promise<number> => {
     }
     if (command === "restart" && rest.length === 0) {
       return systemdOnly(command) ? await attached(["systemctl", "--user", "restart", UNIT]) : 1;
+    }
+    if (command === "remote") {
+      const { values, positionals } = parseArgs({ args: rest, options: { "data-dir": { type: "string" } }, strict: true, allowPositionals: true });
+      const config = hostConfig(process.env, values["data-dir"]);
+      return await remoteCommand(
+        { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }), log: (line) => { console.log(line); }, sleep: (ms) => Bun.sleep(ms) },
+        { base: loopbackOrigin(config.listen), dataDir: config.dataDir },
+        positionals,
+      );
     }
     if (command === "service" && rest.length === 1 && rest[0] === "install") {
       return await serviceInstall({ env: process.env, run: realRun, platform: process.platform, bun: process.execPath, log: (line) => { console.log(line); } });

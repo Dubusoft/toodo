@@ -802,20 +802,31 @@ carrying the id to resume from.
 The host can connect to the [Toodo relay](relay.md) to let your browser reach this server
 outside its local network without opening an inbound port.
 
-1. In **Settings > Machines & accounts > Remote access**, turn on remote access.
-2. Follow the link to toodo.dev and sign in with your Toodo account. Check that the approval
-   page shows the same code as the host, then approve this machine.
-3. Once the relay is online, open the app link shown in Settings or scan its QR code. On
-   the new device, follow the [sign-in command](#devices) shown in the app. Run it on the
-   server so the shared web token stays there.
+1. In **Settings > Machines & accounts > Remote access**, turn on remote access. On a server
+   whose web app you cannot open yet (no screen, no inbound port), run this in a terminal
+   on the server instead:
+   ```sh
+   toodo remote connect
+   ```
+   It prints the approval link and code, then waits until the relay is online.
+2. Follow the link to toodo.dev on any device and sign in with your Toodo account. Check
+   that the approval page shows the same code as the host, then approve this machine.
+3. Once the relay is online, open the app link shown in Settings or printed by
+   `toodo remote connect`, or scan the QR code in Settings. On the new device, follow the
+   [sign-in command](#devices) shown in the app. Run it on the server so the shared web
+   token stays there.
 
 The link opens the relay web app and identifies this host. The app sends its
 requests, including its event stream, over an end-to-end encrypted relay session. Web Push
 notifications go directly from the host to the browser's push service. On an iPhone or
 iPad, add the app to the Home Screen after signing in to receive notifications.
 
-Turn off remote access in Settings to disconnect the relay. You can still open the web
-app at the server's local address and sign in by command without a toodo.dev account.
+Turn off remote access in Settings, or run `toodo remote disconnect`, to disconnect the
+relay; `toodo remote status` shows what remote access is doing (exit 0 while it is on), and
+`toodo remote forget` also signs the machine out of toodo.dev. These commands ask the
+running server on loopback with the web token of its data directory (`--data-dir DIR` in a
+checkout). You can still open the web app at the server's local address and sign in by
+command without a toodo.dev account.
 
 ## Development
 
