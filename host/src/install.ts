@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { configFromEnv, type Listen } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DORI_SRC, type DoriSetup, installDori, registerMcp } from "./dori-install.ts";
+import { remoteCommand } from "./remote-cli.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 export type Ran = { readonly code: number; readonly out: string };
@@ -266,6 +267,7 @@ const logHint = (install: Install): string =>
 
 const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
        toodo start | stop | restart | status
+       toodo remote connect | status | disconnect | forget
        toodo serve
        toodo --version | --help
 
@@ -288,6 +290,9 @@ Commands:
   stop     stop it
   restart  restart it
   status   print whether it runs and answers; exits 0 when it does, 3 when it does not
+  remote   turn remote access through toodo.dev on or off from this terminal, with no web
+           app needed: connect prints the approval link and code to open on any device and
+           waits until the relay is online; see toodo remote --help
   serve    run the server in the foreground (what the service runs)`;
 
 // `--scope user` makes Toodo reach Claude Code in every project, not only the directory the
@@ -383,7 +388,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     "",
     `Toodo ${VERSION} is running on ${url}`,
     `  Web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
-    `  Remote access from your phone: "Turn on remote access" in the web app's Settings (Set up Dori)`,
+    `  Remote access from your phone: run toodo remote connect here, or "Turn on remote access" in the web app's Settings`,
     `  Data: ${install.dataDir}`,
     install.dori
       ? `  Dori: on; omo reaches this server over MCP (${mcp ?? `no ${join(install.dataDir, "mcp-token")} yet: run toodo init again once the server wrote it`}). Sign in an AI account in Settings > Machines & accounts, then write to Dori in the chat`
@@ -435,6 +440,10 @@ export const installCommand = async (d: Deps, command: string, argv: readonly st
       return 0;
     case "status":
       return status(d);
+    case "remote": {
+      const install = installed(d);
+      return remoteCommand(d, { base: localUrl(install.listen), dataDir: install.dataDir }, argv);
+    }
     default:
       d.log(USAGE);
       return command === "--help" || command === "-h" || command === "help" ? 0 : 2;
