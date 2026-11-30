@@ -4,6 +4,19 @@ import { ServerAccess } from "@/components/server-access";
 import { guessDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";
 
+/** The host the app reaches through the relay and the grant its page opened with, as `@/web/server` reads them. */
+const relay = vi.hoisted(() => ({ host: null as string | null, grant: null as string | null }));
+
+vi.mock("@/web/server", async (original) => ({
+  ...(await original<typeof import("@/web/server")>()),
+  get relayHost() {
+    return relay.host;
+  },
+  get accountGrant() {
+    return relay.grant;
+  },
+}));
+
 const deviceToken = "d".repeat(64);
 
 function reply(status: number, body: unknown): Response {
@@ -58,6 +71,39 @@ describe("ServerAccess", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    relay.host = null;
+    relay.grant = null;
+  });
+
+  it("offers only the toodo.dev sign-in on a server linked to an account, with no command", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    const server = fakeServer("waiting");
+    vi.stubGlobal("fetch", server);
+    renderAccess();
+
+    const account = await screen.findByRole("link", { name: "Sign in with your toodo.dev account" });
+    expect(account.getAttribute("href")).toContain("host=abcdefghijklmnopqrstuvwxya");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show a new command" })).toBeNull();
+    expect(started(server)).toEqual([]);
+  });
+
+  it("falls back to the command when the toodo.dev sign-in fails", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    relay.grant = "a".repeat(64);
+    const server = fakeServer("waiting");
+    vi.stubGlobal("fetch", server);
+    vi.resetModules();
+    const { ServerAccess: FreshAccess } = await import("@/components/server-access");
+    render(
+      <FreshAccess>
+        <p>App</p>
+      </FreshAccess>,
+    );
+
+    expect(await screen.findByText(/Signing in with your toodo.dev account did not work/)).toBeInTheDocument();
+    expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
   });
 
   it("shows a command per system with its code, the server's system first, and copies it", async () => {
