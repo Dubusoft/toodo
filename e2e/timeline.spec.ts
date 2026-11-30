@@ -134,3 +134,65 @@ test("finished tasks a filter brings back above leave the top task in place", as
   await expect.poll(() => barTop(app, top)).toBe(before);
   expect(await barTop(app, finished[finished.length - 1])).toBeLessThan(before!);
 });
+
+/** Clicks the timeline's empty background at its top left, above a phone's bottom sheet and left of the desktop panel. */
+async function clickBeside(page: Page) {
+  await page.locator(".react-flow__pane").click({ position: { x: 24, y: 24 } });
+}
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+]) {
+  test(`a click beside the details at ${width}px closes them and stays on the page they opened on`, async ({ app, server }) => {
+    const task = await createTask(server, { workspaceId: 1, title: "Opened from the timeline" });
+    await app.setViewportSize({ width, height });
+    // The address the app opens at shows every workspace on the timeline, on a phone too.
+    await app.reload();
+    await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+    const before = new URL(app.url());
+
+    await bar(app, task.id).click();
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await expect(details).toBeVisible();
+    await expect(app).toHaveURL(new RegExp(`[?&]task=${task.id}`));
+
+    await clickBeside(app);
+    await expect(details).toBeHidden();
+    await expect(app).toHaveURL(before.href);
+    await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+
+    // Back from there leaves the page as before, so nothing was taken off the history twice.
+    await app.goBack();
+    await expect(app).not.toHaveURL(before.href);
+  });
+}
+
+test("a click beside details opened from their address keeps the page", async ({ app, server }) => {
+  const task = await createTask(server, { workspaceId: 1, title: "Opened by its address" });
+  await app.goto(`${server.url}/?task=${task.id}`);
+  const details = app.getByRole("complementary", { name: "Task details" });
+  await expect(details).toBeVisible();
+
+  await clickBeside(app);
+  await expect(details).toBeHidden();
+  expect(new URL(app.url()).origin).toBe(new URL(server.url).origin);
+  await expect(app).not.toHaveURL(/[?&]task=/);
+  await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+});
+
+test("back closes the details and returns to the timeline they opened on", async ({ app, server }) => {
+  const task = await createTask(server, { workspaceId: 1, title: "Closed by back" });
+  await app.reload();
+  await openTimeline(app);
+  const before = app.url();
+
+  await bar(app, task.id).click();
+  const details = app.getByRole("complementary", { name: "Task details" });
+  await expect(details).toBeVisible();
+
+  await app.goBack();
+  await expect(details).toBeHidden();
+  await expect(app).toHaveURL(before);
+  await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+});

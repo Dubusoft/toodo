@@ -89,14 +89,19 @@ export function useRoute(onEnter: (route: Route) => void): [Route, (next: Route)
   }, []);
   const navigate = (next: Route) => {
     const search = routeSearch(next);
-    const closingTask = next.page !== "review" && next.task === null && route.page !== "review" && route.task !== null;
-    if (closingTask && (history.state as RouteState | null)?.routeFrom === search) {
-      history.back();
-    } else if (search !== location.search) {
-      const state: RouteState = { ...entryState(), routeFrom: location.search };
-      history.pushState(state, "", `${location.pathname}${search}${location.hash}`);
+    // Compared with the address shown, not `route` or `location`: a second call for the same change
+    // before the next render (a click beside the timeline's bars both clicks its pane and lets go
+    // of the bar) finds the move made already, instead of going back once more and leaving the page.
+    if (search !== shown.current) {
+      const closingTask = next.page !== "review" && next.task === null && route.page !== "review" && route.task !== null;
+      if (closingTask && (history.state as RouteState | null)?.routeFrom === search) {
+        history.back();
+      } else {
+        const state: RouteState = { ...entryState(), routeFrom: location.search };
+        history.pushState(state, "", `${location.pathname}${search}${location.hash}`);
+      }
+      shown.current = search;
     }
-    shown.current = search;
     setRoute(next);
   };
   return [route, navigate];
