@@ -1177,7 +1177,9 @@ const sectionItems = "flex flex-col gap-0.5 pl-5";
 
 /**
  * The heading of a chat list section with how many it lists, which opens and folds the section.
- * Every section's heading lines up, and its items sit further in than its label (`sectionItems`).
+ * Its fold button takes the row up to the buttons at its end, so a click or tap anywhere there
+ * opens or folds it the way a listed place opens from anywhere on its row. Every section's heading
+ * lines up, and its items sit further in than its label (`sectionItems`).
  * At its end are the unread messages of everything the section lists, only while it is folded
  * (open, each listed place shows its own), and a button that marks them all read; the `children`
  * go after them.
@@ -1200,12 +1202,12 @@ function SectionHeading({
   const m = useMessages();
   const markRead = useMarkChatPlacesRead();
   return (
-    <div className="flex min-h-7 items-center gap-1 px-2 pb-1">
-      <h3 className="text-xs font-medium text-muted-foreground">
+    <div className="flex min-h-7 items-stretch gap-1 px-2 pb-1">
+      <h3 className="flex min-w-0 flex-1 text-xs font-medium text-muted-foreground">
         <button
           type="button"
           aria-expanded={open}
-          className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+          className="-mx-1 flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1 text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           onClick={onToggle}
         >
           <ChevronDown aria-hidden className={cn("size-3 transition-transform", !open && "-rotate-90")} />
