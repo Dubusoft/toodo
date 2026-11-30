@@ -68,6 +68,7 @@ export const chat = {
   deleteNamedChannel: (channel: string) => `Delete #${channel}`,
   muteChannel: (channel: string) => `Turn off notifications for #${channel}`,
   unmuteChannel: (channel: string) => `Turn on notifications for #${channel}`,
+  notificationsFailed: (channel: string, error: string) => `The notifications of #${channel} could not be changed: ${error}`,
   inChannel: (channel: string) => `in #${channel}`,
   inChannelWithTask: "{channel} · {task}",
   taskLink: (id: number) => `task #${id}`,

@@ -204,13 +204,30 @@ export function useCreateChatChannel() {
   });
 }
 
-/** Renames a channel or turns its notifications on or off. */
+/**
+ * Renames a channel or turns its notifications on or off. A notification switch shows in the
+ * cached channel list at once, so the bell and the list's mark turn with the click, and a refused
+ * one turns back; the list is refetched once the server answers, so it settles on the server's.
+ */
 export function useUpdateChatChannel() {
   const queryClient = useQueryClient();
+  const showPush = (id: ChatChannelId, push: boolean) =>
+    queryClient.setQueryData<ChatChannel[]>(queryKeys.chatChannels, (list) =>
+      list?.map((channel) => (channel.id === id ? { ...channel, push } : channel)),
+    );
   return useMutation({
     mutationFn: ({ id, edit }: { id: ChatChannelId; edit: ChatChannelEdit }) =>
       unwrap(commands.updateChatChannel(id, edit)),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.chatChannels }),
+    onMutate: async ({ id, edit }) => {
+      if (edit.push == null) return;
+      // A refetch on its way predates the switch; a first load has nothing to fall back to.
+      await queryClient.cancelQueries({ queryKey: queryKeys.chatChannels, predicate: (query) => query.state.data !== undefined });
+      showPush(id, edit.push);
+    },
+    onError: (_error, { id, edit }) => {
+      if (edit.push != null) showPush(id, !edit.push);
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.chatChannels }),
   });
 }
 

@@ -757,15 +757,33 @@ describe("Chat", () => {
     expect(screen.queryByRole("list", { name: "Search results" })).not.toBeInTheDocument();
   });
 
-  it("turns a channel's notifications off from its bell", async () => {
+  it("turns a channel's bell and its mark in the list at once, before the server saves it", async () => {
     serve([]);
-    mocked.updateChatChannel.mockResolvedValue({ status: "ok", data: channel(1, "general", { push: false }) });
+    mocked.updateChatChannel.mockReturnValue(new Promise(() => {}));
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
     fireEvent.click(await screen.findByRole("button", { name: "Turn off notifications for #general" }));
 
-    await waitFor(() => expect(mocked.updateChatChannel).toHaveBeenCalledWith(1, { push: false }));
+    expect(await screen.findByRole("button", { name: "Turn on notifications for #general" })).toHaveAttribute("aria-pressed", "false");
+    expect(within(screen.getByRole("list", { name: "Channels" })).getByLabelText("Notifications off")).toBeInTheDocument();
+    expect(mocked.updateChatChannel).toHaveBeenCalledWith(1, { push: false });
+  });
+
+  it("turns a channel's bell back and says so when the server refuses the change", async () => {
+    serve([]);
+    mocked.updateChatChannel.mockResolvedValue({
+      status: "error",
+      error: { kind: "internal", code: "internal", message: "database is locked" },
+    });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Turn off notifications for #general" }));
+
+    expect(await screen.findByText(/The notifications of #general could not be changed/)).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("button", { name: "Turn off notifications for #general" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(screen.getByRole("list", { name: "Channels" })).queryByLabelText("Notifications off")).not.toBeInTheDocument();
   });
 
   it("renames a channel and deletes it after asking, but never offers to delete the default room", async () => {

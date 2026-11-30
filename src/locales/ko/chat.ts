@@ -69,6 +69,7 @@ export const chat: Partial<Messages["chat"]> = {
   deleteNamedChannel: (channel) => `#${channel} 삭제`,
   muteChannel: (channel) => `#${channel} 알림 끄기`,
   unmuteChannel: (channel) => `#${channel} 알림 켜기`,
+  notificationsFailed: (channel, error) => `#${channel} 알림 설정을 바꾸지 못했습니다: ${error}`,
   inChannel: (channel) => `#${channel} 채널`,
   inChannelWithTask: "{channel} · {task}",
   taskLink: (id) => `태스크 #${id}`,
