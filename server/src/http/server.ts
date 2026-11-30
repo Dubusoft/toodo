@@ -45,6 +45,9 @@ export type RouterOptions = {
   readonly machineJobs?: machines.MachineJobFeed;
   /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
   readonly remote?: remote.RemoteBridge;
+  /** The host's status for `/api/host` behind the gate, where relayed requests reach it: the host's
+   * main port answers that path itself before the core. Without it `/api/host` is 404. */
+  readonly hostStatus?: () => unknown;
   /** What the sign-in commands name: the file holding the web token and the main port's
    * address on loopback, known once the server listens. */
   readonly signIn: { readonly webTokenFile: string; readonly origin: () => string };
@@ -147,6 +150,7 @@ export function createHandler(options: RouterOptions): Handler {
   const machineBridge = options.machines ?? null;
   const machineJobs = options.machineJobs ?? new machines.MachineJobFeed();
   const remoteBridge = options.remote ?? null;
+  const hostStatus = options.hostStatus ?? null;
 
   // Routes behind the gate, by method and path pattern.
   const routes: Array<[string, RegExp, ApiRoute]> = [
@@ -179,6 +183,7 @@ export function createHandler(options: RouterOptions): Handler {
       const decoded = segment(label!);
       return decoded === null ? NOT_FOUND() : machines.config(machineBridge, decoded);
     }],
+    ["GET", /^\/api\/host$/, () => hostStatus === null ? NOT_FOUND() : Response.json(hostStatus())],
     ["GET", /^\/api\/remote$/, () => remote.state(remoteBridge)],
     ["POST", /^\/api\/remote$/, (request, caller, _params, connection) => remote.change(remoteBridge, caller, connection.local, request)],
     ["GET", /^\/api\/dori\/config$/, () => doriConfig?.get() ?? NOT_FOUND()],

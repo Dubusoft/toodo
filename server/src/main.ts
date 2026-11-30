@@ -141,6 +141,8 @@ export type CoreOptions = {
   readonly machines?: MachineBridge;
   readonly doriConfig?: DoriConfigStore;
   readonly remote?: RemoteBridge;
+  /** The host's status, served on `/api/host` to relayed requests. */
+  readonly hostStatus?: () => unknown;
 };
 
 export async function openCore(config: Config, options: CoreOptions = {}): Promise<Core> {
@@ -194,6 +196,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
+    ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: { webTokenFile: webTokenPath, origin: () => origin },
   });
   return {
