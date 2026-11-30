@@ -89,6 +89,23 @@ test("Google sign-in creates an account with a protected session, which logout r
   expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
 });
 
+test("the app built for the relay logs the browser out of its account, and may read the answer", async () => {
+  using f = fixture();
+  const cookie = await f.signUp();
+  const reply = await f.post("/account/logout", undefined, { ...cookie, Origin: RELAY_APP });
+  expect(reply.status).toBe(200);
+  expect(reply.headers.get("Access-Control-Allow-Origin")).toBe(RELAY_APP);
+  expect(reply.headers.get("Access-Control-Allow-Credentials")).toBe("true");
+  expect(reply.headers.get("Set-Cookie")).toContain("Max-Age=0");
+  expect((await f.request("/account", { headers: cookie })).status).toBe(401);
+  expect(await opens(f, cookie)).toBe(`${origin}/account/?mode=signin`);
+  // A browser whose session already ended is logged out all the same.
+  expect((await f.post("/account/logout", undefined, { Origin: RELAY_APP })).status).toBe(200);
+  const own = await f.post("/account/logout", undefined, cookie);
+  expect(own.status).toBe(200);
+  expect(own.headers.get("Access-Control-Allow-Origin")).toBeNull();
+});
+
 test("the session endpoint answers signed out too and lists only configured providers", async () => {
   using f = fixture();
   const signedOut = await f.request("/account/session");

@@ -31,6 +31,11 @@ export type LinkCodeReply = { readonly linkCode: string; readonly expiresAt: num
  * the browser a device token, so signing in to the account is all a browser needs. */
 export const ACCOUNT_OPEN_PATH = "/api/v1/account/open";
 
+/** `POST /api/v1/account/logout`: ends the browser's account session and expires its cookie, signed in or not. Besides
+ * toodo.dev's own pages, the app at `RELAY_APP` may call it with its cookie (both are on toodo.dev), since logging out
+ * there must end the account sign-in that opened it. */
+export const ACCOUNT_LOGOUT_PATH = "/api/v1/account/logout";
+
 /** `POST /api/v1/relay/grant` with the machine token as a bearer token: uses up a grant issued to the account that
  * holds this machine's handle for this machine's host id; 403 for any other grant. */
 export type GrantRedeem = { readonly grant: string };

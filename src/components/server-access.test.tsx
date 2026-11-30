@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerAccess } from "@/components/server-access";
 import { guessDeviceLabel } from "@/web/devices";
@@ -169,6 +169,69 @@ describe("ServerAccess", () => {
 
     expect(await screen.findByText("macos approves 8M3N-0RYE-5VSC")).toBeInTheDocument();
     expect(started(server)[1]).toEqual({ label: "Work laptop", scope: "read", expiresInDays: null });
+  });
+});
+
+describe("ServerAccess opened from a toodo.dev sign-in", () => {
+  const grant = "a".repeat(64);
+
+  /** The sign-in screen's module as a page of the relay app opened with a grant loads it, after `before` ran. */
+  async function openedWithGrant(before: () => void) {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    relay.grant = grant;
+    vi.resetModules();
+    before();
+    const { ServerAccess: Access } = await import("@/components/server-access");
+    const session = await import("@/web/session");
+    render(
+      <Access>
+        <p>App</p>
+      </Access>,
+    );
+    return session;
+  }
+
+  /** A server that answers a sign-in with the account's grant, and the sign-in by command. */
+  function accountServer() {
+    const commands = fakeServer("waiting");
+    return vi.fn(async (path: string, init: RequestInit = {}) =>
+      path === "/api/sign-in/account" ? reply(201, { token: deviceToken }) : commands(path, init));
+  }
+  const traded = (server: ReturnType<typeof accountServer>) => server.mock.calls.filter(([path]) => path === "/api/sign-in/account");
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    relay.host = null;
+    relay.grant = null;
+  });
+
+  it("signs a browser that was signed out in with the grant", async () => {
+    const server = accountServer();
+    vi.stubGlobal("fetch", server);
+    const session = await openedWithGrant(() => {});
+
+    expect(await screen.findByText("App")).toBeInTheDocument();
+    expect(session.getToken()).toBe(deviceToken);
+    expect(JSON.parse(String(traded(server)[0]?.[1]?.body))).toMatchObject({ grant });
+  });
+
+  it("drops the grant of a page opened signed in, so logging out there stays signed out", async () => {
+    const server = accountServer();
+    vi.stubGlobal("fetch", server);
+    const session = await openedWithGrant(() => localStorage.setItem("toodo-server-token", "s".repeat(64)));
+    expect(screen.getByText("App")).toBeInTheDocument();
+
+    act(() => session.forgetToken());
+
+    expect(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
+    expect(screen.queryByText("App")).toBeNull();
+    expect(screen.queryByText(/Signing in with your toodo.dev account/)).toBeNull();
+    expect(traded(server)).toEqual([]);
+    expect(session.getToken()).toBeNull();
   });
 });
 
