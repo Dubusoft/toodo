@@ -1,39 +1,29 @@
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Bot, Laptop, Monitor, Plus, Server, Trash2 } from "lucide-react";
-import { IconButton } from "@/components/button";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Button, IconButton } from "@/components/button";
 import { MoreMenu } from "@/components/more-menu";
 import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
-import { MachineStateIcon } from "@/components/machine-state";
+import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";
 import type { Task, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { useMessages } from "@/lib/i18n";
+import { HOST_MACHINE, MACHINE_NAME_LIMIT } from "@/lib/machines";
+import { useNarrow } from "@/lib/narrow";
 import { useTasks } from "@/lib/queries";
 import { toneChip, toneText } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
-import { useRevokeMachine } from "@/web/machines";
+import { useRenameMachine, useRevokeMachine, useSavedMachineNames } from "@/web/machines";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 /** Dori's name for the runner on the host it runs on, which is the Toodo server's host. */
-const SERVER_RUNNER = "local";
-
-/**
- * Whether a page at `hostname` was opened on the server's own host: only a loopback address
- * says so for sure, since a proxy in front of the main listener can make every peer look local.
- */
-export function onServerHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1");
-  return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
-}
-
-/** The server machine's name: Local when this page was opened on its host, Server otherwise. */
-function useServerName(): string {
-  const t = useMessages().app.machines;
-  return onServerHost(location.hostname) ? t.local : t.server;
-}
+const SERVER_RUNNER = HOST_MACHINE;
 
 /**
  * The icon of the machine `label`: the server's host is a server, or a laptop when this page was
@@ -225,7 +215,7 @@ export function MachineSelector({
   size?: "sm" | "md";
 }) {
   const t = useMessages().app.workspace;
-  const serverName = useServerName();
+  const machineName = useMachineName();
   const { snapshot } = useSupervisorStatus(true, { watch: false });
   const labels = [SERVER_RUNNER];
   for (const { label } of snapshot?.machines ?? []) if (!labels.includes(label)) labels.push(label);
@@ -239,7 +229,7 @@ export function MachineSelector({
         { value: NO_MACHINE, label: t.noMachine },
         ...labels.map((label) => ({
           value: label,
-          label: label === SERVER_RUNNER ? serverName : label,
+          label: machineName(label, snapshot?.machines?.find((machine) => machine.label === label)),
           icon: <MachineIcon label={label} />,
         })),
       ]}
@@ -284,51 +274,126 @@ function RowButtons({ children }: { children: ReactNode }) {
 }
 
 /**
- * An added machine's menu, offering to remove it: refused, saying so, while a lane that is not
- * closed runs there, and otherwise confirmed first. Its workspaces then move to Machine not set.
+ * A machine's menu: Rename gives it a name of its own, shown in place of its label here and in
+ * Dori, and Remove, for an added machine only, removes it: refused, saying so, while a lane that
+ * is not closed runs there, and otherwise confirmed first. Its workspaces then move to Machine not set.
  */
-function MachineMenu({ label, lanes }: { label: string; lanes: readonly SupervisorLane[] }) {
+function MachineMenu({ label, name, custom, lanes, removable }: {
+  label: string;
+  /** The name shown for it. */
+  name: string;
+  /** The name the owner gave it, "" when it has none. */
+  custom: string;
+  lanes: readonly SupervisorLane[];
+  removable: boolean;
+}) {
   const m = useMessages();
   const t = m.app.machines;
   const revoke = useRevokeMachine();
-  const [confirming, setConfirming] = useState(false);
+  const [open, setOpen] = useState<"rename" | "remove" | null>(null);
   const running = lanes.filter((lane) => laneStatus(lane) !== "closed").length;
-  const close = () => !revoke.isPending && setConfirming(false);
+  const close = () => !revoke.isPending && setOpen(null);
   return (
     <>
       <MoreMenu
-        label={t.more(label)}
+        label={t.more(name)}
         variant="ghost"
         className={ROW_BUTTON}
-        actions={[{
-          key: "remove",
-          label: running > 0 ? t.removeBlocked(running) : t.remove,
-          ariaLabel: t.removeName(label),
-          title: running > 0 ? t.removeRefused(label, running) : undefined,
-          disabled: running > 0,
-          icon: <Trash2 />,
-          destructive: true,
-          changesData: true,
-          onSelect: () => {
-            revoke.reset();
-            setConfirming(true);
+        actions={[
+          {
+            key: "rename",
+            label: t.rename,
+            ariaLabel: t.renameName(name),
+            icon: <Pencil />,
+            changesData: true,
+            onSelect: () => setOpen("rename"),
           },
-        }]}
+          ...(removable ? [{
+            key: "remove",
+            label: running > 0 ? t.removeBlocked(running) : t.remove,
+            ariaLabel: t.removeName(name),
+            title: running > 0 ? t.removeRefused(name, running) : undefined,
+            disabled: running > 0,
+            icon: <Trash2 />,
+            destructive: true,
+            changesData: true,
+            onSelect: () => {
+              revoke.reset();
+              setOpen("remove");
+            },
+          }] : []),
+        ]}
       />
-      {confirming && (
+      {open === "rename" && <RenameMachineDialog label={label} name={name} custom={custom} onClose={() => setOpen(null)} />}
+      {open === "remove" && (
         <AlertDialog
           isOpen
-          onOpenChange={(open) => !open && close()}
-          title={t.removeTitle(label)}
-          description={revoke.error?.message ?? t.removeQuestion(label)}
+          onOpenChange={(isOpen) => !isOpen && close()}
+          title={t.removeTitle(name)}
+          description={revoke.error?.message ?? t.removeQuestion(name)}
           actionLabel={revoke.isPending ? t.removing : t.remove}
           actionVariant="destructive"
           cancelLabel={m.common.cancel}
           isActionLoading={revoke.isPending}
-          onAction={() => revoke.mutate(label, { onSuccess: () => setConfirming(false) })}
+          onAction={() => revoke.mutate(label, { onSuccess: () => setOpen(null) })}
         />
       )}
     </>
+  );
+}
+
+/**
+ * Renames machine `label`, shown as `name`: the field holds the name the owner gave it (`custom`), and saved empty, the
+ * machine goes back to its label (the server to Local or Server). Its label stays, so its lanes and workspaces keep it.
+ */
+function RenameMachineDialog({ label, name, custom, onClose }: { label: string; name: string; custom: string; onClose: () => void }) {
+  const m = useMessages();
+  const t = m.app.machines;
+  const rename = useRenameMachine();
+  const narrow = useNarrow();
+  const [value, setValue] = useState(custom);
+  const busy = rename.isPending;
+  const close = () => {
+    if (!busy) onClose();
+  };
+  useCloseOnBack(true, close);
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    rename.mutate({ machine: label, name: value.trim() }, { onSuccess: onClose });
+  };
+  return (
+    <Dialog isOpen onOpenChange={(isOpen) => !isOpen && close()} purpose="form" variant={narrow ? "fullscreen" : "standard"} width={448}>
+      <DialogHeader title={t.renameTitle(name)} onOpenChange={busy ? undefined : (isOpen) => !isOpen && close()} />
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-4">
+          <TextInput
+            label={t.nameLabel}
+            description={t.nameHint(label)}
+            placeholder={label === SERVER_RUNNER ? undefined : label}
+            hasSpellCheck={false}
+            value={value}
+            onChange={setValue}
+            hasAutoFocus
+          />
+          {rename.isError && (
+            <p role="alert" className="text-xs break-words text-destructive">
+              {rename.error.message}
+            </p>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2 border-t pt-3">
+          <Button variant="ghost" label={m.common.cancel} isDisabled={busy} onClick={close} />
+          <Button
+            type="submit"
+            variant="primary"
+            className="ml-auto"
+            changesData
+            label={busy ? t.renaming : m.common.save}
+            isDisabled={busy || [...value.trim()].length > MACHINE_NAME_LIMIT}
+          />
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
@@ -363,7 +428,8 @@ export function MachineTree({
   const { snapshot } = useSupervisorStatus(true, { watch: false });
   const tasks = useTasks(snapshot?.lanes.map((lane) => lane.task as TaskId | null) ?? []);
   const now = useNow();
-  const serverName = useServerName();
+  const machineName = useMachineName();
+  const savedName = useSavedMachineNames();
   const byId = new Map((tasks.data ?? []).map((task) => [task.id, task]));
   const tree = machineTree(snapshot, byId, workspaces);
 
@@ -376,7 +442,7 @@ export function MachineTree({
       )}
       <ul className="flex flex-col gap-3">
         {tree.machines.map((node) => {
-          const name = node.label === SERVER_RUNNER ? serverName : node.label;
+          const name = machineName(node.label, node.machine);
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
               <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5 max-md:gap-1">
@@ -392,9 +458,15 @@ export function MachineTree({
                 />
                 <RowButtons>
                   <AddWorkspaceButton name={name} machine={node.label} onAdd={onAddWorkspace} />
-                  {/* The server's own machine is always listed; only an added machine, a runner, can be removed. */}
-                  {node.label !== SERVER_RUNNER && node.machine !== null && (
-                    <MachineMenu label={node.label} lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []} />
+                  {/* The server's own machine is always listed and can be renamed; only an added machine, a runner, can be removed. */}
+                  {(node.label === SERVER_RUNNER || node.machine !== null) && (
+                    <MachineMenu
+                      label={node.label}
+                      name={name}
+                      custom={savedName(node.label, node.machine?.name) ?? ""}
+                      lanes={snapshot?.lanes.filter((lane) => lane.machine === node.label) ?? []}
+                      removable={node.label !== SERVER_RUNNER}
+                    />
                   )}
                 </RowButtons>
               </div>

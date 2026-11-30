@@ -228,6 +228,13 @@ export const app: Partial<Messages["app"]> = {
     addUnassignedWorkspace: "머신 없이 워크스페이스 추가",
     noMachine: "머신 미지정",
     more: (name) => `${name} 더 보기`,
+    rename: "이름 바꾸기",
+    renameName: (name) => `머신 ${name} 이름 바꾸기`,
+    renameTitle: (name) => `${name} 이름 바꾸기`,
+    nameLabel: "이름",
+    nameHint: (label) =>
+      `여기와 도리가 이 이름으로 부르고, 도리에게 머신을 말할 때도 쓸 수 있습니다. ID는 ${label} 그대로라 레인과 워크스페이스는 영향을 받지 않습니다. 비워 두면 기본 이름으로 돌아갑니다.`,
+    renaming: "저장 중...",
     remove: "머신 제거",
     removeName: (name) => `머신 ${name} 제거`,
     removeTitle: (name) => `${name}을(를) 제거할까요?`,

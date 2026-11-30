@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
-import { MachineStateIcon } from "@/components/machine-state";
+import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { TaskId } from "@/lib/bindings";
@@ -73,6 +73,7 @@ export function LaneView({
   const m = useMessages();
   const t = m.details.lane;
   const now = useNow();
+  const machineName = useMachineName();
   if (snapshot === null) {
     return (
       <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
@@ -106,7 +107,7 @@ export function LaneView({
       </div>
       <dl className="flex flex-col gap-1 text-xs">
         <Fact label={t.machine}>
-          {lane.machine}
+          {machineName(lane.machine, machine)}
           {machine && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" />}
         </Fact>
         {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}

@@ -11,6 +11,7 @@ import { isIPv4 } from "node:net";
 import { networkInterfaces } from "node:os";
 import {
   MACHINE_JOB_EVENT,
+  MACHINE_NAME_LIMIT,
   MACHINE_OPS,
   MACHINE_TOOLS,
   type MachineJob,
@@ -72,6 +73,11 @@ export function parseMachineRequest(value: unknown): MachineRequest | null {
         : null;
     case "cancel":
       return isName(value.job) ? { op, job: value.job } : null;
+    case "rename":
+      // The supervisor counts characters; a character is at most two UTF-16 code units, which bounds it here.
+      return isName(value.machine) && typeof value.name === "string" && value.name.length <= MACHINE_NAME_LIMIT * 2
+        ? { op, machine: value.machine, name: value.name }
+        : null;
     case "precheck":
     case "add-ssh":
       return isName(value.target) && typeof value.label === "string" && value.label.length <= 64

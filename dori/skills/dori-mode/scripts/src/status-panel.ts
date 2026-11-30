@@ -46,6 +46,7 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
   const known = (n: number | undefined): n is number => n !== undefined && n >= 0;
   return {
     label: runner.label,
+    ...(runner.name ? { name: runner.name } : {}),
     state: runner.state,
     version: runner.version ?? null,
     sample: !m ? null : {

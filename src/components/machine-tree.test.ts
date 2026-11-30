@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { machineTree, onServerHost } from "@/components/machine-tree";
+import { onServerHost } from "@/components/machine-state";
+import { machineTree } from "@/components/machine-tree";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
