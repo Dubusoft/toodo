@@ -15,50 +15,18 @@ import type { D1 } from "./store.ts";
 
 type Env = OAuthConfig & {
   readonly DB: D1;
-  readonly ASSETS: Pick<Fetcher, "fetch">;
   readonly REMOTE_SUFFIX: string;
   readonly ADMIN_TOKEN?: string;
 };
 
 /**
- * `/`: a signed-in account whose handle is online goes to its own Toodo on the app; everyone else, and `/?home`, gets the
- * landing page. The answer depends on the session cookie, so caches keep it per browser.
+ * `GET /api/v1/account/open?host=<hostId>`, a link the app's sign-in screen follows: the account's machine at that host
+ * id, opened with a grant that signs the browser in there. Without `host`, the header's Open Toodo, it lands where a
+ * sign-in does: the primary machine while the handle is online, else the account page. A browser not signed in goes to
+ * sign in first, which opens the primary machine the same way; a host id the account does not hold goes to the account
+ * page.
  */
-async function home(request: Request, env: Env, store: Store, handles: Handles): Promise<Response> {
-  const cookie = signedIn(request);
-  let headers = new Headers();
-  if (cookie && (request.method === "GET" || request.method === "HEAD") && !new URL(request.url).searchParams.has("home")) {
-    try {
-      const user = await session(store, request);
-      headers = await renew(store, request);
-      const address = await handles.home(user.id);
-      if (address) {
-        headers.set("Location", address);
-        headers.set("Cache-Control", "no-store");
-        headers.set("Vary", "Cookie");
-        return new Response(null, { status: 302, headers });
-      }
-    } catch (error) { // no-excuse-ok: catch (the landing page answers even when the session or the handle cannot be checked)
-      if (!(error instanceof ApiError && error.code === "unauthorized")) {
-        console.error(`home: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
-      }
-    }
-  }
-  const page = await env.ASSETS.fetch(request);
-  const reply = new Headers(page.headers);
-  reply.append("Vary", "Cookie");
-  if (cookie) reply.set("Cache-Control", "private, no-cache");
-  const renewal = headers.get("Set-Cookie");
-  if (renewal) reply.append("Set-Cookie", renewal);
-  return new Response(page.body, { status: page.status, statusText: page.statusText, headers: reply });
-}
-
-/**
- * `GET /api/v1/account/open?host=<hostId>`, a link the app's sign-in screen and the account menu follow: the account's
- * machine at that host id, opened with a grant that signs the browser in there. A browser not signed in goes to sign
- * in first, which opens the primary machine the same way; a host id the account does not hold goes to the account page.
- */
-async function openHost(store: Store, request: Request, env: Env): Promise<Response> {
+async function openHost(store: Store, handles: Handles, request: Request, env: Env): Promise<Response> {
   let user: User;
   try {
     user = await session(store, request);
@@ -66,8 +34,11 @@ async function openHost(store: Store, request: Request, env: Env): Promise<Respo
     if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
     return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin`);
   }
-  const link = await grantLink(store, user.id, new URL(request.url).searchParams.get("host") ?? "");
-  return seeOther(link ?? `${env.SERVICE_ORIGIN}/account/?error=machine`, await renew(store, request));
+  const host = new URL(request.url).searchParams.get("host");
+  const link = host === null
+    ? await handles.home(user.id) ?? `${env.SERVICE_ORIGIN}/account/`
+    : await grantLink(store, user.id, host) ?? `${env.SERVICE_ORIGIN}/account/?error=machine`;
+  return seeOther(link, await renew(store, request));
 }
 
 function seeOther(location: string, headers = new Headers()): Response {
@@ -106,7 +77,6 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
         const path = new URL(request.url).pathname;
         const store = new Store(env.DB, now);
         const handles = new Handles(store);
-        if (path === "/") return await home(request, env, store, handles);
         if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
         const route = path.slice("/api/v1".length);
         const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
@@ -130,7 +100,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           case "GET /account/session":
             return await accountSession(store, handles, request, env);
           case "GET /account/open":
-            return await openHost(store, request, env);
+            return await openHost(store, handles, request, env);
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);

@@ -3,7 +3,7 @@ import { expect, spyOn, test } from "bun:test";
 import { HANDLE_PATTERN, RELAY_APP } from "../../src/lib/remote-access.ts";
 import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
 import { handleBase } from "./handles.ts";
-import { admin, fixture, landing, migrations, origin } from "./test-fixture.ts";
+import { admin, fixture, migrations, origin } from "./test-fixture.ts";
 
 type Fixture = ReturnType<typeof fixture>;
 const adminHeader = { Authorization: `Bearer ${admin}` };
@@ -26,8 +26,10 @@ async function authorize(f: Fixture, cookie: Record<string, string>) {
 const accountOf = async (f: Fixture, cookie: Record<string, string>) =>
   (await f.request("/account", { headers: cookie })).json<AccountReply>();
 
-/** Where a signed-in visit to `/` goes: the app at a host's relay link, or null for the landing page. */
-const opens = async (f: Fixture, cookie: Record<string, string>) => (await f.page("/", cookie)).headers.get("Location");
+/** Where the header's Open Toodo goes: the app at a host's relay link, or the account page. */
+const opens = async (f: Fixture, headers: Record<string, string>) =>
+  (await f.request("/account/open", { headers })).headers.get("Location");
+const accountPage = `${origin}/account/`;
 /** The app's link to a host with the one-time grant that signs the browser in there. */
 const appLink = (hostId: string) => new RegExp(`^${RELAY_APP.replaceAll(".", "\\.")}/#host=${hostId}&grant=[0-9a-f]{64}$`);
 
@@ -306,34 +308,28 @@ test("the unsuffixed-handles migration renames a suffixed handle to its free bas
   db.close();
 });
 
-test("the home page sends a signed-in account to its online handle and shows the landing page otherwise", async () => {
+test("Open Toodo lands where a sign-in does, and a browser without a session signs in first", async () => {
   using f = fixture();
-  const landed = async (response: Response, cached: string) => {
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Vary")).toContain("Cookie");
-    expect(response.headers.get("Cache-Control")).toBe(cached);
-    expect(await response.text()).toBe(landing);
-  };
-  await landed(await f.page("/"), "public, max-age=0, must-revalidate");
+  const signIn = `${origin}/account/?mode=signin`;
+  expect(await opens(f, {})).toBe(signIn);
   const { cookie, handle, auth } = await machine(f);
-  await landed(await f.page("/", cookie), "private, no-cache");
   expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ handle, machine: "Workshop", online: false }] });
+  expect(await opens(f, cookie)).toBe(accountPage);
   expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
-  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ online: true }] });
-  const redirect = await f.page("/", cookie);
-  expect(redirect.status).toBe(302);
-  expect(redirect.headers.get("Location")).toMatch(appLink(hostA));
-  expect(redirect.headers.get("Cache-Control")).toBe("no-store");
-  expect(redirect.headers.get("Vary")).toBe("Cookie");
-  await landed(await f.page("/?home", cookie), "private, no-cache");
+  const open = await f.request("/account/open", { headers: cookie });
+  expect(open.status).toBe(303);
+  expect(open.headers.get("Location")).toMatch(appLink(hostA));
+  expect(open.headers.get("Cache-Control")).toBe("no-store");
   expect((await f.post("/remote/disable", undefined, auth)).status).toBe(200);
-  await landed(await f.page("/", cookie), "private, no-cache");
+  expect(await opens(f, cookie)).toBe(accountPage);
   expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>())
     .toMatchObject({ account: { handles: [{ online: false }] } });
-  await landed(await f.page("/", { Cookie: `__Host-toodo_session=${"0".repeat(64)}` }), "private, no-cache");
+  expect(await opens(f, { Cookie: `__Host-toodo_session=${"0".repeat(64)}` })).toBe(signIn);
   expect((await f.post("/account/logout", undefined, cookie)).status).toBe(200);
-  await landed(await f.page("/", cookie), "private, no-cache");
+  expect(await opens(f, cookie)).toBe(signIn);
+  expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>())
+    .toMatchObject({ account: null });
 });
 
 test("a session in use slides to 30 days from its last day of use", async () => {
@@ -344,10 +340,10 @@ test("a session in use slides to 30 days from its last day of use", async () => 
   const renewed = (await f.request("/account", { headers: cookie })).headers.get("Set-Cookie");
   expect(renewed).toBe(`${cookie.Cookie}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`);
   f.advance(29 * 86400);
-  expect((await f.page("/", cookie)).headers.get("Set-Cookie")).toBe(renewed);
+  expect((await f.request("/account/session", { headers: cookie })).headers.get("Set-Cookie")).toBe(renewed);
   f.advance(30 * 86400);
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
-  expect((await f.page("/", cookie)).headers.get("Set-Cookie")).toBeNull();
+  expect((await f.request("/account/session", { headers: cookie })).headers.get("Set-Cookie")).toBeNull();
 });
 
 test("sign-in starts are limited per address", async () => {
@@ -447,12 +443,12 @@ test("denied and expired device requests cannot be approved", async () => {
 test("a sign-in opens the primary machine's relay host id while remote access is on", async () => {
   using f = fixture();
   const { cookie, handle, auth } = await machine(f);
-  expect(await opens(f, cookie)).toBeNull();
+  expect(await opens(f, cookie)).toBe(accountPage);
   const enabled = await f.post("/remote/enable", {}, auth);
   // `hostname` stays in the reply for hosts installed before the handle's address was removed.
   expect(await enabled.json()).toEqual({ handle, hostname: `${handle}.toodo.dev`, primary: true, connector: null });
   // On, but the machine has not uplinked to the relay yet.
-  expect(await opens(f, cookie)).toBeNull();
+  expect(await opens(f, cookie)).toBe(accountPage);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
   expect(await opens(f, cookie)).toMatch(appLink(hostA));
   // A host that ran a connector still sends its port; enabling again changes nothing.
@@ -475,7 +471,7 @@ test.each(["disable", "forget", "release", "suspend"] as const)("%s turns remote
     ? f.post(`/admin/handles/${handle}/suspend`, { reason: "Abuse report" }, adminHeader)
     : f.post(`/remote/${action}`, undefined, auth));
   expect(response.status).toBe(200);
-  expect(await opens(f, cookie)).toBeNull();
+  expect(await opens(f, cookie)).toBe(accountPage);
   const remote = await f.request("/remote", { headers: auth });
   if (action === "forget" || action === "release") {
     expect(remote.status).toBe(401);

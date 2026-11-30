@@ -4,11 +4,10 @@ The `toodo-dev` Cloudflare Worker serves the landing, account, privacy, and devi
 approval pages from `public/`, with no frontend build. Accounts sign in with Google or
 Apple (`src/oauth.ts`), and a sign-in lands on `https://app.toodo.dev/#host=<hostId>` of the
 handle's primary machine while remote access is on there and that machine has uplinked to
-the relay, else on the account page; the header shows Sign in and Sign up, or the account's menu. Requests under `/api/*` and for `/` go to
-`src/worker.ts`: `/` sends such a signed-in account to the same link,
-and serves the landing page through the `ASSETS` binding otherwise (`/?home` always
-shows it). The `DB` binding uses the `toodo-remote` D1 database, with migrations
-in `migrations/`.
+the relay, else on the account page. The landing page `/` shows to everyone; its header
+shows Sign in and Sign up, or Sign out and Open Toodo once signed in, and Open Toodo
+lands where a sign-in does. Requests under `/api/*` go to `src/worker.ts`. The `DB`
+binding uses the `toodo-remote` D1 database, with migrations in `migrations/`.
 
 ## Preview locally
 
