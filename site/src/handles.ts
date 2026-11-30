@@ -4,7 +4,6 @@ import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
 import { registered } from "./store.ts";
 import type { HandleRow, Store } from "./store.ts";
-import type { Operation, Transport } from "./transport.ts";
 
 const reserved = new Set(`www api admin app mail r status docs blog toodo dubusoft support help login account connect
   assets auth billing cdn dashboard dev email ftp git localhost mcp media mx ns1 ns2 oauth postmaster remote
@@ -96,73 +95,53 @@ export async function ownedMachine(store: Store, name: string, id: number): Prom
 export function adminView(row: HandleRow): AdminHandleReply {
   return {
     handle: row.handle, hostname: row.hostname, status: row.status, enabled: row.enabled === 1,
-    quarantineUntil: row.quarantine_until, reason: row.reason, transport: row.transport,
+    quarantineUntil: row.quarantine_until, reason: row.reason,
   };
 }
 
 export class Handles {
-  constructor(readonly store: Store, readonly transport: Transport) {}
+  constructor(readonly store: Store) {}
 
-  private operation(row: HandleRow): Operation {
-    if (row.transport !== null && row.transport !== this.transport.kind) {
-      throw new ApiError("upstream", "This handle's transport is unavailable.");
-    }
-    const save: Operation["save"] = async ({ tunnelId, dnsId }) => {
-      await this.store.sql("UPDATE handles SET tunnel_id = ?, dns_id = ? WHERE handle = ?",
-        tunnelId, dnsId, row.handle).run();
-    };
-    return { handle: row.handle, hostname: row.hostname, resources: { tunnelId: row.tunnel_id, dnsId: row.dns_id }, save };
-  }
-
-  /** Serves the hostname from the primary machine; any other machine of the handle gets no connector. */
-  async enable(row: HandleRow, port: number, machine: Machine): Promise<EnableReply> {
+  /**
+   * Turns the hostname on from the primary machine: `https://<hostname>` then opens the web app built for the relay at
+   * that machine's relay host id. Any other machine of the handle changes nothing here; it is reached through the relay
+   * under its own host id. The reply keeps `connector: null` for hosts that still read a connector from it.
+   */
+  async enable(row: HandleRow, machine: Machine): Promise<EnableReply> {
     active(row);
-    if (!machine.primary) return { handle: row.handle, hostname: row.hostname, connector: null };
-    const operation = this.operation(row);
-    const { store } = this;
-    await store.sql("UPDATE handles SET transport = ? WHERE handle = ?", this.transport.kind, row.handle).run();
-    const connector = await this.transport.provision(operation, { port, previousPort: row.port });
-    const changes = [store.sql("UPDATE handles SET enabled = 1, port = ? WHERE handle = ?", port, row.handle)];
-    if (!row.enabled || row.port !== port) changes.push(store.audit(row.handle, "enable"));
-    await store.db.batch(changes);
-    return { handle: row.handle, hostname: row.hostname, connector };
+    if (machine.primary && !row.enabled) {
+      await this.store.db.batch([
+        this.store.sql("UPDATE handles SET enabled = 1 WHERE handle = ?", row.handle),
+        this.store.audit(row.handle, "enable"),
+      ]);
+    }
+    return { handle: row.handle, hostname: row.hostname, primary: machine.primary, connector: null };
   }
 
-  /** Takes the hostname's route down; only the primary machine's switch reaches the route. */
+  /** Turns the hostname off; only the primary machine's switch reaches it. */
   async disable(row: HandleRow, machine: Machine): Promise<void> {
-    if (!machine.primary) return;
-    const changes = await this.removeTransport(row);
-    if (row.transport) changes.push(this.store.audit(row.handle, "disable"));
-    if (changes.length) await this.store.db.batch(changes);
+    if (machine.primary && row.enabled) await this.store.db.batch(this.turnOff(row));
   }
 
   /**
-   * Signs one machine out of the handle. When it was the primary one its route goes with it, and the machine linked
-   * longest since becomes the primary; it takes the hostname the next time it turns remote access on.
+   * Signs one machine out of the handle. When it was the primary one the hostname goes off with it, and the machine
+   * linked longest since becomes the primary; it turns the hostname on the next time it turns remote access on.
    */
   async unlink(row: HandleRow, machine: Machine): Promise<void> {
     const { store } = this;
-    const changes = machine.primary ? await this.removeTransport(row) : [];
-    if (machine.primary && row.transport) changes.push(store.audit(row.handle, "disable", "Primary machine unlinked"));
+    const changes = machine.primary ? this.turnOff(row, "Primary machine unlinked") : [];
     changes.push(store.sql("DELETE FROM machine_links WHERE id = ?", machine.id));
     if (machine.primary) changes.push(this.promote(row.handle));
     await store.db.batch(changes);
   }
 
-  /**
-   * Makes another machine of the handle the one that serves the hostname: the old primary's route is taken down, and
-   * the new primary brings it up the next time it turns remote access on.
-   */
+  /** Makes another machine of the handle the one the hostname opens, from the next page load on. */
   async makePrimary(row: HandleRow, machine: Machine): Promise<void> {
     if (machine.primary) return;
-    const { store } = this;
-    const changes = await this.removeTransport(row);
-    if (row.transport) changes.push(store.audit(row.handle, "disable", "Primary machine changed"));
-    changes.push(
-      store.sql("UPDATE machine_links SET is_primary = 0 WHERE handle = ? AND is_primary = 1", row.handle),
-      store.sql("UPDATE machine_links SET is_primary = 1 WHERE id = ?", machine.id),
-    );
-    await store.db.batch(changes);
+    await this.store.db.batch([
+      this.store.sql("UPDATE machine_links SET is_primary = 0 WHERE handle = ? AND is_primary = 1", row.handle),
+      this.store.sql("UPDATE machine_links SET is_primary = 1 WHERE id = ?", machine.id),
+    ]);
   }
 
   /** Makes the earliest linked machine the primary one when the handle has none. */
@@ -172,17 +151,25 @@ export class Handles {
       AND NOT EXISTS (SELECT 1 FROM machine_links WHERE handle = ? AND is_primary = 1)`, name, name);
   }
 
-  private async removeTransport(row: HandleRow): Promise<D1PreparedStatement[]> {
-    if (!row.transport) return [];
-    await this.transport.teardown(this.operation(row));
-    return [this.store.sql(`UPDATE handles SET enabled = 0, transport = NULL, tunnel_id = NULL, dns_id = NULL, port = NULL
-      WHERE handle = ?`, row.handle)];
+  private turnOff(row: HandleRow, reason: string | null = null): D1PreparedStatement[] {
+    if (!row.enabled) return [];
+    return [this.store.sql("UPDATE handles SET enabled = 0 WHERE handle = ?", row.handle), this.store.audit(row.handle, "disable", reason)];
   }
 
-  /** Whether the handle's Toodo answers: remote access is on and the machine's connector is connected. */
+  /**
+   * The relay host id `https://<hostname>` opens: the primary machine's, while the handle is active, its hostname is on,
+   * and that machine has uplinked to the relay; otherwise null.
+   */
+  async host(row: HandleRow): Promise<string | null> {
+    if (row.status !== "active" || row.enabled !== 1) return null;
+    const primary = await this.store.sql("SELECT host_id FROM machine_links WHERE handle = ? AND is_primary = 1 AND token_hash IS NOT NULL",
+      row.handle).first<{ readonly host_id: string | null }>();
+    return primary?.host_id ?? null;
+  }
+
+  /** Whether the handle's address opens a host: see {@link host}. */
   async online(row: HandleRow): Promise<boolean> {
-    return row.status === "active" && row.enabled === 1 && row.transport === this.transport.kind
-      && await this.transport.online(this.operation(row));
+    return await this.host(row) !== null;
   }
 
   /** Where the account's own Toodo answers, `https://<hostname>/`, while its handle is online; otherwise null. */
@@ -194,9 +181,8 @@ export class Handles {
   async release(row: HandleRow): Promise<void> {
     const { store } = this;
     await store.db.batch([
-      ...await this.removeTransport(row),
       store.sql("DELETE FROM machine_links WHERE handle = ?", row.handle),
-      store.sql(`UPDATE handles SET user_id = NULL, status = 'released', quarantine_until = ?, reason = NULL
+      store.sql(`UPDATE handles SET user_id = NULL, status = 'released', enabled = 0, quarantine_until = ?, reason = NULL
         WHERE handle = ?`, store.now() + quarantine, row.handle),
       store.audit(row.handle, "release"),
     ]);
@@ -204,20 +190,16 @@ export class Handles {
 
   async suspend(row: HandleRow, reason: string): Promise<void> {
     if (!registered(row)) throw new ApiError("not_found", "Handle not found.");
-    const { store } = this;
-    if (row.status !== "suspended" || row.reason !== reason) {
-      await store.db.batch([
-        store.sql("UPDATE handles SET status = 'suspended', reason = ? WHERE handle = ?", reason, row.handle),
-        store.audit(row.handle, "suspend", reason),
-      ]);
-    }
-    if (row.transport) await store.db.batch(await this.removeTransport(row));
+    if (row.status === "suspended" && row.reason === reason && !row.enabled) return;
+    await this.store.db.batch([
+      this.store.sql("UPDATE handles SET status = 'suspended', reason = ?, enabled = 0 WHERE handle = ?", reason, row.handle),
+      this.store.audit(row.handle, "suspend", reason),
+    ]);
   }
 
   async unsuspend(row: HandleRow): Promise<void> {
     if (!registered(row)) throw new ApiError("not_found", "Handle not found.");
     if (row.status === "active") return;
-    if (row.transport) throw new ApiError("conflict", "Suspension teardown must finish before unsuspending.");
     await this.store.db.batch([
       this.store.sql("UPDATE handles SET status = 'active', reason = NULL WHERE handle = ?", row.handle),
       this.store.audit(row.handle, "unsuspend"),

@@ -67,16 +67,6 @@ export async function logout(store: Store, request: Request): Promise<Response> 
   return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
 }
 
-/** Whether the handle answers, read as offline when the transport cannot tell, so the account still shows. */
-async function online(handles: Handles, row: HandleRow): Promise<boolean> {
-  try {
-    return await handles.online(row);
-  } catch (error) { // no-excuse-ok: catch (the account page and its menu answer even when the connector cannot be checked)
-    console.error(`account: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`);
-    return false;
-  }
-}
-
 export async function account(store: Store, service: Handles, user: User): Promise<AccountReply> {
   const [handles, identities, linked] = await store.db.batch([
     store.sql("SELECT * FROM handles WHERE user_id = ?", user.id),
@@ -94,7 +84,7 @@ export async function account(store: Store, service: Handles, user: User): Promi
       const machines: LinkedMachine[] = machineRows.filter(machine => machine.handle === row.handle)
         .map(machine => ({ id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1 }));
       const machine = machines.find(linkedMachine => linkedMachine.primary)?.name ?? null;
-      return { ...status(row), machine, machines, online: await online(service, row) };
+      return { ...status(row), machine, machines, online: await service.online(row) };
     })),
   };
 }

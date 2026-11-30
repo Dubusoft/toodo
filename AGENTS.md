@@ -151,10 +151,10 @@ Layout:
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with
     replay and resync (`event-log.ts`), the `/api` gate of the shared web token, device
     tokens, read-only devices, the lockout of wrong tokens, sign-in by command (a browser's
-    one-time code, approved on the server's machine with the shared token), and
-    Cloudflare Access JWTs (`auth.ts`, `devices.ts`, `sign-in.ts`, `access.ts`), the same
-    routes on the tunnel port of `TOODO_TUNNEL_LISTEN`, where no request is local and the
-    client address is the one the connector forwards, backup export, download, and restore
+    one-time code, approved on the server's machine with the shared token) (`auth.ts`,
+    `devices.ts`, `sign-in.ts`), the same routes for requests the host's relay uplink
+    forwards (`Core.remoteFetch`), where no request is local and the client address is the
+    one the relay saw, backup export, download, and restore
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the
     Dori status panel's latest snapshot and its stream (`supervisor-status.ts`), the
     scheduled jobs panel's requests, which the host hands to the supervisor
@@ -169,9 +169,8 @@ Layout:
   - `server/src/mcp/`: the MCP server on `/mcp` (`McpEndpoint` in
     `mcp.ts`): loopback peers that bear the MCP token reach it, with the `401` answers and the
     lockout of `server/src/http/auth.ts`, and the agent's chat attachments are served on
-    `/mcp/attachments`. In public mode (`TOODO_PUBLIC_URL`, else the address of remote access
-    through toodo.dev once the machine holds a handle, `publicOrigin` in
-    `server/src/http/remote.ts`) chat apps also reach it from
+    `/mcp/attachments`. In public mode (`TOODO_PUBLIC_URL`, the server's own HTTPS address)
+    chat apps also reach it from
     anywhere with an OAuth access token; they get the chat instructions and only the tools
     their grant's scopes allow (`oauthRefusal` in `protocol.ts`), and no chat attachments.
     `protocol.ts` answers as the Rust server's `rmcp` stateless JSON transport does, for
@@ -214,13 +213,14 @@ Layout:
   makes no `*Sync` calls (`host/src/sync-check.test.ts` walks its imports, stopping at the
   core). `host/src/protocol.ts` holds the messages both threads exchange. `host/src/remote/`
   is remote access (Settings > Machines & accounts): it signs the machine in to toodo.dev with
-  the device flow, keeps the sign-in in the data directory's `remote-access.json`, serves the
-  tunnel port, and downloads, checks (pinned SHA-256), and supervises the `cloudflared`
-  connector; `src/lib/remote-access.ts` is the contract it, the core, the web app, and the
-  toodo.dev Worker share. `host/src/relay/` is the uplink to `relay.toodo.dev` (`docs/relay.md`):
+  the device flow, keeps the sign-in in the data directory's `remote-access.json`, and turns
+  the machine's `https://<handle>.toodo.dev` on and off there; `src/lib/remote-access.ts` is the
+  contract it, the core, the web app, and the toodo.dev Worker share. Remote access runs through
+  the relay alone: no tunnel or connector runs on the machine. `host/src/relay/` is the uplink to `relay.toodo.dev` (`docs/relay.md`):
   while remote access is on it keeps the host's relay key in `relay-identity.json`, proves it
   and the toodo.dev link to the relay, and answers each end-to-end session by forwarding its
-  requests to the tunnel port (`uplink.ts`); `probe.ts` measures a session through the relay.
+  requests to the core's remote port on loopback (`uplink.ts`); `probe.ts` measures a session
+  through the relay.
   `src/lib/relay/` is the protocol it, the relay, and clients share: the wire format
   (`wire.ts`), the Noise NX handshake on @noble (`noise.ts`), and sessions (`session.ts`).
   `host/src/cli.ts`
@@ -232,11 +232,12 @@ Layout:
   here from `Dubusoft/dori-mode` with its history (`git subtree`). The skill is
   `dori/skills/dori-mode/` and the `dori` CLI (Bun) is `dori/skills/dori-mode/scripts/`;
   `dori/install.sh` installs both from a clone of this repository.
-- `site/`: toodo.dev static pages and Cloudflare Worker for remote-access issuance, with
-  the D1 migrations in `site/migrations/`.
-- `app/`: `app.toodo.dev`, a Cloudflare Worker that serves only the web app built with
-  `VITE_TOODO_RELAY`, which reaches its host through the relay (`src/web/server.ts`,
-  `docs/relay.md`); see `app/README.md`.
+- `site/`: toodo.dev static pages and the Cloudflare Worker of accounts, handles, and machine
+  links, with the D1 migrations in `site/migrations/`.
+- `app/`: `app.toodo.dev` and every `<handle>.toodo.dev`, a Cloudflare Worker that serves the
+  web app built with `VITE_TOODO_RELAY`, which reaches its host through the relay
+  (`src/web/server.ts`, `docs/relay.md`); on a handle's hostname it names in each page the
+  relay host id of the handle's primary machine (`app/src/worker.ts`); see `app/README.md`.
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
   per host that carries end-to-end encrypted sessions between clients and a host's uplink
   under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.
@@ -262,10 +263,11 @@ Run from the repository root unless noted. Package manager is npm.
   server at `TOODO_SERVER`, default `http://127.0.0.1:47616`)
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
 - Test (frontend): `npm test`
-- Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
+- Typecheck (frontend, `server/`, `host/`, `site/`, `relay/`, and `app/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
+- Test (app Worker): `npm run test:app`
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
 - Dev (relay Worker): `npm install`, then
   `npx wrangler dev --local-upstream 127.0.0.1:8787 --var LINK_CHECK:off` in `relay/`; see
@@ -285,7 +287,7 @@ After changing a command signature, change `src/lib/api.ts` with the server; `np
 typecheck` fails while the two disagree, and `server/src/http/rpc.test.ts` checks that the
 server serves every command of the API with the arguments it sends.
 
-CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, `site/`, and `relay/`,
+CI only typechecks (`npm run typecheck` for the frontend, `server/`, `host/`, `site/`, `relay/`, and `app/`,
 `bun run typecheck` for `dori/`); it runs no tests, lints, or format checks. Run the tests
 locally before opening a pull request.
 

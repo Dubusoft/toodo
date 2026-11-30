@@ -1,7 +1,7 @@
 // Measures a client session to a host through the relay (docs/relay.md, "Measuring a host"): how long the WebSocket,
 // the handshake, and a first request take, then the same again after the session is dropped, once per round.
 //
-//   bun host/src/relay/probe.ts <hostId> [--relay wss://relay.toodo.dev] [--path /api/session] [--token-file <path>] [--rounds 3]
+//   bun host/src/relay/probe.ts <hostId> [--relay wss://relay.toodo.dev] [--path /api/devices] [--token-file <path>] [--rounds 3]
 //
 // It prints one JSON line per connection and exits 1 when any request fails.
 
@@ -49,7 +49,7 @@ if (import.meta.main) {
     allowPositionals: true,
     options: {
       relay: { type: "string", default: DEFAULT_RELAY },
-      path: { type: "string", default: "/api/session" },
+      path: { type: "string", default: "/api/devices" },
       "token-file": { type: "string" },
       rounds: { type: "string", default: "3" },
     },

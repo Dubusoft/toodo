@@ -16,6 +16,12 @@
     {
       "pattern": "www.toodo.dev",
       "custom_domain": true
+    },
+    // app.toodo.dev's Worker takes "*.toodo.dev/*" for the handles' hostnames; a route outranks a custom domain on the
+    // same hostname, so this one keeps www here.
+    {
+      "pattern": "www.toodo.dev/*",
+      "zone_name": "toodo.dev"
     }
   ],
   "workers_dev": false,
@@ -28,8 +34,6 @@
   "vars": {
     "SERVICE_ORIGIN": "https://toodo.dev",
     "REMOTE_SUFFIX": "toodo.dev",
-    "CF_ACCOUNT_ID": "9b52714f7b0d6151134a31ba18f49ee7",
-    "CF_ZONE_ID": "aaf188b54d0a633b2735a6e99c0ac46d",
     "GOOGLE_CLIENT_ID": "260440239684-a41n14omh3jjqe75qgv43hn67qttqp01.apps.googleusercontent.com",
     "APPLE_CLIENT_ID": "com.dubusoft.toodo.web",
     "APPLE_TEAM_ID": "4MWZABLD8B",

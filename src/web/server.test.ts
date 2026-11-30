@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SessionClosed, type ClientSession, type SessionRequest } from "@/lib/relay/session";
-import { hostIn, relayedServer } from "@/web/server";
+import { hostIn, hostOfPage, relayedServer } from "@/web/server";
 
 const HOST = "abcdefghijklmnopqrstuvwxya";
 
@@ -72,5 +72,15 @@ describe("hostIn", () => {
     expect(hostIn(`#pair=7K2M-9QXD-4TRB&host=${HOST}`)).toBe(HOST);
     expect(hostIn("#pair=7K2M-9QXD-4TRB")).toBeNull();
     expect(hostIn("#host=not-a-host")).toBeNull();
+  });
+});
+
+describe("hostOfPage", () => {
+  const page = (head: string) => new DOMParser().parseFromString(`<html><head>${head}</head></html>`, "text/html");
+
+  it("reads the host id a handle's page names, and nothing else", () => {
+    expect(hostOfPage(page(`<meta name="toodo-relay-host" content="${HOST}">`))).toBe(HOST);
+    expect(hostOfPage(page(""))).toBeNull();
+    expect(hostOfPage(page('<meta name="toodo-relay-host" content="not-a-host">'))).toBeNull();
   });
 });

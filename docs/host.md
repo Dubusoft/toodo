@@ -22,21 +22,21 @@ in a new data directory.
 
 - The main thread serves the core on `TOODO_LISTEN` (default `127.0.0.1:47616`): the web
   app from the checkout's `dist-web`, `/api`, and events. `GET /api/host` answers with the
-  supervisor's state. With `TOODO_TUNNEL_LISTEN` set it also serves the core, without
-  `/api/host`, on that tunnel port (see
-  [The Tunnel Port](server.md#the-tunnel-port)).
+  supervisor's state. While remote access is on, the requests the relay uplink forwards reach
+  the core, without `/api/host`, on a second loopback port, where none counts as local.
 - A Worker runs the Dori supervisor. The host restarts it when it fails or stops sending
   its heartbeat, with a backoff and a breaker; the core keeps serving meanwhile.
 - `systemctl --user reload toodo.service` (`SIGHUP`) replaces only the Worker with the code
   on disk. `TOODO_SUPERVISOR=off` in the unit runs the core alone (safe mode).
 - Every minute the host pings healthchecks.io (see [Health Checks](#health-checks)).
-- With remote access on (Settings > Machines & accounts), the host runs the `cloudflared`
-  connector for `https://<handle>.toodo.dev` and serves the tunnel port it points at (see
-  [Remote Access through toodo.dev](server.md#remote-access-through-toododev)). The
-  journal shows `REMOTE_ACCESS_CONNECTING`, `REMOTE_ACCESS_ONLINE`, and
-  `REMOTE_ACCESS_FAILED` lines. A start that toodo.dev or the network fails (an outage,
-  a `5xx`) logs `REMOTE_ACCESS_RETRY` and is tried again, from 5 s up to every 5 minutes,
-  until toodo.dev answers; once it is back on, the relay uplink dials again at once.
+- With remote access on (Settings > Machines & accounts), the host keeps its uplink to
+  `relay.toodo.dev`, and `https://<handle>.toodo.dev` opens the web app built for the relay
+  at it (see [Remote Access through toodo.dev](server.md#remote-access-through-toododev) and
+  [`relay.md`](relay.md)). The journal shows `REMOTE_ACCESS_CONNECTING`,
+  `REMOTE_ACCESS_ONLINE`, `REMOTE_ACCESS_RELAY_ONLY`, and `REMOTE_ACCESS_FAILED` lines. A
+  start that toodo.dev or the network fails (an outage, a `5xx`) logs `REMOTE_ACCESS_RETRY`
+  and is tried again, from 5 s up to every 5 minutes, until toodo.dev answers; once it is
+  back on, the relay uplink dials again at once.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
 `toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.dori/env`,
@@ -116,7 +116,7 @@ so the two never drift:
 - `toodo service install`: writes `~/.config/systemd/user/toodo.service` for this checkout
   and runs `systemctl --user daemon-reload`. It carries the `TOODO_*` settings of
   `toodo-server.service` and its drop-ins in `toodo-server.service.d/` (listen address,
-  data directory, public URL, Cloudflare Access, chat agent) and `DORI_CONFIG` and `PATH` of `dori-supervisor.service`, sets
+  data directory, public URL, chat agent) and `DORI_CONFIG` and `PATH` of `dori-supervisor.service`, sets
   `TOODO_WEB_DIR` to the checkout's `dist-web`, and nothing else. It enables and starts
   nothing.
 

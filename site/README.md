@@ -19,20 +19,19 @@ npx --yes wrangler@4 dev --infer-origin-from-routes=false --var SERVICE_ORIGIN:h
 ```
 
 Open `http://localhost:8787/account/` (use the exact same origin as the override).
-Wrangler uses local D1 by default. Do not give local dev a production `CF_API_TOKEN`.
-Account and device approval do not require it; enable returns an upstream error without
-it. The providers redirect only to toodo.dev, so a local sign-in cannot finish; pass
-`--var GOOGLE_CLIENT_SECRET:x --var APPLE_PRIVATE_KEY:x` to show the sign-in buttons. `npm run test:site` from the repository root exercises provisioning and teardown
-with a fake Cloudflare API and SQLite running the D1 migration.
+Wrangler uses local D1 by default. The providers redirect only to toodo.dev, so a local
+sign-in cannot finish; pass `--var GOOGLE_CLIENT_SECRET:x --var APPLE_PRIVATE_KEY:x` to show
+the sign-in buttons. `npm run test:site` from the repository root exercises sign-in, machine
+links, and the handles' hostnames with SQLite running the D1 migrations.
 
 ## Deploy
 
 The `Site` workflow (`.github/workflows/site.yml`) deploys on a push to `dev` that
 touches `site/`, or when dispatched. It uses the `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` repository secrets. The deploy token is separate from the
-Worker's `CF_API_TOKEN` (tunnel and DNS management) and `ADMIN_TOKEN` (abuse response).
+Worker's `ADMIN_TOKEN` (abuse response).
 
 Before the first deployment, replace `REPLACE_WITH_D1_ID`, apply the remote D1
-migration, set both Worker secrets, and verify edge TLS coverage for remote
+migrations, set the Worker secrets, and verify edge TLS coverage for remote
 hostnames. For all deployment and abuse-response steps, see
 [Remote access service](../docs/remote-access-service.md).

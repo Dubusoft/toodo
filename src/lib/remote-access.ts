@@ -1,8 +1,7 @@
-// Toodo remote access: a Toodo account on toodo.dev reserves a handle, and the host of a
-// signed-in machine serves its web app at `https://<handle>.<suffix>` through a connector the
-// service issues. The names (account, handle, hostname, machine token) belong to the service and
-// never to the transport: the service answers with a `connector` of some `kind`, and a later
-// transport (a relay of our own) is a new kind under the same hostnames.
+// Toodo remote access: a Toodo account on toodo.dev reserves a handle, and a signed-in machine
+// keeps an uplink to the relay (docs/relay.md). `https://<handle>.<suffix>` opens the web app built
+// for the relay at the relay host id of the handle's primary machine; nothing else carries a
+// request to the machine. The names (account, handle, hostname, machine token) belong to the service.
 // Types and constants only: the toodo.dev Worker (`site/src/`), the server, the host, and the
 // web app all import this file.
 
@@ -11,13 +10,6 @@ export const DEFAULT_REMOTE_SERVICE = "https://toodo.dev";
 
 /** A handle: 3 to 32 lowercase letters, digits, and inner single hyphens, starting with a letter. */
 export const HANDLE_PATTERN = /^(?=.{3,32}$)[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]$/;
-
-/** The connector a machine runs to carry its hostname's traffic to its tunnel port. */
-export type Connector = {
-  readonly kind: "cloudflared";
-  /** The tunnel token `cloudflared tunnel run` takes (in `TUNNEL_TOKEN`, never on the command line). */
-  readonly token: string;
-};
 
 // The service's API, under `/api/v1/` on the service origin. A machine signs in with the
 // device authorization flow: it starts a request, the owner approves it in a browser signed in
@@ -44,12 +36,25 @@ export type ConnectPollReply =
   | { readonly status: "approved"; readonly machineToken: string; readonly handle: string; readonly hostname: string }
   | { readonly status: "denied" | "expired" };
 
-/** `POST /api/v1/remote/enable` with the machine token as a bearer token: the hostname's
- * connector, created or reused, carrying traffic to `http://127.0.0.1:<port>`. A handle links
- * several machines and only its primary one serves the hostname: any other machine gets no
- * connector (`null`) and is reached through the relay alone. */
-export type EnableRequest = { readonly port: number };
-export type EnableReply = { readonly handle: string; readonly hostname: string; readonly connector: Connector | null };
+/** `POST /api/v1/remote/enable` with the machine token as a bearer token and an empty object: turns
+ * the hostname on. A handle links several machines and the hostname opens its primary one;
+ * `primary` says whether that is the asking machine. Every machine is reached through the relay
+ * under its own host id as well. `connector` is always `null`: hosts that ran a connector read
+ * it as "reached through the relay alone". */
+export type EnableReply = {
+  readonly handle: string;
+  readonly hostname: string;
+  readonly primary: boolean;
+  readonly connector: null;
+};
+
+/** `GET /api/v1/handles/<handle>/host`, public: the relay host id `https://<hostname>` opens, while
+ * the handle's hostname is on and its primary machine has uplinked; 404 otherwise. */
+export type HandleHostReply = { readonly hostId: string };
+
+/** The `<meta name>` with which app.toodo.dev's Worker names, in each page of `https://<handle>.<suffix>`, the host
+ * that page opens (app/src/worker.ts); the web app built for the relay reads it (src/web/server.ts). */
+export const RELAY_HOST_META = "toodo-relay-host";
 
 /** One machine linked to a handle; `hostId` is its relay host id, known once it has uplinked. */
 export type LinkedMachine = { readonly id: number; readonly name: string; readonly hostId: string | null; readonly primary: boolean };
@@ -74,7 +79,7 @@ export type AccountHandle = RemoteStatus & {
   /** The primary machine's name. */
   readonly machine: string | null;
   readonly machines: readonly LinkedMachine[];
-  /** Whether the handle's address answers now: remote access is on and the machine's connector is connected. */
+  /** Whether the handle's address opens a host now: its hostname is on and the primary machine has uplinked. */
   readonly online: boolean;
 };
 export type AccountReply = { readonly identities: readonly AccountIdentity[]; readonly handles: readonly AccountHandle[] };
@@ -90,7 +95,6 @@ export type AdminHandleReply = Omit<RemoteStatus, "status"> & {
   /** Unix seconds, or null for a handle that is not in quarantine. */
   readonly quarantineUntil: number | null;
   readonly reason: string | null;
-  readonly transport: string | null;
 };
 export type OkReply = { readonly ok: true };
 
@@ -116,10 +120,11 @@ export type RemoteAccessState =
   | { readonly state: "off" }
   /** Waiting for the owner to approve this machine on the service. */
   | { readonly state: "connecting"; readonly userCode: string; readonly verificationUrl: string; readonly expiresAt: number }
-  /** Signed in with a handle; the connector does not run. */
+  /** Signed in with a handle; remote access is off. */
   | { readonly state: "stopped"; readonly handle: string; readonly url: string }
+  /** Turning remote access on (`starting`), or on with the address opening this machine (`online`). */
   | { readonly state: "starting" | "online"; readonly handle: string; readonly url: string }
-  /** Remote access is on, but another machine of the handle serves its address: this one is reached through the relay. */
+  /** Remote access is on, but the address opens another machine of the handle: this one is reached by its own relay link. */
   | { readonly state: "relay"; readonly handle: string; readonly url: string }
   | { readonly state: "failed"; readonly handle: string | null; readonly url: string | null; readonly error: string };
 
@@ -132,8 +137,8 @@ export type RemoteAccessView = RemoteAccessState & {
 };
 
 /** `POST /api/remote`: one change. `connect` starts signing this machine in (or, once it is,
- * turns the connector on); `disconnect` stops the connector and drops the hostname's route;
- * `forget` also signs the machine out of the service. */
+ * turns remote access on); `disconnect` turns it off, closing the relay uplink and, from the
+ * primary machine, the hostname; `forget` also signs the machine out of the service. */
 export const REMOTE_OPS = ["connect", "disconnect", "forget"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
 export type RemoteChange = { readonly op: RemoteOp };
