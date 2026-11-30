@@ -51,7 +51,7 @@ const setup = () => {
   const error = console.error;
   console.error = (...args: unknown[]) => { errors.push(args.map(String).join(" ")); for (const listener of errorListeners) listener(); };
   cleanups.push(() => { console.error = error; });
-  spyOn(quota, "lookupQuotaResults").mockReturnValue(async () => ({ results: [], text: "" }));
+  spyOn(quota, "omoQuotaLookup").mockReturnValue(async () => ({ results: [], text: "" }));
   const clock = fakeClock(T0);
   const world = newWorld();
   world.panes.push({ pane_id: "hc:t1", workspace_id: "test", agent: "omo", agent_status: "working" });

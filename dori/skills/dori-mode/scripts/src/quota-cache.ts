@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { lookupQuotaResults, type QuotaResult, type UsageLookup } from "./claude-quota.ts";
+import { omoQuotaLookup, type QuotaResult, type UsageLookup } from "./claude-quota.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
 import type { QuotaCacheNote } from "./quota-presentation.ts";
@@ -13,10 +13,11 @@ import type { QuotaCacheNote } from "./quota-presentation.ts";
  * - A read younger than the TTL is served from the file without calling the endpoints.
  * - An expired read is refreshed by one caller under a state lock; the others wait for it and reuse its answer, or
  *   serve the old file when the lock is not free within LOCK_WAIT_MS.
- * - An account that answers HTTP 429 backs off for its Retry-After (DEFAULT_BACKOFF_SEC when absent). pi-quota reads
- *   every account in one lookup, so no lookup runs at all until every backoff has passed; meanwhile each account is
+ * - An account that answers HTTP 429 backs off for its Retry-After (DEFAULT_BACKOFF_SEC when absent). One lookup reads
+ *   every account, so no lookup runs at all until every backoff has passed; meanwhile each account is
  *   served from its last answer, and a rate-limited account from its last good read.
- * - A good read older than STALE_READ_MAX_MS is no longer served as usage: the account reads as `stale-read`, so the
+ * - A good read is as old as its provider's report (omo keeps an account's last report while it cannot poll it), and
+ *   one older than STALE_READ_MAX_MS is no longer served as usage: the account reads as `stale-read`, so the
  *   judge holds `quota-unreadable` once no account has a read that recent.
  */
 
@@ -78,9 +79,10 @@ const merge = (prev: CacheFile | undefined, looked: { readonly results: readonly
   const entries: Record<string, CacheEntry> = {};
   for (const result of looked.results) {
     const key = keyOf(result);
-    const good = isGood(result) ? { at: now, result } : prev?.entries[key]?.good;
+    const at = isGood(result) ? Math.min(now, result.reportedAt ?? now) : now;
+    const good = isGood(result) ? { at, result } : prev?.entries[key]?.good;
     const backoffUntil = isRateLimited(result) ? now + (result.retryAfterSeconds ?? DEFAULT_BACKOFF_SEC) * 1000 : undefined;
-    entries[key] = { latest: { at: now, result }, ...(good ? { good } : {}), ...(backoffUntil !== undefined ? { backoffUntil } : {}) };
+    entries[key] = { latest: { at, result }, ...(good ? { good } : {}), ...(backoffUntil !== undefined ? { backoffUntil } : {}) };
   }
   return { version: 1, fetchedAt: now, text: looked.text, entries };
 };
@@ -131,7 +133,7 @@ export const cachedQuotaLookup = (lookup: UsageLookup, { path, ttlMs, now }: Quo
   }
 };
 
-/** The live quota lookup every dori caller shares: pi-quota behind the cache in `stateDir`. */
+/** The live quota lookup every dori caller shares: omo's subscription limits behind the cache in `stateDir`. */
 export const sharedQuotaLookup = (config: { readonly stateDir: string; readonly autopilot: { readonly quotaCacheSec: number } }): UsageLookup =>
-  cachedQuotaLookup(lookupQuotaResults(), { path: quotaCachePath(config.stateDir), ttlMs: config.autopilot.quotaCacheSec * 1000, now: Date.now });
+  cachedQuotaLookup(omoQuotaLookup(), { path: quotaCachePath(config.stateDir), ttlMs: config.autopilot.quotaCacheSec * 1000, now: Date.now });
 

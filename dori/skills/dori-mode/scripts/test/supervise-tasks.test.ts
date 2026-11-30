@@ -78,7 +78,7 @@ const setup = (stalled: SupervisorTask, before?: (home: string) => void) => {
     for (const resolve of hung.splice(0)) resolve();
   };
   cleanups.push(release);
-  spyOn(quota, "lookupQuotaResults").mockReturnValue(async () => ({ results: [], text: "" }));
+  spyOn(quota, "omoQuotaLookup").mockReturnValue(async () => ({ results: [], text: "" }));
   const clock = fakeClock(T0);
   const world = newWorld();
   world.panes.push({ pane_id: "hc:t1", workspace_id: "test", agent: "omo", agent_status: "working" });

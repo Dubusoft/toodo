@@ -352,7 +352,7 @@ test("the real supervisor runs a due job through the registry", async () => {
   const error = console.error;
   console.error = () => {};
   cleanups.push(() => { console.error = error; });
-  spyOn(quota, "lookupQuotaResults").mockReturnValue(async () => ({ results: [], text: "" }));
+  spyOn(quota, "omoQuotaLookup").mockReturnValue(async () => ({ results: [], text: "" }));
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(async () => new Response(JSON.stringify({ id: "33" }), { status: 200 }), { preconnect: fetch.preconnect }));
   const clock = fakeClock(nineKst(23) + 10_000);
   const w = newWorld();
