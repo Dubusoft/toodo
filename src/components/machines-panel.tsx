@@ -341,10 +341,11 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
  * and hc's and omo's versions, the provider accounts omo signs in there, each runner's settings,
  * the jobs that install or update hc and omo or sign those accounts in on the host or a runner,
  * their logs streamed while they run, and adding another
- * computer as a runner (AddMachine). On a server whose Dori setup has not finished
- * it is the Set up Dori entry (`setup`). It asks the server only while shown (`active`).
+ * computer as a runner (AddMachine), opened at once when `addOpen` turns on. On a server whose
+ * Dori setup has not finished it is the Set up Dori entry (`setup`). It asks the server only
+ * while shown (`active`).
  */
-export function MachinesPanel({ setup = false, active = false }: { setup?: boolean; active?: boolean }) {
+export function MachinesPanel({ setup = false, active = false, addOpen = false }: { setup?: boolean; active?: boolean; addOpen?: boolean }) {
   const m = useMessages();
   const t = m.settings.machines;
   const machines = useMachines(active && !setup);
@@ -352,6 +353,10 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
   const rows = machines.data?.machines ?? [];
   // Add a computer makes its command when it first opens, not whenever this section shows.
   const [adding, setAdding] = useState(false);
+  const addSection = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (addOpen && addSection.current) addSection.current.open = true;
+  }, [addOpen]);
   return (
     <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
@@ -382,7 +387,7 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
           <p className="pt-2">{fill(t.how, { init: <code>toodo init</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
         </details>
       ) : (
-        <details onToggle={(event) => event.currentTarget.open && setAdding(true)}>
+        <details ref={addSection} onToggle={(event) => event.currentTarget.open && setAdding(true)}>
           <summary className="cursor-pointer font-medium">{t.addMachine}</summary>
           {adding && <AddMachine />}
         </details>

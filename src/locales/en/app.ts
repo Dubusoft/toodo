@@ -162,9 +162,7 @@ export const app = {
       "To receive notifications on this browser, sign out and sign in again by command.",
   },
   workspace: {
-    title: "Workspaces",
     add: "Add workspace",
-    addTooltip: "Add a workspace",
     loading: "Loading workspaces...",
     loadFailed: (error: string) => `Failed to load workspaces: ${error}`,
     noReply: "The Toodo server does not answer.",
@@ -228,6 +226,22 @@ export const app = {
     discardNewQuestion: "Discard the new guideline?",
   },
   machines: {
+    title: "Machines",
+    add: "Add machine",
+    addTooltip: "Add a computer as a machine",
+    addWorkspace: (name: string) => `Add a workspace on ${name}`,
+    addUnassignedWorkspace: "Add a workspace with no machine",
+    noMachine: "Machine not set",
+    more: (name: string) => `More for ${name}`,
+    remove: "Remove machine",
+    removeName: (name: string) => `Remove machine ${name}`,
+    removeTitle: (name: string) => `Remove ${name}?`,
+    removeQuestion: (name: string) =>
+      `${name} is disconnected and its runner can no longer connect. Its workspaces stay, under Machine not set. Nothing on the computer itself is deleted.`,
+    removing: "Removing...",
+    removeBlocked: (lanes: number) => `Remove machine: close ${lanes === 1 ? "its lane" : `its ${lanes} lanes`} first`,
+    removeRefused: (name: string, lanes: number) =>
+      `${lanes === 1 ? "A lane is" : `${lanes} lanes are`} still running on ${name}. Close ${lanes === 1 ? "it" : "them"} first, then remove the machine.`,
     machine: (label: string) => `Machine ${label}`,
     local: "Local",
     server: "Server",
