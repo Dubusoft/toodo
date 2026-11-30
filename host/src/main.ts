@@ -6,10 +6,10 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/http/config.ts";
-import { type Core, openCore, SERVE_OPTIONS, serveTunnel, stopServing } from "../../server/src/main.ts";
+import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
 import { DEFAULT_REMOTE_SERVICE } from "../../src/lib/remote-access.ts";
-import { cloudflaredStarter, RemoteAccess } from "./remote/remote-access.ts";
-import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, tunnelForward } from "./relay/uplink.ts";
+import { RemoteAccess } from "./remote/remote-access.ts";
+import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
@@ -156,19 +156,17 @@ export const runHost = async (): Promise<void> => {
   let core: Core;
   // The core is served before the host starts the supervisor; its scheduled-jobs requests reach the Worker once it runs.
   let supervisor: SupervisorHost | undefined;
-  // The tunnel port of TOODO_TUNNEL_LISTEN, else one on a free loopback port that remote access opens when it starts.
-  let tunnel: Server<undefined> | null = null;
-  const tunnelPort = async () => {
-    tunnel ??= Bun.serve({ hostname: "127.0.0.1", port: 0, ...SERVE_OPTIONS, fetch: core.tunnelFetch });
-    return tunnel.port!;
+  // The core's remote port: a free loopback port, opened for the first request the relay uplink forwards.
+  let remotePort: Server<undefined> | null = null;
+  const remotePortNumber = async () => {
+    remotePort ??= Bun.serve({ hostname: "127.0.0.1", port: 0, ...SERVE_OPTIONS, fetch: core.remoteFetch });
+    return remotePort.port!;
   };
   const relayKey = relayOrigin === "off" ? undefined : await loadRelayKey(config.dataDir);
   const remote = await RemoteAccess.load({
     dataDir: config.dataDir,
     service,
     machine: hostname(),
-    tunnelPort,
-    startConnector: cloudflaredStarter(join(config.dataDir, "connector")),
     ...(relayKey === undefined ? {} : { relayHost: relayKey.hostId }),
   });
   try {
@@ -187,7 +185,7 @@ export const runHost = async (): Promise<void> => {
   // Remote paths through the relay run only while remote access is on (signed in to toodo.dev and switched on).
   const relay = relayKey === undefined
     ? undefined
-    : new RelayUplink({ relay: relayOrigin, key: relayKey, forward: tunnelForward(tunnelPort) });
+    : new RelayUplink({ relay: relayOrigin, key: relayKey, forward: relayForward(remotePortNumber) });
   const host = startHost({
     listen: config.listen,
     core: core.fetch,
@@ -197,8 +195,6 @@ export const runHost = async (): Promise<void> => {
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
-  // The tunnel port goes to the core alone: the host's own `/api/host` stays on the main port.
-  tunnel = serveTunnel(config, core);
   void remote.resume();
   if (relay !== undefined) {
     console.log(`HOST_RELAY host ${relay.state.hostId} at ${relayOrigin}, online while remote access is on`);
@@ -233,7 +229,7 @@ export const runHost = async (): Promise<void> => {
     // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
     void health?.stop();
     relay?.stop();
-    void Promise.all([host.stop(), remote.stop(), tunnel && stopServing(tunnel, "toodo tunnel port")]).then(() => core.close()).then(() => {
+    void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
       console.log("HOST_STOPPED");
       process.exit(0);
     });

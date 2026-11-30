@@ -1,6 +1,6 @@
 # Relay protocol (`toodo-relay/1`)
 
-`relay.toodo.dev` connects clients to a Toodo host that sits behind NAT or a firewall, without a tunnel or an open
+`relay.toodo.dev` connects clients to a Toodo host that sits behind NAT or a firewall, without an open
 port on the host. The host dials out once and keeps that **uplink** open; each client opens a **session** to the host
 through the relay. Every session is encrypted end to end between the client and the host with the
 [Noise Protocol Framework](https://noiseprotocol.org/noise.html): the relay passes ciphertext on and never sees a
@@ -150,8 +150,8 @@ ordered delivery is required; a message that fails to decrypt ends the session).
 
 The client is anonymous at this layer. It signs in to the host inside the encrypted channel exactly as it would over
 a direct connection: with its device token or the web token in `Authorization`. The host serves relayed requests on
-its tunnel port, where no request counts as local, with the client address the relay saw as `CF-Connecting-IP`, so
-the tunnel port's sign-in rules and the lockout of wrong tokens apply unchanged.
+its remote port on loopback, where no request counts as local, with the client address the relay saw as
+`CF-Connecting-IP`, so the sign-in rules of a remote request and the lockout of wrong tokens apply unchanged.
 
 A reconnect is a new session with a new handshake; nothing of an earlier session is resumed.
 
@@ -195,16 +195,25 @@ the host by command inside the session, as anywhere else (`server/src/http/sign-
 
 The app learns the host from its link, `#host=<hostId>`, and keeps it. While remote access is on, the host's
 Settings > Machines & accounts > Remote access shows `https://app.toodo.dev/#host=<hostId>` and the QR code a phone
-scans opens it: the phone reaches the host from anywhere with no tunnel in the way, the host id in the link is the
-one its identity check pins, and the phone signs in with the command its screen shows. A machine that another machine
-of its handle serves the address for is reached this way alone. A build without a host asks for the link and starts
-nothing else.
+scans opens it: the phone reaches the host from anywhere, the host id in the link is the one its identity check pins,
+and the phone signs in with the command its screen shows. A build without a host asks for the link and starts nothing
+else.
+
+The handle's address `https://<handle>.toodo.dev` is the same app. The `toodo-app` Worker (`app/src/worker.ts`) takes
+every handle's hostname with the route `*.toodo.dev/*` and, for each page, asks toodo.dev for the relay host id of
+the handle's primary machine (`GET /api/v1/handles/<handle>/host`), which it names in the page as
+`<meta name="toodo-relay-host">`; the app reaches that host, and keeps its token under that host's id in the
+handle's own local storage. While the hostname is off, or the primary machine has not uplinked, the address answers
+404. The primary machine's Settings shows the address and its QR code; any other machine of the handle shows only its
+own `#host=` link.
 
 Requests inside a session carry only the headers the app sets: no `Origin`, no cookies. The host serves them on its
-tunnel port as remote requests, so they need nothing of the page's origin. A service worker on `app.toodo.dev` caches
-the app and shows the host's pushes; a notification opens the app there.
+remote port as remote requests, so they need nothing of the page's origin. A service worker on each of these origins
+caches the app and shows the host's pushes; a notification opens the app there.
 
-The tunnel address `https://<handle>.toodo.dev` keeps working beside it, serving the host's own build.
+Nothing but the relay carries a request to a host: there is no tunnel, and the Workers never see a request, a
+response, or a token of a host. Chat apps that call `/mcp` over plain HTTPS need the server's own public address
+(`TOODO_PUBLIC_URL`, see [`server.md`](server.md)); the handle's address does not serve `/mcp`.
 
 ## Running it
 
@@ -223,7 +232,7 @@ The tunnel address `https://<handle>.toodo.dev` keeps working beside it, serving
 ### Measuring a host
 
 ```sh
-bun host/src/relay/probe.ts <hostId> --relay wss://relay.toodo.dev --path /api/session --rounds 3
+bun host/src/relay/probe.ts <hostId> --relay wss://relay.toodo.dev --path /api/devices --token-file <device-token-file> --rounds 3
 ```
 
 prints one JSON line per connection: `sessionMs` (WebSocket and handshake), `requestMs` (the first request through

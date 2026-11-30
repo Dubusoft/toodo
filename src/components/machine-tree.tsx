@@ -17,7 +17,7 @@ const SERVER_RUNNER = "local";
 
 /**
  * Whether a page at `hostname` was opened on the server's own host: only a loopback address
- * says so for sure, since a proxy or tunnel in front of the server makes every peer look local.
+ * says so for sure, since a proxy in front of the main listener can make every peer look local.
  */
 export function onServerHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[(.*)\]$/, "$1");

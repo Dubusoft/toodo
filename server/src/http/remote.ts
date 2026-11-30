@@ -1,9 +1,8 @@
 // Remote access in Settings > Machines & accounts (src/lib/remote-access.ts): `GET /api/remote`
 // shows what the host's remote access is doing and `POST /api/remote` makes one change. The core
-// runs nothing for either: the host signs the machine in to the service and runs the connector.
-// A server without the host answers 404. A change turns the machine's public address on or off,
-// so only the owner's own machine (or the shared token, or Access) may make one: a device token
-// that comes in through the tunnel could otherwise take the address another device relies on.
+// runs nothing for either: the host signs the machine in to the service and runs the relay
+// uplink. A server without the host answers 404. A remote device may not make changes that
+// could disconnect other devices; changes need a local request or the shared token.
 
 import { REMOTE_OPS, type RemoteAccessView, type RemoteOp } from "../../../src/lib/remote-access.ts";
 import { CommandError, invalidInput } from "../commands/errors.ts";
@@ -14,17 +13,6 @@ export type RemoteBridge = {
   readonly view: () => RemoteAccessView;
   readonly change: (op: RemoteOp) => Promise<RemoteAccessView>;
 };
-
-/** Public mode's origin: `configured` (`TOODO_PUBLIC_URL`) when set, else the address remote
- * access gave this machine, `https://<handle>.<suffix>`, while it holds a handle, whether or not
- * the connector runs right now; `null` otherwise. Chat apps reach the server at that address, so
- * its OAuth server answers there. */
-export function publicOrigin(configured: string | null, bridge: RemoteBridge | undefined): string | null {
-  if (configured !== null) return configured;
-  const view = bridge?.view();
-  if (view === undefined || view.state === "off" || view.state === "connecting") return null;
-  return view.url;
-}
 
 const REQUEST_LIMIT = 1024;
 

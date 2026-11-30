@@ -1,10 +1,8 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
-import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import type { AccountSessionReply, HandleHostReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { User } from "./accounts.ts";
-import { cloudflare } from "./cloudflare.ts";
-import type { CloudflareConfig, CloudflareFetch } from "./cloudflare.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
@@ -12,9 +10,9 @@ import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./htt
 import { begin, finish, providers } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
 import { status, Store } from "./store.ts";
-import type { D1 } from "./store.ts";
+import type { D1, HandleRow } from "./store.ts";
 
-type Env = CloudflareConfig & OAuthConfig & {
+type Env = OAuthConfig & {
   readonly DB: D1;
   readonly ASSETS: Pick<Fetcher, "fetch">;
   readonly REMOTE_SUFFIX: string;
@@ -73,7 +71,8 @@ async function accountSession(store: Store, handles: Handles, request: Request, 
 }
 
 export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000) }: {
-  readonly send?: CloudflareFetch;
+  /** Reaches the sign-in providers' token endpoints. */
+  readonly send?: (url: string, init: RequestInit) => Promise<Response>;
   readonly now?: () => number;
 } = {}) {
   return {
@@ -81,7 +80,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
       try {
         const path = new URL(request.url).pathname;
         const store = new Store(env.DB, now);
-        const handles = new Handles(store, cloudflare(env, send));
+        const handles = new Handles(store);
         if (path === "/") return await home(request, env, store, handles);
         if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
         const route = path.slice("/api/v1".length);
@@ -126,6 +125,17 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           return json({ handle: row.handle });
         }
 
+        const lookup = /^\/handles\/([^/]+)\/host$/.exec(route)?.[1];
+        if (method === "GET" && lookup) {
+          // app.toodo.dev's Worker asks this for each page of `https://<handle>.<suffix>`: the host id is public, as in a
+          // relay link, and a session to it still needs a sign-in the host gives.
+          const row = await store.sql("SELECT * FROM handles WHERE handle = ?", lookup).first<HandleRow>();
+          const hostId = row && await handles.host(row);
+          if (!hostId) throw new ApiError("not_found", "No Toodo answers at this address.");
+          const reply: HandleHostReply = { hostId };
+          return json(reply);
+        }
+
         if (method === "GET" && route === "/relay/machines") {
           const { row, digest } = await machineHandle(store, bearer(request));
           const machines = await store.sql(`SELECT id, name, host_id, is_primary, token_hash = ? AS self FROM machine_links
@@ -144,15 +154,12 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           const { row, digest } = await machineHandle(store, bearer(request));
           switch (`${method} ${route}`) {
             case "GET /remote": return json(status(row));
-            case "POST /remote/enable": {
-              const port = (await body(request))["port"];
-              if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
-                throw new ApiError("bad_request", "Enter a port between 1 and 65535.");
-              }
+            case "POST /remote/enable":
+              // Hosts that ran a connector still send the port it pointed at; nothing reads it.
+              await body(request);
               return json(await store.lock(row.handle, async locked => {
-                return handles.enable(locked, port, await checkMachine(store, locked.handle, digest));
+                return handles.enable(locked, await checkMachine(store, locked.handle, digest));
               }));
-            }
             case "POST /remote/disable":
             case "POST /remote/forget":
               await emptyBody(request);

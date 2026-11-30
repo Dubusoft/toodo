@@ -4,59 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
-import {
-  guessDeviceLabel,
-  listDevices,
-  registerDevice,
-  revokeDevice,
-  type Device,
-} from "@/web/devices";
-import { setToken } from "@/web/session";
+import { listDevices, revokeDevice, type Device } from "@/web/devices";
 
 const devicesKey = ["devices"];
-
-/** How this browser is signed in: as a listed device, or through Cloudflare Access, which it can trade for a device of its own. */
-function ThisBrowser({ devices }: { devices: Device[] }) {
-  const m = useMessages();
-  const t = m.settings.devicesPanel;
-  const queryClient = useQueryClient();
-  const register = useMutation({
-    mutationFn: () => registerDevice(guessDeviceLabel(navigator.userAgent, m)),
-    onSuccess: (token) => {
-      setToken(token);
-      return queryClient.invalidateQueries({ queryKey: devicesKey });
-    },
-  });
-  const current = devices.find((device) => device.current);
-
-  return (
-    <div role="group" aria-label={t.thisBrowser} className="flex flex-col gap-1 rounded-md bg-muted px-2 py-1.5">
-      <p>
-        <span className="text-muted-foreground">{t.thisBrowserPrefix}</span>
-        <span className="font-medium break-words">{current ? current.label : t.shared}</span>
-      </p>
-      {!current && (
-        <>
-          <p className="text-muted-foreground">{t.registerHelp}</p>
-          <Button
-            changesData
-            size="sm"
-            variant="secondary"
-            className="self-start"
-            label={register.isPending ? t.registering : t.register}
-            isDisabled={register.isPending}
-            onClick={() => register.mutate()}
-          />
-        </>
-      )}
-      {register.error && (
-        <p role="alert" className="break-words text-destructive">
-          {register.error.message}
-        </p>
-      )}
-    </div>
-  );
-}
 
 function DeviceRow({ device }: { device: Device }) {
   const { locale, m } = useI18n();
@@ -142,9 +92,7 @@ function DeviceRow({ device }: { device: Device }) {
 }
 
 /**
- * How many browsers are signed in, shown next to the Devices settings once known: the
- * devices whose tokens still work, plus this browser when it signed in without a device of
- * its own (through Cloudflare Access), since it is signed in too but not listed.
+ * How many listed devices have working tokens, shown next to the Devices settings once known.
  */
 export function DevicesStatus() {
   const m = useMessages();
@@ -153,14 +101,14 @@ export function DevicesStatus() {
   if (!devices.data) return null;
   const now = Date.now() / 1000;
   const signedIn = devices.data.filter((device) => device.revokedAt === null && (device.expiresAt === null || device.expiresAt > now));
-  const unlisted = devices.data.some((device) => device.current) ? 0 : 1;
-  return <>{t.signedIn(signedIn.length + unlisted)}</>;
+  return <>{t.signedIn(signedIn.length)}</>;
 }
 
 export function DevicesPanel() {
   const m = useMessages();
   const t = m.settings.devicesPanel;
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
+  const current = devices.data?.find((device) => device.current);
 
   return (
     <section aria-label={m.settings.sections.devices} className="flex flex-col gap-2 text-sm break-words-keep">
@@ -172,7 +120,14 @@ export function DevicesPanel() {
           {devices.error.message}
         </p>
       )}
-      {devices.data && <ThisBrowser devices={devices.data} />}
+      {current && (
+        <div role="group" aria-label={t.thisBrowser} className="flex flex-col gap-1 rounded-md bg-muted px-2 py-1.5">
+          <p>
+            <span className="text-muted-foreground">{t.thisBrowserPrefix}</span>
+            <span className="font-medium break-words">{current.label}</span>
+          </p>
+        </div>
+      )}
       {devices.data && <p className="text-muted-foreground">{t.signInOther}</p>}
       {devices.data && (
         <ul aria-label={t.list} className="flex flex-col gap-2">

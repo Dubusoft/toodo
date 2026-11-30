@@ -4,7 +4,7 @@
  * server does not answer, the offline screen shows (see `src/components/offline-screen.tsx`)
  * and the probe repeats after a growing delay, and at once when the browser comes back
  * online or the page is shown again. Any answer of the server ends it. A proxy that wants the
- * browser to sign in to it again, such as Cloudflare Access whose session ran out, counts as
+ * browser to sign in to it again counts as
  * unreachable too, but only a reload that signs in again ends that; see `signInExpired`. The
  * app reloads itself for it: the service worker loads pages from the network, so the reload
  * follows the proxy to its sign-in page, which returns to the app (see `signInAgain`).
@@ -82,8 +82,8 @@ export function onReachable(listener: () => void): () => void {
 }
 
 /**
- * Whether `response` comes from a proxy that could not reach the server, such as a tunnel's
- * error page. The server's own command errors (502 for a failed external tool) are JSON.
+ * Whether `response` comes from a proxy that could not reach the server.
+ * The server's own command errors (502 for a failed external tool) are JSON.
  */
 export function isGatewayFailure(response: Response): boolean {
   const { status } = response;

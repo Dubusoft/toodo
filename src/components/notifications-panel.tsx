@@ -5,7 +5,6 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Button } from "@/components/button";
 import { serverText } from "@/lib/server-text";
 import { formatFull, formatWhen } from "@/lib/timeline";
-import { guessDeviceLabel } from "@/web/devices";
 import {
   disablePush,
   enablePush,
@@ -57,15 +56,8 @@ function PushControls({ state }: { state: PushState }) {
   const recheck = () => queryClient.invalidateQueries({ queryKey: pushKey });
   const enable = useMutation({
     mutationFn: (permission: Promise<NotificationPermission>) =>
-      enablePush(permission, state, guessDeviceLabel(navigator.userAgent, m), t),
-    onSuccess: (subscription) => {
-      show(subscription);
-      // Turning push on may have registered this browser as a device.
-      if (!state.device) {
-        void recheck();
-        void queryClient.invalidateQueries({ queryKey: ["devices"] });
-      }
-    },
+      enablePush(permission, state.publicKey, t),
+    onSuccess: show,
     onError: recheck,
   });
   const disable = useMutation({ mutationFn: disablePush, onSuccess: () => show(null), onError: recheck });
@@ -124,12 +116,13 @@ function PushControls({ state }: { state: PushState }) {
             </Button>
           </div>
         </>
+      ) : !state.device ? (
+        <p>{m.app.serverText.pushNeedsDevice}</p>
       ) : state.permission === "denied" ? (
         <p>{t.blockedHelp}</p>
       ) : (
         <>
           <p className="font-medium">{t.disabled}</p>
-          {!state.device && <p className="text-muted-foreground">{t.registersDevice}</p>}
           <Button
             size="sm"
             variant="primary"

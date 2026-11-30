@@ -47,10 +47,9 @@ describe("NotificationsPanel", () => {
 
     expect(requestPermission).toHaveBeenCalledOnce();
     await waitFor(() => expect(enablePush).toHaveBeenCalledOnce());
-    const [permission, state] = vi.mocked(enablePush).mock.calls[0];
+    const [permission, publicKey] = vi.mocked(enablePush).mock.calls[0];
     await expect(permission).resolves.toBe("granted");
-    expect(state).toEqual(off);
-    expect(screen.queryByText(/not registered as a device yet/)).not.toBeInTheDocument();
+    expect(publicKey).toBe(off.publicKey);
     const chat = await screen.findByRole("group", { name: "Chat" });
     expect(within(chat).getByRole("checkbox", { name: /Important messages/ })).toBeChecked();
     expect(within(chat).getByRole("checkbox", { name: /All chat messages/ })).toBeChecked();
@@ -85,24 +84,12 @@ describe("NotificationsPanel", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("the push service refused it");
   });
 
-  it("tells a browser that is not a device what turning notifications on does, and says what to do when it is refused", async () => {
-    vi.stubGlobal("Notification", { requestPermission: async () => "granted" });
+  it("does not offer to enable notifications without a device token", async () => {
     vi.mocked(getPushState).mockResolvedValue({ ...off, device: false });
-    vi.mocked(enablePush).mockRejectedValue(
-      new Error(
-        "notifications belong to a device, and this browser is signed in without one (with the shared web token or Cloudflare Access); turn notifications on again to register it as a device, or register it under Settings > Devices & sign-in",
-      ),
-    );
     renderPanel();
 
-    expect(await screen.findByText(/not registered as a device yet/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Enable notifications on this device" }));
-
-    await waitFor(() => expect(enablePush).toHaveBeenCalledOnce());
-    expect(vi.mocked(enablePush).mock.calls[0][1]).toEqual({ ...off, device: false });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Notifications belong to a device, and this browser is signed in without one. Turn notifications on again",
-    );
+    expect(await screen.findByText(/sign out and sign in again by command/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enable notifications on this device" })).not.toBeInTheDocument();
   });
 
   it("confirms a test notification the server sent", async () => {

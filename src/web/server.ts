@@ -1,12 +1,14 @@
 /**
  * The `toodo-server` the app talks to. The app a server serves reaches that server with relative URLs. The app built
  * for the relay (`VITE_TOODO_RELAY` names the relay; https://app.toodo.dev serves it) reaches a host through an
- * end-to-end session of `toodo-relay/1` (docs/relay.md) instead, with no tunnel: the host is the one a link names with
- * `#host=<hostId>` (the pairing QR code, or the link Settings shows while remote access is on), kept in local storage,
- * and the app's local storage keys are that host's own.
+ * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
+ * (the pairing QR code, or the link Settings shows while remote access is on), else the one the page names on
+ * `https://<handle>.toodo.dev` (`RELAY_HOST_META`), kept in local storage, and the app's local storage keys are that
+ * host's own.
  */
 import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/relay/session";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
+import { RELAY_HOST_META } from "@/lib/remote-access";
 
 export interface Server {
   /** The local storage key of `name` for this server. */
@@ -120,9 +122,15 @@ const servingServer: Server = {
 /** The relay the app was built for, or null for the app a server serves. */
 const relay: string | null = import.meta.env.VITE_TOODO_RELAY || null;
 
-/** The host the app built for the relay reaches: the one the link names, else the one it reached before. */
+/** The host a page of `https://<handle>.toodo.dev` names: the handle's primary machine (app/src/worker.ts). */
+export function hostOfPage(document: Pick<Document, "querySelector">): string | null {
+  const id = document.querySelector<HTMLMetaElement>(`meta[name="${RELAY_HOST_META}"]`)?.content ?? null;
+  return id !== null && HOST_ID_PATTERN.test(id) ? id : null;
+}
+
+/** The host the app built for the relay reaches: the one the link names, else the page, else the one it reached before. */
 function chosenHost(): string | null {
-  const linked = hostIn(location.hash);
+  const linked = hostIn(location.hash) ?? hostOfPage(document);
   if (linked !== null) localStorage.setItem(HOST_KEY, linked);
   return linked ?? localStorage.getItem(HOST_KEY);
 }

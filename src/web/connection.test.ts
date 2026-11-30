@@ -31,7 +31,7 @@ function stubReload() {
   return reload;
 }
 
-// What `redirect: "manual"` gives for Cloudflare Access sending the browser to sign in.
+// What `redirect: "manual"` gives when the proxy sends the browser to sign in.
 const signIn = () => ({ type: "opaqueredirect", status: 0, headers: new Headers(), body: null }) as Response;
 
 describe("reachability", () => {

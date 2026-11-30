@@ -266,10 +266,6 @@ export const settings: Partial<Messages["settings"]> = {
   devicesPanel: {
     thisBrowser: "이 브라우저",
     thisBrowserPrefix: "이 브라우저: ",
-    shared: "Cloudflare Access로 로그인 (전용 로그인 없음)",
-    registerHelp: "이 브라우저를 등록하면 따로 로그아웃할 수 있는 전용 로그인이 생깁니다.",
-    registering: "등록 중...",
-    register: "이 브라우저 등록",
     current: "(이 기기)",
     readOnly: "읽기 전용",
     noExpiry: "만료되지 않음",
@@ -294,7 +290,7 @@ export const settings: Partial<Messages["settings"]> = {
   remoteAccess: {
     title: "원격 접속",
     offHelp: (service: string) =>
-      `이 컴퓨터 밖의 폰이나 다른 브라우저에서 ${service}의 전용 주소로 이 서버를 엽니다. 켜면 그곳의 Toodo 계정으로 이 컴퓨터가 로그인되며, 내 도메인이나 Cloudflare 계정은 필요 없습니다.`,
+      `이 컴퓨터 밖의 폰이나 다른 브라우저에서 ${service}의 전용 주소로 이 서버를 엽니다. 켜면 그곳의 Toodo 계정으로 이 컴퓨터가 로그인되며, 내 도메인은 필요 없습니다.`,
     turnOn: "원격 접속 켜기",
     approve: (service: string) => `${service}에 로그인해 이 컴퓨터를 승인하면 끝납니다.`,
     openApproval: "승인 페이지 열기",
@@ -306,7 +302,7 @@ export const settings: Partial<Messages["settings"]> = {
     relayOnly: (url: string) =>
       `원격 접속이 켜져 있습니다. ${url}은 계정의 다른 컴퓨터가 열고, 이 컴퓨터는 릴레이로 연결됩니다. 이 컴퓨터에서 주소를 열려면 계정 페이지에서 고르세요.`,
     onlineAt: "이 서버의 원격 주소:",
-    relayAt: "터널 없이 종단간 암호화 릴레이로:",
+    relayAt: "이 컴퓨터 전용 링크(종단간 암호화 릴레이):",
     phoneSteps: "폰에서: 아래 코드를 스캔해 이 주소를 열고, 폰에 표시되는 명령어를 이 컴퓨터에서 실행한 뒤, Toodo를 홈 화면에 추가하고 알림을 허용하세요.",
     addressQr: "이 서버의 원격 주소 QR 코드",
     turnOff: "끄기",
@@ -343,7 +339,7 @@ export const settings: Partial<Messages["settings"]> = {
       never: "만료되지 않음",
     },
     unreachable: (error: string) => `서버에 연결할 수 없습니다: ${error}`,
-    relayHostIntro: "이 페이지는 터널 없이 릴레이를 거쳐 Toodo 서버에 접속합니다. 서버의 설정 > 머신 및 계정 > 원격 접속에 표시된 릴레이 링크를 붙여 넣거나, 그 QR 코드를 스캔하세요.",
+    relayHostIntro: "이 페이지는 종단간 암호화 릴레이를 거쳐 Toodo 서버에 접속합니다. 서버의 설정 > 머신 및 계정 > 원격 접속에 표시된 릴레이 링크를 붙여 넣거나, 그 QR 코드를 스캔하세요.",
     relayHost: "릴레이 링크 또는 호스트 ID",
     relayHostInvalid: "릴레이 링크나 호스트 ID가 아닙니다. 서버 설정에서 링크를 다시 복사하세요.",
     relayHostOpen: "열기",
@@ -368,7 +364,6 @@ export const settings: Partial<Messages["settings"]> = {
     disabled: "이 기기의 알림이 꺼져 있습니다.",
     enableDevice: "이 기기의 알림 켜기",
     enable: "알림 켜기",
-    registersDevice: "이 브라우저는 아직 기기로 등록되지 않았습니다. 알림을 켜면 기기로 등록되고 기기 및 로그인에 표시됩니다.",
     sent: "테스트 알림을 보냈습니다.",
     supported: "Toodo가 닫혀 있어도 이 기기에서 알림을 받습니다.",
     checking: "이 기기를 확인하는 중...",

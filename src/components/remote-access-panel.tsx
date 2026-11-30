@@ -20,10 +20,10 @@ function AddressCode({ url }: { url: string }) {
 }
 
 /**
- * The address a phone opens, as a link and a QR code: the app built for the relay at this host while the host keeps a
- * relay uplink, which needs no tunnel, else `url`.
+ * The address a phone opens, as a QR code, and this machine's own link to the app built for the relay while the host
+ * keeps a relay uplink.
  */
-function PhoneAddress({ url, relayHost }: { url: string; relayHost: string | undefined }) {
+function PhoneAddress({ address, relayHost }: { address: string; relayHost: string | undefined }) {
   const t = useMessages().settings.remoteAccess;
   const relayed = relayHost === undefined ? null : relayLink(relayHost);
   return (
@@ -35,7 +35,7 @@ function PhoneAddress({ url, relayHost }: { url: string; relayHost: string | und
         </p>
       )}
       <p className="text-muted-foreground">{t.phoneSteps}</p>
-      <AddressCode url={relayed ?? url} />
+      <AddressCode url={address} />
     </>
   );
 }
@@ -66,7 +66,7 @@ function Status({ view }: { view: RemoteAccessView }) {
       return (
         <div className="flex flex-col items-start gap-2">
           <p className="text-muted-foreground">{t.relayOnly(view.url)}</p>
-          {view.relayHost !== undefined && <PhoneAddress url={view.url} relayHost={view.relayHost} />}
+          {view.relayHost !== undefined && <PhoneAddress address={relayLink(view.relayHost)} relayHost={view.relayHost} />}
         </div>
       );
     case "online":
@@ -76,7 +76,7 @@ function Status({ view }: { view: RemoteAccessView }) {
             {t.onlineAt}{" "}
             <a className="font-medium text-primary underline break-all" href={view.url} target="_blank" rel="noreferrer">{view.url}</a>
           </p>
-          <PhoneAddress url={view.url} relayHost={view.relayHost} />
+          <PhoneAddress address={view.url} relayHost={view.relayHost} />
         </div>
       );
     case "failed":

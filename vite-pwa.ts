@@ -94,7 +94,7 @@ function isServerPath(pathname) {
   return SERVER_PATHS.some((path) => pathname === path || pathname.startsWith(path + "/"));
 }
 
-// A proxy in front of the server, such as a tunnel, answers for it with its own error page;
+// A proxy in front of the server, such as a reverse proxy, answers for it with its own error page;
 // see isGatewayFailure in src/web/connection.ts.
 function isGatewayFailure(response) {
   const status = response.status;

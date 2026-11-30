@@ -1,12 +1,13 @@
 # Remote access issuance service
 
 The Worker at `https://toodo.dev` owns accounts, their handles, and machine
-authorization. It does not proxy customer requests. An authorized Toodo host asks
-it for a connector, then runs that connector on the machine. For Cloudflare, the
-Worker sets a remotely managed tunnel ingress for `<handle>.toodo.dev` to
-`http://127.0.0.1:<port>` on the connector's machine and sets a proxied CNAME to
-`<tunnel-id>.cfargotunnel.com`. The host's application must enforce its own access
-controls; this service does not sign visitors in to it.
+authorization. It does not proxy customer requests, and it creates no tunnel, DNS record,
+or other Cloudflare resource per handle. An authorized Toodo host turns its handle's
+hostname on here and keeps an uplink to `relay.toodo.dev` ([`relay.md`](relay.md)), which
+asks this Worker to check the machine's link. `https://<handle>.toodo.dev` is served by the
+`toodo-app` Worker (`app/`): the web app built for the relay, told in each page the relay
+host id of the handle's primary machine, which it looks up here. The host's application must
+enforce its own access controls; this service does not sign visitors in to it.
 
 ## API
 
@@ -33,18 +34,18 @@ with no documented result return `{ "ok": true }`.
 | `POST /connect/approve` | Account | `userCode`; links the machine to the account's handle next to the machines it already links, assigning the account one first as a sign-in does when it has none. The first machine of a handle becomes its primary. A handle links at most 16 machines (409 past that); an approval whose machine never collected its token stops counting once its request expires. |
 | `POST /connect/deny` | Account | `userCode`; denies the pending request. |
 | `GET /remote` | Machine | `handle`, `hostname`, `status`, `enabled`. |
-| `POST /remote/enable` | Machine | `port`; returns `handle`, `hostname`, `connector: { kind, token }` to the primary machine, which reuses the tunnel, updates a changed port, and repairs missing DNS. Any other machine gets `connector: null`: it is reached through the relay only. |
-| `POST /remote/disable` | Machine | From the primary machine, removes DNS and tunnel; keeps the handle and machine bearer. From another machine it changes nothing here. |
-| `POST /remote/forget` | Machine | Revokes this machine's bearer; keeps the handle and the other machines. When it was the primary one, its route goes as with `DELETE /account/machines/:id`. |
+| `POST /remote/enable` | Machine | `{}` (a `port` that older hosts send is ignored); from the primary machine, turns the hostname on. Returns `handle`, `hostname`, `primary` (whether the asking machine is the one the hostname opens), and `connector: null`, which older hosts read as "reached through the relay alone". |
+| `POST /remote/disable` | Machine | From the primary machine, turns the hostname off; keeps the handle and machine bearer. From another machine it changes nothing here. |
+| `POST /remote/forget` | Machine | Revokes this machine's bearer; keeps the handle and the other machines. When it was the primary one, the hostname goes off as with `DELETE /account/machines/:id`. |
+| `GET /handles/:handle/host` | Anyone | `hostId`, the relay host id `https://<handle>.toodo.dev` opens: the primary machine's, while the handle is active, its hostname is on, and that machine has uplinked. 404 otherwise. The `toodo-app` Worker asks this for each page; a host id is public, as in a relay link, and a session to it still needs a sign-in the host gives. |
 | `POST /relay/host` | Machine (relay.toodo.dev) | `hostId`; the relay's link check for an uplink it has already proven the host key of. Returns `handle`, and records the host id as this machine's (a host id belongs to the machine that proved it last). 401 for an unknown token, 403 for a suspended handle. |
 | `GET /relay/machines` | Machine | `handle` and `machines` (each `id`, `name`, `hostId` or `null`, `primary`, `self`): how a machine finds the relay host id of another machine of its handle. |
-| `GET /admin/handles/:handle` | Admin | `handle`, `hostname`, `status` (including `released`), `enabled`, `quarantineUntil`, `reason`, `transport`. |
-| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and tears down remote access. |
-| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not provision the tunnel. |
+| `GET /admin/handles/:handle` | Admin | `handle`, `hostname`, `status` (including `released`), `enabled`, `quarantineUntil`, `reason`. |
+| `POST /admin/handles/:handle/suspend` | Admin | `reason`; blocks enable and turns the hostname off. |
+| `POST /admin/handles/:handle/unsuspend` | Admin | Restores eligibility; does not turn the hostname back on. |
 
 The site's `/` (outside `/api/v1`) checks the session too: for an account whose handle
-has remote access on and a connected tunnel (Cloudflare reports it `healthy` or
-`degraded`), it answers `302` to `https://<hostname>/` with `Cache-Control: no-store`.
+has its hostname on and a primary machine that has uplinked to the relay, it answers `302` to `https://<hostname>/` with `Cache-Control: no-store`.
 Without a session, without a handle, with the machine offline, for `/?home`, or when
 the check fails, it serves the landing page. Every answer has `Vary: Cookie`, and one
 to a browser with a session cookie is `Cache-Control: private, no-cache`.
@@ -52,8 +53,8 @@ to a browser with a session cookie is `Cache-Control: private, no-cache`.
 Errors use `{ "error": "<stable code>", "message": "<description>" }`. Invalid
 input (including JSON bodies over 4 KiB) returns 400, absent or invalid auth 401,
 disallowed browser origins and suspended enables 403, missing resources 404,
-conflicts 409, rate limits 429, and Cloudflare failures 502. Do not log or save
-responses containing connector or machine tokens outside the host's credential store.
+conflicts 409, and rate limits 429. Do not log or save responses containing machine
+tokens outside the host's credential store.
 
 ## Data model
 
@@ -77,9 +78,9 @@ responses containing connector or machine tokens outside the host's credential s
   so a browser in use stays signed in. Logout deletes the session. Browser tokens are 32 random
   bytes, as are device codes and machine tokens. Plaintext tokens are not stored in D1.
 - `handles`: unique name and immutable hostname, owner, status, quarantine expiry,
-  suspend reason, transport kind and provider resource IDs. A D1 lease serializes
-  changes to a handle; the service keeps IDs needed to retry interrupted operations.
-  A new transport adapter can preserve account, machine, and hostname identity.
+  suspend reason, and whether the hostname is on. A D1 lease serializes changes to a
+  handle. Migration `0004` dropped the tunnel, DNS record, transport, and port columns
+  of the tunnel era.
 - `machine_links`: the machines of a handle, each with a token digest once the machine
   claims it, its relay host id once it has uplinked, and whether it is the primary one
   (at most one per handle, by a partial unique index). Migration `0003` copied the rows of
@@ -99,12 +100,10 @@ create or configure anything.
 1. Run `npx --yes wrangler@4 d1 create toodo-remote` and replace
    `REPLACE_WITH_D1_ID` in `wrangler.jsonc` with the returned database ID.
 2. Apply migrations with `npx --yes wrangler@4 d1 migrations apply toodo-remote --remote`
-   before deploying code that requires the new schema. The Site workflow does not
-   run migrations.
-3. Set the secrets using `npx --yes wrangler@4 secret put CF_API_TOKEN` and
-   `npx --yes wrangler@4 secret put ADMIN_TOKEN`. Scope `CF_API_TOKEN` to Tunnel
-   write on the configured account and DNS write on the configured zone. Use a
-   separate random admin token (at least 32 random bytes) and keep it in the
+   before deploying code that requires the new schema. The Site workflow applies
+   pending migrations before it deploys.
+3. Set the secret using `npx --yes wrangler@4 secret put ADMIN_TOKEN`. Use a
+   random admin token (at least 32 random bytes) and keep it in the
    operators' secret store. Do not store secrets in `wrangler.jsonc`.
    Sign-in takes `GOOGLE_CLIENT_SECRET` (the Google OAuth web client's secret) and
    `APPLE_PRIVATE_KEY` (the Sign in with Apple key, as the `.p8` PEM) as secrets, and
@@ -116,17 +115,31 @@ create or configure anything.
    `r.toodo.dev` would need an
    [edge certificate covering deeper names](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/)
    (Advanced Certificate Manager); the Worker does not issue certificates.
-5. Deploy through the Site workflow or `npx --yes wrangler@4 deploy`. With a
-   controlled handle, verify end-to-end issuance, HTTPS, and teardown before launch.
+5. The zone needs one proxied wildcard record, `*` `AAAA` `100::`, so that every handle's
+   hostname resolves to Cloudflare; the `toodo-app` Worker's route `*.toodo.dev/*` then
+   answers it. `relay.toodo.dev` and `www.toodo.dev` carry routes of their own Workers,
+   which outrank the wildcard route (a route also outranks a custom domain on the same
+   hostname).
+6. Deploy through the Site workflow or `npx --yes wrangler@4 deploy`. With a
+   controlled handle, verify that `https://<handle>.toodo.dev` opens the host through the
+   relay and answers 404 once the hostname is off.
+
+### Moving from tunnels
+
+Earlier versions gave each enabled handle a Cloudflare tunnel named `toodo-<handle>` and a
+proxied CNAME `<handle>.toodo.dev` to `<tunnel-id>.cfargotunnel.com`, and the Worker kept a
+`CF_API_TOKEN` secret for them. Once this version is deployed and the wildcard record
+exists, delete each such CNAME and tunnel once in the Cloudflare dashboard (the wildcard
+route already answers those hostnames), then `npx --yes wrangler@4 secret delete
+CF_API_TOKEN` from `site/` and revoke that token. A host still running an older release
+keeps asking for its connector: it gets `connector: null`, stops its `cloudflared`, and
+stays reachable through the relay.
 
 ## Capacity and browser isolation
 
-Budget 200 total records for a Cloudflare Free DNS zone created on or after
-September 1, 2024, including pre-existing records. Each enabled handle uses one
-record. The default account limit is 1,000 tunnels; additional tunnels are
-available through [Tunnels for Platforms](https://developers.cloudflare.com/tunnel/features/tunnels-for-platforms/).
-Check the actual zone and account quotas before setting a launch cap. There are
-no billing hooks.
+A handle uses no DNS record, tunnel, or other Cloudflare resource of its own: the
+wildcard record and route serve every hostname. The relay's Durable Objects are the
+per-host cost (one per host id). There are no billing hooks.
 
 Remote hostnames share the registrable domain `toodo.dev` with the account site, and
 `toodo.dev` is not on the [Public Suffix List](https://publicsuffix.org/): a remote host
@@ -164,12 +177,10 @@ hostnames, so their PWA installs and push subscriptions would start over.
      --json '{"reason":"Abuse report CASE-123: confirmed phishing"}' "$endpoint/suspend"
    ```
 
-3. Suspend blocks new enables first. Teardown deletes the proxied CNAME, clears
-   Cloudflare tunnel connections, and deletes the named tunnel. If it fails,
-   repeat the suspend call to finish cleanup; a `409` means a conflicting operation
-   may be in progress. Check `status: suspended`, `enabled: false`, and `transport:
-   null` before treating the removal as complete. Cached DNS answers can outlive
-   DNS removal; they do not make a deleted tunnel usable.
+3. Suspend blocks new enables and turns the hostname off: from then on the address
+   answers 404, and the relay refuses the handle's uplinks. A `409` means a conflicting
+   operation may be in progress; repeat the call. Check `status: suspended` and
+   `enabled: false`.
 4. From `site/`, inspect the audit trail using a verified handle in the SQL
    literal (never interpolate an untrusted URL):
 
@@ -178,8 +189,8 @@ hostnames, so their PWA installs and push subscriptions would start over.
      --command "SELECT datetime(created_at, 'unixepoch') AS utc, action, reason FROM audit_log WHERE handle = 'example' ORDER BY id DESC"
    ```
 
-5. Require operator approval to restore access. Unsuspend does not recreate a
-   route; the retained machine must enable it again. Release is an account-owner
+5. Require operator approval to restore access. Unsuspend does not turn the
+   hostname back on; the retained machine must enable it again. Release is an account-owner
    action, not an admin restore operation: it revokes the machine bearer and
    quarantines the origin for 30 days. Do not shorten quarantine or reuse a
    reported origin as a remediation step.
@@ -192,7 +203,5 @@ hostnames, so their PWA installs and push subscriptions would start over.
 
 6. Escalate repeated teardown errors, evasion, severe reports, or possible
    credential exposure to Dubusoft operations/security. Preserve the report and
-   relevant audit times, and share only necessary, redacted evidence. If the
-   service cannot remove an active route, an authorized operator must verify
-   ownership and remove the identified resources at Cloudflare, then retry suspend
-   to reconcile D1. Rotate credentials if exposed.
+   relevant audit times, and share only necessary, redacted evidence. Rotate
+   credentials if exposed.

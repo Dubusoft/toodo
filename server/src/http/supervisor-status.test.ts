@@ -69,7 +69,6 @@ describe("supervisor status", () => {
       services: server.services,
       webToken: WEB,
       mcpToken: AGENT,
-      access: null,
       webDir: null,
       clientMetadata: async () => { throw new Error("none"); },
       signIn: { webTokenFile: "/nonexistent/web-token", origin: () => "http://127.0.0.1:0" },

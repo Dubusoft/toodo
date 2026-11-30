@@ -16,35 +16,19 @@ import {
   type PendingSignIn,
   type SignInPlatform,
 } from "@/web/devices";
-import { checkAccess, isSignedIn, setToken, subscribeToken } from "@/web/session";
+import { isSignedIn, setToken, subscribeToken } from "@/web/session";
 
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
 
 /**
- * Shows the app once the browser holds an access token the server accepts, or Cloudflare
- * Access in front of the server signs it in; otherwise the sign-in screen shows a command per
+ * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
  * system that, run on the server's machine, approves this browser's one-time code. The browser
  * then gets a device token of its own without the server's token ever being pasted here.
  */
 export function ServerAccess({ children }: { children: ReactNode }) {
   const signedIn = useSyncExternalStore(subscribeToken, isSignedIn);
-  const [askedAccess, setAskedAccess] = useState(false);
-  useEffect(() => {
-    if (signedIn) return;
-    let current = true;
-    checkAccess()
-      .catch((error: unknown) => console.warn("toodo: could not ask the server about Cloudflare Access", error))
-      .finally(() => {
-        if (current) setAskedAccess(true);
-      });
-    return () => {
-      current = false;
-      setAskedAccess(false);
-    };
-  }, [signedIn]);
-  if (signedIn) return children;
-  return askedAccess ? <SignIn /> : null;
+  return signedIn ? children : <SignIn />;
 }
 
 function SignIn() {

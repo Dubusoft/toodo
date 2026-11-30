@@ -1,5 +1,5 @@
-// The routes of the HTTP server on its one port: the API behind the web token (or a device
-// token, or Cloudflare Access), and the web app. MCP (`/mcp`, with the agent's chat
+// The HTTP routes: the API behind the web token or a device token, and the web app.
+// MCP (`/mcp`, with the agent's chat
 // attachments) is served by `server/src/mcp/`, and in public mode the OAuth server of
 // `server/src/oauth/` answers `/oauth` and `/.well-known`.
 
@@ -14,7 +14,6 @@ import { OAuthServer } from "../oauth/routes.ts";
 import * as attachments from "./attachments.ts";
 import { type Caller, FailedAttempts, failed, text } from "./auth.ts";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
-import type { AccessVerifier } from "./access.ts";
 import * as devices from "./devices.ts";
 import { DoriConfigRoutes } from "./dori-config.ts";
 import { serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
@@ -32,7 +31,6 @@ export type RouterOptions = {
   readonly services: Services;
   readonly webToken: string;
   readonly mcpToken: string;
-  readonly access: AccessVerifier | null;
   /** The web build of the frontend; without it only the API is served. */
   readonly webDir: string | null;
   /** Fetches the metadata documents of OAuth clients that name one as their `client_id`. */
@@ -55,11 +53,11 @@ export type RouterOptions = {
 /** What the server tells a request about itself: its address, whether it came from this
  * machine, and that an event stream must not time out. */
 export type Connection = {
-  /** The client's address: the socket's on the main port, the one the connector forwards on
-   * the tunnel port. Wrong tokens lock this address out. */
+  /** The client's address: the socket's on the main port, or the one the relay uplink forwards.
+   * Wrong tokens lock this address out. */
   readonly peer: string;
   /** Whether the request came from this machine itself: a loopback peer on the main port. A
-   * request on the tunnel port never is, though its connector connects over loopback. */
+   * relayed request never is, though the uplink forwards it over loopback. */
   readonly local: boolean;
   readonly keepOpen: () => void;
 };
@@ -139,7 +137,6 @@ export function createHandler(options: RouterOptions): Handler {
     sharedToken: options.webToken,
     mcpToken: options.mcpToken,
     attempts: new FailedAttempts(),
-    access: options.access,
   };
   const signIns = new SignIns();
   const platform = serverPlatform();
@@ -197,10 +194,8 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/chat\/attachments\/([^/]+)$/, (_request, _caller, [id]) =>
       int(id!, (value) => attachments.send(services, chatAttachmentId(value)))],
     ["GET", /^\/api\/devices$/, (_request, caller) => devices.list(services, caller)],
-    ["POST", /^\/api\/devices$/, async (request, caller) => devices.register(services, caller, await request.text())],
     ["POST", /^\/api\/devices\/([^/]+)\/revoke$/, (_request, caller, [id]) =>
       int(id!, (value) => devices.revoke(services, caller, deviceId(value)))],
-    ["GET", /^\/api\/session$/, (_request, caller) => devices.session(caller)],
     ["POST", /^\/api\/sign-in\/approve\/([^/]+)$/, (_request, caller, [code]) => devices.approveSignIn(signIns, caller, segment(code!))],
     ["GET", /^\/api\/push$/, (_request, caller) => push.state(services, caller)],
     ["PUT", /^\/api\/push\/subscription$/, async (request, caller) => push.subscribe(services, caller, await request.text())],
@@ -224,7 +219,7 @@ export function createHandler(options: RouterOptions): Handler {
         : devices.collectSignIn(services, signIns, body);
     }
     if (pathname === "/api/pairing" || pathname === "/api/pairing/redeem") return devices.pairingGone();
-    const caller = await devices.requireAccess(gate, request, pathname, connection.peer);
+    const caller = devices.requireAccess(gate, request, pathname, connection.peer);
     if (caller instanceof Response) return caller;
     const allowed: string[] = [];
     for (const [method, pattern, route] of routes) {
@@ -239,22 +234,12 @@ export function createHandler(options: RouterOptions): Handler {
   }
 
   const mcp = new McpEndpoint(services, { mcp: options.mcpToken, web: options.webToken });
-  /** The authorization server of the public URL now, made again when that URL changes (remote
-   * access gets its address while the server runs); `null` outside public mode. */
-  let oauthServer: OAuthServer | null = null;
-  const oauth = (): OAuthServer | null => {
-    const issuer = services.publicUrl;
-    if (issuer === null) return null;
-    if (oauthServer?.issuer !== issuer) {
-      oauthServer = new OAuthServer({
-        issuer,
-        webToken: options.webToken,
-        storage: services.storage,
-        fetcher: options.clientMetadata,
-      });
-    }
-    return oauthServer;
-  };
+  const authorization = services.publicUrl === null ? null : new OAuthServer({
+    issuer: services.publicUrl,
+    webToken: options.webToken,
+    storage: services.storage,
+    fetcher: options.clientMetadata,
+  });
 
   /** Chat apps signed in over OAuth may not use the chat, like its MCP tools: it is for the
    * agent with the MCP token. */
@@ -292,7 +277,6 @@ export function createHandler(options: RouterOptions): Handler {
     if (pathname.startsWith("/api/")) return api(request, pathname, connection);
     if (pathname === "/mcp" || pathname.startsWith("/mcp/")) return agent(request, pathname, connection);
     if (pathname.startsWith(runnerEnroll.ENROLL_PREFIX)) return runnerEnroll.route(machineBridge, request, pathname);
-    const authorization = oauth();
     if (authorization === null) {
       if (pathname.startsWith("/oauth/") || pathname.startsWith("/.well-known/")) return NOT_FOUND();
     } else {

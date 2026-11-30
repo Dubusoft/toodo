@@ -266,10 +266,6 @@ export const settings = {
   devicesPanel: {
     thisBrowser: "This browser",
     thisBrowserPrefix: "This browser: ",
-    shared: "signed in through Cloudflare Access, without a sign-in of its own",
-    registerHelp: "Register it to give it a sign-in of its own that you can sign out alone.",
-    registering: "Registering...",
-    register: "Register this browser",
     current: "(this device)",
     readOnly: "read-only",
     noExpiry: "never expires",
@@ -294,7 +290,7 @@ export const settings = {
   remoteAccess: {
     title: "Remote access",
     offHelp: (service: string) =>
-      `Open this server from a phone or any browser away from this machine, at an address of its own on ${service}. Turning it on signs this machine in with your Toodo account there; no domain or Cloudflare account of your own is needed.`,
+      `Open this server from a phone or any browser away from this machine, at an address of its own on ${service}. Turning it on signs this machine in with your Toodo account there; no domain of your own is needed.`,
     turnOn: "Turn on remote access",
     approve: (service: string) => `Sign in on ${service} and approve this machine to finish.`,
     openApproval: "Open the approval page",
@@ -306,7 +302,7 @@ export const settings = {
     relayOnly: (url: string) =>
       `Remote access is on. Another machine of your account serves ${url}; this one is reached through the relay. Choose it on the account page to serve the address from here.`,
     onlineAt: "This server is online at",
-    relayAt: "Without the tunnel, through the end-to-end encrypted relay:",
+    relayAt: "This machine's own link, through the end-to-end encrypted relay:",
     phoneSteps: "On a phone: scan the code below to open this address, run the command the phone then shows on this machine, add Toodo to the home screen, and allow notifications.",
     addressQr: "QR code of this server's remote address",
     turnOff: "Turn off",
@@ -343,7 +339,7 @@ export const settings = {
       never: "Never expires",
     },
     unreachable: (error: string) => `Could not reach the server: ${error}`,
-    relayHostIntro: "This page reaches your Toodo server through the relay, without a tunnel. Paste the relay link shown under Settings > Machines & accounts > Remote access on the server, or scan its QR code.",
+    relayHostIntro: "This page reaches your Toodo server through the end-to-end encrypted relay. Paste the relay link shown under Settings > Machines & accounts > Remote access on the server, or scan its QR code.",
     relayHost: "Relay link or host ID",
     relayHostInvalid: "This is not a relay link or a host ID. Copy the link again from the server's Settings.",
     relayHostOpen: "Open",
@@ -368,7 +364,6 @@ export const settings = {
     disabled: "Notifications are off for this device.",
     enableDevice: "Enable notifications on this device",
     enable: "Enable notifications",
-    registersDevice: "This browser is not registered as a device yet. Turning notifications on registers it, and it then shows under Devices & sign-in.",
     sent: "Test notification sent.",
     supported: "Alerts reach this device even while Toodo is closed.",
     checking: "Checking this device...",

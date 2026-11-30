@@ -1,6 +1,6 @@
 // The host's uplink to the relay (docs/relay.md): it dials `<relay>/v1/host/<hostId>`, proves the host's Ed25519 key
 // and its toodo.dev link, and answers each session the relay opens with an end-to-end Noise session whose requests go
-// to the core's tunnel port, where no request is local. It runs only while remote access is on, so a server used
+// to the core's remote port, where no request is local. It runs only while remote access is on, so a server used
 // locally or on the LAN never needs a toodo.dev sign-in. The host's key is kept in the data directory's
 // `relay-identity.json`, readable by the owner only; its hostId is what clients dial.
 
@@ -261,18 +261,18 @@ export class RelayUplink {
   }
 }
 
-/** Headers a request through the relay may not bring to the tunnel port: hop-by-hop ones and the client address. */
+/** Headers a request through the relay may not bring to the remote port: hop-by-hop ones and the client address. */
 const DROPPED_HEADERS = ["host", "connection", "keep-alive", "transfer-encoding", "upgrade", "content-length", "cf-connecting-ip", "x-forwarded-for"];
 
 /**
- * Forwards a relayed request to the core's tunnel port on loopback, where it counts as remote and its client address
+ * Forwards a relayed request to the core's remote port on loopback, where it counts as remote and its client address
  * is the one the relay saw. The body passes as it is, compressed or not.
  */
-export const tunnelForward = (tunnelPort: () => Promise<number>): Forward => async (head, body, signal, source) => {
+export const relayForward = (remotePort: () => Promise<number>): Forward => async (head, body, signal, source) => {
   const headers = new Headers(head.headers as [string, string][]);
   for (const name of DROPPED_HEADERS) headers.delete(name);
   if (source !== "") headers.set("cf-connecting-ip", source);
-  return fetch(`http://127.0.0.1:${await tunnelPort()}${head.path}`, {
+  return fetch(`http://127.0.0.1:${await remotePort()}${head.path}`, {
     method: head.method,
     headers,
     ...(body === null ? {} : { body }),

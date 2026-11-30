@@ -11,10 +11,8 @@
 //   it picks itself) is in use, so the other devices' chat notifications wait meanwhile.
 //   Any signed-in browser may report, with or without a device of its own.
 //
-// Notifications are per device: a browser signed in with the shared token or Cloudflare
-// Access alone gets `403` for the routes that need one. The web app sees `device: false` and
-// registers the browser as a device (`POST /api/devices`, which those callers may make)
-// before it subscribes.
+// Notifications are per device: a browser signed in with the shared token gets `403` for the
+// routes that need a device. It must sign in by command before subscribing.
 
 import { CommandError, commandError, invalidInput, notFound, rejected } from "../commands/errors.ts";
 import type { DeviceId } from "../domain/device.ts";
@@ -42,14 +40,13 @@ function subscriptionView(subscription: PushSubscription) {
   };
 }
 
-/** The asking device, or the `403` for a browser signed in with the shared token or
- * Cloudflare Access alone. */
+/** The asking device, or the `403` for a caller using the shared token. */
 function device(caller: Caller): DeviceId | Response {
   if (caller.kind === "device") return caller.id;
   return json(
     403,
     rejected(
-      "notifications belong to a device, and this browser is signed in without one (with the shared web token or Cloudflare Access); turn notifications on again to register it as a device, or register it under Settings > Devices & sign-in",
+      "notifications belong to a device, and this browser is signed in without one; sign out and sign in again by command",
     ),
   );
 }

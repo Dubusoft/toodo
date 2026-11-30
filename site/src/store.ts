@@ -10,10 +10,6 @@ export type HandleRow = {
   readonly status: HandleStatus | "released";
   readonly quarantine_until: number | null;
   readonly reason: string | null;
-  readonly transport: string | null;
-  readonly tunnel_id: string | null;
-  readonly dns_id: string | null;
-  readonly port: number | null;
   readonly enabled: number;
 };
 

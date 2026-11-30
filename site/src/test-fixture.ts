@@ -1,10 +1,10 @@
 import { Database } from "bun:sqlite";
 import type { SQLQueryBindings } from "bun:sqlite";
-import type { CloudflareFetch } from "./cloudflare.ts";
 import type { D1 } from "./store.ts";
 import { worker } from "./worker.ts";
 
-export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql"]
+export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql",
+  "0004_relay_only.sql"]
   .map(name => Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text()));
 
 function binding(value: unknown): SQLQueryBindings {
@@ -34,82 +34,6 @@ class Statement implements D1PreparedStatement {
   async all<T>() { return this.execute<T>(); }
   async run<T>() { return this.execute<T>(); }
   async raw<T>(): Promise<never & T> { throw new TypeError("Raw queries are not used"); }
-}
-
-type Call = { readonly method: string; readonly path: string; readonly body: unknown };
-
-function fakeCloudflare() {
-  const calls: Call[] = [];
-  let tunnel: { readonly id: string; readonly name: string } | null = null;
-  // The connector on the machine holds the tunnel's token and reconnects as soon as its connections are dropped,
-  // until a new secret invalidates that token; Cloudflare refuses to delete a tunnel with connections (code 1022).
-  let tokenValid = true;
-  let connected = false;
-  let dns: { readonly id: string; readonly name: string; readonly type: string; readonly content: string; readonly proxied: boolean } | null = null;
-  let fail: { readonly method: string; readonly path: string } | null = null;
-  let serial = 0;
-  const api = "/client/v4";
-  const t = `${api}/accounts/account/cfd_tunnel`;
-  const d = `${api}/zones/zone/dns_records`;
-  const success = (result: unknown) => Response.json({ success: true, result });
-  const missing = () => Response.json({ success: false }, { status: 404 });
-  const send: CloudflareFetch = async (url, init) => {
-    const { pathname: path } = new URL(String(url));
-    const method = init?.method ?? "GET";
-    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-    calls.push({ path, method, body });
-    if (fail?.path === path && fail.method === method) {
-      fail = null;
-      return new Response(null, { status: 503 });
-    }
-    if (path === t && method === "GET") return success(tunnel ? [tunnel] : []);
-    if (path === t && method === "POST" && body && typeof body === "object" && "name" in body && typeof body.name === "string") {
-      if (tunnel) return new Response(null, { status: 409 });
-      tunnel = { id: `tunnel-${++serial}`, name: body.name };
-      tokenValid = true;
-      connected = true;
-      return success(tunnel);
-    }
-    if (path === `${t}/${tunnel?.id}/token` && method === "GET") return success(`connector-${tunnel?.id}`);
-    if (path.startsWith(t + "/") && path.endsWith("/token") && method === "GET") return missing();
-    if (path === `${t}/${tunnel?.id}/configurations` && method === "PUT") return success({});
-    if (path === d && method === "GET") return success(dns ? [dns] : []);
-    if (path === d && method === "POST" && body && typeof body === "object"
-      && "name" in body && typeof body.name === "string" && "type" in body && typeof body.type === "string"
-      && "content" in body && typeof body.content === "string" && "proxied" in body && typeof body.proxied === "boolean") {
-      if (dns) return new Response(null, { status: 409 });
-      dns = { id: "dns-1", name: body.name, type: body.type, content: body.content, proxied: body.proxied };
-      return success(dns);
-    }
-    if (path === `${d}/dns-1` && method === "GET") return dns ? success(dns) : missing();
-    if (path === `${d}/dns-1` && method === "DELETE") {
-      if (!dns) return missing();
-      dns = null;
-      return success({});
-    }
-    if (path === `${t}/${tunnel?.id}` && method === "GET") return success({ ...tunnel, status: connected ? "healthy" : "down" });
-    if (path === `${t}/${tunnel?.id}` && method === "PATCH" && body && typeof body === "object" && "tunnel_secret" in body) {
-      tokenValid = false;
-      return success(tunnel);
-    }
-    if (path.startsWith(t + "/") && method === "DELETE") {
-      if (!tunnel) return missing();
-      if (path === `${t}/${tunnel.id}/connections`) {
-        connected = tokenValid;
-        return success({});
-      }
-      if (path === `${t}/${tunnel.id}`) {
-        if (connected) return Response.json({ success: false, errors: [{ code: 1022, message: "This tunnel has active connections." }] }, { status: 400 });
-        tunnel = null;
-        return success({});
-      }
-    }
-    throw new TypeError(`Unexpected fake API call: ${method} ${path}`);
-  };
-  return {
-    send, calls, tunnels: t, dns: d, deleteDns: () => { dns = null; }, disconnect: () => { connected = false; },
-    failNext(method: string, path: string) { fail = { method, path }; },
-  };
 }
 
 export const origin = "https://toodo.dev";
@@ -190,17 +114,17 @@ export function fixture() {
       }))();
     },
   };
-  const cf = fakeCloudflare();
   let time = 1_800_000_000;
   const providers = fakeProviders(() => time);
-  const service = worker({ send: (url, init) => providers.send(url, init) ?? cf.send(url, init), now: () => time });
+  const service = worker({
+    send: async (url, init) => providers.send(url, init) ?? Promise.reject(new TypeError(`Unexpected request: ${url}`)), now: () => time,
+  });
   const ASSETS = {
     fetch: async (input: RequestInfo | URL) => new URL(input instanceof Request ? input.url : String(input)).pathname === "/"
       ? new Response(landing, { headers: { "Content-Type": "text/html", "Cache-Control": "public, max-age=0, must-revalidate" } })
       : new Response(null, { status: 404 }),
   };
-  const env = { DB: binding, ASSETS, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev",
-    CF_ACCOUNT_ID: "account", CF_ZONE_ID: "zone", CF_API_TOKEN: "test-api-token", ADMIN_TOKEN: admin,
+  const env = { DB: binding, ASSETS, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
     GOOGLE_CLIENT_ID: googleClient.id, GOOGLE_CLIENT_SECRET: googleClient.secret,
     APPLE_CLIENT_ID: appleClient.id, APPLE_TEAM_ID: appleClient.team, APPLE_KEY_ID: appleClient.key, APPLE_PRIVATE_KEY: applePem };
 
@@ -283,7 +207,7 @@ export function fixture() {
     return cookie;
   }
 
-  return { db, cf, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, page, post,
+  return { db, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, page, post,
     form, begin, callback, grant, signIn, signUp, [Symbol.dispose]: () => db.close(),
   };
 }

@@ -24,8 +24,8 @@ again. `toodo start` and `toodo init` stop with
 when another program has the port; run the command it prints.
 
 The server listens on loopback only by default, so `http://127.0.0.1:47616` works on the
-server itself. From another device, reach it through a tunnel; see
-[Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access).
+server itself. To reach it over the internet from another device, see
+[Remote Access through toodo.dev](server.md#remote-access-through-toododev).
 
 ### The server does not start: restore a backup by hand
 
@@ -106,8 +106,7 @@ AI app connections again.
 
 ### The agent cannot reach Toodo from another machine
 
-The MCP endpoint listens on the server's loopback port only, and Toodo opens no tunnels to
-other machines. Reach it from there the way a browser does, through an SSH tunnel
+The endpoint for coding agents is local to the server. From another machine, use SSH port forwarding
 (`ssh -L 47616:127.0.0.1:47616 <server>`), then use `http://127.0.0.1:47616/mcp` with the
-MCP token. See [Agents](server.md#agents) and
-[Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access).
+MCP token. See [Agents](server.md#agents). For OAuth clients, see
+[Chat Apps over OAuth](server.md#chat-apps-over-oauth).
