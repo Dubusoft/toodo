@@ -5,11 +5,19 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "@/components/account-menu";
-import { listDevices, revokeDevice, type Device } from "@/web/devices";
+import { listDevices, revokeDevice, signOutOfAccount, type Device } from "@/web/devices";
 import { useRemoteAccess } from "@/web/remote-access";
 import { forgetToken } from "@/web/session";
 
-vi.mock("@/web/devices", () => ({ devicesKey: ["devices"], listDevices: vi.fn(), revokeDevice: vi.fn() }));
+const relay = vi.hoisted(() => ({ host: null as string | null }));
+
+vi.mock("@/web/devices", () => ({ devicesKey: ["devices"], listDevices: vi.fn(), revokeDevice: vi.fn(), signOutOfAccount: vi.fn() }));
+vi.mock("@/web/server", async (actual) => ({
+  ...(await actual<typeof import("@/web/server")>()),
+  get relayHost() {
+    return relay.host;
+  },
+}));
 vi.mock("@/web/remote-access", () => ({ useRemoteAccess: vi.fn() }));
 vi.mock("@/web/session", async (actual) => ({ ...(await actual<typeof import("@/web/session")>()), forgetToken: vi.fn() }));
 
@@ -28,6 +36,7 @@ function renderMenu() {
 describe("AccountMenu", () => {
   setUpApp();
   beforeEach(() => {
+    relay.host = null;
     vi.mocked(listDevices).mockResolvedValue([laptop]);
     vi.mocked(useRemoteAccess).mockReturnValue({ data: { state: "online", handle: "dubu", service: "https://toodo.dev" } } as ReturnType<typeof useRemoteAccess>);
   });
@@ -65,5 +74,35 @@ describe("AccountMenu", () => {
 
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
     expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
+    expect(signOutOfAccount).not.toHaveBeenCalled();
+  });
+
+  it("in the app built for the relay, also ends the toodo.dev account session before revoking the device", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    const order: string[] = [];
+    vi.mocked(signOutOfAccount).mockImplementation(async () => void order.push("account"));
+    vi.mocked(revokeDevice).mockImplementation(async () => (order.push("device"), { ...laptop, revokedAt: 1_791_972_000 }));
+    renderMenu();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
+
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
+    expect(order).toEqual(["account", "device"]);
+  });
+
+  it("stays signed in and says why when toodo.dev cannot end the account session", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    vi.mocked(signOutOfAccount).mockRejectedValue(new Error("The service could not complete the request. Try again."));
+    renderMenu();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
+
+    expect(await screen.findByText("The service could not complete the request. Try again.")).toBeInTheDocument();
+    expect(revokeDevice).not.toHaveBeenCalled();
+    expect(forgetToken).not.toHaveBeenCalled();
   });
 });

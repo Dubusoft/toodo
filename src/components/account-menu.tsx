@@ -20,9 +20,10 @@ import { Quota } from "@/components/supervisor-status-panel";
 import { useServerDown } from "@/components/task-common";
 import { useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
-import { devicesKey, listDevices, revokeDevice } from "@/web/devices";
+import { devicesKey, listDevices, revokeDevice, signOutOfAccount } from "@/web/devices";
 import { useSupervisorNotice } from "@/web/host-status";
 import { useRemoteAccess } from "@/web/remote-access";
+import { relayHost } from "@/web/server";
 import { forgetToken } from "@/web/session";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
@@ -129,6 +130,9 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const signOut = useMutation({
     mutationFn: async () => {
+      // The app built for the relay signs in through the toodo.dev account, which would sign it straight back in: that
+      // session ends first, so a failure leaves this browser signed in to retry.
+      if (relayHost !== null) await signOutOfAccount();
       // A browser signed in with the shared web token, from before devices, has no device to revoke.
       const current = (await listDevices()).find((device) => device.current);
       if (current) await revokeDevice(current.id);

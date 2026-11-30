@@ -3,7 +3,7 @@
  * machine, and then keeps a token of its own, which can be revoked without touching other
  * devices.
  */
-import { ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
+import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
 import { en, type Messages } from "@/locales/en";
 import { activeServer } from "@/web/server";
 import { apiRequest, failureMessage } from "@/web/session";
@@ -88,6 +88,12 @@ export async function waitForSignIn(request: string): Promise<SignInState> {
 /** The toodo.dev link that opens host `hostId` for the account signed in there, with a grant that signs this browser in. */
 export function accountSignInUrl(hostId: string): string {
   return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}?host=${hostId}`;
+}
+
+/** Signs this browser out of its toodo.dev account, so that toodo.dev no longer opens a host for it with a new grant. */
+export async function signOutOfAccount(): Promise<void> {
+  const response = await fetch(`${DEFAULT_REMOTE_SERVICE}${ACCOUNT_LOGOUT_PATH}`, { method: "POST", credentials: "include" });
+  if (!response.ok) throw new Error(await failureMessage(response));
 }
 
 /** Signs this browser in with the grant its toodo.dev sign-in brought, as a device named `label` with `access`; returns its

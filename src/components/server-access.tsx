@@ -24,8 +24,11 @@ import { isSignedIn, setToken, subscribeToken } from "@/web/session";
 /** How often the sign-in screen asks whether its command ran. */
 const WAIT_INTERVAL_MS = 2000;
 
-/** The grant this page was opened with, until the sign-in screen trades it: a grant works once. */
-let unusedGrant = accountGrant;
+/**
+ * The grant this page was opened with, until the sign-in screen trades it: a grant works once. A page opened while this
+ * browser is signed in drops it, or logging out there would trade it and sign the browser straight back in.
+ */
+let unusedGrant = isSignedIn() ? null : accountGrant;
 
 /**
  * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per

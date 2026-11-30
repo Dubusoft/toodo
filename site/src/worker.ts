@@ -1,5 +1,5 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
-import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
+import { RELAY_APP, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
@@ -39,6 +39,24 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
     ? await handles.home(user.id) ?? `${env.SERVICE_ORIGIN}/account/`
     : await grantLink(store, user.id, host) ?? `${env.SERVICE_ORIGIN}/account/?error=machine`;
   return seeOther(link, await renew(store, request));
+}
+
+/**
+ * `POST /api/v1/account/logout`: ends the browser's session, signed in or not. The app at `RELAY_APP` calls it too, with
+ * the cookie it shares as a toodo.dev site, so that logging out there leaves no account session for toodo.dev to sign
+ * the browser back in with; its answer lets that origin read it.
+ */
+async function accountLogout(store: Store, request: Request, env: Env): Promise<Response> {
+  const app = request.headers.get("Origin") === RELAY_APP;
+  if (!app) origin(request, env.SERVICE_ORIGIN);
+  await emptyBody(request);
+  const reply = await logout(store, request);
+  if (app) {
+    reply.headers.set("Access-Control-Allow-Origin", RELAY_APP);
+    reply.headers.set("Access-Control-Allow-Credentials", "true");
+    reply.headers.set("Vary", "Origin");
+  }
+  return reply;
 }
 
 function seeOther(location: string, headers = new Headers()): Response {
@@ -101,6 +119,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             return await accountSession(store, handles, request, env);
           case "GET /account/open":
             return await openHost(store, handles, request, env);
+          case "POST /account/logout":
+            return await accountLogout(store, request, env);
         }
 
         const auth = /^\/auth\/([^/]+)(\/callback)?$/.exec(route);
@@ -198,9 +218,6 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           const user = await session(store, request);
           switch (`${method} ${route}`) {
             case "GET /account": return json(await account(store, handles, user), 200, await renew(store, request));
-            case "POST /account/logout":
-              await emptyBody(request);
-              return await logout(store, request);
             case "POST /account/link-code":
               await emptyBody(request);
               return json(await issueLinkCode(store, user.id));
