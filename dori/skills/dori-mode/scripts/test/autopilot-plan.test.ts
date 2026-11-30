@@ -52,6 +52,15 @@ test("base, branch, mode and model refs set the contract", () => {
   expect(contract).toMatchObject({ base: "main", branch: "feat/autopilot-contract-958", done: "pr dubusoft/dori-mode feat/autopilot-contract-958", mode: "mass-ulw", model: "anthropic/claude-x" });
 });
 
+test("a machine: ref pins the contract and the brief to that machine; without one the contract names none", () => {
+  const pinned = ready(plan(task(1951, { refs: ["owner:discord:c/m", "machine:home-server"] }), { reportFile: REPORT }));
+  expect(pinned.contract).toMatchObject({ repo: null, machine: "home-server" });
+  expect(pinned.brief).toContain("- 실행 머신 home-server");
+  expect(pinned.brief).not.toContain("- machine:home-server");
+  expect(ready(plan(task(1))).contract.machine).toBeUndefined();
+  expect(contractVersion(task(1, { refs: [...task(1).refs, "machine:home-server"] }))).not.toBe(contractVersion(task(1)));
+});
+
 test("the guideline snapshot keeps the task workspace's guidelines by id and its hash follows their content", () => {
   const other: ToodoGuideline = { ...rule, id: 3, workspaceId: 9 };
   const { contract } = ready(plan(task(1), { guidelines: [rule, other, memory] }));
@@ -101,6 +110,8 @@ test("no repo ref, two repos, a malformed repo, branch or mode, or two different
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "branch:dev"] })))).toEqual(["ref-invalid"]);
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "mode:fast"] })))).toEqual(["ref-invalid"]);
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "branch:x", "branch:y"] })))).toEqual(["ref-conflict"]);
+  expect(reasons(plan(task(1, { refs: ["repo:a/b", "machine:not a label"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["repo:a/b", "machine:mac-mini", "machine:home-server"] })))).toEqual(["ref-conflict"]);
 });
 
 test("a base other than autopilot.mergeBase goes to review base-not-allowed", () => {

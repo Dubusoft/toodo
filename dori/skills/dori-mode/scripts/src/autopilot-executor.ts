@@ -277,7 +277,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   const input: LaunchInput = data.input ?? {
     key: data.laneKey, title: data.title, brief: join(deps.stateDir, "autopilot", data.laneKey, "brief.md"),
     done: data.contract.done, mode: data.contract.mode, ...(data.contract.model ? { model: data.contract.model } : {}),
-    task: data.taskId, thread: "none",
+    ...(data.contract.machine ? { machine: data.contract.machine } : {}), task: data.taskId, thread: "none",
   };
   const written = await perform(deps.store, deps.now, step(row, "brief", { path: input.brief, base: data.contract.base, version: data.contract.version }),
     async () => { await deps.writeBrief(input.brief, data.brief); return { ok: true, detail: "brief written" }; },

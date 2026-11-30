@@ -4,6 +4,7 @@ import type { AutopilotConfig, ToodoTask } from "./autopilot.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { LANE_MODES, type LaneMode } from "./registry.ts";
+import { LABEL_PATTERN } from "./runner/protocol.ts";
 import { parseSignal } from "./signals.ts";
 import type { ToodoGuideline } from "./toodo-client.ts";
 
@@ -21,6 +22,8 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  *   it must be `autopilot.mergeBase`, since autopilot lanes merge there only.
  * - `branch:<name>` (optional, default `autopilot/<taskId>`): the lane's branch; Done is `pr <repo> <branch>`.
  * - `mode:<ulw|mass-ulw>` (optional, default `ulw`) and `model:<id>` (optional, default the config's defaultModel).
+ * - `machine:<label>` (optional): the machine the lane must run on (`local`: this host), placed as `dori launch
+ *   --machine` places it; without it the task is placed like any launch with no repo flag.
  * - `approved:<version>`: the lead reviewed the task at that contract version. It binds only while the version holds;
  *   once the task's content changes the approval is stale and the task goes back to review.
  *
@@ -28,7 +31,7 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  * the reasons, for the lead.
  */
 
-export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model"] as const;
+export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine"] as const;
 type ContractKey = (typeof CONTRACT_REF_KEYS)[number];
 const APPROVED_PREFIX = "approved:";
 export const DEFAULT_MODE: LaneMode = "ulw";
@@ -60,6 +63,8 @@ export type AutopilotContract = {
   readonly mode: LaneMode;
   /** Absent: the config's defaultModel. */
   readonly model?: string;
+  /** The `machine:` ref: the machine the lane is pinned to. Absent: placed like a launch without --machine. */
+  readonly machine?: string;
   readonly guidelines: GuidelineSnapshot;
   /** The version a matching `approved:` ref names, or null when the task has none. */
   readonly approvedVersion: string | null;
@@ -146,6 +151,12 @@ const single = (refs: Map<ContractKey, string[]>, key: ContractKey): string | un
   return values.length > 1 ? "conflict" : values[0];
 };
 
+/** The task's `machine:` pin when it names one valid label; undefined otherwise (planTask sends that task to review). */
+export const machinePin = (task: ToodoTask): string | undefined => {
+  const value = single(contractRefs(task), "machine");
+  return value !== undefined && value !== "conflict" && LABEL_PATTERN.test(value) ? value : undefined;
+};
+
 /** Reads the task's contract, or the reasons it needs the lead's review. */
 export const planTask = (input: PlanInput): Plan => {
   const { task, config } = input;
@@ -171,6 +182,7 @@ export const planTask = (input: PlanInput): Plan => {
   const branch = pick("branch", (v) => validBranch(v) && v !== config.mergeBase) ?? `autopilot/${task.id}`;
   const mode = (pick("mode", (v) => (LANE_MODES as readonly string[]).includes(v)) ?? DEFAULT_MODE) as LaneMode;
   const model = pick("model", (v) => MODEL.test(v));
+  const machine = pick("machine", (v) => LABEL_PATTERN.test(v));
 
   const approvals = task.refs.filter((r) => r.startsWith(APPROVED_PREFIX)).map((r) => r.slice(APPROVED_PREFIX.length).trim());
   const approvedVersion = approvals.includes(version) ? version : null;
@@ -182,6 +194,7 @@ export const planTask = (input: PlanInput): Plan => {
   parseSignal(done); // a valid repo and branch (or a quoted path) always parse; a throw here is a bug, not a review case
   const contract: AutopilotContract = {
     taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, ...(model === undefined ? {} : { model }),
+    ...(machine === undefined ? {} : { machine }),
     guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
   };
   return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks) };
@@ -235,6 +248,7 @@ export const renderBrief = (task: ToodoTask, contract: AutopilotContract, tasks:
   out.push(
     bullet(`Done = ${contract.done}`),
     bullet(`모드 ${contract.mode}${contract.model ? `, 모델 ${contract.model}` : ""}`),
+    ...(contract.machine ? [bullet(`실행 머신 ${contract.machine}`)] : []),
     bullet(`계약 버전 ${contract.version}, 가이드라인 스냅샷 ${contract.guidelines.hash}`),
   );
   return `${out.join("\n")}\n`;
