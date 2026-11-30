@@ -1413,6 +1413,7 @@ function PastChats({
                   )}
                 </span>
                 <ThreadStatusBadge status={thread.status} />
+                <PlaceMarks thread={thread} />
               </PlaceButton>
             </li>
           ))}

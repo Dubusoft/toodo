@@ -880,6 +880,9 @@ describe("Chat", () => {
     expect(await heading("In progress")).toHaveTextContent(/1\s*4/);
     fireEvent.click(screen.getByRole("button", { name: /^Completed/, expanded: false }));
     expect(await heading("Completed")).not.toHaveTextContent(/5/);
+    const past = screen.getByRole("list", { name: "Completed" });
+    expect(past).toHaveTextContent(/Loose\s*3/);
+    expect(past).toHaveTextContent(/Old talk\s*Closed\s*2/);
 
     fireEvent.click(screen.getByRole("button", { name: "Mark everything in Channels as read" }));
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 2 }, 2));
