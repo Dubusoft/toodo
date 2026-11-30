@@ -1,13 +1,12 @@
 /**
  * The `toodo-server` the app talks to. The app a server serves reaches that server with relative URLs. The app built
- * for the relay (`VITE_TOODO_RELAY` names the relay; https://app.toodo.dev serves it) reaches a host through an
+ * for the relay (`VITE_TOODO_RELAY` names the relay; the origins in `RELAY_APPS` serve it) reaches a host through an
  * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
  * (the pairing QR code, the link Settings shows while remote access is on, or the one a sign-in on toodo.dev opens),
  * kept in local storage, and the app's local storage keys are that host's own.
  */
 import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/relay/session";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
-import { RELAY_APP } from "@/lib/remote-access";
 
 export interface Server {
   /** The local storage key of `name` for this server. */
@@ -26,11 +25,6 @@ const CONNECT_TIMEOUT_MS = 15_000;
 export function hostIn(hash: string): string | null {
   const id = new URLSearchParams(hash.replace(/^#/, "")).get("host");
   return id !== null && HOST_ID_PATTERN.test(id) ? id : null;
-}
-
-/** The link that opens the app built for the relay at `hostId`. */
-export function relayLink(hostId: string): string {
-  return `${RELAY_APP}/#host=${hostId}`;
 }
 
 function failure(error: unknown): TypeError {

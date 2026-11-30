@@ -1,5 +1,5 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
-import { RELAY_APP, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
+import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
@@ -42,17 +42,17 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
 }
 
 /**
- * `POST /api/v1/account/logout`: ends the browser's session, signed in or not. The app at `RELAY_APP` calls it too, with
- * the cookie it shares as a toodo.dev site, so that logging out there leaves no account session for toodo.dev to sign
+ * `POST /api/v1/account/logout`: ends the browser's session, signed in or not. The apps at `RELAY_APPS` call it too, with
+ * the cookie they share as toodo.dev sites, so that logging out there leaves no account session for toodo.dev to sign
  * the browser back in with; its answer lets that origin read it.
  */
 async function accountLogout(store: Store, request: Request, env: Env): Promise<Response> {
-  const app = request.headers.get("Origin") === RELAY_APP;
-  if (!app) origin(request, env.SERVICE_ORIGIN);
+  const app = request.headers.get("Origin");
+  if (!isRelayApp(app)) origin(request, env.SERVICE_ORIGIN);
   await emptyBody(request);
   const reply = await logout(store, request);
-  if (app) {
-    reply.headers.set("Access-Control-Allow-Origin", RELAY_APP);
+  if (isRelayApp(app)) {
+    reply.headers.set("Access-Control-Allow-Origin", app);
     reply.headers.set("Access-Control-Allow-Credentials", "true");
     reply.headers.set("Vary", "Origin");
   }
@@ -176,12 +176,15 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           const { row, digest } = await machineHandle(store, bearer(request));
           switch (`${method} ${route}`) {
             case "GET /remote": return json(status(row));
-            case "POST /remote/enable":
-              // Hosts that ran a connector still send the port it pointed at; nothing reads it.
-              await body(request);
+            case "POST /remote/enable": {
+              // Hosts that ran a connector still send the port it pointed at; nothing reads it. Hosts from before `app`
+              // send none.
+              const app = (await body(request))["app"];
+              if (app !== undefined && !isRelayApp(app)) throw new ApiError("bad_request", "Invalid app.");
               return json(await store.lock(row.handle, async locked => {
-                return handles.enable(locked, await checkMachine(store, locked.handle, digest));
+                return handles.enable(locked, await checkMachine(store, locked.handle, digest), app ?? null);
               }));
+            }
             case "POST /remote/disable":
             case "POST /remote/forget":
               await emptyBody(request);

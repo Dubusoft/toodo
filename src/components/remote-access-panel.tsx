@@ -4,7 +4,7 @@ import { useI18n, useMessages } from "@/lib/i18n";
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { formatFull } from "@/lib/timeline";
 import { useRemoteAccess, useRemoteAccessChange } from "@/web/remote-access";
-import { relayLink } from "@/web/server";
+import { type RelayApp, relayLink } from "@/lib/remote-access";
 
 /** A QR code of this server's app link: the phone opens it and shows the command that signs it in. */
 function LinkCode({ url }: { url: string }) {
@@ -20,9 +20,9 @@ function LinkCode({ url }: { url: string }) {
 }
 
 /** This machine's link to the app built for the relay, and a QR code of it for a phone. */
-function AppLink({ relayHost }: { relayHost: string }) {
+function AppLink({ relayHost, relayApp }: { relayHost: string; relayApp: RelayApp | undefined }) {
   const t = useMessages().settings.remoteAccess;
-  const link = relayLink(relayHost);
+  const link = relayLink(relayHost, relayApp);
   return (
     <div className="flex flex-col items-start gap-2">
       <p>
@@ -58,7 +58,7 @@ function Status({ view }: { view: RemoteAccessView }) {
     case "starting":
       return <p className="text-muted-foreground">{t.starting}</p>;
     case "online":
-      return view.relayHost === undefined ? <p>{t.online}</p> : <AppLink relayHost={view.relayHost} />;
+      return view.relayHost === undefined ? <p>{t.online}</p> : <AppLink relayHost={view.relayHost} relayApp={view.relayApp} />;
     case "failed":
       return <p role="alert" className="break-words text-destructive">{view.error}</p>;
   }

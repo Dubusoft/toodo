@@ -13,12 +13,14 @@ import type {
   ConnectRequest,
   ConnectStart,
   EnableReply,
+  EnableRequest,
+  RelayApp,
   RemoteAccessState,
   RemoteAccessView,
   RemoteOp,
   ServiceError,
 } from "../../../src/lib/remote-access.ts";
-import { RELAY_APP } from "../../../src/lib/remote-access.ts";
+import { relayLink } from "../../../src/lib/remote-access.ts";
 
 export const STATE_FILE = "remote-access.json";
 
@@ -37,6 +39,8 @@ export type RemoteAccessOptions = {
   readonly machine: string;
   /** The host id of the relay uplink, when the host keeps one: the view names it while remote access is on. */
   readonly relayHost?: string;
+  /** The app for this host's channel (`RELAY_APPS`): the view names it, and the service opens this machine there. */
+  readonly relayApp: RelayApp;
   /** The first wait before a start the service or the network failed is tried again; it doubles up to five minutes. */
   readonly retryMs?: number;
   readonly fetch?: typeof fetch;
@@ -104,7 +108,11 @@ export class RemoteAccess {
 
   view(): RemoteAccessView {
     const relayHost = this.relayToken() === null ? undefined : this.options.relayHost;
-    return { ...this.#state, service: this.options.service, ...(relayHost === undefined ? {} : { relayHost }) };
+    return {
+      ...this.#state,
+      service: this.options.service,
+      ...(relayHost === undefined ? {} : { relayHost, relayApp: this.options.relayApp }),
+    };
   }
 
   /** The machine token while remote access is on: the relay uplink proves this machine's toodo.dev link with it. */
@@ -235,7 +243,8 @@ export class RemoteAccess {
     this.#set({ state: "starting", handle: saved.handle });
     let reply: EnableReply;
     try {
-      reply = await this.#call<EnableReply>("/api/v1/remote/enable", {}, saved.machineToken);
+      const request: EnableRequest = { app: this.options.relayApp };
+      reply = await this.#call<EnableReply>("/api/v1/remote/enable", request, saved.machineToken);
     } catch (error) {
       if (generation !== this.#generation) return;
       if (error instanceof ServiceFailure && error.status === 401) {
@@ -253,8 +262,8 @@ export class RemoteAccess {
     this.#retryDelay = this.options.retryMs ?? FIRST_RETRY_MS;
     await this.#save({ service: saved.service, machineToken: saved.machineToken, handle: reply.handle, enabled: true });
     this.#set({ state: "online", handle: reply.handle });
-    const { relayHost } = this.options;
-    this.#log(`REMOTE_ACCESS_ONLINE ${reply.handle}${relayHost === undefined ? "" : ` ${RELAY_APP}/#host=${relayHost}`}`);
+    const { relayHost, relayApp } = this.options;
+    this.#log(`REMOTE_ACCESS_ONLINE ${reply.handle}${relayHost === undefined ? "" : ` ${relayLink(relayHost, relayApp)}`}`);
   }
 
   #fail(handle: string | null, error: string): void {

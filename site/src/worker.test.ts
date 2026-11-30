@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { HANDLE_PATTERN, RELAY_APP } from "../../src/lib/remote-access.ts";
+import { HANDLE_PATTERN, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
 import { handleBase } from "./handles.ts";
 import { admin, fixture, migrations, origin } from "./test-fixture.ts";
@@ -31,7 +31,8 @@ const opens = async (f: Fixture, headers: Record<string, string>) =>
   (await f.request("/account/open", { headers })).headers.get("Location");
 const accountPage = `${origin}/account/`;
 /** The app's link to a host with the one-time grant that signs the browser in there. */
-const appLink = (hostId: string) => new RegExp(`^${RELAY_APP.replaceAll(".", "\\.")}/#host=${hostId}&grant=[0-9a-f]{64}$`);
+const appLink = (hostId: string, app: string = RELAY_APPS.latest) =>
+  new RegExp(`^${app.replaceAll(".", "\\.")}/#host=${hostId}&grant=[0-9a-f]{64}$`);
 
 /** The name of the handle the account holds. */
 async function handleOf(f: Fixture, cookie: Record<string, string>): Promise<string> {
@@ -89,18 +90,18 @@ test("Google sign-in creates an account with a protected session, which logout r
   expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
 });
 
-test("the app built for the relay logs the browser out of its account, and may read the answer", async () => {
+test.each([RELAY_APPS.latest, RELAY_APPS.dev])("the app built for the relay at %s logs the browser out of its account, and may read the answer", async app => {
   using f = fixture();
   const cookie = await f.signUp();
-  const reply = await f.post("/account/logout", undefined, { ...cookie, Origin: RELAY_APP });
+  const reply = await f.post("/account/logout", undefined, { ...cookie, Origin: app });
   expect(reply.status).toBe(200);
-  expect(reply.headers.get("Access-Control-Allow-Origin")).toBe(RELAY_APP);
+  expect(reply.headers.get("Access-Control-Allow-Origin")).toBe(app);
   expect(reply.headers.get("Access-Control-Allow-Credentials")).toBe("true");
   expect(reply.headers.get("Set-Cookie")).toContain("Max-Age=0");
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
   expect(await opens(f, cookie)).toBe(`${origin}/account/?mode=signin`);
   // A browser whose session already ended is logged out all the same.
-  expect((await f.post("/account/logout", undefined, { Origin: RELAY_APP })).status).toBe(200);
+  expect((await f.post("/account/logout", undefined, { Origin: app })).status).toBe(200);
   const own = await f.post("/account/logout", undefined, cookie);
   expect(own.status).toBe(200);
   expect(own.headers.get("Access-Control-Allow-Origin")).toBeNull();
@@ -474,6 +475,21 @@ test("a sign-in opens the primary machine's relay host id while remote access is
   expect(await (await f.request("/remote", { headers: auth })).json()).toMatchObject({ enabled: true });
   // The handle's address and its public host lookup are gone: only the account's own routes answer under /handles/.
   expect((await f.request(`/handles/${handle}/host`)).status).toBe(401);
+});
+
+test("a sign-in opens a machine at the app it named when it turned remote access on", async () => {
+  using f = fixture();
+  const { cookie, auth } = await machine(f);
+  expect((await f.post("/remote/enable", { app: RELAY_APPS.dev }, auth)).status).toBe(200);
+  expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
+  expect(await opens(f, cookie)).toMatch(appLink(hostA, "https://dev.toodo.dev"));
+  expect((await f.request(`/account/open?host=${hostA}`, { headers: cookie })).headers.get("Location")).toMatch(appLink(hostA, "https://dev.toodo.dev"));
+  // A host from before it named one, as after an update back to the latest channel, opens at app.toodo.dev.
+  expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
+  expect(await opens(f, cookie)).toMatch(appLink(hostA));
+  const refused = await f.post("/remote/enable", { app: "https://evil.example" }, auth);
+  expect(refused.status).toBe(400);
+  expect(await opens(f, cookie)).toMatch(appLink(hostA));
 });
 
 test.each(["disable", "forget", "release", "suspend"] as const)("%s turns remote access off", async action => {

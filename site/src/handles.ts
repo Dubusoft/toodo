@@ -1,6 +1,6 @@
 import { HANDLE_PATTERN } from "../../src/lib/remote-access.ts";
 import { grantLink } from "./account-links.ts";
-import type { AdminHandleReply, EnableReply } from "../../src/lib/remote-access.ts";
+import type { AdminHandleReply, EnableReply, RelayApp } from "../../src/lib/remote-access.ts";
 import { hash, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
 import { registered } from "./store.ts";
@@ -107,16 +107,19 @@ export class Handles {
   /**
    * Turns remote access on from the primary machine: a sign-in then opens the web app built for the relay at that
    * machine's relay host id. Any other machine of the handle changes nothing here; it is reached through the relay
-   * under its own host id. The reply keeps `hostname` and `connector: null` for hosts that still read them.
+   * under its own host id. Every machine keeps `app`, the app a sign-in opens it at (null: app.toodo.dev). The reply
+   * keeps `hostname` and `connector: null` for hosts that still read them.
    */
-  async enable(row: HandleRow, machine: Machine): Promise<EnableReply> {
+  async enable(row: HandleRow, machine: Machine, app: RelayApp | null): Promise<EnableReply> {
     active(row);
+    const changes = [this.store.sql("UPDATE machine_links SET app = ? WHERE id = ?", app, machine.id)];
     if (machine.primary && !row.enabled) {
-      await this.store.db.batch([
+      changes.push(
         this.store.sql("UPDATE handles SET enabled = 1 WHERE handle = ?", row.handle),
         this.store.audit(row.handle, "enable"),
-      ]);
+      );
     }
+    await this.store.db.batch(changes);
     return { handle: row.handle, hostname: row.hostname, primary: machine.primary, connector: null };
   }
 
@@ -175,7 +178,7 @@ export class Handles {
   }
 
   /**
-   * The link that opens the account's own Toodo while its handle is online, `${RELAY_APP}/#host=<hostId>&grant=<grant>`
+   * The link that opens the account's own Toodo while its handle is online, `<app>/#host=<hostId>&grant=<grant>`
    * with a new grant that signs the browser in there; otherwise null.
    */
   async home(userId: number): Promise<string | null> {

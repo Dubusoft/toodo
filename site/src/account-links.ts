@@ -3,7 +3,7 @@
 // session's proof, handed to the app for one of the account's machines: that machine trades it here, with its own
 // machine token, before it gives the browser a device token. Both are random secrets stored as hashes, and work once.
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
-import { RELAY_APP } from "../../src/lib/remote-access.ts";
+import { relayLink } from "../../src/lib/remote-access.ts";
 import type { LinkCodeReply } from "../../src/lib/remote-access.ts";
 import { hash, secret, secretPattern } from "./crypto.ts";
 import { ApiError } from "./http.ts";
@@ -34,13 +34,14 @@ export async function takeLinkCode(store: Store, linkCode: string): Promise<numb
 }
 
 /**
- * The app's link to the account's machine `hostId` with a new grant for it, or null when no machine of the account's
- * active handle has uplinked under that host id.
+ * The link to the account's machine `hostId`, at the app the machine named, with a new grant for it, or null when no
+ * machine of the account's active handle has uplinked under that host id.
  */
 export async function grantLink(store: Store, userId: number, hostId: string): Promise<string | null> {
   if (!HOST_ID_PATTERN.test(hostId)) return null;
-  const linked = await store.sql(`SELECT 1 FROM machine_links JOIN handles USING (handle)
-    WHERE user_id = ? AND status = 'active' AND host_id = ? AND token_hash IS NOT NULL`, userId, hostId).first();
+  const linked = await store.sql(`SELECT app FROM machine_links JOIN handles USING (handle)
+    WHERE user_id = ? AND status = 'active' AND host_id = ? AND token_hash IS NOT NULL`, userId, hostId)
+    .first<{ readonly app: string | null }>();
   if (!linked) return null;
   const grant = secret();
   const now = store.now();
@@ -48,7 +49,7 @@ export async function grantLink(store: Store, userId: number, hostId: string): P
     store.sql("DELETE FROM host_grants WHERE expires_at <= ?", now),
     store.sql("INSERT INTO host_grants VALUES (?, ?, ?, ?)", await hash(grant), userId, hostId, now + grantAge),
   ]);
-  return `${RELAY_APP}/#host=${hostId}&grant=${grant}`;
+  return `${relayLink(hostId, linked.app ?? undefined)}&grant=${grant}`;
 }
 
 /**

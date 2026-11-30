@@ -1,15 +1,25 @@
 // Toodo remote access: a Toodo account on toodo.dev has a handle, the account's name, and a signed-in
-// machine keeps an uplink to the relay (docs/relay.md). The web app built for the relay at
-// `RELAY_APP` opens a machine at its relay host id (`#host=<hostId>`); nothing else carries a request
-// to the machine. The names (account, handle, machine token) belong to the service.
+// machine keeps an uplink to the relay (docs/relay.md). The web app built for the relay, at the
+// origin in `RELAY_APPS` for the machine's channel, opens a machine at its relay host id
+// (`#host=<hostId>`); nothing else carries a request to the machine. The names (account, handle,
+// machine token) belong to the service.
 // Types and constants only: the toodo.dev Worker (`site/src/`), the server, the host, and the
 // web app all import this file.
 
 /** The service that issues remote access, unless `TOODO_REMOTE_SERVICE` names another. */
 export const DEFAULT_REMOTE_SERVICE = "https://toodo.dev";
 
-/** Where the web app built for the relay is served; `${RELAY_APP}/#host=<hostId>` opens a machine. */
-export const RELAY_APP = "https://app.toodo.dev";
+/** Where the web app built for the relay is served for a machine of each npm channel (`channelOf` in
+ * server/src/commands/updates.ts): `dev.toodo.dev` is deployed from every push to `dev`, `app.toodo.dev` only by hand. */
+export const RELAY_APPS = { latest: "https://app.toodo.dev", dev: "https://dev.toodo.dev" } as const;
+export type RelayApp = (typeof RELAY_APPS)[keyof typeof RELAY_APPS];
+
+/** Whether `origin` is one of {@link RELAY_APPS}. */
+export const isRelayApp = (origin: unknown): origin is RelayApp => Object.values(RELAY_APPS).some((app) => app === origin);
+
+/** The link that opens the app at `app` on the machine `hostId`. A host from before `relayApp` was added names no app:
+ * those are reached at `app.toodo.dev`. */
+export const relayLink = (hostId: string, app: string = RELAY_APPS.latest): string => `${app}/#host=${hostId}`;
 
 /** A handle: 3 to 32 lowercase letters, digits, and inner single hyphens, starting with a letter. */
 export const HANDLE_PATTERN = /^(?=.{3,32}$)[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]$/;
@@ -32,8 +42,8 @@ export type LinkCodeReply = { readonly linkCode: string; readonly expiresAt: num
 export const ACCOUNT_OPEN_PATH = "/api/v1/account/open";
 
 /** `POST /api/v1/account/logout`: ends the browser's account session and expires its cookie, signed in or not. Besides
- * toodo.dev's own pages, the app at `RELAY_APP` may call it with its cookie (both are on toodo.dev), since logging out
- * there must end the account sign-in that opened it. */
+ * toodo.dev's own pages, the apps at `RELAY_APPS` may call it with their cookie (all are on toodo.dev), since logging
+ * out there must end the account sign-in that opened it. */
 export const ACCOUNT_LOGOUT_PATH = "/api/v1/account/logout";
 
 /** `POST /api/v1/relay/grant` with the machine token as a bearer token: uses up a grant issued to the account that
@@ -60,11 +70,16 @@ export type ConnectPollReply =
   | { readonly status: "approved"; readonly machineToken: string; readonly handle: string; readonly hostname: string }
   | { readonly status: "denied" | "expired" };
 
-/** `POST /api/v1/remote/enable` with the machine token as a bearer token and an empty object: turns
+/** `POST /api/v1/remote/enable` with the machine token as a bearer token and {@link EnableRequest}: turns
  * remote access on. A handle links several machines and a sign-in on the service opens its primary
  * one; `primary` says whether that is the asking machine. Every machine is reached through the relay
  * under its own host id. `connector` is always `null`: hosts that ran a connector read it as
  * "reached through the relay alone". */
+export type EnableRequest = {
+  /** The app in {@link RELAY_APPS} for this machine's channel: a sign-in on the service opens the machine there. A host
+   * from before it was added sends none, which stands for `app.toodo.dev`. */
+  readonly app?: RelayApp;
+};
 export type EnableReply = {
   readonly handle: string;
   readonly hostname: string;
@@ -146,6 +161,9 @@ export type RemoteAccessView = RemoteAccessState & {
   /** The host id the app built for the relay reaches this machine at, while remote access is on and the host keeps a
    * relay uplink (docs/relay.md). */
   readonly relayHost?: string;
+  /** The app in {@link RELAY_APPS} for this host's channel, which opens it at `relayHost`. A host from before it was
+   * added names none: see {@link relayLink}. */
+  readonly relayApp?: RelayApp;
 };
 
 /** `POST /api/remote`: one change. `connect` starts signing this machine in (or, once it is,

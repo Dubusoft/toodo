@@ -7,7 +7,9 @@ import { pathToFileURL } from "node:url";
 
 import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/http/config.ts";
 import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
-import { DEFAULT_REMOTE_SERVICE } from "../../src/lib/remote-access.ts";
+import { channelOf } from "../../server/src/commands/updates.ts";
+import { VERSION } from "../../server/src/http/version.ts";
+import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
@@ -168,6 +170,7 @@ export const runHost = async (): Promise<void> => {
     service,
     machine: hostname(),
     ...(relayKey === undefined ? {} : { relayHost: relayKey.hostId }),
+    relayApp: RELAY_APPS[channelOf(VERSION)],
   });
   try {
     core = await openCore(config, {

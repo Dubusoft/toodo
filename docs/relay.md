@@ -186,7 +186,8 @@ always does; a phone only registers its subscription with the host, which is an 
 ## The web app over the relay
 
 `https://app.toodo.dev` serves the web app built with `VITE_TOODO_RELAY=wss://relay.toodo.dev` (`app/`), the same app a
-server serves. Its every request (commands, the event stream, devices, push subscriptions) goes through one session
+server serves, for hosts of the latest channel; `https://dev.toodo.dev` serves the same build of `dev` for hosts of the
+dev channel, and everything below holds for it alike. Its every request (commands, the event stream, devices, push subscriptions) goes through one session
 to the host instead of to the page's own origin: the session opens on the first request and again after it closed,
 a host that cannot be reached counts as a network failure (the offline screen and its probes work as they do
 against a server), and the event stream arrives event by event as on a direct connection. The browser signs in to
@@ -201,8 +202,8 @@ else.
 
 `toodo remote status` prints the same link. A sign-in on toodo.dev, and toodo.dev's `/` for a signed-in account, open
 the link of the account's primary machine while remote access is on there and that machine has uplinked
-([`remote-access-service.md`](remote-access-service.md)). The `toodo-app` Worker only serves the built files on
-`app.toodo.dev`.
+([`remote-access-service.md`](remote-access-service.md)). The `toodo-app` and `toodo-app-dev` Workers only serve the built
+files on `app.toodo.dev` and `dev.toodo.dev`.
 
 Requests inside a session carry only the headers the app sets: no `Origin`, no cookies. The host serves them on its
 remote port as remote requests, so they need nothing of the page's origin. A service worker on `app.toodo.dev`
