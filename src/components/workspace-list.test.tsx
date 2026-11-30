@@ -45,7 +45,7 @@ const render = (ui: ReactNode) => renderInto(<QueryClientProvider client={new Qu
 
 /** Renders the list and opens the new workspace dialog with the add button `opener` (the server's, by default). */
 function openNewWorkspace(opener = "Add a workspace on Local") {
-  render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+  render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: opener }));
   return screen.getByRole("dialog", { name: "New workspace" });
 }
@@ -135,20 +135,31 @@ describe("New workspace", () => {
 });
 
 describe("Workspace list", () => {
-  it("is headed Machines, whose add button adds a machine, with each workspace under its machine or Machine not set", () => {
+  it("is headed Machines, whose add button opens Add a computer at once, with each workspace under its machine or Machine not set", () => {
     workspaces = [
       { id: 1, name: "toodo", description: null, repository: null, machine: "local", archivedAt: null },
       { id: 2, name: "ops", description: null, repository: null, machine: null, archivedAt: null },
     ];
-    const onAddMachine = vi.fn();
-    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={onAddMachine} />);
+    // The dialog asks the server for its machines; that answer does not matter here.
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
 
     const list = screen.getByRole("region", { name: "Machines" });
     expect(within(list).queryByText("Workspaces")).toBeNull();
     fireEvent.click(within(list).getByRole("button", { name: "Add machine" }));
-    expect(onAddMachine).toHaveBeenCalledOnce();
+    expect(screen.getByRole("dialog", { name: "Add a computer" })).toBeInTheDocument();
+    vi.unstubAllGlobals();
     expect(within(screen.getByRole("listitem", { name: "Machine Local" })).getByRole("button", { name: /^toodo/ })).toBeInTheDocument();
     expect(within(screen.getByRole("listitem", { name: "Machine not set" })).getByRole("button", { name: /^ops/ })).toBeInTheDocument();
+  });
+
+  it("opens Dori's setup instead while Dori is not set up, which adding a machine needs first", () => {
+    const onSetUpDori = vi.fn();
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onSetUpDori={onSetUpDori} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add machine" }));
+    expect(onSetUpDori).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("counts the working lanes on each workspace and machine row with a still number, and shows no count where none works", () => {
@@ -173,7 +184,7 @@ describe("Workspace list", () => {
       lanes: [lane("a", 10, "working"), lane("b", 11, "working"), lane("c", 12, "paused"), lane("d", 13, "paused")],
       machines: [{ label: "local", state: "connected", version: null, sample: null }],
     };
-    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
 
     const machine = screen.getByRole("listitem", { name: "Machine Local" });
     const rowOf = (name: string) => within(machine).getByRole("button", { name }).parentElement!;
@@ -198,7 +209,7 @@ describe("Workspace list", () => {
       lanes: [lane("a", 10, "working"), lane("b", 11, "paused")],
       machines: [{ label: "local", state: "connected", version: null, sample: null }],
     };
-    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+    render(<WorkspaceList selectedId={null} onSelect={() => {}} onShowLane={() => {}} />);
 
     const working = screen.getByRole("button", { name: "Show lane a" });
     expect(within(working).getByRole("img", { name: "Working" })).toBeInTheDocument();
@@ -213,7 +224,7 @@ describe("Workspace list", () => {
       { id: 1, name: "toodo", description: null, repository: "dev-bokdong/toodo", machine: null, archivedAt: null },
       { id: 2, name: "ops", description: "Server chores", repository: null, machine: null, archivedAt: null },
     ];
-    render(<WorkspaceList selectedId={1} onSelect={() => {}} onShowLane={() => {}} onAddMachine={() => {}} />);
+    render(<WorkspaceList selectedId={1} onSelect={() => {}} onShowLane={() => {}} />);
 
     const toodo = screen.getByRole("button", { name: /^toodo/ });
     expect(toodo).toHaveAttribute("aria-current", "true");

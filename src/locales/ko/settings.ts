@@ -345,7 +345,7 @@ export const settings: Partial<Messages["settings"]> = {
       never: "만료되지 않음",
     },
     unreachable: (error: string) => `서버에 연결할 수 없습니다: ${error}`,
-    relayHostIntro: "이 페이지는 종단간 암호화 릴레이를 거쳐 Toodo 서버에 접속합니다. 서버의 설정 > 머신 및 계정 > 원격 접속에 표시된 릴레이 링크를 붙여 넣거나, 그 QR 코드를 스캔하세요.",
+    relayHostIntro: "이 페이지는 종단간 암호화 릴레이를 거쳐 Toodo 서버에 접속합니다. 서버의 설정 > 기기 및 로그인 > 원격 접속에 표시된 릴레이 링크를 붙여 넣거나, 그 QR 코드를 스캔하세요.",
     relayHost: "릴레이 링크 또는 호스트 ID",
     relayHostInvalid: "릴레이 링크나 호스트 ID가 아닙니다. 서버 설정에서 링크를 다시 복사하세요.",
     relayHostOpen: "열기",
@@ -411,7 +411,7 @@ export const settings: Partial<Messages["settings"]> = {
     },
   },
   machines: {
-    intro: "Toodo 서버가 실행 중인 컴퓨터와 Dori가 에이전트를 돌리는 각 컴퓨터, 그리고 필요한 도구와 러너 설정입니다.",
+    intro: "Toodo 서버가 실행 중인 컴퓨터와 Dori가 에이전트를 돌리는 각 컴퓨터입니다. 그곳의 hc와 omo를 업데이트하고 omo가 로그인하는 구독을 관리합니다.",
     setupIntro: "Dori는 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. Toodo와 함께 설치되지만 이 서버에서는 아직 설정이 끝나지 않았습니다.",
     how: "Toodo 서버가 실행 중인 컴퓨터에서 {init}를 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup}를 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner}를 실행하세요.",
     addMachine: "컴퓨터 추가하기",

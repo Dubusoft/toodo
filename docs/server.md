@@ -836,7 +836,7 @@ with no code to approve; where Toodo is already installed it only links it. From
 signing in to your account on toodo.dev opens this machine on any device, with no sign-in
 command to run here (see [Devices](#devices)). Otherwise:
 
-1. In **Settings > Machines & accounts > Remote access**, turn on remote access. On a server
+1. In **Settings > Devices & sign-in > Remote access**, turn on remote access. On a server
    whose web app you cannot open yet (no screen, no inbound port), run this in a terminal
    on the server instead:
    ```sh

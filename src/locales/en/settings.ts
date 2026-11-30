@@ -348,7 +348,7 @@ export const settings = {
       never: "Never expires",
     },
     unreachable: (error: string) => `Could not reach the server: ${error}`,
-    relayHostIntro: "This page reaches your Toodo server through the end-to-end encrypted relay. Paste the relay link shown under Settings > Machines & accounts > Remote access on the server, or scan its QR code.",
+    relayHostIntro: "This page reaches your Toodo server through the end-to-end encrypted relay. Paste the relay link shown under Settings > Devices & sign-in > Remote access on the server, or scan its QR code.",
     relayHost: "Relay link or host ID",
     relayHostInvalid: "This is not a relay link or a host ID. Copy the link again from the server's Settings.",
     relayHostOpen: "Open",
@@ -414,7 +414,7 @@ export const settings = {
     },
   },
   machines: {
-    intro: "The computer that runs the Toodo server and each computer Dori runs agents on, with the tools they need and their runner settings.",
+    intro: "The computer that runs the Toodo server and each computer Dori runs agents on: update hc and omo there, and manage the subscriptions omo signs in to.",
     setupIntro: "Dori works on your tasks with coding agents on your computers. It comes with Toodo, but its setup has not finished on this server.",
     how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
     addMachine: "Add a computer",
