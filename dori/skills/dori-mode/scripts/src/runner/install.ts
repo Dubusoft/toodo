@@ -6,7 +6,7 @@ import { encodedPowerShell, machineKind, sshArgv, type GuardMachine, type KindRe
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript } from "../lane-sandbox-install.ts";
 import { RUN_TIMEOUT_CODE, type Ran, type Runner } from "../run.ts";
 import { RUNNER_UNIT, WIN_KILL_RUNNER, WIN_TASK_NAME, WIN_TASK_PATH } from "./service.ts";
-import { gitVersion, RUNNER_VERSION_DEFINE } from "./version.ts";
+import { RUNNER_VERSION_DEFINE, sourceVersion } from "./version.ts";
 import type { SupervisorAuth } from "./auth.ts";
 import { writeRunnerEndpoint } from "./endpoints.ts";
 import { decodeFrame, encodeFrame, supervisorControl, type RunnerControlBodies } from "./protocol.ts";
@@ -961,7 +961,7 @@ export const buildBundle = (run: Runner, entry: string = RUNNER_CLI_ENTRY, scrat
   const dir = mkdtempSync(join(scratchRoot, "dori-runner-bundle-"));
   try {
     const out = join(dir, "dori.js");
-    const version = await gitVersion(run, import.meta.dir);
+    const version = await sourceVersion(run, import.meta.dir);
     const define = version ? ["--define", `${RUNNER_VERSION_DEFINE}=${JSON.stringify(version)}`] : [];
     const r = await run(["bun", "build", entry, "--target=bun", ...define, "--outfile", out], { timeoutMs: 120_000 });
     if (r.code !== 0) throw new Error(`RUNNER_BUNDLE_FAILED ${r.err.trim().split("\n").at(-1) ?? `exit ${r.code}`}`);

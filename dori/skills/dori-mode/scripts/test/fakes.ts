@@ -274,6 +274,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
     },
     toolJobState: async (machine, job) => { record("toolJobState", undefined, { machine, job }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no tool jobs in the fake World"); },
     toolJob: async (machine, body) => { record("toolJob", undefined, { machine, body }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no tool jobs in the fake World"); },
+    runnerUpgrade: async (machine) => { record("runnerUpgrade", undefined, { machine }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no runner upgrades in the fake World"); },
     toolAnswer: async (machine, job) => { record("toolAnswer", undefined, { machine, job }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no tool jobs in the fake World"); },
     toolCancel: async (machine, job) => { record("toolCancel", undefined, { machine, job }); down(machine); throw new LaneOpsError("LANE_OP_FAILED", machine, "no tool jobs in the fake World"); },
     send: async (lane, text, opts) => {

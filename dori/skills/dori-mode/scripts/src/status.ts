@@ -541,7 +541,7 @@ export const machineLines = (r: RunnerView): string[] => {
     ...(r.cmds > 0 ? [`응답 대기 명령 ${r.cmds}개`] : []),
     ...(r.restarts1h ? [`최근 1시간 재시작 ${r.restarts1h}회`] : []),
     ...(r.child && r.child.verdict !== "healthy" ? [`러너 프로세스 ${CHILD_WORDS[r.child.verdict]}`] : []),
-    ...(r.version ? [`버전 ${r.version.slice(0, 7)}`] : []),
+    ...(r.version ? [`버전 ${r.version}`] : []),
   ];
   const os = m?.os ? ` (${m.os})` : "";
   const first = `- ${level}${r.label}${os}: ${head.join(" · ")}`;

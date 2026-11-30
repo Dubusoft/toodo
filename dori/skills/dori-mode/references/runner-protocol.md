@@ -55,8 +55,9 @@ Runner events are defined for `lane.started`, `lane.state`, `lane.report`, `lane
 a runner publishes `lane.state`, `lane.progress`, `cmd.result`, `wait.result` and `job.result` and, on a worker, `lane.started`, `lane.report` and
 the three `guard.*` events. Supervisor commands (`lane.start`, `lane.stop`, `lane.pause`, `lane.resume`,
 `lane.recover`, `lane.send`, `lane.close`, `lane.observe`, `wait.check`, `job.run`, `tool.job`, `tool.cancel`, `guard.kill`,
-`runner.rotate`) are part of the schema. A worker's runner carries out `lane.start`, `lane.stop`, `lane.close`, `lane.send`,
-`lane.recover`, `lane.observe` and `guard.kill` (see [Runner-owned lanes](#runner-owned-lanes)); every runner, the local one
+`runner.upgrade`, `runner.rotate`) are part of the schema. A worker's runner carries out `lane.start`, `lane.stop`, `lane.close`, `lane.send`,
+`lane.recover`, `lane.observe`, `guard.kill` and `runner.upgrade` (see [Runner-owned lanes](#runner-owned-lanes) and the
+rollout under `dori update`); every runner, the local one
 included, carries out `wait.check`, `job.run`, `tool.job` and `tool.cancel` (see [Runner-owned waits and jobs](#runner-owned-waits-and-jobs)); `runner.rotate` is
 handled by the connection itself. Every command the runner receives goes through the command policy (below): a refused one is
 answered `cmd.result failed RUNNER_CMD_REJECTED <rule>`, a carried-out one `cmd.result verified <detail>`, and an
@@ -359,6 +360,7 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
 | `tool.job` | `{cmdId, job, tool: hc\|omo, kind: install\|login, provider?, auth?: oauth\|api_key}` | `{command}` |
 | `tool.answer` | `{cmdId, job, value}` | `{}` |
 | `tool.cancel` | `{cmdId, job}` | `{}` |
+| `runner.upgrade` | `{cmdId, sha256, offset, total, data}` | `{received, installed}` |
 
 - `wait.check` runs the `Done =` signal once in `cwd`, bounded by 10 s. A met check also publishes
   `wait.result {waitId, outcome: WAIT_DONE, detail}` (detail at most 500 characters), which the supervisor settles as
@@ -383,6 +385,12 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   list, no `accounts`; a runner that signed in only Claude and Codex reported `logins`) in `q.machine.observe`, so no
   protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`. `tool.cancel` stops
   a running job.
+- `runner.upgrade` takes one part of a new bundle (`data`: base64 of the `total`-byte bundle from `offset`) into
+  `~/.dori/runner/bin/dori.js.<sha256>.part`: offset 0 starts it afresh, any other offset must continue the staged bytes
+  exactly. The part that completes it is checked against `sha256`, renamed over `bin/dori.js`, and the runner exits a
+  second later so its service starts the new bundle. The local runner refuses it (`dori update` restarts it on the
+  supervisor's source), and the runner records no command body. One older than it refuses it
+  `RUNNER_CMD_REJECTED unknown-type`, so no protocol bump is needed.
 
 ## Fencing
 
@@ -894,9 +902,18 @@ runner directory, and each runner's protocol, outbox backlog and restart circuit
 
 `dori update` restarts the supervisor first. Only once it is active again does it move the runners, one at a time.
 The local runner's unit is restarted; every other runner gets the new bundle the way `dori runner install` sends it.
+A worker with no ssh machine (one added by a pasted command or linked over the relay) gets it over its own link
+instead: once it is connected (it may still be reconnecting after the supervisor restart; up to 2 minutes), the
+bundle goes as `runner.upgrade` parts of 192 KiB in order, the runner checks the last one against the bundle's
+sha256, replaces `~/.dori/runner/bin/dori.js` and exits, and its service (systemd, launchd or the Windows task
+wrapper) starts it again on the new bundle. A runner from before `runner.upgrade` refuses it
+`RUNNER_CMD_REJECTED unknown-type`; running its pasted command once more installs one that takes it.
 The update then waits up to 2 minutes for a hello with a higher gen before it goes to the next runner. A runner
-that fails logs `RUNNER_UPGRADE_FAILED runner=<label> ...` (urgent) and keeps its version; the rollout goes on with
-the next runner.
+that fails logs `RUNNER_UPGRADE_FAILED runner=<label> ...` and keeps its version; the rollout goes on with
+the next runner. The update's summary names each such runner (`failed: runner <label> upgrade`), and an automatic
+update that ends that way is `AUTO_UPDATE_FAILED` (urgent) and also a system notice in the Toodo chat's default room.
+A runner is skipped when its hello reported the supervisor's version: a checkout's short SHA, or on a Toodo release
+(npm or install.sh, no checkout) the release's version (`toodo --version`), which the bundle is built with too.
 
 The urgent runner events are `LANE_RUNNER_LOST`, `LANE_ORPHAN`, `RUNNER_LAUNCH_FAILED`, `RUNNER_FORGED_EVENT`, `RUNNER_AUTH_FAILED`,
 `RUNNER_OUTBOX_LARGE` and `RUNNER_UPGRADE_FAILED`. `RUNNER_ONLINE`, `RUNNER_RESTARTED`, `RUNNER_RESTART_FAILED`, `RUNNER_PROTO_MISMATCH` and `RUNNER_CONFLICT` are digest;

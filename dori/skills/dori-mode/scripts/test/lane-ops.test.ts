@@ -72,6 +72,7 @@ const ALL = {
     "tool.job": verified({ command: "omo update" }),
     "tool.answer": verified({}),
     "tool.cancel": verified({}),
+    "runner.upgrade": verified({ received: 6, installed: true }),
   },
   queries: {
     "q.panes": () => ({ panes: [PANE] }),
@@ -146,6 +147,8 @@ describe("laneOps: one runner call per method", () => {
     ["toolJobState", (o) => o.toolJobState("box", "job-1"), { fn: "query", label: "box", type: "q.tool.job", body: { job: "job-1" } }, TOOL_JOB],
     ["toolAnswer", (o) => o.toolAnswer("box", "job-1", "code"), { fn: "call", label: "box", type: "tool.answer", body: { job: "job-1", value: "code" } }, undefined],
     ["toolCancel", (o) => o.toolCancel("box", "job-1"), { fn: "call", label: "box", type: "tool.cancel", body: { job: "job-1" } }, undefined],
+    ["runnerUpgrade", (o) => o.runnerUpgrade("box", { sha256: "a".repeat(64), offset: 0, total: 6, data: "YnVuZGxl" }),
+      { fn: "call", label: "box", type: "runner.upgrade", body: { sha256: "a".repeat(64), offset: 0, total: 6, data: "YnVuZGxl" } }, { received: 6, installed: true }],
   ];
 
   for (const [name, run, expected, value] of cases) {

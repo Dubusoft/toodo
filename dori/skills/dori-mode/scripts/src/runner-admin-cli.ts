@@ -11,6 +11,7 @@ import { cliRunnerCall, cliSocketPath } from "./runner/cli-relay.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { remoteRunnerCli, remoteRunnerService } from "./runner/service.ts";
+import type { UpgradeStep } from "./runner/upgrade.ts";
 
 let ttyKeyPrompter: KeyPrompter | undefined;
 
@@ -44,15 +45,18 @@ const runnerSetupNow = async (
  * `dori runner install`'s path, one at a time, each confirmed by a hello with a higher gen within 2 minutes. The local
  * runner is the supervisor's child, so the supervisor restart that `dori update` already did restarted it on the
  * updated checkout. A worker this host's hc knows by its label (`hc machine ls`) is installed over hc, into its kept hc
- * terminal; every other one over ssh, as its service unit. A runner that already reports this checkout's version is
- * skipped. Then every runner, upgraded or not (the local one and each worker the hub knows), gets runner setup in "new" mode (asks only keys never shown
- * before): a worker without runner-config.json, a missing required key or a failed check is reported.
+ * terminal; a worker with no ssh machine (added by a pasted command, or linked over the relay) gets it over its own
+ * runner link (upgrade.ts upgradeOverLink) once it is connected; every other one over ssh, as its service unit. A
+ * runner that already reports this source's version (a checkout's SHA or a release's version) is skipped. Then every
+ * runner, upgraded or not (the local one and each worker the hub knows over ssh), gets runner setup in "new" mode (asks
+ * only keys never shown before): a worker without runner-config.json, a missing required key or a failed check is
+ * reported. A worker without an ssh machine keeps its runner-config.json on its own host and is skipped with a line.
  * Returns 1 when any runner failed to upgrade or its policy check found a gap (the others still ran), else 0.
  */
 const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): Promise<number> => {
   const { readRunnerRows } = await import("./runner/hub.ts");
-  const { checkRunnerPolicies, staleRunnerLabels, upgradeRunners } = await import("./runner/upgrade.ts");
-  const { gitVersion } = await import("./runner/version.ts");
+  const { checkRunnerPolicies, staleRunnerLabels, upgradeOverLink, upgradeRunners } = await import("./runner/upgrade.ts");
+  const { sourceVersion } = await import("./runner/version.ts");
   const { buildBundle, installRunner } = await import("./runner/install.ts");
   const { runnerListenAddress } = await import("./runner/endpoints.ts");
   const { SupervisorAuth } = await import("./runner/auth.ts");
@@ -64,12 +68,31 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
   let bundle: string | undefined;
   const auth = new SupervisorAuth(cfg.stateDir, { now: realClock.now });
   const before = new Map(rows.map((r) => [r.label, r.maxGen]));
+  const relay = cliRunnerCall(cliSocketPath(defaultRunnerDir()));
+  const ops = laneOps(relay, { now: realClock.now });
+  // Right after the supervisor restart a worker is still reconnecting to the new hub.
+  const linked = async (label: string): Promise<boolean> => {
+    for (const until = realClock.now() + 120_000; ; await realClock.sleep(2_000)) {
+      if (await relay.refresh(label).catch(() => false)) return true;
+      if (realClock.now() >= until) return false;
+    }
+  };
+  const overLink = async (label: string): Promise<UpgradeStep> => {
+    if (!(await linked(label))) return { ok: false, detail: `no ssh machine ${label}, and its runner did not connect within 2 minutes to take the bundle over its link` };
+    bundle ??= await buildBundle(run, undefined, cfg.stateDir)();
+    try {
+      return await upgradeOverLink(bundle, (part) => ops.runnerUpgrade(label, part));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      return { ok: false, detail: detail.includes("unknown-type") ? `${detail}; this runner predates upgrades over its link: run its Add a computer command (Settings > Machines & accounts) on that computer once` : detail };
+    }
+  };
   try {
     const result = await upgradeRunners({
-      labels: staleRunnerLabels(rows, LOCAL_RUNNER, await gitVersion(run, import.meta.dir)),
+      labels: staleRunnerLabels(rows, LOCAL_RUNNER, await sourceVersion(run, import.meta.dir)),
       install: async (label) => {
         const machine = machines.find((m) => m.label === label);
-        if (!machine) return { ok: false, detail: `no machine ${label}` };
+        if (!machine) return overLink(label);
         bundle ??= await buildBundle(run, undefined, cfg.stateDir)();
         const viaHc = (await (hcMachines ??= hcMachineNames(run))).has(label);
         const done = await installRunner({ run, bundle: async () => bundle as string }, {
@@ -89,8 +112,12 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
       },
       log: (line) => console.log(line),
     });
+    const workers = [...new Set(readRunnerRows(cfg.stateDir).map((r) => r.label).filter((l) => l !== LOCAL_RUNNER))];
+    for (const label of workers.filter((l) => !machines.some((m) => m.label === l))) {
+      console.log(`RUNNER_POLICY_SKIPPED runner=${label} no ssh machine; its runner-config.json is checked on that computer (dori runner setup there)`);
+    }
     const policy = await checkRunnerPolicies({
-      labels: [LOCAL_RUNNER, ...new Set(readRunnerRows(cfg.stateDir).map((r) => r.label).filter((l) => l !== LOCAL_RUNNER))],
+      labels: [LOCAL_RUNNER, ...workers.filter((l) => machines.some((m) => m.label === l))],
       check: async (label) => {
         const local = label === LOCAL_RUNNER;
         const machine = local ? undefined : machines.find((m) => m.label === label);

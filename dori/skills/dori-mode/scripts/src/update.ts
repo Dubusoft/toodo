@@ -7,6 +7,7 @@ import { replaceFileAtomic } from "./durable-write.ts";
 import { HOST_UNIT } from "./host-runtimes.ts";
 import type { Runner } from "./run.ts";
 import { errText } from "./line-text.ts";
+import { toodoVersion } from "./runner/version.ts";
 
 export const SUPERVISOR_UNIT = "dori-supervisor.service";
 /** What toodo.service runs besides dori/: a change here restarts it, a change in dori/ alone reloads only the Worker. */
@@ -25,10 +26,11 @@ export type UpdateDeps = {
    * worker machine, then upgrades the runners one at a time (runner/upgrade.ts). It also runs when the checkout was
    * already up to date so a rollout an earlier update left unfinished is retried (runners on the current version are
    * skipped). It must run in a fresh process from the updated checkout: this one still holds the modules it loaded
-   * before the pull, which may refer to files the pull removed. Returns its exit code; a nonzero one is listed as failed
-   * in the summary and makes the update exit 2.
+   * before the pull, which may refer to files the pull removed. Returns its exit code and the stdout it printed: each
+   * runner a `RUNNER_UPGRADE_FAILED` or `RUNNER_POLICY_MISSING`/`RUNNER_POLICY_CHECK_FAILED` line names is listed as
+   * failed in the summary (the exit code when no line names one), and a nonzero code makes the update exit 2.
    */
-  readonly upgradeRunners?: () => Promise<number>;
+  readonly upgradeRunners?: () => Promise<{ readonly code: number; readonly output: string }>;
   /**
    * Migrates config.json (`dori setup --migrate`): removes keys it no longer reads and asks only keys never shown before.
    * Runs on UP_TO_DATE and, before the supervisor restart, on UPDATED. Like `upgradeRunners` it must run in a fresh process
@@ -82,6 +84,8 @@ class UpdateStop extends Error {}
 
 const KEY_CHANGE = /^SETUP_KEY_(REMOVED|SET|UNSET) (\S+)/;
 const KEY_PROBLEM = /^SETUP_KEY_(MISSING|INVALID) (\S+)/;
+const RUNNER_UPGRADE_FAILED = /^RUNNER_UPGRADE_FAILED runner=(\S+)/gm;
+const RUNNER_POLICY_FAILED = /^RUNNER_POLICY_(?:MISSING|CHECK_FAILED) runner=([^\s;]+)/gm;
 
 /**
  * Updates the install checkout that holds `packageDir` to `origin/<branch>` (fast-forward only), keeping local changes
@@ -115,7 +119,15 @@ export const updateInstall = async (d: UpdateDeps, o: UpdateOptions): Promise<nu
   };
   const upgradeRunners = async (): Promise<void> => {
     if (!d.upgradeRunners) return;
-    try { const code = await d.upgradeRunners(); if (code !== 0) failed.push(`runners exit ${code}`); } catch (e) { d.log(`WARN runners: ${errText(e)}`); failed.push("runners"); }
+    try {
+      const r = await d.upgradeRunners();
+      if (r.code === 0) return;
+      const named = [
+        ...[...r.output.matchAll(RUNNER_UPGRADE_FAILED)].map((m) => `runner ${m[1]} upgrade`),
+        ...[...r.output.matchAll(RUNNER_POLICY_FAILED)].map((m) => `runner ${m[1]} config`),
+      ];
+      failed.push(...(named.length ? named : [`runners exit ${r.code}`]));
+    } catch (e) { d.log(`WARN runners: ${errText(e)}`); failed.push("runners"); }
   };
   const migrateConfig = async (): Promise<void> => {
     if (!d.migrateConfig) return;
@@ -250,10 +262,6 @@ const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev
   return list.find((release) => !release.draft && release.tag_name !== undefined && tag.test(release.tag_name))?.tag_name;
 };
 
-/** The version the release bundle's toodo prints (`toodo <version>`), undefined when it prints none. */
-export const bundleVersion = async (run: Runner, bundle: string): Promise<string | undefined> =>
-  /^toodo (\S+)$/.exec((await run([join(bundle, "bin", "toodo"), "--version"], { timeoutMs: 10_000 })).out.trim())?.[1];
-
 /** What a release update does from the new source once the bundle is current: the refreshes, config.json, the runners. */
 const settle = async (s: UpdateSteps): Promise<number> => {
   s.refreshSandbox();
@@ -318,7 +326,7 @@ const updateNpm = async (
 const updateRelease = async (
   d: UpdateDeps, branch: "main" | "dev", force: boolean, release: NonNullable<UpdateOptions["release"]>, s: UpdateSteps,
 ): Promise<number> => {
-  const current = await bundleVersion(d.run, release.bundle);
+  const current = await toodoVersion(d.run, release.bundle);
   if (current === undefined) { d.log(`UPDATE_FAILED ${join(release.bundle, "bin", "toodo")} --version printed no version`); return 1; }
   const prefix = await npmPrefixOf(d, current);
   if (prefix !== undefined) return updateNpm(d, branch, force, current, prefix, release.noService === true, s);

@@ -8,7 +8,7 @@ import { githubRepoFromRemote } from "./git-remote.ts";
 import type { Ran, Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { oneLine } from "./line-text.ts";
-import { bundleVersion } from "./update.ts";
+import { toodoVersion } from "./runner/version.ts";
 
 /**
  * The supervisor's automatic `dori update`. A checkout updates after the supervisor merges a PR of dori's own repo into
@@ -110,7 +110,7 @@ export type ReleaseUpdates = {
 
 /** The release updates of the bundle at `bundle`: its toodo's version against the npm registry's dist-tags. */
 export const releaseUpdates = (run: Runner, bundle: string): ReleaseUpdates => ({
-  installed: () => bundleVersion(run, bundle),
+  installed: () => toodoVersion(run, bundle),
   check: (installed) => checkUpdate(installed),
 });
 
@@ -129,6 +129,8 @@ export type AutoUpdateDeps = {
   readonly platform: string;
   /** Set for a Toodo release install, which checks npm instead of waiting for merges. */
   readonly release?: ReleaseUpdates;
+  /** Also told each `AUTO_UPDATE_FAILED` line the lead gets, for the owner's own channel. */
+  readonly alert?: (line: string) => void;
 };
 
 /** How the update runs outside the supervisor: whether it still runs, how to start it, and where its log is. */
@@ -271,8 +273,12 @@ export class AutoUpdate {
     return this.save((s) => ({ ...idle(s), pending: [...rest(s, [ref]), ref] }));
   }
 
-  async tick(emit: AutoUpdateEmit): Promise<void> {
+  async tick(lead: AutoUpdateEmit): Promise<void> {
     const d = this.d;
+    const emit: AutoUpdateEmit = async (line, id, meta) => {
+      await lead(line, id, meta);
+      if (line.startsWith("AUTO_UPDATE_FAILED")) d.alert?.(line);
+    };
     let state = await this.report(readAutoUpdateState(d.stateDir), emit);
     if (state.running) {
       if (await this.launcher.running()) return;

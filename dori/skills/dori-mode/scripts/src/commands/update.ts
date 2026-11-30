@@ -26,23 +26,23 @@ export const updateCommand: CliCommand = {
       die("usage: dori update [--dev] [--force] [--result PATH]");
     }
     const logged: string[] = [];
+    // A fresh process of this CLI (it still holds the modules it loaded before the pull, which may refer to files the pull
+    // removed or exports the pulled code no longer has). stdin is inherited so runner setup and `dori setup --migrate` can
+    // ask new keys on a terminal; stdout is passed through as it arrives (prompts included) and kept for the summary.
+    const cli = async (...args: string[]): Promise<{ code: number; output: string }> => {
+      const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "cli.ts"), ...args], { stdio: ["inherit", "pipe", "inherit"] });
+      const decoder = new TextDecoder();
+      let output = "";
+      for await (const chunk of p.stdout) { process.stdout.write(chunk); output += decoder.decode(chunk, { stream: true }); }
+      return { code: await p.exited, output };
+    };
     const codeDir = join(import.meta.dir, "..", "..", "..", "..", "..");
     // codeDir is dori/; the repository (or the release bundle's dori-src/) is the directory above it.
     const release = releaseInstallOf(join(codeDir, ".."), process.env);
     const code = await updateInstall({
       run, sleep: realClock.sleep, log: (line) => { console.log(line); logged.push(line); },
-      // A fresh process: this one still holds the modules it loaded before the pull, which may refer to files the pull
-      // removed or exports the pulled code no longer has.
-      // stdin is inherited so runner setup and `dori setup --migrate` can ask new keys on a terminal.
-      upgradeRunners: async () => Bun.spawn([process.execPath, join(import.meta.dir, "..", "cli.ts"), "runner", "upgrade"], { stdio: ["inherit", "inherit", "inherit"] }).exited,
-      // stdout is passed through as it arrives (prompts included) and kept for the update summary.
-      migrateConfig: async () => {
-        const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "cli.ts"), "setup", "--migrate"], { stdio: ["inherit", "pipe", "inherit"] });
-        const decoder = new TextDecoder();
-        let output = "";
-        for await (const chunk of p.stdout) { process.stdout.write(chunk); output += decoder.decode(chunk, { stream: true }); }
-        return { code: await p.exited, output };
-      },
+      upgradeRunners: () => cli("runner", "upgrade"),
+      migrateConfig: () => cli("setup", "--migrate"),
       refreshLaneSandbox: () => refreshLaneSandbox(homedir()),
       refreshBootPrep: () => refreshBootPrep(homedir()),
     },

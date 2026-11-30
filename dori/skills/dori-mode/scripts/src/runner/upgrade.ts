@@ -6,7 +6,33 @@
  * protocol; the rollout goes on with the next runner.
  */
 
+import { createHash } from "node:crypto";
+
+import type { CommandResults, SupervisorCommandBodies } from "./protocol.ts";
+
 export type UpgradeStep = { readonly ok: true; readonly version?: string } | { readonly ok: false; readonly detail: string };
+
+/** Bytes of bundle per `runner.upgrade` part: 192 KiB, 256 KiB as base64, far below the 1 MiB frame limit. */
+export const LINK_UPGRADE_PART_BYTES = 192 * 1024;
+
+/**
+ * The install of a worker the supervisor has no ssh or hc access to (added by a pasted command, or linked over the
+ * relay): the bundle goes over the runner's own link as `runner.upgrade` parts, in order. The runner replaces its
+ * bundle on the last part and restarts on it; `version` is the bundle's, as an ssh install reports it.
+ */
+export const upgradeOverLink = async (
+  bundle: string,
+  send: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => Promise<CommandResults["runner.upgrade"]>,
+): Promise<UpgradeStep> => {
+  const bytes = Buffer.from(bundle, "utf8");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  for (let offset = 0; offset < bytes.length; offset += LINK_UPGRADE_PART_BYTES) {
+    const data = bytes.subarray(offset, offset + LINK_UPGRADE_PART_BYTES).toString("base64");
+    const reply = await send({ sha256, offset, total: bytes.length, data });
+    if (reply.installed) return { ok: true, version: sha256.slice(0, 12) };
+  }
+  return { ok: false, detail: `the runner took all ${bytes.length} bytes over its link but did not install the bundle` };
+};
 
 export type UpgradeDeps = {
   readonly labels: readonly string[];
