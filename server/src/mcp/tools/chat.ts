@@ -114,7 +114,7 @@ export function createChannel(storage: Storage, request: ReturnType<typeof R.cre
 }
 
 export function listThreads(storage: Storage, request: ReturnType<typeof R.listThreads>): B.ChatThread[] {
-  const filter = threadFilter({ channelId: request.channel_id, taskId: request.task_id, archived: request.include_archived });
+  const filter = threadFilter({ channelId: request.channel_id, taskId: request.task_id });
   return threads.listChatThreads(storage.db, filter).map(thread);
 }
 

@@ -32,7 +32,7 @@ export function NeedsAttention({
 }) {
   const { app: { attention: copy } } = useMessages();
   const tasks = useTasks();
-  const threads = useChatThreads({ archived: true });
+  const threads = useChatThreads({});
   const decisions = waitingThreads(threads.data ?? []);
   const items = needsAttention(tasks.data ?? [], Date.now() / 1000);
   const taskOf = new Map((tasks.data ?? []).map((task) => [task.id, task]));

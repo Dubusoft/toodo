@@ -347,7 +347,6 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
   ChatThreadFilter: struct("ChatThreadFilter", {
     channelId: optional(i64),
     taskId: optional(i64),
-    archived: optional(bool),
   }, false),
   NewChatThread: struct("NewChatThread", {
     title: required(string),

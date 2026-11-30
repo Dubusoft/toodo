@@ -70,7 +70,6 @@ function thread(id: number, title: string, overrides: Partial<ChatThread> = {}):
     status: "open",
     createdAt: 1,
     closedAt: null,
-    archivedAt: null,
     awaitingAt: null,
     unread: 0,
     lastMessageAt: null,
@@ -370,10 +369,10 @@ describe("unread messages", () => {
       needsAnswer: [{ task: task(8, "in_review"), thread: thread(5, "#8 Task 8", { taskId: 8, unread: 4 }) }],
       inProgress: [
         { task: task(9, "in_progress", ["lane:ap-9"]), thread: null },
-        { task: task(10, "in_progress", ["lane:ap-10"]), thread: thread(6, "#10", { taskId: 10, unread: 7, status: "archived" }) },
+        { task: task(10, "in_progress", ["lane:ap-10"]), thread: thread(6, "#10", { taskId: 10, unread: 7, status: "closed", closedAt: 5 }) },
       ],
     };
-    expect(totalUnread(channels, tasks)).toBe(9);
+    expect(totalUnread(channels, tasks)).toBe(16);
     expect(totalUnread([], { needsAnswer: [], inProgress: [] })).toBe(0);
   });
 });

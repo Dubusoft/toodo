@@ -29,7 +29,7 @@ const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
 export const reportFormat = variants("markdown", "csv");
 const progressNoteKind = variants("progress", "decision");
-export const threadStatus = variants("open", "closed", "archived");
+export const threadStatus = variants("open", "closed");
 
 export const estimate: Decoder<B.Estimate> = struct(
   "Estimate",
@@ -296,7 +296,6 @@ export const createChannel = struct("CreateChannel", { name: required(string) })
 export const listThreads = struct("ListThreads", {
   channel_id: optional(i64),
   task_id: optional(i64),
-  include_archived: flag,
 });
 
 export const createThread = struct("CreateThread", {

@@ -1253,7 +1253,7 @@
   },
   {
     "name": "list_threads",
-    "description": "List chat threads, the latest active first, with status (open, closed, archived), closedAt, archivedAt, taskId, and unread; channel_id or task_id narrows them, and include_archived adds archived threads.",
+    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, and unread; channel_id or task_id narrows them.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1267,11 +1267,6 @@
             "string",
             "null"
           ]
-        },
-        "include_archived": {
-          "default": false,
-          "description": "Include archived threads, which are left out otherwise.",
-          "type": "boolean"
         },
         "task_id": {
           "default": null,
@@ -2329,15 +2324,14 @@
   },
   {
     "name": "update_thread",
-    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, archive it to also put it away, or reopen it to take messages again. Closed and archived threads refuse new messages. Returns the thread.",
+    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. Returns the thread.",
     "inputSchema": {
       "$defs": {
         "ChatThreadStatus": {
-          "description": "Whether a thread takes messages: open, closed, or archived (closed and left out of its\nchannel's thread list unless asked for).",
+          "description": "Whether a thread takes messages: open, or closed until it is reopened.",
           "enum": [
             "open",
-            "closed",
-            "archived"
+            "closed"
           ],
           "type": "string"
         }
@@ -2366,7 +2360,7 @@
             }
           ],
           "default": null,
-          "description": "open takes messages again; closed ends the conversation; archived also puts it away."
+          "description": "open takes messages again; closed ends the conversation."
         },
         "task_id": {
           "default": null,

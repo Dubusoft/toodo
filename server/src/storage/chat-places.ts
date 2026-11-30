@@ -88,7 +88,6 @@ export function openPlace(db: Database, place: ChatPlace): Located {
         case "open":
           return { channel, thread: place.id };
         case "closed":
-        case "archived":
           throw new StorageError({ kind: "chat_thread_not_open", thread: place.id, status });
       }
     }

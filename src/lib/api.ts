@@ -257,15 +257,15 @@ export function makeCommands(invoke: Invoke) {
 		 */
 		reorderChatChannels: (ids: ChatChannelId[]) => typedError<ChatChannel[], CommandError>(invoke("reorder_chat_channels", { ids })),
 		/**
-		 *  Deletes a channel other than the default room (channel 1): its threads move to the
-		 *  default room, and its own messages into an archived thread there named after it.
+		 *  Deletes a channel other than the default room (channel 1) for good, with its threads,
+		 *  messages, and their attachments.
 		 */
 		deleteChatChannel: (id: ChatChannelId) => typedError<null, CommandError>(invoke("delete_chat_channel", { id })),
 		/**  The threads `filter` selects, the latest active first. */
 		listChatThreads: (filter: ChatThreadFilter) => typedError<ChatThread[], CommandError>(invoke("list_chat_threads", { filter })),
 		/**  Opens a thread under a channel, following a task if one is given. */
 		createChatThread: (thread: NewChatThread) => typedError<ChatThread, CommandError>(invoke("create_chat_thread", { thread })),
-		/**  Retitles a thread, links or unlinks its task, or opens, closes, or archives it. */
+		/**  Retitles a thread, links or unlinks its task, or opens or closes it. */
 		updateChatThread: (id: ChatThreadId, edit: ChatThreadEdit) => typedError<ChatThread, CommandError>(invoke("update_chat_thread", { id, edit })),
 	};
 }
@@ -498,10 +498,8 @@ export type ChatThread = {
 	taskId: TaskId | null,
 	status: ChatThreadStatus,
 	createdAt: Timestamp,
-	/**  Set while it is closed or archived. */
+	/**  Set while it is closed. */
 	closedAt: Timestamp | null,
-	/**  Set while it is archived. */
-	archivedAt: Timestamp | null,
 	/**  Messages of the agent and Toodo in it not read yet. */
 	unread: number,
 	lastMessageAt: Timestamp | null,
@@ -525,23 +523,16 @@ export type ChatThreadEdit = {
 	unlinkTask?: boolean,
 };
 
-/**
- *  Which threads to list: of a channel, of a task, or all; archived ones only when
- *  `archived` is set.
- */
+/**  Which threads to list: of a channel, of a task, or all. */
 export type ChatThreadFilter = {
 	channelId?: ChatChannelId | null,
 	taskId?: TaskId | null,
-	archived?: boolean,
 };
 
 export type ChatThreadId = number;
 
-/**
- *  Whether a thread takes messages: open, closed, or archived (closed and left out of its
- *  channel's thread list unless asked for).
- */
-export type ChatThreadStatus = "open" | "closed" | "archived";
+/**  Whether a thread takes messages: open, or closed until it is reopened. */
+export type ChatThreadStatus = "open" | "closed";
 
 /**
  *  The agent started or stopped writing a message in `place`: `until` is when it counts as

@@ -258,7 +258,7 @@ test("Chat tools take, acknowledge, and answer messages and announce each step",
   expect(refused.structuredContent.error.code).toBe("rejected");
 });
 
-test("Thread tools open a task's thread in the first channel, close, and archive it", async () => {
+test("Thread tools open a task's thread in the first channel and close it, which keeps it listed", async () => {
   const [storage, task] = storageWithTask();
   const { served, chat } = endpoint(storage);
   const work = await value(served, "create_channel", { name: "#work" });
@@ -270,19 +270,20 @@ test("Thread tools open a task's thread in the first channel, close, and archive
   expect([thread.status, thread.channelId, thread.taskId]).toEqual(["open", 1, task.id]);
   const posted = await value(served, "reply_in_chat", { body: "Starting", thread_id: thread.id });
   expect([posted.channelId, posted.threadId]).toEqual([1, thread.id]);
-  for (const status of ["closed", "archived"]) {
-    expect((await value(served, "update_thread", { id: thread.id, status })).status).toBe(status);
-  }
-  expect(await value(served, "list_threads", {})).toEqual([]);
-  const archived = await value(served, "list_threads", { include_archived: true });
-  expect(archived[0].status).toBe("archived");
-  expect(archived[0].closedAt).not.toBeNull();
-  expect(archived[0].archivedAt).not.toBeNull();
+  expect((await value(served, "update_thread", { id: thread.id, status: "closed" })).status).toBe("closed");
+  const listed = await value(served, "list_threads", {});
+  expect(listed.map((t: { id: number; status: string }) => [t.id, t.status])).toEqual([[thread.id, "closed"]]);
+  expect(listed[0].closedAt).not.toBeNull();
+  // Threads are open or closed; the archived status and its filter of earlier versions are refused.
+  const archive = await call(served, "update_thread", { id: thread.id, status: "archived" });
+  expect([archive.isError, archive.content[0].text]).toEqual([true, expect.stringContaining("unknown variant `archived`")]);
+  const withArchived = await call(served, "list_threads", { include_archived: true });
+  expect([withArchived.isError, withArchived.content[0].text]).toEqual([true, expect.stringContaining("unknown field `include_archived`")]);
   const refused = await call(served, "reply_in_chat", { body: "Late", thread_id: thread.id });
   expect(refused.structuredContent.error.code).toBe("rejected");
   const both = await call(served, "reply_in_chat", { body: "Hi", channel_id: 1, thread_id: thread.id });
   expect(both.isError).toBe(true);
-  expect(chat).toEqual(["changed", "changed", "posted Starting in general", "changed", "changed"]);
+  expect(chat).toEqual(["changed", "changed", "posted Starting in general", "changed"]);
 });
 
 test("Thread tools set, list, and clear the waiting mark and announce both changes", async () => {

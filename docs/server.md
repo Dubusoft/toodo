@@ -494,17 +494,17 @@ channel 1 (the default room) first, then the tasks that need an answer (`in_revi
 question in their thread nobody answered) and the `in_progress` tasks a lane works on (a
 `lane:` ref), each named by its task and with the latest message of its thread on one
 line; other tasks' threads open from the task's details, and the Completed button beside In
-progress lists the closed and archived threads, those of finished tasks, and those that
+progress lists the closed threads, those of finished tasks, and those that
 follow no task (opened by hand in earlier versions, or unlinked from their task), latest
 first, opening each one's conversation. A channel lists no threads under it. Each channel
 and thread keeps how far people read it, so the app shows unread counts per channel and per
-thread; an archived thread no longer counts. A channel counts its own messages, which opening it reaches; each
+thread, closed ones included, until people read it. A channel counts its own messages, which opening it reaches; each
 thread counts on its own, so the threads of tasks the list leaves out (finished ones, for
 example) do not keep the count up.
-A channel's bell turns its notifications on or off for every device. A thread is `open`,
-`closed` when its conversation is over, or `archived`, which
-also leaves it out of `list_threads` unless asked for; closed and archived threads
-take no messages until reopened.
+A channel's bell turns its notifications on or off for every device. A thread is `open`, or
+`closed` when its conversation is over; a closed thread takes no messages until reopened.
+Earlier versions could also archive a thread; such threads became closed, read up to
+their latest message.
 
 An agent works through the chat tools:
 
@@ -524,7 +524,7 @@ with their receipts, of every place or only of `channel_id` (the channel itself)
 `unread`, and `create_channel` adds one. `create_thread` opens the thread of `task_id` in
 channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first);
 `list_threads` lists threads by `channel_id` or `task_id` with their `status`, `closedAt`,
-`archivedAt`, `lastMessage`, and `awaitingAt` (`include_archived` adds archived ones); and `update_thread` changes a
+`lastMessage`, and `awaitingAt`; and `update_thread` changes a
 thread's `title`, its task (`task_id`, or `unlink_task`), its `status`, or its waiting
 state (`awaiting`). Set `awaiting: true` while the agent waits for an answer, such as a
 decision or a request: the first waiting time is kept in `awaitingAt`, waiting threads

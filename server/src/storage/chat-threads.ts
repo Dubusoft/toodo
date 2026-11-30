@@ -17,7 +17,7 @@ import { channelExists, taskExists, threadPlace, threadStatus } from "./chat-pla
 import { StorageError } from "./errors.ts";
 
 const THREAD_SELECT = `SELECT t.id, t.channel_id, t.title, t.task_id, t.status,
-         t.created_at, t.closed_at, t.archived_at, t.awaiting_at,
+         t.created_at, t.closed_at, t.awaiting_at,
          (SELECT count(*) FROM chat_messages m
           WHERE m.thread_id = t.id AND m.author <> 'user' AND m.id > t.read_id) AS unread,
          (SELECT max(m.at) FROM chat_messages m WHERE m.thread_id = t.id) AS last_at,
@@ -42,7 +42,6 @@ interface ThreadRow {
   status: string;
   created_at: number;
   closed_at: number | null;
-  archived_at: number | null;
   awaiting_at: number | null;
   unread: number;
   last_at: number | null;
@@ -58,7 +57,6 @@ function thread(row: ThreadRow): ChatThread {
     status: threadStatus(row.status),
     createdAt: row.created_at,
     closedAt: row.closed_at,
-    archivedAt: row.archived_at,
     awaitingAt: row.awaiting_at,
     unread: row.unread,
     lastMessageAt: row.last_at,
@@ -74,11 +72,10 @@ function findThread(db: Database, id: ChatThreadId): ChatThread {
   return thread(row);
 }
 
-/** Which threads to list. Archived threads are left out unless `archived` is set. */
+/** Which threads to list: of a channel, of a task, or all. */
 export interface ThreadFilter {
   channel?: ChatChannelId;
   task?: TaskId;
-  archived?: boolean;
 }
 
 /** What changes on a thread; a field left out is kept, and `task: null` unlinks its task. */
@@ -110,13 +107,12 @@ function taskThreadFree(db: Database, task: TaskId, except: ChatThreadId | null)
 /** The threads `filter` selects, newest waiting first, then latest active. */
 export function listChatThreads(db: Database, filter: ThreadFilter): ChatThread[] {
   return db
-    .query<ThreadRow, [number | null, number | null, boolean]>(
+    .query<ThreadRow, [number | null, number | null]>(
       `SELECT * FROM (${THREAD_SELECT}
-           WHERE (?1 IS NULL OR t.channel_id = ?1) AND (?2 IS NULL OR t.task_id = ?2)
-             AND (?3 OR t.status <> 'archived'))
+           WHERE (?1 IS NULL OR t.channel_id = ?1) AND (?2 IS NULL OR t.task_id = ?2))
        ORDER BY awaiting_at IS NOT NULL DESC, awaiting_at DESC, coalesce(last_at, created_at) DESC, id DESC`,
     )
-    .all(filter.channel ?? null, filter.task ?? null, filter.archived ?? false)
+    .all(filter.channel ?? null, filter.task ?? null)
     .map(thread);
 }
 
@@ -142,8 +138,7 @@ export function createChatThread(db: Database, created: NewChatThread, at: numbe
 
 /**
  * Edits a thread's title, linked task, status, or waiting state. A task it links must have
- * no other thread. Closing keeps the first closed time, and reopening clears both status
- * times. Marking a thread as waiting keeps its first waiting time until the mark is cleared.
+ * no other thread. Closing keeps the first closed time, and reopening clears it. Marking a thread as waiting keeps its first waiting time until the mark is cleared.
  */
 export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdit, at: number): ChatThread {
   return db.transaction(() => {
@@ -161,10 +156,9 @@ export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdi
     if (edit.status !== undefined) {
       db.run(
         `UPDATE chat_threads SET status = ?2,
-             closed_at = CASE WHEN ?3 THEN NULL ELSE coalesce(closed_at, ?5) END,
-             archived_at = CASE WHEN ?4 THEN coalesce(archived_at, ?5) ELSE NULL END
+             closed_at = CASE WHEN ?3 THEN NULL ELSE coalesce(closed_at, ?4) END
          WHERE id = ?1`,
-        [id, edit.status, edit.status === "open", edit.status === "archived", at],
+        [id, edit.status, edit.status === "open", at],
       );
     }
     if (edit.awaiting !== undefined) {

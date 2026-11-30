@@ -14,7 +14,6 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  Archive,
   ArrowLeft,
   Bell,
   BellOff,
@@ -184,9 +183,9 @@ export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: 
   return task === undefined ? thread.title : taskName(task);
 }
 
-/** The unread messages of a thread; an archived thread has none. */
+/** The unread messages of a thread. */
 function threadUnread(thread: ChatThread | null): number {
-  return thread === null || thread.status === "archived" ? 0 : thread.unread;
+  return thread === null ? 0 : thread.unread;
 }
 
 /** The unread messages a chat list section lists and the places they are in. */
@@ -562,8 +561,8 @@ function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): boo
 }
 
 /**
- * The messages of one channel or thread with a composer, which a closed or archived thread
- * replaces with a note. What it shows counts as read. Give it a `key` per place.
+ * The messages of one channel or thread with a composer, which a closed thread replaces
+ * with a note. What it shows counts as read. Give it a `key` per place.
  */
 export function Conversation({ place, open = true, label }: { place: ChatPlace; open?: boolean; label: string }) {
   const { locale, m } = useI18n();
@@ -943,7 +942,7 @@ export function DecisionMark() {
 
 /** What a listed thread waits on: the decision mark, then its unread count. */
 function PlaceMarks({ thread }: { thread: ChatThread | null }) {
-  if (thread === null || thread.status === "archived") return null;
+  if (thread === null) return null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-1">
       {awaitsAnswer(thread) && <DecisionMark />}
@@ -956,7 +955,7 @@ function PlaceMarks({ thread }: { thread: ChatThread | null }) {
 export function ThreadStatusBadge({ status }: { status: ChatThreadStatus }) {
   const m = useMessages();
   if (status === "open") return null;
-  return <Badge className="shrink-0" variant={status === "closed" ? "neutral" : "warning"} label={m.chat.threadStatus[status]} />;
+  return <Badge className="shrink-0" variant="neutral" label={m.chat.threadStatus[status]} />;
 }
 
 /**
@@ -1425,7 +1424,7 @@ function PastChats({
 }
 
 /**
- * The threads whose conversation is over: closed or archived ones, those of finished tasks, and
+ * The threads whose conversation is over: closed ones, those of finished tasks, and
  * those that follow no task (opened by hand before threads followed tasks, or unlinked from
  * theirs), the latest active first.
  */
@@ -1437,36 +1436,22 @@ export function pastThreads(threads: readonly ChatThread[], tasks: readonly Task
     .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }
 
-/** Closes, archives, or reopens a thread, as its status allows. */
+/** Closes or reopens a thread, as its status allows. */
 export function ThreadActions({ thread }: { thread: ChatThread }) {
   const m = useMessages();
   const update = useUpdateChatThread();
   const set = (status: ChatThreadStatus) => update.mutate({ id: thread.id, edit: { status } });
-  return (
-    <>
-      {thread.status === "open" ? (
-        <IconButton variant="ghost" size="sm" label={m.chat.closeThread} icon={<Lock />} changesData onClick={() => set("closed")} />
-      ) : (
-        <IconButton
-          variant="ghost"
-          size="sm"
-          label={m.chat.reopenThread}
-          icon={<RotateCcw />}
-          changesData
-          onClick={() => set("open")}
-        />
-      )}
-      {thread.status !== "archived" && (
-        <IconButton
-          variant="ghost"
-          size="sm"
-          label={m.chat.archiveThread}
-          icon={<Archive />}
-          changesData
-          onClick={() => set("archived")}
-        />
-      )}
-    </>
+  return thread.status === "open" ? (
+    <IconButton variant="ghost" size="sm" label={m.chat.closeThread} icon={<Lock />} changesData onClick={() => set("closed")} />
+  ) : (
+    <IconButton
+      variant="ghost"
+      size="sm"
+      label={m.chat.reopenThread}
+      icon={<RotateCcw />}
+      changesData
+      onClick={() => set("open")}
+    />
   );
 }
 
@@ -1772,7 +1757,7 @@ function ChatPanel({
   const channels = useChatChannels();
   const [selection, setSelection] = useState(() => target ?? storedSelection());
   const [searching, setSearching] = useState(false);
-  const allThreads = useChatThreads({ archived: true });
+  const allThreads = useChatThreads({});
   // The tasks of every thread are loaded, finished ones too, so past chats are named by their task.
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
   const createThread = useCreateChatThread();
@@ -2018,7 +2003,7 @@ export function Chat({
 }) {
   const m = useMessages();
   const channels = useChatChannels();
-  const threads = useChatThreads({ archived: true });
+  const threads = useChatThreads({});
   const tasks = useTasks();
   const unread = open ? 0 : totalUnread(channels.data ?? [], taskChats(tasks.data ?? [], threads.data ?? []));
   const decisions = open ? 0 : waitingThreads(threads.data ?? []).length;

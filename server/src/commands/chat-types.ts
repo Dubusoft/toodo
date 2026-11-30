@@ -194,7 +194,7 @@ export function threadEdit(edit: B.ChatThreadEdit): ThreadEdit {
 }
 
 export function threadFilter(filter: B.ChatThreadFilter): ThreadFilter {
-  const parsed: ThreadFilter = { archived: filter.archived ?? false };
+  const parsed: ThreadFilter = {};
   if (filter.channelId !== undefined && filter.channelId !== null) parsed.channel = chatChannelId(filter.channelId);
   if (filter.taskId !== undefined && filter.taskId !== null) parsed.task = taskId(filter.taskId);
   return parsed;
@@ -244,7 +244,6 @@ export function thread(t: ChatThread): B.ChatThread {
     status: t.status,
     createdAt: t.createdAt,
     closedAt: t.closedAt,
-    archivedAt: t.archivedAt,
     awaitingAt: t.awaitingAt,
     unread: t.unread,
     lastMessageAt: t.lastMessageAt,

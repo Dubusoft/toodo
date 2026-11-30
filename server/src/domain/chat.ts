@@ -87,16 +87,15 @@ export type ChatChannel = {
   readonly push: boolean;
   readonly createdAt: number;
   /** Messages of the agent and Toodo not read yet, in the channel and its threads that follow
-   * no task and are not archived. */
+   * no task. */
   readonly unread: number;
 };
 
 /** Whether a thread takes messages: `open` takes them; `closed` means its conversation is
- * over, and it takes messages again once reopened; `archived` is closed and put away, left
- * out of the channel's thread list unless asked for. */
-export type ThreadStatus = "open" | "closed" | "archived";
+ * over, and it takes messages again once reopened. */
+export type ThreadStatus = "open" | "closed";
 
-const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "closed", "archived"];
+const THREAD_STATUSES: readonly ThreadStatus[] = ["open", "closed"];
 
 export function parseThreadStatus(stored: string): ThreadStatus | null {
   return THREAD_STATUSES.find((status) => status === stored) ?? null;
@@ -110,10 +109,8 @@ export type ChatThread = {
   readonly taskId: TaskId | null;
   readonly status: ThreadStatus;
   readonly createdAt: number;
-  /** Set while it is closed or archived. */
+  /** Set while it is closed. */
   readonly closedAt: number | null;
-  /** Set while it is archived. */
-  readonly archivedAt: number | null;
   /** Set while the agent waits on the people's answer in it, such as a decision or a
    * request; it is listed first then, and its task needs an answer. */
   readonly awaitingAt: number | null;

@@ -13,7 +13,7 @@ export type TaskChats = {
 
 /** Whether `thread` waits on a person's answer to a decision or request the agent posted in it. */
 export function awaitsAnswer(thread: ChatThread): boolean {
-  return thread.awaitingAt !== null && thread.status !== "archived";
+  return thread.awaitingAt !== null;
 }
 
 /** The threads that wait on a person's answer, the longest waiting first. */
