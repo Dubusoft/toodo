@@ -43,6 +43,7 @@ const harness = (initial = task(), attempt = 1) => {
   const dirs: string[] = [];
   const calls = { start: 0, brief: 0, admit: 0, launch: 0, blocker: 0, notify: 0, reserve: 0 };
   const notes: { kind: string; body: string }[] = [];
+  const startReasons: (string | undefined)[] = [];
   const lanes = new Map<string, Lane>();
   const files = new Map<string, string>();
   const notices = new Map<string, string>();
@@ -75,7 +76,7 @@ const harness = (initial = task(), attempt = 1) => {
     hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 10 }]]), targets: new Map() }),
     writer: {
       startTask: async (_id, opts) => {
-        checkpoint(); calls.start++;
+        checkpoint(); calls.start++; startReasons.push(opts?.reason);
         expect(ops.get(`toodo:12/autopilot-start-task/${attempt}`)?.state).toBe("attempted");
         current = { ...current, status: "in_progress", refs: [...current.refs, ...(opts?.refs ?? [])], ...(mutateOnStart ? { description: "Changed scope" } : {}) };
         return { wrote: true, task: record() };
@@ -124,7 +125,7 @@ const harness = (initial = task(), attempt = 1) => {
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
   });
   return {
-    fresh, calls, lanes, files, notices, notes, logs, inputs, placements, dirs,
+    fresh, calls, lanes, files, notices, notes, startReasons, logs, inputs, placements, dirs,
     worktreeRoot: (value: string | undefined) => { worktreeRoot = value; },
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
@@ -145,6 +146,7 @@ test("ready contract reserves, starts, writes, launches and settles exactly once
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(h.calls).toEqual({ start: 1, brief: 1, admit: 1, launch: 1, blocker: 0, notify: 1, reserve: 1 });
   expect(h.inputs[0]).toMatchObject({ key: KEY, done: "pr owner/repo autopilot/12", mode: "mass-ulw", model: "test-model", task: 12, thread: "none" });
+  expect(h.startReasons).toEqual([`Autopilot ${KEY}: mode mass-ulw, mode:mass-ulw ref`]);
   expect(h.inputs[0]!.cwd).toBe(`/wt/repo-${KEY}`);
   expect(h.inputs[0]!.cwd!.startsWith(dir)).toBe(false);
   expect(h.dirs).toEqual([`/wt/repo-${KEY}`]);
@@ -157,6 +159,15 @@ test("ready contract reserves, starts, writes, launches and settles exactly once
   await reconcileExecutions(h.fresh(freshStore()));
   expect(h.calls.admit).toBe(1);
   expect(h.calls.notify).toBe(1);
+});
+
+test("a task without a mode: ref launches in the mode judged from its content and records why in the start reason", async () => {
+  const h = harness(task({ title: "Investigate ways to cut relay requests", description: "Investigate first, then recommend the options." }));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.inputs[0]).toMatchObject({ mode: "mass-ulw" });
+  expect(h.startReasons).toEqual([
+    `Autopilot ${KEY}: mode mass-ulw, judged from the task: title names an investigation ("Investigate"), asks for a choice among options ("recommend")`,
+  ]);
 });
 
 test("review contract has no reservations, writes, or admission", async () => {

@@ -265,7 +265,12 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   const afterReservation = await guard(deps, row);
   if (afterReservation) return afterReservation;
   const started = await perform(deps.store, deps.now, step(row, "start-task", { taskId: data.taskId, refs: [`lane:${data.laneKey}`] }),
-    async () => { await deps.writer.startTask(data.taskId, { reason: `Autopilot ${data.laneKey}`, refs: [`lane:${data.laneKey}`] }); return { ok: true, detail: "started task" }; },
+    async () => {
+      // The start reason is the launch record of the lane's mode and why it was chosen.
+      const mode = `mode ${data.contract.mode}${data.contract.modeReason ? `, ${data.contract.modeReason}` : ""}`;
+      await deps.writer.startTask(data.taskId, { reason: `Autopilot ${data.laneKey}: ${mode}`, refs: [`lane:${data.laneKey}`] });
+      return { ok: true, detail: "started task" };
+    },
     async () => {
       const task = await deps.toodo().task(data.taskId);
       return task?.refs.includes(`lane:${data.laneKey}`) && task.status !== "planned" ? "done" : "not-done";

@@ -22,7 +22,7 @@ A marked task states how it runs through task refs, which toodo stores without i
 | `repo:<owner>/<name>` | the workspace's repository, else none | The one repository the lane works in (case-insensitive). |
 | `base:<branch>` | `autopilot.mergeBase` | The branch the lane starts from and opens its PR into. It must be `autopilot.mergeBase`. |
 | `branch:<name>` | `autopilot/<taskId>` | The lane's branch, a valid git branch name other than the base. The lane's Done is `pr <repo> <branch>`. |
-| `mode:<ulw\|mass-ulw>` | `ulw` | The lane's mode. Nothing guesses it from the text. |
+| `mode:<ulw\|mass-ulw>` | judged from the task | The lane's mode. Without the ref `judgeMode` reads it from the content: mass-ulw when the title names an investigation (검토, 조사, 실태, 점검, 진단, research, investigate, audit; not `검토 대기`), or when two of these hold: the description or criteria ask for a choice among options (권장 설계, 가능 여부, recommend, rank them, root cause, ...), state wide or parallel scope (병렬, 여러 저장소, across repos, 전수, ...), there are 5 or more criteria, or the description runs past 1800 characters; ulw otherwise. The ref always wins. The contract's `modeReason` (the ref, or the signals found) is shown in the brief and recorded in the task's start reason. |
 | `model:<id>` | `defaultModel` | The lane's model. |
 | `machine:<label>` | none | The machine the lane must run on (`local`: the lead host), placed as `dori launch --machine` places it: no other rule or fallback moves it, and it holds while that machine is full or away. Use it for work only one machine can do, e.g. host work with no repo. |
 | `approved:<version>` | none | The lead reviewed the task at that contract version. |
@@ -42,7 +42,7 @@ The contract also carries:
 
 The task goes to review instead (`kind: "review"`, reasons in this order) on `repo-missing` (no repo and no report path to run repo-less with; the executor always passes one), `repo-ambiguous` (two repos), `ref-invalid` (a malformed repo, base, branch, mode or model, or a branch equal to the base), `ref-conflict` (two different values for one key), `base-not-allowed` (a base other than `autopilot.mergeBase`) and `approval-stale` (an `approved:` ref none of which names the current version). Whether a criterion can be judged by a script is not guessed: a lead who reviews such a task records `approved:<version>`, and any later scope change sends it back to review.
 
-The template brief is the task's title (`# <title> (Toodo #<id>)`), its description as written, its criteria with kind and target, its dependencies with status, its other refs, the workspace guidelines (rules, then memories) and the contract (repo, base, branch, Done, mode, version, snapshot hash). `dori launch` appends the common lane footer, so the brief does not repeat it. Storing the snapshot outside the repo and launching from the contract belong to the executor.
+The template brief is the task's title (`# <title> (Toodo #<id>)`), its description as written, its criteria with kind and target, its dependencies with status, its other refs, the workspace guidelines (rules, then memories) and the contract (repo, base, branch, Done, mode with its reason, version, snapshot hash). `dori launch` appends the common lane footer, so the brief does not repeat it. Storing the snapshot outside the repo and launching from the contract belong to the executor.
 
 ## Ledger
 
