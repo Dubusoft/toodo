@@ -31,10 +31,10 @@ in a new data directory.
 - Every minute the host pings healthchecks.io (see [Health Checks](#health-checks)).
 - With remote access on (Settings > Machines & accounts, or `toodo remote connect` in a
   terminal on the host), the host keeps its uplink to
-  `relay.toodo.dev`, and `https://<handle>.toodo.dev` opens the web app built for the relay
-  at it (see [Remote Access through toodo.dev](server.md#remote-access-through-toododev) and
+  `relay.toodo.dev`, and `https://app.toodo.dev/#host=<hostId>` opens the web app built for
+  the relay at it (see [Remote Access through toodo.dev](server.md#remote-access-through-toododev) and
   [`relay.md`](relay.md)). The journal shows `REMOTE_ACCESS_CONNECTING`,
-  `REMOTE_ACCESS_ONLINE`, `REMOTE_ACCESS_RELAY_ONLY`, and `REMOTE_ACCESS_FAILED` lines. A
+  `REMOTE_ACCESS_ONLINE` (with the app link), and `REMOTE_ACCESS_FAILED` lines. A
   start that toodo.dev or the network fails (an outage, a `5xx`) logs `REMOTE_ACCESS_RETRY`
   and is tried again, from 5 s up to every 5 minutes, until toodo.dev answers; once it is
   back on, the relay uplink dials again at once.

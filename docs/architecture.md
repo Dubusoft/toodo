@@ -470,8 +470,7 @@ or guessed by an agent.
     token, and shows the last request `/mcp` turned away with its reason; Settings >
     Advanced names the server instance agents reach.
 - **OAuth server** (`server/src/oauth/`): the single-owner authorization server that
-  lets chat apps reach `/mcp` in public mode: at `TOODO_PUBLIC_URL`, else at the
-  `https://<handle>.toodo.dev` address of remote access once the machine holds a handle,
+  lets chat apps reach `/mcp` in public mode: at `TOODO_PUBLIC_URL`,
   read on every request so it starts without a restart. It serves discovery
   metadata, dynamic client registration and client ID metadata documents, the consent
   page (the owner approves with `web-token`), and the token and revocation endpoints.
