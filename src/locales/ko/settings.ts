@@ -500,7 +500,10 @@ export const settings: Partial<Messages["settings"]> = {
         "Dori는 먼저 러너의 사설 주소(같은 LAN 또는 Tailscale의 10.x, 172.16-31.x, 192.168.x, 100.64-127.x)로 연결합니다. 이 서버가 toodo.dev에 로그인되어 있으면(원격 접속), 그 주소로 닿지 않는 러너는 toodo.dev 릴레이로 연결되고, 사설 주소가 다시 닿으면 그쪽으로 돌아갑니다.",
       relayOrigin:
         "이 페이지는 toodo.dev를 거쳐 열려 있어 새 컴퓨터가 여기서 러너를 내려받을 수 없습니다. 명령을 만들려면 LAN 또는 Tailscale에서 쓰는 이 서버 주소(예: http://192.168.1.10:47616)를 입력하거나, 그 주소로 Toodo를 여세요.",
+      relayAddress:
+        "이 페이지는 toodo.dev를 거쳐 열려 있어 새 컴퓨터가 여기서 러너를 내려받을 수 없으므로, 서버가 찾은 이 서버의 LAN 또는 Tailscale 주소로 명령을 만들었습니다. 새 컴퓨터가 다른 주소로 이 서버에 닿는다면 아래에서 바꾸세요.",
       serverNeeded: "명령을 만들려면 위에 이 서버 주소를 입력하세요.",
+      serverFound: "서버가 찾은 이 서버 주소",
       relayFallback: "서버가 LAN이나 Tailscale로 닿지 못하면 toodo.dev 릴레이로 연결됩니다.",
       relayUnavailable: (error: string) => `LAN이나 Tailscale로만 연결됩니다: toodo.dev에서 릴레이 연결을 받지 못했습니다 (${error}).`,
       advanced: "고급: 이 서버의 다른 주소, 또는 ssh로 설치",

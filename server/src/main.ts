@@ -12,7 +12,7 @@ import { storageMessage } from "./commands/errors.ts";
 import { type Config, configFromEnv, type Listen } from "./http/config.ts";
 import { EventLog } from "./http/event-log.ts";
 import { isLoopback, peerAddress, remoteClient } from "./http/auth.ts";
-import { type MachineBridge, MachineJobFeed } from "./http/machines.ts";
+import { type MachineBridge, MachineJobFeed, serverAddresses } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
 import type { RemoteBridge } from "./http/remote.ts";
 import { loopbackOrigin } from "./http/sign-in.ts";
@@ -185,9 +185,11 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   const machineJobs = new MachineJobFeed();
   // Port 0 listens on a free port, which the sign-in commands name once it is known.
   let origin = loopbackOrigin(config.listen);
+  let port = config.listen.port;
   const handle = createHandler({
     services,
     machineJobs,
+    serverAddresses: () => serverAddresses(config.listen, port),
     webToken,
     mcpToken,
     webDir: config.webDir,
@@ -207,7 +209,8 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     },
     remoteFetch: (request, server) =>
       handle(request, { peer: remoteClient(request.headers), local: false, keepOpen: () => server.timeout(request, 0) }),
-    listening: (port) => {
+    listening: (listened) => {
+      port = listened;
       services.mcp.url = `http://127.0.0.1:${port}/mcp`;
       origin = loopbackOrigin(config.listen, port);
       console.log(

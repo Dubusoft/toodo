@@ -29,12 +29,19 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** The server: lists `machines`; a POST is recorded and answered with `answers` for a pre-check or an enrollment code. */
-function serve(machines: readonly MachineRow[], answers: { precheck?: RunnerPrecheck; enrollment?: Enrollment } = {}) {
+/**
+ * The server: lists `machines` and its own `addresses` (none by default); a POST is recorded and answered with
+ * `answers` for a pre-check or an enrollment code.
+ */
+function serve(
+  machines: readonly MachineRow[],
+  answers: { precheck?: RunnerPrecheck; enrollment?: Enrollment; addresses?: readonly string[] } = {},
+) {
   localStorage.setItem(TOKEN_KEY, "secret");
   const posted: MachineRequest[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
+    if (path === "/api/machines/addresses") return Response.json({ ok: true, addresses: answers.addresses ?? [] });
     expect(path).toBe("/api/machines");
     if (init?.method !== "POST") return Response.json({ ok: true, machines, jobs: [] });
     const request = JSON.parse(String(init.body)) as MachineRequest;
@@ -110,7 +117,27 @@ describe("AddMachineDialog", () => {
     await vi.waitFor(() => expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }, { op: "enroll-code", label: "studio" }]));
   });
 
-  it("opened through toodo.dev, asks for the server's own address before it makes a command", async () => {
+  it("opened through toodo.dev, makes the command with the server's first own address, another to choose, and any typed", async () => {
+    vi.stubGlobal("location", { ...window.location, origin: "https://dev.toodo.dev" });
+    const enrollment: Enrollment = {
+      label: "computer-2", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: null,
+      relay: true, relayError: null, expiresAt: Date.now() + 10 * 60_000,
+    };
+    const posted = serve([host], { enrollment, addresses: ["http://192.168.1.10:47616", "http://100.101.2.3:47616"] });
+    renderDialog();
+    const form = await screen.findByRole("form", { name: "Paste a command" });
+    const posix = await within(form).findByLabelText("macOS or Linux (Terminal)");
+    expect(posix.textContent).toContain("curl -fsSL 'http://192.168.1.10:47616/runner-enroll/install.sh'");
+    expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }]);
+    expect(screen.getByRole("note")).toHaveTextContent("found by the server");
+    expect(screen.queryByText("Enter this server's own address above to make the command.")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("This server's address"), { target: { value: "http://studio.lan:47616" } });
+    expect(posix.textContent).toContain("curl -fsSL 'http://studio.lan:47616/runner-enroll/install.sh'");
+    expect(posted).toEqual([{ op: "enroll-code", label: "computer-2" }]);
+  });
+
+  it("opened through toodo.dev on a server that found no address of its own, asks for one before it makes a command", async () => {
     vi.stubGlobal("location", { ...window.location, origin: "https://dev.toodo.dev" });
     const enrollment: Enrollment = {
       label: "computer-2", code: "Q29kZS1mb3ItdGVzdHMtb25seS0zMi1ieXRlcy1sb25nIQ", fingerprint: "sha256:ab12", listen: null,

@@ -312,6 +312,12 @@ export type MachineResults = {
   readonly "enroll-status": { readonly status: EnrollStatus };
 };
 
+/**
+ * `GET /api/machines/addresses`: the addresses a new computer can download the runner from, as `http://<ip>:<port>`,
+ * the ones this server listens on in the LAN's or Tailscale's private ranges; empty when it listens on none of them.
+ */
+export type MachineAddresses = { readonly ok: true; readonly addresses: readonly string[] };
+
 /** The answer to a request, or why it was refused; `refused` when a download token or code did not match. */
 export type MachineReply<O extends MachineOp = MachineOp> =
   | ({ readonly ok: true } & MachineResults[O])

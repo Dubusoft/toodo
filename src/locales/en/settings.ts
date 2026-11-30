@@ -504,7 +504,10 @@ export const settings = {
         "Dori reaches each runner on its private address first: the LAN or Tailscale (10.x, 172.16-31.x, 192.168.x, or 100.64-127.x). While this server is signed in to toodo.dev (Remote access), a runner it cannot reach there connects through the toodo.dev relay instead, and goes back to its private address once that answers again.",
       relayOrigin:
         "This page is open through toodo.dev, which a new computer cannot download the runner from. Enter this server's own address on the LAN or Tailscale (for example http://192.168.1.10:47616), or open Toodo at that address, to make the command.",
+      relayAddress:
+        "This page is open through toodo.dev, which a new computer cannot download the runner from, so the command uses this server's own address on the LAN or Tailscale, found by the server. Change it below if the new computer reaches this server at another address.",
       serverNeeded: "Enter this server's own address above to make the command.",
+      serverFound: "Addresses this server found for itself",
       relayFallback: "If the server cannot reach it on the LAN or Tailscale, it connects through the toodo.dev relay.",
       relayUnavailable: (error: string) => `It connects on the LAN or Tailscale only: toodo.dev gave no relay link (${error}).`,
       advanced: "Advanced: another address for this server, or install over ssh",

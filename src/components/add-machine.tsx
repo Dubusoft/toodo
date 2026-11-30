@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -8,7 +9,7 @@ import { useNarrow } from "@/lib/narrow";
 import { ENROLL_SHELLS, type EnrollShell, enrollCommands, type RunnerProblem } from "@/lib/machines";
 import { isRelayApp } from "@/lib/remote-access";
 import type { Messages } from "@/locales/en";
-import { useEnrollCode, useMachineJobAction, useMachines, usePrecheck } from "@/web/machines";
+import { useEnrollCode, useMachineJobAction, useMachines, usePrecheck, useServerAddresses } from "@/web/machines";
 
 type Texts = Messages["settings"]["machines"];
 
@@ -132,9 +133,10 @@ function CommandBlock({ shell, command, isDisabled, t }: { shell: EnrollShell; c
 /**
  * The one-line commands for macOS or Linux and for PowerShell, made as soon as the section opens for a free name, and
  * their countdown until the computer connects. The new computer finds its own private address. No command is made for a
- * server address the new computer cannot download from (`serverAddress`).
+ * server address the new computer cannot download from (`serverAddress`); none is asked for while the server's own
+ * addresses are still `finding`.
  */
-function PasteForm({ server, t }: { server: string; t: Texts }) {
+function PasteForm({ server, finding, t }: { server: string; finding: boolean; t: Texts }) {
   const issue = useEnrollCode();
   const enrollment = issue.data;
   const now = useNow(enrollment?.expiresAt);
@@ -175,7 +177,7 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
       </div>
       {issue.isPending && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
-      {!downloadable && <p role="status" className="text-muted-foreground">{t.add.serverNeeded}</p>}
+      {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.serverNeeded}</p>}
       {enrollment && commands && (
         <div className="flex flex-col gap-3 rounded-md border border-primary/40 p-3">
           {ENROLL_SHELLS.map((shell) => <CommandBlock key={shell} shell={shell} command={commands[shell]} isDisabled={remaining <= 0} t={t} />)}
@@ -193,19 +195,34 @@ function PasteForm({ server, t }: { server: string; t: Texts }) {
 
 /**
  * Add a computer: the commands to paste on the new one, and under Advanced the address it downloads from and the
- * install over ssh from this server. Opened through toodo.dev, the page asks for the server's own address first,
- * since the new computer cannot download the runner from toodo.dev.
+ * install over ssh from this server. Opened through toodo.dev, which the new computer cannot download the runner
+ * from, the command uses the first of the server's own private addresses (`useServerAddresses`), with the others to
+ * choose from and the address still editable; the page asks for one only when the server found none.
  */
 function AddMachine() {
   const t = useMessages().settings.machines;
   const throughRelay = isRelayApp(window.location.origin);
-  const [server, setServer] = useState(() => (throughRelay ? "" : window.location.origin));
-  const serverInput = <TextInput size="sm" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />;
+  const found = useServerAddresses();
+  const addresses = found.data ?? [];
+  const [entered, setServer] = useState<string | null>(null);
+  const server = entered ?? (throughRelay ? (addresses[0] ?? "") : window.location.origin);
+  const finding = throughRelay && found.isPending;
+  const choices = addresses.includes(server) || server.trim() === "" ? addresses : [...addresses, server];
+  const serverInput = (
+    <>
+      {throughRelay && addresses.length > 1 && (
+        <Selector size="sm" label={t.add.serverFound} options={choices.map((value) => ({ value, label: value }))} value={server} onChange={setServer} />
+      )}
+      <TextInput size="sm" label={t.add.server} description={t.add.serverHelp} hasSpellCheck={false} value={server} onChange={setServer} />
+    </>
+  );
   return (
     <div className="flex flex-col gap-3 pt-2">
-      {throughRelay && <p role="note" className="rounded-md border border-primary/40 px-3 py-2">{t.add.relayOrigin}</p>}
+      {throughRelay && !finding && (
+        <p role="note" className="rounded-md border border-primary/40 px-3 py-2">{addresses.length > 0 ? t.add.relayAddress : t.add.relayOrigin}</p>
+      )}
       {throughRelay && serverInput}
-      <PasteForm server={server} t={t} />
+      <PasteForm server={server} finding={finding} t={t} />
       <p className="rounded-md bg-muted px-3 py-2">{t.add.privateNetwork}</p>
       <details>
         <summary className="cursor-pointer text-muted-foreground">{t.add.advanced}</summary>

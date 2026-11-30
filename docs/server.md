@@ -950,7 +950,13 @@ command without a toodo.dev account.
   `add-ssh` (a job that runs `dori runner install <target> --label <label>`), or
   `enroll-code` of a `label` and, optionally, the computer's private `address` (a one-time
   code valid for 10 minutes, for the command pasted on the new computer; without an
-  `address` the computer finds its own; see `/runner-enroll/` below). The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
+  `address` the computer finds its own; see `/runner-enroll/` below). `GET /api/machines/addresses`,
+  answered by the server itself with or without the supervisor, lists the addresses that command may download from
+  (`{ok, addresses}`, each `http://<ip>:<port>`): the private IPv4 addresses the server listens on, LAN (10.x,
+  172.16-31.x, 192.168.x) before Tailscale (100.64-127.x). Listening on every interface (`TOODO_LISTEN=0.0.0.0:<port>`)
+  those are its network interfaces' private addresses; on one private address, that one; on loopback or a public
+  address, none. The web app opened through toodo.dev makes the command with the first of them, offers the others,
+  and asks for an address only when there is none. The runner applies a saved key itself, without a restart. `GET /api/machines/jobs` streams `job` events, each a job's
   latest state with the last 32 KB of its output (credentials masked) and, for a sign-in,
   `signIn`: the provider's sign-in page and the question it waits on (`options` for a choice,
   `secret` for an API key); a new stream first gets the updates kept in memory. A sign-in

@@ -51,6 +51,8 @@ export type TestServerOptions = {
   /** Settings > Machines & accounts, as the host hands it over, and the jobs the supervisor sends. */
   machines?: MachineBridge;
   machineJobs?: MachineJobFeed;
+  /** This server's own addresses for a pasted command. */
+  serverAddresses?: () => readonly string[];
   /** Remote access through toodo.dev, as the host hands it over. */
   remote?: RemoteBridge;
   /** The host's status for `/api/host`, as the host hands it over. */
@@ -114,6 +116,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.machineJobs ? { machineJobs: options.machineJobs } : {}),
+    ...(options.serverAddresses ? { serverAddresses: options.serverAddresses } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: { webTokenFile: join(dir, "web-token"), origin: () => url },

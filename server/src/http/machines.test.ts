@@ -2,12 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import type { MachineJob, MachineReply, MachineRequest } from "../../../src/lib/machines.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
-import { type MachineBridge, MachineJobFeed } from "./machines.ts";
+import { type MachineBridge, MachineJobFeed, serverAddresses } from "./machines.ts";
 import type { RemoteBridge } from "./remote.ts";
 
 let servers: TestServer[] = [];
 
-async function start(options: { machines?: MachineBridge; machineJobs?: MachineJobFeed; remote?: RemoteBridge } = {}): Promise<TestServer> {
+async function start(
+  options: { machines?: MachineBridge; machineJobs?: MachineJobFeed; remote?: RemoteBridge; serverAddresses?: () => readonly string[] } = {},
+): Promise<TestServer> {
   const server = await startTestServer(options);
   servers.push(server);
   return server;
@@ -169,6 +171,38 @@ describe("machines", () => {
       { op: "enroll-code", label: "studio" },
       { op: "list" },
     ]);
+  });
+
+  test("offers the private addresses the server listens on, LAN before Tailscale, and none on loopback or a public one", () => {
+    const entry = (address: string, internal = false) => ({
+      address, internal, family: "IPv4" as const, netmask: "255.255.255.0", mac: "00:00:00:00:00:00", cidr: null,
+    });
+    const interfaces = {
+      lo0: [entry("127.0.0.1", true)],
+      tailscale0: [entry("100.101.2.3")],
+      en0: [entry("192.168.1.10"), entry("169.254.3.4")],
+      en1: [entry("203.0.113.9"), entry("10.0.0.5"), entry("192.168.1.10")],
+      utun3: [entry("172.32.0.1"), entry("172.20.0.1")],
+    };
+    expect(serverAddresses({ hostname: "0.0.0.0", port: 47616 }, 47616, interfaces)).toEqual([
+      "http://192.168.1.10:47616", "http://10.0.0.5:47616", "http://172.20.0.1:47616", "http://100.101.2.3:47616",
+    ]);
+    expect(serverAddresses({ hostname: "::", port: 0 }, 51234, interfaces)).toEqual([
+      "http://192.168.1.10:51234", "http://10.0.0.5:51234", "http://172.20.0.1:51234", "http://100.101.2.3:51234",
+    ]);
+    expect(serverAddresses({ hostname: "192.168.1.10", port: 8080 }, 8080, interfaces)).toEqual(["http://192.168.1.10:8080"]);
+    expect(serverAddresses({ hostname: "127.0.0.1", port: 47616 }, 47616, interfaces)).toEqual([]);
+    expect(serverAddresses({ hostname: "203.0.113.9", port: 47616 }, 47616, interfaces)).toEqual([]);
+  });
+
+  test("answers the server's own addresses behind the web token, with or without the supervisor", async () => {
+    const server = await start({ serverAddresses: () => ["http://192.168.1.10:47616"] });
+    expect((await server.fetch("GET", "/api/machines/addresses")).status).toBe(401);
+    expect(await server.send("GET", "/api/machines/addresses", WEB, undefined)).toEqual({
+      status: 200, body: { ok: true, addresses: ["http://192.168.1.10:47616"] },
+    });
+    const without = await start();
+    expect(await without.send("GET", "/api/machines/addresses", WEB, undefined)).toEqual({ status: 200, body: { ok: true, addresses: [] } });
   });
 
   test("answers 503 without the supervisor, or when it cannot answer", async () => {

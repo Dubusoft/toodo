@@ -44,6 +44,8 @@ export type RouterOptions = {
   readonly machines?: machines.MachineBridge;
   /** The machines jobs the supervisor sends; without it the job stream stays empty. */
   readonly machineJobs?: machines.MachineJobFeed;
+  /** This server's addresses for a pasted command (`machines.serverAddresses`), known once it listens; none without it. */
+  readonly serverAddresses?: () => readonly string[];
   /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
   readonly remote?: remote.RemoteBridge;
   /** The host's status for `/api/host` behind the gate, where relayed requests reach it: the host's
@@ -179,6 +181,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/machines$/, (request) => machines.change(machineBridge, request, (machine) => {
       if (clearWorkspaceMachine(services.storage, machine) > 0) services.workspacesChanged();
     }, async () => remoteBridge === null ? null : remoteBridge.relayLink())],
+    ["GET", /^\/api\/machines\/addresses$/, () => machines.addresses(options.serverAddresses?.() ?? [])],
     ["GET", /^\/api\/machines\/jobs$/, (_request, _caller, _params, connection) => {
       connection.keepOpen();
       return machineJobs.stream();
