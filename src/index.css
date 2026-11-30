@@ -31,7 +31,7 @@
 /*
  * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a
  * pointer that hovers, while the row is neither hovered nor holds focus nor an open menu. Its
- * buttons then take no room, so the machine's state sits at the row's right edge.
+ * buttons then take no room, and showing them moves nothing else in the row.
  */
 @custom-variant machine-idle {
     @media (width >= 48rem) and (hover: hover) {
