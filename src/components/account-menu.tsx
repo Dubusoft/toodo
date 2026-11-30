@@ -6,6 +6,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import {
   DropdownMenu,
   DropdownMenuDivider,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -16,8 +17,10 @@ import { Item } from "@astryxdesign/core/Item";
 import { Gauge, Languages, LogOut, Settings } from "lucide-react";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { BackupStatusLabel } from "@/components/backup-panel";
+import { useDoriLanguageChoice } from "@/components/dori-config-panel";
 import { Quota } from "@/components/supervisor-status-panel";
 import { useServerDown } from "@/components/task-common";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
 import { devicesKey, listDevices, revokeDevice, signOutOfAccount } from "@/web/devices";
@@ -117,14 +120,15 @@ function AccountButton({
 }
 
 /**
- * The account row at the foot of the sidebar: who is signed in, opening a menu of Settings, the
- * app's language, Dori's usage, and logging this browser out.
+ * The account row at the foot of the sidebar: who is signed in, opening a menu of the theme, the
+ * languages of the app's screens and of Dori, Settings, Dori's usage, and logging this browser out.
  */
 export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: () => void; triggerRef: Ref<HTMLButtonElement> }) {
   const m = useMessages();
   const t = m.app.account;
   const account = useAccount();
   const language = useAppLanguageChoice();
+  const doriLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
   const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
@@ -145,21 +149,40 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
         placement="above"
         menuWidth={232}
         header={
-          <div className="flex flex-col px-2 pt-2 pb-1 text-xs">
-            <span className="truncate font-medium">{account.name}</span>
-            {account.device !== null && <span className="truncate text-muted-foreground">{t.thisBrowser(account.device)}</span>}
+          <div className="flex flex-col gap-2 px-2 pt-2 pb-1 text-xs">
+            <div className="flex flex-col">
+              <span className="truncate font-medium">{account.name}</span>
+              {account.device !== null && <span className="truncate text-muted-foreground">{t.thisBrowser(account.device)}</span>}
+            </div>
+            {/* The theme is a control rather than a row, so it sits above the rows, next to Language. */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">{m.settings.theme}</span>
+              <ThemeToggle />
+            </div>
           </div>
         }
         renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
       >
-        <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
+        {/* Both languages in one place: the screens' (App) and the one Dori writes to the owner in. */}
         <DropdownMenuSubMenu icon={<Languages />} label={t.language} isDisabled={language.value === null || serverDown}>
-          <DropdownMenuRadioGroup label={t.language} value={language.value ?? undefined} onChange={language.choose}>
-            {language.options.map((option) => (
-              <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
-            ))}
-          </DropdownMenuRadioGroup>
+          <DropdownMenuGroup title={m.settings.appLanguage}>
+            <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
+              {language.options.map((option) => (
+                <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} />
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+          {doriLanguage && (
+            <DropdownMenuGroup title={m.settings.doriLanguage}>
+              <DropdownMenuRadioGroup label={m.settings.doriLanguage} value={doriLanguage.value} onChange={doriLanguage.choose}>
+                {doriLanguage.options.map((option) => (
+                  <DropdownMenuRadioItem key={option.value} value={option.value} label={option.label} isDisabled={!doriLanguage.editable} />
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+          )}
         </DropdownMenuSubMenu>
+        <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
         <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
         <DropdownMenuDivider />
         <DropdownMenuItem icon={<LogOut />} label={t.signOut} isDisabled={serverDown} onClick={() => setConfirmingSignOut(true)} />

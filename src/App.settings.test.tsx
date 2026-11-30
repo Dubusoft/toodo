@@ -290,7 +290,9 @@ describe("App: workspaces and settings", () => {
     const general = within(dialog).getByRole("tab", { name: "General" });
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(general).toHaveFocus();
-    expect(within(dialog).getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    // The theme and the languages are in the account menu, not here.
+    expect(within(dialog).queryByRole("group", { name: "Theme" })).toBeNull();
+    expect(within(dialog).queryByRole("combobox", { name: /language/i })).toBeNull();
     expect(within(dialog).getByRole("tab", { name: "Backup & restore" })).toBeInTheDocument();
 
     fireEvent.keyDown(general, { key: "ArrowDown" });

@@ -1,10 +1,13 @@
 // First, so its mocks of the bindings are in place before the menu imports them.
 import { mocked, setUpApp } from "@/test/app";
-import { createRef } from "react";
+import { createRef, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "@/components/account-menu";
+import type { DoriConfigView } from "@/lib/dori-config";
+import { I18nProvider, useLocaleFromSettings } from "@/lib/i18n";
+import { fetchDoriConfig, saveDoriConfig } from "@/web/dori-config";
 import { listDevices, revokeDevice, signOutOfAccount, type Device } from "@/web/devices";
 import { useRemoteAccess } from "@/web/remote-access";
 import { forgetToken } from "@/web/session";
@@ -19,19 +22,49 @@ vi.mock("@/web/server", async (actual) => ({
   },
 }));
 vi.mock("@/web/remote-access", () => ({ useRemoteAccess: vi.fn() }));
+vi.mock("@/web/dori-config", () => ({ fetchDoriConfig: vi.fn(), saveDoriConfig: vi.fn() }));
 vi.mock("@/web/session", async (actual) => ({ ...(await actual<typeof import("@/web/session")>()), forgetToken: vi.fn() }));
 
 const laptop: Device = { id: 2, label: "Chrome on macOS", createdAt: 1_791_960_000, lastSeenAt: 1_791_971_000, revokedAt: null, expiresAt: null, scope: "full", current: true };
+
+/** A server whose Dori writes to its owner in `language`. */
+const doriConfig = (language: string): DoriConfigView => ({
+  path: "/home/a/.dori/config.json",
+  present: true,
+  error: null,
+  entries: [{ key: "ownerLanguage", kind: "string", describe: "", values: null, required: false, value: language, access: "edit", restart: false }],
+});
+
+/** The screens in the language the settings pick, as the app follows them. */
+function Localized({ children }: { children: ReactNode }) {
+  useLocaleFromSettings();
+  return children;
+}
 
 function renderMenu() {
   const onOpenSettings = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <AccountMenu onOpenSettings={onOpenSettings} triggerRef={createRef()} />
+      <I18nProvider>
+        <Localized>
+          <AccountMenu onOpenSettings={onOpenSettings} triggerRef={createRef()} />
+        </Localized>
+      </I18nProvider>
     </QueryClientProvider>,
   );
   return onOpenSettings;
 }
+
+/** Opens the account menu's Language submenu once the saved language is read. */
+async function openLanguages() {
+  fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+  const language = within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Language" });
+  await waitFor(() => expect(language).not.toHaveAttribute("aria-disabled", "true"));
+  fireEvent.keyDown(language, { key: "ArrowRight" });
+}
+
+/** The radios of one language in the submenu: the app's or Dori's. */
+const languageGroup = async (name: string) => (await screen.findAllByRole("group", { name }))[0];
 
 describe("AccountMenu", () => {
   setUpApp();
@@ -39,6 +72,11 @@ describe("AccountMenu", () => {
     relay.host = null;
     vi.mocked(listDevices).mockResolvedValue([laptop]);
     vi.mocked(useRemoteAccess).mockReturnValue({ data: { state: "online", handle: "dubu", service: "https://toodo.dev" } } as ReturnType<typeof useRemoteAccess>);
+    vi.mocked(fetchDoriConfig).mockRejectedValue(new Error("Not Found"));
+    vi.mocked(saveDoriConfig).mockReset();
+    // A test that switches the language or the theme keeps it on this browser: each starts in English and the system theme.
+    localStorage.removeItem("toodo-locale");
+    localStorage.removeItem("toodo-theme");
   });
 
   it("shows the toodo.dev handle and this browser, and opens Settings and saves the language from its menu", async () => {
@@ -49,17 +87,53 @@ describe("AccountMenu", () => {
     await waitFor(() => expect(account).toHaveTextContent("Chrome on macOS"));
     fireEvent.click(account);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Settings", "Language", "Usage", "Log out"]);
-
-    const language = within(menu).getByRole("menuitem", { name: "Language" });
-    await waitFor(() => expect(language).not.toHaveAttribute("aria-disabled", "true"));
-    fireEvent.keyDown(language, { key: "ArrowRight" });
-    fireEvent.click(await screen.findByRole("menuitemradio", { name: "Korean" }));
-    await waitFor(() => expect(mocked.setAppLanguage).toHaveBeenCalledWith("ko"));
-
-    fireEvent.click(account);
-    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Settings" }));
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+
+    await openLanguages();
+    fireEvent.click(within(await languageGroup("App language")).getByRole("menuitemradio", { name: "Korean" }));
+    await waitFor(() => expect(mocked.setAppLanguage).toHaveBeenCalledWith("ko"));
+    await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+  });
+
+  it("switches the theme from the menu", async () => {
+    renderMenu();
+    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+    const theme = await screen.findByRole("group", { name: "Theme" });
+    fireEvent.click(within(theme).getByRole("button", { name: "Dark theme" }));
+    expect(within(theme).getByRole("button", { name: "Dark theme" })).toHaveAttribute("aria-pressed", "true");
+    expect(localStorage.getItem("toodo-theme")).toBe("dark");
+  });
+
+  it("shows the screens in Dori's language while no app language is set", async () => {
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Korean"));
+    renderMenu();
+    await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
+  });
+
+  it("offers Dori's language beside the app's, and saving it keeps the screens in theirs", async () => {
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("English"));
+    vi.mocked(saveDoriConfig).mockResolvedValue({ view: doriConfig("Korean"), restart: false });
+    mocked.setAppLanguage.mockImplementation(async (language) => language);
+    renderMenu();
+    await openLanguages();
+
+    const dori = await languageGroup("Dori's language");
+    expect(within(dori).getByRole("menuitemradio", { name: "English" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(within(dori).getByRole("menuitemradio", { name: "Korean" }));
+
+    await waitFor(() => expect(saveDoriConfig).toHaveBeenCalledWith({ key: "ownerLanguage", value: "Korean" }));
+    // The App language was unset, so it is set to the one shown first: Dori's change leaves the screens alone.
+    expect(mocked.setAppLanguage).toHaveBeenCalledWith("en");
+    expect(document.documentElement.lang).toBe("en");
+  });
+
+  it("offers only the app's language on a server without Dori", async () => {
+    renderMenu();
+    await openLanguages();
+    expect(await languageGroup("App language")).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Dori's language" })).toBeNull();
   });
 
   it("logs this browser out only after confirmation, revoking its device and forgetting its token", async () => {
