@@ -576,7 +576,7 @@ export const settings: Partial<Messages["settings"]> = {
     used: (percent: number) => `${percent}% 사용`,
     resetsIn: (left) => (spanText(left) === null ? "곧 초기화" : `${spanText(left)} 후 초기화`),
     rateLimited: (left) => `요청 제한 중, ${spanText(left) ?? "잠시"} 후 다시 확인`,
-    staleRead: (age: string) => `오래된 값: 마지막 정상 읽기 ${age} 전`,
+    staleRead: (age: string) => `마지막 정상 읽기 ${age} 전`,
     readAgo: (age: string) => `${age} 전에 읽음`,
     unavailable: (reason: string) => `사용량을 읽지 못함 (${reason})`,
     noAccounts: "사용량을 보고한 AI 계정이 없습니다.",

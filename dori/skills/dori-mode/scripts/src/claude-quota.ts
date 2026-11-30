@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 
 import { displayTime } from "./display-time.ts";
 import type { SupervisorQuotaAccount, SupervisorQuotaWindow } from "../../../../../src/lib/supervisor-status.ts";
-import { cacheNoteLines, type QuotaCacheNote } from "./quota-presentation.ts";
+import { cacheNoteLines, providerName, type QuotaCacheNote } from "./quota-presentation.ts";
 
 /** One account's quota read (see quotaResultsOf). */
 export type QuotaResult = {
@@ -154,7 +154,6 @@ export const quotaResultsOf = (records: readonly OmoLimits[]): QuotaResult[] => 
   });
 };
 
-const DISPLAY_NAMES: Readonly<Record<string, string>> = { "openai-codex": "OpenAI", anthropic: "Anthropic", "claude-sdk-oauth": "Claude SDK" };
 const ROW_INDENT = " ".repeat(5);
 const BAR_WIDTH = 25;
 
@@ -172,7 +171,7 @@ const windowRows = (w: NonNullable<QuotaResult["windows"]>[number], now: number)
 
 /** The quota block omo's `/quota` showed: per account a `[Provider: account]` header and a bar per window, or why it has none. */
 export const quotaText = (results: readonly QuotaResult[], now: number): string => results.map((r) => {
-  const head = `   [${DISPLAY_NAMES[r.provider] ?? r.provider}${r.account !== undefined ? `: ${r.account}` : ""}]`;
+  const head = `   [${providerName(r.provider)}${r.account !== undefined ? `: ${r.account}` : ""}]`;
   return r.kind === "success" ? [head, ...(r.windows ?? []).flatMap((w) => windowRows(w, now))].join("\n") : `${head}: ${skipReason(r)}`;
 }).join("\n\n");
 
@@ -189,7 +188,7 @@ export const quotaAccounts = (results: readonly QuotaResult[], cache?: QuotaCach
     return [{ window, usedPct, resetAt: resetAt ?? null }];
   });
   return {
-    provider: DISPLAY_NAMES[r.provider] ?? r.provider,
+    provider: providerName(r.provider),
     account: r.account ?? null,
     windows,
     unavailable: windows.length ? null : skipReason(r),

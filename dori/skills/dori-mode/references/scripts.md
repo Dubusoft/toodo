@@ -97,7 +97,7 @@ These used to be boolean config flags; they are always on now. A config that sti
 
 ## Quota lookup
 
-`dori quota` prints the subscription quota block (the status panel draws the same read as cards): per account a bar per 5h and 7d window with the time left to its reset. The read comes from the shared quota cache ([autopilot.md](autopilot.md#quota-reads)); when it did not call the endpoints itself, `QUOTA | cached read from <age> ago` comes first, plus `QUOTA | <account>: stale, last good read <age> ago` and `QUOTA | <account>: rate-limited (HTTP 429), no usage call until <time>` where they apply. The lookup has a 20-second deadline; errors never include provider diagnostics or credentials.
+`dori quota` prints the subscription quota block (the status panel draws the same read as cards): per account a bar per 5h and 7d window with the time left to its reset. The read comes from the shared quota cache ([autopilot.md](autopilot.md#quota-reads)); when it did not call the endpoints itself, `QUOTA | cached read from <age> ago` comes first, plus `QUOTA | <provider> <account>: last good read <age> ago` for an account whose read is older than `autopilot.quotaCacheSec` (one past 30 minutes shows `stale-read` in the block instead of its windows) and `QUOTA | <provider> <account>: rate-limited (HTTP 429), no usage call until <time>` where they apply; the account is named only when its provider has more than one (`Claude SDK default`, `OpenAI`). The lookup has a 20-second deadline; errors never include provider diagnostics or credentials.
 
 The usage comes from omo itself: the lookup starts `omo --mode rpc --no-session` and sends one
 `get_subscription_limits` request, which only reads the limit windows omo keeps for every signed-in
