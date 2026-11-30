@@ -287,10 +287,11 @@ export default function App() {
         aria-modal={menuOpen || undefined}
         aria-label={menuOpen ? m.app.menu : undefined}
         className={cn(
-          "flex min-h-0 w-64 shrink-0 flex-col gap-4 overflow-y-auto border-r bg-sidebar p-3 text-sidebar-foreground print:hidden",
+          // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
+          "flex min-h-0 w-64 shrink-0 flex-col gap-4 overflow-hidden border-r bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
           "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
           !menuOpen && "max-md:hidden",
-          // The offline banner floats over the drawer's foot, so Settings scrolls up out from under it.
+          // The offline banner floats over the drawer's foot, so the account row sits above it.
           serverDown && "max-md:pb-40",
         )}
       >
@@ -309,43 +310,45 @@ export default function App() {
             onClick={() => setMenuOpen(false)}
           />
         </div>
-        <ErrorBoundary label="the tasks that need attention">
-          <NeedsAttention
-            onShow={showTask}
-            onOpenChat={(target) => {
-              setMenuOpen(false);
-              setChatTarget(target);
-              setChatOpen(true);
-            }}
-          />
-        </ErrorBoundary>
-        <nav className="flex flex-col gap-0.5">
-          <Button
-            variant={reviewing ? "secondary" : "ghost"}
-            className="justify-start max-md:min-h-11"
-            label={m.app.review}
-            icon={<ChartColumn />}
-            aria-pressed={reviewing}
-            onClick={() => openPage({ page: "review" })}
-          />
-          <Button
-            variant={showingAll ? "secondary" : "ghost"}
-            className="justify-start max-md:min-h-11"
-            label={m.app.allWorkspaces}
-            icon={<Layers />}
-            aria-pressed={showingAll}
-            isDisabled={!workspaces.data?.length}
-            onClick={() => openPage({ page: "all", view: "timeline", task: null })}
-          />
-        </nav>
-        <ErrorBoundary label="the workspace list">
-          <WorkspaceList
-            selectedId={reviewing || showingAll ? null : (selected?.id ?? null)}
-            onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
-            onShowLane={showLane}
-            onAddMachine={() => openSettings(doriConnected === false ? "dori-setup" : "add-machine")}
-          />
-        </ErrorBoundary>
+        <div className="-mx-3 -my-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-1 short:flex-none short:overflow-visible">
+          <ErrorBoundary label="the tasks that need attention">
+            <NeedsAttention
+              onShow={showTask}
+              onOpenChat={(target) => {
+                setMenuOpen(false);
+                setChatTarget(target);
+                setChatOpen(true);
+              }}
+            />
+          </ErrorBoundary>
+          <nav className="flex flex-col gap-0.5">
+            <Button
+              variant={reviewing ? "secondary" : "ghost"}
+              className="justify-start max-md:min-h-11"
+              label={m.app.review}
+              icon={<ChartColumn />}
+              aria-pressed={reviewing}
+              onClick={() => openPage({ page: "review" })}
+            />
+            <Button
+              variant={showingAll ? "secondary" : "ghost"}
+              className="justify-start max-md:min-h-11"
+              label={m.app.allWorkspaces}
+              icon={<Layers />}
+              aria-pressed={showingAll}
+              isDisabled={!workspaces.data?.length}
+              onClick={() => openPage({ page: "all", view: "timeline", task: null })}
+            />
+          </nav>
+          <ErrorBoundary label="the workspace list">
+            <WorkspaceList
+              selectedId={reviewing || showingAll ? null : (selected?.id ?? null)}
+              onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
+              onShowLane={showLane}
+              onAddMachine={() => openSettings(doriConnected === false ? "dori-setup" : "add-machine")}
+            />
+          </ErrorBoundary>
+        </div>
         <ErrorBoundary label="the account menu">
           <AccountMenu onOpenSettings={showSettings} triggerRef={settingsButton} />
         </ErrorBoundary>
