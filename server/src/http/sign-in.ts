@@ -41,6 +41,8 @@ export type DeviceRequest = {
   readonly scope: DeviceScope;
   /** Days the device's token lasts; `null` when it never expires. */
   readonly lifetimeDays: number | null;
+  /** The key that tells the browser from others of its kind; see `NewDevice`. */
+  readonly browserKey?: string;
 };
 
 export type IssuedSignIn = {

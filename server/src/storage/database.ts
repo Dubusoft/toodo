@@ -104,6 +104,17 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE chat_threads_new RENAME TO chat_threads;
   CREATE INDEX chat_threads_channel ON chat_threads (channel_id);
   CREATE UNIQUE INDEX chat_threads_task ON chat_threads (task_id) WHERE task_id IS NOT NULL;`,
+  // 64: the key a browser signed in with its toodo.dev account brings, which tells it from other
+  // browsers of the same kind, so its name no longer has to. Such a browser used to be named
+  // after its kind with its key at the end (`Chrome on macOS 4k2x`, `macOS의 Chrome 4k2x`); those
+  // names lose the key to the new column.
+  `ALTER TABLE devices ADD COLUMN browser_key TEXT;
+   UPDATE devices SET browser_key = substr(label, -4), label = substr(label, 1, length(label) - 5)
+   WHERE label GLOB '* [a-kmnp-z2-9][a-kmnp-z2-9][a-kmnp-z2-9][a-kmnp-z2-9]'
+     AND EXISTS (SELECT 1 FROM (VALUES ('Edge'), ('Firefox'), ('Chrome'), ('Safari'), ('Browser'), ('브라우저')) AS kind
+       WHERE substr(label, 1, length(label) - 5) = kind.column1
+          OR substr(label, 1, length(label) - 5) GLOB kind.column1 || ' on *'
+          OR substr(label, 1, length(label) - 5) GLOB '*의 ' || kind.column1);`,
 ];
 
 /** The schema version this server reads and writes. */

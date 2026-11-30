@@ -191,6 +191,32 @@ test("signing in again revokes the other devices of that name", () => {
   expect(authenticateDevice(db, PHONE, 2_000)).toEqual({ kind: "unknown" });
 });
 
+test("browsers of one kind share a name and sign in again by their keys", () => {
+  const browser = (browserKey: string | undefined, tokenHash: string, at: number, label = "Chrome on Windows") =>
+    createDevice(
+      db,
+      { label: DeviceLabel.parse(label), tokenHash, scope: "full", lifetimeDays: null, ...(browserKey && { browserKey }) },
+      at,
+    );
+  const home = browser("ez5v", PHONE, 1_000);
+  const work = browser("k7qa", LAPTOP, 1_100);
+  expect(work.id).not.toBe(home.id);
+
+  // The same browser signing in again keeps its device and takes the name it brings.
+  const again = browser("ez5v", "3".repeat(64), 2_000, "Windows의 Chrome");
+  expect(again).toMatchObject({ id: home.id, label: DeviceLabel.parse("Windows의 Chrome"), createdAt: 1_000 });
+  expect(active(LAPTOP, 2_000)?.id).toBe(work.id);
+
+  // A sign-in by command under that name is another device and replaces none of them.
+  const typed = browser(undefined, "4".repeat(64), 2_100);
+  expect(typed.id).not.toBe(work.id);
+  expect(listDevices(db).map((device) => [device.id, device.revokedAt])).toEqual([
+    [typed.id, null],
+    [home.id, null],
+    [work.id, null],
+  ]);
+});
+
 test("a token hash belongs to one device", () => {
   add("Phone", PHONE);
   expect(() => add("Other", PHONE)).toThrow(/UNIQUE constraint failed: devices.token_hash/);

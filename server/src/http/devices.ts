@@ -17,8 +17,9 @@
 // - `POST /api/sign-in/approve/{code}` with the shared token approves the sign-in of `code`.
 // - `POST /api/sign-in/wait` with `{ "request": string }`, which needs no token, answers `202`
 //   while the sign-in waits, then once as a registration, and `410` once it expired or was used.
-// - `POST /api/sign-in/account` with the fields of `POST /api/sign-in` and `"grant"`, which needs
-//   no token, registers a browser signed in to the toodo.dev account this machine is linked to:
+// - `POST /api/sign-in/account` with the fields of `POST /api/sign-in`, `"grant"`, and an optional
+//   `"browserKey"` (up to 64 characters that tell the browser from others of its kind, which may
+//   share its label), which needs no token, registers a browser signed in to the toodo.dev account this machine is linked to:
 //   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
 //   before the browser gets its device token. Wrong grants count toward the lockout.
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
@@ -129,7 +130,7 @@ export function list(services: Services, caller: Caller): Response {
   return answer(() => json(200, listDevices(services.storage.db).map((device) => deviceView(device, caller))));
 }
 
-type NewDevice = { label: string; scope: "full" | "read"; expiresInDays: number | null };
+type NewDevice = { label: string; scope: "full" | "read"; expiresInDays: number | null; browserKey?: string };
 
 /** A JSON object body, or the message of its rejection. */
 function objectBody(body: string, name: string): Record<string, unknown> | string {
@@ -147,7 +148,7 @@ function objectBody(body: string, name: string): Record<string, unknown> | strin
 function newDevice(body: string): NewDevice | string {
   const value = objectBody(body, "NewDevice");
   if (typeof value === "string") return value;
-  const { label, scope = "full", expiresInDays = DEFAULT_LIFETIME_DAYS } = value;
+  const { label, scope = "full", expiresInDays = DEFAULT_LIFETIME_DAYS, browserKey } = value;
   if (label === undefined) return "missing field `label`";
   if (typeof label !== "string") return "invalid type, expected a string";
   if (scope !== "full" && scope !== "read") {
@@ -156,7 +157,11 @@ function newDevice(body: string): NewDevice | string {
   if (expiresInDays !== null && !(Number.isInteger(expiresInDays) && (expiresInDays as number) >= 0 && (expiresInDays as number) <= 0xffff_ffff)) {
     return `invalid value: ${JSON.stringify(expiresInDays)}, expected u32`;
   }
-  return { label, scope, expiresInDays: expiresInDays as number | null };
+  if (browserKey === undefined) return { label, scope, expiresInDays: expiresInDays as number | null };
+  if (typeof browserKey !== "string" || browserKey.length < 1 || browserKey.length > 64) {
+    return "invalid value for `browserKey`, expected a string of 1 to 64 characters";
+  }
+  return { label, scope, expiresInDays: expiresInDays as number | null, browserKey };
 }
 
 /** The device a registration body asks for, or the answer refusing it. */
@@ -171,7 +176,12 @@ function deviceRequest(body: string): DeviceRequest | Response {
       invalidInput(`expiresInDays must be from 1 to ${MAX_LIFETIME_DAYS}; send null for a token that does not expire`),
     );
   }
-  return { label, scope: asked.scope === "read" ? "read_only" : "full", lifetimeDays: lifetime };
+  return {
+    label,
+    scope: asked.scope === "read" ? "read_only" : "full",
+    lifetimeDays: lifetime,
+    ...(asked.browserKey === undefined ? {} : { browserKey: asked.browserKey }),
+  };
 }
 
 function deviceLabel(label: string): DeviceLabel | Response {
@@ -241,12 +251,12 @@ export function collectSignIn(services: Services, signIns: SignIns, body: string
 }
 
 /** Registers the device a sign-in asked for: its view and its token, which is shown this once. */
-function register(services: Services, { label, scope, lifetimeDays }: DeviceRequest): Response {
+function register(services: Services, { label, scope, lifetimeDays, browserKey }: DeviceRequest): Response {
   return answer(() => {
     const token = randomToken();
     const device = createDevice(
       services.storage.db,
-      { label, tokenHash: tokenHash(token), scope, lifetimeDays },
+      { label, tokenHash: tokenHash(token), scope, lifetimeDays, ...(browserKey === undefined ? {} : { browserKey }) },
       services.storage.now(),
     );
     return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });

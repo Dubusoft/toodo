@@ -91,12 +91,12 @@ export function accountSignInUrl(hostId: string): string {
 }
 
 /** Signs this browser in with the grant its toodo.dev sign-in brought, as a device named `label` with `access`; returns its
- * device token. */
+ * device token. The server tells this browser from others of its kind, which share its name, by `browserKey()`. */
 export async function signInWithAccount(grant: string, label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
   const response = await activeServer.fetch("/api/sign-in/account", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ grant, label, scope: access.scope, expiresInDays: access.expiresInDays }),
+    body: JSON.stringify({ grant, label, browserKey: browserKey(), scope: access.scope, expiresInDays: access.expiresInDays }),
   });
   if (!response.ok) throw new Error(await failureMessage(response));
   return ((await response.json()) as { token: string }).token;
@@ -106,16 +106,16 @@ export async function signInWithAccount(grant: string, label: string, access: De
 const BROWSER_TAG_KEY = "toodo-browser-tag";
 
 /**
- * The device name of an account sign-in: the browser's kind and a tag of its own, e.g. "Chrome on macOS 4k2x". A sign-in
- * under a device's name replaces that device, so two browsers of one kind must not share a name.
+ * The key of this browser's account sign-ins, made once and kept: signing in again with it replaces this browser's device
+ * rather than another browser's of the same kind and name. It used to end the device's name, so it keeps that alphabet.
  */
-export function accountDeviceLabel(m: Messages = en): string {
+function browserKey(): string {
   let tag = localStorage.getItem(BROWSER_TAG_KEY);
   if (tag === null) {
     tag = Array.from(crypto.getRandomValues(new Uint8Array(4)), (byte) => "abcdefghijkmnpqrstuvwxyz23456789"[byte % 32]).join("");
     localStorage.setItem(BROWSER_TAG_KEY, tag);
   }
-  return `${guessDeviceLabel(navigator.userAgent, m)} ${tag}`;
+  return tag;
 }
 
 /** The query the devices list is cached under. */
