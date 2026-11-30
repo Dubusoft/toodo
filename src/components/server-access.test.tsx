@@ -139,6 +139,56 @@ describe("ServerAccess", () => {
     expect(JSON.parse(String(waited?.[1]?.body))).toEqual({ request: "request-7K2M-9QXD-4TRB" });
   });
 
+  /** A server with a password set: the command waits, and the password signs in when it is `right`. */
+  function passwordServer(right: string) {
+    const commandServer = fakeServer("waiting");
+    return vi.fn(async (path: string, init: RequestInit = {}) => {
+      if (path !== "/api/sign-in/password") return commandServer(path, init);
+      if (init.method === undefined) return reply(200, { enabled: true });
+      const { password } = JSON.parse(String(init.body)) as { password: string };
+      return password === right
+        ? reply(201, { device: { id: 4, label: "Phone", createdAt: 4, lastSeenAt: 4, revokedAt: null, expiresAt: null, scope: "full", current: true }, token: deviceToken })
+        : reply(403, { code: "rejected", kind: "rejected", message: "the password is wrong" });
+    });
+  }
+
+  it("signs in with the server password on a secure page, beside the command", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    const server = passwordServer("correct horse battery staple");
+    vi.stubGlobal("fetch", server);
+    renderAccess();
+
+    const field = await screen.findByLabelText("Server password");
+    expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "not the password" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with password" }));
+    expect(await screen.findByText(/the password is wrong/)).toBeInTheDocument();
+    expect(getToken()).toBeNull();
+
+    fireEvent.change(field, { target: { value: "correct horse battery staple" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByText("App")).toBeInTheDocument();
+    expect(getToken()).toBe(deviceToken);
+    const posted = server.mock.calls.filter(([path, init]) => path === "/api/sign-in/password" && init?.method === "POST");
+    expect(JSON.parse(String(posted.at(-1)?.[1]?.body))).toEqual({
+      password: "correct horse battery staple",
+      label: guessDeviceLabel(navigator.userAgent),
+      scope: "full",
+      expiresInDays: 90,
+    });
+    expect(started(server)).toHaveLength(1);
+  });
+
+  it("does not ask for the server password on a page opened over plain HTTP", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("fetch", passwordServer("correct horse battery staple"));
+    renderAccess();
+
+    expect(await screen.findByText(/takes its password only over HTTPS/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Server password")).toBeNull();
+    expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+  });
+
   it("warns that the sign-in is unencrypted on a page opened over plain HTTP, and still signs in", async () => {
     vi.stubGlobal("isSecureContext", false);
     vi.stubGlobal("fetch", fakeServer("approved"));

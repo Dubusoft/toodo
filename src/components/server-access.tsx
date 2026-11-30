@@ -13,8 +13,10 @@ import {
   DEFAULT_ACCESS,
   guessDeviceLabel,
   LIFETIMES,
+  passwordSignInEnabled,
   SIGN_IN_PLATFORMS,
   signInWithAccount,
+  signInWithPassword,
   startSignIn,
   waitForSignIn,
   type DeviceScope,
@@ -45,7 +47,8 @@ export function overPlainHttp(page: Pick<Window, "isSecureContext"> = window): b
 /**
  * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
  * system that, run on the server's machine, approves this browser's one-time code. The browser
- * then gets a device token of its own without the server's token ever being pasted here. A server the
+ * then gets a device token of its own without the server's token ever being pasted here. A server reached
+ * directly that has a password set also takes it, on a page the browser counts as secure. A server the
  * app reaches through the relay is linked to a toodo.dev account, so its screen offers only that account's
  * sign-in, and the command only once that sign-in failed.
  */
@@ -70,6 +73,10 @@ function SignIn() {
   const [copied, setCopied] = useState(false);
   const [accountSigningIn, setAccountSigningIn] = useState(unusedGrant !== null);
   const [accountError, setAccountError] = useState<string | null>(null);
+  const [passwordEnabled, setPasswordEnabled] = useState(false);
+  const [password, setPassword] = useState("");
+  const [passwordSigningIn, setPasswordSigningIn] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const id = useId();
   const panelId = `${id}-command`;
   const commandSignIn = relayHost === null || accountError !== null;
@@ -90,6 +97,25 @@ function SignIn() {
       setError(failureText(failure));
     } finally {
       setStarting(false);
+    }
+  }
+
+  // The relay's browsers sign in with their account, so only a server reached directly is asked about a password. One
+  // that does not answer offers none: the command's start says why the server cannot be reached.
+  useEffect(() => {
+    if (relayHost !== null) return;
+    passwordSignInEnabled().then(setPasswordEnabled, () => setPasswordEnabled(false));
+  }, []);
+
+  async function signInByPassword() {
+    if (passwordSigningIn || password === "" || !label.trim()) return;
+    setPasswordSigningIn(true);
+    setPasswordError(null);
+    try {
+      setToken(await signInWithPassword(password, label.trim(), { scope, expiresInDays: lifetime === "never" ? null : Number(lifetime) }));
+    } catch (failure) {
+      setPasswordError(failureText(failure));
+      setPasswordSigningIn(false);
     }
   }
 
@@ -180,6 +206,37 @@ function SignIn() {
         )}
         {commandSignIn && (
           <>
+            {passwordEnabled && relayHost === null && (
+              overPlainHttp() ? (
+                <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
+                  <TextInput
+                    type="password"
+                    label={t.password}
+                    value={password}
+                    autoComplete="current-password"
+                    onChange={setPassword}
+                    onKeyDown={(event) => {
+                      // Enter signs in with the password rather than submitting the form, which shows a new command.
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      void signInByPassword();
+                    }}
+                  />
+                  {passwordError && <p role="alert" className="text-xs text-destructive">{passwordError}</p>}
+                  <Button
+                    variant="primary"
+                    className="self-start"
+                    label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
+                    isDisabled={passwordSigningIn || password === "" || !label.trim()}
+                    onClick={() => void signInByPassword()}
+                  />
+                  <p className="mt-2 text-sm font-medium">{t.passwordOr}</p>
+                </div>
+              )
+            )}
             <p className="text-sm text-muted-foreground">{t.intro}</p>
             {pending && (
               <div className="flex flex-col gap-2">

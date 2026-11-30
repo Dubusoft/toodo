@@ -85,6 +85,24 @@ export async function waitForSignIn(request: string): Promise<SignInState> {
   return { kind: "signedIn", token: ((await response.json()) as { token: string }).token };
 }
 
+/** Whether the server takes its password as a sign-in; a server that cannot say, such as one from before password
+ * sign-in, does not. */
+export async function passwordSignInEnabled(): Promise<boolean> {
+  const response = await activeServer.fetch("/api/sign-in/password");
+  return response.ok && ((await response.json()) as { enabled?: unknown }).enabled === true;
+}
+
+/** Signs this browser in with the server password as a device named `label` with `access`; returns its device token. */
+export async function signInWithPassword(password: string, label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
+  const response = await activeServer.fetch("/api/sign-in/password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password, label, scope: access.scope, expiresInDays: access.expiresInDays }),
+  });
+  if (!response.ok) throw new Error(await failureMessage(response));
+  return ((await response.json()) as { token: string }).token;
+}
+
 /** The toodo.dev link that opens host `hostId` for the account signed in there, with a grant that signs this browser in. */
 export function accountSignInUrl(hostId: string): string {
   return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}?host=${hostId}`;

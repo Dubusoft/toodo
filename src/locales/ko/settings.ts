@@ -324,6 +324,12 @@ export const settings: Partial<Messages["settings"]> = {
     account: "toodo.dev 계정으로 로그인",
     accountSigningIn: "toodo.dev 계정으로 로그인하는 중...",
     accountFailed: (error: string) => `toodo.dev 계정으로 로그인하지 못했습니다: ${error}`,
+    passwordIntro: "서버 컴퓨터에서 toodo password로 설정한 서버 비밀번호를 입력하세요. 이 브라우저에 전용 로그인이 생기며, 기기 설정에서 권한을 취소할 수 있습니다.",
+    password: "서버 비밀번호",
+    passwordSignIn: "비밀번호로 로그인",
+    passwordSigningIn: "로그인하는 중...",
+    passwordNeedsHttps: "이 서버는 HTTPS나 서버 컴퓨터에서만 비밀번호를 받으므로, 암호화되지 않은 이 페이지에서는 비밀번호를 묻지 않습니다. HTTPS로 Toodo를 열어 비밀번호로 로그인하거나, 아래 명령어를 실행하세요.",
+    passwordOr: "또는 서버 컴퓨터에서 명령어를 실행하세요:",
     platforms: {
       linux: "Linux",
       macos: "macOS",

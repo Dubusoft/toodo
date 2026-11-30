@@ -327,6 +327,12 @@ export const settings = {
     account: "Sign in with your toodo.dev account",
     accountSigningIn: "Signing in with your toodo.dev account...",
     accountFailed: (error: string) => `Signing in with your toodo.dev account did not work: ${error}`,
+    passwordIntro: "Enter the server password, set with toodo password on the server's machine. This browser gets a sign-in of its own that you can revoke under Devices.",
+    password: "Server password",
+    passwordSignIn: "Sign in with password",
+    passwordSigningIn: "Signing in...",
+    passwordNeedsHttps: "This server takes its password only over HTTPS or on its own machine, so it is not asked for on this unencrypted page. Open Toodo over HTTPS to sign in with it, or run the command below.",
+    passwordOr: "Or run a command on the server's machine:",
     platforms: {
       linux: "Linux",
       macos: "macOS",
