@@ -53,6 +53,12 @@ const radioIndicator = { base: { width: "1rem", height: "1rem" } };
  */
 const dialogHeader = { "container:dialog": { "--layout-padding-own-outer-x": "0px" } };
 
+/**
+ * The owner's chat bubbles in the muted accent, so they read apart from the agent's neutral ones
+ * at a glance, as in a messenger. The Astryx default gives both senders the same gray.
+ */
+const chatMessageBubble = { "sender:user+variant:filled": { backgroundColor: "var(--color-accent-muted)" } };
+
 export const toodoTheme = defineTheme({
   name: "toodo",
   // Geist, loaded in `src/index.css`; Hangul and other scripts it lacks fall back to the
@@ -80,6 +86,7 @@ export const toodoTheme = defineTheme({
     "selector-option-row": menuRow,
     "radio-indicator": radioIndicator,
     "layout-header": dialogHeader,
+    "chat-message-bubble": chatMessageBubble,
   },
   adaptations: {
     rules: [
