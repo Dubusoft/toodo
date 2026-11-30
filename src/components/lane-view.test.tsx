@@ -51,7 +51,7 @@ function followStatusRecordingPaths(screen?: SupervisorScreen): string[] {
 }
 
 function Details({ task }: { task: number }) {
-  const [lane, setLane] = useState<string | null>();
+  const [lane, setLane] = useState<string | null>(null);
   return (
     <ul>
       <TaskLaneTabs task={task as TaskId} lane={lane} onLaneChange={setLane}>
@@ -86,10 +86,16 @@ describe("TaskLaneTabs", () => {
     expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
   });
 
-  it("opens a task a lane works on at its lane, and watches the status only while the lane is shown", async () => {
+  it("opens a task a lane works on at the Task tab, and watches the status only while the lane is shown", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     const paths = followStatusRecordingPaths();
     render(<Details task={7} />);
+    await screen.findByRole("tab", { name: "Lane" });
+    expect(screen.getByRole("tab", { name: "Task" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("task details")).toBeVisible();
+    expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Lane" }));
     await screen.findByLabelText("Recent screen of ap-7-1");
     expect(screen.getByRole("tab", { name: "Lane" })).toHaveAttribute("aria-selected", "true");
     const lane = screen.getByRole("region", { name: "Lane ap-7-1" });
@@ -112,6 +118,7 @@ describe("LaneView screen", () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths({ text: "FAIL ok\n한글", styled: "\x1b[1;31mFAIL\x1b[0m \x1b[7mok\x1b[0m\n한글" });
     render(<Details task={7} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Lane" }));
     const shown = await screen.findByLabelText("Recent screen of ap-7-1");
     expect(shown).toHaveStyle({ backgroundColor: "#282c34" });
     expect(within(shown).getByText("FAIL")).toHaveStyle({ color: "#cc6666", fontWeight: "700" });

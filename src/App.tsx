@@ -128,14 +128,16 @@ export default function App() {
   const [timelineScale, setTimelineScale] = useState<TimelineScale>("week");
   const [drafts, setDrafts] = useState<ReadonlyMap<WorkspaceId, TaskDraft>>(new Map());
   const setDraft = (id: WorkspaceId, draft: TaskDraft) => setDrafts((current) => new Map(current).set(id, draft));
+  // The tab chosen in a task's details; they open on the Task tab, so opening a task drops it.
+  const [detailLane, setDetailLane] = useState<DetailLane | null>(null);
   const showTask = (id: TaskId) => {
     openPage({ page: "all", view: "timeline", task: id });
     setShownTask({ id });
+    setDetailLane(null);
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane from the navigation opens on the Lane tab of its task's details, or alone without a task.
-  const [detailLane, setDetailLane] = useState<DetailLane | null>(null);
+  // A lane from the navigation opens its task's details, or the lane alone without a task.
   const [loneLane, setLoneLane] = useState<string | null>(null);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
   const showLane = (lane: SupervisorLane) => {
@@ -146,7 +148,6 @@ export default function App() {
     } else {
       setLoneLane(null);
       showTask(lane.task as TaskId);
-      setDetailLane({ task: lane.task as TaskId, lane: lane.key });
     }
   };
   const routeTask = route.page === "review" ? null : route.task;
