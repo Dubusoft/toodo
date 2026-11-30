@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SupervisorStatusPanel } from "@/components/supervisor-status-panel";
+import { Quota, SupervisorStatusPanel } from "@/components/supervisor-status-panel";
 import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
 const TOKEN_KEY = "toodo-server-token";
@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe("SupervisorStatusPanel", () => {
-  it("follows the status stream while shown and shows the quota, the lanes with their screens, and /status", async () => {
+  it("follows the status stream while shown and shows the lanes with their screens and /status, leaving the quota to Usage", async () => {
     localStorage.setItem(TOKEN_KEY, "secret");
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/host") return host("running");
@@ -56,8 +56,8 @@ describe("SupervisorStatusPanel", () => {
     vi.stubGlobal("fetch", fetch);
     renderPanel(true);
 
-    expect(await screen.findByText("Claude default: 5h 12% · 7d 40%")).toBeInTheDocument();
-    const lane = screen.getByRole("listitem", { name: "Lane ap-1-1" });
+    const lane = await screen.findByRole("listitem", { name: "Lane ap-1-1" });
+    expect(screen.queryByText("Claude default: 5h 12% · 7d 40%")).toBeNull();
     expect(within(lane).getByText("#1734")).toBeInTheDocument();
     expect(within(lane).getByText("porting the panel")).toBeInTheDocument();
     fireEvent.click(within(lane).getByText("Recent screen"));
@@ -67,29 +67,6 @@ describe("SupervisorStatusPanel", () => {
     );
     expect(screen.getByLabelText("Status page 2")).toHaveTextContent("Dori status page 2");
     expect(screen.getByRole("status")).toHaveTextContent(/^Updated \d+ s ago\.$/);
-  });
-
-  it("draws each account's usage as a card with its windows, resets, and how old the read is", async () => {
-    localStorage.setItem(TOKEN_KEY, "secret");
-    const at = Date.now();
-    const accounts = [
-      {
-        provider: "Claude SDK", account: "default", unavailable: null, staleSince: at - 5 * 60_000, backoffUntil: null,
-        windows: [{ window: "5h" as const, usedPct: 92, resetAt: at + 2 * 3600_000 + 30_000 }, { window: "7d" as const, usedPct: 40, resetAt: at + 3 * 86_400_000 + 30_000 }],
-      },
-      { provider: "Claude SDK", account: "account-2", windows: [], unavailable: "token-expired", staleSince: null, backoffUntil: null },
-    ];
-    vi.stubGlobal("fetch", vi.fn(async (path: string) => (path === "/api/host" ? host("running") : streamOf({ ...snapshot(at), quota: { text: "QUOTA | raw", fetchedAt: at, accounts } }))));
-    renderPanel(true);
-
-    const card = await screen.findByRole("region", { name: "default" });
-    expect(within(card).getByText("92% used")).toHaveClass("text-destructive");
-    expect(within(card).getByText("Resets in 2h")).toBeInTheDocument();
-    expect(within(card).getByText("40% used")).not.toHaveClass("text-destructive");
-    expect(within(card).getByText("Resets in 3d")).toBeInTheDocument();
-    expect(within(card).getByText("Stale: last good read 5 min ago")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "account-2" })).getByText("No usage read (token-expired)")).toBeInTheDocument();
-    expect(screen.queryByText("QUOTA | raw")).toBeNull();
   });
 
   it("opens no stream while hidden", () => {
@@ -115,5 +92,28 @@ describe("SupervisorStatusPanel", () => {
     renderPanel(true);
     expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off on this server\..*TOODO_SUPERVISOR=off/);
     expect(screen.queryByText("Waiting for the supervisor's first report...")).not.toBeInTheDocument();
+  });
+});
+
+describe("Quota", () => {
+  it("draws each account's usage as a card with its windows, resets, and how old the read is", () => {
+    const at = Date.now();
+    const accounts = [
+      {
+        provider: "Claude SDK", account: "default", unavailable: null, staleSince: at - 5 * 60_000, backoffUntil: null,
+        windows: [{ window: "5h" as const, usedPct: 92, resetAt: at + 2 * 3600_000 + 30_000 }, { window: "7d" as const, usedPct: 40, resetAt: at + 3 * 86_400_000 + 30_000 }],
+      },
+      { provider: "Claude SDK", account: "account-2", windows: [], unavailable: "token-expired", staleSince: null, backoffUntil: null },
+    ];
+    render(<Quota quota={{ text: "QUOTA | raw", fetchedAt: at, accounts }} />);
+
+    const card = screen.getByRole("region", { name: "default" });
+    expect(within(card).getByText("92% used")).toHaveClass("text-destructive");
+    expect(within(card).getByText("Resets in 2h")).toBeInTheDocument();
+    expect(within(card).getByText("40% used")).not.toHaveClass("text-destructive");
+    expect(within(card).getByText("Resets in 3d")).toBeInTheDocument();
+    expect(within(card).getByText("Stale: last good read 5 min ago")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "account-2" })).getByText("No usage read (token-expired)")).toBeInTheDocument();
+    expect(screen.queryByText("QUOTA | raw")).toBeNull();
   });
 });

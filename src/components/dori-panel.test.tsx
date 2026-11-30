@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DoriPanel, highestUsage } from "@/components/dori-panel";
+import { DoriPanel } from "@/components/dori-panel";
 import type { DoriConfigView } from "@/lib/dori-config";
 import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
@@ -57,12 +57,13 @@ afterEach(() => {
 });
 
 describe("DoriPanel", () => {
-  it("sums up a working Dori: its highest usage and its lanes", async () => {
+  it("sums up a working Dori: its lanes, leaving its usage to the account menu", async () => {
     serve("running", [snapshot(Date.now())]);
     renderPanel();
 
     expect(await screen.findByText("Working normally")).toBeInTheDocument();
-    expect(screen.getByText("Usage up to 40% · 1 lane working")).toBeInTheDocument();
+    expect(screen.getByText("1 lane working")).toBeInTheDocument();
+    expect(screen.queryByText(/40%/)).toBeNull();
     expect(screen.getByRole("listitem", { name: "Lane ap-1-1" })).toHaveTextContent("porting the panel");
   });
 
@@ -73,22 +74,5 @@ describe("DoriPanel", () => {
     expect(await screen.findByText("Dori is turned off on this server")).toBeInTheDocument();
     expect(screen.queryByText("Checking on Dori...")).not.toBeInTheDocument();
     expect(await screen.findByText("The scheduled jobs show once Dori is running.")).toBeInTheDocument();
-  });
-});
-
-describe("highestUsage", () => {
-  it("takes the highest percentage the quota names", () => {
-    expect(highestUsage({ text: "Claude default: 5h 12% · 7d 40.4%", fetchedAt: null })).toBe(40);
-    expect(highestUsage({ text: "no usage read yet", fetchedAt: null })).toBeNull();
-    expect(highestUsage({ error: "quota lookup failed" })).toBeNull();
-    expect(highestUsage(null)).toBeNull();
-  });
-
-  it("takes the highest percentage used of the accounts' windows over the text", () => {
-    const account = { provider: "Claude SDK", account: null, unavailable: null, staleSince: null, backoffUntil: null };
-    const windows = [{ window: "5h" as const, usedPct: 12, resetAt: null }, { window: "7d" as const, usedPct: 40, resetAt: null }];
-    // The text's bars show what is left (88%), not what is used.
-    expect(highestUsage({ text: "5h 88%", fetchedAt: null, accounts: [{ ...account, windows }] })).toBe(40);
-    expect(highestUsage({ text: "5h 88%", fetchedAt: null, accounts: [{ ...account, windows: [], unavailable: "token-expired" }] })).toBeNull();
   });
 });
