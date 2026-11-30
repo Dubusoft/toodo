@@ -18,8 +18,8 @@ import { appLanguageKey, doriConfigKey, fill, useAppLanguage, useI18n, useMessag
 import type { Messages } from "@/locales/en";
 import { fetchDoriConfig, saveDoriConfig } from "@/web/dori-config";
 
-/** The languages Dori also writes its fixed lines in; any other name still works as free text. */
-const LANGUAGES = ["Korean", "English", "Japanese", "Chinese"] as const;
+/** The languages the account menu offers for Dori, beside leaving it unset. */
+const LANGUAGES = ["Korean", "English"] as const;
 const UNSET = "";
 
 function savedNotice(saved: DoriConfigSaved, m: Messages): string {
@@ -135,11 +135,11 @@ export function useDoriLanguageChoice() {
     { value: UNSET, label: m.settings.languageUnset },
     ...LANGUAGES.map((l) => ({ value: l, label: m.settings.languageNames[l] })),
   ];
-  // A language set on the host that the list does not name is offered as it is, so picking leaves nothing unseen.
-  if (!options.some((option) => option.value === entry.value)) options.push({ value: entry.value, label: entry.value });
+  // A language set on the host that the list does not name shows as unset, the only choices being these.
+  const listed = options.some((option) => option.value === entry.value);
   return {
     options,
-    value: entry.value,
+    value: listed ? entry.value : UNSET,
     editable: entry.access === "edit" && !save.isPending,
     choose: (value: string) => save.mutate({ key: entry.key, value }),
   };
