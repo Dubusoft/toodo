@@ -2,13 +2,14 @@
 // the core over loopback (`PUT <url>/mcp/supervisor-status` with the server's mcp-token, the url and token file of
 // tunables.toodoWriter). The core keeps the latest one and streams it to the open panels.
 //
-// The snapshot holds the status pages and the quota text made by the same functions as `dori status` and `dori quota`.
+// The snapshot holds the status pages and the quota text made by the same functions as `dori status` and `dori quota`,
+// and the same quota read per account for the app's usage cards.
 // Lane screens and the quota read (which may call the usage
 // endpoints once the shared cache is older than quotaCacheSec) are taken only while a panel is open: the core answers
 // every push with how many panels follow it, and between pushes the pass asks it (`GET`), so a panel that opens gets
 // a full snapshot within one pass.
 import type { SupervisorLane, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
-import { quotaReportText, type UsageLookup } from "./claude-quota.ts";
+import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { RunnerView, Status } from "./status.ts";
 import { statusPages } from "./status.ts";
 import { readToken, TOODO_TIMEOUT_MS, type ToodoClientConfig, type ToodoFetch } from "./toodo-client.ts";
@@ -66,7 +67,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
   const status = await deps.status();
   const at = Date.parse(status.at);
   const quota = !watched ? null : await deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(
-    (read) => ({ text: quotaReportText(read, at, deps.timeZone), fetchedAt: read.cache?.fetchedAt ?? null }),
+    (read) => ({ text: quotaReportText(read, at, deps.timeZone), fetchedAt: read.cache?.fetchedAt ?? null, accounts: quotaAccounts(read.results, read.cache) }),
     (e: unknown) => ({ error: message(e) }),
   );
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];

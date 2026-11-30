@@ -24,11 +24,28 @@ const isText = (value: unknown): value is string => typeof value === "string";
 
 const isNullableText = (value: unknown): boolean => value === null || isText(value);
 
+const isNullableNumber = (value: unknown): boolean => value === null || Number.isFinite(value);
+
+const isQuotaWindow = (value: unknown): boolean =>
+  isObject(value) && (value.window === "5h" || value.window === "7d") && Number.isFinite(value.usedPct) && isNullableNumber(value.resetAt);
+
+const isQuotaAccount = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.provider) &&
+  isNullableText(value.account) &&
+  Array.isArray(value.windows) &&
+  value.windows.every(isQuotaWindow) &&
+  isNullableText(value.unavailable) &&
+  isNullableNumber(value.staleSince) &&
+  isNullableNumber(value.backoffUntil);
+
 const isQuota = (value: unknown): boolean =>
   value === null ||
   (isObject(value) &&
     (isText(value.error) ||
-      (isText(value.text) && (value.fetchedAt === null || Number.isFinite(value.fetchedAt)))));
+      (isText(value.text) &&
+        isNullableNumber(value.fetchedAt) &&
+        (value.accounts === undefined || (Array.isArray(value.accounts) && value.accounts.every(isQuotaAccount))))));
 
 /** A link the panel opens: only `https`, so a snapshot cannot hand the app a script URL. */
 const isOptionalLink = (value: unknown): boolean => value === undefined || (isText(value) && /^https:\/\/[^\s]+$/.test(value));

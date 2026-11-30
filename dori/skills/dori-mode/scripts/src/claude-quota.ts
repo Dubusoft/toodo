@@ -1,6 +1,7 @@
 import { tmpdir } from "node:os";
 
 import { displayTime } from "./display-time.ts";
+import type { SupervisorQuotaAccount, SupervisorQuotaWindow } from "../../../../../src/lib/supervisor-status.ts";
 import { cacheNoteLines, type QuotaCacheNote } from "./quota-presentation.ts";
 
 /** One account's quota read (see quotaResultsOf). */
@@ -174,6 +175,28 @@ export const quotaText = (results: readonly QuotaResult[], now: number): string 
   const head = `   [${DISPLAY_NAMES[r.provider] ?? r.provider}${r.account !== undefined ? `: ${r.account}` : ""}]`;
   return r.kind === "success" ? [head, ...(r.windows ?? []).flatMap((w) => windowRows(w, now))].join("\n") : `${head}: ${skipReason(r)}`;
 }).join("\n\n");
+
+/**
+ * The same results per account, as the status panel draws them: its provider's display name, its 5h and 7d windows as
+ * percent used, why it has none, and the cache notes that name it (a stale read, a backoff after a 429).
+ */
+export const quotaAccounts = (results: readonly QuotaResult[], cache?: QuotaCacheNote): SupervisorQuotaAccount[] => results.map((r) => {
+  const same = (n: { readonly provider: string; readonly account?: string }) => n.provider === r.provider && n.account === r.account;
+  const windows = (r.kind === "success" ? r.windows ?? [] : []).flatMap((w): SupervisorQuotaWindow[] => {
+    const window = FIVE_HOUR.test(w.label) ? "5h" : WEEKLY.test(w.label) ? "7d" : undefined;
+    if (!window) return [];
+    const { usedPct, resetAt } = windowOf(w);
+    return [{ window, usedPct, resetAt: resetAt ?? null }];
+  });
+  return {
+    provider: DISPLAY_NAMES[r.provider] ?? r.provider,
+    account: r.account ?? null,
+    windows,
+    unavailable: windows.length ? null : skipReason(r),
+    staleSince: cache?.stale.find(same)?.at ?? null,
+    backoffUntil: cache?.backoff.find(same)?.until ?? null,
+  };
+});
 
 /** The omo command that answers RPC requests with no session, context files or skills. */
 const OMO_RPC: readonly string[] = ["omo", "--mode", "rpc", "--no-session", "--no-context-files", "--no-skills"];

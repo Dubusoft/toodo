@@ -83,4 +83,12 @@ describe("highestUsage", () => {
     expect(highestUsage({ error: "quota lookup failed" })).toBeNull();
     expect(highestUsage(null)).toBeNull();
   });
+
+  it("takes the highest percentage used of the accounts' windows over the text", () => {
+    const account = { provider: "Claude SDK", account: null, unavailable: null, staleSince: null, backoffUntil: null };
+    const windows = [{ window: "5h" as const, usedPct: 12, resetAt: null }, { window: "7d" as const, usedPct: 40, resetAt: null }];
+    // The text's bars show what is left (88%), not what is used.
+    expect(highestUsage({ text: "5h 88%", fetchedAt: null, accounts: [{ ...account, windows }] })).toBe(40);
+    expect(highestUsage({ text: "5h 88%", fetchedAt: null, accounts: [{ ...account, windows: [], unavailable: "token-expired" }] })).toBeNull();
+  });
 });

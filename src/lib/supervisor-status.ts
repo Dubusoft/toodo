@@ -53,6 +53,31 @@ export type SupervisorMachine = {
   } | null;
 };
 
+/** One usage window of an AI account: `5h` (the five-hour limit) or `7d` (the weekly one). */
+export type SupervisorQuotaWindow = {
+  readonly window: "5h" | "7d";
+  /** Percent of the limit used, 0 to 100. */
+  readonly usedPct: number;
+  /** Epoch milliseconds the window resets at, when the provider said. */
+  readonly resetAt: number | null;
+};
+
+/** One AI account's usage as the panel draws it, from the same read as the quota text. */
+export type SupervisorQuotaAccount = {
+  /** The provider's display name (`Claude SDK`, `OpenAI`). */
+  readonly provider: string;
+  /** The account, named only when its provider has more than one. */
+  readonly account: string | null;
+  /** Its windows; empty when no usage was read. */
+  readonly windows: readonly SupervisorQuotaWindow[];
+  /** Why no usage was read (`token-expired`, `stale-read`), when none was. */
+  readonly unavailable: string | null;
+  /** Epoch milliseconds of the usage shown, when it is older than the cache keeps reads fresh. */
+  readonly staleSince: number | null;
+  /** Epoch milliseconds until which the account is not asked again, after a rate limit. */
+  readonly backoffUntil: number | null;
+};
+
 export type SupervisorStatusSnapshot = {
   /** Epoch milliseconds the supervisor collected the snapshot at. */
   readonly at: number;
@@ -61,9 +86,13 @@ export type SupervisorStatusSnapshot = {
   /**
    * The `/quota` text read through the shared quota cache, `fetchedAt` being when the usage
    * endpoints were last called; an error when the read failed; `null` when nobody was
-   * watching the panel, so no read was made.
+   * watching the panel, so no read was made. `accounts` is the same read per account; absent from an older
+   * supervisor, whose text is shown as it is.
    */
-  readonly quota: { readonly text: string; readonly fetchedAt: number | null } | { readonly error: string } | null;
+  readonly quota:
+    | { readonly text: string; readonly fetchedAt: number | null; readonly accounts?: readonly SupervisorQuotaAccount[] }
+    | { readonly error: string }
+    | null;
   readonly lanes: readonly SupervisorLane[];
   /** Absent from an older supervisor. */
   readonly machines?: readonly SupervisorMachine[];

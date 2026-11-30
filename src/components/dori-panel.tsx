@@ -11,10 +11,15 @@ import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 /** How long the summary says it is checking before it says Dori has not reported. */
 const FIRST_REPORT_WAIT_MS = 30_000;
 
-/** The highest percentage the quota text names ("5h 12% · 7d 40%" is 40), or null when it names none. */
+/**
+ * The highest percentage used of any account's window, or null when none was read. An older supervisor sends the
+ * text alone, whose highest percentage stands in ("5h 12% · 7d 40%" is 40).
+ */
 export function highestUsage(quota: SupervisorStatusSnapshot["quota"]): number | null {
   if (quota === null || "error" in quota) return null;
-  const percents = [...quota.text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((match) => Number(match[1]));
+  const percents =
+    quota.accounts?.flatMap((account) => account.windows.map((window) => window.usedPct)) ??
+    [...quota.text.matchAll(/(\d+(?:\.\d+)?)\s*%/g)].map((match) => Number(match[1]));
   return percents.length === 0 ? null : Math.round(Math.max(...percents));
 }
 

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { omoQuotaLookup, type QuotaResult, type UsageLookup } from "./claude-quota.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
-import type { QuotaCacheNote } from "./quota-presentation.ts";
+import type { QuotaCacheNote, QuotaNoteAccount } from "./quota-presentation.ts";
 
 /**
  * One quota read shared by every caller (the autopilot judge, `dori quota`, the status panel) through a file in the
@@ -45,7 +45,9 @@ type CacheEntry = {
 
 type CacheFile = { readonly version: 1; readonly fetchedAt: number; readonly text: string; readonly entries: Readonly<Record<string, CacheEntry>> };
 
-const nameOf = (r: QuotaResult): string => r.account || r.provider;
+/** How a cache note names the account of `r`. */
+const noteAccountOf = (r: QuotaResult): QuotaNoteAccount =>
+  ({ name: r.account || r.provider, provider: r.provider, ...(r.account !== undefined ? { account: r.account } : {}) });
 const keyOf = (r: QuotaResult): string => `${r.provider}/${r.account ?? ""}`;
 const isGood = (r: QuotaResult): boolean => r.kind === "success" && (r.windows ?? []).length > 0;
 
@@ -89,18 +91,18 @@ const merge = (prev: CacheFile | undefined, looked: { readonly results: readonly
 
 const serve = (file: CacheFile, now: number, ttlMs: number, refreshed: boolean) => {
   const results: QuotaResult[] = [];
-  const stale: { name: string; at: number }[] = [];
-  const backoff: { name: string; until: number }[] = [];
+  const stale: QuotaCacheNote["stale"][number][] = [];
+  const backoff: QuotaCacheNote["backoff"][number][] = [];
   for (const entry of Object.values(file.entries)) {
     const { latest, good } = entry;
-    if ((entry.backoffUntil ?? 0) > now) backoff.push({ name: nameOf(latest.result), until: entry.backoffUntil ?? 0 });
+    if ((entry.backoffUntil ?? 0) > now) backoff.push({ ...noteAccountOf(latest.result), until: entry.backoffUntil ?? 0 });
     const served = isRateLimited(latest.result) && good ? good : latest;
     if (!isGood(served.result)) { results.push(served.result); continue; }
     if (now - served.at > STALE_READ_MAX_MS) {
       results.push({ kind: "unavailable", provider: served.result.provider, ...(served.result.account !== undefined ? { account: served.result.account } : {}), reason: "stale-read" });
       continue;
     }
-    if (now - served.at >= ttlMs) stale.push({ name: nameOf(served.result), at: served.at });
+    if (now - served.at >= ttlMs) stale.push({ ...noteAccountOf(served.result), at: served.at });
     results.push(served.result);
   }
   const cache: QuotaCacheNote = { fetchedAt: file.fetchedAt, refreshed, backoff, stale };

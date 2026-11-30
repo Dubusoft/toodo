@@ -1,5 +1,8 @@
 import { displayTime } from "./display-time.ts";
 
+/** The account a cache note names: `name` as the text shows it, `provider` and `account` as its quota result does. */
+export type QuotaNoteAccount = { readonly name: string; readonly provider: string; readonly account?: string };
+
 /** Where a served read came from. */
 export type QuotaCacheNote = {
   /** When the endpoints were last called. */
@@ -7,9 +10,9 @@ export type QuotaCacheNote = {
   /** This call ran the lookup itself. */
   readonly refreshed: boolean;
   /** Accounts backing off after a 429, with the time their backoff ends. */
-  readonly backoff: readonly { readonly name: string; readonly until: number }[];
+  readonly backoff: readonly (QuotaNoteAccount & { readonly until: number })[];
   /** Accounts served from a read older than the TTL (a 429 fallback, or no lookup during a backoff), with its time. */
-  readonly stale: readonly { readonly name: string; readonly at: number }[];
+  readonly stale: readonly (QuotaNoteAccount & { readonly at: number })[];
 };
 
 export const ageText = (ms: number): string => {
