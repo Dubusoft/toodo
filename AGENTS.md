@@ -214,7 +214,7 @@ Layout:
   core). `host/src/protocol.ts` holds the messages both threads exchange. `host/src/remote/`
   is remote access (Settings > Machines & accounts): it signs the machine in to toodo.dev with
   the device flow, keeps the sign-in in the data directory's `remote-access.json`, and turns
-  the machine's `https://<handle>.toodo.dev` on and off there; `src/lib/remote-access.ts` is the
+  remote access on and off there; `src/lib/remote-access.ts` is the
   contract it, the core, the web app, and the toodo.dev Worker share. Remote access runs through
   the relay alone: no tunnel or connector runs on the machine. `host/src/relay/` is the uplink to `relay.toodo.dev` (`docs/relay.md`):
   while remote access is on it keeps the host's relay key in `relay-identity.json`, proves it
@@ -234,10 +234,9 @@ Layout:
   `dori/install.sh` installs both from a clone of this repository.
 - `site/`: toodo.dev static pages and the Cloudflare Worker of accounts, handles, and machine
   links, with the D1 migrations in `site/migrations/`.
-- `app/`: `app.toodo.dev` and every `<handle>.toodo.dev`, a Cloudflare Worker that serves the
-  web app built with `VITE_TOODO_RELAY`, which reaches its host through the relay
-  (`src/web/server.ts`, `docs/relay.md`); on a handle's hostname it names in each page the
-  relay host id of the handle's primary machine (`app/src/worker.ts`); see `app/README.md`.
+- `app/`: `app.toodo.dev`, an assets-only Cloudflare Worker that serves the web app built with
+  `VITE_TOODO_RELAY`, which reaches the host named by its `#host=` link through the relay
+  (`src/web/server.ts`, `docs/relay.md`); see `app/README.md`.
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
   per host that carries end-to-end encrypted sessions between clients and a host's uplink
   under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.
@@ -263,11 +262,10 @@ Run from the repository root unless noted. Package manager is npm.
   server at `TOODO_SERVER`, default `http://127.0.0.1:47616`)
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
 - Test (frontend): `npm test`
-- Typecheck (frontend, `server/`, `host/`, `site/`, `relay/`, and `app/`): `npm run typecheck`
+- Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
-- Test (app Worker): `npm run test:app`
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
 - Dev (relay Worker): `npm install`, then
   `npx wrangler dev --local-upstream 127.0.0.1:8787 --var LINK_CHECK:off` in `relay/`; see

@@ -1,9 +1,10 @@
 // Remote access on the host (src/lib/remote-access.ts): signs this machine in to the service with
-// the device authorization flow and turns the machine's hostname on there. While it is on, the
-// relay uplink (host/src/relay/uplink.ts) proves the machine's link with its machine token, and
-// `https://<handle>.<suffix>` opens the web app built for the relay at the primary machine. What it
-// needs to come back after a restart (the machine token, the handle, whether it was on) is kept in
-// `remote-access.json` in the data directory, readable by the owner only.
+// the device authorization flow and turns remote access on there. While it is on, the relay uplink
+// (host/src/relay/uplink.ts) proves the machine's link with its machine token, and the web app built
+// for the relay opens the machine at its host id. What it needs to come back after a restart (the
+// machine token, the handle, whether it was on) is kept in `remote-access.json` in the data
+// directory, readable by the owner only; a file from before the handle's address was removed also
+// holds a `hostname`, which nothing reads.
 
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import type {
   RemoteOp,
   ServiceError,
 } from "../../../src/lib/remote-access.ts";
+import { RELAY_APP } from "../../../src/lib/remote-access.ts";
 
 export const STATE_FILE = "remote-access.json";
 
@@ -23,7 +25,6 @@ type Saved = {
   readonly service: string;
   readonly machineToken: string;
   readonly handle: string;
-  readonly hostname: string;
   readonly enabled: boolean;
 };
 
@@ -53,7 +54,7 @@ class ServiceFailure extends Error {
 const isSaved = (value: unknown): value is Saved => {
   if (typeof value !== "object" || value === null) return false;
   const saved = value as Record<string, unknown>;
-  return ["service", "machineToken", "handle", "hostname"].every((key) => typeof saved[key] === "string") && typeof saved.enabled === "boolean";
+  return ["service", "machineToken", "handle"].every((key) => typeof saved[key] === "string") && typeof saved.enabled === "boolean";
 };
 
 export class RemoteAccess {
@@ -73,7 +74,7 @@ export class RemoteAccess {
     this.#retryDelay = options.retryMs ?? FIRST_RETRY_MS;
     this.#fetch = options.fetch ?? fetch;
     this.#log = options.log ?? ((line) => { console.log(line); });
-    if (saved !== null) this.#set({ state: "stopped", handle: saved.handle, url: `https://${saved.hostname}` });
+    if (saved !== null) this.#set({ state: "stopped", handle: saved.handle });
   }
 
   /** The remote access of `options.dataDir`, as it was left; {@link resume} turns it back on. */
@@ -129,7 +130,7 @@ export class RemoteAccess {
             if (!(error instanceof ServiceFailure && error.status === 401)) throw error;
           });
           await this.#save({ ...this.#saved, enabled: false });
-          this.#set({ state: "stopped", handle: this.#saved.handle, url: `https://${this.#saved.hostname}` });
+          this.#set({ state: "stopped", handle: this.#saved.handle });
         } else {
           this.#set({ state: "off" });
         }
@@ -197,7 +198,7 @@ export class RemoteAccess {
         this.#fail(null, "the sign-in request expired before it was approved; turn remote access on again");
         return;
       case "approved":
-        await this.#save({ service: this.options.service, machineToken: reply.machineToken, handle: reply.handle, hostname: reply.hostname, enabled: false });
+        await this.#save({ service: this.options.service, machineToken: reply.machineToken, handle: reply.handle, enabled: false });
         this.#log(`REMOTE_ACCESS_SIGNED_IN handle ${reply.handle}`);
         await this.#enable(generation).catch(() => undefined);
     }
@@ -206,7 +207,7 @@ export class RemoteAccess {
   async #enable(generation: number): Promise<void> {
     const saved = this.#saved;
     if (saved === null) return;
-    this.#set({ state: "starting", handle: saved.handle, url: `https://${saved.hostname}` });
+    this.#set({ state: "starting", handle: saved.handle });
     let reply: EnableReply;
     try {
       reply = await this.#call<EnableReply>("/api/v1/remote/enable", {}, saved.machineToken);
@@ -225,20 +226,14 @@ export class RemoteAccess {
     }
     if (generation !== this.#generation) return;
     this.#retryDelay = this.options.retryMs ?? FIRST_RETRY_MS;
-    await this.#save({ ...saved, handle: reply.handle, hostname: reply.hostname, enabled: true });
-    const live = `https://${reply.hostname}`;
-    if (reply.primary === false) {
-      this.#set({ state: "relay", handle: reply.handle, url: live });
-      this.#log(`REMOTE_ACCESS_RELAY_ONLY ${live} opens another machine of ${reply.handle}`);
-    } else {
-      this.#set({ state: "online", handle: reply.handle, url: live });
-      this.#log(`REMOTE_ACCESS_ONLINE ${live}`);
-    }
+    await this.#save({ service: saved.service, machineToken: saved.machineToken, handle: reply.handle, enabled: true });
+    this.#set({ state: "online", handle: reply.handle });
+    const { relayHost } = this.options;
+    this.#log(`REMOTE_ACCESS_ONLINE ${reply.handle}${relayHost === undefined ? "" : ` ${RELAY_APP}/#host=${relayHost}`}`);
   }
 
   #fail(handle: string | null, error: string): void {
-    const saved = this.#saved;
-    this.#set({ state: "failed", handle, url: handle !== null && saved !== null ? `https://${saved.hostname}` : null, error });
+    this.#set({ state: "failed", handle, error });
     this.#log(`REMOTE_ACCESS_FAILED ${error}`);
   }
 

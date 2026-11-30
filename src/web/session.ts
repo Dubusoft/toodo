@@ -8,8 +8,8 @@
  * iOS and iPadOS give an app added to the Home Screen site data of its own: of Safari's, it
  * gets only the cookies, copied once when it is added. So while Safari there is signed in, the
  * token is also kept in a host-only cookie, and the installed app, started without a token,
- * takes it from that cookie. The `__Host-` prefix keeps a sibling `<handle>.toodo.dev` from
- * setting the cookie for this host; the server never reads it.
+ * takes it from that cookie. The `__Host-` prefix keeps a sibling subdomain from setting the
+ * cookie for this host; the server never reads it.
  */
 import type { CommandError } from "@/lib/bindings";
 import { LocalizedError } from "@/lib/error-messages";

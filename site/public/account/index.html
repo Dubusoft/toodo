@@ -21,7 +21,7 @@
     <header class="access-header"><a class="brand" href="/?home">Toodo</a></header>
     <main>
       <h1 class="h2" id="title">Your account</h1>
-      <p class="lede" id="lede">Your Toodo account holds the public address your machine uses for remote access.</p>
+      <p class="lede" id="lede">Your Toodo account signs in the machines you reach through remote access.</p>
       <noscript><p>Enable JavaScript to manage your account.</p></noscript>
       <p id="status" role="status">Checking your session…</p>
       <button id="retry" class="btn btn--ghost" type="button" hidden>Retry</button>
@@ -52,7 +52,7 @@
             </div>
             <p>It installs Toodo with Dori, starts it, and prints the web app's address. Remote access needs Toodo 2, which is on the dev channel until its release; to install without Node.js, use the <a href="/#install">install script</a>. Toodo does not run on Windows.</p></div></li>
           <li><b>Turn on remote access</b><p>Open the web app at the address the install prints, and sign in by running the command its sign-in screen shows in a terminal on that machine. In <b>Settings &gt; Machines &amp; accounts &gt; Remote access</b> (under <b>Set up Dori</b> until Dori is set up), choose <b>Turn on remote access</b>. Toodo shows a code and a link to toodo.dev.</p></li>
-          <li><b>Approve the machine</b><p>Open that link, or choose <b>Approve a machine</b> on this page and enter the code. Check that toodo.dev shows the same code, then approve. Your Toodo is then online at <span id="setup-address">your handle's address</span>.</p></li>
+          <li><b>Approve the machine</b><p>Open that link, or choose <b>Approve a machine</b> on this page and enter the code. Check that toodo.dev shows the same code, then approve. Your Toodo is then online at its link on app.toodo.dev, which Settings shows with a QR code, and signing in here opens it.</p></li>
         </ol>
       </section>
       <div class="card access-card" hidden id="account">
@@ -61,13 +61,13 @@
         <p id="no-handle" hidden>No handle yet. Toodo assigns one when you approve a machine.</p>
         <section id="handle-details" aria-label="Handle details" hidden>
           <dl>
-            <dt>Public address</dt><dd id="hostname"></dd>
+            <dt>Handle</dt><dd id="handle"></dd>
             <dt>Status</dt><dd id="state"></dd>
             <dt>Served by</dt><dd id="machine"></dd>
           </dl>
           <section class="sign-in-methods" aria-labelledby="machines-title">
             <h3 id="machines-title">Machines</h3>
-            <p class="machines-help">Every machine you approve stays linked and reaches you through the relay. One of them serves the public address.</p>
+            <p class="machines-help">Every machine you approve stays linked and reaches you through the relay. Signing in here opens one of them.</p>
             <ul id="machines"></ul>
           </section>
           <button class="btn btn--ghost danger" id="release" type="button">Release handle…</button>
@@ -83,7 +83,7 @@
       </div>
       <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
         <h2 id="release-title">Release this handle?</h2>
-        <p>Remote access will stop and every machine will be signed out. No one can get this address for 30 days.</p>
+        <p>Remote access will stop and every machine will be signed out. No one can take this handle for 30 days.</p>
         <form method="dialog" class="access-actions">
           <button class="btn btn--ghost" autofocus value="cancel">Cancel</button>
           <button class="btn btn--ghost danger" value="release">Release handle</button>

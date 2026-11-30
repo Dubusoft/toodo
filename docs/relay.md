@@ -8,7 +8,7 @@ request, a response, or a token.
 
 The relay is for remote paths only. A Toodo server used on its own machine or its LAN never talks to it and needs no
 toodo.dev account. A server takes remote paths through the relay once it is linked to a toodo.dev account with
-remote access (Settings > Machines & accounts, the same switch that runs the `<handle>.toodo.dev` address); turning
+remote access (Settings > Machines & accounts, or `toodo remote connect`); turning
 remote access off takes the uplink down.
 
 The code:
@@ -199,21 +199,18 @@ scans opens it: the phone reaches the host from anywhere, the host id in the lin
 and the phone signs in with the command its screen shows. A build without a host asks for the link and starts nothing
 else.
 
-The handle's address `https://<handle>.toodo.dev` is the same app. The `toodo-app` Worker (`app/src/worker.ts`) takes
-every handle's hostname with the route `*.toodo.dev/*` and, for each page, asks toodo.dev for the relay host id of
-the handle's primary machine (`GET /api/v1/handles/<handle>/host`), which it names in the page as
-`<meta name="toodo-relay-host">`; the app reaches that host, and keeps its token under that host's id in the
-handle's own local storage. While the hostname is off, or the primary machine has not uplinked, the address answers
-404. The primary machine's Settings shows the address and its QR code; any other machine of the handle shows only its
-own `#host=` link.
+`toodo remote status` prints the same link. A sign-in on toodo.dev, and toodo.dev's `/` for a signed-in account, open
+the link of the account's primary machine while remote access is on there and that machine has uplinked
+([`remote-access-service.md`](remote-access-service.md)). The `toodo-app` Worker only serves the built files on
+`app.toodo.dev`.
 
 Requests inside a session carry only the headers the app sets: no `Origin`, no cookies. The host serves them on its
-remote port as remote requests, so they need nothing of the page's origin. A service worker on each of these origins
+remote port as remote requests, so they need nothing of the page's origin. A service worker on `app.toodo.dev`
 caches the app and shows the host's pushes; a notification opens the app there.
 
 Nothing but the relay carries a request to a host: there is no tunnel, and the Workers never see a request, a
 response, or a token of a host. Chat apps that call `/mcp` over plain HTTPS need the server's own public address
-(`TOODO_PUBLIC_URL`, see [`server.md`](server.md)); the handle's address does not serve `/mcp`.
+(`TOODO_PUBLIC_URL`, see [`server.md`](server.md)); `app.toodo.dev` does not serve `/mcp`.
 
 ## Running it
 

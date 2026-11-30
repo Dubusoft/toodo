@@ -2,9 +2,10 @@
 
 The `toodo-dev` Cloudflare Worker serves the landing, account, privacy, and device
 approval pages from `public/`, with no frontend build. Accounts sign in with Google or
-Apple (`src/oauth.ts`), and a sign-in lands on the account's handle while it is online, else
-on the account page; the header shows Sign in and Sign up, or the account's menu. Requests under `/api/*` and for `/` go to
-`src/worker.ts`: `/` sends a signed-in account whose handle is online to that handle,
+Apple (`src/oauth.ts`), and a sign-in lands on `https://app.toodo.dev/#host=<hostId>` of the
+handle's primary machine while remote access is on there and that machine has uplinked to
+the relay, else on the account page; the header shows Sign in and Sign up, or the account's menu. Requests under `/api/*` and for `/` go to
+`src/worker.ts`: `/` sends such a signed-in account to the same link,
 and serves the landing page through the `ASSETS` binding otherwise (`/?home` always
 shows it). The `DB` binding uses the `toodo-remote` D1 database, with migrations
 in `migrations/`.
@@ -22,7 +23,7 @@ Open `http://localhost:8787/account/` (use the exact same origin as the override
 Wrangler uses local D1 by default. The providers redirect only to toodo.dev, so a local
 sign-in cannot finish; pass `--var GOOGLE_CLIENT_SECRET:x --var APPLE_PRIVATE_KEY:x` to show
 the sign-in buttons. `npm run test:site` from the repository root exercises sign-in, machine
-links, and the handles' hostnames with SQLite running the D1 migrations.
+links, and handles with SQLite running the D1 migrations.
 
 ## Deploy
 
@@ -32,6 +33,5 @@ touches `site/`, or when dispatched. It uses the `CLOUDFLARE_API_TOKEN` and
 Worker's `ADMIN_TOKEN` (abuse response).
 
 Before the first deployment, replace `REPLACE_WITH_D1_ID`, apply the remote D1
-migrations, set the Worker secrets, and verify edge TLS coverage for remote
-hostnames. For all deployment and abuse-response steps, see
+migrations, and set the Worker secrets. For all deployment and abuse-response steps, see
 [Remote access service](../docs/remote-access-service.md).

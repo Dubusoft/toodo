@@ -43,7 +43,7 @@ function reach(access: RemoteAccess, state: string): Promise<void> {
 }
 
 describe("RemoteAccess", () => {
-  test("signs in with the device flow, then turns the approved handle's hostname on", async () => {
+  test("signs in with the device flow, then turns remote access on for the approved handle", async () => {
     const service = fakeService({
       "/api/v1/connect": [{ body: { deviceCode: "dev", userCode: "ABCD-EFGH", verificationUrl: `${SERVICE}/connect?code=ABCD-EFGH`, expiresAt: Date.now() / 1000 + 600, interval: 0 } }],
       "/api/v1/connect/token": [
@@ -59,22 +59,24 @@ describe("RemoteAccess", () => {
     expect(connecting).toMatchObject({ state: "connecting", userCode: "ABCD-EFGH", service: SERVICE });
     await online;
 
-    expect(access.view()).toEqual({ state: "online", handle: "alice", url: "https://alice.r.toodo.example", service: SERVICE });
+    expect(access.view()).toEqual({ state: "online", handle: "alice", service: SERVICE });
     expect(service.calls.map((call) => call.path)).toEqual(["/api/v1/connect", "/api/v1/connect/token", "/api/v1/connect/token", "/api/v1/remote/enable"]);
     expect(service.calls.at(-1)).toEqual({ path: "/api/v1/remote/enable", body: {}, token: "machine-token" });
     expect(access.relayToken()).toBe("machine-token");
     const saved = join(dataDir, STATE_FILE);
     expect((await stat(saved)).mode & 0o777).toBe(0o600);
-    expect(JSON.parse(await readFile(saved, "utf8"))).toMatchObject({ machineToken: "machine-token", handle: "alice", enabled: true });
+    const file = JSON.parse(await readFile(saved, "utf8"));
+    expect(file).toMatchObject({ machineToken: "machine-token", handle: "alice", enabled: true });
+    expect(file).not.toHaveProperty("hostname");
   });
 
-  test("a machine whose hostname opens another machine is reached by its own relay link", async () => {
+  test("a machine that is not the primary is online through its own relay link, from a file saved with a hostname", async () => {
     await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "machine-token", handle: "alice", hostname: "alice.r.toodo.example", enabled: false }));
     const service = fakeService({ "/api/v1/remote/enable": [{ body: { ...ENABLED, primary: false } }] });
     const access = await open(service.fetcher);
     expect(access.relayToken()).toBeNull();
 
-    expect(await access.change("connect")).toEqual({ state: "relay", handle: "alice", url: "https://alice.r.toodo.example", service: SERVICE });
+    expect(await access.change("connect")).toEqual({ state: "online", handle: "alice", service: SERVICE });
     expect(access.relayToken()).toBe("machine-token");
     expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: true });
   });
@@ -100,7 +102,7 @@ describe("RemoteAccess", () => {
 
     await access.resume();
     expect(access.view().state).toBe("online");
-    expect(await access.change("disconnect")).toEqual({ state: "stopped", handle: "alice", url: "https://alice.r.toodo.example", service: SERVICE });
+    expect(await access.change("disconnect")).toEqual({ state: "stopped", handle: "alice", service: SERVICE });
     expect(access.relayToken()).toBeNull();
     expect(service.calls.map((call) => [call.path, call.token])).toEqual([["/api/v1/remote/enable", "machine-token"], ["/api/v1/remote/disable", "machine-token"]]);
     expect(JSON.parse(await readFile(join(dataDir, STATE_FILE), "utf8"))).toMatchObject({ enabled: false });

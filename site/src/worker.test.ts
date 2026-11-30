@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
-import { HANDLE_PATTERN } from "../../src/lib/remote-access.ts";
+import { HANDLE_PATTERN, RELAY_APP } from "../../src/lib/remote-access.ts";
 import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
 import { handleBase } from "./handles.ts";
 import { admin, fixture, landing, migrations, origin } from "./test-fixture.ts";
@@ -25,6 +25,10 @@ async function authorize(f: Fixture, cookie: Record<string, string>) {
 
 const accountOf = async (f: Fixture, cookie: Record<string, string>) =>
   (await f.request("/account", { headers: cookie })).json<AccountReply>();
+
+/** Where a signed-in visit to `/` goes: the app at a host's relay link, or null for the landing page. */
+const opens = async (f: Fixture, cookie: Record<string, string>) => (await f.page("/", cookie)).headers.get("Location");
+const appLink = (hostId: string) => `${RELAY_APP}/#host=${hostId}`;
 
 /** The name of the handle the account holds. */
 async function handleOf(f: Fixture, cookie: Record<string, string>): Promise<string> {
@@ -200,14 +204,14 @@ test("sign-in starts only from the service origin, for a configured provider, an
 test("sign-in lands on the account's online handle, and on the account page while it is offline", async () => {
   using f = fixture();
   const workshop = { subject: "workshop", email: "workshop@example.com" };
-  const { cookie, handle, auth } = await machine(f);
+  const { cookie, auth } = await machine(f);
   expect((await f.signIn(workshop)).location).toBe(`${origin}/account/`);
   expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
   expect((await f.signIn(workshop)).location).toBe(`${origin}/account/`);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
   const signed = await f.signIn(workshop);
   expect(signed.response.status).toBe(303);
-  expect(signed.location).toBe(`https://${handle}.toodo.dev/`);
+  expect(signed.location).toBe(appLink(hostA));
   expect(signed.cookie).not.toBeNull();
   const request = await device(f);
   expect((await f.signIn(workshop, { fields: { code: request.userCode } })).location)
@@ -280,7 +284,7 @@ test("the home page sends a signed-in account to its online handle and shows the
   expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ online: true }] });
   const redirect = await f.page("/", cookie);
   expect(redirect.status).toBe(302);
-  expect(redirect.headers.get("Location")).toBe(`https://${handle}.toodo.dev/`);
+  expect(redirect.headers.get("Location")).toBe(appLink(hostA));
   expect(redirect.headers.get("Cache-Control")).toBe("no-store");
   expect(redirect.headers.get("Vary")).toBe("Cookie");
   await landed(await f.page("/?home", cookie), "private, no-cache");
@@ -400,39 +404,38 @@ test("denied and expired device requests cannot be approved", async () => {
   expect((await f.post("/connect/approve", { userCode: expired.userCode }, cookie)).status).toBe(404);
 });
 
-test("the hostname opens the primary machine's relay host id while it is on", async () => {
+test("a sign-in opens the primary machine's relay host id while remote access is on", async () => {
   using f = fixture();
-  const { handle, auth } = await machine(f);
-  const lookup = () => f.request(`/handles/${handle}/host`);
-  expect((await lookup()).status).toBe(404);
+  const { cookie, handle, auth } = await machine(f);
+  expect(await opens(f, cookie)).toBeNull();
   const enabled = await f.post("/remote/enable", {}, auth);
+  // `hostname` stays in the reply for hosts installed before the handle's address was removed.
   expect(await enabled.json()).toEqual({ handle, hostname: `${handle}.toodo.dev`, primary: true, connector: null });
   // On, but the machine has not uplinked to the relay yet.
-  expect((await lookup()).status).toBe(404);
+  expect(await opens(f, cookie)).toBeNull();
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
-  const found = await lookup();
-  expect(found.status).toBe(200);
-  expect(await found.json()).toEqual({ hostId: hostA });
+  expect(await opens(f, cookie)).toBe(appLink(hostA));
   // A host that ran a connector still sends its port; enabling again changes nothing.
   expect((await f.post("/remote/enable", { port: 8765 }, auth)).status).toBe(200);
   expect(f.db.query("SELECT action FROM audit_log").all()).toEqual([{ action: "enable" }]);
   expect(await (await f.request("/remote", { headers: auth })).json()).toMatchObject({ enabled: true });
-  expect((await f.request("/handles/nobody-zzzz/host")).status).toBe(404);
+  // The handle's address and its public host lookup are gone: only the account's own routes answer under /handles/.
+  expect((await f.request(`/handles/${handle}/host`)).status).toBe(401);
 });
 
-test.each(["disable", "forget", "release", "suspend"] as const)("%s turns the hostname off", async action => {
+test.each(["disable", "forget", "release", "suspend"] as const)("%s turns remote access off", async action => {
   using f = fixture();
   const { cookie, handle, auth } = await machine(f);
   expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
-  expect((await f.request(`/handles/${handle}/host`)).status).toBe(200);
+  expect(await opens(f, cookie)).toBe(appLink(hostA));
   const response = await (action === "release"
     ? f.request(`/handles/${handle}`, { method: "DELETE", headers: cookie })
     : action === "suspend"
     ? f.post(`/admin/handles/${handle}/suspend`, { reason: "Abuse report" }, adminHeader)
     : f.post(`/remote/${action}`, undefined, auth));
   expect(response.status).toBe(200);
-  expect((await f.request(`/handles/${handle}/host`)).status).toBe(404);
+  expect(await opens(f, cookie)).toBeNull();
   const remote = await f.request("/remote", { headers: auth });
   if (action === "forget" || action === "release") {
     expect(remote.status).toBe(401);
@@ -465,7 +468,7 @@ test("the relay's link check names the handle of a linked machine and refuses th
 const hostA = "aaaaaaaaaaaaaaaaaaaaaaaaaa";
 const hostB = "bbbbbbbbbbbbbbbbbbbbbbbbba";
 
-test("a second machine links next to the first: both keep their tokens and only the primary serves the hostname", async () => {
+test("a second machine links next to the first: both keep their tokens and only the primary is opened by a sign-in", async () => {
   using f = fixture();
   const { cookie, handle, auth: first } = await machine(f);
   expect(await (await f.post("/remote/enable", {}, first)).json()).toMatchObject({ primary: true });
@@ -474,7 +477,7 @@ test("a second machine links next to the first: both keep their tokens and only 
   expect(await (await f.post("/remote/enable", {}, second)).json()).toEqual({
     handle, hostname: `${handle}.toodo.dev`, primary: false, connector: null,
   });
-  // The second machine's switch never turns the primary's hostname off.
+  // The second machine's switch never turns the primary's remote access off.
   expect((await f.post("/remote/disable", undefined, second)).status).toBe(200);
   expect(await (await f.request("/remote", { headers: first })).json()).toMatchObject({ enabled: true });
   // Each machine uplinks under its own host id, and either finds the other's through toodo.dev.
@@ -501,7 +504,7 @@ test("a host id moves to the machine that last proved it", async () => {
   expect((await accountOf(f, cookie)).handles[0]?.machines.map(linked => linked.hostId)).toEqual([null, hostA]);
 });
 
-test("forgetting the primary machine turns the hostname off and the next machine becomes the primary", async () => {
+test("forgetting the primary machine turns remote access off and the next machine becomes the primary", async () => {
   using f = fixture();
   const { cookie, auth: first } = await machine(f);
   await f.post("/remote/enable", {}, first);
@@ -510,7 +513,7 @@ test("forgetting the primary machine turns the hostname off and the next machine
   expect(await (await f.request("/remote", { headers: second })).json()).toMatchObject({ enabled: false });
   expect((await f.request("/remote", { headers: first })).status).toBe(401);
   expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: true });
-  // A machine that is not the primary signs out without turning the hostname off.
+  // A machine that is not the primary signs out without turning remote access off.
   const third = await authorize(f, cookie);
   expect((await f.post("/remote/forget", undefined, third)).status).toBe(200);
   expect(await (await f.request("/remote", { headers: second })).json()).toMatchObject({ enabled: true });
@@ -518,7 +521,7 @@ test("forgetting the primary machine turns the hostname off and the next machine
 
 test("the owner makes another machine the primary or removes one, and no one else can", async () => {
   using f = fixture();
-  const { cookie, handle, auth: first } = await machine(f);
+  const { cookie, auth: first } = await machine(f);
   await f.post("/remote/enable", {}, first);
   const second = await authorize(f, cookie);
   await f.post("/relay/host", { hostId: hostA }, first);
@@ -528,7 +531,7 @@ test("the owner makes another machine the primary or removes one, and no one els
   expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, stranger)).status).toBe(404);
   expect((await f.request(`/account/machines/${other?.id}`, { method: "DELETE", headers: stranger })).status).toBe(404);
   expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, cookie)).status).toBe(200);
-  expect(await (await f.request(`/handles/${handle}/host`)).json()).toEqual({ hostId: hostB });
+  expect(await opens(f, cookie)).toBe(appLink(hostB));
   expect(await (await f.post("/remote/enable", {}, first)).json()).toMatchObject({ primary: false });
   expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: true });
   expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);

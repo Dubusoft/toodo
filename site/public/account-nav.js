@@ -17,8 +17,9 @@ function menu(account) {
   summary.append(initial, Object.assign(document.createElement("span"), { className: "account-label", textContent: label }));
   const list = Object.assign(document.createElement("div"), { className: "account-menu-list" });
   list.setAttribute("role", "menu");
-  // A handle that does not answer would open a dead address, so the menu offers the steps that bring it online instead.
-  if (handle?.online) list.append(link(`https://${handle.hostname}/`, `Open ${handle.hostname}`));
+  // A machine that does not answer would open a dead link, so the menu offers the steps that bring it online instead.
+  const host = handle?.online ? handle.machines.find(machine => machine.primary)?.hostId : null;
+  if (host) list.append(link(`https://app.toodo.dev/#host=${host}`, "Open your Toodo"));
   else list.append(link("/account/#setup", "Set up remote access"));
   list.append(link("/account/", "Account"));
   const signOut = Object.assign(document.createElement("button"), { type: "button", textContent: "Sign out", role: "menuitem" });

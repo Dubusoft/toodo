@@ -3,8 +3,8 @@
   "name": "toodo-relay",
   "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
-  // app.toodo.dev's Worker takes "*.toodo.dev/*" for the handles' hostnames; a route outranks a custom domain on the same
-  // hostname, so the second one keeps relay.toodo.dev here.
+  // A route outranks a custom domain on the same hostname, so the second one keeps relay.toodo.dev here even while a
+  // "*.toodo.dev/*" route of the handles' former addresses is left in the zone.
   "routes": [
     { "pattern": "relay.toodo.dev", "custom_domain": true },
     { "pattern": "relay.toodo.dev/*", "zone_name": "toodo.dev" }

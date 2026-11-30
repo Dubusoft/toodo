@@ -5,24 +5,16 @@ with `VITE_TOODO_RELAY=wss://relay.toodo.dev`, as static files. That app reaches
 encrypted session of `toodo-relay/1` ([`docs/relay.md`](../docs/relay.md), "The web app over the relay"), so the Worker
 never sees a request, a response, or a token of a host.
 
-It answers two kinds of hostname:
+The Worker has no code of its own: it serves the built files on the `app.toodo.dev` custom domain only.
 
-- `https://app.toodo.dev/#host=<hostId>`: the link names the host. The host's Settings > Machines & accounts > Remote
-  access shows it while remote access is on.
-- `https://<handle>.toodo.dev`: every handle's address, through the route `*.toodo.dev/*` (`src/worker.ts`). For each
-  page the Worker asks toodo.dev's Worker (`SITE`) for the relay host id of the handle's primary machine
-  (`GET /api/v1/handles/<handle>/host`) and names it in the page as `<meta name="toodo-relay-host">`, with
-  `Cache-Control: no-store`. A handle whose hostname is off, or whose primary machine has not uplinked, gets a 404
-  page. The primary machine's Settings shows this address and a QR code of it for a phone.
-
-The zone needs a proxied wildcard record (`*` `AAAA` `100::`) for the handles' hostnames to resolve; see
-[`docs/remote-access-service.md`](../docs/remote-access-service.md), Deployment.
+A link `https://app.toodo.dev/#host=<hostId>` names the host. The host's Settings > Machines & accounts > Remote access
+shows it and its QR code while remote access is on, `toodo remote status` prints it, and a sign-in on toodo.dev opens
+the one of the account's primary machine.
 
 ## Build, test, and run locally
 
 ```sh
 VITE_TOODO_RELAY=wss://relay.toodo.dev npx vite build
-npm run test:app            # from the repository root
 npx --yes wrangler@4 dev
 ```
 
@@ -30,7 +22,7 @@ npx --yes wrangler@4 dev
 
 The `App` workflow (`.github/workflows/app.yml`) builds and deploys on a push to `dev` that touches the web app, or
 when dispatched, with the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. `wrangler deploy`
-attaches the `app.toodo.dev` custom domain (`app` is a reserved handle on toodo.dev) and the `*.toodo.dev/*` route.
-Deploy toodo.dev's Worker first: the route needs its `GET /api/v1/handles/<handle>/host`.
+attaches the `app.toodo.dev` custom domain (`app` is a reserved handle on toodo.dev). A `*.toodo.dev/*` route or a
+wildcard DNS record left from earlier deploys isn't removed by `wrangler deploy`; delete it by hand in Cloudflare.
 
 The app is built from `dev`, so it can be newer than a host's server.

@@ -9,7 +9,8 @@ const service = "https://toodo.dev";
 const connecting: RemoteAccessView = {
   state: "connecting", userCode: "WDJB-MJHT", verificationUrl: `${service}/connect?code=WDJB-MJHT`, expiresAt: 4_102_444_800, service,
 };
-const online: RemoteAccessView = { state: "online", handle: "home", url: "https://home.toodo.dev", service };
+const relayHost = "abcdefghijklmnopqrstuvwxya";
+const online: RemoteAccessView = { state: "online", handle: "home", service, relayHost };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -19,7 +20,7 @@ afterEach(() => {
 });
 
 describe("RemoteAccessPanel", () => {
-  it("shows the online address once the machine is approved, even while the approval page's tab is in front", async () => {
+  it("shows the app link once the machine is approved, even while the approval page's tab is in front", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     localStorage.setItem("toodo-server-token", "secret");
     localStorage.setItem("toodo-locale", "en");
@@ -39,15 +40,14 @@ describe("RemoteAccessPanel", () => {
     view = online;
     await act(() => vi.advanceTimersByTimeAsync(2_000));
 
-    expect(await screen.findByRole("link", { name: "https://home.toodo.dev" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: `https://app.toodo.dev/#host=${relayHost}` })).toBeInTheDocument();
     expect(screen.queryByText("WDJB-MJHT")).not.toBeInTheDocument();
   });
 
-  it("links a machine the relay alone reaches to the app built for the relay at its host id", async () => {
+  it("links an online machine to the app built for the relay at its host id, with a QR code of that link", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     localStorage.setItem("toodo-locale", "en");
-    const relayed: RemoteAccessView = { state: "relay", handle: "home", url: "https://home.toodo.dev", service, relayHost: "abcdefghijklmnopqrstuvwxya" };
-    vi.stubGlobal("fetch", vi.fn(async (path: string) => (path === "/api/remote" ? Response.json(relayed) : new Response(null, { status: 404 }))));
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => (path === "/api/remote" ? Response.json(online) : new Response(null, { status: 404 }))));
     render(
       <I18nProvider>
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -55,7 +55,9 @@ describe("RemoteAccessPanel", () => {
         </QueryClientProvider>
       </I18nProvider>,
     );
-    const link = await screen.findByRole("link", { name: "https://app.toodo.dev/#host=abcdefghijklmnopqrstuvwxya" });
-    expect(link).toHaveAttribute("href", "https://app.toodo.dev/#host=abcdefghijklmnopqrstuvwxya");
+    const link = await screen.findByRole("link", { name: `https://app.toodo.dev/#host=${relayHost}` });
+    expect(link).toHaveAttribute("href", `https://app.toodo.dev/#host=${relayHost}`);
+    expect(screen.getAllByRole("img", { name: "QR code of this server's app link" })).toHaveLength(1);
+    expect(screen.queryByText(/toodo\.dev\/?$/)).not.toBeInTheDocument();
   });
 });
