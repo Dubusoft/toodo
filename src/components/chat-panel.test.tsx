@@ -854,6 +854,36 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 6 }, null));
   });
 
+  it("badges each section heading with its unread messages, folded too, and marks a section read from its heading", async () => {
+    serve([message(1, "agent", "One"), message(2, "agent", "Two")], [channel(1, "general"), channel(2, "work", { unread: 150 })], [
+      thread(7, "Loose", { channelId: 2, unread: 3 }),
+      thread(5, "#7 Ship", { taskId: 7, unread: 4 }),
+      thread(6, "Old talk", { status: "closed", closedAt: 10, unread: 2 }),
+    ]);
+    serveTasks([task(7, "in_progress", ["lane:ap-7"])]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: /^Open chat/ }));
+
+    const heading = async (section: string) =>
+      (await screen.findByRole("button", { name: `Mark everything in ${section} as read` })).parentElement;
+    expect(await heading("Channels")).toHaveTextContent(/99\+/);
+    expect(await heading("In progress")).toHaveTextContent(/1\s*4/);
+    // Completed starts folded and still shows its count.
+    expect(screen.getByRole("button", { name: /^Completed/, expanded: false })).toBeInTheDocument();
+    // A thread that follows no task is listed, and counted, under Completed.
+    expect(await heading("Completed")).toHaveTextContent(/5/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark everything in Channels as read" }));
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 2 }, 2));
+    expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 7 }, expect.anything());
+    expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark everything in Completed as read" }));
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ thread: 7 }, 2));
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ thread: 6 }, 2));
+    expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
+  });
+
   it("shows the In progress heading with its count while no task is in progress", async () => {
     serve([], undefined, []);
     serveTasks([]);
