@@ -163,8 +163,14 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
         }
         renderTrigger={(trigger) => <AccountButton trigger={trigger} triggerRef={triggerRef} account={account} />}
       >
-        {/* Both languages in one place: the screens' (App) and the one Dori writes to the owner in. */}
-        <DropdownMenuSubMenu icon={<Languages />} label={t.language} isDisabled={language.value === null || serverDown}>
+        {/* Both languages in one place: the screens' (App) and the one Dori writes to the owner in. A popup of their own
+            beside the menu on a phone too: drilled in, they would sit under the menu's header, the theme, as if they were its. */}
+        <DropdownMenuSubMenu
+          icon={<Languages />}
+          label={t.language}
+          presentation="flyout"
+          isDisabled={language.value === null || serverDown}
+        >
           <DropdownMenuGroup title={m.settings.appLanguage}>
             <DropdownMenuRadioGroup label={m.settings.appLanguage} value={language.value ?? undefined} onChange={language.choose}>
               {language.options.map((option) => (
