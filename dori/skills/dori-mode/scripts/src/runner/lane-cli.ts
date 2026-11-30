@@ -23,6 +23,13 @@ import type { Connector, Transport } from "./transport.ts";
 
 export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secret", "host", "toodo"] as const;
 
+/**
+ * The variable only the launch line sets, as a prefix of its one `eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"` and
+ * never exported, so the agent and its shells do not inherit it. Without it `secret env` prints the stored names and no
+ * value: an agent shell's stdout is a pipe the TTY check cannot see, and its output lands in the session transcript.
+ */
+export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
+
 /** How long a request keeps retrying a missing or refusing lane socket (a supervisor/runner restart), and how often. */
 export const LANE_SOCKET_RETRY_MS = 60_000;
 export const LANE_SOCKET_RETRY_STEP_MS = 1_000;
@@ -111,7 +118,7 @@ const request = async (connect: Connector, body: object, clock: Clock = realCloc
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret env, secret run (alias host <op>) and toodo get|search|guidelines";
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret run (alias host <op>) and toodo get|search|guidelines";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
@@ -133,10 +140,10 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   lane: "usage: dori lane status [<key>]",
   heavy: "usage: dori heavy <label> -- <command ...>",
   secret: [
-    "usage: dori secret env",
     "usage: dori secret run <op>",
-    "  every stored secret arrives in the lane environment at launch; GH_TOKEN supplies GitHub access directly",
-    "  secret env is only for eval \"$(dori secret env)\": with stdout on a terminal it prints no values and exits 2",
+    "  every stored secret is already in this lane's environment under its own name (the launch line loaded it): use $NAME",
+    "  in commands and never print it; GH_TOKEN supplies GitHub access directly",
+    "  dori secret env lists the stored names on stderr and prints no value (values go only to the launch line)",
     "  production deploys and host work use dori secret run <op> or dori host <op>",
   ].join("\n"),
   host: [
@@ -227,6 +234,11 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     if (code !== 0) return code;
     if (typeof values !== "object" || values === null || Array.isArray(values) || !Object.entries(values).every(([name, value]) => SECRET_NAME.test(name) && typeof value === "string")) {
       deps.err("RUNNER_SECRET_FAILED the runner's grant is not a map of secret names to values"); return 1;
+    }
+    if (deps.env[SECRET_ENV_LOAD] !== "1") {
+      const names = Object.keys(values);
+      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; every stored secret is already in this environment under its own name, so use $NAME and never print it. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
+      return 2;
     }
     for (const [name, value] of Object.entries(values)) deps.out(`export ${name}=${shellQuote(value as string)}`);
     return 0;

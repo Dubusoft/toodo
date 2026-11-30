@@ -33,13 +33,15 @@ There's no `get` or `show`, and no host command prints a value.
 
 A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.dori/runner/bin/dori` on a remote runner. The agent and every shell it spawns inherit every stored value under its name.
 
-`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and prints one line per value:
+`dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints one line per value:
 
 ```sh
 export NPM_TOKEN='...'
 ```
 
 Single quotes in a value are written as `'\''`, so multi-line values survive. On a refusal or failure it prints `<code> <detail>` to stderr, nothing on stdout, and exits 1. The lane still starts, just without values, and the error shows in the pane. It is only for `eval "$(...)"`: with stdout on a terminal it asks the runner nothing, prints `SECRET_ENV_TTY_REFUSED <detail>` to stderr and exits 2, so a hand-typed `dori secret env` never puts values in pane scrollback or logs.
+
+Only the launch line sets `DORI_SECRET_ENV_LOAD=1`, as a prefix of that one call (`eval "$(DORI_SECRET_ENV_LOAD=1 <dori> secret env)"`), so the agent and its shells never inherit it. An agent shell's stdout is a pipe the terminal check cannot see, and everything a tool prints is kept in the session transcript; there `dori secret env` prints no value: it lists the stored names on stderr as `SECRET_ENV_VALUES_WITHHELD <detail>` and exits 2. The values are already in the agent's environment under those names. A secret added after a lane started reaches it at its next launch.
 
 - **Local runner:** reads its own store.
 - **Remote runner** (`dori runner serve --listen`): holds no store. It sends a sealed `secret.get` control frame with an empty names list, and the supervisor answers with every store value in a sealed `secret.value`. The supervisor refuses a link that isn't authenticated, a lane that isn't open or isn't owned by that runner (logged as `RUNNER_FORGED_SECRET runner=<label> key=<key>`, a sign the runner host is compromised), and every lane of a runner with `runners.<label>.allowUnsandboxed`. An older runner that still sends names gets just those names.

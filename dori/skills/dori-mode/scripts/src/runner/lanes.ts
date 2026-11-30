@@ -9,6 +9,7 @@ import type { Clock, Runner } from "../run.ts";
 import { agentArgv, argvModel, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
+import { SECRET_ENV_LOAD } from "./lane-cli.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
@@ -449,7 +450,8 @@ export class RunnerLanes {
       ? ["env", ...env, ...wrapper.map(quote)].join(" ")
       : undefined;
     // Only the value of each assignment is quoted, so /bin/sh still reads KEY=value as an assignment.
-    const command = `export ${env.join(" ")}; eval "$(${quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori")} secret env)"; ${argv.map(quote).join(" ")}`;
+    // The load marker prefixes only the one secret env call, so the agent's environment never carries it.
+    const command = `export ${env.join(" ")}; eval "$(${SECRET_ENV_LOAD}=1 ${quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori")} secret env)"; ${argv.map(quote).join(" ")}`;
     return { command, sandboxPrefix };
   }
 

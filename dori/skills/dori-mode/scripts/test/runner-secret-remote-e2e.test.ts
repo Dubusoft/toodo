@@ -103,7 +103,7 @@ const system = async () => {
     const out: string[] = [];
     const err: string[] = [];
     const code = await laneCliMain(["secret", "env"], {
-      env: { PATH: process.env.PATH, DORI_LANE_KEY: key, DORI_LANE_TOKEN_FILE: tokenFile, ...env },
+      env: { PATH: process.env.PATH, DORI_LANE_KEY: key, DORI_LANE_TOKEN_FILE: tokenFile, DORI_SECRET_ENV_LOAD: "1", ...env },
       connect: connectUnix(lanePath), out: (l) => { out.push(l); }, err: (l) => { err.push(l); }, runnerDir,
     });
     logs.push(...err);
