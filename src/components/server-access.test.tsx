@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { overPlainHttp, ServerAccess } from "@/components/server-access";
 import { guessDeviceLabel } from "@/web/devices";
@@ -139,12 +139,14 @@ describe("ServerAccess", () => {
     expect(JSON.parse(String(waited?.[1]?.body))).toEqual({ request: "request-7K2M-9QXD-4TRB" });
   });
 
-  /** A server with a password set: the command waits, and the password signs in when it is `right`. */
-  function passwordServer(right: string) {
+  /** A server with a password set: the command waits, and the password signs in when it is `right`. It says whether it
+   * takes the password from this browser when `available` is given, as servers from before plain HTTP on a private
+   * network could send it did not. */
+  function passwordServer(right: string, available?: boolean) {
     const commandServer = fakeServer("waiting");
     return vi.fn(async (path: string, init: RequestInit = {}) => {
       if (path !== "/api/sign-in/password") return commandServer(path, init);
-      if (init.method === undefined) return reply(200, { enabled: true });
+      if (init.method === undefined) return reply(200, available === undefined ? { enabled: true } : { enabled: true, available });
       const { password } = JSON.parse(String(init.body)) as { password: string };
       return password === right
         ? reply(201, { device: { id: 4, label: "Phone", createdAt: 4, lastSeenAt: 4, revokedAt: null, expiresAt: null, scope: "full", current: true }, token: deviceToken })
@@ -179,14 +181,30 @@ describe("ServerAccess", () => {
     expect(started(server)).toHaveLength(1);
   });
 
-  it("does not ask for the server password on a page opened over plain HTTP", async () => {
+  it("does not ask for the server password on a plain HTTP page the server does not take it from", async () => {
     vi.stubGlobal("isSecureContext", false);
-    vi.stubGlobal("fetch", passwordServer("correct horse battery staple"));
+    for (const available of [undefined, false]) {
+      vi.stubGlobal("fetch", passwordServer("correct horse battery staple", available));
+      renderAccess();
+
+      expect(await screen.findByText(/does not take its password on this unencrypted page/)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Server password")).toBeNull();
+      expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("asks for the server password on a plain HTTP page from a private network, warning that it is unencrypted", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    vi.stubGlobal("fetch", passwordServer("correct horse battery staple", true));
     renderAccess();
 
-    expect(await screen.findByText(/takes its password only over HTTPS/)).toBeInTheDocument();
-    expect(screen.queryByLabelText("Server password")).toBeNull();
-    expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+    const field = await screen.findByLabelText("Server password");
+    expect(screen.getByText(/the password crosses the network as plain text/)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: "correct horse battery staple" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with password" }));
+    expect(await screen.findByText("App")).toBeInTheDocument();
+    expect(getToken()).toBe(deviceToken);
   });
 
   it("warns that the sign-in is unencrypted on a page opened over plain HTTP, and still signs in", async () => {

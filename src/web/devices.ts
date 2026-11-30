@@ -85,11 +85,18 @@ export async function waitForSignIn(request: string): Promise<SignInState> {
   return { kind: "signedIn", token: ((await response.json()) as { token: string }).token };
 }
 
+/** Whether the server has a password set (`enabled`), and whether it takes that password from this browser
+ * (`available`): over HTTPS, from its own machine, or over plain HTTP from a private network it allows. */
+export type PasswordSignInState = { readonly enabled: boolean; readonly available: boolean };
+
 /** Whether the server takes its password as a sign-in; a server that cannot say, such as one from before password
- * sign-in, does not. */
-export async function passwordSignInEnabled(): Promise<boolean> {
+ * sign-in, does not. One that does not say whether it takes it here takes it on a page the browser counts as
+ * secure, as servers did before plain HTTP on a private network could send it. */
+export async function passwordSignInState(): Promise<PasswordSignInState> {
   const response = await activeServer.fetch("/api/sign-in/password");
-  return response.ok && ((await response.json()) as { enabled?: unknown }).enabled === true;
+  if (!response.ok) return { enabled: false, available: false };
+  const { enabled, available } = (await response.json()) as { enabled?: unknown; available?: unknown };
+  return { enabled: enabled === true, available: typeof available === "boolean" ? available : globalThis.isSecureContext };
 }
 
 /** Signs this browser in with the server password as a device named `label` with `access`; returns its device token. */
