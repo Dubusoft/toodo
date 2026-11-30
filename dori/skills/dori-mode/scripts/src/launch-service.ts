@@ -188,7 +188,7 @@ export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: Pl
     throw e;
   });
   dequeueLaunch(stateDir, input.key);
-  return { kind: "launched", lane: r.lane, startup: r.startup, notes: r.notes, notices: await postSkippedNotices(deps, input, r.notes) };
+  return { kind: "launched", lane: r.lane, startup: r.startup, notes: r.notes, notices: await postSkippedNotices(deps, r.lane, r.notes) };
 };
 
 export type MachineHosts = {
