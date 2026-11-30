@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -301,15 +302,17 @@ export async function uploadChatAttachment(file: File): Promise<ChatAttachment> 
 }
 
 /**
- * An object URL of an attachment's bytes, fetched signed in: an image or link cannot send the
- * token itself. The URL is kept for as long as the app runs, as the file never changes.
+ * Object URLs of attachments' bytes, in their order, fetched signed in: an image or link cannot
+ * send the token itself. Each URL is kept for as long as the app runs, as the file never changes.
  */
-export function useChatAttachmentUrl(id: ChatAttachmentId) {
-  return useQuery({
-    queryKey: queryKeys.chatAttachment(id),
-    queryFn: async () => URL.createObjectURL(await (await apiRequest(`/api/chat/attachments/${id}`)).blob()),
-    staleTime: Infinity,
-    gcTime: Infinity,
+export function useChatAttachmentUrls(ids: readonly ChatAttachmentId[]) {
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: queryKeys.chatAttachment(id),
+      queryFn: async () => URL.createObjectURL(await (await apiRequest(`/api/chat/attachments/${id}`)).blob()),
+      staleTime: Infinity,
+      gcTime: Infinity,
+    })),
   });
 }
 
