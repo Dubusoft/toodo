@@ -59,7 +59,7 @@ export function WorkspaceGuidelines({ workspace }: { workspace: Workspace }) {
   return (
     <section aria-label={copy.title} className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <h3 className="min-w-0 flex-1 text-sm font-medium text-muted-foreground">
+        <h3 className="min-w-0 text-sm font-medium text-muted-foreground">
           <button
             type="button"
             aria-expanded={expanded}
