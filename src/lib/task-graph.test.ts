@@ -467,10 +467,14 @@ describe("majorLabelOffset", () => {
 describe("openingViewport", () => {
   const panel = { visible: 1000 };
 
-  it("opens Hour, Day and Week with Now at the left edge and the first row at the top", () => {
+  it("opens Hour, Day and Week with Now a third of the way in and the first row at the top", () => {
     for (const scale of ["hour", "day", "week"] as const) {
-      expect(openingViewport({ scale, nowX: 50000, width: 96000 }, panel)).toEqual({ x: 16 - 50000, y: 0, zoom: 1 });
+      expect(openingViewport({ scale, nowX: 50000, width: 96000 }, panel)).toEqual({ x: 1000 / 3 - 50000, y: 0, zoom: 1 });
     }
+  });
+
+  it("opens on the start of the axis when fewer past days than a third of the panel come before Now", () => {
+    expect(openingViewport({ scale: "week", nowX: 120, width: 3000 }, panel)).toEqual({ x: 16, y: 0, zoom: 1 });
   });
 
   it("opens Month on the newest end of the axis", () => {

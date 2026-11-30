@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Node, ReactFlowInstance } from "@xyflow/react";
 import type { TaskId, Timestamp } from "@/lib/bindings";
 import { openingViewport, pixelsPerDay, type TimelineBar, type TimelineLayout } from "@/lib/task-graph";
@@ -25,13 +25,16 @@ export function useTimelineViewport<N extends Node>({
   // A task selected before the timeline was ready, revealed once it is.
   const pendingReveal = useRef<TaskId | null>(null);
   const height = rowsTop + layout.rows * rowHeight;
-  // The panel fills the space the window leaves it, so its height is measured, not derived from the rows.
-  const [panelHeight, setPanelHeight] = useState(0);
-  useEffect(() => {
+  // The panel fills the space the window leaves it, so its height is measured, not derived from the
+  // rows. It is measured before the first paint: the chart is drawn only once it is (`ready`), so it
+  // opens where `opening` puts it on its very first frame instead of moving there a moment later.
+  const [panelHeight, setPanelHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
     const element = container.current;
     if (element === null) {
       return;
     }
+    setPanelHeight(element.clientHeight);
     const observer = new ResizeObserver(() => setPanelHeight(element.clientHeight));
     observer.observe(element);
     return () => observer.disconnect();
@@ -51,7 +54,7 @@ export function useTimelineViewport<N extends Node>({
     shownLayout.current = { chart, start: layout.start, rows };
     const instance = flow.current;
     const panel = container.current;
-    // A new chart, or one that had no rows, opens on its own in `showLatest`.
+    // A new chart, or one that had no rows, opens on its own at `opening`.
     if (previous === null || previous.chart !== chart || previous.rows.length === 0) return;
     if (instance === null || panel === null) return;
     const unchanged =
@@ -102,16 +105,15 @@ export function useTimelineViewport<N extends Node>({
     return openingViewport(layout, { visible: container.current?.clientWidth ?? 0 });
   }
 
-  function showLatest(instance: ReactFlowInstance<N>) {
+  /** Takes the chart once React Flow is ready; it already shows `opening`, its default viewport. */
+  function init(instance: ReactFlowInstance<N>) {
     flow.current = instance;
-    void instance.setViewport(opening()).then(() => {
-      if (pendingReveal.current !== null) {
-        reveal(pendingReveal.current, true);
-        pendingReveal.current = null;
-      } else if (searchBarId !== undefined) {
-        reveal(searchBarId, false);
-      }
-    });
+    if (pendingReveal.current !== null) {
+      reveal(pendingReveal.current, true);
+      pendingReveal.current = null;
+    } else if (searchBarId !== undefined) {
+      reveal(searchBarId, false);
+    }
   }
 
   useLayoutEffect(() => {
@@ -182,9 +184,12 @@ export function useTimelineViewport<N extends Node>({
     /** Rows can be panned vertically only as far as they go; never into empty space. */
     translateExtent: [
       [-Infinity, 0],
-      [Infinity, Math.max(height + 8, panelHeight)],
+      [Infinity, Math.max(height + 8, panelHeight ?? 0)],
     ] as [[number, number], [number, number]],
-    showLatest,
+    /** Whether the panel is measured, so the chart can open at `opening` on its first frame. */
+    ready: panelHeight !== null,
+    opening,
+    init,
     nearPast,
     scrollUpAtTop,
     showEarliest,

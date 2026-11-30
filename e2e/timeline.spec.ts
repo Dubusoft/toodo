@@ -16,17 +16,36 @@ function bar(page: Page, id: number): Locator {
   return page.locator(`.react-flow__nodes .react-flow__node[data-id="${id}"]`);
 }
 
+// Runs in the page: every horizontal offset the chart is painted at, from its first frame, in
+// `window.chartOffsets`. A string, since the e2e sources are typed without the DOM.
+const recordChartOffsets = `
+  window.chartOffsets = [];
+  const frame = () => {
+    const x = /translate\\(([-\\d.]+)px/.exec(document.querySelector(".react-flow__viewport")?.style.transform ?? "")?.[1];
+    if (x !== undefined && window.chartOffsets.at(-1) !== x) window.chartOffsets.push(x);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+`;
+
 async function openTimeline(page: Page) {
   await page.getByRole("button", { name: "All workspaces" }).click();
   await expect(page.getByRole("region", { name: "Task timeline" })).toBeVisible();
 }
 
 for (const scale of ["Day", "Week"]) {
-  test(`${scale} timeline opens at the first row with Now at the left edge`, async ({ app, server }) => {
+  test(`${scale} timeline opens at the first row with Now left of center, without moving`, async ({ app, server }) => {
     const ids = await seedTasks(server);
+    await app.addInitScript(recordChartOffsets);
     await app.reload();
     await openTimeline(app);
-    await app.getByRole("button", { name: scale, exact: true }).click();
+    // Switching the scale draws a new chart, and only its frames count; the scale the timeline
+    // opens on is checked from the chart drawn on load.
+    const scaleButton = app.getByRole("button", { name: scale, exact: true });
+    if ((await scaleButton.getAttribute("aria-pressed")) !== "true") {
+      await app.evaluate("window.chartOffsets.length = 0");
+      await scaleButton.click();
+    }
     await expect(app.getByRole("button", { name: scale, exact: true })).toHaveAttribute("aria-pressed", "true");
 
     const canvas = app.locator(".react-flow");
@@ -41,12 +60,14 @@ for (const scale of ["Day", "Week"]) {
         const [area, line, row] = await Promise.all([canvas.boundingBox(), now.boundingBox(), first.boundingBox()]);
         if (!area || !line || !row) return null;
         return {
-          nowAtLeftEdge: line.x - area.x >= 14 && line.x - area.x <= 22,
+          nowLeftOfCenter: line.x - area.x >= 14 && line.x - area.x <= area.width / 3 + 8,
           firstRowInside: row.y >= area.y && row.y + row.height <= area.y + area.height,
           firstRowAtTop: row.y - area.y < 80,
         };
       })
-      .toEqual({ nowAtLeftEdge: true, firstRowInside: true, firstRowAtTop: true });
+      .toEqual({ nowLeftOfCenter: true, firstRowInside: true, firstRowAtTop: true });
+    // It opened where it stays: no second jump after the first frame.
+    expect(await app.evaluate("window.chartOffsets")).toHaveLength(1);
 
     const [area, bottom] = await Promise.all([canvas.boundingBox(), last.boundingBox()]);
     expect(bottom!.y).toBeGreaterThan(area!.y + area!.height);
