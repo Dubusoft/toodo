@@ -1,10 +1,11 @@
 // Remote access on the host (src/lib/remote-access.ts): signs this machine in to the service with
 // the device authorization flow and turns remote access on there. While it is on, the relay uplink
 // (host/src/relay/uplink.ts) proves the machine's link with its machine token, and the web app built
-// for the relay opens the machine at its host id. What it needs to come back after a restart (the
-// machine token, the handle, whether it was on) is kept in `remote-access.json` in the data
-// directory, readable by the owner only; a file from before the handle's address was removed also
-// holds a `hostname`, which nothing reads.
+// for the relay opens the machine at its host id. Remote access is on by default: signing in turns it on, and it comes
+// back on after every restart until it is turned off (`disconnect`, under Settings > Advanced). What it needs to come
+// back (the machine token, the handle, whether it is on, whether it was turned off) is kept in `remote-access.json` in
+// the data directory, readable by the owner only; a file from before the handle's address was removed also holds a
+// `hostname`, which nothing reads.
 
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,7 +31,10 @@ type Saved = {
   readonly service: string;
   readonly machineToken: string;
   readonly handle: string;
+  /** Whether the service turned remote access on for this machine: the relay uplink runs only while it did. */
   readonly enabled: boolean;
+  /** Whether it was turned off here; until it is, every restart turns it on, even after a start that never finished. */
+  readonly turnedOff: boolean;
 };
 
 export type RemoteAccessOptions = {
@@ -60,10 +64,14 @@ class ServiceFailure extends Error {
   }
 }
 
-const isSaved = (value: unknown): value is Saved => {
+/** The file as saved, also by a host from before `turnedOff` was kept. */
+type SavedFile = Omit<Saved, "turnedOff"> & { readonly turnedOff?: boolean };
+
+const isSaved = (value: unknown): value is SavedFile => {
   if (typeof value !== "object" || value === null) return false;
   const saved = value as Record<string, unknown>;
-  return ["service", "machineToken", "handle"].every((key) => typeof saved[key] === "string") && typeof saved.enabled === "boolean";
+  return ["service", "machineToken", "handle"].every((key) => typeof saved[key] === "string") && typeof saved.enabled === "boolean"
+    && (saved.turnedOff === undefined || typeof saved.turnedOff === "boolean");
 };
 
 export class RemoteAccess {
@@ -91,7 +99,8 @@ export class RemoteAccess {
     let saved: Saved | null = null;
     try {
       const parsed: unknown = JSON.parse(await readFile(join(options.dataDir, STATE_FILE), "utf8"));
-      if (isSaved(parsed) && parsed.service === options.service) saved = parsed;
+      // A file from before `turnedOff` was kept is off only when it was turned off: that was the way to leave it off.
+      if (isSaved(parsed) && parsed.service === options.service) saved = { ...parsed, turnedOff: parsed.turnedOff ?? !parsed.enabled };
     } catch {
       saved = null;
     }
@@ -124,9 +133,9 @@ export class RemoteAccess {
     return this.#saved?.enabled === true ? this.#saved.machineToken : null;
   }
 
-  /** Turns remote access back on after a restart when it was on. */
+  /** Turns remote access back on after a restart unless it was turned off. */
   async resume(): Promise<void> {
-    if (this.#saved?.enabled) await this.#enable(this.#generation).catch(() => undefined);
+    if (this.#saved !== null && !this.#saved.turnedOff) await this.#enable(this.#generation).catch(() => undefined);
   }
 
   /**
@@ -173,7 +182,7 @@ export class RemoteAccess {
           await this.#call("/api/v1/remote/disable", {}, this.#saved.machineToken).catch((error: unknown) => {
             if (!(error instanceof ServiceFailure && error.status === 401)) throw error;
           });
-          await this.#save({ ...this.#saved, enabled: false });
+          await this.#save({ ...this.#saved, enabled: false, turnedOff: true });
           this.#set({ state: "stopped", handle: this.#saved.handle });
         } else {
           this.#set({ state: "off" });
@@ -249,7 +258,7 @@ export class RemoteAccess {
         this.#fail(null, "the sign-in request expired before it was approved; turn remote access on again");
         return;
       case "approved":
-        await this.#save({ service: this.options.service, machineToken: reply.machineToken, handle: reply.handle, enabled: false });
+        await this.#save({ service: this.options.service, machineToken: reply.machineToken, handle: reply.handle, enabled: false, turnedOff: false });
         this.#log(`REMOTE_ACCESS_SIGNED_IN handle ${reply.handle}`);
         await this.#enable(generation).catch(() => undefined);
     }
@@ -278,7 +287,7 @@ export class RemoteAccess {
     }
     if (generation !== this.#generation) return;
     this.#retryDelay = this.options.retryMs ?? FIRST_RETRY_MS;
-    await this.#save({ service: saved.service, machineToken: saved.machineToken, handle: reply.handle, enabled: true });
+    await this.#save({ service: saved.service, machineToken: saved.machineToken, handle: reply.handle, enabled: true, turnedOff: false });
     this.#set({ state: "online", handle: reply.handle });
     const { relayHost, relayApp } = this.options;
     this.#log(`REMOTE_ACCESS_ONLINE ${reply.handle}${relayHost === undefined ? "" : ` ${relayLink(relayHost, relayApp)}`}`);

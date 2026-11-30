@@ -64,7 +64,14 @@ function Status({ view }: { view: RemoteAccessView }) {
   }
 }
 
-/** Remote access: this server through the relay, for a phone or any browser away from this machine. */
+/** Whether this machine is signed in to the service, so remote access can be turned off and on. */
+export const isSignedIn = (view: RemoteAccessView): boolean =>
+  view.state === "stopped" || view.state === "starting" || view.state === "online" || (view.state === "failed" && view.handle !== null);
+
+/**
+ * Remote access: this server through the relay, for a phone or any browser away from this machine. Signing in turns it
+ * on and it stays on; turning it off is in Settings > Advanced ({@link RemoteAccessSwitch}).
+ */
 export function RemoteAccessPanel({ active }: { active: boolean }) {
   const t = useMessages().settings.remoteAccess;
   const remote = useRemoteAccess(active);
@@ -73,21 +80,26 @@ export function RemoteAccessPanel({ active }: { active: boolean }) {
   if (remote.isPending || view === null || view === undefined) {
     return remote.error ? <p role="alert" className="break-words text-destructive">{remote.error.message}</p> : null;
   }
-  const signedIn = view.state !== "off" && view.state !== "connecting";
+  const signedIn = isSignedIn(view);
   const running = view.state === "starting" || view.state === "online";
   return (
     <section aria-label={t.title} className="flex flex-col gap-2 rounded-md border p-3">
       <h4 className="font-medium">{t.title}</h4>
       <Status view={view} />
+      {running && <p className="text-muted-foreground">{t.offInAdvanced}</p>}
       <div className="flex flex-wrap gap-1">
         {!running && view.state !== "connecting" && (
-          <Button changesData size="sm" variant="primary" label={t.turnOn} isDisabled={change.isPending} onClick={() => change.mutate("connect")} />
+          <Button
+            changesData
+            size="sm"
+            variant="primary"
+            label={signedIn ? t.turnOn : t.signIn(new URL(view.service).host)}
+            isDisabled={change.isPending}
+            onClick={() => change.mutate("connect")}
+          />
         )}
         {view.state === "connecting" && (
           <Button size="sm" variant="ghost" label={t.cancel} isDisabled={change.isPending} onClick={() => change.mutate("forget")} />
-        )}
-        {running && (
-          <Button changesData size="sm" variant="secondary" label={t.turnOff} isDisabled={change.isPending} onClick={() => change.mutate("disconnect")} />
         )}
         {signedIn && (
           <Button changesData size="sm" variant="ghost" label={t.signOut} isDisabled={change.isPending} onClick={() => change.mutate("forget")} />
@@ -95,5 +107,26 @@ export function RemoteAccessPanel({ active }: { active: boolean }) {
       </div>
       {change.error && <p role="alert" className="break-words text-destructive">{change.error.message}</p>}
     </section>
+  );
+}
+
+/**
+ * Settings > Advanced: turning remote access off for a server that must make no outside connection, and back on. It
+ * stays off through restarts and updates until it is turned on again.
+ */
+export function RemoteAccessSwitch({ view }: { view: RemoteAccessView }) {
+  const t = useMessages().settings.remoteAccess;
+  const change = useRemoteAccessChange();
+  const off = view.state === "stopped";
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p className="text-muted-foreground">{off ? t.switchOff : t.switchOn}</p>
+      {off ? (
+        <Button changesData size="sm" variant="secondary" label={t.turnOn} isDisabled={change.isPending} onClick={() => change.mutate("connect")} />
+      ) : (
+        <Button changesData size="sm" variant="secondary" label={t.turnOff} isDisabled={change.isPending} onClick={() => change.mutate("disconnect")} />
+      )}
+      {change.error && <p role="alert" className="break-words text-destructive">{change.error.message}</p>}
+    </div>
   );
 }
