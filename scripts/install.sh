@@ -154,5 +154,5 @@ else
 fi
 case ":$PATH:" in
   *":$bin_dir:"*) ;;
-  *) log "Add $bin_dir to PATH to run toodo (toodo status, toodo stop, toodo init to update)" ;;
+  *) log "Add $bin_dir to PATH to run toodo (toodo status, toodo stop, toodo update)" ;;
 esac

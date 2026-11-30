@@ -30,6 +30,14 @@ if (command === "serve") {
     process.exitCode = await installCommand({
       env: process.env,
       run,
+      attach: async (argv, env = {}) => {
+        try {
+          return await Bun.spawn([...argv], { env: { ...process.env, ...env }, stdio: ["inherit", "inherit", "inherit"] }).exited;
+        } catch (e) {
+          console.error(`toodo: could not run ${argv[0]}: ${e instanceof Error ? e.message : String(e)}`);
+          return 127;
+        }
+      },
       platform: process.platform,
       exe: process.execPath,
       log: (line) => { console.log(line); },
