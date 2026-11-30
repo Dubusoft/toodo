@@ -57,6 +57,14 @@ const TaskDetailsSheet = lazy(() =>
 /** A request to select a task on the timeline; each request is a new object. */
 export type ShownTask = { id: TaskId };
 
+/** The workspace the views are narrowed to and the filter the user set, as `TaskList` keeps them. */
+type ShownFilters = { workspace: WorkspaceId | null; filter: TaskFilter | null };
+
+/** Whether two filter states are the same; a filter the user edits is a new object. */
+function sameFilters(a: ShownFilters, b: ShownFilters): boolean {
+  return a.workspace === b.workspace && a.filter === b.filter;
+}
+
 export function TaskList({
   workspace,
   timelineScale,
@@ -169,17 +177,44 @@ export function TaskList({
     <OlderTasksLoader loading={allTasks.isFetchingNextPage} failed={allTasks.isFetchNextPageError} onLoad={loadOlder} />
   );
   const shownTaskData = shownTask === null ? undefined : context.byId.get(shownTask.id);
+  // The filters a shown task cleared to come into view, and what it left in their place:
+  // closing its details puts them back, unless the user changed them while the details were open.
+  const clearedFilters = useRef<{ before: ShownFilters; after: ShownFilters } | null>(null);
   useEffect(() => {
     if (shownTaskData === undefined) {
       return;
     }
-    setTimelineWorkspace((current) => (current === shownTaskData.workspaceId ? current : null));
-    setTaskFilter((chosen) => {
-      const current = chosen ?? defaultTaskFilter;
-      return matchesFilter(shownTaskData, current, context.byId) ? chosen : emptyTaskFilter;
-    });
+    const now: ShownFilters = { workspace: timelineWorkspace, filter: chosenFilter };
+    const next: ShownFilters = {
+      workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
+      filter: matchesFilter(shownTaskData, chosenFilter ?? defaultTaskFilter, context.byId)
+        ? chosenFilter
+        : emptyTaskFilter,
+    };
+    if (sameFilters(now, next)) {
+      return;
+    }
+    // A task shown while an earlier one's cleared filters still stand keeps the filters from before both.
+    const pending = clearedFilters.current;
+    clearedFilters.current = {
+      before: pending !== null && sameFilters(now, pending.after) ? pending.before : now,
+      after: next,
+    };
+    setTimelineWorkspace(next.workspace);
+    setTaskFilter(next.filter);
     // Only a new request moves the view; later changes to the task do not.
   }, [shownTask, shownTaskData === undefined]);
+  useEffect(() => {
+    const cleared = clearedFilters.current;
+    if (detailId !== null || cleared === null) {
+      return;
+    }
+    clearedFilters.current = null;
+    if (sameFilters({ workspace: timelineWorkspace, filter: chosenFilter }, cleared.after)) {
+      setTimelineWorkspace(cleared.before.workspace);
+      setTaskFilter(cleared.before.filter);
+    }
+  }, [detailId]);
   // In the list, j and k move the focus between task titles, where Enter opens the details;
   // with the details open they show the next task's. The timeline handles them itself.
   useEffect(() => {

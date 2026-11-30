@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { TaskList, type TaskDraft } from "@/components/task-list";
+import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
@@ -337,5 +337,85 @@ describe("TaskList of a workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
     expect(olderPages()).toBe(1);
     measured.mockRestore();
+  });
+});
+
+describe("TaskList of every workspace showing a task", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listGuidelines.mockResolvedValue(ok([]));
+  });
+
+  /** Renders the list of every workspace with buttons that show #5 and close its details, as the app does. */
+  function renderShowing(tasks: Task[]) {
+    mocked.listWorkspaces.mockResolvedValue(ok([app]));
+    mocked.listTasks.mockImplementation(async (filter) => ok(listed(tasks, filter)));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Page() {
+      const [selected, setSelected] = useState<TaskId | null>(null);
+      const [shown, setShown] = useState<ShownTask | null>(null);
+      return (
+        <>
+          <button
+            onClick={() => {
+              setSelected(5);
+              setShown({ id: 5 });
+            }}
+          >
+            Show #5
+          </button>
+          <button onClick={() => setSelected(null)}>Close #5</button>
+          <TaskList
+            workspace={null}
+            view="list"
+            selectedTask={selected}
+            onSelectTask={setSelected}
+            timelineScale="week"
+            onTimelineScaleChange={() => {}}
+            shownTask={shown}
+            onTaskShown={() => setShown(null)}
+          />
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Page />
+      </QueryClientProvider>,
+    );
+  }
+
+  const tasks = () => [task(3, app, "Write outline"), task(5, app, "Ship release", { status: "done" })];
+  const search = () => screen.getByRole("searchbox", { name: "Search tasks" });
+
+  it("clears a search hiding the shown task and puts it back once its details close", async () => {
+    renderShowing(tasks());
+    await screen.findByRole("button", { name: "Write outline" });
+    fireEvent.change(search(), { target: { value: "outline" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show #5" }));
+    await waitFor(() => expect(search()).toHaveValue(""));
+    fireEvent.click(screen.getByRole("button", { name: "Close #5" }));
+    await waitFor(() => expect(search()).toHaveValue("outline"));
+  });
+
+  it("keeps a search changed while the shown task's details were open", async () => {
+    renderShowing(tasks());
+    await screen.findByRole("button", { name: "Write outline" });
+    fireEvent.change(search(), { target: { value: "outline" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show #5" }));
+    await waitFor(() => expect(search()).toHaveValue(""));
+    fireEvent.change(search(), { target: { value: "release" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close #5" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Task details" })).toBeNull());
+    expect(search()).toHaveValue("release");
   });
 });
