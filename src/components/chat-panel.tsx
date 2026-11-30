@@ -98,6 +98,7 @@ import {
   useDeleteChatChannel,
   useMarkChatPlacesRead,
   useMarkChatRead,
+  showChatRead,
   useReorderChatChannels,
   useSearchChat,
   useTasks,
@@ -602,6 +603,9 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
     const element = scroller.current;
     if (element !== null && atBottom.current) element.scrollTop = element.scrollHeight;
   }, [newest, outgoing.length, typing]);
+
+  // Opening it clears its unread count at once, before its messages load to mark them read.
+  useEffect(() => void showChatRead(queryClient, [place]), []);
 
   useEffect(() => {
     if (newest === undefined || newest === marked.current) return;

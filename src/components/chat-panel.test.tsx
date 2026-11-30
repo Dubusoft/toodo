@@ -892,6 +892,47 @@ describe("Chat", () => {
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
   });
 
+  it("clears an opened place's unread count at once, before its messages load or the server records the read", async () => {
+    serve([message(1, "agent", "One")], [channel(1, "general"), channel(2, "work", { unread: 2 })], [
+      thread(5, "#7 Ship", { taskId: 7, unread: 4 }),
+    ]);
+    serveTasks([task(7, "in_progress", ["lane:ap-7"])]);
+    const general = await mocked.listChat({ channel: 1 }, null);
+    mocked.listChat.mockImplementation((place) => (place.channel === 1 ? Promise.resolve(general) : new Promise(() => {})));
+    mocked.markChatRead.mockReturnValue(new Promise(() => {}));
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 6 unread" }));
+
+    const channels = await screen.findByRole("list", { name: "Channels" });
+    fireEvent.click(within(channels).getByRole("button", { name: /work/ }));
+    await waitFor(() => expect(within(channels).getByRole("button", { name: /work/ })).not.toHaveTextContent("2"));
+    expect(screen.queryByRole("button", { name: "Mark everything in Channels as read" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(screen.getByRole("list", { name: "In progress" })).getByRole("button", { name: /#7/ }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Mark everything in In progress as read" })).not.toBeInTheDocument(),
+    );
+    expect(within(screen.getByRole("list", { name: "In progress" })).getByRole("button", { name: /#7/ })).not.toHaveTextContent("4");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Close chat" })[0]);
+    expect(await screen.findByRole("button", { name: "Open chat" })).toBeInTheDocument();
+  });
+
+  it("clears a section's unread counts at once when it is marked read, before the server records it", async () => {
+    serve([message(1, "agent", "One")], [channel(1, "general"), channel(2, "work", { unread: 2 }), channel(3, "ops", { unread: 3 })]);
+    mocked.markChatRead.mockReturnValue(new Promise(() => {}));
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 5 unread" }));
+
+    const channels = await screen.findByRole("list", { name: "Channels" });
+    fireEvent.click(await screen.findByRole("button", { name: "Mark everything in Channels as read" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Mark everything in Channels as read" })).not.toBeInTheDocument(),
+    );
+    expect(within(channels).getByRole("button", { name: /work/ })).not.toHaveTextContent("2");
+    expect(within(channels).getByRole("button", { name: /ops/ })).not.toHaveTextContent("3");
+  });
+
   it("shows the In progress heading with its count while no task is in progress", async () => {
     serve([], undefined, []);
     serveTasks([]);
