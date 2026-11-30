@@ -29,8 +29,12 @@ function stream(snapshots: SupervisorStatusSnapshot[]): Response {
 
 /** Answers the Dori section's requests: the host's supervisor in `state`, and `snapshots` on the status stream. */
 function serve(state: string, snapshots: SupervisorStatusSnapshot[]) {
-  vi.stubGlobal("fetch", async (path: string) => {
-    if (path === "/api/host") return Response.json({ supervisor: { state, starts: 1, lastHeartbeatAt: null, nextStartAt: null } });
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    // Through the relay `/api/host` is behind the core's gate, which refuses a request without the sign-in.
+    if (path === "/api/host") {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer secret") return new Response("Toodo API: no token", { status: 401 });
+      return Response.json({ supervisor: { state, starts: 1, lastHeartbeatAt: null, nextStartAt: null } });
+    }
     if (path === "/api/supervisor/status") return stream(snapshots);
     if (path === "/api/dori/config") return Response.json(config);
     return Response.json({ ok: true, jobs: [], timeZone: { name: "Asia/Seoul", label: "KST" } });
