@@ -511,7 +511,7 @@ export const settings = {
           "This server cannot reach it over ssh. Check that the computer is on, that the address is right, and that this server's ssh key is in its ~/.ssh/authorized_keys.",
         unsupported: "That system cannot take a runner. Linux, macOS and Windows 10 (1809 or later) can.",
         "no-bun": "Bun is missing there. Install it from bun.sh so that it is on the PATH, then check again.",
-        "no-hc": "hc is missing there. On that computer, run {command} and open a new terminal, then check again.",
+        "no-hc": "hc could not be installed there. On that computer, run {command}, then try again.",
         "not-private":
           "Its address is not on a private network. Dori reaches runners only over the LAN or Tailscale: put both computers on the same network or on Tailscale, and use that address.",
         "enroll-failed": "The new computer could not enroll with this server. Try again; if it fails again, run dori doctor on this server.",

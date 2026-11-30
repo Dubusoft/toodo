@@ -42,7 +42,7 @@ test("the script ends with exit 0 and logs each step to the progress log in orde
   expect(s).toContain("'runner-install.log'");
   expect(s).toContain("[IO.File]::AppendAllText(");
   const steps = [...s.matchAll(/^Step '([a-z-]+)'$/gm)].map((m) => m[1]);
-  expect(steps).toEqual(["start", "checks", "acl", "bun", "files", "stop-runner", "move", "config", "enroll", "task", "done"]);
+  expect(steps).toEqual(["start", "checks", "acl", "bun", "files", "stop-runner", "move", "config", "enroll", "omo", "task", "done"]);
 });
 
 test("winRun reads the uploaded file from the profile, deletes it, then runs it as a scriptblock", () => {

@@ -107,6 +107,7 @@ const fakeHost = () => {
   tool("loginctl", "exit 0");
   tool("systemctl", "exit 0");
   tool("hc", "exit 0");
+  tool("omo", "exit 0");
   // The login shell: its profile prints noise and adds a directory to PATH.
   tool("loginsh", `echo 'Welcome to worker-a'; PATH="${LOGIN_DIR}:$PATH" exec /bin/sh -c "$2"`);
   tool("id", "echo dori");
@@ -546,9 +547,10 @@ test("the hc core templates: a oneshot `hc server start` user unit and a KeepAli
 test("on Linux the script writes the hc core unit from the login shell, enables it with the runner and starts it before the runner restarts", async () => {
   const host = fakeHost();
   const script = linuxScript();
-  expect(script).toContain(`HC=$(PATH="$LP:$PATH"; command -v hc) || exit ${INSTALL_EXIT.noHc}`);
-  // The lane-sandbox payload names hc's own herdr-core directories; nothing else mentions herdr.
-  expect(script.replaceAll("herdr-core", "")).not.toContain("herdr");
+  expect(script).toContain(`[ -n "$HC" ] || exit ${INSTALL_EXIT.noHc}`);
+  // The lane-sandbox payload names hc's own herdr-core directories and a missing hc comes from its installer; nothing
+  // else mentions herdr.
+  expect(script.replaceAll("herdr-core", "").replaceAll("https://releases.herdr.dev/core/install.sh", "")).not.toContain("herdr");
   const result = await runScript(host, script);
   expect(result).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
   const unit = readFileSync(hcUnitPath(host.home), "utf8");
@@ -566,9 +568,88 @@ test("on Linux the script writes the hc core unit from the login shell, enables 
   checkRunnerDir(join(host.home, ".dori/runner"));
 });
 
-test("without hc on the login PATH the script exits with the no-hc code before writing anything", async () => {
+/**
+ * A curl that answers hc's and omo's installer URLs with a script that installs a stub into ~/.local/bin the way the real
+ * installers do (hc as herdr-core with an hc link beside it), or fails for the tools named in `failing`.
+ */
+const installerCurl = (host: ReturnType<typeof fakeHost>, failing: readonly string[] = []) => host.tool("curl", `case "$*" in
+*herdr.dev*) ${failing.includes("hc") ? "exit 22" : `cat <<'EOF'
+D=\${HC_INSTALL_DIR:-$HOME/.local/bin}; mkdir -p "$D" && printf '#!/bin/sh\\nexit 0\\n' > "$D/herdr-core" && chmod 755 "$D/herdr-core" && ln -s herdr-core "$D/hc"
+EOF
+`} ;;
+*omo.dev*) ${failing.includes("omo") ? "exit 22" : `cat <<'EOF'
+mkdir -p "$HOME/.local/bin" && printf '#!/bin/sh\\nexit 0\\n' > "$HOME/.local/bin/omo" && chmod 755 "$HOME/.local/bin/omo"
+EOF
+`} ;;
+*) exit 22 ;;
+esac`);
+
+test("without hc on the login PATH the script installs it into ~/.local/bin and runs hc's core and the runner with that directory on PATH", async () => {
+  const host = fakeHost();
+  rmSync(join(host.bin, "hc"));
+  installerCurl(host);
+  const lb = join(host.home, ".local/bin");
+  const result = await runScript(host, linuxScript());
+  expect(result.code).toBe(0);
+  expect(result.out).toBe("DORI_HC enabled\n");
+  expect(logLines(host.log)).toContain("curl -fsSL https://releases.herdr.dev/core/install.sh");
+  const unit = readFileSync(hcUnitPath(host.home), "utf8");
+  expect(unit).toContain(`ExecStart=${join(lb, "hc")} server start\n`);
+  expect(unit).toContain(`Environment=PATH=${lb}:${LOGIN_DIR}:`);
+  expect(readFileSync(join(host.home, ".config/systemd/user/dori-runner.service"), "utf8")).toContain(`Environment=PATH=${lb}:`);
+});
+
+test("hc and omo already in ~/.local/bin but not on the login PATH are used from there, not installed again", async () => {
+  const host = fakeHost();
+  installerCurl(host);
+  const lb = join(host.home, ".local/bin");
+  mkdirSync(lb, { recursive: true });
+  for (const name of ["hc", "omo"]) {
+    copyFileSync(join(host.bin, name), join(lb, name));
+    chmodSync(join(lb, name), 0o755);
+    rmSync(join(host.bin, name));
+  }
+  const result = await runScript(host, linuxScript());
+  expect(result).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
+  expect(readFileSync(host.log, "utf8")).not.toContain("curl ");
+  const unit = readFileSync(hcUnitPath(host.home), "utf8");
+  expect(unit).toContain(`ExecStart=${join(lb, "hc")} server start\n`);
+  expect(unit).toContain(`Environment=PATH=${lb}:${LOGIN_DIR}:`);
+});
+
+test("without omo on the login PATH the script installs it into ~/.local/bin and puts that directory on hc's core PATH", async () => {
+  const missing = fakeHost();
+  rmSync(join(missing.bin, "omo"));
+  installerCurl(missing);
+  const installed = await runScript(missing, linuxScript());
+  expect(installed.code).toBe(0);
+  expect(logLines(missing.log)).toContain("curl -fsSL https://get.omo.dev/install.sh");
+  expect(existsSync(join(missing.home, ".local/bin/omo"))).toBe(true);
+  expect(readFileSync(hcUnitPath(missing.home), "utf8")).toContain(`Environment=PATH=${join(missing.home, ".local/bin")}:${LOGIN_DIR}:`);
+});
+
+test("hc and omo on the login PATH are used as they are: no installer runs", async () => {
+  const present = fakeHost();
+  installerCurl(present);
+  expect((await runScript(present, linuxScript())).code).toBe(0);
+  expect(readFileSync(present.log, "utf8")).not.toContain("curl ");
+  expect(readFileSync(hcUnitPath(present.home), "utf8")).not.toContain(".local/bin");
+});
+
+test("an omo that cannot be installed is printed and does not stop the install", async () => {
+  const failing = fakeHost();
+  rmSync(join(failing.bin, "omo"));
+  installerCurl(failing, ["omo"]);
+  const result = await runScript(failing, linuxScript());
+  expect(result.code).toBe(0);
+  expect(result.out).toContain("RUNNER_OMO_MISSING omo could not be installed");
+  expect(result.out).toContain("DORI_HC enabled\n");
+});
+
+test("without hc on the login PATH and a failing hc installer the script exits with the no-hc code before writing anything", async () => {
   for (const [host, runIt] of [[fakeHost(), runScript], [darwinHost(), runDarwin]] as const) {
     rmSync(join(host.bin, "hc"));
+    installerCurl(host, ["hc"]);
     expect((await runIt(host, runIt === runScript ? linuxScript() : darwinScript())).code).toBe(INSTALL_EXIT.noHc);
     expect(existsSync(join(host.home, ".dori"))).toBe(false);
     expect(existsSync(join(host.home, ".config"))).toBe(false);

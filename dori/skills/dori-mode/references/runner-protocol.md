@@ -555,8 +555,14 @@ the worker, leaves hc's core running, and only then revokes the runner and drops
 
 **hc.** hc is required, and its core gets an autostart unit or agent so it is up after a reboot:
 
-- `hc` is looked up on the PATH of the user's login shell (`$SHELL -lc`) before anything is written; without it the
-  install stops with `RUNNER_INSTALL_NO_HC` (exit 7).
+- `hc` is looked up on the PATH of the user's login shell (`$SHELL -lc`) before anything is written, then in
+  `~/.local/bin`, where its installer puts it. One in neither is installed with `curl -fsSL https://releases.herdr.dev/core/install.sh | sh` into `~/.local/bin`; when that fails the
+  install stops with `RUNNER_INSTALL_NO_HC` (exit 7) before writing anything under `~/.dori`.
+- `omo`, the lanes' agent, is looked up the same way, and one in neither place is installed with
+  `curl -fsSL https://get.omo.dev/install.sh | bash` into `~/.local/bin`. One that could not be installed is printed
+  (`RUNNER_OMO_MISSING`) and the install goes on. A present hc or omo is used as it is.
+- When either came from `~/.local/bin`, that directory joins the script's PATH and the login PATH, so the runner's unit or agent, hc's
+  core and the lane shells find both with no new terminal.
 - On Linux it writes `~/.config/systemd/user/hc-core.service` (from `templates/hc-core.service`, a oneshot
   `hc server start`), runs `systemctl --user enable hc-core.service dori-runner.service`, `start hc-core.service` and
   `restart dori-runner.service`; a failure exits 6. The runner unit has `Wants=hc-core.service` and
@@ -570,7 +576,7 @@ It prints `RUNNER_INSTALLED runner=<label> version=<first 12 hex of the bundle's
 (`hc=unknown` on Windows), or exits 1 with
 `RUNNER_INSTALL_UNREACHABLE` (ssh failed or timed out), `RUNNER_INSTALL_UNSUPPORTED` (neither Linux nor macOS, or no POSIX shell),
 `RUNNER_INSTALL_NO_BUN` (on macOS: none found and the download failed), `RUNNER_INSTALL_NO_HC` (no `hc` on the
-login PATH), `RUNNER_INSTALL_ENROLL_FAILED` or `RUNNER_INSTALL_FAILED` (with the systemd, linger or launchd step
+login PATH and its installer failed), `RUNNER_INSTALL_ENROLL_FAILED` or `RUNNER_INSTALL_FAILED` (with the systemd, linger or launchd step
 named when that failed).
 
 
@@ -588,6 +594,9 @@ Prerequisites:
   itself with `install.ps1` (`irm https://releases.herdr.dev/core/install.ps1 | iex`, no admin, into
   `%LOCALAPPDATA%\Programs\herdr-core`) when its first lane opens, or updates an older one, and starts hc's core with
   `hc server start` (on Windows `hc server status` never starts one).
+- No omo needed up front either: the script installs a missing one with `irm https://get.omo.dev/install.ps1 | iex`
+  in a child PowerShell (into `%USERPROFILE%\.local\bin`, added to the user's PATH); a failure is printed as
+  `RUNNER_OMO_MISSING` and the install goes on.
 - The runner runs as a scheduled task at logon, so the user has to be logged on. An always-on worker needs
   auto-logon.
 
