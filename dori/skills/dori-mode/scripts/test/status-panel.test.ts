@@ -25,11 +25,24 @@ const status: Status = {
   events: { hours: 24, wakes: 0, sources: { owner: 0, lane: 0, noise: 0 }, measured: 0, calls: 0, kinds: [] },
 };
 
-// A cached read 40 s old, so the /quota text carries the cache line too.
+// A cached read 40 s old, so the /quota text carries the cache line too: one account served from a stale read, one
+// with an expired token backing off.
 const quota: UsageLookup = async () => ({
-  results: [],
+  results: [
+    {
+      kind: "success", provider: "claude-sdk-oauth", account: "default", windows: [
+        { label: "Five-hour", remainingPercent: 8, resetAt: new Date(AT + 2 * 3600_000).toISOString() },
+        { label: "Weekly", remainingPercent: 60, resetAt: new Date(AT + 3 * 86_400_000).toISOString() },
+      ],
+    },
+    { kind: "unavailable", provider: "claude-sdk-oauth", account: "account-2", reason: "token-expired" },
+  ],
   text: "Claude default: 5h 12% · 7d 40%",
-  cache: { fetchedAt: AT - 40_000, refreshed: false, backoff: [], stale: [] },
+  cache: {
+    fetchedAt: AT - 40_000, refreshed: false,
+    backoff: [{ name: "account-2", provider: "claude-sdk-oauth", account: "account-2", until: AT + 600_000 }],
+    stale: [{ name: "default", provider: "claude-sdk-oauth", account: "default", at: AT - 300_000 }],
+  },
 });
 
 const tokenFile = (): string => {
@@ -53,7 +66,18 @@ test("a watched snapshot holds the /status pages and the /quota text of the same
   const snapshot = await collectPanel(deps(), true);
   expect(snapshot.at).toBe(AT);
   expect(snapshot.status).toEqual(statusPages(status));
-  expect(snapshot.quota).toEqual({ text: quotaReportText(await quota(AbortSignal.timeout(1000)), AT, "Asia/Seoul"), fetchedAt: AT - 40_000 });
+  expect(snapshot.quota).toEqual({
+    text: quotaReportText(await quota(AbortSignal.timeout(1000)), AT, "Asia/Seoul"),
+    fetchedAt: AT - 40_000,
+    accounts: [
+      {
+        provider: "Claude SDK", account: "default",
+        windows: [{ window: "5h", usedPct: 92, resetAt: AT + 2 * 3600_000 }, { window: "7d", usedPct: 40, resetAt: AT + 3 * 86_400_000 }],
+        unavailable: null, staleSince: AT - 300_000, backoffUntil: null,
+      },
+      { provider: "Claude SDK", account: "account-2", windows: [], unavailable: "token-expired", staleSince: null, backoffUntil: AT + 600_000 },
+    ],
+  });
   expect(snapshot.quota).toMatchObject({ text: expect.stringContaining("QUOTA | cached read from 40s ago") });
   expect(snapshot.lanes).toEqual([
     { key: "ap-1-1", status: "working", task: 1, machine: "local", model: "anthropic-subscription/claude-opus-5-5", ageMin: 27, progress: "porting the panel", screen: { text: "screen of ap-1-1" } },

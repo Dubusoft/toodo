@@ -69,6 +69,29 @@ describe("SupervisorStatusPanel", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/^Updated \d+ s ago\.$/);
   });
 
+  it("draws each account's usage as a card with its windows, resets, and how old the read is", async () => {
+    localStorage.setItem(TOKEN_KEY, "secret");
+    const at = Date.now();
+    const accounts = [
+      {
+        provider: "Claude SDK", account: "default", unavailable: null, staleSince: at - 5 * 60_000, backoffUntil: null,
+        windows: [{ window: "5h" as const, usedPct: 92, resetAt: at + 2 * 3600_000 + 30_000 }, { window: "7d" as const, usedPct: 40, resetAt: at + 3 * 86_400_000 + 30_000 }],
+      },
+      { provider: "Claude SDK", account: "account-2", windows: [], unavailable: "token-expired", staleSince: null, backoffUntil: null },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => (path === "/api/host" ? host("running") : streamOf({ ...snapshot(at), quota: { text: "QUOTA | raw", fetchedAt: at, accounts } }))));
+    renderPanel(true);
+
+    const card = await screen.findByRole("region", { name: "default" });
+    expect(within(card).getByText("92% used")).toHaveClass("text-destructive");
+    expect(within(card).getByText("Resets in 2h")).toBeInTheDocument();
+    expect(within(card).getByText("40% used")).not.toHaveClass("text-destructive");
+    expect(within(card).getByText("Resets in 3d")).toBeInTheDocument();
+    expect(within(card).getByText("Stale: last good read 5 min ago")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "account-2" })).getByText("No usage read (token-expired)")).toBeInTheDocument();
+    expect(screen.queryByText("QUOTA | raw")).toBeNull();
+  });
+
   it("opens no stream while hidden", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

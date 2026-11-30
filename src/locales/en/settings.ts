@@ -1,4 +1,12 @@
 // The settings dialog and its sections.
+
+/** Whole days, hours, and minutes left, as the usage cards count down to a reset. */
+export type Duration = { readonly days: number; readonly hours: number; readonly minutes: number };
+
+/** "2d 6h", "3h 20m", "45m": the two largest units; null when less than a minute is left. */
+const spanText = ({ days, hours, minutes }: Duration): string | null =>
+  days > 0 ? (hours > 0 ? `${days}d ${hours}h` : `${days}d`) : hours > 0 ? (minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`) : minutes > 0 ? `${minutes}m` : null;
+
 export const settings = {
   title: "Settings",
   close: "Close settings",
@@ -568,5 +576,14 @@ export const settings = {
     lanes: (count: number) => `Lanes (${count})`,
     page: (page: number) => `Status page ${page}`,
     streamFailed: (status: number) => `The status stream failed: HTTP ${status}`,
+    fiveHour: "5-hour limit",
+    weekly: "Weekly limit",
+    used: (percent: number) => `${percent}% used`,
+    resetsIn: (left: Duration) => (spanText(left) === null ? "Resets now" : `Resets in ${spanText(left)}`),
+    rateLimited: (left: Duration) => `Rate-limited; asked again in ${spanText(left) ?? "a moment"}`,
+    staleRead: (age: string) => `Stale: last good read ${age} ago`,
+    readAgo: (age: string) => `Read ${age} ago`,
+    unavailable: (reason: string) => `No usage read (${reason})`,
+    noAccounts: "No AI account reported its usage.",
   },
 };

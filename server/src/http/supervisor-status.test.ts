@@ -125,6 +125,16 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, badMachine)).status).toBe(400);
   });
 
+  test("the quota may carry each account's windows, and a window it does not know is refused", async () => {
+    const server = await start();
+    const account = { provider: "Claude SDK", account: null, windows: [{ window: "5h", usedPct: 92, resetAt: 1 }], unavailable: null, staleSince: null, backoffUntil: null };
+    const withAccounts = (accounts: unknown) => ({ ...snapshot(1), quota: { text: "usage", fetchedAt: 1, accounts } });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withAccounts([account]))).status).toBe(200);
+    const badWindow = { ...account, windows: [{ window: "1d", usedPct: 5, resetAt: null }] };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withAccounts([badWindow]))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withAccounts("default 92%"))).status).toBe(400);
+  });
+
   test("a lane may link its pull request, over https only", async () => {
     const server = await start();
     const linked = (links: Record<string, unknown>) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, ...links }] });

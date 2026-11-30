@@ -1,4 +1,9 @@
 import type { Messages } from "@/locales/en";
+import type { Duration } from "@/locales/en/settings";
+
+/** The two largest units ("2일 6시간", "3시간 20분", "45분"); null when less than a minute is left. */
+const spanText = ({ days, hours, minutes }: Duration): string | null =>
+  days > 0 ? (hours > 0 ? `${days}일 ${hours}시간` : `${days}일`) : hours > 0 ? (minutes > 0 ? `${hours}시간 ${minutes}분` : `${hours}시간`) : minutes > 0 ? `${minutes}분` : null;
 
 export const settings: Partial<Messages["settings"]> = {
   title: "설정",
@@ -567,5 +572,14 @@ export const settings: Partial<Messages["settings"]> = {
     lanes: (count: number) => `레인 (${count})`,
     page: (page: number) => `상태 페이지 ${page}`,
     streamFailed: (status: number) => `상태 스트림 오류: HTTP ${status}`,
+    fiveHour: "5시간 한도",
+    weekly: "주간 한도",
+    used: (percent: number) => `${percent}% 사용`,
+    resetsIn: (left) => (spanText(left) === null ? "곧 초기화" : `${spanText(left)} 후 초기화`),
+    rateLimited: (left) => `요청 제한 중, ${spanText(left) ?? "잠시"} 후 다시 확인`,
+    staleRead: (age: string) => `오래된 값: 마지막 정상 읽기 ${age} 전`,
+    readAgo: (age: string) => `${age} 전에 읽음`,
+    unavailable: (reason: string) => `사용량을 읽지 못함 (${reason})`,
+    noAccounts: "사용량을 보고한 AI 계정이 없습니다.",
   },
 };

@@ -61,7 +61,7 @@ test("after a 429 no lookup runs until Retry-After passes, and the account is se
   const hit = await cached()(SIGNAL);
   expect(calls).toBe(2);
   expect(hit.results).toEqual([good("a", 60), good("b", 80)]);
-  expect(hit.cache?.backoff).toEqual([{ name: "a", until: now + 600_000 }]);
+  expect(hit.cache?.backoff).toEqual([{ name: "a", provider: "claude-sdk-oauth", account: "a", until: now + 600_000 }]);
   expect(cacheNoteLines(hit.cache, now, "UTC")).toEqual([
     "QUOTA | a: stale, last good read 1m ago",
     "QUOTA | a: rate-limited (HTTP 429), no usage call until 11-12 03:11 UTC",
@@ -94,7 +94,7 @@ test("a 429 without Retry-After backs off for the default; with no good read yet
 test("a good read is as old as omo's report: an old report is stale at once, and unreadable past the stale bound", async () => {
   answers = [[{ ...good("a", 60), reportedAt: T0 - 5 * 60_000 }, { ...good("b", 70), reportedAt: T0 - STALE_READ_MAX_MS - 1 }]];
   const read = await cached()(SIGNAL);
-  expect(read.cache?.stale).toEqual([{ name: "a", at: T0 - 5 * 60_000 }]);
+  expect(read.cache?.stale).toEqual([{ name: "a", provider: "claude-sdk-oauth", account: "a", at: T0 - 5 * 60_000 }]);
   expect(classifyClaude(read.results, now).skipped).toEqual([{ name: "b", reason: "stale-read" }]);
 });
 
