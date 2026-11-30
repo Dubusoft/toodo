@@ -63,11 +63,12 @@ The `hostname` field (`<handle>.toodo.dev`) is kept only for hosts installed bef
 handle address was removed, which still parse it; nothing serves that name and new hosts
 ignore it, like `connector: null`.
 
-The site's `/` (outside `/api/v1`) checks the session too: for an account whose handle
-has remote access on and a primary machine that has uplinked to the relay, it answers `302` to `https://app.toodo.dev/#host=<hostId>` of that machine with `Cache-Control: no-store`.
-Without a session, without a handle, with the machine offline, for `/?home`, or when
-the check fails, it serves the landing page. Every answer has `Vary: Cookie`, and one
-to a browser with a session cookie is `Cache-Control: private, no-cache`.
+The site's `/` is the landing page for everyone, signed in or not. Its header asks
+`GET /account/session`: a signed-in browser gets Sign out and Open Toodo there instead of
+Sign in and Sign up. Open Toodo follows `GET /account/open` without `host`, which lands
+where a sign-in does: `https://app.toodo.dev/#host=<hostId>&grant=<grant>` of the primary
+machine while its handle has remote access on and that machine has uplinked to the relay,
+else the account page.
 
 Errors use `{ "error": "<stable code>", "message": "<description>" }`. Invalid
 input (including JSON bodies over 4 KiB) returns 400, absent or invalid auth 401,

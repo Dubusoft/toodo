@@ -38,7 +38,6 @@ class Statement implements D1PreparedStatement {
 
 export const origin = "https://toodo.dev";
 export const admin = "test-admin";
-export const landing = "<!doctype html><title>Toodo</title>";
 const googleClient = { id: "google-client", secret: "google-secret" };
 const appleClient = { id: "dev.toodo.test", team: "TEAM123456", key: "KEY1234567" };
 const appleKey = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]) as CryptoKeyPair;
@@ -119,12 +118,7 @@ export function fixture() {
   const service = worker({
     send: async (url, init) => providers.send(url, init) ?? Promise.reject(new TypeError(`Unexpected request: ${url}`)), now: () => time,
   });
-  const ASSETS = {
-    fetch: async (input: RequestInfo | URL) => new URL(input instanceof Request ? input.url : String(input)).pathname === "/"
-      ? new Response(landing, { headers: { "Content-Type": "text/html", "Cache-Control": "public, max-age=0, must-revalidate" } })
-      : new Response(null, { status: 404 }),
-  };
-  const env = { DB: binding, ASSETS, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
+  const env = { DB: binding, SERVICE_ORIGIN: origin, REMOTE_SUFFIX: "toodo.dev", ADMIN_TOKEN: admin,
     GOOGLE_CLIENT_ID: googleClient.id, GOOGLE_CLIENT_SECRET: googleClient.secret,
     APPLE_CLIENT_ID: appleClient.id, APPLE_TEAM_ID: appleClient.team, APPLE_KEY_ID: appleClient.key, APPLE_PRIVATE_KEY: applePem };
 
@@ -136,11 +130,6 @@ export function fixture() {
     return service.fetch(new Request(`${origin}/api/v1${path}`, options.input === undefined
       ? base.method === "GET" ? base : { ...base, body: new Uint8Array() }
       : { ...base, headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(options.input) }), env);
-  }
-
-  /** Requests a page of the site rather than the API. */
-  function page(path: string, headers: Record<string, string> = {}) {
-    return service.fetch(new Request(`${origin}${path}`, { headers }), env);
   }
 
   function post(path: string, input?: unknown, headers?: Record<string, string>) {
@@ -207,7 +196,7 @@ export function fixture() {
     return cookie;
   }
 
-  return { db, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, page, post,
+  return { db, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, post,
     form, begin, callback, grant, signIn, signUp, [Symbol.dispose]: () => db.close(),
   };
 }
