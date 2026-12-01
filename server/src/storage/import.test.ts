@@ -104,6 +104,34 @@ test("imports next to the data here with ids after every used one", () => {
   expect(insertTask(server, site, "Next task")).toBe(5);
 });
 
+test("imports the guidelines of workspaces and leaves the global ones of the other server out", () => {
+  const server = openMemoryDatabase();
+  const site = insertWorkspace(server, "site");
+  server.run(
+    `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
+       (?1, 'rule', 'Server rule', 1, 1), (NULL, 'rule', 'Server global', 2, 2)`,
+    [site],
+  );
+
+  importBackup(
+    server,
+    staged((other) => {
+      const notes = insertWorkspace(other, "notes");
+      other.run(
+        `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
+           (NULL, 'rule', 'Other global', 3, 3), (?1, 'memory', 'Notes memory', 4, 5)`,
+        [notes],
+      );
+    }),
+  );
+
+  expect(server.query("SELECT workspace_id, kind, body, created_at, updated_at FROM workspace_guidelines ORDER BY id").all()).toEqual([
+    { workspace_id: site, kind: "rule", body: "Server rule", created_at: 1, updated_at: 1 },
+    { workspace_id: null, kind: "rule", body: "Server global", created_at: 2, updated_at: 2 },
+    { workspace_id: site + 1, kind: "memory", body: "Notes memory", created_at: 4, updated_at: 5 },
+  ]);
+});
+
 test("into an empty database tasks keep their numbers", () => {
   const server = openMemoryDatabase();
 

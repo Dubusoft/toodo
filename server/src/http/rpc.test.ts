@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 import { changesData, COMMANDS, READ_COMMANDS } from "./rpc.ts";
@@ -26,6 +26,8 @@ describe("commands", () => {
     for (const command of READ_COMMANDS) expect(COMMANDS.has(command)).toBe(true);
     expect(READ_COMMANDS.has("mcp_server_info")).toBe(false);
     expect(changesData("list_tasks")).toBe(false);
+    expect(changesData("list_effective_guidelines")).toBe(false);
+    expect(changesData("add_global_guideline")).toBe(true);
     expect(changesData("mcp_server_info")).toBe(false);
     expect(changesData("get_backup_status")).toBe(false);
     expect(changesData("create_task")).toBe(true);
@@ -55,6 +57,26 @@ describe("arguments", () => {
       code: "invalidArguments",
       message: "invalid arguments: missing field `taskId`; reload the web app so that it matches the server's version",
     });
+  });
+
+  test("global guidelines are added on their own, listed with a workspace's, and announced without one", async () => {
+    const announced = spyOn(server.services, "guidelinesChanged");
+    const workspace = (await rpc("create_workspace", { workspace: { name: "guides", description: null, repository: null } })).body;
+    const local = (await rpc("add_guideline", { guideline: { workspaceId: workspace.id, kind: "memory", body: "Local" } })).body;
+    const global = (await rpc("add_global_guideline", { guideline: { kind: "rule", body: " Global " } })).body;
+    expect(global).toMatchObject({ workspaceId: null, kind: "rule", body: "Global" });
+    expect(announced.mock.calls).toEqual([[workspace.id], [null]]);
+
+    expect((await rpc("list_guidelines", { workspaceId: workspace.id })).body).toEqual([local]);
+    expect((await rpc("list_effective_guidelines", { workspaceId: workspace.id })).body).toEqual([global, local]);
+    expect((await rpc("list_effective_guidelines", {})).body).toEqual([global]);
+
+    const updated = (await rpc("update_guideline", { guideline: { id: global.id, kind: "memory", body: "Changed" } })).body;
+    expect(updated).toMatchObject({ id: global.id, workspaceId: null, kind: "memory", body: "Changed" });
+    expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(updated);
+    expect((await rpc("list_effective_guidelines", { workspaceId: null })).body).toEqual([]);
+    expect(announced.mock.calls.slice(2)).toEqual([[null], [null]]);
+    announced.mockRestore();
   });
 
   test("arguments of the wrong type are refused as serde words it", async () => {

@@ -78,6 +78,24 @@ test("restoring an export brings back the exported data", () => {
   expect(insertWorkspace(db, "next")).toBe(2);
 });
 
+test("restoring an export brings back the global guidelines with those of workspaces", () => {
+  addWorkspace(db, "toodo");
+  db.run(
+    `INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES
+       (1, 'rule', 'Local rule', 1, 2), (NULL, 'rule', 'Global rule', 3, 4)`,
+  );
+  const guidelines = (target: Database) => target.query("SELECT * FROM workspace_guidelines ORDER BY id").all();
+  const exported = guidelines(db);
+  const exportPath = join(dir, "export.sqlite3");
+  exportTo(db, exportPath);
+  db.run("DELETE FROM workspace_guidelines");
+
+  restore(db, stageBackup(exportPath));
+
+  expect(guidelines(db)).toEqual(exported);
+  expect(exported).toHaveLength(2);
+});
+
 test("a database file in WAL mode is staged with its committed data", () => {
   addWorkspace(db, "toodo");
   expect(db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");

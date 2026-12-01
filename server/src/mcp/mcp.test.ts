@@ -21,7 +21,7 @@ type Json = Record<string, any>;
  * `publicUrl` if one is given. */
 function endpoint(storage: Storage, publicUrl: string | null = null) {
   const changed: number[] = [];
-  const guidelines: number[] = [];
+  const guidelines: (number | null)[] = [];
   const chat: string[] = [];
   let workspaces = 0;
   const listeners = new Set<() => void>();
@@ -200,6 +200,32 @@ test("Guideline tools announce changes and start_task returns the guidelines", a
   expect(listed.workspace).toEqual({ id: ws, name: "Tasks" });
   expect(listed.guidelines).toEqual([updated]);
   expect(guidelines).toEqual([ws, ws, ws, ws]);
+});
+
+test("get_guidelines reads the global guidelines or a workspace's with them, never both at once", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, guidelines } = endpoint(storage);
+  const ws = task.workspaceId;
+  const local = await value(served, "add_guideline", { workspace_id: ws, kind: "rule", body: "Write English" });
+  const global = storage.addGuideline({ workspaceId: null, kind: "rule", body: "Never push to main" });
+  const shown = { ...global, workspaceId: null };
+
+  expect(await value(served, "get_guidelines", { scope: "global" })).toEqual({ workspace: null, guidelines: [shown] });
+  expect(await value(served, "get_guidelines", { workspace_id: String(ws) })).toEqual({
+    workspace: { id: ws, name: "Tasks" }, guidelines: [shown, local],
+  });
+  expect((await value(served, "start_task", { id: task.id })).guidelines).toEqual([shown, local]);
+  for (const args of [{}, { scope: "global", workspace_id: ws }]) {
+    const refused = await call(served, "get_guidelines", args);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain('get_guidelines {"scope": "global"}');
+  }
+  for (const [tool, args] of [["update_guideline", { id: global.id, body: "x" }], ["remove_guideline", { id: String(global.id) }]] as const) {
+    const refused = await call(served, tool, args);
+    expect(refused.structuredContent.error.code).toBe("rejected");
+  }
+  expect(storage.listGlobalGuidelines()).toEqual([global]);
+  expect(guidelines).toEqual([ws]);
 });
 
 test("The agent offers actions, receives the choice, and searches the chat", async () => {

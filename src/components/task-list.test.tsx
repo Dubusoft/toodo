@@ -13,7 +13,7 @@ vi.mock("@/lib/bindings", () => ({
     createTask: vi.fn(),
     startTask: vi.fn(),
     updateWorkspace: vi.fn(),
-    listGuidelines: vi.fn(),
+    listEffectiveGuidelines: vi.fn(),
     deleteDoneTasks: vi.fn(),
   },
 }));
@@ -160,7 +160,7 @@ describe("TaskList of a workspace", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
-    mocked.listGuidelines.mockResolvedValue(ok([]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
   });
 
   it("shows a message of the app instead of the error of a reply it could not read", async () => {
@@ -350,7 +350,7 @@ describe("TaskList of every workspace showing a task", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
-    mocked.listGuidelines.mockResolvedValue(ok([]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
   });
 
   /** Renders the list of every workspace with buttons that show #5 and close its details, as the app does. */

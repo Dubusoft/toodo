@@ -31,8 +31,9 @@ vi.mock("@/lib/bindings", () => ({
     updateWorkspace: vi.fn(),
     deleteWorkspace: vi.fn(),
     listArchive: vi.fn(),
-    listGuidelines: vi.fn(),
+    listEffectiveGuidelines: vi.fn(),
     addGuideline: vi.fn(),
+    addGlobalGuideline: vi.fn(),
     updateGuideline: vi.fn(),
     deleteGuideline: vi.fn(),
     listTasks: vi.fn(),
@@ -342,6 +343,6 @@ beforeEach(async () => {
   });
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [] });
   mocked.markChatRead.mockResolvedValue({ status: "ok", data: null });
-  mocked.listGuidelines.mockResolvedValue({ status: "ok", data: [] });
+  mocked.listEffectiveGuidelines.mockResolvedValue({ status: "ok", data: [] });
 });
 }

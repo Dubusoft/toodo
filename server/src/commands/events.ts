@@ -35,7 +35,8 @@ export const EVENT_NAMES = {
 export interface Notifier {
   tasksChanged(workspace: WorkspaceId): void;
   workspacesChanged(): void;
-  guidelinesChanged(workspace: WorkspaceId): void;
+  /** The guidelines of `workspace` changed, or the global ones for `null`. */
+  guidelinesChanged(workspace: WorkspaceId | null): void;
   /** A person's message or a receipt of the agent was stored. */
   chatChanged(): void;
   /** The agent posted `message`, which also ends its writing in that place. `notice` names

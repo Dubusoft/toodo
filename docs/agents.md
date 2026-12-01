@@ -28,10 +28,14 @@ An agent gets two texts from Toodo:
 
 Both texts tell the agent to read the guidelines of a task's workspace before working on
 it: rules the owner sets, which the agent follows, and memories, durable lessons recorded
-for the workspace. `start_task` and `get_task` include them in `guidelines`, and
-`get_guidelines` with `workspace_id` lists them. An agent records a new lesson with
-`add_guideline` (kind `memory`, the default) and keeps memories current with
-`update_guideline` and `remove_guideline`; it leaves rules to the user.
+for the workspace. When it starts, the agent also reads the global guidelines, which apply
+to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` and
+`get_task` include the effective list in `guidelines` (the global ones, with
+`workspaceId: null`, and the workspace's own), and `get_guidelines` with `workspace_id`
+lists the same. An agent records a new lesson with `add_guideline` (kind `memory`, the
+default) and keeps memories current with `update_guideline` and `remove_guideline`; it
+leaves rules to the user. It can't add, change, or remove a global guideline: the owner
+edits those in Settings > Global guidelines.
 
 Rules both texts state, such as the task description format, how completion criteria are
 checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
@@ -92,7 +96,8 @@ that every fragment appears in both texts and that no placeholder is left.
    { "id": 42, "reason": "Picked up by the search lane", "refs": ["lane:search", "branch:feat/push-blockers"] }
    ```
 
-   The reply carries `guidelines`, the rules and memories of the task's workspace. Read
+   The reply carries `guidelines`, the global rules and memories and those of the task's
+   workspace. Read
    them before the first edit and follow every rule.
 
 3. A worker finds its task again with `current_task` and one of those refs, e.g.

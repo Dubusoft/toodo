@@ -21,6 +21,7 @@ export const settings = {
     "dori-setup": "Set up Dori",
     dori: "Dori",
     machines: "Machines & accounts",
+    guidelines: "Global guidelines",
     backups: "Backup & restore",
     trash: "Trash",
     about: "About",
@@ -152,6 +153,9 @@ export const settings = {
     removeNamed: (name: string) => `Remove ${name}`,
     queued: (name: string) => `${name} runs when Dori next checks its jobs.`,
     requestFailed: (status: number, detail: string) => `The scheduled jobs request failed: HTTP ${status}${detail}`,
+  },
+  guidelinesPanel: {
+    intro: "Rules and memory every workspace follows: agents read them with a workspace's own guidelines before working on any of its tasks. Agents can read them but not change them; you change them here.",
   },
   archivePanel: {
     intro: "Deleted workspaces and tasks wait here with their history and still count in reviews. Restore one to bring it back, or delete it permanently.",

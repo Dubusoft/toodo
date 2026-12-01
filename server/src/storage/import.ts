@@ -3,8 +3,8 @@
 // Workspaces and tasks with their history are added next to the data already here.
 // Imported rows get IDs after every ID this database has used, so nothing here changes;
 // references between imported rows move along. Devices, push subscriptions, connected
-// OAuth apps, settings, saved reviews, and the chat of the other database are not
-// imported: they belong to the server that kept them.
+// OAuth apps, settings, saved reviews, the chat, and the global guidelines of the other
+// database are not imported: they belong to the server that kept them.
 
 import type { Database } from "bun:sqlite";
 
@@ -28,10 +28,11 @@ const SOURCE = "import_source";
  */
 type Columns = Record<string, string | null>;
 
-/** The imported tables in the order they are inserted, with the columns not copied as they are. */
-export const IMPORTED_TABLES: readonly (readonly [string, Columns])[] = [
+/** The imported tables in the order they are inserted, with the columns not copied as they
+ * are and, for a table of which only some rows are imported, the condition they meet. */
+export const IMPORTED_TABLES: readonly (readonly [string, Columns, string?])[] = [
   ["workspaces", { id: "id + {w}" }],
-  ["workspace_guidelines", { id: null, workspace_id: "workspace_id + {w}" }],
+  ["workspace_guidelines", { id: null, workspace_id: "workspace_id + {w}" }, "workspace_id IS NOT NULL"],
   ["tasks", { id: "id + {t}", workspace_id: "workspace_id + {w}" }],
   ["task_dependencies", { task_id: "task_id + {t}", depends_on_id: "depends_on_id + {t}" }],
   ["commit_records", { task_id: "task_id + {t}" }],
@@ -94,11 +95,12 @@ function merge(db: Database): ImportSummary {
   const count = (table: string) =>
     db.query<{ n: number }, []>(`SELECT count(*) AS n FROM ${SOURCE}.${table}`).get()?.n ?? 0;
   const summary = { workspaces: count("workspaces"), tasks: count("tasks"), taskIdOffset: t };
-  for (const [table, columns] of IMPORTED_TABLES) {
+  for (const [table, columns, condition] of IMPORTED_TABLES) {
     const all = db
       .query<{ name: string }, [string]>("SELECT name FROM pragma_table_info(?)")
       .all(table)
       .map((row) => row.name);
+    const where = condition === undefined ? "" : ` WHERE ${condition}`;
     // Rows without an ID of their own get new ones in their original order.
     const order = all.includes("id") ? " ORDER BY id" : "";
     const names: string[] = [];
@@ -112,7 +114,7 @@ function merge(db: Database): ImportSummary {
       values.push(value.replaceAll("{w}", String(w)).replaceAll("{t}", String(t)));
     }
     db.run(
-      `INSERT INTO main.${table} (${names.join(", ")}) SELECT ${values.join(", ")} FROM ${SOURCE}.${table}${order}`,
+      `INSERT INTO main.${table} (${names.join(", ")}) SELECT ${values.join(", ")} FROM ${SOURCE}.${table}${where}${order}`,
     );
   }
   moveTaskRefs(db, t);

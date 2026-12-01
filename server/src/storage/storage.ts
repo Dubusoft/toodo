@@ -48,6 +48,8 @@ export class Storage {
   readonly addGuideline = guidelines.addGuideline.bind(null, this);
   readonly getGuideline = guidelines.getGuideline.bind(null, this);
   readonly listGuidelines = guidelines.listGuidelines.bind(null, this);
+  readonly listGlobalGuidelines = guidelines.listGlobalGuidelines.bind(null, this);
+  readonly listEffectiveGuidelines = guidelines.listEffectiveGuidelines.bind(null, this);
   readonly updateGuideline = guidelines.updateGuideline.bind(null, this);
   readonly deleteGuideline = guidelines.deleteGuideline.bind(null, this);
 

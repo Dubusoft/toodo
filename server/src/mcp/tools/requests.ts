@@ -3,6 +3,7 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import {
+  ArgumentError,
   aliased,
   bool,
   defaulted,
@@ -229,7 +230,23 @@ export const reviewReport = struct("ReviewReportRequest", {
 
 export const getTask = struct("GetTask", { id: required(i64) });
 
-export const getGuidelines = struct("GetGuidelines", { workspace_id: required(i64) });
+const guidelineScope = struct("GetGuidelines", {
+  scope: optional(variants("global")),
+  workspace_id: optional(i64),
+});
+
+/** Exactly one of `scope: "global"`, for the global guidelines, and `workspace_id`, for those
+ * a task of that workspace follows. */
+export const getGuidelines: Decoder<
+  { scope: "global"; workspace_id: null } | { scope: null; workspace_id: number }
+> = (value) => {
+  const read = guidelineScope(value);
+  if (read.scope !== null && read.workspace_id === null) return { scope: read.scope, workspace_id: null };
+  if (read.scope === null && read.workspace_id !== null) return { scope: null, workspace_id: read.workspace_id };
+  throw new ArgumentError(
+    `send exactly one of scope and workspace_id: call get_guidelines {"scope": "global"} for the global guidelines, or get_guidelines {"workspace_id": 1} with the workspaceId of your task for every guideline it follows`,
+  );
+};
 
 export const addGuideline = struct("AddGuideline", {
   workspace_id: required(i64),

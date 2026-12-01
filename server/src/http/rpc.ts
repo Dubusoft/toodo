@@ -92,6 +92,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "review_period",
   "list_archive",
   "list_guidelines",
+  "list_effective_guidelines",
   "review_report",
   "get_review_time_zone",
   "list_review_snapshots",
@@ -111,9 +112,10 @@ export function changesData(command: string): boolean {
   return !READ_COMMANDS.has(command) && command !== "mcp_server_info" && command !== "get_backup_status";
 }
 
-/** Announces a change of a guideline to connected clients, with its workspace. */
+/** Announces a change of a guideline to connected clients, with its workspace, or `null`
+ * for a global one. */
 function guidelineChanged(s: Services, guideline: B.Guideline): B.Guideline {
-  s.guidelinesChanged(workspaceId(guideline.workspaceId));
+  s.guidelinesChanged(guideline.workspaceId === null ? null : workspaceId(guideline.workspaceId));
   return guideline;
 }
 
@@ -162,8 +164,11 @@ const ENTRIES: readonly Entry[] = [
   def("purgeWorkspace", ["id:int"], (s, id) => workspaces.purgeWorkspace(s.storage, id)),
   def("listArchive", [], (s) => workspaces.listArchive(s.reader)),
   def("listGuidelines", ["workspaceId:int"], (s, id) => guidelines.listGuidelines(s.reader, id)),
+  def("listEffectiveGuidelines", ["workspaceId:int?"], (s, id) => guidelines.listEffectiveGuidelines(s.reader, id)),
   def("addGuideline", ["guideline:object:NewGuideline"], (s, g) =>
     guidelineChanged(s, guidelines.addGuideline(s.storage, g))),
+  def("addGlobalGuideline", ["guideline:object:NewGlobalGuideline"], (s, g) =>
+    guidelineChanged(s, guidelines.addGlobalGuideline(s.storage, g))),
   def("updateGuideline", ["guideline:object:GuidelineUpdate"], (s, g) =>
     guidelineChanged(s, guidelines.updateGuideline(s.storage, g))),
   def("deleteGuideline", ["id:int"], (s, id) => guidelineChanged(s, guidelines.deleteGuideline(s.storage, id))),
@@ -286,6 +291,10 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
   }, false),
   NewGuideline: struct("NewGuideline", {
     workspaceId: required(i64),
+    kind: required(guidelineKind),
+    body: required(string),
+  }, false),
+  NewGlobalGuideline: struct("NewGlobalGuideline", {
     kind: required(guidelineKind),
     body: required(string),
   }, false),

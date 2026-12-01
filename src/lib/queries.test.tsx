@@ -3,9 +3,23 @@ import { renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test } from "vitest";
 // First, so the queries below load the mocked bindings.
-import { mockedEvents } from "@/test/app";
+import { mocked, mockedEvents } from "@/test/app";
 import { appLanguageKey } from "@/lib/i18n";
-import { queryKeys, useServerEvents } from "@/lib/queries";
+import { queryKeys, useAddGuideline, useServerEvents } from "@/lib/queries";
+
+/** The lists of guidelines a client caches: the global one and two workspaces'. */
+const guidelineLists = [queryKeys.guidelines(null), queryKeys.guidelines(1), queryKeys.guidelines(2)];
+
+/** A client holding every list of `guidelineLists`, and which of them are invalidated now. */
+function guidelinesClient() {
+  const client = new QueryClient();
+  for (const key of guidelineLists) client.setQueryData(key, []);
+  const invalidated = () => guidelineLists.map((key) => client.getQueryState(key)?.isInvalidated);
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  return { invalidated, wrapper };
+}
 
 test("a tasks-changed event refetches the tasks, their links, the archive, and reviews", () => {
   const client = new QueryClient();
@@ -64,6 +78,44 @@ test("a chat-changed event refetches the chat and nothing else", () => {
 
   expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(true);
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+});
+
+test("a guidelines-changed event refetches its workspace's guidelines, and every list for a global one", () => {
+  const { invalidated, wrapper } = guidelinesClient();
+  for (const event of [
+    mockedEvents.tasksChanged,
+    mockedEvents.workspacesChanged,
+    mockedEvents.guidelinesChanged,
+    mockedEvents.chatChanged,
+    mockedEvents.appLanguageChanged,
+  ]) {
+    event.listen.mockResolvedValue(() => {});
+  }
+  renderHook(() => useServerEvents(), { wrapper });
+
+  const onGuidelinesChanged = mockedEvents.guidelinesChanged.listen.mock.lastCall?.[0];
+  onGuidelinesChanged?.({ event: "guidelines-changed", id: 1, payload: { workspaceId: 1 } });
+  expect(invalidated()).toEqual([false, true, false]);
+
+  onGuidelinesChanged?.({ event: "guidelines-changed", id: 2, payload: { workspaceId: null } });
+  expect(invalidated()).toEqual([true, true, true]);
+});
+
+test("a guideline added to a workspace refetches its list, and a global one every list", async () => {
+  const added = { kind: "rule" as const, createdAt: 1700000000, updatedAt: 1700000000 };
+  mocked.addGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 1, workspaceId: 2, body: "Run the tests." } });
+  mocked.addGlobalGuideline.mockResolvedValue({ status: "ok", data: { ...added, id: 2, workspaceId: null, body: "Write English." } });
+  const { invalidated, wrapper } = guidelinesClient();
+  const { result } = renderHook(() => useAddGuideline(), { wrapper });
+
+  await result.current.mutateAsync({ workspaceId: 2, kind: "rule", body: "Run the tests." });
+  expect(mocked.addGuideline).toHaveBeenLastCalledWith({ workspaceId: 2, kind: "rule", body: "Run the tests." });
+  expect(mocked.addGlobalGuideline).not.toHaveBeenCalled();
+  expect(invalidated()).toEqual([false, false, true]);
+
+  await result.current.mutateAsync({ workspaceId: null, kind: "rule", body: "Write English." });
+  expect(mocked.addGlobalGuideline).toHaveBeenLastCalledWith({ kind: "rule", body: "Write English." });
+  expect(invalidated()).toEqual([true, true, true]);
 });
 
 test("an app-language-changed event takes each language set elsewhere", () => {

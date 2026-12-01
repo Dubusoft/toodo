@@ -115,6 +115,21 @@ export const MIGRATIONS: readonly string[] = [
        WHERE substr(label, 1, length(label) - 5) = kind.column1
           OR substr(label, 1, length(label) - 5) GLOB kind.column1 || ' on *'
           OR substr(label, 1, length(label) - 5) GLOB '*의 ' || kind.column1);`,
+  // 65: a guideline without a workspace is a global one, which every workspace follows. The
+  // table is rebuilt to drop NOT NULL from workspace_id; each guideline keeps its id and times.
+  `CREATE TABLE workspace_guidelines_new (
+     id INTEGER PRIMARY KEY,
+     workspace_id INTEGER REFERENCES workspaces (id) ON DELETE CASCADE,
+     kind TEXT NOT NULL CHECK (kind IN ('rule', 'memory')),
+     body TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   );
+   INSERT INTO workspace_guidelines_new (id, workspace_id, kind, body, created_at, updated_at)
+   SELECT id, workspace_id, kind, body, created_at, updated_at FROM workspace_guidelines;
+   DROP TABLE workspace_guidelines;
+   ALTER TABLE workspace_guidelines_new RENAME TO workspace_guidelines;
+   CREATE INDEX workspace_guidelines_workspace_id ON workspace_guidelines (workspace_id);`,
 ];
 
 /** The schema version this server reads and writes. */

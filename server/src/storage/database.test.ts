@@ -335,6 +335,72 @@ describe("schema creation and migrations", () => {
     db.close();
   });
 
+  /** What the schema says of workspace_guidelines: whether workspace_id may be null, its
+   * foreign key, and its index. */
+  function guidelineTable(db: Database) {
+    return {
+      nullable: db.query("SELECT \"notnull\" FROM pragma_table_info('workspace_guidelines') WHERE name = 'workspace_id'").get(),
+      references: db.query("SELECT \"table\", \"from\", \"to\", on_delete FROM pragma_foreign_key_list('workspace_guidelines')").all(),
+      indexes: db.query("SELECT name FROM pragma_index_list('workspace_guidelines') WHERE origin = 'c'").all(),
+    };
+  }
+
+  const GUIDELINE_TABLE = {
+    nullable: { notnull: 0 },
+    references: [{ table: "workspaces", from: "workspace_id", to: "id", on_delete: "CASCADE" }],
+    indexes: [{ name: "workspace_guidelines_workspace_id" }],
+  };
+
+  test("version 65 lets a guideline go without a workspace and keeps every guideline of a version 64 database", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 8));
+    expect(schemaVersion(old)).toBe(64);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'toodo'), (2, 'site')");
+    old.run(
+      `INSERT INTO workspace_guidelines (id, workspace_id, kind, body, created_at, updated_at) VALUES
+         (3, 1, 'rule', 'Write English', 10, 20), (7, 2, 'memory', 'CI is slow', 30, 40), (8, 1, 'memory', 'Use bun', 50, 50)`,
+    );
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT id, workspace_id, kind, body, created_at, updated_at FROM workspace_guidelines ORDER BY id").all()).toEqual([
+        { id: 3, workspace_id: 1, kind: "rule", body: "Write English", created_at: 10, updated_at: 20 },
+        { id: 7, workspace_id: 2, kind: "memory", body: "CI is slow", created_at: 30, updated_at: 40 },
+        { id: 8, workspace_id: 1, kind: "memory", body: "Use bun", created_at: 50, updated_at: 50 },
+      ]);
+      expect(guidelineTable(db)).toEqual(GUIDELINE_TABLE);
+      // A global guideline has no workspace; a guideline of a missing workspace or an unknown kind is refused.
+      db.run("INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES (NULL, 'rule', 'Be brief', 60, 60)");
+      expect(() => db.run("INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES (99, 'rule', 'Orphan', 0, 0)"))
+        .toThrow("FOREIGN KEY constraint failed");
+      expect(() => db.run("INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES (1, 'note', 'x', 0, 0)"))
+        .toThrow("CHECK constraint failed");
+      // Deleting a workspace deletes its guidelines and leaves the global ones.
+      db.run("DELETE FROM workspaces WHERE id = 1");
+      expect(db.query("SELECT id, workspace_id FROM workspace_guidelines ORDER BY id").all()).toEqual([
+        { id: 7, workspace_id: 2 },
+        { id: 9, workspace_id: null },
+      ]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("a new database has guidelines without a workspace", () => {
+    createNewDatabase(path, 0);
+    const { writer, close } = openConnections(path);
+    try {
+      expect(guidelineTable(writer)).toEqual(GUIDELINE_TABLE);
+      writer.run("INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at) VALUES (NULL, 'memory', 'Global', 0, 0)");
+      expect(writer.query("SELECT workspace_id FROM workspace_guidelines").all()).toEqual([{ workspace_id: null }]);
+    } finally {
+      close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>
