@@ -443,7 +443,11 @@ committed. When the hub receives `seq`:
 - `seq <= eventAck`: a duplicate. Nothing is committed and the current `eventAck` is acked again.
 - `seq == eventAck + 1`: the event is committed under the journal id `runner:<label>:<seq>`, then `eventAck` is
   persisted, then the ack goes out. An id already in the journal counts as committed.
-- `seq > eventAck + 1`: a gap. Nothing is committed, the unchanged `eventAck` is acked, and the supervisor logs
+- `eventAck == 0` (a label the hub sees for the first time, or one whose row `dori runner remove` dropped): the first
+  frame is committed whatever its `seq` and `eventAck` becomes that `seq`, because the runner replays its unacked rows
+  in order and anything below was acked earlier. The hello that creates the row also starts the label's `cmdSeq` at
+  the hello's `cmdAck`, so new commands never reuse a `cmdSeq` the runner already recorded.
+- `seq > eventAck + 1` (with `eventAck` above 0): a gap. Nothing is committed, the unchanged `eventAck` is acked, and the supervisor logs
   `RUNNER_EVENT_GAP runner=<label> seq=<n> eventAck=<n>` and closes the connection. Only a hello replays from
   `eventAck`, so a gap left open would hold back every later event, `cmd.result` included, for as long as the
   connection lives; the runner reconnects with its backoff and the replay fills it.
