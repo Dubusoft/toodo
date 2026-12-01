@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { HANDLE_PATTERN, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import type { AccountReply, AccountSessionReply, ConnectApproveReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
+import { hash } from "./crypto.ts";
 import { handleBase } from "./handles.ts";
 import { admin, fixture, migrations, origin } from "./test-fixture.ts";
 
@@ -34,9 +35,11 @@ const accountPage = `${origin}/account/`;
 const appLink = (hostId: string, app: string = RELAY_APPS.latest) =>
   new RegExp(`^${app.replaceAll(".", "\\.")}/#host=${hostId}&grant=[0-9a-f]{64}$`);
 
-/** The name of the handle the account holds. */
+/** The name of the handle the account holds, read from the database: the account's replies do not carry it. */
 async function handleOf(f: Fixture, cookie: Record<string, string>): Promise<string> {
-  const [held] = (await accountOf(f, cookie)).handles;
+  const token = /__Host-toodo_session=([0-9a-f]{64})/.exec(cookie.Cookie ?? "")?.[1] ?? "";
+  const held = f.db.query("SELECT handle FROM handles JOIN sessions USING (user_id) WHERE token_hash = ?")
+    .get(await hash(token)) as { readonly handle: string } | null;
   if (!held) throw new Error("Expected the account to hold a handle");
   return held.handle;
 }
@@ -80,9 +83,9 @@ test("Google sign-in creates an account with a protected session, which logout r
   const assigned = await accountOf(f, cookie);
   expect(assigned).toEqual({
     identities: [{ provider: "google", email: "owner@example.com", name: "Owner" }],
-    handles: [{ handle: "owner", hostname: "owner.toodo.dev",
-      status: "active", enabled: false, machine: null, machines: [], online: false }],
+    remote: { status: "active", enabled: false, machine: null, machines: [], online: false },
   });
+  expect(await handleOf(f, cookie)).toBe("owner");
   expect((await f.post("/account/logout", undefined, cookie)).headers.get("Set-Cookie")).toContain("Max-Age=0");
   expect((await f.request("/account", { headers: cookie })).status).toBe(401);
   const again = await f.signIn();
@@ -115,7 +118,7 @@ test("the session endpoint answers signed out too and lists only configured prov
   const cookie = await f.signUp();
   expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>()).toEqual({
     account: { identities: [{ provider: "google", email: "owner@example.com", name: null }],
-      handles: [expect.objectContaining({ handle: "owner" })] },
+      remote: expect.objectContaining({ status: "active" }) },
     providers: ["google", "apple"],
   });
   expect(await (await f.request("/account/session", { headers: { Cookie: `__Host-toodo_session=${"0".repeat(64)}` } })).json())
@@ -135,8 +138,9 @@ test("Apple signs in with a signed client secret, keeps the first name it sends,
   const later = await f.signIn(relay);
   expect(await accountOf(f, later.cookie ?? {})).toEqual({
     identities: [{ provider: "apple", email: relay.email, name: "Ada Lovelace" }],
-    handles: [expect.objectContaining({ handle: "x7k2" })],
+    remote: expect.objectContaining({ status: "active" }),
   });
+  expect(await handleOf(f, later.cookie ?? {})).toBe("x7k2");
 });
 
 test("the same email from another provider makes a separate account, and an unverified email is not kept", async () => {
@@ -150,8 +154,8 @@ test("the same email from another provider makes a separate account, and an unve
   expect([first, second]).toEqual(["shared", expect.stringMatching(/^shared-[a-z0-9]{4}$/)]);
   expect(first).not.toBe(second);
   const unverified = await f.signIn({ subject: "g-2", email: "someone@example.com", verified: false });
-  expect(await accountOf(f, unverified.cookie ?? {})).toMatchObject({ identities: [{ provider: "google", email: null }],
-    handles: [{ handle: expect.stringMatching(/^toodo-[a-z0-9]{4}$/) }] });
+  expect(await accountOf(f, unverified.cookie ?? {})).toMatchObject({ identities: [{ provider: "google", email: null }] });
+  expect(await handleOf(f, unverified.cookie ?? {})).toMatch(/^toodo-[a-z0-9]{4}$/);
 });
 
 test("a signed-in account connects another provider only on request and always keeps one to sign in with", async () => {
@@ -330,8 +334,8 @@ test("Open Toodo lands where a sign-in does, and a browser without a session sig
   using f = fixture();
   const signIn = `${origin}/account/?mode=signin`;
   expect(await opens(f, {})).toBe(signIn);
-  const { cookie, handle, auth } = await machine(f);
-  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ handle, machine: "Workshop", online: false }] });
+  const { cookie, auth } = await machine(f);
+  expect(await accountOf(f, cookie)).toMatchObject({ remote: { machine: "Workshop", online: false } });
   expect(await opens(f, cookie)).toBe(accountPage);
   expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
@@ -342,7 +346,7 @@ test("Open Toodo lands where a sign-in does, and a browser without a session sig
   expect((await f.post("/remote/disable", undefined, auth)).status).toBe(200);
   expect(await opens(f, cookie)).toBe(accountPage);
   expect(await (await f.request("/account/session", { headers: cookie })).json<AccountSessionReply>())
-    .toMatchObject({ account: { handles: [{ online: false }] } });
+    .toMatchObject({ account: { remote: { online: false } } });
   expect(await opens(f, { Cookie: `__Host-toodo_session=${"0".repeat(64)}` })).toBe(signIn);
   expect((await f.post("/account/logout", undefined, cookie)).status).toBe(200);
   expect(await opens(f, cookie)).toBe(signIn);
@@ -379,7 +383,7 @@ test("cross-origin cookie writes and oversized or malformed inputs are refused",
   expect((await f.post("/account/logout", undefined, { ...cookie, Origin: "null" })).status).toBe(403);
   expect((await f.post("/connect", { machine: "a".repeat(4096) })).status).toBe(400);
   expect((await f.post("/connect", ["Workshop"])).status).toBe(400);
-  expect(await accountOf(f, cookie)).toMatchObject({ handles: [{ machine: null }] });
+  expect(await accountOf(f, cookie)).toMatchObject({ remote: { machine: null } });
 });
 
 test.each([
@@ -405,16 +409,17 @@ test("sign-in assigns the bare name, suffixes it only on a collision, and approv
     // A later sign-in keeps the handle, and a link to another provider does not add one.
     const again = (await f.signIn({ subject: "g-ada", email: "ada@example.com" })).cookie ?? {};
     await f.signIn({ provider: "apple", subject: "a-owner" }, { cookie: again, fields: { intent: "link" } });
-    expect((await accountOf(f, again)).handles.map(held => held.handle)).toEqual(["ada"]);
+    expect(await handleOf(f, again)).toBe("ada");
 
-    for (const name of ["a--b", "www"]) {
-      expect((await f.request(`/handles/${name}`, { method: "DELETE", headers: owner })).status).toBe(400);
-    }
-    expect((await f.request("/handles/ada", { method: "DELETE", headers: owner })).status).toBe(200);
-    expect((await accountOf(f, owner)).handles).toEqual([]);
-    // The released name stays quarantined, so approving a machine assigns another one.
+    // The account page no longer releases a handle.
+    expect((await f.request("/handles/ada", { method: "DELETE", headers: owner })).status).toBe(404);
+    // One released before that stays quarantined, so approving a machine assigns another one.
+    f.db.run("UPDATE handles SET user_id = NULL, status = 'released', enabled = 0, quarantine_until = ? WHERE handle = 'ada'",
+      [f.now() + 30 * 86400]);
+    expect((await accountOf(f, owner)).remote).toBeNull();
     await authorize(f, owner);
-    expect(await accountOf(f, owner)).toMatchObject({ handles: [{ handle: "ada-cccc", machine: "Workshop" }] });
+    expect(await accountOf(f, owner)).toMatchObject({ remote: { machine: "Workshop" } });
+    expect(await handleOf(f, owner)).toBe("ada-cccc");
     f.advance(30 * 86400);
     const later = (await f.signIn({ subject: "g-ada-2", email: "ada@example.com" })).cookie ?? {};
     expect(await handleOf(f, later)).toBe("ada");
@@ -446,7 +451,7 @@ test("device approval discloses the token only once even when two polls race", a
   expect(issued).toMatchObject({ handle, hostname: `${handle}.toodo.dev`, machineToken: expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(await (await get()).json()).toEqual({ status: "expired" });
   const account = await (await f.request("/account", { headers: cookie })).json<AccountReply>();
-  expect(account.handles[0]?.machines.map(machine => machine.id)).toEqual([machineId]);
+  expect(account.remote?.machines.map(machine => machine.id)).toEqual([machineId]);
 });
 
 test("denied and expired device requests cannot be approved", async () => {
@@ -496,21 +501,19 @@ test("a sign-in opens a machine at the app it named when it turned remote access
   expect(await opens(f, cookie)).toMatch(appLink(hostA));
 });
 
-test.each(["disable", "forget", "release", "suspend"] as const)("%s turns remote access off", async action => {
+test.each(["disable", "forget", "suspend"] as const)("%s turns remote access off", async action => {
   using f = fixture();
   const { cookie, handle, auth } = await machine(f);
   expect((await f.post("/remote/enable", {}, auth)).status).toBe(200);
   expect((await f.post("/relay/host", { hostId: hostA }, auth)).status).toBe(200);
   expect(await opens(f, cookie)).toMatch(appLink(hostA));
-  const response = await (action === "release"
-    ? f.request(`/handles/${handle}`, { method: "DELETE", headers: cookie })
-    : action === "suspend"
+  const response = await (action === "suspend"
     ? f.post(`/admin/handles/${handle}/suspend`, { reason: "Abuse report" }, adminHeader)
     : f.post(`/remote/${action}`, undefined, auth));
   expect(response.status).toBe(200);
   expect(await opens(f, cookie)).toBe(accountPage);
   const remote = await f.request("/remote", { headers: auth });
-  if (action === "forget" || action === "release") {
+  if (action === "forget") {
     expect(remote.status).toBe(401);
   } else {
     expect(await remote.json()).toMatchObject({ enabled: false, status: action === "suspend" ? "suspended" : "active" });
@@ -563,9 +566,9 @@ test("a second machine links next to the first: both keep their tokens and only 
     { id: expect.any(Number), name: "Workshop", hostId: hostB, primary: false, self: true },
   ] });
   expect((await f.request("/relay/machines", { headers: { Authorization: `Bearer ${"0".repeat(64)}` } })).status).toBe(401);
-  expect((await accountOf(f, cookie)).handles).toMatchObject([{ machine: "Workshop", online: true, machines: [
+  expect((await accountOf(f, cookie)).remote).toMatchObject({ machine: "Workshop", online: true, machines: [
     { name: "Workshop", hostId: hostA, primary: true }, { name: "Workshop", hostId: hostB, primary: false },
-  ] }]);
+  ] });
 });
 
 test("a host id moves to the machine that last proved it", async () => {
@@ -574,7 +577,7 @@ test("a host id moves to the machine that last proved it", async () => {
   const second = await authorize(f, cookie);
   await f.post("/relay/host", { hostId: hostA }, first);
   await f.post("/relay/host", { hostId: hostA }, second);
-  expect((await accountOf(f, cookie)).handles[0]?.machines.map(linked => linked.hostId)).toEqual([null, hostA]);
+  expect((await accountOf(f, cookie)).remote?.machines.map(linked => linked.hostId)).toEqual([null, hostA]);
 });
 
 test("forgetting the primary machine turns remote access off and the next machine becomes the primary", async () => {
@@ -599,7 +602,7 @@ test("the owner makes another machine the primary or removes one, and no one els
   const second = await authorize(f, cookie);
   await f.post("/relay/host", { hostId: hostA }, first);
   await f.post("/relay/host", { hostId: hostB }, second);
-  const [primary, other] = (await accountOf(f, cookie)).handles[0]?.machines ?? [];
+  const [primary, other] = (await accountOf(f, cookie)).remote?.machines ?? [];
   const stranger = await f.signUp("stranger");
   expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, stranger)).status).toBe(404);
   expect((await f.request(`/account/machines/${other?.id}`, { method: "DELETE", headers: stranger })).status).toBe(404);
@@ -609,7 +612,7 @@ test("the owner makes another machine the primary or removes one, and no one els
   expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: true });
   expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
   expect((await f.request("/remote", { headers: first })).status).toBe(401);
-  expect((await accountOf(f, cookie)).handles[0]?.machines).toEqual([{ id: other?.id ?? -1, name: "Workshop", hostId: hostB, primary: true }]);
+  expect((await accountOf(f, cookie)).remote?.machines).toEqual([{ id: other?.id ?? -1, name: "Workshop", hostId: hostB, primary: true }]);
   expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(404);
 });
 
@@ -621,15 +624,15 @@ test("a handle links at most 16 machines, and an approval whose token was never 
   const full = await f.post("/connect/approve", { userCode: refused.userCode }, cookie);
   expect(full.status).toBe(409);
   expect(await full.json()).toMatchObject({ error: "conflict" });
-  const [, oldest] = (await accountOf(f, cookie)).handles[0]?.machines ?? [];
+  const [, oldest] = (await accountOf(f, cookie)).remote?.machines ?? [];
   expect((await f.request(`/account/machines/${oldest?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
   // Approved but never collected: once its request expires the slot is free again.
   const abandoned = await device(f);
   expect((await f.post("/connect/approve", { userCode: abandoned.userCode }, cookie)).status).toBe(200);
-  expect((await accountOf(f, cookie)).handles[0]?.machines).toHaveLength(15);
+  expect((await accountOf(f, cookie)).remote?.machines).toHaveLength(15);
   f.advance(600);
   await authorize(f, cookie);
-  expect((await accountOf(f, cookie)).handles[0]?.machines).toHaveLength(16);
+  expect((await accountOf(f, cookie)).remote?.machines).toHaveLength(16);
 });
 
 test("admin authentication rejects invalid tokens and limits failures", async () => {
@@ -652,7 +655,7 @@ test("the install command's link code approves the machine that connects with it
   expect(started.status).toBe(200);
   const { deviceCode } = await started.json<ConnectRequest>();
   expect(await (await f.post("/connect/token", { deviceCode })).json<ConnectPollReply>()).toMatchObject({ status: "approved", handle });
-  expect((await accountOf(f, cookie)).handles[0]?.machines).toEqual([expect.objectContaining({ name: "Workshop", primary: true })]);
+  expect((await accountOf(f, cookie)).remote?.machines).toEqual([expect.objectContaining({ name: "Workshop", primary: true })]);
   expect((await f.post("/connect", { machine: "Another", linkCode: code })).status).toBe(401);
   const late = await linkCode();
   f.advance(3600);
@@ -669,7 +672,7 @@ test("a linked machine's link code links another machine to the same handle with
   const started = await f.post("/connect", { machine: "runner", linkCode });
   const { deviceCode } = await started.json<ConnectRequest>();
   expect(await (await f.post("/connect/token", { deviceCode })).json<ConnectPollReply>()).toMatchObject({ status: "approved", handle });
-  expect((await accountOf(f, cookie)).handles[0]?.machines).toEqual([
+  expect((await accountOf(f, cookie)).remote?.machines).toEqual([
     expect.objectContaining({ name: "Workshop", primary: true }), expect.objectContaining({ name: "runner", primary: false }),
   ]);
   expect((await f.post("/relay/link-code", undefined, { Authorization: `Bearer ${"0".repeat(64)}` })).status).toBe(401);

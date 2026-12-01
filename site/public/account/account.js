@@ -1,6 +1,5 @@
 import { api, canonical, deviceCode, element, notice, run, validCode } from "/remote-access.js";
 
-const dialog = element("release-dialog");
 const connect = new URL("/connect/", location.origin);
 if (validCode) connect.searchParams.set("code", deviceCode);
 element("connect-link").href = connect.href;
@@ -28,7 +27,7 @@ function showSignIn() {
   element("title").textContent = signup ? "Create your Toodo account" : "Sign in to Toodo";
   element("lede").textContent = signup
     ? "Sign up with your Google or Apple account. Toodo keeps no password."
-    : "Sign in to manage the public address your machine uses for remote access.";
+    : "Sign in to manage the machines you reach through remote access.";
   element("auth-title").textContent = signup ? "Sign up" : "Sign in";
   element("auth-help").textContent = signup
     ? "Your first sign-in creates the account. Each Google or Apple account makes its own Toodo account."
@@ -121,36 +120,34 @@ function show() {
   }
   element("title").textContent = "Your account";
   element("lede").textContent = "Manage the machines your account reaches through remote access.";
-  const handle = account.handles[0] ?? null;
+  const remote = account.remote;
   const first = account.identities[0];
   element("signed-in").textContent = first
     ? `Signed in with ${names[first.provider]}${first.email ? ` as ${first.email}` : ""}.`
     : "Signed in.";
-  element("no-handle").hidden = Boolean(handle);
-  element("handle-details").hidden = !handle;
-  if (handle) {
-    element("handle").textContent = handle.handle;
-    element("state").textContent = handle.status === "suspended" ? "Suspended" : handle.enabled ? "Remote access on" : "Remote access off";
-    element("machine").textContent = handle.machine ?? "No machine connected";
-    element("machines").replaceChildren(...handle.machines.map(machineItem));
+  element("remote-details").hidden = !remote;
+  if (remote) {
+    element("state").textContent = remote.status === "suspended" ? "Suspended" : remote.enabled ? "Remote access on" : "Remote access off";
+    element("machine").textContent = remote.machine ?? "No machine connected";
+    element("machines").replaceChildren(...remote.machines.map(machineItem));
   }
   element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
-  const host = handle?.online ? handle.machines.find(machine => machine.primary)?.hostId : null;
+  const host = remote?.online ? remote.machines.find(machine => machine.primary)?.hostId : null;
   element("open-link").hidden = !host;
   if (host) element("open-link").href = `/api/v1/account/open?host=${host}`;
-  showSetup(handle);
+  showSetup(remote);
 }
 
-// The one command that brings the handle online, shown until it answers: it installs Toodo where it is missing and
-// links the machine to this account with a link code.
-function showSetup(handle) {
+// The one command that brings the account's machine online, shown until it answers: it installs Toodo where it is
+// missing and links the machine to this account with a link code.
+function showSetup(remote) {
   const setup = element("setup");
-  setup.hidden = !account || Boolean(handle?.online);
+  setup.hidden = !account || Boolean(remote?.online);
   clearTimeout(setupCheck);
   if (setup.hidden) return;
-  element("setup-title").textContent = handle?.machine ? "Bring your machine online" : "Connect your machine";
-  element("setup-intro").textContent = handle?.machine
-    ? `${handle.machine} is linked, but it is not reachable through the relay. Check that Toodo is running there, then run this command on it again.`
+  element("setup-title").textContent = remote?.machine ? "Bring your machine online" : "Connect your machine";
+  element("setup-intro").textContent = remote?.machine
+    ? `${remote.machine} is linked, but it is not reachable through the relay. Check that Toodo is running there, then run this command on it again.`
     : "No machine is linked to this account yet. One command installs Toodo and links it.";
   if (!link || link.expiresAt <= Date.now() / 1000) void run(newLink);
   setupCheck = setTimeout(() => void checkSetup(), SETUP_CHECK_MS);
@@ -172,11 +169,11 @@ async function checkSetup() {
     setupCheck = setTimeout(() => void checkSetup(), SETUP_CHECK_MS);
     return;
   }
-  if (account?.handles[0]?.online) {
+  if (account?.remote?.online) {
     show();
     notice("Your machine is online. Open your Toodo, or sign in to this account on any device.");
   } else if (account) {
-    showSetup(account.handles[0] ?? null);
+    showSetup(account.remote);
   } else {
     show();
   }
@@ -193,20 +190,6 @@ async function load() {
   show();
 }
 
-element("release").addEventListener("click", () => {
-  dialog.returnValue = "";
-  dialog.showModal();
-});
-dialog.addEventListener("close", () => {
-  const handle = account?.handles[0];
-  if (dialog.returnValue !== "release" || !handle) return;
-  void run(async () => {
-    await api(`/handles/${encodeURIComponent(handle.handle)}`, "DELETE");
-    account = { ...account, handles: [] };
-    show();
-    notice("Handle released. The address is quarantined for 30 days. Approving a machine assigns a new one.");
-  });
-});
 element("logout").addEventListener("click", () => void run(async () => {
   await api("/account/logout", "POST");
   account = null;

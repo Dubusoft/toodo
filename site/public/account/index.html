@@ -53,12 +53,10 @@
         <p class="setup-expiry"><span id="install-expiry"></span> <button class="btn btn--ghost" id="new-link" type="button">Show a new command</button></p>
       </section>
       <div class="card access-card" hidden id="account">
-        <h2>Your handle</h2>
+        <h2>Remote access</h2>
         <p id="signed-in"></p>
-        <p id="no-handle" hidden>No handle yet. Toodo assigns one when you link a machine.</p>
-        <section id="handle-details" aria-label="Handle details" hidden>
+        <section id="remote-details" aria-label="Remote access details" hidden>
           <dl>
-            <dt>Handle</dt><dd id="handle"></dd>
             <dt>Status</dt><dd id="state"></dd>
             <dt>Served by</dt><dd id="machine"></dd>
           </dl>
@@ -67,7 +65,6 @@
             <p class="machines-help">Every machine you approve stays linked and reaches you through the relay. Signing in here opens one of them.</p>
             <ul id="machines"></ul>
           </section>
-          <button class="btn btn--ghost danger" id="release" type="button">Release handle…</button>
         </section>
         <section class="sign-in-methods" aria-labelledby="methods-title">
           <h3 id="methods-title">Sign-in methods</h3>
@@ -79,14 +76,6 @@
           <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
         </div>
       </div>
-      <dialog id="release-dialog" class="card access-card" aria-labelledby="release-title">
-        <h2 id="release-title">Release this handle?</h2>
-        <p>Remote access will stop and every machine will be signed out. No one can take this handle for 30 days.</p>
-        <form method="dialog" class="access-actions">
-          <button class="btn btn--ghost" autofocus value="cancel">Cancel</button>
-          <button class="btn btn--ghost danger" value="release">Release handle</button>
-        </form>
-      </dialog>
       <p class="access-legal"><a href="/privacy/">Privacy</a></p>
     </main>
   </div>

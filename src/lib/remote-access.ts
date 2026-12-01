@@ -106,20 +106,23 @@ export const SIGN_IN_PROVIDERS = ["google", "apple"] as const;
 export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 /** A provider account that signs an account in; `email` only when the provider verified it. */
 export type AccountIdentity = { readonly provider: SignInProvider; readonly email: string | null; readonly name: string | null };
-export type AccountHandle = RemoteStatus & {
+/** The account's remote access as its own page shows it: no name, only the state and the machines. */
+export type AccountRemote = {
+  readonly status: HandleStatus;
+  /** Whether remote access is on. */
+  readonly enabled: boolean;
   /** The primary machine's name. */
   readonly machine: string | null;
   readonly machines: readonly LinkedMachine[];
   /** Whether a sign-in opens a host now: remote access is on and the primary machine has uplinked. */
   readonly online: boolean;
 };
-export type AccountReply = { readonly identities: readonly AccountIdentity[]; readonly handles: readonly AccountHandle[] };
+/** `remote` is null for an account that holds no machine links yet (approving a machine gives it some). */
+export type AccountReply = { readonly identities: readonly AccountIdentity[]; readonly remote: AccountRemote | null };
 /** `GET /api/v1/account/session`: the signed-in account, if any, and the providers this service offers. */
 export type AccountSessionReply = { readonly account: AccountReply | null; readonly providers: readonly SignInProvider[] };
-export type ReserveHandleRequest = { readonly handle: string };
 export type ConnectDetails = { readonly machine: string; readonly expiresAt: number };
 export type ConnectDeny = { readonly userCode: string };
-export type ConnectApprove = ConnectDeny & { readonly handle: string };
 /** `POST /api/v1/connect/approve`: the {@link LinkedMachine} `id` the approval links, whose `hostId` shows once it uplinks. */
 export type ConnectApproveReply = { readonly machineId: number };
 export type SuspendRequest = { readonly reason: string };
