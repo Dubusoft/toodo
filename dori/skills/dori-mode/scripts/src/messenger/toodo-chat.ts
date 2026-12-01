@@ -213,6 +213,9 @@ const inboundFiles = (files: readonly ToodoSavedFile[]): string =>
     return ` [attachment name=${f.attachment.name.replace(/[\s\]]+/g, "_")} type=${f.attachment.contentType} ${where}]`;
   }).join("");
 
+/** The journal id of a chat message's INBOUND event. */
+export const toodoChatEventId = (message: number): string => `toodo-chat:${message}`;
+
 /**
  * The journal event of an owner's chat message: `INBOUND <ref> <id> owner <text>`, with its
  * attached files as saved (saveToodoAttachments). The id `toodo-chat:<id>` differs from the removed Toodo Lead chat's
@@ -220,7 +223,7 @@ const inboundFiles = (files: readonly ToodoSavedFile[]): string =>
  */
 export const toodoInbound = (m: ToodoChatMessage, files: readonly ToodoSavedFile[] = []): { readonly id: string; readonly line: string } => {
   const text = m.body.replace(/\s+/g, " ").trim();
-  return { id: `toodo-chat:${m.id}`, line: `INBOUND ${toodoRef(m.place)} ${m.id} owner ${text || "(no text)"}${inboundFiles(files)}` };
+  return { id: toodoChatEventId(m.id), line: `INBOUND ${toodoRef(m.place)} ${m.id} owner ${text || "(no text)"}${inboundFiles(files)}` };
 };
 
 /** How often the pending messages are read without an event, for a `chat-changed` event the stream missed. */
