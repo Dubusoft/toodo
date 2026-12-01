@@ -46,4 +46,7 @@ test("Guidelines use camel case keys and snake case kinds", () => {
     id: guidelineId(7), workspaceId: workspaceId(3), kind: "rule" as const, body: "Rule", createdAt: 1, updatedAt: 2,
   };
   expect(guideline(stored)).toEqual({ id: 7, workspaceId: 3, kind: "rule", body: "Rule", createdAt: 1, updatedAt: 2 });
+  expect(guideline({ ...stored, workspaceId: null })).toEqual({
+    id: 7, workspaceId: null, kind: "rule", body: "Rule", createdAt: 1, updatedAt: 2,
+  });
 });

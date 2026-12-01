@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { guideline } from "../../commands/types.ts";
 import { taskId } from "../../domain/model.ts";
 import { memoryStorage } from "../../storage/storage-fixtures.ts";
 import { taskDetails } from "./queries.ts";
@@ -6,7 +7,7 @@ import * as R from "./requests.ts";
 import { createTaskIn, storageWithWorkspace, toolFailure } from "./tool-fixtures.ts";
 import {
   addGuideline, archiveWorkspace, createWorkspace, getGuidelines, listWorkspaces,
-  removeGuideline, updateGuideline, updateWorkspace,
+  removeGuideline, taskGuidelines, updateGuideline, updateWorkspace,
 } from "./workspaces.ts";
 
 test("Workspace metadata updates keep omitted fields and clear nulls", () => {
@@ -62,6 +63,37 @@ test("Archiving a workspace requires confirmation and no active work", () => {
   expect(again.message).toContain("list_workspaces");
 });
 
+test("Tasks read the global guidelines with their workspace's, which agents cannot change", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const task = createTaskIn(storage, ws.id)("Add login");
+  const local = addGuideline(storage, R.addGuideline({ workspace_id: ws.id, kind: "rule", body: "Write English" }));
+  const global = guideline(storage.addGuideline({ workspaceId: null, kind: "rule", body: "Never push to main" }));
+  const globalMemory = guideline(storage.addGuideline({ workspaceId: null, kind: "memory", body: "CI is slow" }));
+
+  expect(getGuidelines(storage, R.getGuidelines({ scope: "global" }))).toEqual({
+    workspace: null, guidelines: [global, globalMemory],
+  });
+  const effective = getGuidelines(storage, R.getGuidelines({ workspace_id: ws.id }));
+  expect(effective).toEqual({ workspace: { id: ws.id, name: "toodo" }, guidelines: [global, local, globalMemory] });
+  expect(taskDetails(storage, task.id).guidelines).toEqual(effective.guidelines);
+
+  // Agents change only the guidelines of a workspace, however they come by a global id.
+  for (const run of [
+    () => updateGuideline(storage, R.updateGuideline({ id: global.id, body: "Push anywhere" })),
+    () => removeGuideline(storage, R.removeGuideline({ id: global.id })),
+  ]) {
+    const error = toolFailure(run);
+    expect(error.code).toBe("rejected");
+    expect(error.message).toContain("Settings > Global guidelines");
+    expect(error.message).toContain("add_guideline");
+  }
+  expect(storage.listGlobalGuidelines().map(guideline)).toEqual([global, globalMemory]);
+
+  // Once the workspace is archived, its tasks still carry the global guidelines.
+  storage.archiveWorkspace(ws.id);
+  expect(taskGuidelines(storage, ws.id)).toEqual([global, globalMemory]);
+});
+
 test("Guidelines round trip and get_task includes them", () => {
   const { storage, ws } = storageWithWorkspace();
   const task = createTaskIn(storage, ws.id)("Add login");
@@ -73,7 +105,7 @@ test("Guidelines round trip and get_task includes them", () => {
   expect([updated.kind, updated.body]).toEqual(["rule", "Ask before migrating"]);
 
   const listed = getGuidelines(storage, R.getGuidelines({ workspace_id: ws.id }));
-  expect(listed.workspace.name).toBe("toodo");
+  expect(listed.workspace?.name).toBe("toodo");
   expect(listed.guidelines).toEqual([updated, rule]);
   expect(taskDetails(storage, R.getTask({ id: task.id }).id).guidelines).toEqual(listed.guidelines);
   expect(removeGuideline(storage, R.removeGuideline({ id: rule.id }))).toEqual(rule);

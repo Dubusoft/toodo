@@ -74,7 +74,8 @@ export type MovedTask = {
 
 /** Moves a task, in any status, into another live workspace. Only its workspace changes:
  * refs (branches, lanes, pull requests) stay as recorded, since Toodo does not interpret
- * them, and the task follows the guidelines of its new workspace from then on. */
+ * them, and the task follows the guidelines of its new workspace, with the global ones, from
+ * then on. */
 export function moveTask(storage: Storage, request: ReturnType<typeof R.moveTask>): MovedTask {
   const current = task(storedTask(storage, request.id));
   const from = liveWorkspace(storage, current.workspaceId);

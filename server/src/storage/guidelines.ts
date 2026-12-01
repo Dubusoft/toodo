@@ -9,7 +9,7 @@ export type NewGuideline = Pick<Guideline, "workspaceId" | "kind" | "body">;
 
 type GuidelineRow = {
   readonly id: number;
-  readonly workspace_id: number;
+  readonly workspace_id: number | null;
   readonly kind: string;
   readonly body: string;
   readonly created_at: number;
@@ -24,7 +24,9 @@ function guideline(row: GuidelineRow): Guideline {
     throw new StorageError({ kind: "invalid_data", reason: `unknown guideline kind ${debugString(row.kind)}` });
   }
   return {
-    id: guidelineId(row.id), workspaceId: workspaceId(row.workspace_id), kind,
+    id: guidelineId(row.id),
+    workspaceId: row.workspace_id === null ? null : workspaceId(row.workspace_id),
+    kind,
     body: row.body, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -43,6 +45,25 @@ export function listGuidelines(storage: Storage, workspace: WorkspaceId): Guidel
   `).all(workspace).map(guideline);
 }
 
+/** The global guidelines, which every workspace follows: rules first, then memories, each in
+ * the order they were added. */
+export function listGlobalGuidelines(storage: Storage): Guideline[] {
+  return storage.db.query<GuidelineRow, []>(`
+    SELECT ${COLUMNS} FROM workspace_guidelines WHERE workspace_id IS NULL
+    ORDER BY kind = 'memory', id
+  `).all().map(guideline);
+}
+
+/** The guidelines a task of `workspace` follows: global rules, the workspace's rules, global
+ * memories, then the workspace's memories, each in the order they were added. */
+export function listEffectiveGuidelines(storage: Storage, workspace: WorkspaceId): Guideline[] {
+  ensureLiveWorkspace(storage, workspace);
+  return storage.db.query<GuidelineRow, [WorkspaceId]>(`
+    SELECT ${COLUMNS} FROM workspace_guidelines WHERE workspace_id IS NULL OR workspace_id = ?1
+    ORDER BY kind = 'memory', workspace_id IS NOT NULL, id
+  `).all(workspace).map(guideline);
+}
+
 export function getGuideline(storage: Storage, id: GuidelineId): Guideline | null {
   const row = storage.db.query<GuidelineRow, [GuidelineId]>(`
     SELECT ${COLUMNS} FROM workspace_guidelines WHERE id = ?1
@@ -56,8 +77,9 @@ function requireGuideline(storage: Storage, id: GuidelineId): Guideline {
   return result;
 }
 
+/** Adds a guideline to a live workspace, or a global one for a `null` workspace. */
 export function addGuideline(storage: Storage, input: NewGuideline): Guideline {
-  ensureLiveWorkspace(storage, input.workspaceId);
+  if (input.workspaceId !== null) ensureLiveWorkspace(storage, input.workspaceId);
   const result = storage.db.run(`
     INSERT INTO workspace_guidelines (workspace_id, kind, body, created_at, updated_at)
     VALUES (?1, ?2, ?3, ?4, ?4)

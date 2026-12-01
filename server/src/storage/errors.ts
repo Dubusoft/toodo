@@ -134,7 +134,7 @@ function describe(failure: StorageFailure): string {
     case "automatic_criterion":
       return `criterion ${failure.criterion} of task ${failure.task} is a ${failure.checkKind} criterion, which Toodo checks on its own; only manual criteria are checked by hand`;
     case "guideline_not_found":
-      return `guideline ${failure.guideline} does not exist; call list_guidelines with the workspace id and take the guideline id from its result`;
+      return `guideline ${failure.guideline} does not exist; call list_effective_guidelines with the workspace id, or without one for the global guidelines, and take the guideline id from its result`;
     case "chat_message_not_found":
       return `chat message ${failure.message} does not exist; take message ids from peek_pending, take_pending or list_chat`;
     case "not_a_persons_message":

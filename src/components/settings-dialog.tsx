@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, Server, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { ArchivePanel } from "@/components/archive-panel";
@@ -13,6 +13,7 @@ import { MachinesPanel } from "@/components/machines-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
 import { Button, IconButton } from "@/components/button";
+import { Guidelines } from "@/components/workspace-guidelines";
 import { commands, type UpdateCheck } from "@/lib/bindings";
 import { fill, useMessages } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
@@ -33,6 +34,7 @@ export type SettingsSection =
   | "dori-setup"
   | "dori"
   | "machines"
+  | "guidelines"
   | "backups"
   | "trash"
   | "about"
@@ -55,6 +57,7 @@ const SECTIONS = {
   doriSetup: { id: "dori-setup", icon: <Activity /> },
   dori: { id: "dori", icon: <Activity /> },
   machines: { id: "machines", icon: <Server /> },
+  guidelines: { id: "guidelines", icon: <ScrollText /> },
   backups: { id: "backups", icon: <DatabaseBackup />, status: <BackupStatusLabel /> },
   trash: { id: "trash", icon: <Trash2 /> },
   about: { id: "about", icon: <Info /> },
@@ -70,7 +73,7 @@ function groupsFor(doriConnected: boolean | null): Group[] {
     { id: "mine", sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices] },
     { id: "connections", sections: doriConnected === false ? [SECTIONS.connections, SECTIONS.doriSetup] : [SECTIONS.connections] },
     ...(doriConnected ? [{ id: "dori" as const, sections: [SECTIONS.dori, SECTIONS.machines] }] : []),
-    { id: "data", sections: [SECTIONS.backups, SECTIONS.trash] },
+    { id: "data", sections: [SECTIONS.guidelines, SECTIONS.backups, SECTIONS.trash] },
     { id: null, sections: [SECTIONS.about, SECTIONS.advanced] },
   ];
 }
@@ -364,6 +367,8 @@ export function SettingsDialog({
                     <DoriPanel active={open && shown === "dori"} />
                   ) : item.id === "machines" ? (
                     <MachinesPanel active={open && shown === "machines"} />
+                  ) : item.id === "guidelines" ? (
+                    <Guidelines scope="global" />
                   ) : item.id === "backups" ? (
                     <BackupPanel />
                   ) : item.id === "trash" ? (

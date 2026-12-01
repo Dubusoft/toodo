@@ -37,7 +37,7 @@ import {
 import { TaskRow } from "@/components/task-row";
 import { TaskLaneTabs, type DetailLane } from "@/components/lane-view";
 import { WorkspaceDetails } from "@/components/workspace-settings";
-import { WorkspaceGuidelines } from "@/components/workspace-guidelines";
+import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
 import type { AllView } from "@/lib/route";
@@ -277,7 +277,7 @@ export function TaskList({
         )}
       </header>
 
-      {workspace && <WorkspaceGuidelines key={workspace.id} workspace={workspace} />}
+      {workspace && <Guidelines key={workspace.id} scope={workspace} />}
 
       {workspace && onDraftChange && <NewTaskForm workspace={workspace} draft={draft} onChange={onDraftChange} />}
 

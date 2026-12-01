@@ -308,10 +308,11 @@ toodo-server import FILE
 adds the data of another Toodo database, such as a Windows desktop app's (see
 [migrate-desktop-data.md](migrate-desktop-data.md)), to the data in `TOODO_DATA_DIR`, then
 exits. It imports workspaces, tasks (with dependencies, status history, commit records,
-notes, related links, criteria, and pull request snapshots) in one
+notes, related links, criteria, pull request snapshots, and workspace guidelines) in one
 transaction, after writing a pre-restore backup into `<data>/backups/`. Devices, push
-subscriptions, connected OAuth apps, settings, saved reviews, and chat messages are not
-imported. Records of the removed execution backend (herdr workspaces, runs, machine
+subscriptions, connected OAuth apps, settings, saved reviews, chat messages, and global
+guidelines (those with no workspace) are not imported, so the other server's global
+guidelines never mix with this one's. A full backup and restore keeps them. Records of the removed execution backend (herdr workspaces, runs, machine
 settings) are not imported either. The file is checked and migrated to the latest
 schema in memory first; a newer schema than the server's is refused, as is a file whose
 live tasks have dependencies that loop, and the file itself is never modified.
@@ -633,6 +634,13 @@ The MCP server has 44 tools:
   `pause_task`, `resume_task`, `wait_task`, `end_wait`, `complete_task`, `conclude_task`,
   `reopen_task`, `delete_task`, `delete_done_tasks`.
 - Guidelines: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
+  `get_guidelines` takes exactly one of `{"scope": "global"}`, which replies
+  `{ "workspace": null, "guidelines": [...] }` with the global guidelines, and
+  `{"workspace_id": N}`, which replies with the workspace and its effective list: the
+  global guidelines with `workspaceId: null`, then the workspace's own. Sending both or
+  neither is refused. Agents can't write global guidelines: `add_guideline` needs a
+  `workspace_id`, and `update_guideline` or `remove_guideline` on a global guideline's id
+  is refused with code `rejected`. The owner edits them in Settings > Global guidelines.
 - Review: `review_report`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `ack_chat`, `reply_in_chat`,
   `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
@@ -999,7 +1007,8 @@ data: {"taskId":13,"workspaceId":2,"unblockedBy":12,"at":1794190000}
 ```
 
 The stream also carries the events the web app uses (`tasks-changed`,
-`workspaces-changed`, `guidelines-changed`); skip the names you do not handle. To resume
+`workspaces-changed`, `guidelines-changed`, whose `{ "workspaceId" }` is `null` when a
+global guideline changed); skip the names you do not handle. To resume
 after a disconnect, send the id of the last event you handled as `Last-Event-ID`: the
 server replays the events after it. A `resync` event instead means some were lost (the
 server restarted or more than 256 events went by); read the current state with
@@ -1062,6 +1071,12 @@ command without a toodo.dev account.
   `unknownCommand` and malformed arguments `400` with code `invalidArguments`. A command
   that panics is `500` with code `commandPanicked`; the panic text goes only to the
   server log.
+  Guidelines: a `Guideline`'s `workspaceId` is `null` for a global guideline.
+  `list_guidelines` and `add_guideline` cover one workspace's own guidelines.
+  `list_effective_guidelines` (`{ "workspaceId"? }`) returns a workspace's effective list
+  (global guidelines, then its own) or, with no `workspaceId`, the global ones only.
+  `add_global_guideline` (`{ "guideline": { "kind", "body" } }`) adds a global guideline;
+  `update_guideline` and `delete_guideline` change either kind by id.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
   `chat-typing`, `chat-action-chosen`, and `app-language-changed` with the payloads of the events in

@@ -49,8 +49,8 @@ function changed<T>(context: ToolContext, task: { workspaceId: number }, value: 
   return value;
 }
 
-function guidelineChanged<T extends { workspaceId: number }>(context: ToolContext, guideline: T): T {
-  context.notifier.guidelinesChanged(workspaceId(guideline.workspaceId));
+function guidelineChanged<T extends { workspaceId: number | null }>(context: ToolContext, guideline: T): T {
+  context.notifier.guidelinesChanged(guideline.workspaceId === null ? null : workspaceId(guideline.workspaceId));
   return guideline;
 }
 

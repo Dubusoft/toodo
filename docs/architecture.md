@@ -48,8 +48,14 @@ not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
 - `rule`: set by the owner; agents must follow it and change it only when the user asks.
 - `memory`: a durable lesson or fact about the workspace, often recorded by an agent.
 
-They are listed rules first, then memories, each by ascending id. `get_task` and the
-`start_task` reply include the guidelines of the task's workspace.
+A guideline with no workspace (`workspaceId: null`) is **global**: it applies to every
+workspace. Only the owner writes global guidelines, in Settings > Global guidelines.
+A workspace's **effective** guidelines are the global ones plus its own, listed global
+rules, workspace rules, global memories, then workspace memories, each by ascending id.
+A workspace's own list alone is rules first, then memories. `get_task` and the
+`start_task` reply include the effective guidelines of the task's workspace, or only the
+global ones when that workspace is archived. Removing a workspace removes its own
+guidelines and leaves the global ones.
 
 MCP tools: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
 

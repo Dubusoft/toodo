@@ -135,7 +135,7 @@ export class Services implements Notifier {
     this.emit(EVENT_NAMES.workspacesChanged, null satisfies B.WorkspacesChanged);
   }
 
-  guidelinesChanged(workspace: WorkspaceId): void {
+  guidelinesChanged(workspace: WorkspaceId | null): void {
     this.emit(EVENT_NAMES.guidelinesChanged, { workspaceId: workspace } satisfies B.GuidelinesChanged);
   }
 

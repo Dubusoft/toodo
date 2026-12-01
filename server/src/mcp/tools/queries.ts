@@ -216,8 +216,8 @@ export type TaskDetails = {
   dependents: TaskLink[];
   /** Related tasks, which neither wait on this task nor block it. */
   related: TaskLink[];
-  /** The guidelines of the task's workspace, to read before working on it: rules first, then
-   * memories. */
+  /** The global guidelines and those of the task's workspace, to read before working on it:
+   * global rules, the workspace's rules, global memories, then the workspace's memories. */
   guidelines: B.Guideline[];
 };
 

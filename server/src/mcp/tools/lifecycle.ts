@@ -188,9 +188,9 @@ export function reopenTask(storage: Storage, request: ReturnType<typeof R.reopen
   return { confirmed: true, task: reopened, message: `task ${id} is reopened and planned; ${next} once it is ready.` };
 }
 
-/** A started task with the guidelines of its workspace, as start_task returns it. */
+/** A started task with the guidelines it follows, as start_task returns it. */
 export type StartedTask = B.Task & {
-  /** The guidelines of the task's workspace, to read before working on it. */
+  /** The global guidelines and those of the task's workspace, to read before working on it. */
   guidelines: B.Guideline[];
 };
 

@@ -32,7 +32,7 @@ import {
   type Guideline,
   type GuidelineId,
   type GuidelineUpdate,
-  type NewGuideline,
+  type NewGlobalGuideline,
   type NewTask,
   type NewWorkspace,
   type ReviewSnapshotId,
@@ -77,8 +77,14 @@ export async function unwrap<T>(result: Promise<CommandResult<T>>): Promise<T> {
 
 export const queryKeys = {
   workspaces: ["workspaces"] as const,
-  /** The rules and memory of one workspace, refetched on its guidelines-changed events. */
-  guidelines: (workspaceId: WorkspaceId) => ["guidelines", workspaceId] as const,
+  /**
+   * The guidelines the tasks of a workspace follow, the global ones with its own; with null, the
+   * global ones alone. Refetched on the workspace's guidelines-changed events, and with every
+   * other list on those of a global guideline (see `invalidateGuidelines`).
+   */
+  guidelines: (workspaceId: WorkspaceId | null) => ["guidelines", workspaceId] as const,
+  /** Every list of guidelines: the global one and each workspace's, which holds the global ones too. */
+  allGuidelines: ["guidelines"] as const,
   /**
    * Tasks of every workspace, loaded in pages (see `useTasks`): dependencies cross workspaces,
    * so they are loaded together. Not `["task-list"]` alone, which held one plain list before.
@@ -493,25 +499,47 @@ export function usePurgeTask() {
   return useArchiveMutation((id: TaskId) => unwrap(commands.purgeTask(id)));
 }
 
-/** The guidelines of a workspace: its rules, then its memory, each in the order they were added. */
-export function useGuidelines(workspaceId: WorkspaceId) {
+/**
+ * The guidelines the tasks of a workspace follow: the global rules, its own rules, the global
+ * memory, then its own memory, each in the order they were added. With null, the global
+ * guidelines alone, rules first.
+ */
+export function useGuidelines(workspaceId: WorkspaceId | null) {
   return useQuery({
     queryKey: queryKeys.guidelines(workspaceId),
-    queryFn: () => unwrap(commands.listGuidelines(workspaceId)),
+    queryFn: () => unwrap(commands.listEffectiveGuidelines(workspaceId)),
   });
 }
 
-/** Commands that change a guideline; each answers with it, naming the workspace to refetch. */
+/**
+ * Refetches the guidelines a change in `workspaceId` touches: that workspace's, or every list
+ * when a global guideline (null) changed, since every workspace follows the global ones.
+ */
+function invalidateGuidelines(queryClient: QueryClient, workspaceId: WorkspaceId | null) {
+  return queryClient.invalidateQueries({
+    queryKey: workspaceId === null ? queryKeys.allGuidelines : queryKeys.guidelines(workspaceId),
+  });
+}
+
+/** Commands that change a guideline; each answers with it, whose scope names the lists to refetch. */
 function useGuidelineMutation<T>(mutationFn: (variables: T) => Promise<Guideline>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn,
-    onSuccess: (guideline) => queryClient.invalidateQueries({ queryKey: queryKeys.guidelines(guideline.workspaceId) }),
+    onSuccess: (guideline) => invalidateGuidelines(queryClient, guideline.workspaceId),
   });
 }
 
+/** Adds a guideline to a workspace, or a global one when `workspaceId` is null. */
 export function useAddGuideline() {
-  return useGuidelineMutation((guideline: NewGuideline) => unwrap(commands.addGuideline(guideline)));
+  return useGuidelineMutation(
+    ({ workspaceId, ...guideline }: NewGlobalGuideline & { workspaceId: WorkspaceId | null }) =>
+      unwrap(
+        workspaceId === null
+          ? commands.addGlobalGuideline(guideline)
+          : commands.addGuideline({ workspaceId, ...guideline }),
+      ),
+  );
 }
 
 /** Replaces the kind and body of a guideline. */
@@ -724,9 +752,7 @@ export function useServerEvents() {
       events.workspacesChanged.listen(() =>
         queryClient.invalidateQueries({ queryKey: queryKeys.workspaces, exact: true }),
       ),
-      events.guidelinesChanged.listen((event) =>
-        queryClient.invalidateQueries({ queryKey: queryKeys.guidelines(event.payload.workspaceId) }),
-      ),
+      events.guidelinesChanged.listen((event) => invalidateGuidelines(queryClient, event.payload.workspaceId)),
       events.chatChanged.listen(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat })),
       events.appLanguageChanged.listen((event) => queryClient.setQueryData(appLanguageKey, event.payload)),
     ];

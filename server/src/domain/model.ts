@@ -38,10 +38,12 @@ export type GuidelineKind = "rule" | "memory";
 
 export const GUIDELINE_KINDS: readonly GuidelineKind[] = ["rule", "memory"];
 
-/** A guideline of a workspace, read before working on one of its tasks. */
+/** A guideline of a workspace, or a global one that every workspace follows, read before
+ * working on a task. */
 export type Guideline = {
   readonly id: GuidelineId;
-  readonly workspaceId: WorkspaceId;
+  /** The workspace it belongs to; `null` for a global guideline, which only the owner sets. */
+  readonly workspaceId: WorkspaceId | null;
   readonly kind: GuidelineKind;
   /** Non-empty Markdown. */
   readonly body: string;

@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi, onTestFinished } from "vitest";
+import type { Guideline } from "@/lib/bindings";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import {
   findAlert,
@@ -127,7 +128,7 @@ describe("App: workspaces and settings", () => {
     expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
     await waitFor(() => expect(mockedEvents.guidelinesChanged.listen).toHaveBeenCalled());
 
-    mocked.listGuidelines.mockResolvedValue({
+    mocked.listEffectiveGuidelines.mockResolvedValue({
       status: "ok",
       data: [{ id: 1, workspaceId: 1, kind: "rule", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
     });
@@ -137,7 +138,77 @@ describe("App: workspaces and settings", () => {
     });
 
     expect(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" })).toBeInTheDocument();
-    expect(mocked.listGuidelines).toHaveBeenLastCalledWith(1);
+    expect(mocked.listEffectiveGuidelines).toHaveBeenLastCalledWith(1);
+  });
+
+  it("shows a global guideline changed elsewhere in the open workspace and in Settings once the app hears of it", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    await renderWorkspace();
+    const guidelines = await screen.findByRole("region", { name: "Guidelines" });
+    expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
+    await waitFor(() => expect(mockedEvents.guidelinesChanged.listen).toHaveBeenCalled());
+
+    // With none of its own, the workspace lists the global guidelines alone, as Settings do.
+    mocked.listEffectiveGuidelines.mockResolvedValue({
+      status: "ok",
+      data: [{ id: 2, workspaceId: null, kind: "rule", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 }],
+    });
+    const [[onGuidelinesChanged]] = mockedEvents.guidelinesChanged.listen.mock.calls;
+    act(() => {
+      onGuidelinesChanged({ event: "guidelines-changed", id: 5, payload: { workspaceId: null } });
+    });
+
+    fireEvent.click(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" }));
+    expect(within(guidelines).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
+    const dialog = await openSettings("Global guidelines");
+    const global = within(dialog).getByRole("region", { name: "Global guidelines" });
+    expect(await within(global).findByRole("listitem", { name: "Rule 1" })).toHaveTextContent("Write English.");
+  });
+
+  it("adds a global guideline in Settings and shows it read-only in every workspace", async () => {
+    const rule: Guideline = { id: 3, workspaceId: null, kind: "rule", body: "Write English.", createdAt: 1700000000, updatedAt: 1700000000 };
+    let global: Guideline[] = [];
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo, herdr] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    // Neither workspace has guidelines of its own, so each lists the global ones alone.
+    mocked.listEffectiveGuidelines.mockImplementation(async () => ({ status: "ok", data: global }));
+    mocked.addGlobalGuideline.mockImplementation(async () => {
+      global = [rule];
+      return { status: "ok", data: rule };
+    });
+    await renderWorkspace();
+    const guidelines = await screen.findByRole("region", { name: "Guidelines" });
+    expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
+
+    const dialog = await openSettings("Global guidelines");
+    const panel = within(dialog).getByRole("region", { name: "Global guidelines" });
+    expect(within(panel).getByText("No global guidelines yet.")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Add guideline" }));
+    const form = within(panel).getByRole("form", { name: "Add guideline" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Guideline" }), { target: { value: "Write English." } });
+    fireEvent.click(within(form).getByRole("button", { name: "Add" }));
+
+    expect(await within(panel).findByRole("listitem", { name: "Rule 1" })).toHaveTextContent("Write English.");
+    expect(mocked.addGlobalGuideline).toHaveBeenCalledWith({ kind: "rule", body: "Write English." });
+    expect(mocked.addGuideline).not.toHaveBeenCalled();
+    // Closing Settings takes their history entry back off; a move to another workspace before that
+    // back lands would push over it and cancel it.
+    await act(async () => {
+      const closed = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+      fireEvent.keyDown(document, { key: "Escape" });
+      await closed;
+    });
+
+    fireEvent.click(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" }));
+    expect(within(guidelines).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
+    expect(within(guidelines).queryByRole("button", { name: /rule 1$/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^herdr/ }));
+    expect(await screen.findByRole("heading", { name: "herdr" })).toBeInTheDocument();
+    const other = screen.getByRole("region", { name: "Guidelines" });
+    fireEvent.click(await within(other).findByRole("button", { name: "Guidelines 1 rule" }));
+    expect(within(other).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
+    expect(mocked.listEffectiveGuidelines).toHaveBeenLastCalledWith(2);
   });
 
   it("copies the MCP config for agents", async () => {

@@ -1,5 +1,5 @@
-// Commands for the guidelines of a workspace: rules and memories that agents read before
-// working on its tasks.
+// Commands for the guidelines of a workspace and the global ones every workspace follows:
+// rules and memories that agents read before working on a task.
 
 import { guidelineId, workspaceId } from "../domain/model.ts";
 import { command } from "./errors.ts";
@@ -10,9 +10,23 @@ import { guideline, guidelineBody, type Command } from "./types.ts";
 export const listGuidelines: Command<"listGuidelines"> = command((storage, workspace) =>
   storage.listGuidelines(workspaceId(workspace)).map(guideline));
 
+/** The guidelines a task of the workspace follows, global ones included; the global ones
+ * alone without a workspace. */
+export const listEffectiveGuidelines: Command<"listEffectiveGuidelines"> = command((storage, workspace) =>
+  (workspace === null
+    ? storage.listGlobalGuidelines()
+    : storage.listEffectiveGuidelines(workspaceId(workspace))).map(guideline));
+
 export const addGuideline: Command<"addGuideline"> = command((storage, input) =>
   guideline(storage.addGuideline({
     workspaceId: workspaceId(input.workspaceId),
+    kind: input.kind,
+    body: guidelineBody(input.body),
+  })));
+
+export const addGlobalGuideline: Command<"addGlobalGuideline"> = command((storage, input) =>
+  guideline(storage.addGuideline({
+    workspaceId: null,
     kind: input.kind,
     body: guidelineBody(input.body),
   })));
