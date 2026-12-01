@@ -23,6 +23,8 @@ import type { ScheduleBridge } from "./supervisor-schedules.ts";
 
 export const WEB = "web";
 export const AGENT = "agent";
+/** The setup code of every test server. */
+export const SETUP_CODE = "7K2M-9QXD-4TRB";
 
 export type TestServer = {
   readonly url: string;
@@ -126,6 +128,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
       passwordFile: join(dir, "web-password"),
       passwordOverPrivateHttp: options.passwordOverPrivateHttp ?? true,
       origin: () => url,
+      setupCode: SETUP_CODE,
     },
   });
   const server = Bun.serve({

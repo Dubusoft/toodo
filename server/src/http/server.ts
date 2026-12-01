@@ -64,6 +64,8 @@ export type RouterOptions = {
     readonly passwordFile: string;
     readonly passwordOverPrivateHttp: boolean;
     readonly origin: () => string;
+    /** The setup code a browser on another machine sets up a fresh server with (`setup.ts`). */
+    readonly setupCode: string;
   };
 };
 
@@ -260,8 +262,8 @@ export function createHandler(options: RouterOptions): Handler {
       const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
       if (body === null) return text(413, `Toodo API: a setup request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
       return pathname === "/api/setup/password"
-        ? setup.setPassword(gate, password, remoteBridge, body, connection)
-        : setup.startHosted(gate, password, remoteBridge, body, connection);
+        ? setup.setPassword(gate, password, remoteBridge, options.signIn.setupCode, body, connection)
+        : setup.startHosted(gate, password, remoteBridge, options.signIn.setupCode, body, connection);
     }
     if (pathname === "/api/sign-in/password" && (request.method === "GET" || request.method === "HEAD")) {
       return devices.passwordState(password, connection);

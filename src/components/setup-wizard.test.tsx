@@ -126,6 +126,31 @@ describe("SetupWizard", () => {
     expect(requests(server, "/api/sign-in")).toEqual([]);
   });
 
+  it("asks a browser on another device for the setup code and sends it with either setup", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    const remote = { "/api/setup": () => reply(200, { ...fresh, code: true }) };
+    const hostedServer = fakeServer(remote);
+    vi.stubGlobal("fetch", hostedServer);
+    renderAccess();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Use hosted (toodo.dev)" }));
+    expect(requests(hostedServer, "/api/setup/hosted")).toEqual([]);
+    fireEvent.change(screen.getByLabelText("Setup code"), { target: { value: " 7k2m-9qxd-4trb " } });
+    fireEvent.click(screen.getByRole("button", { name: "Use hosted (toodo.dev)" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(signInUrl));
+    expect(requests(hostedServer, "/api/setup/hosted").map((init) => JSON.parse(String(init?.body)))).toEqual([{ setupCode: "7k2m-9qxd-4trb" }]);
+    cleanup();
+
+    const passwordServer = fakeServer(remote);
+    vi.stubGlobal("fetch", passwordServer);
+    renderAccess();
+    fireEvent.change(await screen.findByLabelText("Setup code"), { target: { value: "7K2M-9QXD-4TRB" } });
+    await enterPassword("correct horse battery", "correct horse battery");
+    expect(await screen.findByText("App")).toBeInTheDocument();
+    expect(requests(passwordServer, "/api/setup/password").map((init) => JSON.parse(String(init?.body)).setupCode)).toEqual(["7K2M-9QXD-4TRB"]);
+  });
+
   it("refuses a password that is too short or not confirmed, without sending it", async () => {
     const server = fakeServer();
     vi.stubGlobal("fetch", server);

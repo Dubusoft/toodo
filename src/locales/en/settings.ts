@@ -396,6 +396,8 @@ export const settings = {
     mismatch: "The two passwords do not match.",
     resetLater: "You can reset it later by running {command} on the server's machine.",
     passwordUnavailable: "This page cannot set the server password: the server takes it only over HTTPS, on its own machine, or from a private network such as your LAN or VPN. Sign in another way, or open this page there.",
+    setupCode: "Setup code",
+    setupCodeHint: "Setting up from another device takes the setup code that toodo init printed on the server's machine. It is also in the server's log and in the setup-code file of its data directory.",
     setPassword: "Set password and sign in",
     settingPassword: "Setting the password...",
     back: "Back",

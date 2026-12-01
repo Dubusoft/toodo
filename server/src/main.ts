@@ -18,7 +18,9 @@ import type { RemoteBridge } from "./http/remote.ts";
 import { loopbackOrigin } from "./http/sign-in.ts";
 import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
-import { WEB_PASSWORD_FILE } from "./http/password.ts";
+import { readPasswordHash, WEB_PASSWORD_FILE } from "./http/password.ts";
+import { loadSetupCode, SETUP_CODE_FILE } from "./http/setup.ts";
+import { anyDeviceRegistered } from "./storage/devices.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
 import { programVersion } from "./http/version.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
@@ -160,6 +162,9 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   const mcpToken = loadToken(mcpTokenPath);
   const webTokenPath = join(config.dataDir, WEB_TOKEN_FILE);
   const webToken = loadToken(webTokenPath);
+  const passwordPath = join(config.dataDir, WEB_PASSWORD_FILE);
+  const setupCodePath = join(config.dataDir, SETUP_CODE_FILE);
+  const setupCode = loadSetupCode(setupCodePath);
   const push = await Push.load(config.dataDir, config.pushSubject);
   const pushWorker = new PushWorker(storage.db, push, () => storage.listAllTasks());
   const instance = newInstance();
@@ -206,9 +211,10 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: {
       webTokenFile: webTokenPath,
-      passwordFile: join(config.dataDir, WEB_PASSWORD_FILE),
+      passwordFile: passwordPath,
       passwordOverPrivateHttp: config.passwordOverPrivateHttp,
       origin: () => origin,
+      setupCode,
     },
   });
   return {
@@ -227,6 +233,11 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
         `${programVersion()}: listening on http://${address(config.listen)} (data in ${config.dataDir}, web access token in ${webTokenPath}, MCP token for agents in ${mcpTokenPath}, instance ${instance})`,
       );
       if (listensBeyondLoopback(config.listen)) console.error(`toodo-server: warning: ${PLAIN_HTTP_WARNING}`);
+      if (readPasswordHash(passwordPath) === null && !anyDeviceRegistered(storage.db)) {
+        console.log(
+          `toodo-server: not set up yet; a browser on another device sets it up with the setup code ${setupCode} (also in ${setupCodePath})`,
+        );
+      }
       console.log(
         config.webDir === null
           ? "toodo-server: TOODO_WEB_DIR is not set; serving the API only"

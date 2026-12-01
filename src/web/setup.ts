@@ -12,9 +12,10 @@ import { failureMessage } from "@/web/session";
 /**
  * What `GET /api/setup` says: whether the server still waits to be set up (`needed`), whether it takes its password
  * from this browser (`password`: over HTTPS, on its own machine, or from a private network, as for a password
- * sign-in), and whether it can start the hosted setup from here (`hosted`).
+ * sign-in), whether it can start the hosted setup from here (`hosted`), and whether this browser, on another device
+ * than the server, must send the setup code that `toodo init` and the server's log print on its machine (`code`).
  */
-export type SetupState = { readonly needed: boolean; readonly password: boolean; readonly hosted: boolean };
+export type SetupState = { readonly needed: boolean; readonly password: boolean; readonly hosted: boolean; readonly code: boolean };
 
 /** The fewest characters the server takes as its password (`passwordProblem` on the server). */
 export const MIN_PASSWORD_LENGTH = 12;
@@ -26,20 +27,31 @@ const ACCOUNT_SIGN_IN_URL = `${DEFAULT_REMOTE_SERVICE}/account/?mode=signin`;
 export async function setupState(): Promise<SetupState> {
   const response = await activeServer.fetch("/api/setup");
   if (!response.ok) throw new Error(await failureMessage(response));
-  const { needed, password, hosted } = (await response.json()) as Partial<Record<keyof SetupState, unknown>>;
-  return { needed: needed === true, password: password === true, hosted: hosted === true };
+  const { needed, password, hosted, code } = (await response.json()) as Partial<Record<keyof SetupState, unknown>>;
+  return { needed: needed === true, password: password === true, hosted: hosted === true, code: code === true };
 }
 
 /** How a setup went on: this browser signed in with its device token, or another browser claimed the server first. */
 export type PasswordSetup = { readonly kind: "signedIn"; readonly token: string } | { readonly kind: "claimed" };
 
 /** Sets the server password and signs this browser in with it as a device named `label` with `access`, as a sign-in with
- * that password would. */
-export async function setUpWithPassword(password: string, label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<PasswordSetup> {
+ * that password would; `setupCode` is the server's setup code, which a browser on another device sends. */
+export async function setUpWithPassword(
+  password: string,
+  label: string,
+  access: DeviceAccess = DEFAULT_ACCESS,
+  setupCode?: string,
+): Promise<PasswordSetup> {
   const response = await activeServer.fetch("/api/setup/password", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ password, label, scope: access.scope, expiresInDays: access.expiresInDays }),
+    body: JSON.stringify({
+      password,
+      label,
+      scope: access.scope,
+      expiresInDays: access.expiresInDays,
+      ...(setupCode === undefined ? {} : { setupCode }),
+    }),
   });
   if (response.status === 409) return { kind: "claimed" };
   if (!response.ok) throw new Error(await failureMessage(response));
@@ -52,11 +64,17 @@ export type HostedSetup = { readonly kind: "open"; readonly url: string } | { re
 /**
  * Starts the hosted setup of a server in `state`: the server starts signing this machine in to toodo.dev and names the
  * page where the owner signs in and approves it. A server that cannot start it, such as one run without remote access,
- * sends the owner to toodo.dev's sign-in instead.
+ * sends the owner to toodo.dev's sign-in instead. `setupCode` is the server's setup code, which a browser on another
+ * device sends.
  */
-export async function startHostedSetup(state: SetupState): Promise<HostedSetup> {
+export async function startHostedSetup(state: SetupState, setupCode?: string): Promise<HostedSetup> {
   if (!state.hosted) return { kind: "open", url: ACCOUNT_SIGN_IN_URL };
-  const response = await activeServer.fetch("/api/setup/hosted", { method: "POST" });
+  const response = await activeServer.fetch(
+    "/api/setup/hosted",
+    setupCode === undefined
+      ? { method: "POST" }
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ setupCode }) },
+  );
   if (response.status === 404) return { kind: "open", url: ACCOUNT_SIGN_IN_URL };
   if (response.status === 409) return { kind: "claimed" };
   if (!response.ok) throw new Error(await failureMessage(response));
