@@ -10,8 +10,10 @@
 //   remove.ts). hc's core and its autostart stay: hc stays, and stopping its core ends every terminal in it.
 // - The local runner of a Toodo install is the supervisor's child in Toodo's service and stops with it; its keys in
 //   ~/.dori/runner belong with Dori's state in ~/.dori, which only --purge deletes.
-// - Runners this machine's supervisor installed on other machines are never removed from here: their labels are read
-//   from Dori's state so the owner learns they keep running there.
+// - Runners this machine's supervisor installed on other machines (their labels in Dori's state) are removed there with
+//   `dori runner remove --force` of the release, before it goes: over ssh as its service, or over this host's hc from
+//   its kept terminal (dori/skills/dori-mode/scripts/src/runner/remove.ts). One that cannot be reached is named with
+//   what is left of it and the commands that take it off on that machine, and the rest of the uninstall goes on.
 import { existsSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -196,4 +198,48 @@ export const remoteRunners = (home: string): string[] => {
     } catch { /* no such record */ }
   }
   return [...labels].sort();
+};
+
+/** Dori's CLI and how it runs: the install's bun and PATH (install.ts DoriSetup), and the release's cli.ts. */
+export type DoriCommand = { readonly bun: string; readonly path: string; readonly cli: string };
+
+/** What is left of the runner `label` that could not be removed, why, and the commands that take it off on its machine. */
+const leftBehind = (label: string, why: string): string => [
+  `toodo: the Dori runner on ${label} was not removed (${why}). Left there: its service (dori-runner.service, the launchd agent com.dori.runner, or the scheduled task \\dori\\dori-runner) or its hc terminal ${label}/dori-runner, ~/.dori/runner with its keys, and its toodo.dev link. To take it off on ${label}:`,
+  "  Linux:   systemctl --user disable --now dori-runner.service; rm -f ~/.config/systemd/user/dori-runner.service; rm -rf ~/.dori/runner",
+  "  macOS:   launchctl bootout gui/$(id -u)/com.dori.runner; rm -f ~/Library/LaunchAgents/com.dori.runner.plist; rm -rf ~/.dori/runner",
+  "  Windows: Unregister-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Confirm:$false; Remove-Item -Recurse -Force \"$env:USERPROFILE\\.dori\\runner\"",
+  `  hc:      hc kill ${label}/dori-runner on this machine (or stop its .dori/runner/bin/dori.js runner serve there), then rm -rf ~/.dori/runner there`,
+  "  A runner linked to toodo.dev stays on the account page until it is removed there.",
+].join("\n");
+
+/**
+ * Removes each runner of `labels` from its machine with `dori runner remove --force` (open lanes on it do not stop an
+ * uninstall). Returns the labels removed and the lines to print for the others, each with what is left there and how to
+ * take it off; without `dori` (an install whose Dori was never set up) nothing can reach them.
+ */
+export const removeRemoteRunners = async (d: Deps, labels: readonly string[], dori: DoriCommand | undefined): Promise<{ removed: string[]; problems: string[] }> => {
+  const removed: string[] = [];
+  const problems: string[] = [];
+  for (const label of labels) {
+    if (dori === undefined) {
+      problems.push(leftBehind(label, "Dori is not set up in this install, so nothing here can reach it"));
+      continue;
+    }
+    d.log(`Removing the Dori runner on ${label}`);
+    const ran = await d.run(["env", `PATH=${dori.path}`, dori.bun, dori.cli, "runner", "remove", "--force", label]);
+    const lines = ran.out.split("\n").map((line) => line.trim()).filter(Boolean);
+    for (const line of lines) d.log(`  ${line}`);
+    const done = lines.find((line) => line.startsWith(`RUNNER_REMOVED runner=${label}`));
+    if (ran.code === 0 && done !== undefined && !done.includes("local-only")) {
+      removed.push(label);
+      const kept = lines.find((line) => line.startsWith("RUNNER_LINK_KEPT "));
+      if (kept !== undefined) problems.push(`toodo: the runner on ${label} was removed, but ${kept.replace(/^RUNNER_LINK_KEPT runner=\S+ /, "")}`);
+      continue;
+    }
+    // A runner added by a pasted command or linked over toodo.dev has no saved machine: Dori forgot it here only.
+    const why = done !== undefined ? "no ssh or hc machine is saved to reach it by; only its records here were removed" : (lines.findLast((line) => /^(RUNNER_(?!STEP)[A-Z_]+ |error: )/.test(line)) ?? lines.at(-1) ?? `exit ${ran.code}`);
+    problems.push(leftBehind(label, why));
+  }
+  return { removed, problems };
 };

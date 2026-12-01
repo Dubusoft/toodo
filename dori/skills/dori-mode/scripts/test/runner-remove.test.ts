@@ -34,7 +34,8 @@ test("on a POSIX worker the uninstall goes on stdin to the fixed command sh -s a
   const script = calls[0]!.opts?.stdin ?? "";
   expect(script).toBe(removeScript());
   expect(script).toContain("systemctl --user disable --now dori-runner.service");
-  expect(script).toContain('rm -rf "$HOME/.dori/runner"');
+  expect(script).toContain('R="$HOME/.dori/runner"');
+  expect(script).toContain('rm -rf "$R"');
   expect(script).toContain('launchctl bootout "$D/com.dori.runner"');
   expect(script).not.toContain("hc-core");
   expect(script).not.toContain("com.dori.hc");
@@ -50,6 +51,31 @@ test("on a Windows worker the uninstall is an encoded PowerShell command that pu
   expect(ps).toContain("Unregister-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Confirm:$false");
   expect(ps).toContain("taskkill.exe");
   expect(ps).toContain("Remove-Item -LiteralPath $R -Recurse -Force");
+});
+
+test("over hc the runner's kept terminal is closed and the script runs on hc exec", async () => {
+  const { run, calls } = fakeRun({ out: "DORI_REMOVE_START\nDORI_LINK_FORGOTTEN\nDORI_REMOVED\n" });
+  expect(await removeRunner({ run, kind: posixKind }, { machine, label: "worker-a", transport: "hc" })).toEqual({ ok: true });
+  expect(calls.map((c) => c.argv)).toEqual([
+    ["hc", "--json", "kill", "worker-a/dori-runner"],
+    ["hc", "--json", "rm", "worker-a/dori-runner"],
+    ["hc", "exec", "-i", "--on", "worker-a", "sh", "-s"],
+  ]);
+  expect(calls[2]!.opts?.stdin).toBe(`printf 'DORI_REMOVE_START\\n'\n${removeScript()}`);
+});
+
+test("over hc an exit without the script's first line is hc's own: unreachable; with it, the script failed", async () => {
+  const offline = fakeRun({ code: 1, out: "", err: JSON.stringify({ error: { message: "machine worker-a is offline" } }) });
+  expect(await removeRunner({ run: offline.run }, { machine, label: "worker-a", transport: "hc" }))
+    .toEqual({ ok: false, code: "RUNNER_REMOVE_UNREACHABLE", detail: "hc exec: machine worker-a is offline" });
+  const failed = fakeRun({ code: 1, out: "DORI_REMOVE_START\n", err: "rm: cannot remove '/home/dori/.dori/runner': Permission denied" });
+  expect(await removeRunner({ run: failed.run }, { machine, label: "worker-a", transport: "hc" }))
+    .toEqual({ ok: false, code: "RUNNER_REMOVE_FAILED", detail: "rm: cannot remove '/home/dori/.dori/runner': Permission denied" });
+});
+
+test("a link toodo.dev did not sign out is reported with its service, and the runner still counts as removed", async () => {
+  const { run } = fakeRun({ out: "DORI_LINK_KEPT https://toodo.dev\nDORI_REMOVED\n" });
+  expect(await removeRunner({ run, kind: posixKind }, { machine, label: "worker-a" })).toEqual({ ok: true, linkKept: "https://toodo.dev" });
 });
 
 test("ssh failures, timeouts and script failures map to their result codes", async () => {
@@ -74,12 +100,13 @@ test("a machine whose kind cannot be found is unreachable or unsupported, and ss
   expect(calls).toHaveLength(0);
 });
 
-test("run by sh on Linux, the script deletes the runner and its unit file, and leaves ~/.dori and every other unit", async () => {
+test("run by sh on Linux, the script stops the runner, signs its link out, deletes it and its unit file, and leaves ~/.dori and every other unit", async () => {
   const home = tempDir("runner-remove-home-");
   const bin = join(home, "fakebin");
   mkdirSync(bin);
   const log = join(home, "argv.log");
-  for (const [name, body] of [["uname", "echo Linux"], ["systemctl", "exit 0"]] as const) {
+  const headers = join(home, "curl-stdin");
+  for (const [name, body] of [["uname", "echo Linux"], ["systemctl", "exit 0"], ["pkill", "exit 0"], ["curl", `cat > '${headers}'; printf 200`]] as const) {
     writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s %s\\n' '${name}' "$*" >> '${log}'\n${body}\n`);
     chmodSync(join(bin, name), 0o755);
   }
@@ -89,10 +116,13 @@ test("run by sh on Linux, the script deletes the runner and its unit file, and l
   writeFileSync(join(units, "other.service"), "unit\n");
   mkdirSync(join(home, ".dori/runner/keys"), { recursive: true });
   writeFileSync(join(home, ".dori/runner/keys/runner.key"), "secret\n");
+  mkdirSync(join(home, ".dori/runner/relay"));
+  writeFileSync(join(home, ".dori/runner/relay/link.json"), `${JSON.stringify({ service: "https://toodo.dev/", machineToken: "tok-123", handle: "me" }, null, 2)}\n`);
   writeFileSync(join(home, ".dori/keep"), "x\n");
   const p = Bun.spawn(["/bin/sh", "-s"], { stdin: new TextEncoder().encode(removeScript()), stdout: "pipe", stderr: "pipe", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
   const [code, out, err] = await Promise.all([p.exited, new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  expect({ code, out, err }).toEqual({ code: 0, out: "DORI_REMOVED\n", err: "" });
+  expect({ code, out, err }).toEqual({ code: 0, out: "DORI_LINK_FORGOTTEN\nDORI_REMOVED\n", err: "" });
+  expect(readFileSync(headers, "utf8")).toBe("authorization: Bearer tok-123\n");
   expect(existsSync(join(home, ".dori/runner"))).toBe(false);
   expect(existsSync(join(home, ".dori/keep"))).toBe(true);
   expect(existsSync(join(units, "dori-runner.service"))).toBe(false);
@@ -102,7 +132,25 @@ test("run by sh on Linux, the script deletes the runner and its unit file, and l
     "uname -s",
     "systemctl --user disable --now dori-runner.service",
     "systemctl --user daemon-reload",
+    "pkill -f \\.dori/runner/bin/dori\\.js runner serve",
+    "curl -sS -m 15 -o /dev/null -w %{http_code} -X POST -H @- -H content-type: application/json -d {} https://toodo.dev/api/v1/remote/forget",
   ]);
+});
+
+test("run by sh, a link toodo.dev answers with an error is reported kept and the runner is still deleted", async () => {
+  const home = tempDir("runner-remove-kept-");
+  const bin = join(home, "fakebin");
+  mkdirSync(bin);
+  for (const [name, body] of [["uname", "echo Linux"], ["systemctl", "exit 0"], ["pkill", "exit 0"], ["curl", "cat >/dev/null; printf 503"]] as const) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  mkdirSync(join(home, ".dori/runner/relay"), { recursive: true });
+  writeFileSync(join(home, ".dori/runner/relay/link.json"), `${JSON.stringify({ service: "https://toodo.dev", machineToken: "tok", handle: "me" }, null, 2)}\n`);
+  const p = Bun.spawn(["/bin/sh", "-s"], { stdin: new TextEncoder().encode(removeScript()), stdout: "pipe", stderr: "pipe", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } });
+  const [code, out] = await Promise.all([p.exited, new Response(p.stdout).text()]);
+  expect({ code, out }).toEqual({ code: 0, out: "DORI_LINK_KEPT https://toodo.dev\nDORI_REMOVED\n" });
+  expect(existsSync(join(home, ".dori/runner"))).toBe(false);
 });
 
 test("removing an endpoint or a machine keeps the other labels, and a missing file is a no-op", () => {
@@ -152,9 +200,11 @@ test("forgetRunner deletes the runners row and attempts, keeps the revoked key, 
   expect(forgetRunner(stateDir, "worker-a")).toBe(false);
 });
 
-test("a known label is removed over ssh; an unknown one is local-only with local state, unknown without it", () => {
+test("an hc machine is removed over hc, a known label over ssh; an unknown one is local-only with local state, unknown without it", () => {
   const listed = [machine];
-  expect(planRemove(listed, "worker-a", false)).toEqual({ kind: "remote", machine });
+  expect(planRemove(listed, "worker-a", false)).toEqual({ kind: "remote", machine, transport: "ssh" });
+  expect(planRemove(listed, "worker-a", false, true)).toEqual({ kind: "remote", machine, transport: "hc" });
+  expect(planRemove(listed, "macbook", false, true)).toEqual({ kind: "remote", machine: { label: "macbook", target: "macbook" }, transport: "hc" });
   expect(planRemove(listed, "macbook", true)).toEqual({ kind: "local" });
   expect(planRemove(listed, "macbook", false)).toEqual({ kind: "unknown" });
 });

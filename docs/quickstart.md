@@ -31,7 +31,7 @@ commands that connect Claude Code and Codex over MCP. To keep the server to this
 install with `--listen 127.0.0.1:47616`; an update keeps the address an install has.
 `toodo status` shows whether it runs; running the script again updates it. `toodo
 uninstall` removes it, signs the machine out of toodo.dev, and removes a Dori runner
-installed on it, but keeps the data; `toodo uninstall --purge` deletes the data too
+installed on it and the runners its Dori installed on other machines, but keeps the data; `toodo uninstall --purge` deletes the data too
 ([docs/server.md](server.md#install-and-update)).
 
 The script also sets up Dori, the agent that runs coding agents for you and part of every

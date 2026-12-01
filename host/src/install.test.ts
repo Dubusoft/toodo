@@ -386,10 +386,25 @@ describe("uninstall", () => {
     }
   });
 
-  test("removes the Dori runner installed here with its toodo.dev link, and names the runners on other machines", async () => {
+  test("removes the Dori runner installed here with its toodo.dev link and those on other machines, naming one it cannot reach and going on", async () => {
     const ran: string[][] = [];
     const lines: string[] = [];
-    const d = { ...installedDeps("launchd", ran, lines), platform: "darwin" };
+    const installed = installedDeps("launchd", ran, lines);
+    const cli = join(paths(installed.env).lib, "dori-src", "dori", "skills", "dori-mode", "scripts", "src", "cli.ts");
+    // Dori's source has to be there when its command runs: the release goes after the runners.
+    const releaseThere: boolean[] = [];
+    const d: Deps = {
+      ...installed,
+      platform: "darwin",
+      run: async (argv) => {
+        if (argv[3] !== cli) return installed.run(argv);
+        ran.push([...argv]);
+        releaseThere.push(existsSync(join(paths(installed.env).lib, "dori-src")));
+        return argv.at(-1) === "vps"
+          ? { code: 0, out: "RUNNER_STEP runner=vps step=uninstall status=done\nRUNNER_REMOVED runner=vps\n" }
+          : { code: 1, out: "RUNNER_STEP runner=pi step=uninstall status=failed\nRUNNER_REMOVE_UNREACHABLE runner=pi hc exec: machine pi is offline\n" };
+      },
+    };
     const runner = join(home, ".dori", "runner");
     const plist = join(home, "Library", "LaunchAgents", "com.dori.runner.plist");
     const state = join(home, ".dori", "state");
@@ -404,14 +419,23 @@ describe("uninstall", () => {
       mkdirSync(dirname(file!), { recursive: true });
       writeFileSync(file!, text!);
     }
-    expect(await uninstall(d, [])).toBe(0);
+    expect(await uninstall(d, [])).toBe(1);
+    const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
+    expect(ran).toContainEqual(["env", "PATH=/usr/bin", bun, cli, "runner", "remove", "--force", "pi"]);
+    expect(ran).toContainEqual(["env", "PATH=/usr/bin", bun, cli, "runner", "remove", "--force", "vps"]);
+    expect(releaseThere).toEqual([true, true]);
+    expect(existsSync(paths(d.env).lib)).toBe(false);
     expect(ran).toContainEqual(["launchctl", "bootout", "user/501/com.dori.runner"]);
     expect(ran).toContainEqual(["POST https://toodo.dev/api/v1/remote/forget", "Bearer runner-token"]);
     expect(ran).toContainEqual(["launchctl", "bootout", "gui/501/dori-auto-update"]);
     expect(existsSync(plist)).toBe(false);
     expect(existsSync(runner)).toBe(false);
     expect(existsSync(join(state, "runner-machines.json"))).toBe(true);
-    expect(lines.find((line) => line.includes("runners on other machines"))).toStartWith("  Dori's runners on other machines keep running there: pi, vps. Their records stay in ~/.dori");
+    expect(lines).toContain("  Removed Dori's runners on other machines: vps");
+    const left = lines.find((line) => line.startsWith("toodo: the Dori runner on pi was not removed"));
+    expect(left).toStartWith("toodo: the Dori runner on pi was not removed (RUNNER_REMOVE_UNREACHABLE runner=pi hc exec: machine pi is offline). Left there:");
+    expect(left).toContain("hc kill pi/dori-runner");
+    expect(left).toContain("systemctl --user disable --now dori-runner.service");
   });
 
   test("keeps the sign-in and exits 1 when toodo.dev cannot sign the machine out", async () => {
