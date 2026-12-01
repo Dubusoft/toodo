@@ -252,9 +252,13 @@ describe("init with Dori", () => {
 describe("uninstall", () => {
   /**
    * `deps` over a HOME with everything toodo init and install.sh leave for an install run by `manager`, with a database
-   * in `home/data`; the server answers, with remote access `remote`, until a command in `stops` runs.
+   * in `home/data`; the server answers until a command in `stops` runs. With `signedIn` the data directory holds a
+   * toodo.dev sign-in; toodo.dev answers each sign-out with `forget`, and `ps` lists `processes()`.
    */
-  const installedDeps = (manager: Install["manager"], ran: string[][], lines: string[], remote = "off"): Deps => {
+  const installedDeps = (
+    manager: Install["manager"], ran: string[][], lines: string[], signedIn = false,
+    forget: () => Response = () => Response.json({ ok: true }), processes: () => string = () => "",
+  ): Deps => {
     let running = true;
     const d = deps(() => running, lines);
     const p = paths(d.env);
@@ -270,6 +274,7 @@ describe("uninstall", () => {
       [join(home, ".local", "bin", "hc"), ""],
       [join(home, ".omo", "agent", "mcp.json"), JSON.stringify({ mcpServers: { figma: { url: "https://figma.example/mcp" }, toodo: { url: "http://127.0.0.1:47616/mcp" } } })],
       [join(data, "web-token"), "web-secret\n"],
+      ...(signedIn ? [[join(data, "remote-access.json"), JSON.stringify({ service: "https://toodo.dev", machineToken: "server-token", handle: "me", enabled: true, turnedOff: false })]] as [string, string][] : []),
       [join(home, ".dori", "config.json"), "{}"],
       ...(manager === "systemd" ? [[p.unit, renderUnit(install)], [join(`${p.unit}.d`, "notify.conf"), "[Unit]\n"], [join(dirname(p.unit), "dori-failure-notify@.service"), "[Service]\n"]] as [string, string][] : []),
       ...(manager === "launchd" ? [[p.plist, renderPlist(install)]] as [string, string][] : []),
@@ -292,18 +297,15 @@ describe("uninstall", () => {
       run: async (argv) => {
         ran.push([...argv]);
         if (stops.includes(argv.join(" "))) running = false;
-        return { code: 0, out: "" };
+        return { code: 0, out: argv[0] === "ps" ? processes() : "" };
       },
       fetch: async (input, init) => {
-        if (!running) throw new Error("ECONNREFUSED");
         const url = String(input);
-        if (url.endsWith("/api/remote")) {
-          if (init?.method === "POST") {
-            ran.push(["POST /api/remote", JSON.parse(String(init.body)).op]);
-            return Response.json({ state: "off", service: "toodo.dev" });
-          }
-          return Response.json({ state: remote, handle: "me", service: "toodo.dev" });
+        if (url.startsWith("https://toodo.dev/")) {
+          ran.push([`POST ${url}`, new Headers(init?.headers).get("authorization") ?? ""]);
+          return forget();
         }
+        if (!running) throw new Error("ECONNREFUSED");
         return new Response("", { status: url.includes("/api/") ? 401 : 200 });
       },
     };
@@ -313,12 +315,12 @@ describe("uninstall", () => {
   const tree = (): string[] => [...new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false, followSymlinks: false })]
     .filter((path) => !path.startsWith("bundle")).sort();
 
-  test("turns remote access off, removes a systemd service and the release, and keeps the data and Dori's state", async () => {
+  test("removes a systemd service and the release, signs the machine out of toodo.dev, and keeps the data and Dori's state", async () => {
     const ran: string[][] = [];
     const lines: string[] = [];
-    const d = installedDeps("systemd", ran, lines, "online");
+    const d = installedDeps("systemd", ran, lines, true);
     expect(await uninstall(d, [])).toBe(0);
-    expect(ran.slice(0, 2)).toEqual([["POST /api/remote", "disconnect"], ["systemctl", "--user", "stop", "toodo.service"]]);
+    expect(ran.slice(0, 2)).toEqual([["systemctl", "--user", "stop", "toodo.service"], ["POST https://toodo.dev/api/v1/remote/forget", "Bearer server-token"]]);
     expect(ran).toContainEqual(["systemctl", "--user", "disable", "toodo.service"]);
     expect(tree().filter((path) => !/-(shm|wal)$/.test(path))).toEqual([
       ".config", ".config/systemd", ".config/systemd/user", ".config/systemd/user/dori-failure-notify@.service", ".config/toodo", ".config/toodo/data-dir",
@@ -352,7 +354,7 @@ describe("uninstall", () => {
 
   test("--purge also deletes the data and Dori's state after saving a copy of the database", async () => {
     const lines: string[] = [];
-    const d = installedDeps("systemd", [], lines, "stopped");
+    const d = installedDeps("systemd", [], lines, true);
     let asked = "";
     expect(await uninstall({ ...d, confirm: async (question) => { asked = question; return true; } }, ["--purge"])).toBe(0);
     expect(asked).toContain(join(home, ".dori"));
@@ -364,6 +366,53 @@ describe("uninstall", () => {
     } finally {
       rmSync(dirname(copy!), { recursive: true, force: true });
     }
+  });
+
+  test("removes the Dori runner installed here with its toodo.dev link, and names the runners on other machines", async () => {
+    const ran: string[][] = [];
+    const lines: string[] = [];
+    const d = { ...installedDeps("launchd", ran, lines), platform: "darwin" };
+    const runner = join(home, ".dori", "runner");
+    const plist = join(home, "Library", "LaunchAgents", "com.dori.runner.plist");
+    const state = join(home, ".dori", "state");
+    for (const [file, text] of [
+      [plist, "<plist/>"],
+      [join(runner, "launchd-domain"), "user/501\n"],
+      [join(runner, "bin", "dori.js"), ""],
+      [join(runner, "relay", "link.json"), JSON.stringify({ service: "https://toodo.dev", machineToken: "runner-token", handle: "me" })],
+      [join(state, "runner-machines.json"), JSON.stringify({ vps: "me@vps" })],
+      [join(state, "runner-endpoints.json"), JSON.stringify({ local: "192.168.0.2:7411", pi: "relay:abc" })],
+    ]) {
+      mkdirSync(dirname(file!), { recursive: true });
+      writeFileSync(file!, text!);
+    }
+    expect(await uninstall(d, [])).toBe(0);
+    expect(ran).toContainEqual(["launchctl", "bootout", "user/501/com.dori.runner"]);
+    expect(ran).toContainEqual(["POST https://toodo.dev/api/v1/remote/forget", "Bearer runner-token"]);
+    expect(ran).toContainEqual(["launchctl", "bootout", "gui/501/dori-auto-update"]);
+    expect(existsSync(plist)).toBe(false);
+    expect(existsSync(runner)).toBe(false);
+    expect(existsSync(join(state, "runner-machines.json"))).toBe(true);
+    expect(lines.find((line) => line.includes("runners on other machines"))).toStartWith("  Dori's runners on other machines keep running there: pi, vps. Their records stay in ~/.dori");
+  });
+
+  test("keeps the sign-in and exits 1 when toodo.dev cannot sign the machine out", async () => {
+    const lines: string[] = [];
+    const d = installedDeps("systemd", [], lines, true, () => Response.json({ error: "upstream" }, { status: 502 }));
+    expect(await uninstall(d, [])).toBe(1);
+    expect(existsSync(join(home, "data", "remote-access.json"))).toBe(true);
+    expect(lines.at(-1)).toStartWith("toodo: this machine was not signed out of https://toodo.dev (https://toodo.dev answered HTTP 502); remove it on your account page there (me)");
+  });
+
+  test("stops a process of the release that outlived its service", async () => {
+    const lines: string[] = [];
+    const orphan = Bun.spawn(["sleep", "60"]);
+    let listed = 0;
+    const d = installedDeps("systemd", [], lines, false, undefined, () => (listed++ === 0 ? `${orphan.pid} bun ${join(home, ".local", "lib", "toodo", "dori-src", "cli.ts")} runner serve\n` : ""));
+    expect(await uninstall(d, [])).toBe(0);
+    await orphan.exited;
+    expect(orphan.signalCode === "SIGTERM" || orphan.signalCode === "SIGKILL").toBe(true);
+    expect(lines.some((line) => line.startsWith("Stopping bun ") && line.endsWith(`(pid ${orphan.pid})`))).toBe(true);
   });
 });
 

@@ -101,24 +101,59 @@ refuses a `toodo.service` it did not write (a checkout's, see [host.md](host.md)
 `toodo-server.service` or `toodo-server` agent that is still installed, and an address a
 server already answers on.
 
-`toodo uninstall` takes out what `toodo init` and `install.sh` installed: it turns remote
-access off (the machine stays signed in to toodo.dev), stops the server and removes its
-service (`toodo.service` with its `toodo.service.d` drop-ins, or the launchd agent
-`dev.toodo.server`, or the background process), the release in `~/.local/lib/toodo`, the
-bun in `~/.local/lib/toodo-bun`, the `dori` command and the `dori-mode` skill link that
-init wrote, the `~/.local/bin/toodo` link, omo's MCP server `toodo` when it points at this
-server, and `~/.config/toodo/install.json`. The data directory, its record in
-`~/.config/toodo/data-dir`, and Dori's settings and state in `~/.dori` stay, so a later
-`toodo init` picks them up again; hc and omo stay too, as other programs may use them.
-Installed with npm, the `toodo` command itself stays: `npm uninstall -g @dubusoft/toodo`
-removes it.
+`toodo uninstall` takes out what `toodo init` and `install.sh` installed: it stops the
+server and removes its service (`toodo.service` with its `toodo.service.d` drop-ins, or the
+launchd agent `dev.toodo.server`, or the background process), the release in
+`~/.local/lib/toodo`, the bun in `~/.local/lib/toodo-bun`, the `dori` command and the
+`dori-mode` skill link that init wrote, the `~/.local/bin/toodo` link, omo's MCP server
+`toodo` when it points at this server, and `~/.config/toodo/install.json`. It takes the
+machine's registrations off with it:
 
-`toodo uninstall --purge` also signs the machine out of toodo.dev and deletes the data
-directory (only when it holds a Toodo database), its record, `~/.dori`, and Dori's
-`dori-failure-notify@.service`. It asks first, or takes `--yes` instead (without a
+- **toodo.dev.** It signs the machine out of toodo.dev, so the account page no longer lists
+  it. The sign-out uses the machine token saved in the data directory, so it works whether
+  or not the server was running. When toodo.dev cannot be reached, the token stays, the
+  command names the account page to remove the machine on, and it exits `1`; running it
+  again tries once more. A later `toodo init` needs `toodo remote connect` (one approval)
+  to turn remote access on again.
+- **A Dori runner installed on this machine.** This is a runner that a supervisor added
+  with Settings > Machines & accounts or `dori runner install`. It runs as the systemd user
+  unit `dori-runner.service`, the launchd agent `com.dori.runner`, or a process in an hc
+  terminal. The command stops it and removes the unit or agent, signs the runner's link out
+  of toodo.dev, and deletes `~/.dori/runner`. The supervisor that added this machine still
+  lists it until it is removed there.
+- **Processes.** Any process of the release or of that runner still running after the
+  service stopped is stopped too, and on macOS Dori's update job `dori-auto-update` is
+  unloaded. A process that does not stop is named, with its pid, and the command exits `1`.
+
+The local runner of a Toodo install runs inside its service and stops with it. The data
+directory, its record in `~/.config/toodo/data-dir`, and Dori's settings and state in
+`~/.dori` (with the local runner's keys and the records of runners on other machines) stay,
+so a later `toodo init` picks them up again. hc, its autostart, and omo stay too, as other
+programs may use them. Installed with npm, the `toodo` command itself stays: `npm uninstall
+-g @dubusoft/toodo` removes it.
+
+`toodo uninstall --purge` also deletes the data directory (only when it holds a Toodo
+database), its record, `~/.dori`, and Dori's `dori-failure-notify@.service`. It asks first, or takes `--yes` instead (without a
 terminal it refuses unless given `--yes`), and saves a copy of the database in the
 temporary directory before it deletes anything, printing its path; move the copy to keep
 it. When no copy can be written, the data stays and it exits `1`.
+
+#### Runners on other machines
+
+`toodo uninstall` never removes the runners this machine's Dori installed on other machines.
+It lists their labels, and they keep running there until they are taken off. To take one
+off while Dori is still installed, run `dori runner remove <label>` first. Afterwards, run
+the following on that machine:
+
+- **Linux:** `systemctl --user disable --now dori-runner.service && rm
+  ~/.config/systemd/user/dori-runner.service`
+- **macOS:** `launchctl bootout gui/$(id -u)/com.dori.runner && rm
+  ~/Library/LaunchAgents/com.dori.runner.plist`
+- **Either:** stop the runner in its hc terminal (`<label>/dori-runner`) for one added over
+  hc, then `rm -rf ~/.dori/runner`.
+
+On this machine, `hc machine rm <label>` forgets a machine that was added over hc. A runner
+linked to toodo.dev stays on the account page until it is removed there.
 
 On Linux a systemd user service stops when its user logs out unless lingering is on;
 `toodo init` prints `loginctl enable-linger $USER` when it is off.
