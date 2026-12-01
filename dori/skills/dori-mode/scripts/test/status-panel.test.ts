@@ -57,6 +57,7 @@ const deps = (over: Partial<StatusPanelDeps> = {}): StatusPanelDeps => ({
   timeZone: "Asia/Seoul",
   status: async () => status,
   quota,
+  cachedQuota: () => undefined,
   screen: async (key) => ({ text: `screen of ${key}` }),
   log: () => {},
   ...over,
@@ -128,16 +129,22 @@ test("only a lane with an owner/name repo links its pull request", async () => {
   ]);
 });
 
-test("an unwatched snapshot reads neither the quota nor any screen", async () => {
+test("an unwatched snapshot carries the cached quota without a live read, reads no screen, and has no quota with nothing cached", async () => {
   let reads = 0;
-  const snapshot = await collectPanel(deps({
+  const cachedRead = await quota(AbortSignal.timeout(1000));
+  const watched = await collectPanel(deps(), true);
+  const unwatched = (cachedQuota: StatusPanelDeps["cachedQuota"]) => collectPanel(deps({
     quota: async (signal) => { reads += 1; return quota(signal); },
+    cachedQuota,
     screen: async () => { reads += 1; return { text: "" }; },
   }), false);
+  const snapshot = await unwatched(() => cachedRead);
   expect(reads).toBe(0);
-  expect(snapshot.quota).toBeNull();
+  expect(snapshot.quota).toEqual(watched.quota);
   expect(snapshot.lanes.map((lane) => lane.screen)).toEqual([null, null]);
   expect(snapshot.status).toEqual(statusPages(status));
+  expect((await unwatched(() => undefined)).quota).toBeNull();
+  expect(reads).toBe(0);
 });
 
 test("a failed quota read or screen is shown as its error, not dropped", async () => {
@@ -201,6 +208,33 @@ test("the pass pushes every 30 s while no panel is open, asks between pushes, an
   now += STATUS_PANEL_IDLE_MS - 1;
   await pass();
   expect(server.calls.map((call) => call.method)).toEqual(["PUT", "GET", "GET", "PUT", "PUT", "PUT", "GET"]);
+});
+
+test("a panel that opens gets a full snapshot on the pass that hears of it, from a question or a push's answer", async () => {
+  let now = AT;
+  let watchers = 0;
+  const server = core(() => watchers);
+  const pass = statusPanelPass(deps({ now: () => now, fetch: server.fetch }));
+
+  await pass();
+  watchers = 1;
+  now += 5_000;
+  await pass();
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "GET", "PUT"]);
+  expect(server.calls[2]?.body?.lanes[0]?.screen).toEqual({ text: "screen of ap-1-1" });
+
+  // The panel closes and another opens while the next unwatched push is under way: its answer brings a full push.
+  watchers = 0;
+  now += STATUS_PANEL_WATCHED_MS;
+  await pass();
+  const unwatchedPush = server.calls.length;
+  watchers = 1;
+  now += STATUS_PANEL_IDLE_MS;
+  await pass();
+  expect(server.calls.slice(unwatchedPush).map((call) => [call.method, call.body?.lanes[0]?.screen ?? null])).toEqual([
+    ["PUT", null],
+    ["PUT", { text: "screen of ap-1-1" }],
+  ]);
 });
 
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {

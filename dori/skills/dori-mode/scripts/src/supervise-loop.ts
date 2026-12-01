@@ -21,7 +21,7 @@ import { type Emit, watchTick, type FlowDeps } from "./done-flow.ts";
 import { newPendingCleanup } from "./closed-cleanup.ts";
 import { resumeAnsweredGoals } from "./decision-resume.ts";
 import { freshnessTick, scrubForThread, sweepActLine } from "./freshness.ts";
-import { sharedQuotaLookup } from "./quota-cache.ts";
+import { sharedQuotaLookup, sharedQuotaPeek } from "./quota-cache.ts";
 import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { alertReasons, diskGuardPath, type GuardState, guardTick, type HostSample, memIsLow, sampleHost } from "./host-guard.ts";
@@ -1013,6 +1013,7 @@ export const supervise = async (
         endpoint: deps.tunables.toodoWriter, now: deps.clock.now, timeZone: deps.config.displayTimeZone,
         status: () => collectStatus(liveStatusDeps()),
         quota: sharedQuotaLookup(deps.config),
+        cachedQuota: sharedQuotaPeek(deps.config),
         screen: async (key) => {
           const lane = (await deps.registry.open()).find((open) => open.key === key);
           if (!lane) throw new Error(`lane ${key} is not open`);

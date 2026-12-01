@@ -21,6 +21,8 @@ import type { QuotaCacheNote, QuotaNoteAccount } from "./quota-presentation.ts";
  *   judge holds `quota-unreadable` once no account has a read that recent.
  * - The quota block is drawn from the results as served, so it never shows windows the results no longer count, and
  *   the cache note gives every account's read older than the TTL with its time, a `stale-read` one included.
+ * - A peek (the status panel's push while no panel is open) serves the file as it stands, expired or not, with the
+ *   same notes, and never looks up or takes the lock, so it costs one file read.
  */
 
 /** Seconds an account backs off after a 429 that carried no Retry-After. */
@@ -137,7 +139,22 @@ export const cachedQuotaLookup = (lookup: UsageLookup, { path, ttlMs, now }: Quo
   }
 };
 
+/** The read of the cache file at `path` as it stands, without a lookup; undefined while there is no readable file. */
+export type QuotaPeek = () => Awaited<ReturnType<UsageLookup>> | undefined;
+
+/** The cache file at `path` served as it stands (see the module comment). */
+export const cachedQuotaPeek = ({ path, ttlMs, now }: QuotaCacheOptions): QuotaPeek => () => {
+  const file = readCache(path);
+  return file && serve(file, now(), ttlMs, false);
+};
+
+type SharedQuotaConfig = { readonly stateDir: string; readonly autopilot: { readonly quotaCacheSec: number } };
+const sharedCacheOptions = (config: SharedQuotaConfig): QuotaCacheOptions =>
+  ({ path: quotaCachePath(config.stateDir), ttlMs: config.autopilot.quotaCacheSec * 1000, now: Date.now });
+
 /** The live quota lookup every dori caller shares: omo's subscription limits behind the cache in `stateDir`. */
-export const sharedQuotaLookup = (config: { readonly stateDir: string; readonly autopilot: { readonly quotaCacheSec: number } }): UsageLookup =>
-  cachedQuotaLookup(omoQuotaLookup(), { path: quotaCachePath(config.stateDir), ttlMs: config.autopilot.quotaCacheSec * 1000, now: Date.now });
+export const sharedQuotaLookup = (config: SharedQuotaConfig): UsageLookup => cachedQuotaLookup(omoQuotaLookup(), sharedCacheOptions(config));
+
+/** The peek at the cache `sharedQuotaLookup` keeps. */
+export const sharedQuotaPeek = (config: SharedQuotaConfig): QuotaPeek => cachedQuotaPeek(sharedCacheOptions(config));
 
