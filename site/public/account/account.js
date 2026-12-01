@@ -184,6 +184,12 @@ async function checkSetup() {
 
 async function load() {
   ({ account, providers } = await api("/account/session"));
+  // A device code comes with the hosted setup of a fresh server. A browser that signs in here takes it to the approval
+  // page through the sign-in, and one already signed in goes there now instead of to the account.
+  if (account && validCode && !refusal) {
+    location.replace(connect.href);
+    return;
+  }
   show();
 }
 

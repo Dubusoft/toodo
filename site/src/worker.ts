@@ -1,6 +1,6 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
-import type { AccountSessionReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import type { AccountSessionReply, ConnectApproveReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { User } from "./accounts.ts";
@@ -244,8 +244,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               const code = parseUserCode(text(await body(request), "userCode", 9));
               // An account that released its handle, or signed in before handles were assigned, gets one now.
               const { handle } = await assign(store, user.id, env.REMOTE_SUFFIX);
-              await approve(handles, { code, name: handle, userId: user.id });
-              return json(ok);
+              const reply: ConnectApproveReply = { machineId: await approve(handles, { code, name: handle, userId: user.id }) };
+              return json(reply);
             }
             case "POST /connect/deny":
               await deny(store, parseUserCode(text(await body(request), "userCode", 9)));
