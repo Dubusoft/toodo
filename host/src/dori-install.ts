@@ -5,6 +5,7 @@
 // - hc and omo with their own installers, at least the versions below; neither is shipped with Toodo
 // - Dori's dependencies in dori-src, the `dori` command in ~/.local/bin and the dori-mode skill in ~/.agents/skills
 // - this server's MCP endpoint in omo's mcp.json, so the lead and the lanes reach Toodo with no setup of their own
+// `toodo uninstall` takes these out again with removeDori and unregisterMcp, except hc and omo, which other programs use too.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -24,6 +25,11 @@ const MARKER = "# Written by toodo init; run toodo init again to change it.";
 export type DoriSetup = { readonly bun: string; readonly path: string };
 
 const skillDir = (lib: string): string => join(lib, DORI_SRC, "dori", "skills", "dori-mode");
+/** Where Dori's bun is installed: Toodo's own, so it never replaces a bun the user installed. */
+const bunDir = (home: string): string => join(home, ".local", "lib", "toodo-bun");
+const doriCommand = (home: string): string => join(home, ".local", "bin", "dori");
+const skillLink = (home: string): string => join(home, ".agents", "skills", "dori-mode");
+const mcpFile = (home: string): string => join(home, ".omo", "agent", "mcp.json");
 
 /** The version `<name> --version` printed first (`hc 0.1.22`, `omo 5.1.84 (engine ...)`), or undefined. */
 export const reportedVersion = (out: string, name: string): string | undefined =>
@@ -55,7 +61,7 @@ const shellWord = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
 
 /** Installs bun `version` into ~/.local/lib/toodo-bun unless it is there; returns its path. */
 export const installBun = async (d: Deps, home: string, version: string, asset: string): Promise<string> => {
-  const dir = join(home, ".local", "lib", "toodo-bun");
+  const dir = bunDir(home);
   const bun = join(dir, "bin", "bun");
   if ((await d.run([bun, "--version"])).out.trim() === version) return bun;
   d.log(`Installing bun ${version} (${asset}) for Dori to ${dir}`);
@@ -150,11 +156,11 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   // The files from outside dori/ that Dori runs (the relay's src/lib/relay) import its dependencies too, from here.
   const modules = join(lib, DORI_SRC, "node_modules");
   if (!lstatSync(modules, { throwIfNoEntry: false })) symlinkSync(join(scripts, "node_modules"), modules);
-  const command = join(home, ".local", "bin", "dori");
+  const command = doriCommand(home);
   if (writeOwned(d, command, `#!/bin/sh\n${MARKER}\nexec ${shellWord(bun)} ${shellWord(join(scripts, "src", "cli.ts"))} "$@"\n`, 0o755)) d.log(`Linked ${command}`);
   unlinkCheckoutDori(d, home, command);
-  const skills = join(home, ".agents", "skills");
-  const skill = join(skills, "dori-mode");
+  const skill = skillLink(home);
+  const skills = dirname(skill);
   if (existsSync(skill) && !lstatSync(skill).isSymbolicLink()) {
     d.log(`${skill} exists and is not a link; left it as it is`);
   } else {
@@ -181,7 +187,7 @@ export const registerMcp = (d: Deps, base: string, dataDir: string): string | un
   if (!home) throw new Error("HOME is not set");
   const tokenFile = join(dataDir, "mcp-token");
   if (!existsSync(tokenFile)) return undefined;
-  const file = join(home, ".omo", "agent", "mcp.json");
+  const file = mcpFile(home);
   const config = (existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {}) as { mcpServers?: Record<string, unknown> };
   const previous = config.mcpServers?.toodo as { url?: unknown } | undefined;
   const url = `${base}/mcp`;
@@ -191,4 +197,47 @@ export const registerMcp = (d: Deps, base: string, dataDir: string): string | un
   writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
   return file;
+};
+
+/**
+ * Removes the MCP server `toodo` from omo's mcp.json when it points at `base`, keeping every other server there; a file
+ * left with nothing else, as registerMcp creates it, goes too. Returns the file, or undefined when it held no such server.
+ */
+export const unregisterMcp = (home: string, base: string): string | undefined => {
+  const file = mcpFile(home);
+  if (!existsSync(file)) return undefined;
+  const config = JSON.parse(readFileSync(file, "utf8")) as { mcpServers?: Record<string, unknown> };
+  const { toodo, ...others } = config.mcpServers ?? {};
+  if ((toodo as { url?: unknown } | undefined)?.url !== `${base}/mcp`) return undefined;
+  if (Object.keys(others).length === 0 && Object.keys(config).every((key) => key === "mcpServers")) {
+    rmSync(file);
+    return file;
+  }
+  writeFileSync(`${file}.tmp`, `${JSON.stringify({ ...config, mcpServers: others }, null, 2)}\n`, { mode: 0o600 });
+  renameSync(`${file}.tmp`, file);
+  return file;
+};
+
+/**
+ * Undoes installDori for the bundle in `lib`: removes Toodo's bun, the `dori` command toodo init wrote, and the link of
+ * the dori-mode skill into the bundle. hc, omo, and their files stay, as other programs use them too; Dori's settings
+ * and state in ~/.dori are data, which only `toodo uninstall --purge` deletes. Returns the paths it removed.
+ */
+export const removeDori = (home: string, lib: string): string[] => {
+  const removed: string[] = [];
+  if (existsSync(bunDir(home))) {
+    rmSync(bunDir(home), { recursive: true, force: true });
+    removed.push(bunDir(home));
+  }
+  const command = doriCommand(home);
+  if (existsSync(command) && readFileSync(command, "utf8").includes(MARKER)) {
+    rmSync(command);
+    removed.push(command);
+  }
+  const skill = skillLink(home);
+  if (lstatSync(skill, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(skill) === skillDir(lib)) {
+    rmSync(skill);
+    removed.push(skill);
+  }
+  return removed;
 };

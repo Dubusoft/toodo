@@ -57,7 +57,8 @@ export const describeRemote = (view: RemoteAccessView): string[] => {
 
 const isOn = (view: RemoteAccessView): boolean => view.state === "online";
 
-const ask = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp, linkCode?: string): Promise<RemoteAccessView> => {
+/** What remote access is doing, or with `op` what it does after the server carried `op` out. */
+export const askRemote = async (d: RemoteDeps, server: RemoteServer, op?: RemoteOp, linkCode?: string): Promise<RemoteAccessView> => {
   const tokenFile = join(server.dataDir, WEB_TOKEN_FILE);
   let token: string;
   try {
@@ -96,7 +97,7 @@ const waitOnline = async (d: RemoteDeps, server: RemoteServer, first: RemoteAcce
     if (isOn(view)) return 0;
     if (view.state === "failed" || view.state === "off" || view.state === "stopped") return 1;
     await d.sleep(WAIT_MS);
-    view = await ask(d, server);
+    view = await askRemote(d, server);
   }
 };
 
@@ -110,15 +111,15 @@ export const remoteCommand = async (d: RemoteDeps, server: RemoteServer, argv: r
   if (options.length > 0) throw new Error(`unexpected argument ${JSON.stringify(options[0])}\n\n${REMOTE_USAGE}`);
   switch (op) {
     case "connect":
-      return waitOnline(d, server, await ask(d, server, "connect", linkCode));
+      return waitOnline(d, server, await askRemote(d, server, "connect", linkCode));
     case "status": {
-      const view = await ask(d, server);
+      const view = await askRemote(d, server);
       for (const line of describeRemote(view)) d.log(line);
       return isOn(view) ? 0 : 3;
     }
     case "disconnect":
     case "forget": {
-      const view = await ask(d, server, op);
+      const view = await askRemote(d, server, op);
       for (const line of describeRemote(view)) d.log(line);
       return 0;
     }

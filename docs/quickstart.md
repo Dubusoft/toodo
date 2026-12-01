@@ -27,7 +27,8 @@ and starts the server on `127.0.0.1:47616` as the systemd user service `toodo.se
 macOS, the launchd agent `dev.toodo.server`), also after a reboot. It prints the web app
 URL, the file that holds the web access token, and the commands that connect Claude Code
 and Codex over MCP. `toodo status` shows whether it runs; running the script again updates
-it.
+it. `toodo uninstall` removes it and keeps the data; `toodo uninstall --purge` deletes the
+data too ([docs/server.md](server.md#install-and-update)).
 
 The script also sets up Dori, the agent that runs coding agents for you and part of every
 Toodo install. It installs omo and hc (and the bun Dori runs on), connects omo to this
