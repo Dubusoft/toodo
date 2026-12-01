@@ -39,6 +39,16 @@ export function normalizeSignInCode(code: string): string {
   return code.toUpperCase().replace(/[\s-]/g, "").replace(/[IL]/g, "1").replace(/O/g, "0");
 }
 
+/** A new random code in its normalized form, shown in groups of four (`groupCode`). */
+export function randomCode(): string {
+  let code = "";
+  for (let i = 0; i < LENGTH; i += 1) code += ALPHABET[randomInt(ALPHABET.length)];
+  return code;
+}
+
+/** A normalized code as it is shown, in groups of four, e.g. `7K2M-9QXD-4TRB`. */
+export const groupCode = (code: string): string => code.match(/.{1,4}/g)!.join("-");
+
 /** The device a sign-in registers once it is approved. */
 export type DeviceRequest = {
   readonly label: DeviceLabel;
@@ -92,15 +102,14 @@ export class SignIns {
       if (held < 2) return null;
       this.#forget(oldest);
     }
-    let code = "";
-    for (let i = 0; i < LENGTH; i += 1) code += ALPHABET[randomInt(ALPHABET.length)];
+    const code = randomCode();
     const request = randomToken();
     const expires = now + SIGN_IN_LIFETIME_MS;
     const requestHash = tokenHash(request);
     const codeHash = tokenHash(code);
     this.#pending.set(requestHash, { peer, device, code: codeHash, expires, approved: false });
     this.#byCode.set(codeHash, requestHash);
-    return { request, code: code.match(/.{4}/g)!.join("-"), expiresAt: Math.floor(expires / 1000) };
+    return { request, code: groupCode(code), expiresAt: Math.floor(expires / 1000) };
   }
 
   /** Approves the sign-in that `code` belongs to and returns the device it registers, or `null`

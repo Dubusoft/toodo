@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { RemoteAccessView } from "../../../src/lib/remote-access.ts";
-import { signInDevice, startTestServer, type TestServer, type TestServerOptions } from "./http-fixtures.ts";
+import { SETUP_CODE, signInDevice, startTestServer, type TestServer, type TestServerOptions } from "./http-fixtures.ts";
 import { hashPassword, readPasswordHash, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
 import type { RemoteBridge } from "./remote.ts";
 
@@ -39,7 +39,7 @@ const CONNECTING: RemoteAccessView = {
   service: SERVICE,
 };
 
-type SetupState = { needed: boolean; password: boolean; hosted: boolean };
+type SetupState = { needed: boolean; password: boolean; hosted: boolean; code: boolean };
 
 const setupState = async (server: TestServer, base = server.url) => (await (await fetch(`${base}/api/setup`)).json()) as SetupState;
 
@@ -49,12 +49,18 @@ const post = (server: TestServer, path: string, body: unknown, headers: Record<s
 /** From a client on the internet through a reverse proxy on this machine that took the request over plain HTTP. */
 const PLAIN_HTTP = { "x-forwarded-for": "203.0.113.30", "x-forwarded-proto": "http" };
 
+/** From another machine on the LAN, through a proxy on this machine (the test server listens on loopback only). */
+const LAN = { "x-forwarded-for": "192.168.1.20" };
+
+/** From a client on the internet through an HTTPS reverse proxy on this machine. */
+const HTTPS = { "x-forwarded-for": "203.0.113.40", "x-forwarded-proto": "https" };
+
 describe("GET /api/setup", () => {
   test("a fresh server needs setup until a password is set", async () => {
     const server = await start();
-    expect(await setupState(server)).toEqual({ needed: true, password: true, hosted: false });
+    expect(await setupState(server)).toEqual({ needed: true, password: true, hosted: false, code: false });
     writePasswordHash(join(server.dir, WEB_PASSWORD_FILE), await hashPassword(PASSWORD));
-    expect(await setupState(server)).toEqual({ needed: false, password: true, hosted: false });
+    expect(await setupState(server)).toEqual({ needed: false, password: true, hosted: false, code: false });
   });
 
   test("a registered device, even revoked, ends setup", async () => {
@@ -66,16 +72,22 @@ describe("GET /api/setup", () => {
   });
 
   test("remote access that is not off ends setup, and off it offers the hosted setup", async () => {
-    expect(await setupState(await start({ remote: bridge(OFF) }))).toEqual({ needed: true, password: true, hosted: true });
+    expect(await setupState(await start({ remote: bridge(OFF) }))).toEqual({ needed: true, password: true, hosted: true, code: false });
     const stopped = await start({ remote: bridge({ state: "stopped", handle: "alice", service: SERVICE }) });
     expect((await setupState(stopped)).needed).toBe(false);
   });
 
   test("a relayed request never sees setup, and a plain HTTP one from the internet may not use it", async () => {
     const server = await start({ remote: bridge(OFF) });
-    expect(await setupState(server, server.remoteUrl)).toEqual({ needed: false, password: false, hosted: false });
+    expect(await setupState(server, server.remoteUrl)).toEqual({ needed: false, password: false, hosted: false, code: false });
     const plain = await server.fetch("GET", "/api/setup", { headers: PLAIN_HTTP });
-    expect(await plain.json()).toEqual({ needed: true, password: false, hosted: false });
+    expect(await plain.json()).toEqual({ needed: true, password: false, hosted: false, code: true });
+  });
+
+  test("another machine must send the setup code", async () => {
+    const server = await start({ remote: bridge(OFF) });
+    const lan = await server.fetch("GET", "/api/setup", { headers: LAN });
+    expect(await lan.json()).toEqual({ needed: true, password: true, hosted: true, code: true });
   });
 });
 
@@ -112,6 +124,19 @@ describe("POST /api/setup/password", () => {
     expect((await setupState(server)).needed).toBe(true);
   });
 
+  test("from another machine takes only the setup code, typed in any case and grouping", async () => {
+    const server = await start();
+    for (const setupCode of [undefined, "", "7K2M-9QXD-4TRC"]) {
+      const refused = await post(server, "/api/setup/password", { label: "Phone", password: PASSWORD, setupCode }, LAN);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject({ kind: "rejected", message: expect.stringContaining("the setup code is wrong") });
+    }
+    expect((await setupState(server)).needed).toBe(true);
+    const typed = SETUP_CODE.toLowerCase().replace(/-/g, " ");
+    expect((await post(server, "/api/setup/password", { label: "Phone", password: PASSWORD, setupCode: typed }, LAN)).status).toBe(201);
+    expect((await setupState(server)).needed).toBe(false);
+  });
+
   test("counts toward the password attempt limit", async () => {
     const server = await start();
     for (let i = 0; i < 5; i += 1) {
@@ -128,6 +153,17 @@ describe("POST /api/setup/hosted", () => {
     const started = await post(server, "/api/setup/hosted", undefined);
     expect(started.status).toBe(200);
     expect(await started.json()).toEqual({ signInUrl: "https://toodo.dev/account/?mode=signin&code=WDJB-MJHT" });
+    expect(remote.ops).toEqual(["connect"]);
+  });
+
+  test("from another machine starts only with the setup code", async () => {
+    const remote = bridge(OFF, CONNECTING);
+    const server = await start({ remote });
+    expect((await post(server, "/api/setup/hosted", undefined, HTTPS)).status).toBe(403);
+    expect((await post(server, "/api/setup/hosted", { setupCode: "0000-0000-0000" }, HTTPS)).status).toBe(403);
+    expect((await post(server, "/api/setup/hosted", { setupCode: 7 }, HTTPS)).status).toBe(400);
+    expect(remote.ops).toEqual([]);
+    expect((await post(server, "/api/setup/hosted", { setupCode: SETUP_CODE }, HTTPS)).status).toBe(200);
     expect(remote.ops).toEqual(["connect"]);
   });
 

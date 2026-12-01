@@ -8,7 +8,8 @@
 - the background work: automatic backups and Web Push notifications,
 
 and keeps its data in SQLite in the server's data directory. Everything is served on one
-port, `127.0.0.1:47616` by default.
+port, `127.0.0.1:47616` by default (`TOODO_LISTEN`); `toodo init` installs it on
+`0.0.0.0:47616`, every interface.
 
 Toodo tracks tasks and keeps their history; it runs no work itself. The server starts no
 git, gh, herdr, ssh, tmux, `claude`, or `codex`, and needs no other program on `PATH`. The
@@ -81,7 +82,8 @@ holding the web access token, and the commands that connect Claude Code and Code
 `~/.local/bin/toodo` links to the installed binary.
 
 Options after the script's own `--version vX.Y.Z` go to `toodo init`: `--port N` or
-`--listen HOST:PORT` (default `127.0.0.1:47616`), `--data-dir DIR` (default
+`--listen HOST:PORT` (default `0.0.0.0:47616` for a new install; running it again keeps the
+address the install has, and `--port` changes only its port), `--data-dir DIR` (default
 `~/.local/share/toodo-server`), `--no-service`, and `--no-mcp`. With npm:
 
 ```sh
@@ -355,6 +357,11 @@ it once. A server is fresh while no server password is set, no device was ever r
 (revoked ones count), and remote access is off or absent. Requests the toodo.dev relay
 forwards never see setup. Setup is open only on a connection that may send the server
 password (the rule below), and every attempt counts toward the password attempt limits.
+A browser on another machine (anything but a direct loopback request, a reverse-proxied one
+included) must also send the setup code: twelve characters the server keeps in
+`setup-code` in the data directory, readable by the owner alone, and prints in its log at
+startup while it is fresh; `toodo init` prints it too. So a server listening on the network
+is claimed only by someone who can read its machine, not by the first one to find it.
 Opened that way, the web app offers a choice:
 
 - **Self-hosted** sets the server password from the browser and signs that browser in.
@@ -362,22 +369,24 @@ Opened that way, the web app offers a choice:
 - **Hosted** turns on remote access and sends the browser to toodo.dev to sign in and
   approve this machine.
 
-The first browser to reach a fresh server can claim it, so open it right after install.
 The routes need no token:
 
 - `GET /api/setup` (and `HEAD`) answers `{ "needed": boolean, "password": boolean,
-  "hosted": boolean }`: whether the server is fresh, whether this connection may set the
-  password, and whether it may start the toodo.dev connect (remote access is available and
-  the connection is allowed). Through the relay every field is `false`.
-- `POST /api/setup/password` takes the body of `POST /api/sign-in/password`. It checks the
-  attempt limits first (`429` with `Retry-After` when locked out), then answers `403` on a
-  connection that may not send the password, `400` when the password is too weak, and
-  `409` once the server is set up. Freshness is checked again right before the hash is
+  "hosted": boolean, "code": boolean }`: whether the server is fresh, whether this
+  connection may set the password, whether it may start the toodo.dev connect (remote
+  access is available and the connection is allowed), and whether it must send the setup
+  code. Through the relay every field is `false`.
+- `POST /api/setup/password` takes the body of `POST /api/sign-in/password` plus
+  `setupCode` (case, spaces, and dashes do not matter). It checks the attempt limits first
+  (`429` with `Retry-After` when locked out), then answers `409` once the server is set
+  up, `403` on a connection that may not send the password or with a wrong or missing setup
+  code from another machine, and `400` when the password is too weak. Freshness is checked again right before the hash is
   written, so of two setups sent at once only one wins and the other gets `409`. On success
   it registers the browser as a right password does and answers the same `201` with the
   device and its token.
-- `POST /api/setup/hosted` takes an empty body or `{}`. It answers `409` once set up,
-  `403` on a connection that isn't allowed, and `404` when the server has no remote access.
+- `POST /api/setup/hosted` takes an empty body or `{ "setupCode"?: string }`. It answers
+  `409` once set up, `403` on a connection that isn't allowed or without the right setup
+  code from another machine, and `404` when the server has no remote access.
   Otherwise it starts the toodo.dev connect and answers `{ "signInUrl": string }`, the
   toodo.dev account page that signs the owner in and then approves this machine's code;
   `502` when the connect fails.
@@ -426,8 +435,8 @@ password is taken only over HTTPS, from this machine, or from a private network,
 answers only over loopback unless `TOODO_PUBLIC_URL` is set.
 
 The server speaks plain HTTP, so on a non-loopback `TOODO_LISTEN` tokens and data cross
-the network unencrypted. It warns about that at startup (and `toodo init --listen` does in
-its summary), and the sign-in screen shows a notice on any page that isn't HTTPS or
+the network unencrypted. It warns about that at startup (and `toodo init` does in its
+summary), and the sign-in screen shows a notice on any page that isn't HTTPS or
 loopback. Pick one of these instead of exposing the port:
 
 - **VPN or SSH tunnel.** Keep the loopback address and reach it through WireGuard,
@@ -834,7 +843,7 @@ After=network-online.target
 
 [Service]
 Environment=TOODO_DATA_DIR=/home/me/.local/share/toodo-server
-Environment=TOODO_LISTEN=127.0.0.1:47616
+Environment=TOODO_LISTEN=0.0.0.0:47616
 Environment=TOODO_WEB_DIR=/home/me/.local/lib/toodo/web
 ExecStart=/home/me/.local/lib/toodo/bin/toodo serve
 Restart=on-failure

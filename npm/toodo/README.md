@@ -8,7 +8,7 @@ Installs [Toodo](https://github.com/Dubusoft/toodo), a task tracker that keeps t
 npx @dubusoft/toodo init
 ```
 
-or `npm i -g @dubusoft/toodo && toodo init`. The package is a launcher: it downloads the Toodo release of its version for your platform from GitHub, checks it against the SHA-256 the package was published with, and runs it. `toodo init` installs it to `~/.local/lib/toodo`, starts it on `127.0.0.1:47616` as a systemd user service (Linux) or a launchd agent (macOS), and prints the web app URL and the file that holds the web access token. `toodo update` updates it: it installs the newest version of this package's channel with `npm install -g` and runs that version's `toodo init`; the data stays.
+or `npm i -g @dubusoft/toodo && toodo init`. The package is a launcher: it downloads the Toodo release of its version for your platform from GitHub, checks it against the SHA-256 the package was published with, and runs it. `toodo init` installs it to `~/.local/lib/toodo`, starts it on `0.0.0.0:47616` (every interface; `--listen 127.0.0.1:47616` keeps it to this machine) as a systemd user service (Linux) or a launchd agent (macOS), and prints the web app URL, the setup code another device sets the fresh server up with, and the file that holds the web access token. `toodo update` updates it: it installs the newest version of this package's channel with `npm install -g` and runs that version's `toodo init`; the data stays.
 
 Without Node.js, the release's install script does the same:
 

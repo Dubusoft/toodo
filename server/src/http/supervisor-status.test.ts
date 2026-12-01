@@ -71,7 +71,7 @@ describe("supervisor status", () => {
       mcpToken: AGENT,
       webDir: null,
       clientMetadata: async () => { throw new Error("none"); },
-      signIn: { webTokenFile: "/nonexistent/web-token", passwordFile: "/nonexistent/web-password", passwordOverPrivateHttp: true, origin: () => "http://127.0.0.1:0" },
+      signIn: { webTokenFile: "/nonexistent/web-token", passwordFile: "/nonexistent/web-password", passwordOverPrivateHttp: true, origin: () => "http://127.0.0.1:0", setupCode: "unused" },
     });
     const request = (peer: string) =>
       handle(

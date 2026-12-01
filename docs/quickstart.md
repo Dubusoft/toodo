@@ -23,12 +23,15 @@ To read the script first, download it with `curl -fsSLO` (same URL), read it, th
 
 The script checks the SHA-256 of the download and runs `toodo init`, which installs Toodo to
 `~/.local/lib/toodo`, creates the data directory (`~/.local/share/toodo-server` by default),
-and starts the server on `127.0.0.1:47616` as the systemd user service `toodo.service` (on
-macOS, the launchd agent `dev.toodo.server`), also after a reboot. It prints the web app
-URL, the file that holds the web access token, and the commands that connect Claude Code
-and Codex over MCP. `toodo status` shows whether it runs; running the script again updates
-it. `toodo uninstall` removes it and keeps the data; `toodo uninstall --purge` deletes the
-data too ([docs/server.md](server.md#install-and-update)).
+and starts the server on `0.0.0.0:47616` (every interface, so other devices on your network
+reach it) as the systemd user service `toodo.service` (on macOS, the launchd agent
+`dev.toodo.server`), also after a reboot. It prints the web app URL, the addresses other
+devices open, the setup code (below), the file that holds the web access token, and the
+commands that connect Claude Code and Codex over MCP. To keep the server to this machine,
+install with `--listen 127.0.0.1:47616`; an update keeps the address an install has.
+`toodo status` shows whether it runs; running the script again updates it. `toodo
+uninstall` removes it and keeps the data; `toodo uninstall --purge` deletes the data too
+([docs/server.md](server.md#install-and-update)).
 
 The script also sets up Dori, the agent that runs coding agents for you and part of every
 Toodo install. It installs omo and hc (and the bun Dori runs on), connects omo to this
@@ -58,10 +61,11 @@ server's system and run it in a terminal on the server; it reads the server's ac
 there, and the waiting browser signs in on its own within a few seconds. The browser then
 gets a device token of its own, which Settings > Devices & sign-in lists.
 
-A fresh server opened from another device on the LAN shows a setup choice instead. Pick
-**self-hosted** to set the server password right there and sign that browser in, or
-**hosted** to sign in with toodo.dev and approve the machine for remote access. Whoever
-reaches a fresh server first can claim it, so open it right after install. See
+A fresh server opened from another device on the LAN shows a setup choice instead. Enter
+the setup code `toodo init` printed (also in the server's log and in `setup-code` in its
+data directory), then pick **self-hosted** to set the server password right there and sign
+that browser in, or **hosted** to sign in with toodo.dev and approve the machine for
+remote access. Until then, other devices reach only the sign-in screen and this setup. See
 [Devices](server.md#devices) for when setup is offered.
 
 ## 4. Create a Workspace

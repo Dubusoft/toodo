@@ -11,18 +11,52 @@ import { MIN_PASSWORD_LENGTH, setUpWithPassword, startHostedSetup, type SetupSta
 /**
  * The first-run setup of a fresh server opened directly: how running it self-hosted and hosted compare, then either the
  * server password this browser sets and signs in with, or toodo.dev's sign-in, where the owner approves this machine.
- * `onSignIn` shows the sign-in screen instead, as when another browser finished the setup first.
+ * `onSignIn` shows the sign-in screen instead, as when another browser finished the setup first. A browser on another
+ * device than the server also enters the server's setup code, which both ways send.
  */
 export function SetupWizard({ state, onSignIn }: { state: SetupState; onSignIn: () => void }) {
   const [selfHosted, setSelfHosted] = useState(false);
+  const [code, setCode] = useState("");
+  const setupCode: SetupCode = { value: code, onChange: setCode, sent: state.code ? code.trim() : undefined };
   return selfHosted ? (
-    <PasswordSetup state={state} onBack={() => setSelfHosted(false)} onSignIn={onSignIn} />
+    <PasswordSetup state={state} setupCode={setupCode} onBack={() => setSelfHosted(false)} onSignIn={onSignIn} />
   ) : (
-    <Choice state={state} onSelfHosted={() => setSelfHosted(true)} onSignIn={onSignIn} />
+    <Choice state={state} setupCode={setupCode} onSelfHosted={() => setSelfHosted(true)} onSignIn={onSignIn} />
   );
 }
 
-function Choice({ state, onSelfHosted, onSignIn }: { state: SetupState; onSelfHosted: () => void; onSignIn: () => void }) {
+/** The setup code entered so far, and what is sent: it trimmed when the server asks this browser for it, else nothing. */
+type SetupCode = { readonly value: string; readonly onChange: (value: string) => void; readonly sent: string | undefined };
+
+/** The setup code field, shown when the server asks this browser for the code. */
+function SetupCodeInput({ state, setupCode, autoFocus = false }: { state: SetupState; setupCode: SetupCode; autoFocus?: boolean }) {
+  const t = useMessages().settings.setup;
+  if (!state.code) return null;
+  return (
+    <>
+      <TextInput
+        label={t.setupCode}
+        value={setupCode.value}
+        autoComplete="off"
+        hasAutoFocus={autoFocus}
+        onChange={setupCode.onChange}
+      />
+      <p className="text-xs text-muted-foreground">{t.setupCodeHint}</p>
+    </>
+  );
+}
+
+function Choice({
+  state,
+  setupCode,
+  onSelfHosted,
+  onSignIn,
+}: {
+  state: SetupState;
+  setupCode: SetupCode;
+  onSelfHosted: () => void;
+  onSignIn: () => void;
+}) {
   const m = useMessages();
   const t = m.settings.setup;
   const [opening, setOpening] = useState(false);
@@ -32,7 +66,7 @@ function Choice({ state, onSelfHosted, onSignIn }: { state: SetupState; onSelfHo
     setOpening(true);
     setError(null);
     try {
-      const hosted = await startHostedSetup(state);
+      const hosted = await startHostedSetup(state, setupCode.sent);
       if (hosted.kind === "claimed") onSignIn();
       else window.location.assign(hosted.url);
     } catch (failure) {
@@ -45,13 +79,14 @@ function Choice({ state, onSelfHosted, onSignIn }: { state: SetupState; onSelfHo
     <AccessCard title={t.title}>
       <p className="text-sm text-muted-foreground">{t.intro}</p>
       <Comparison />
+      <SetupCodeInput state={state} setupCode={setupCode} />
       <div className="grid gap-2 sm:grid-cols-2">
         <Button variant="primary" label={t.useSelfHosted} isDisabled={opening} onClick={onSelfHosted} />
         <Button
           changesData
           variant="primary"
           label={opening ? t.openingHosted : t.useHosted}
-          isDisabled={opening}
+          isDisabled={opening || (state.hosted && setupCode.sent === "")}
           onClick={() => void openHosted()}
         />
       </div>
@@ -120,7 +155,17 @@ function AnswerCell({ answer }: { answer: Answer | null }) {
   );
 }
 
-function PasswordSetup({ state, onBack, onSignIn }: { state: SetupState; onBack: () => void; onSignIn: () => void }) {
+function PasswordSetup({
+  state,
+  setupCode,
+  onBack,
+  onSignIn,
+}: {
+  state: SetupState;
+  setupCode: SetupCode;
+  onBack: () => void;
+  onSignIn: () => void;
+}) {
   const m = useMessages();
   const t = m.settings.setup;
   const device = useDeviceChoice();
@@ -129,7 +174,7 @@ function PasswordSetup({ state, onBack, onSignIn }: { state: SetupState; onBack:
   const [problem, setProblem] = useState<"short" | "mismatch" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const filled = password !== "" && confirm !== "" && device.label.trim() !== "";
+  const filled = password !== "" && confirm !== "" && device.label.trim() !== "" && setupCode.sent !== "";
 
   async function save() {
     if (saving || !filled) return;
@@ -140,7 +185,7 @@ function PasswordSetup({ state, onBack, onSignIn }: { state: SetupState; onBack:
     setSaving(true);
     setError(null);
     try {
-      const setup = await setUpWithPassword(password, device.label.trim(), device.access);
+      const setup = await setUpWithPassword(password, device.label.trim(), device.access, setupCode.sent);
       if (setup.kind === "claimed") onSignIn();
       else setToken(setup.token);
     } catch (failure) {
@@ -166,12 +211,13 @@ function PasswordSetup({ state, onBack, onSignIn }: { state: SetupState; onBack:
     <AccessCard title={t.passwordTitle} onSubmit={() => void save()}>
       <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
       <PasswordUnencrypted />
+      <SetupCodeInput state={state} setupCode={setupCode} autoFocus={setupCode.sent === ""} />
       <TextInput
         type="password"
         label={m.settings.serverAccess.password}
         value={password}
         autoComplete="new-password"
-        hasAutoFocus
+        hasAutoFocus={setupCode.sent !== ""}
         status={problem === "short" ? { type: "error" } : undefined}
         onChange={(value) => {
           setPassword(value);

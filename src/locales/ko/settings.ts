@@ -394,6 +394,8 @@ export const settings: Partial<Messages["settings"]> = {
     mismatch: "두 비밀번호가 일치하지 않습니다.",
     resetLater: "나중에 서버 컴퓨터에서 {command} 명령으로 재설정할 수 있습니다.",
     passwordUnavailable: "이 페이지에서는 서버 비밀번호를 설정할 수 없습니다. 비밀번호는 HTTPS, 서버 컴퓨터, 또는 LAN·VPN 같은 사설망에서만 받습니다. 다른 방법으로 로그인하거나 그곳에서 이 페이지를 여세요.",
+    setupCode: "설정 코드",
+    setupCodeHint: "다른 기기에서 설정하려면 서버 컴퓨터에서 toodo init이 출력한 설정 코드가 필요합니다. 서버 로그와 데이터 디렉터리의 setup-code 파일에도 있습니다.",
     setPassword: "비밀번호 설정 후 로그인",
     settingPassword: "비밀번호를 설정하는 중...",
     back: "뒤로",
