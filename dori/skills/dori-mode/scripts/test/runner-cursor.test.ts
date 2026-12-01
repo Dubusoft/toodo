@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { RunnerAuth, SupervisorAuth } from "../src/runner/auth.ts";
-import { RunnerHub, formatRunnerStatus, readRunnerRows, type CommitFn } from "../src/runner/hub.ts";
+import { RunnerHub, forgetRunner, formatRunnerStatus, readRunnerRows, type CommitFn } from "../src/runner/hub.ts";
 import { acceptRunners } from "../src/runner/serve.ts";
 import { RunnerClient, backoffMs } from "../src/runner/client.ts";
 import { Outbox, OUTBOX_FILE, TRUNCATION_MARKER } from "../src/runner/outbox.ts";
@@ -242,12 +242,29 @@ describe("hub commit-then-ack", () => {
     });
     try {
       hello(hub);
-      expect(hub.receive(runnerEvent(HEAD, 2, "lane.state", stateBody))).toMatchObject({ result: "gap", eventAck: 0 });
       expect(hub.receive(runnerEvent(HEAD, 1, "lane.state", stateBody))).toMatchObject({ result: "committed", eventAck: 1 });
+      expect(hub.receive(runnerEvent(HEAD, 3, "lane.state", stateBody))).toMatchObject({ result: "gap", eventAck: 1 });
       expect(hub.receive(runnerEvent(HEAD, 1, "lane.state", stateBody))).toMatchObject({ result: "duplicate", eventAck: 1 });
       expect(ids).toEqual([journalId(LABEL, 1)]);
       const reply = hello(hub);
       expect(reply.ok && reply.reply.body).toEqual({ proto: 12, epoch: 1, eventAck: 1 });
+    } finally {
+      hub.close();
+    }
+  });
+
+  test("a runner forgotten and admitted again commits its first event at any seq and gets cmdSeq above its cmdAck", () => {
+    const ids: string[] = [];
+    const stateDir = join(tmp.dir, "sup");
+    const hub = new RunnerHub({ stateDir, now: () => 1, monotonic: () => 1, epoch: 1, commit: (id) => { ids.push(id); return true; } });
+    try {
+      hello(hub);
+      expect(forgetRunner(stateDir, LABEL)).toBe(true);
+      expect(hub.hello(runnerControl(HEAD, "hello", { proto: 11, gen: 1, label: LABEL, hostId: "h", cmdAck: 40, version: "v" })).ok).toBe(true);
+      expect(hub.receive(runnerEvent(HEAD, 70, "lane.state", stateBody))).toMatchObject({ result: "committed", eventAck: 70 });
+      expect(hub.receive(runnerEvent(HEAD, 72, "lane.state", stateBody))).toMatchObject({ result: "gap", eventAck: 70 });
+      expect(ids).toEqual([journalId(LABEL, 70)]);
+      expect(hub.nextCmdSeq(LABEL)).toBe(41);
     } finally {
       hub.close();
     }

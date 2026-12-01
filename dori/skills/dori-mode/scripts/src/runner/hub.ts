@@ -17,6 +17,10 @@ import {
  * only after that returns is `eventAck` advanced and persisted. Only the next expected seq (`eventAck + 1`) is
  * committed: a frame past a gap is not committed and leaves `eventAck` where it is, so the runner's replay after its
  * next hello fills the gap in seq order. A seq at or below `eventAck` is a duplicate and is acked without a commit.
+ * The one exception is `eventAck` 0 (a new label, or a row dropped by `forgetRunner`): the runner replays its unacked
+ * rows in seq order from the hello's eventAck, so the first frame on that cursor is its lowest unacked row, and
+ * everything below it was acked before and never comes again; that frame is committed whatever its seq. A row created
+ * by hello also starts `cmdSeq` at the hello's `cmdAck`, so the next cmdSeq is above every one the runner has settled.
  */
 
 export const HUB_FILE = "runners.sqlite";
@@ -281,8 +285,10 @@ export class RunnerHub {
    * Admits a hello: `checkProto` (`RUNNER_PROTO_MISMATCH`), then fencing.ts `decideHello` against the stored hostId and
    * maxGen (`RUNNER_CONFLICT`: another hostId, a lower gen, or the gen of the live connection `connectedGen` again).
    * On success it persists hostId, the highest gen seen, cmdAck, proto, version and lastHelloAt and replies
-   * `hello.ok {proto, epoch, eventAck}`. A label seen for the first time gets a row with eventAck 0. A stored maxGen of
-   * 0 means none (a new row, or after `resetRunnerGen`).
+   * `hello.ok {proto, epoch, eventAck}`. A label seen for the first time (or again after `forgetRunner`) gets a row
+   * with eventAck 0 (its first event is then committed at any seq, see `receive`) and cmdSeq set to the hello's cmdAck,
+   * so commands never reuse a cmdSeq the runner already holds; the update path of an existing row leaves cmdSeq alone.
+   * A stored maxGen of 0 means none (a new row, or after `resetRunnerGen`).
    */
   hello(frame: RunnerControl<"hello">, connectedGen?: number): HelloOutcome {
     const body = frame.body;
@@ -304,10 +310,10 @@ export class RunnerHub {
     const maxGen = recordHello(stored, identity).maxGen;
     this.db.query(
       `INSERT INTO runners (label, hostId, eventAck, cmdSeq, maxGen, cmdAck, proto, version, lastHelloAt)
-       VALUES (?, ?, 0, 0, ?, ?, ?, ?, ?)
+       VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(label) DO UPDATE SET hostId = excluded.hostId, maxGen = excluded.maxGen, cmdAck = excluded.cmdAck,
          proto = excluded.proto, version = excluded.version, lastHelloAt = excluded.lastHelloAt`,
-    ).run(label, body.hostId, maxGen, body.cmdAck, body.proto, body.version ?? null, this.deps.now());
+    ).run(label, body.hostId, body.cmdAck, maxGen, body.cmdAck, body.proto, body.version ?? null, this.deps.now());
     this.db.query("UPDATE runners SET lanes = ? WHERE label = ?").run(body.inventory ? body.inventory.length : null, label);
     // A runner that predates placement reports sends none of these fields; its last report (if any) stays.
     if (body.workspaces !== undefined || body.detected !== undefined || body.worktreeRoot !== undefined) {
@@ -338,7 +344,10 @@ export class RunnerHub {
     const live = this.live.get(label);
     if (live) live.lastSeen = this.deps.monotonic();
     if (frame.seq <= row.eventAck) return make("duplicate", row.eventAck);
-    if (frame.seq > row.eventAck + 1) return make("gap", row.eventAck);
+    // eventAck 0: the hub never committed an event for this label (new, or its row went with forgetRunner). The runner
+    // replays its unacked rows in seq order from the hello's eventAck, so this first frame is its lowest unacked row;
+    // anything below it was acked before and never comes again.
+    if (row.eventAck > 0 && frame.seq > row.eventAck + 1) return make("gap", row.eventAck);
     this.deps.commit(journalId(label, frame.seq), eventLine(frame));
     this.db.query("UPDATE runners SET eventAck = ? WHERE label = ?").run(frame.seq, label);
     return make("committed", frame.seq);
