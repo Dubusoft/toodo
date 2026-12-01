@@ -27,11 +27,10 @@ with no documented result return `{ "ok": true }`.
 | `POST /account/logout` | Any browser | Revokes the current session, if any, and expires its cookie. Besides `Origin: https://toodo.dev`, it accepts `Origin: https://app.toodo.dev` and `Origin: https://dev.toodo.dev` and answers that origin with CORS headers that allow credentials: logging out of the app there ends the account session too, so toodo.dev does not sign the browser back in. |
 | `POST /account/link-code` | Account | `{}`; returns `linkCode` (64 hex characters) and `expiresAt`. The account page puts the code in its install command, `curl -fsSL https://toodo.dev/install.sh \| bash -s -- --link <linkCode>`. A code works once, for an hour; an account gets at most 30 an hour. |
 | `GET /account/open?host=<hostId>` | Account, or a browser that is not signed in | Answers `303` to `https://app.toodo.dev/#host=<hostId>&grant=<grant>` when a machine of the account's active handle has uplinked under that host id, with a new grant for it (one use, two minutes); to `/account/?error=machine` for any other host id, and to `/account/?mode=signin` without a session. The app's sign-in screen and the account menu link here. |
-| `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `handles` (zero or one entry); each handle has `handle`, `hostname` (deprecated, see below), `status`, `enabled`, `machine` (the primary machine's name or `null`), and `machines` (each `id`, `name`, `hostId` or `null`, `primary`). Renews the session. |
+| `GET /account` | Account | `identities` (each `provider`, `email` or `null`, `name` or `null`) and `remote`, `null` until the account holds machine links, else `status`, `enabled`, `machine` (the primary machine's name or `null`), `machines` (each `id`, `name`, `hostId` or `null`, `primary`), and `online` (whether a sign-in opens a machine now). The handle stays the account's internal key and is not in the reply. Renews the session. |
 | `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. When it was the primary one, the machine linked longest since becomes the primary. |
 | `POST /account/machines/:id/primary` | Account owner | Makes that machine the one a sign-in on toodo.dev opens. |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. |
-| `DELETE /handles/:handle` | Account owner | Removes remote access and revokes every machine's authorization; quarantines the name for 30 days. |
 | `POST /connect` | Machine, no bearer yet | `machine` and optional `linkCode`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. With a `linkCode` from `POST /account/link-code` the request is approved for that code's account at once, as `POST /connect/approve` would, and the code is used up; 401 for a code that is unknown, used, or expired. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname` (deprecated). |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
@@ -196,10 +195,9 @@ the main site uses or may use (`www`, `api`, `app`, `mail`, `admin`, `account`, 
    ```
 
 5. Require operator approval to restore access. Unsuspend does not turn
-   remote access back on; the retained machine must enable it again. Release is an account-owner
-   action, not an admin restore operation: it revokes the machine bearer and
-   quarantines the origin for 30 days. Do not shorten quarantine or reuse a
-   reported origin as a remediation step.
+   remote access back on; the retained machine must enable it again. Handles released before the
+   account page stopped offering release stay quarantined for 30 days. Do not
+   shorten quarantine or reuse a reported handle as a remediation step.
 
    ```sh
    curl --fail-with-body -X POST -H "Authorization: Bearer $ADMIN_TOKEN" \

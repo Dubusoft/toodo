@@ -6,17 +6,9 @@ const ONLINE_CHECK_MS = 3000;
 const ONLINE_GRACE_MS = 5 * 60 * 1000;
 let expiresAt = 0;
 
-function showHandle(handle) {
-  element("address").textContent = handle
-    ? `Once approved, this machine signs in as ${handle.handle} and answers through the relay.`
-    : "Approving gives your account its handle, and this machine then answers through the relay.";
-  element("replacement").hidden = !handle?.machine;
-}
-
 async function load() {
-  let account;
   try {
-    account = await api("/account");
+    await api("/account");
   } catch (error) {
     if (!(error instanceof ServiceError) || error.status !== 401) throw error;
     const link = new URL("/account/", location.origin);
@@ -34,7 +26,6 @@ async function load() {
     const expiry = new Date(request.expiresAt * 1000);
     element("expiry").dateTime = expiry.toISOString();
     element("expiry").textContent = expiry.toLocaleTimeString(document.documentElement.lang, { timeStyle: "short" });
-    showHandle(account.handles[0]);
     element("review").hidden = false;
     notice();
   } catch (error) {
@@ -50,7 +41,7 @@ function openWhenOnline(machineId, until) {
     let hostId = null;
     try {
       const account = await api("/account");
-      hostId = account.handles[0]?.machines.find(machine => machine.id === machineId)?.hostId ?? null;
+      hostId = account.remote?.machines.find(machine => machine.id === machineId)?.hostId ?? null;
     } catch (error) { // no-excuse-ok: catch (a failed check is retried until the deadline)
       console.warn("connect: checking the approved machine failed", error);
     }

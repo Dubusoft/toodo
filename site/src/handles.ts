@@ -9,7 +9,6 @@ import type { HandleRow, Store } from "./store.ts";
 const reserved = new Set(`www api admin app mail r status docs blog toodo dubusoft support help login account connect
   assets auth billing cdn dashboard dev email ftp git localhost mcp media mx ns1 ns2 oauth postmaster remote
   root security smtp static staging test web webmail wpad about accounts beta legal news privacy shop store terms`.split(/\s+/));
-const quarantine = 30 * 24 * 3600;
 
 export function handleName(name: string): string {
   if (!HANDLE_PATTERN.test(name) || reserved.has(name)) {
@@ -185,16 +184,6 @@ export class Handles {
     const row = await this.store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
     const hostId = row && await this.host(row);
     return hostId ? await grantLink(this.store, userId, hostId) : null;
-  }
-
-  async release(row: HandleRow): Promise<void> {
-    const { store } = this;
-    await store.db.batch([
-      store.sql("DELETE FROM machine_links WHERE handle = ?", row.handle),
-      store.sql(`UPDATE handles SET user_id = NULL, status = 'released', enabled = 0, quarantine_until = ?, reason = NULL
-        WHERE handle = ?`, store.now() + quarantine, row.handle),
-      store.audit(row.handle, "release"),
-    ]);
   }
 
   async suspend(row: HandleRow, reason: string): Promise<void> {

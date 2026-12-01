@@ -2,7 +2,6 @@ import type { AccountIdentity, AccountReply, LinkedMachine, SignInProvider } fro
 import { hash, secret, secretPattern } from "./crypto.ts";
 import type { Handles } from "./handles.ts";
 import { ApiError, json, ok } from "./http.ts";
-import { status } from "./store.ts";
 import type { HandleRow, Store } from "./store.ts";
 
 const cookieName = "__Host-toodo_session";
@@ -67,25 +66,30 @@ export async function logout(store: Store, request: Request): Promise<Response> 
   return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
 }
 
+/**
+ * The account as its own page shows it: the sign-ins and the remote access of its machines. The handle row keyed in
+ * the database stays internal, so the reply carries no name of it.
+ */
 export async function account(store: Store, service: Handles, user: User): Promise<AccountReply> {
   const [handles, identities, linked] = await store.db.batch([
     store.sql("SELECT * FROM handles WHERE user_id = ?", user.id),
     store.sql("SELECT provider, email, name FROM identities WHERE user_id = ? ORDER BY provider DESC", user.id),
-    store.sql(`SELECT machine_links.id, machine_links.handle, name, host_id, is_primary FROM machine_links
+    store.sql(`SELECT machine_links.id, name, host_id, is_primary FROM machine_links
       JOIN handles USING (handle) WHERE user_id = ? AND token_hash IS NOT NULL ORDER BY machine_links.id`, user.id),
   ]);
-  const rows = (handles?.results ?? []) as (HandleRow & { readonly status: "active" | "suspended" })[];
-  const machineRows = (linked?.results ?? []) as {
-    readonly id: number; readonly handle: string; readonly name: string; readonly host_id: string | null; readonly is_primary: number;
-  }[];
+  const [row] = (handles?.results ?? []) as (HandleRow & { readonly status: "active" | "suspended" })[];
+  const machines: LinkedMachine[] = ((linked?.results ?? []) as {
+    readonly id: number; readonly name: string; readonly host_id: string | null; readonly is_primary: number;
+  }[]).map(machine => ({ id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1 }));
   return {
     identities: (identities?.results ?? []) as AccountIdentity[],
-    handles: await Promise.all(rows.map(async row => {
-      const machines: LinkedMachine[] = machineRows.filter(machine => machine.handle === row.handle)
-        .map(machine => ({ id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1 }));
-      const machine = machines.find(linkedMachine => linkedMachine.primary)?.name ?? null;
-      return { ...status(row), machine, machines, online: await service.online(row) };
-    })),
+    remote: row ? {
+      status: row.status,
+      enabled: row.enabled === 1,
+      machine: machines.find(machine => machine.primary)?.name ?? null,
+      machines,
+      online: await service.online(row),
+    } : null,
   };
 }
 

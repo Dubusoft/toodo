@@ -251,16 +251,6 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               await deny(store, parseUserCode(text(await body(request), "userCode", 9)));
               return json(ok);
           }
-          const release = /^\/handles\/([^/]+)$/.exec(route)?.[1];
-          if (method === "DELETE" && release) {
-            const name = handleName(release);
-            await emptyBody(request);
-            await store.lock(name, async row => {
-              owned(row, user.id);
-              await handles.release(row);
-            });
-            return json(ok);
-          }
           const machine = /^\/account\/machines\/(\d{1,15})(\/primary)?$/.exec(route);
           if (machine?.[1] && ((method === "DELETE" && !machine[2]) || (method === "POST" && machine[2]))) {
             await emptyBody(request);
