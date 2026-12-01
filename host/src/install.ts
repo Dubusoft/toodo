@@ -3,19 +3,24 @@
 // systemd user service on Linux, a launchd agent on macOS, or a background process with a pid file where neither is
 // available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
 // directory in ~/.config/toodo/data-dir, which `toodo` of a checkout reads as well. Dori is part of Toodo: init also sets
-// it up from the bundle's dori-src/ (host/src/dori-install.ts), and the service runs the supervisor.
+// it up from the bundle's dori-src/ (host/src/dori-install.ts), and the service runs the supervisor. `toodo uninstall`
+// takes all of it out again, and with --purge the data and Dori's state too.
 import { spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
-import { DORI_SRC, type DoriSetup, installDori, registerMcp } from "./dori-install.ts";
+import { DATABASE_FILE } from "../../server/src/main.ts";
+import { exportTo } from "../../server/src/storage/backup.ts";
+import { openReader } from "../../server/src/storage/database.ts";
+import { DORI_SRC, type DoriSetup, installDori, registerMcp, removeDori, unregisterMcp } from "./dori-install.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
-import { remoteCommand } from "./remote-cli.ts";
+import { askRemote, describeRemote, remoteCommand } from "./remote-cli.ts";
+import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 export type Ran = { readonly code: number; readonly out: string };
@@ -143,6 +148,8 @@ export type Deps = {
   readonly fetch: (input: string, init?: RequestInit) => Promise<Response>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly uid: number;
+  /** Asks the person at this terminal a yes-or-no question; undefined when there is no terminal to ask on. */
+  readonly confirm: (question: string) => Promise<boolean | undefined>;
 };
 
 /** The service manager `init` uses: systemd when a user manager answers, launchd on macOS, else a background process. */
@@ -272,6 +279,7 @@ const logHint = (install: Install): string =>
 const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
        toodo update [--force]
        toodo start | stop | restart | status
+       toodo uninstall [--purge [--yes]]
        toodo remote connect [--link CODE] | status | disconnect | forget
        toodo password [set | off | status]
        toodo serve
@@ -301,6 +309,16 @@ Commands:
   stop     stop it
   restart  restart it
   status   print whether it runs and answers; exits 0 when it does, 3 when it does not
+  uninstall
+           take out what init installed: turn remote access off, stop the service and
+           remove it, the release in ~/.local/lib/toodo, Toodo's bun, the dori command,
+           and omo's MCP server toodo. The data directory and Dori's settings and state in
+           ~/.dori stay, so toodo init picks them up again; hc and omo stay too, as other
+           programs may use them
+             --purge             also delete the data directory and ~/.dori, after saving
+                                 a copy of the database in the temporary directory and
+                                 asking first
+             --yes               do not ask (needed for --purge without a terminal)
   remote   turn remote access through toodo.dev on or off from this terminal, with no web
            app needed: connect prints the approval link and code to open on any device and
            waits until the relay is online; see toodo remote --help
@@ -476,10 +494,149 @@ export const update = async (d: Deps, argv: readonly string[]): Promise<number> 
   return d.attach([join(prefix.out.trim().split("\n")[0] ?? "", "bin", "toodo"), "init", ...noService]);
 };
 
+/** The unit Dori's autostart setup writes beside its own (NOTIFY_UNIT of dori/skills/dori-mode/scripts/src/setup.ts), which runs a script in ~/.dori. */
+const DORI_NOTIFY_UNIT = "dori-failure-notify@.service";
+
+const writtenByInit = (path: string): boolean => readText(path)?.includes(MARKER.slice(2)) === true;
+
+/** Removes `dir` and each parent above it while they are empty, stopping below `home`. */
+const pruneEmpty = (dir: string, home: string): void => {
+  for (let at = dir; at.startsWith(`${home}/`) && existsSync(at) && readdirSync(at).length === 0; at = dirname(at)) rmSync(at, { recursive: true });
+};
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * `toodo uninstall`: turns remote access off, stops and removes the service, and removes what init installed (the release,
+ * Dori's bun, command, and skill link, omo's MCP server toodo, the install record). The data directory and ~/.dori stay,
+ * so a later `toodo init` picks them up, unless `--purge`, which deletes both after the person confirms (or `--yes`) and
+ * a copy of the database is saved in the temporary directory. hc and omo stay: other programs may use them.
+ */
+export const uninstall = async (d: Deps, argv: readonly string[]): Promise<number> => {
+  const { values } = parseArgs({
+    args: [...argv],
+    options: { purge: { type: "boolean", default: false }, yes: { type: "boolean", short: "y", default: false } },
+    strict: true,
+  });
+  const install = installed(d);
+  const p = paths(d.env);
+  const home = d.env.HOME || homedir();
+  const doriHome = join(home, ".dori");
+  const base = localUrl(install.listen);
+  if (values.purge && !values.yes) {
+    const answer = await d.confirm([
+      "toodo uninstall --purge also deletes, for good:",
+      `  ${install.dataDir}: the database, its backups, chat attachments, tokens, and the toodo.dev sign-in`,
+      ...(existsSync(doriHome) ? [`  ${doriHome}: Dori's settings, secrets, state, and the lead's folder`] : []),
+      "Delete them?",
+    ].join("\n"));
+    if (answer === undefined) throw new Error("--purge deletes the data directory and Dori's state; with no terminal to ask on, add --yes to confirm");
+    if (!answer) {
+      d.log("Nothing was changed.");
+      return 1;
+    }
+  }
+
+  if ((await healthProblem(d, base)) === undefined) {
+    try {
+      const server = { base, dataDir: install.dataDir };
+      const { state } = await askRemote(d, server);
+      const op = values.purge ? (state === "off" ? undefined : "forget") : (state === "off" || state === "stopped" ? undefined : "disconnect");
+      if (op !== undefined) {
+        d.log(op === "forget" ? "Turning remote access off and signing this machine out of toodo.dev" : "Turning remote access off");
+        for (const line of describeRemote(await askRemote(d, server, op))) d.log(`  ${line}`);
+      }
+    } catch (e) {
+      d.log(`toodo: remote access was not turned off: ${message(e)}`);
+    }
+  } else if (values.purge && existsSync(join(install.dataDir, REMOTE_STATE_FILE))) {
+    d.log("toodo: the server is not running, so this machine was not signed out of toodo.dev; remove it on your toodo.dev account page");
+  }
+
+  d.log("Stopping Toodo");
+  await stop(d, install).catch((e: unknown) => { d.log(`toodo: stopping the server: ${message(e)}`); });
+  if ((await healthProblem(d, base)) === undefined) throw new Error(`the server still answers on ${base}; stop it (${logHint(install)}) and run toodo uninstall again`);
+
+  const removed: string[] = [];
+  const remove = (path: string): void => {
+    if (!lstatSync(path, { throwIfNoEntry: false })) return;
+    rmSync(path, { recursive: true, force: true });
+    removed.push(path);
+  };
+  if (writtenByInit(p.unit)) {
+    await d.run(["systemctl", "--user", "disable", UNIT]);
+    remove(join(dirname(p.unit), "default.target.wants", UNIT));
+    remove(p.unit);
+    remove(`${p.unit}.d`);
+    await d.run(["systemctl", "--user", "daemon-reload"]);
+    await d.run(["systemctl", "--user", "reset-failed", UNIT]);
+  }
+  if (writtenByInit(p.plist)) {
+    await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
+    remove(p.plist);
+  }
+
+  // The copy is taken once the server is stopped, so it holds every write; without one the data is not deleted.
+  let snapshot: string | undefined;
+  let purge = values.purge;
+  const database = join(install.dataDir, DATABASE_FILE);
+  if (purge && existsSync(database)) {
+    try {
+      // A directory of its own (mode 700) and the file's mode 600 keep the copy as private as the data directory.
+      snapshot = join(mkdtempSync(join(tmpdir(), "toodo-uninstall-")), DATABASE_FILE);
+      const db = openReader(database);
+      try {
+        exportTo(db, snapshot);
+      } finally {
+        db.close();
+      }
+      chmodSync(snapshot, 0o600);
+    } catch (e) {
+      d.log(`toodo: could not save a copy of the database (${message(e)}); the data directory and ${doriHome} stay`);
+      snapshot = undefined;
+      purge = false;
+    }
+  }
+
+  for (const dir of [p.lib, `${p.lib}.new`, `${p.lib}.old`]) remove(dir);
+  removed.push(...removeDori(home, p.lib));
+  // install.sh links ~/.local/bin/toodo to the release.
+  const command = join(home, ".local", "bin", "toodo");
+  if (lstatSync(command, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(command) === join(p.lib, "bin", "toodo")) remove(command);
+  const mcp = unregisterMcp(home, base);
+  if (mcp !== undefined) d.log(`Removed the MCP server toodo from ${mcp}`);
+  remove(join(p.config, "install.json"));
+  if (purge) {
+    remove(join(p.config, "data-dir"));
+    if (existsSync(install.dataDir) && !existsSync(database) && readdirSync(install.dataDir).length > 0) {
+      d.log(`toodo: ${install.dataDir} holds no Toodo database (${DATABASE_FILE}); left it as it is`);
+    } else {
+      remove(install.dataDir);
+    }
+    remove(doriHome);
+    remove(join(dirname(p.unit), DORI_NOTIFY_UNIT));
+  }
+  for (const dir of [p.config, join(dirname(p.unit), "default.target.wants"), dirname(p.lib), join(home, ".agents", "skills"), ...(purge ? [dirname(install.dataDir)] : [])]) pruneEmpty(dir, home);
+
+  for (const path of removed) d.log(`Removed ${path}`);
+  d.log("");
+  d.log("Toodo is uninstalled.");
+  if (snapshot !== undefined) d.log(`  A copy of the database is in ${snapshot}; it is in the temporary directory, so move it to keep it`);
+  if (!purge) {
+    const kept = [install.dataDir, ...(existsSync(doriHome) ? [doriHome] : [])].filter(existsSync);
+    if (kept.length > 0) d.log(`  Kept the data: ${kept.join(" and ")}. toodo init picks it up again; to delete it too: rm -rf ${kept.map((dir) => `'${dir}'`).join(" ")}`);
+  }
+  if (install.dori) d.log(`  hc and omo stay in ${join(home, ".local", "bin")}, as other programs may use them; remove them with their own uninstallers when nothing does`);
+  if (npmPackageOf(d.exe) !== undefined) d.log(`  The toodo command stays: npm uninstall -g ${PACKAGE} removes it`);
+  return values.purge && !purge ? 1 : 0;
+};
+
 export const installCommand = async (d: Deps, command: string, argv: readonly string[]): Promise<number> => {
   switch (command) {
     case "init":
       return init(d, argv);
+    case "uninstall":
+      return uninstall(d, argv);
     case "update":
       return update(d, argv);
     case "start":

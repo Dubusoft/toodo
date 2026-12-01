@@ -99,6 +99,25 @@ refuses a `toodo.service` it did not write (a checkout's, see [host.md](host.md)
 `toodo-server.service` or `toodo-server` agent that is still installed, and an address a
 server already answers on.
 
+`toodo uninstall` takes out what `toodo init` and `install.sh` installed: it turns remote
+access off (the machine stays signed in to toodo.dev), stops the server and removes its
+service (`toodo.service` with its `toodo.service.d` drop-ins, or the launchd agent
+`dev.toodo.server`, or the background process), the release in `~/.local/lib/toodo`, the
+bun in `~/.local/lib/toodo-bun`, the `dori` command and the `dori-mode` skill link that
+init wrote, the `~/.local/bin/toodo` link, omo's MCP server `toodo` when it points at this
+server, and `~/.config/toodo/install.json`. The data directory, its record in
+`~/.config/toodo/data-dir`, and Dori's settings and state in `~/.dori` stay, so a later
+`toodo init` picks them up again; hc and omo stay too, as other programs may use them.
+Installed with npm, the `toodo` command itself stays: `npm uninstall -g @dubusoft/toodo`
+removes it.
+
+`toodo uninstall --purge` also signs the machine out of toodo.dev and deletes the data
+directory (only when it holds a Toodo database), its record, `~/.dori`, and Dori's
+`dori-failure-notify@.service`. It asks first, or takes `--yes` instead (without a
+terminal it refuses unless given `--yes`), and saves a copy of the database in the
+temporary directory before it deletes anything, printing its path; move the copy to keep
+it. When no copy can be written, the data stays and it exits `1`.
+
 On Linux a systemd user service stops when its user logs out unless lingering is on;
 `toodo init` prints `loginctl enable-linger $USER` when it is off.
 

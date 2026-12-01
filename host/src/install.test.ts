@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { VERSION } from "../../server/src/http/version.ts";
+import { DATABASE_FILE } from "../../server/src/main.ts";
+import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
-import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, update } from "./install.ts";
+import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, uninstall, update } from "./install.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };
 
@@ -37,6 +39,7 @@ const deps = (answers: () => boolean, lines: string[] = []): Deps => {
     },
     sleep: async () => {},
     uid: 501,
+    confirm: async () => undefined,
   };
 };
 
@@ -226,6 +229,124 @@ describe("init with Dori", () => {
     const d = deps(() => false);
     rmSync(join(home, "bundle", "dori-src"), { recursive: true });
     await expect(init(d, ["--no-service"])).rejects.toThrow("this release carries no Dori");
+  });
+});
+
+describe("uninstall", () => {
+  /**
+   * `deps` over a HOME with everything toodo init and install.sh leave for an install run by `manager`, with a database
+   * in `home/data`; the server answers, with remote access `remote`, until a command in `stops` runs.
+   */
+  const installedDeps = (manager: Install["manager"], ran: string[][], lines: string[], remote = "off"): Deps => {
+    let running = true;
+    const d = deps(() => running, lines);
+    const p = paths(d.env);
+    const data = join(home, "data");
+    const install: Install = { manager, listen: "127.0.0.1:47616", dataDir: data, lib: p.lib, dori: { bun: join(home, ".local", "lib", "toodo-bun", "bin", "bun"), path: "/usr/bin" } };
+    const files: [string, string][] = [
+      [join(p.config, "install.json"), JSON.stringify(install)],
+      [join(p.config, "data-dir"), `${data}\n`],
+      [join(p.lib, "bin", "toodo"), ""],
+      [join(p.lib, "dori-src", "dori", "skills", "dori-mode", "SKILL.md"), ""],
+      [join(home, ".local", "lib", "toodo-bun", "bin", "bun"), ""],
+      [join(home, ".local", "bin", "dori"), `#!/bin/sh\n${MARKER}\n`],
+      [join(home, ".local", "bin", "hc"), ""],
+      [join(home, ".omo", "agent", "mcp.json"), JSON.stringify({ mcpServers: { figma: { url: "https://figma.example/mcp" }, toodo: { url: "http://127.0.0.1:47616/mcp" } } })],
+      [join(data, "web-token"), "web-secret\n"],
+      [join(home, ".dori", "config.json"), "{}"],
+      ...(manager === "systemd" ? [[p.unit, renderUnit(install)], [join(`${p.unit}.d`, "notify.conf"), "[Unit]\n"], [join(dirname(p.unit), "dori-failure-notify@.service"), "[Service]\n"]] as [string, string][] : []),
+      ...(manager === "launchd" ? [[p.plist, renderPlist(install)]] as [string, string][] : []),
+    ];
+    for (const [file, text] of files) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+    // The writer turns on write-ahead logging, as the server's does.
+    createDatabase(join(data, DATABASE_FILE));
+    openWriter(join(data, DATABASE_FILE)).close();
+    mkdirSync(join(dirname(p.unit), "default.target.wants"), { recursive: true });
+    mkdirSync(join(home, ".agents", "skills"), { recursive: true });
+    if (manager === "systemd") symlinkSync(p.unit, join(dirname(p.unit), "default.target.wants", "toodo.service"));
+    symlinkSync(join(p.lib, "dori-src", "dori", "skills", "dori-mode"), join(home, ".agents", "skills", "dori-mode"), "dir");
+    symlinkSync(join(p.lib, "bin", "toodo"), join(home, ".local", "bin", "toodo"));
+    const stops = ["systemctl --user stop toodo.service", "launchctl bootout gui/501/dev.toodo.server"];
+    return {
+      ...d,
+      run: async (argv) => {
+        ran.push([...argv]);
+        if (stops.includes(argv.join(" "))) running = false;
+        return { code: 0, out: "" };
+      },
+      fetch: async (input, init) => {
+        if (!running) throw new Error("ECONNREFUSED");
+        const url = String(input);
+        if (url.endsWith("/api/remote")) {
+          if (init?.method === "POST") {
+            ran.push(["POST /api/remote", JSON.parse(String(init.body)).op]);
+            return Response.json({ state: "off", service: "toodo.dev" });
+          }
+          return Response.json({ state: remote, handle: "me", service: "toodo.dev" });
+        }
+        return new Response("", { status: url.includes("/api/") ? 401 : 200 });
+      },
+    };
+  };
+
+  /** The files under `home`, relative to it, without the scratch bundle. */
+  const tree = (): string[] => [...new Bun.Glob("**").scanSync({ cwd: home, dot: true, onlyFiles: false, followSymlinks: false })]
+    .filter((path) => !path.startsWith("bundle")).sort();
+
+  test("turns remote access off, removes a systemd service and the release, and keeps the data and Dori's state", async () => {
+    const ran: string[][] = [];
+    const lines: string[] = [];
+    const d = installedDeps("systemd", ran, lines, "online");
+    expect(await uninstall(d, [])).toBe(0);
+    expect(ran.slice(0, 2)).toEqual([["POST /api/remote", "disconnect"], ["systemctl", "--user", "stop", "toodo.service"]]);
+    expect(ran).toContainEqual(["systemctl", "--user", "disable", "toodo.service"]);
+    expect(tree().filter((path) => !/-(shm|wal)$/.test(path))).toEqual([
+      ".config", ".config/systemd", ".config/systemd/user", ".config/systemd/user/dori-failure-notify@.service", ".config/toodo", ".config/toodo/data-dir",
+      ".dori", ".dori/config.json", ".local", ".local/bin", ".local/bin/hc", ".omo", ".omo/agent", ".omo/agent/mcp.json",
+      "data", `data/${DATABASE_FILE}`, "data/web-token",
+    ]);
+    expect(JSON.parse(readFileSync(join(home, ".omo", "agent", "mcp.json"), "utf8"))).toEqual({ mcpServers: { figma: { url: "https://figma.example/mcp" } } });
+    expect(lines.some((line) => line.startsWith(`  Kept the data: ${join(home, "data")} and ${join(home, ".dori")}.`))).toBe(true);
+  });
+
+  test("boots a launchd agent out and removes its plist", async () => {
+    const ran: string[][] = [];
+    const d = installedDeps("launchd", ran, []);
+    expect(await uninstall(d, [])).toBe(0);
+    expect(ran[0]).toEqual(["launchctl", "bootout", "gui/501/dev.toodo.server"]);
+    expect(existsSync(paths(d.env).plist)).toBe(false);
+    expect(existsSync(join(home, "data", DATABASE_FILE))).toBe(true);
+  });
+
+  test("--purge changes nothing without a terminal to ask on or --yes, or when the answer is no", async () => {
+    const ran: string[][] = [];
+    const lines: string[] = [];
+    const d = installedDeps("systemd", ran, lines);
+    const before = tree();
+    await expect(uninstall(d, ["--purge"])).rejects.toThrow("add --yes to confirm");
+    expect(await uninstall({ ...d, confirm: async () => false }, ["--purge"])).toBe(1);
+    expect(tree()).toEqual(before);
+    expect(ran).toEqual([]);
+    expect(lines).toEqual(["Nothing was changed."]);
+  });
+
+  test("--purge also deletes the data and Dori's state after saving a copy of the database", async () => {
+    const lines: string[] = [];
+    const d = installedDeps("systemd", [], lines, "stopped");
+    let asked = "";
+    expect(await uninstall({ ...d, confirm: async (question) => { asked = question; return true; } }, ["--purge"])).toBe(0);
+    expect(asked).toContain(join(home, ".dori"));
+    expect(tree()).toEqual([".local", ".local/bin", ".local/bin/hc", ".omo", ".omo/agent", ".omo/agent/mcp.json"]);
+    const copy = lines.map((line) => /^ {2}A copy of the database is in (\S+);/.exec(line)?.[1]).find(Boolean);
+    expect(copy).toBeDefined();
+    try {
+      expect(statSync(copy!).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(dirname(copy!), { recursive: true, force: true });
+    }
   });
 });
 

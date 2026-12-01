@@ -119,7 +119,7 @@ curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh
 
 To read the script before it runs: `curl -fsSLO <same URL>`, read `install.sh`, then
 `bash install.sh`. npm installs the same binary: `npx @dubusoft/toodo init`. Run the
-script again to update. See [Install and Update](docs/server.md#install-and-update), and
+script again to update; `toodo uninstall` removes it (`--purge` deletes the data too). See [Install and Update](docs/server.md#install-and-update), and
 continue with [docs/quickstart.md](docs/quickstart.md) to sign in and plan a first task.
 
 ## End-to-End Tests
