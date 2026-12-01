@@ -121,6 +121,8 @@ machine's registrations off with it:
   terminal. The command stops it and removes the unit or agent, signs the runner's link out
   of toodo.dev, and deletes `~/.dori/runner`. The supervisor that added this machine still
   lists it until it is removed there.
+- **Dori's runners on other machines.** Each is removed there too, as
+  [Runners on other machines](#runners-on-other-machines) describes.
 - **Processes.** Any process of the release or of that runner still running after the
   service stopped is stopped too, and on macOS Dori's update job `dori-auto-update` is
   unloaded. A process that does not stop is named, with its pid, and the command exits `1`.
@@ -140,17 +142,28 @@ it. When no copy can be written, the data stays and it exits `1`.
 
 #### Runners on other machines
 
-`toodo uninstall` never removes the runners this machine's Dori installed on other machines.
-It lists their labels, and they keep running there until they are taken off. To take one
-off while Dori is still installed, run `dori runner remove <label>` first. Afterwards, run
-the following on that machine:
+`toodo uninstall` also removes the runners this machine's Dori installed on other machines,
+before Dori itself goes. For each one it runs `dori runner remove --force <label>`: over ssh
+for a runner installed over ssh (the systemd unit, the launchd agent, or the Windows logon
+task), or over this machine's hc for one installed over hc (it closes the hc terminal
+`<label>/dori-runner`). Either way it stops any runner process left there, signs the
+runner's toodo.dev link out, and deletes `~/.dori/runner` there. Lanes still open on that
+runner do not stop it.
+
+A machine that cannot be reached (offline, or a runner added with a pasted command or over
+toodo.dev, which leaves no ssh or hc machine to reach it by) is named with what is left on
+it, the rest of the uninstall goes on, and the command exits `1`. To take such a runner
+off later, run the following on that machine:
 
 - **Linux:** `systemctl --user disable --now dori-runner.service && rm
   ~/.config/systemd/user/dori-runner.service`
 - **macOS:** `launchctl bootout gui/$(id -u)/com.dori.runner && rm
   ~/Library/LaunchAgents/com.dori.runner.plist`
-- **Either:** stop the runner in its hc terminal (`<label>/dori-runner`) for one added over
-  hc, then `rm -rf ~/.dori/runner`.
+- **Windows (PowerShell):** `Unregister-ScheduledTask -TaskPath '\dori\' -TaskName
+  'dori-runner' -Confirm:$false; Remove-Item -Recurse -Force "$env:USERPROFILE\.dori\runner"`
+- **Added over hc:** `hc kill <label>/dori-runner` on this machine (hc stays installed), or
+  stop its `.dori/runner/bin/dori.js runner serve` process there, then `rm -rf ~/.dori/runner`
+  there.
 
 On this machine, `hc machine rm <label>` forgets a machine that was added over hc. A runner
 linked to toodo.dev stays on the account page until it is removed there.

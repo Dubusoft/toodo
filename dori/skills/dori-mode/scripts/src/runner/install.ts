@@ -824,7 +824,7 @@ export const enrollReply = (out: string, req: Pick<InstallRequest, "label" | "en
 };
 
 /** An hc command's failure: hc's JSON error message when it printed one, else its last output line. */
-const hcDetail = (what: string, r: Ran): string => {
+export const hcDetail = (what: string, r: Ran): string => {
   const last = (r.err.trim() || r.out.trim()).split("\n").at(-1) ?? "";
   try {
     const message = (JSON.parse(last) as { error?: { message?: unknown } }).error?.message;

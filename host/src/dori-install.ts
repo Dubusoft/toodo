@@ -25,6 +25,8 @@ const MARKER = "# Written by toodo init; run toodo init again to change it.";
 export type DoriSetup = { readonly bun: string; readonly path: string };
 
 const skillDir = (lib: string): string => join(lib, DORI_SRC, "dori", "skills", "dori-mode");
+/** Dori's CLI in the release in `lib`, run with the install's bun. */
+export const doriCli = (lib: string): string => join(skillDir(lib), "scripts", "src", "cli.ts");
 /** Where Dori's bun is installed: Toodo's own, so it never replaces a bun the user installed. */
 const bunDir = (home: string): string => join(home, ".local", "lib", "toodo-bun");
 const doriCommand = (home: string): string => join(home, ".local", "bin", "dori");

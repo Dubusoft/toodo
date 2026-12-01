@@ -140,13 +140,13 @@ export type RunnerAdminDeps = { readonly die: (message: string, code?: number) =
  */
 export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number> => {
   // enroll, install, revoke, rotate, reset-gen and upgrade run on the supervisor host against <stateDir>.
-  const usage = "usage: dori runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | probe [--json] | enroll --machine LABEL | relay --machine LABEL HOST_ID | install (TARGET [--label LABEL] | --machine LABEL) [--hc] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] | setup [--machine LABEL] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] [--new] | remove LABEL | revoke LABEL | rotate LABEL | reset-gen LABEL | upgrade";
+  const usage = "usage: dori runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | probe [--json] | enroll --machine LABEL | relay --machine LABEL HOST_ID | install (TARGET [--label LABEL] | --machine LABEL) [--hc] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] | setup [--machine LABEL] [--set KEY=VALUE ...] [--unset KEY ...] [--yes] [--new] | remove LABEL [--force] | revoke LABEL | rotate LABEL | reset-gen LABEL | upgrade";
   const parsed = parseArgs({
     args: process.argv.slice(3), allowPositionals: true,
     options: {
       machine: { type: "string" }, label: { type: "string" }, yes: { type: "boolean" },
       set: { type: "string", multiple: true }, unset: { type: "string", multiple: true }, new: { type: "boolean" },
-      hc: { type: "boolean" },
+      hc: { type: "boolean" }, force: { type: "boolean" },
     },
   });
   const [sub = "", target, ...extra] = parsed.positionals;
@@ -161,6 +161,7 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
   if ((parsed.values.set !== undefined || parsed.values.unset !== undefined) && sub !== "setup" && sub !== "install") die(usage);
   if (parsed.values.new && sub !== "setup") die(usage);
   if (parsed.values.hc && sub !== "install") die(usage);
+  if (parsed.values.force && sub !== "remove") die(usage);
   /** --set/--unset against runner-config.json's keys; an unknown key or bad value stops before anything runs. */
   const runnerKeys = async (): Promise<{ patch: Json; unset: readonly string[] }> => {
     const { ConfigKeyError, parseSetArgs, RUNNER_CONFIG_KEYS } = await import("./config-keys.ts");
@@ -282,17 +283,22 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     const cfg = await loadConfig();
     setDefaultRunTimeout(cfg.runTimeoutMs);
     const { hasLocalRunnerState, planRemove, removeRunner } = await import("./runner/remove.ts");
+    const { hcMachineNames } = await import("./runtime/hc.ts");
+    // A runner installed over hc (its label is one of this host's hc machines) is removed over hc, as install decides.
+    const viaHc = await hcMachineNames(run).then((names) => names.has(label), (e: unknown) => die(`RUNNER_REMOVE_UNREACHABLE runner=${label} ${e instanceof Error ? e.message : String(e)}`));
     // A label dropped from config and runner-machines state but still known locally (keys, hub row, endpoint) is cleaned up here only.
-    const plan = planRemove(listGuardMachines(cfg.guardMachines, cfg.stateDir), label, hasLocalRunnerState(cfg.stateDir, label));
+    const plan = planRemove(listGuardMachines(cfg.guardMachines, cfg.stateDir), label, hasLocalRunnerState(cfg.stateDir, label), viaHc);
     if (plan.kind === "unknown") die(`RUNNER_UNKNOWN_MACHINE ${label}`);
     const { runnerOf } = await import("./lane-ops.ts");
     const busy = (await new Registry(cfg.stateDir).open()).filter((lane) => statusOf(lane) !== "closed" && runnerOf(lane) === label);
-    if (busy.length) die(`RUNNER_REMOVE_BUSY runner=${label} open lanes: ${busy.map((lane) => lane.key).join(",")}; close them or run dori runner evacuate ${label} first`);
+    // --force (toodo uninstall, which takes all of Dori off) removes it anyway: those lanes stop reporting.
+    if (busy.length && !parsed.values.force) die(`RUNNER_REMOVE_BUSY runner=${label} open lanes: ${busy.map((lane) => lane.key).join(",")}; close them or run dori runner evacuate ${label} first`);
     const { stepper } = await import("./runner/steps.ts");
     const step = stepper((line) => { console.log(line); }, label);
     if (plan.kind === "remote") {
-      const result = await removeRunner({ run, progress: (line) => { console.log(line); } }, { machine: plan.machine, label });
+      const result = await removeRunner({ run, progress: (line) => { console.log(line); } }, { machine: plan.machine, label, transport: plan.transport });
       if (!result.ok) die(`${result.code} runner=${label} ${result.detail}`);
+      if (result.ok && result.linkKept !== undefined) console.log(`RUNNER_LINK_KEPT runner=${label} ${result.linkKept} did not sign the runner's toodo.dev link out; remove the machine on the account page there`);
     } else {
       step("uninstall", "skipped", "no saved machine; the worker is not touched");
     }
