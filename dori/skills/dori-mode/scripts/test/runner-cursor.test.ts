@@ -270,6 +270,23 @@ describe("hub commit-then-ack", () => {
     }
   });
 
+  test("a hello raises a stored cmdSeq left below its cmdAck and never lowers one above it", () => {
+    const hub = new RunnerHub({ stateDir: join(tmp.dir, "sup"), now: () => 1, monotonic: () => 1, epoch: 1, commit: () => true });
+    const helloAt = (gen: number, cmdAck: number) =>
+      hub.hello(runnerControl({ ...HEAD, gen }, "hello", { proto: 11, gen, label: LABEL, hostId: "h", cmdAck, version: "v" })).ok;
+    try {
+      // A row created while new rows still started at cmdSeq 0, then fed a few commands: it sits far below the runner.
+      expect(helloAt(1, 0)).toBe(true);
+      for (let i = 0; i < 19; i += 1) hub.nextCmdSeq(LABEL);
+      expect(helloAt(2, 22_780)).toBe(true);
+      expect(hub.nextCmdSeq(LABEL)).toBe(22_781);
+      expect(helloAt(3, 5)).toBe(true);
+      expect(hub.nextCmdSeq(LABEL)).toBe(22_782);
+    } finally {
+      hub.close();
+    }
+  });
+
   test("a heartbeat's cmdAck replaces the one from hello; a heartbeat without one keeps it", () => {
     const hub = new RunnerHub({ stateDir: join(tmp.dir, "sup"), now: () => 1, monotonic: () => 1, epoch: 1, commit: () => true });
     try {
