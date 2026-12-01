@@ -158,6 +158,8 @@ export type Deps = {
   readonly uid: number;
   /** Asks the person at this terminal a yes-or-no question; undefined when there is no terminal to ask on. */
   readonly confirm: (question: string) => Promise<boolean | undefined>;
+  /** Whether log lines may carry ANSI bold and color: a terminal, and NO_COLOR not set. */
+  readonly color?: boolean;
 };
 
 /** The service manager `init` uses: systemd when a user manager answers, launchd on macOS, else a background process. */
@@ -347,27 +349,35 @@ Commands:
 
 // `--scope user` makes Toodo reach Claude Code in every project, not only the directory the
 // command runs in; Codex reads the token from the environment it starts in.
-const mcpHint = (base: string, dataDir: string): string[] => [
-  "Connect coding agents over MCP (the token is in the file named below):",
-  `  claude mcp add --scope user --transport http toodo ${base}/mcp --header "Authorization: Bearer $(cat ${join(dataDir, "mcp-token")})"`,
-  `  codex mcp add toodo --url ${base}/mcp --bearer-token-env-var TOODO_MCP_TOKEN`,
-  `  export TOODO_MCP_TOKEN=$(cat ${join(dataDir, "mcp-token")})   # for Codex: add this line to your shell profile`,
-];
+const mcpHint = (base: string, dataDir: string, bold: (text: string) => string): string[] => {
+  const token = join(dataDir, "mcp-token");
+  return [
+    `${bold("Connect coding agents over MCP")} (the token is in ${token})`,
+    "  Claude Code:",
+    `    claude mcp add --scope user --transport http toodo ${base}/mcp --header "Authorization: Bearer $(cat ${token})"`,
+    "  Codex (add the export line to your shell profile too):",
+    `    export TOODO_MCP_TOKEN=$(cat ${token})`,
+    `    codex mcp add toodo --url ${base}/mcp --bearer-token-env-var TOODO_MCP_TOKEN`,
+  ];
+};
+
+/** Bold and yellow text on a terminal that takes color, plain text elsewhere. */
+const styles = (color: boolean) => ({
+  bold: (text: string): string => (color ? `\x1b[1m${text}\x1b[22m` : text),
+  yellow: (text: string): string => (color ? `\x1b[33m${text}\x1b[39m` : text),
+});
 
 /**
- * Where other devices open a server that listens beyond loopback, and, while it waits for its first-run setup, the
- * setup code that setup asks a browser on another device for (`server/src/http/setup.ts`).
+ * Where other devices open a server that listens beyond loopback (its first two private addresses, LAN first), and,
+ * while it waits for its first-run setup, the setup code that setup asks a browser on another device for
+ * (`server/src/http/setup.ts`).
  */
-const networkLines = async (d: Deps, url: string, listen: Listen, dataDir: string): Promise<string[]> => {
-  if (!listensBeyondLoopback(listen)) return [];
-  const addresses = serverAddresses(listen, listen.port);
-  const lines = addresses.length > 0 ? [`  From other devices: ${addresses.map((address) => `${address}/`).join(" or ")}`] : [];
+const network = async (d: Deps, url: string, listen: Listen, dataDir: string): Promise<{ addresses: string[]; setupCode: string | undefined }> => {
+  if (!listensBeyondLoopback(listen)) return { addresses: [], setupCode: undefined };
+  const addresses = serverAddresses(listen, listen.port).slice(0, 2).map((address) => `${address}/`);
   const setup: { needed?: unknown } = await d.fetch(`${url}/api/setup`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
   const code = readText(join(dataDir, SETUP_CODE_FILE))?.trim();
-  if (setup.needed === true && code) {
-    lines.push(`  First-run setup from another device asks for the setup code ${code}; set the server password there, or run toodo password here`);
-  }
-  return lines;
+  return { addresses, setupCode: setup.needed === true && code ? code : undefined };
 };
 
 export const init = async (d: Deps, argv: readonly string[]): Promise<number> => {
@@ -451,22 +461,36 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   if (install.dori && (url !== `http://127.0.0.1:${DEFAULT_PORT}` || install.dataDir !== join(home, ".local", "share", "toodo-server"))) {
     d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${join(home, ".local", "share", "toodo-server")}; with another address or data directory its chat and task updates do not reach this one`);
   }
-  const lines = [
-    "",
-    `Toodo ${VERSION} is running on ${url}`,
-    ...(listensBeyondLoopback(config.listen) ? [`  Warning: ${PLAIN_HTTP_WARNING}`] : []),
-    `  Web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
-    ...(await networkLines(d, url, config.listen, install.dataDir)),
-    `  Remote access from your phone: run toodo remote connect here, or "Turn on remote access" in the web app's Settings`,
-    `  Data: ${install.dataDir}`,
-    install.dori
-      ? `  Dori: on; omo reaches this server over MCP (${mcp ?? `no ${join(install.dataDir, "mcp-token")} yet: run toodo init again once the server wrote it`}). Sign in an AI account in Settings > Machines & accounts, then write to Dori in the chat`
-      : `  Dori: could not be set up (${doriFailure}); Toodo runs without it until then. Run toodo init again once that is fixed`,
+  // The summary of what runs, then the numbered steps left to the person, then the MCP commands, each under its heading.
+  const { bold, yellow } = styles(d.color === true);
+  const field = (label: string, value: string): string => `  ${`${label}:`.padEnd(15)}${value}`;
+  const reach = await network(d, url, config.listen, install.dataDir);
+  const steps = [
+    ...(reach.setupCode
+      ? [`Set the server password: open ${reach.addresses[0] ?? "this server's address"} on another device and enter the setup code ${bold(reach.setupCode)}, or run toodo password here`]
+      : []),
+    `Open the web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
+    `Turn on remote access for your phone: run toodo remote connect here, or "Turn on remote access" in the web app's Settings`,
+    ...(install.dori ? ["Sign in an AI account in Settings > Machines & accounts, then write to Dori in the chat"] : []),
   ];
   if (manager === "systemd" && (await d.run(["loginctl", "show-user", d.env.USER ?? "", "--property=Linger"])).out.trim() !== "Linger=yes") {
-    lines.push(`  The service stops when you log out; keep it running with: loginctl enable-linger ${d.env.USER ?? "$USER"}`);
+    steps.push(`Keep the service running after you log out (it stops then): loginctl enable-linger ${d.env.USER ?? "$USER"}`);
   }
-  if (!values["no-mcp"]) lines.push("", ...mcpHint(url, install.dataDir));
+  const lines = [
+    "",
+    bold(`Toodo ${VERSION} is running on ${url}`),
+    field("Web app", `${url}/`),
+    ...(reach.addresses.length > 0 ? [field("Other devices", reach.addresses.join(" or "))] : []),
+    field("Data", install.dataDir),
+    field("Dori", install.dori
+      ? `on; omo reaches this server over MCP (${mcp ?? `no ${join(install.dataDir, "mcp-token")} yet: run toodo init again once the server wrote it`})`
+      : `could not be set up (${doriFailure}); Toodo runs without it until then. Run toodo init again once that is fixed`),
+    ...(listensBeyondLoopback(config.listen) ? [`  ${yellow("Warning:")} ${PLAIN_HTTP_WARNING}`] : []),
+    "",
+    bold("Next steps"),
+    ...steps.map((step, i) => `  ${i + 1}. ${step}`),
+    ...(values["no-mcp"] ? [] : ["", ...mcpHint(url, install.dataDir, bold)]),
+  ];
   for (const line of lines) d.log(line);
   return doriFailure === undefined ? 0 : 1;
 };

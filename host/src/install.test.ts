@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
+import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
@@ -61,7 +62,7 @@ const doriDeps = (answer: (argv: readonly string[]) => { code: number; out: stri
       if (argv[0] === "git") return { code: 0, out: "git version 2.50.0" };
       if (argv[0] === bun && argv[1] === "--version") return { code: 0, out: `${Bun.version}\n` };
       if (argv[0] === bun && argv[1] === "install") return { code: 0, out: "" };
-      if (argv[0] === "env" && argv[2] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nDOCTOR ok=40 warn=2 fail=1\n" };
+      if (argv[0] === "env" && argv[2] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nFAIL hc-session: no hc server answers\n     fix: hc server start\nWARN memory: 1 stale entry\n     fix: dori memory prune\nDOCTOR ok=40 warn=2 fail=1\n" };
       if (argv[0] === join(home, ".local", "bin", "hc")) return { code: 0, out: `hc ${HC_VERSION}\n` };
       if (argv[0] === join(home, ".local", "bin", "omo")) return { code: 0, out: `omo ${OMO_VERSION} (engine: senpi)\n` };
       return { code: 1, out: `unexpected ${argv.join(" ")}` };
@@ -166,6 +167,20 @@ describe("init", () => {
     expect(await init(d, ["--no-service", "--no-mcp", "--listen", "0.0.0.0:47997", "--data-dir", join(home, "data")])).toBe(0);
     expect(lines.some((line) => line.includes(PLAIN_HTTP_WARNING))).toBe(true);
   });
+
+  test("a fresh server's setup code heads the numbered next steps, and the MCP commands follow under their own heading", async () => {
+    const lines: string[] = [];
+    const d = doriDeps(() => undefined, lines, []);
+    writeFileSync(join(home, "data", SETUP_CODE_FILE), "482913\n");
+    const fetch = d.fetch;
+    const fresh: Deps = { ...d, fetch: async (input, init) => (String(input).endsWith("/api/setup") ? Response.json({ needed: true }) : fetch(input, init)) };
+    expect(await init(fresh, ["--no-service", "--listen", "0.0.0.0:47993", "--data-dir", join(home, "data")])).toBe(0);
+    const steps = lines.indexOf("Next steps");
+    expect(steps).toBeGreaterThan(lines.indexOf(`Toodo ${VERSION} is running on http://127.0.0.1:47993`));
+    expect(lines[steps + 1]).toMatch(/^ {2}1\. Set the server password: open .* on another device and enter the setup code 482913, or run toodo password here$/);
+    expect(lines.indexOf(`Connect coding agents over MCP (the token is in ${join(home, "data", "mcp-token")})`)).toBeGreaterThan(steps);
+    expect(lines.some((line) => line.includes("\x1b["))).toBe(false);
+  });
 });
 
 describe("init with Dori", () => {
@@ -182,6 +197,9 @@ describe("init with Dori", () => {
     expect(ran.some((argv) => argv[0] === "sh")).toBe(false);
     expect(ran).toContainEqual(["env", `PATH=${readInstall(p)?.dori?.path}`, bun, join(scripts, "src", "cli.ts"), "setup", "--yes"]);
     expect(lines).toContain("Dori's checks: ok=40 warn=2 fail=1 (run dori doctor for each one and its fix)");
+    const checks = lines.indexOf("Dori's checks: ok=40 warn=2 fail=1 (run dori doctor for each one and its fix)");
+    expect(lines.slice(checks + 1, checks + 3)).toEqual(["  FAIL hc-session: no hc server answers", "       fix: hc server start"]);
+    expect(lines.some((line) => line.includes("memory: 1 stale entry"))).toBe(false);
     expect(readFileSync(join(home, ".local", "bin", "dori"), "utf8")).toContain(`exec '${bun}' '${join(scripts, "src", "cli.ts")}' "$@"`);
     expect(readlinkSync(join(home, ".agents", "skills", "dori-mode"))).toBe(join(p.lib, "dori-src", "dori", "skills", "dori-mode"));
     expect(JSON.parse(readFileSync(join(home, ".omo", "agent", "mcp.json"), "utf8"))).toEqual({
@@ -190,7 +208,7 @@ describe("init with Dori", () => {
         toodo: { type: "http", url: "http://127.0.0.1:47997/mcp", headers: { Authorization: "Bearer mcp-secret" } },
       },
     });
-    expect(lines.some((line) => line.startsWith("  Dori: on;"))).toBe(true);
+    expect(lines.some((line) => /^ {2}Dori: +on; omo reaches this server over MCP/.test(line))).toBe(true);
 
     // The scratch server (bin/toodo is an empty script) has exited; its pid file is what makes the address answer.
     const pidFile = join(home, "data", "server.pid");
@@ -239,7 +257,7 @@ describe("init with Dori", () => {
     expect(await init(d, ["--no-service", "--no-mcp", "--port", "47995", "--data-dir", join(home, "data")])).toBe(1);
     expect(readInstall(paths(d.env))?.dori).toBeUndefined();
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47995`);
-    expect(lines.some((line) => line.includes("Dori: could not be set up (Dori needs git on PATH"))).toBe(true);
+    expect(lines.some((line) => /^ {2}Dori: +could not be set up \(Dori needs git on PATH/.test(line))).toBe(true);
   });
 
   test("refuses a bundle without Dori's source", async () => {

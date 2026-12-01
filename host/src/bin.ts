@@ -45,6 +45,7 @@ if (command === "serve") {
       sleep: (ms) => Bun.sleep(ms),
       uid: process.getuid?.() ?? 0,
       confirm: async (question) => (process.stdin.isTTY ? confirm(question) : undefined),
+      color: process.stdout.isTTY === true && !process.env.NO_COLOR,
     }, command, rest);
   } catch (e) {
     console.error(`toodo: ${e instanceof Error ? e.message : String(e)}`);
