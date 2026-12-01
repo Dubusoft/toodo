@@ -132,7 +132,7 @@ describe("init", () => {
     const lines: string[] = [];
     const data = () => join(home, "data");
     const d = doriDeps(() => undefined, lines, []);
-    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47998", "--data-dir", data()])).toBe(0);
+    expect(await init(d, ["--no-service", "--no-mcp", "--listen", "127.0.0.1:47998", "--data-dir", data()])).toBe(0);
     const p = paths(d.env);
     expect(readFileSync(join(p.lib, "web", "index.html"), "utf8")).toContain("root");
     expect(JSON.parse(readFileSync(join(p.config, "install.json"), "utf8"))).toEqual({
@@ -141,6 +141,23 @@ describe("init", () => {
     expect(readFileSync(join(p.config, "data-dir"), "utf8")).toBe(`${data()}\n`);
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47998`);
     expect(lines.some((line) => line.includes(PLAIN_HTTP_WARNING))).toBe(false);
+  });
+
+  test("a new install listens on every interface; an update keeps its address, and --port changes only the port", async () => {
+    const d = doriDeps(() => undefined, [], []);
+    const p = paths(d.env);
+    // The scratch server (bin/toodo is an empty script) has exited; its pid file is what makes the address answer.
+    const pidFile = join(home, "data", "server.pid");
+    expect(await init(d, ["--no-service", "--no-mcp", "--data-dir", join(home, "data")])).toBe(0);
+    expect(readInstall(p)?.listen).toBe("0.0.0.0:47616");
+    rmSync(pidFile);
+    expect(await init(d, ["--no-service", "--no-mcp", "--listen", "127.0.0.1:47616"])).toBe(0);
+    rmSync(pidFile);
+    expect(await init(d, ["--no-service", "--no-mcp"])).toBe(0);
+    expect(readInstall(p)?.listen).toBe("127.0.0.1:47616");
+    rmSync(pidFile);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47990"])).toBe(0);
+    expect(readInstall(p)?.listen).toBe("127.0.0.1:47990");
   });
 
   test("warns about plain HTTP when it listens beyond loopback", async () => {

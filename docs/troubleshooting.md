@@ -23,8 +23,11 @@ again. `toodo start` and `toodo init` stop with
 `127.0.0.1:47616 is already in use by another program; pick another port with: toodo init --port <port>`
 when another program has the port; run the command it prints.
 
-The server listens on loopback only by default, so `http://127.0.0.1:47616` works on the
-server itself. To reach it over the internet from another device, see
+`toodo init` installs the server on every interface (`0.0.0.0:47616`), so
+`http://127.0.0.1:47616` works on the server itself and `http://<its LAN address>:47616`
+on other devices of the network; an install made with `--listen 127.0.0.1:<port>`, or from
+before this default, answers on the server itself only (run `toodo init --listen
+0.0.0.0:47616` to open it). To reach it over the internet from another device, see
 [Remote Access through toodo.dev](server.md#remote-access-through-toododev).
 
 ### The server does not start: restore a backup by hand

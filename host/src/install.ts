@@ -12,7 +12,9 @@ import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
-import { configFromEnv, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
+import { configFromEnv, DEFAULT_PORT, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
+import { serverAddresses } from "../../server/src/http/machines.ts";
+import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
 import { VERSION } from "../../server/src/http/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
 import { exportTo } from "../../server/src/storage/backup.ts";
@@ -31,6 +33,8 @@ export const UNIT = "toodo.service";
 export const LAUNCHD_LABEL = "dev.toodo.server";
 /** The first line of the files `toodo init` writes, so it never replaces a unit of a checkout (host/toodo.service). */
 export const MARKER = "# Written by toodo init; run toodo init again to change it.";
+/** The host a new install listens on: every interface, so other devices reach it once it is set up. */
+export const DEFAULT_HOST = "0.0.0.0";
 const HEALTH_SECONDS = 30;
 
 export type Paths = {
@@ -73,12 +77,15 @@ export const readInstall = (p: Paths): Install | undefined => {
   return text === undefined ? undefined : (JSON.parse(text) as Install);
 };
 
+/** The host part of a `HOST:PORT` address, brackets included. */
+const hostOf = (listen: string): string => listen.slice(0, listen.lastIndexOf(":"));
+
 const listenText = (listen: Listen): string => (listen.hostname.includes(":") ? `[${listen.hostname}]:${listen.port}` : `${listen.hostname}:${listen.port}`);
 
 /** The loopback URL the server answers on: a wildcard address is reached through loopback. */
 export const localUrl = (listen: string): string => {
   const at = listen.lastIndexOf(":");
-  const host = listen.slice(0, at);
+  const host = hostOf(listen);
   const local = host === "0.0.0.0" ? "127.0.0.1" : host === "[::]" ? "[::1]" : host;
   return `http://${local}:${listen.slice(at + 1)}`;
 };
@@ -294,9 +301,13 @@ Commands:
            open it. It sets up Dori, Toodo's executor, with it: installs bun, hc, and omo,
            connects omo to this server over MCP, and runs the Dori supervisor in the service
            (needs git). Run it again to update or change the address; the data stays.
-             --port N            listen on 127.0.0.1:N (default 47616)
-             --listen HOST:PORT  listen on HOST:PORT; anything beyond loopback reaches the
-                                 sign-in page from the network
+             --port N            listen on port N (default ${DEFAULT_PORT}) of the address it had
+             --listen HOST:PORT  listen on HOST:PORT (default ${DEFAULT_HOST}:${DEFAULT_PORT}, every
+                                 interface, for a new install; an update keeps the address it
+                                 had). Until a server password is set, other devices reach
+                                 only the sign-in page and the first-run setup, which asks
+                                 for the setup code init prints; 127.0.0.1:PORT keeps it to
+                                 this machine
              --data-dir DIR      database, backups, and tokens (default
                                  $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
              --no-mcp            do not print how to connect coding agents over MCP
@@ -337,6 +348,22 @@ const mcpHint = (base: string, dataDir: string): string[] => [
   `  export TOODO_MCP_TOKEN=$(cat ${join(dataDir, "mcp-token")})   # for Codex: add this line to your shell profile`,
 ];
 
+/**
+ * Where other devices open a server that listens beyond loopback, and, while it waits for its first-run setup, the
+ * setup code that setup asks a browser on another device for (`server/src/http/setup.ts`).
+ */
+const networkLines = async (d: Deps, url: string, listen: Listen, dataDir: string): Promise<string[]> => {
+  if (!listensBeyondLoopback(listen)) return [];
+  const addresses = serverAddresses(listen, listen.port);
+  const lines = addresses.length > 0 ? [`  From other devices: ${addresses.map((address) => `${address}/`).join(" or ")}`] : [];
+  const setup: { needed?: unknown } = await d.fetch(`${url}/api/setup`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+  const code = readText(join(dataDir, SETUP_CODE_FILE))?.trim();
+  if (setup.needed === true && code) {
+    lines.push(`  First-run setup from another device asks for the setup code ${code}; set the server password there, or run toodo password here`);
+  }
+  return lines;
+};
+
 export const init = async (d: Deps, argv: readonly string[]): Promise<number> => {
   const { values } = parseArgs({
     args: [...argv],
@@ -356,9 +383,10 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const p = paths(d.env);
   const previous = readInstall(p);
   const recorded = readText(join(p.config, "data-dir"))?.trim();
-  const listenValue = values.listen ?? (values.port !== undefined ? `127.0.0.1:${values.port}` : previous?.listen);
+  // A new install listens on every interface; an update keeps the address it had, and --port only its port.
+  const listenValue = values.listen ?? (values.port !== undefined ? `${previous ? hostOf(previous.listen) : DEFAULT_HOST}:${values.port}` : previous?.listen);
   const config = configFromEnv((name) => {
-    if (name === "TOODO_LISTEN") return listenValue ?? d.env.TOODO_LISTEN;
+    if (name === "TOODO_LISTEN") return listenValue ?? d.env.TOODO_LISTEN ?? `${DEFAULT_HOST}:${DEFAULT_PORT}`;
     if (name === "TOODO_DATA_DIR") return values["data-dir"] ?? d.env.TOODO_DATA_DIR ?? previous?.dataDir ?? (recorded || undefined);
     return d.env[name];
   });
@@ -414,7 +442,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const mcp = install.dori ? registerMcp(d, url, install.dataDir) : undefined;
   // Dori reaches the server at the default address with the tokens of the default data directory (its tunables).
   const home = d.env.HOME || homedir();
-  if (install.dori && (install.listen !== "127.0.0.1:47616" || install.dataDir !== join(home, ".local", "share", "toodo-server"))) {
+  if (install.dori && (url !== `http://127.0.0.1:${DEFAULT_PORT}` || install.dataDir !== join(home, ".local", "share", "toodo-server"))) {
     d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${join(home, ".local", "share", "toodo-server")}; with another address or data directory its chat and task updates do not reach this one`);
   }
   const lines = [
@@ -422,6 +450,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     `Toodo ${VERSION} is running on ${url}`,
     ...(listensBeyondLoopback(config.listen) ? [`  Warning: ${PLAIN_HTTP_WARNING}`] : []),
     `  Web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
+    ...(await networkLines(d, url, config.listen, install.dataDir)),
     `  Remote access from your phone: run toodo remote connect here, or "Turn on remote access" in the web app's Settings`,
     `  Data: ${install.dataDir}`,
     install.dori
