@@ -20,7 +20,8 @@ import {
  * The one exception is `eventAck` 0 (a new label, or a row dropped by `forgetRunner`): the runner replays its unacked
  * rows in seq order from the hello's eventAck, so the first frame on that cursor is its lowest unacked row, and
  * everything below it was acked before and never comes again; that frame is committed whatever its seq. A row created
- * by hello also starts `cmdSeq` at the hello's `cmdAck`, so the next cmdSeq is above every one the runner has settled.
+ * by hello also starts `cmdSeq` at the hello's `cmdAck`, and every later hello raises a `cmdSeq` left below it, so the
+ * next cmdSeq is above every one the runner has settled.
  */
 
 export const HUB_FILE = "runners.sqlite";
@@ -287,7 +288,9 @@ export class RunnerHub {
    * On success it persists hostId, the highest gen seen, cmdAck, proto, version and lastHelloAt and replies
    * `hello.ok {proto, epoch, eventAck}`. A label seen for the first time (or again after `forgetRunner`) gets a row
    * with eventAck 0 (its first event is then committed at any seq, see `receive`) and cmdSeq set to the hello's cmdAck,
-   * so commands never reuse a cmdSeq the runner already holds; the update path of an existing row leaves cmdSeq alone.
+   * so commands never reuse a cmdSeq the runner already holds. An existing row whose cmdSeq is below the hello's cmdAck
+   * (one created before that rule, after the runner was removed and added again) is raised to it the same way; a
+   * runner never acks a cmdSeq it was not sent, so a row that is in step keeps its cmdSeq.
    * A stored maxGen of 0 means none (a new row, or after `resetRunnerGen`).
    */
   hello(frame: RunnerControl<"hello">, connectedGen?: number): HelloOutcome {
@@ -312,6 +315,7 @@ export class RunnerHub {
       `INSERT INTO runners (label, hostId, eventAck, cmdSeq, maxGen, cmdAck, proto, version, lastHelloAt)
        VALUES (?, ?, 0, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(label) DO UPDATE SET hostId = excluded.hostId, maxGen = excluded.maxGen, cmdAck = excluded.cmdAck,
+         cmdSeq = MAX(cmdSeq, excluded.cmdSeq),
          proto = excluded.proto, version = excluded.version, lastHelloAt = excluded.lastHelloAt`,
     ).run(label, body.hostId, body.cmdAck, maxGen, body.cmdAck, body.proto, body.version ?? null, this.deps.now());
     this.db.query("UPDATE runners SET lanes = ? WHERE label = ?").run(body.inventory ? body.inventory.length : null, label);

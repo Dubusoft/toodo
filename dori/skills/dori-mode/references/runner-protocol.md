@@ -446,7 +446,9 @@ committed. When the hub receives `seq`:
 - `eventAck == 0` (a label the hub sees for the first time, or one whose row `dori runner remove` dropped): the first
   frame is committed whatever its `seq` and `eventAck` becomes that `seq`, because the runner replays its unacked rows
   in order and anything below was acked earlier. The hello that creates the row also starts the label's `cmdSeq` at
-  the hello's `cmdAck`, so new commands never reuse a `cmdSeq` the runner already recorded.
+  the hello's `cmdAck`, so new commands never reuse a `cmdSeq` the runner already recorded. Every later hello raises a
+  stored `cmdSeq` that is below its `cmdAck` to that `cmdAck` too (a row created before this rule), because the
+  runner keeps `cmdSeq` unique and cannot record, run or answer a command under one it already holds.
 - `seq > eventAck + 1` (with `eventAck` above 0): a gap. Nothing is committed, the unchanged `eventAck` is acked, and the supervisor logs
   `RUNNER_EVENT_GAP runner=<label> seq=<n> eventAck=<n>` and closes the connection. Only a hello replays from
   `eventAck`, so a gap left open would hold back every later event, `cmd.result` included, for as long as the
