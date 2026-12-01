@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { quotaSummary } from "../src/autopilot-cli.ts";
 import { DEFAULT_AUTOPILOT, judge, singleHost, type ToodoTask } from "../src/autopilot.ts";
 import { type QuotaResult, classifyClaude, readUsage, type UsageLookup } from "../src/claude-quota.ts";
-import { cachedQuotaLookup, DEFAULT_BACKOFF_SEC, STALE_READ_MAX_MS } from "../src/quota-cache.ts";
+import { cachedQuotaLookup, cachedQuotaPeek, DEFAULT_BACKOFF_SEC, STALE_READ_MAX_MS } from "../src/quota-cache.ts";
 import { cacheNoteLines } from "../src/quota-presentation.ts";
 
 const T0 = Date.parse("2026-11-12T03:00:00.000Z");
@@ -135,6 +135,18 @@ test("the judge counts a stale read with its age as readable, and holds quota-un
   const ctx = { tasks: new Map([[1, task]]), ledger: [], openLanes: new Set<string>(), laneTasks: new Map(), hosts: singleHost({ ok: true }), config: DEFAULT_AUTOPILOT };
   expect(judge({ ...ctx, taskId: 1, quota: summary }).verdict).toBe("LAUNCH");
   expect(judge({ ...ctx, taskId: 1, quota: unreadable }).reasons).toContain("quota-unreadable");
+});
+
+test("a peek serves the file as it stands, expired with its stale note, never looks up, and has nothing without a file", async () => {
+  const peek = cachedQuotaPeek({ path: join(dir, "quota-cache.json"), ttlMs: TTL, now: () => now });
+  expect(peek()).toBeUndefined();
+  answers = [[good("a", 60)]];
+  await cached()(SIGNAL);
+  now += TTL + 60_000;
+  const read = peek();
+  expect(calls).toBe(1);
+  expect(read?.results).toEqual([good("a", 60)]);
+  expect(read?.cache).toEqual({ fetchedAt: T0, refreshed: false, backoff: [], stale: [{ name: "a", provider: "claude-sdk-oauth", account: "a", at: T0 }] });
 });
 
 test("concurrent callers on an expired cache run one lookup; the rest wait for it and share its answer", async () => {

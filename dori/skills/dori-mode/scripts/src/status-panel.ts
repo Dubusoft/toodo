@@ -6,10 +6,12 @@
 // and the same quota read per account for the app's usage cards.
 // Lane screens and the quota read (which may call the usage
 // endpoints once the shared cache is older than quotaCacheSec) are taken only while a panel is open: the core answers
-// every push with how many panels follow it, and between pushes the pass asks it (`GET`), so a panel that opens gets
-// a full snapshot within one pass.
+// every push with how many panels follow it, and between pushes the pass asks it (`GET`). A push while none is open
+// carries the shared cache file as it stands (no usage call), so a panel that opens shows usage from the snapshot the
+// core replays, and the pass that hears of the panel pushes a full snapshot at once, off the usual schedule.
 import type { SupervisorLane, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
+import type { QuotaPeek } from "./quota-cache.ts";
 import type { RunnerView, Status } from "./status.ts";
 import { statusPages } from "./status.ts";
 import { readToken, TOODO_TIMEOUT_MS, type ToodoClientConfig, type ToodoFetch } from "./toodo-client.ts";
@@ -32,6 +34,8 @@ export type StatusPanelDeps = {
   readonly status: () => Promise<Status>;
   /** The shared quota read of `dori quota` (quota-cache.ts sharedQuotaLookup). */
   readonly quota: UsageLookup;
+  /** The same cache read without a lookup (quota-cache.ts sharedQuotaPeek), for a push while no panel is open. */
+  readonly cachedQuota: QuotaPeek;
   /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
   readonly screen: (key: string) => Promise<SupervisorScreen>;
   /**
@@ -67,17 +71,19 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
 
 /**
  * The snapshot of now: the status pages, every open lane with its status, and the runner machines always; the quota
- * and the working lanes' screens only when `watched`.
+ * as last cached (null while nothing is) when not `watched`, and a live quota read and the working lanes' screens,
+ * taken together, when it is.
  */
 export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Promise<SupervisorStatusSnapshot> => {
   const status = await deps.status();
   const at = Date.parse(status.at);
-  const quota = !watched ? null : await deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(
-    (read) => ({ text: quotaReportText(read, at, deps.timeZone), fetchedAt: read.cache?.fetchedAt ?? null, accounts: quotaAccounts(read.results, read.cache) }),
-    (e: unknown) => ({ error: message(e) }),
-  );
+  const panelQuota = (read: Awaited<ReturnType<UsageLookup>>) =>
+    ({ text: quotaReportText(read, at, deps.timeZone), fetchedAt: read.cache?.fetchedAt ?? null, accounts: quotaAccounts(read.results, read.cache) });
+  const peeked = watched ? undefined : deps.cachedQuota();
+  const quota = !watched ? Promise.resolve(peeked === undefined ? null : panelQuota(peeked))
+    : deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(panelQuota, (e: unknown) => ({ error: message(e) }));
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];
-  const lanes = await Promise.all(open.map(async (lane): Promise<SupervisorLane> => ({
+  const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => ({
     key: lane.key,
     status: lane.status,
     task: lane.task ?? null,
@@ -89,7 +95,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
     ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
     screen: !watched || lane.status !== "working" ? null : await deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })),
   })));
-  return { at, status: statusPages(status), quota, lanes, machines: (status.runners ?? []).map(panelMachine) };
+  return { at, status: statusPages(status), quota: await quota, lanes: await lanes, machines: (status.runners ?? []).map(panelMachine) };
 };
 
 /** One status panel pass for the supervisor's task loop (supervise-loop.ts). */
@@ -100,6 +106,7 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
   let watchers = 0;
   let lastPush = Number.NEGATIVE_INFINITY;
   let pushedMachines: string | undefined;
+  let pushedWatched = false;
   let failure: string | undefined;
 
   const call = async (token: string, method: "GET" | "PUT", body?: string): Promise<number> => {
@@ -124,11 +131,19 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
       const moved = machines !== pushedMachines;
       if (!moved && watchers === 0 && now - lastPush < STATUS_PANEL_IDLE_MS) watchers = await call(token, "GET");
       const every = watchers > 0 ? STATUS_PANEL_WATCHED_MS : STATUS_PANEL_IDLE_MS;
-      if (!moved && now - lastPush < every) return;
-      // Counted as pushed before it is sent: a core that is down is tried again on the same schedule, not every pass.
-      lastPush = now;
-      pushedMachines = machines;
-      watchers = await call(token, "PUT", JSON.stringify(await collectPanel(deps, watchers > 0)));
+      // A panel that opened since the last push, which was unwatched, waits for no schedule.
+      const opened = (): boolean => watchers > 0 && !pushedWatched;
+      if (!moved && !opened() && now - lastPush < every) return;
+      const push = async (): Promise<void> => {
+        // Counted as pushed before it is sent: a core that is down is tried again on the same schedule, not every pass.
+        lastPush = now;
+        pushedMachines = machines;
+        pushedWatched = watchers > 0;
+        watchers = await call(token, "PUT", JSON.stringify(await collectPanel(deps, pushedWatched)));
+      };
+      await push();
+      // The core's answer to an unwatched push names a panel that opened meanwhile: it gets its full snapshot now.
+      if (opened()) await push();
       if (failure !== undefined) log(`STATUS_PANEL_RECOVERED ${url}`);
       failure = undefined;
     } catch (e) {
