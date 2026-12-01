@@ -259,8 +259,9 @@ Layout:
 - `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
   `scripts/build-binary.sh`: `serve` runs the host (with the supervisor from the bundle's
   `dori-src/` that `toodo init` sets up), and `init`, `start`, `stop`, `restart`, and `status` (`host/src/install.ts`)
-  install it as a systemd user service, a launchd agent, or a background process; `uninstall` removes it again (with
-  `--purge`, the data and `~/.dori` too).
+  install it as a systemd user service, a launchd agent, or a background process; `uninstall` removes it again with
+  the machine's toodo.dev sign-in and a Dori runner installed on it (`host/src/machine-uninstall.ts`; with `--purge`,
+  the data and `~/.dori` too).
   `scripts/package-release.sh` packages it with the web app as the release asset of a
   platform, and `scripts/install.sh` installs that asset (the `install.sh` of a release).
 - `scripts/package-npm.mjs`: stages `@dubusoft/toodo`, which fetches the release asset of

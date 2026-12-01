@@ -4,7 +4,8 @@
 // available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
 // directory in ~/.config/toodo/data-dir, which `toodo` of a checkout reads as well. Dori is part of Toodo: init also sets
 // it up from the bundle's dori-src/ (host/src/dori-install.ts), and the service runs the supervisor. `toodo uninstall`
-// takes all of it out again, and with --purge the data and Dori's state too.
+// takes all of it out again with the machine's toodo.dev sign-in and Dori runner (host/src/machine-uninstall.ts), and
+// with --purge the data and Dori's state too.
 import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -20,9 +21,9 @@ import { DATABASE_FILE } from "../../server/src/main.ts";
 import { exportTo } from "../../server/src/storage/backup.ts";
 import { openReader } from "../../server/src/storage/database.ts";
 import { DORI_SRC, type DoriSetup, installDori, registerMcp, removeDori, unregisterMcp } from "./dori-install.ts";
+import { forgetLink, forgetRemoteAccess, remoteRunners, removeWorkerRunner, runnerDir, stopLeftovers, unloadUpdateJob } from "./machine-uninstall.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
-import { askRemote, describeRemote, remoteCommand } from "./remote-cli.ts";
-import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
+import { remoteCommand } from "./remote-cli.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 export type Ran = { readonly code: number; readonly out: string };
@@ -321,11 +322,16 @@ Commands:
   restart  restart it
   status   print whether it runs and answers; exits 0 when it does, 3 when it does not
   uninstall
-           take out what init installed: turn remote access off, stop the service and
-           remove it, the release in ~/.local/lib/toodo, Toodo's bun, the dori command,
-           and omo's MCP server toodo. The data directory and Dori's settings and state in
-           ~/.dori stay, so toodo init picks them up again; hc and omo stay too, as other
-           programs may use them
+           take out what init installed: stop the service and remove it, the release in
+           ~/.local/lib/toodo, Toodo's bun, the dori command, and omo's MCP server toodo;
+           sign this machine out of toodo.dev; stop and remove a Dori runner installed
+           here (dori-runner.service, the launchd agent com.dori.runner, or one in an hc
+           terminal) with ~/.dori/runner and its toodo.dev link; and stop any process
+           of the release still running. The data directory and Dori's settings and
+           state in ~/.dori stay, so toodo init picks them up again (remote access then
+           needs toodo remote connect); hc and omo stay too, as other programs may use
+           them. Runners Dori installed on other machines keep running there; it names
+           them
              --purge             also delete the data directory and ~/.dori, after saving
                                  a copy of the database in the temporary directory and
                                  asking first
@@ -536,10 +542,12 @@ const pruneEmpty = (dir: string, home: string): void => {
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /**
- * `toodo uninstall`: turns remote access off, stops and removes the service, and removes what init installed (the release,
- * Dori's bun, command, and skill link, omo's MCP server toodo, the install record). The data directory and ~/.dori stay,
- * so a later `toodo init` picks them up, unless `--purge`, which deletes both after the person confirms (or `--yes`) and
- * a copy of the database is saved in the temporary directory. hc and omo stay: other programs may use them.
+ * `toodo uninstall`: stops and removes the service, removes what init installed (the release, Dori's bun, command, and
+ * skill link, omo's MCP server toodo, the install record), and takes the machine's registrations off with it
+ * (host/src/machine-uninstall.ts): the toodo.dev sign-in, a Dori runner installed here with its toodo.dev link, and any
+ * process left of either. The data directory and ~/.dori stay, so a later `toodo init` picks them up, unless `--purge`,
+ * which deletes both after the person confirms (or `--yes`) and a copy of the database is saved in the temporary
+ * directory. hc and omo stay: other programs may use them. Exits 1 when something could not be taken off.
  */
 export const uninstall = async (d: Deps, argv: readonly string[]): Promise<number> => {
   const { values } = parseArgs({
@@ -552,6 +560,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
   const home = d.env.HOME || homedir();
   const doriHome = join(home, ".dori");
   const base = localUrl(install.listen);
+  const elsewhere = remoteRunners(home);
   if (values.purge && !values.yes) {
     const answer = await d.confirm([
       "toodo uninstall --purge also deletes, for good:",
@@ -566,27 +575,20 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     }
   }
 
-  if ((await healthProblem(d, base)) === undefined) {
-    try {
-      const server = { base, dataDir: install.dataDir };
-      const { state } = await askRemote(d, server);
-      const op = values.purge ? (state === "off" ? undefined : "forget") : (state === "off" || state === "stopped" ? undefined : "disconnect");
-      if (op !== undefined) {
-        d.log(op === "forget" ? "Turning remote access off and signing this machine out of toodo.dev" : "Turning remote access off");
-        for (const line of describeRemote(await askRemote(d, server, op))) d.log(`  ${line}`);
-      }
-    } catch (e) {
-      d.log(`toodo: remote access was not turned off: ${message(e)}`);
-    }
-  } else if (values.purge && existsSync(join(install.dataDir, REMOTE_STATE_FILE))) {
-    d.log("toodo: the server is not running, so this machine was not signed out of toodo.dev; remove it on your toodo.dev account page");
-  }
-
   d.log("Stopping Toodo");
   await stop(d, install).catch((e: unknown) => { d.log(`toodo: stopping the server: ${message(e)}`); });
   if ((await healthProblem(d, base)) === undefined) throw new Error(`the server still answers on ${base}; stop it (${logHint(install)}) and run toodo uninstall again`);
 
-  const removed: string[] = [];
+  // The server is down, so its relay uplink is too: the sign-out goes to toodo.dev with the saved machine token.
+  const problems: string[] = [];
+  const signedIn = await forgetRemoteAccess(d, install.dataDir);
+  if (signedIn !== undefined) problems.push(signedIn);
+  const worker = await removeWorkerRunner(d, home, dirname(p.unit), dirname(p.plist));
+  problems.push(...worker.problems);
+  await unloadUpdateJob(d);
+  for (const { pid, args } of await stopLeftovers(d, home, p.lib)) problems.push(`toodo: ${args} (pid ${pid}) is still running; stop it with kill ${pid}`);
+
+  const removed: string[] = [...worker.removed];
   const remove = (path: string): void => {
     if (!lstatSync(path, { throwIfNoEntry: false })) return;
     rmSync(path, { recursive: true, force: true });
@@ -642,7 +644,9 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     } else {
       remove(install.dataDir);
     }
-    remove(doriHome);
+    const link = await forgetLink(d, join(runnerDir(home), "relay", "link.json"), "the Dori runner on this machine");
+    if (link === undefined) remove(doriHome);
+    else problems.push(link, `toodo: ${doriHome} stays, as it holds that runner's toodo.dev link`);
     remove(join(dirname(p.unit), DORI_NOTIFY_UNIT));
   }
   for (const dir of [p.config, join(dirname(p.unit), "default.target.wants"), dirname(p.lib), join(home, ".agents", "skills"), ...(purge ? [dirname(install.dataDir)] : [])]) pruneEmpty(dir, home);
@@ -656,8 +660,12 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     if (kept.length > 0) d.log(`  Kept the data: ${kept.join(" and ")}. toodo init picks it up again; to delete it too: rm -rf ${kept.map((dir) => `'${dir}'`).join(" ")}`);
   }
   if (install.dori) d.log(`  hc and omo stay in ${join(home, ".local", "bin")}, as other programs may use them; remove them with their own uninstallers when nothing does`);
+  if (elsewhere.length > 0) {
+    d.log(`  Dori's runners on other machines keep running there: ${elsewhere.join(", ")}. ${purge ? "Their records went with ~/.dori" : "Their records stay in ~/.dori"}; take each off its machine as docs/server.md ("Runners on other machines") describes`);
+  }
   if (npmPackageOf(d.exe) !== undefined) d.log(`  The toodo command stays: npm uninstall -g ${PACKAGE} removes it`);
-  return values.purge && !purge ? 1 : 0;
+  for (const problem of problems) d.log(problem);
+  return (values.purge && !purge) || problems.length > 0 ? 1 : 0;
 };
 
 export const installCommand = async (d: Deps, command: string, argv: readonly string[]): Promise<number> => {
