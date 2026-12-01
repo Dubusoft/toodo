@@ -11,7 +11,7 @@ import type { Messages } from "@/locales/en";
 import { SUPERVISOR_STATUS_EVENT, type SupervisorLane, type SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { serverFetch } from "@/web/connection";
 import { parseServerSentEvents } from "@/web/event";
-import { credentials, forgetToken, rejectedByServer } from "@/web/session";
+import { credentials, forgetRejected, rejectedByServer } from "@/web/session";
 
 const FIRST_RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
@@ -40,7 +40,7 @@ async function follow(
   const signedIn = credentials();
   if (signedIn === null) throw new StatusStreamError((m) => m.settings.schedules.noToken);
   const response = await serverFetch(`/api/supervisor/status${watch ? "" : "?watch=0"}`, { headers: signedIn, signal });
-  if (await rejectedByServer(response)) forgetToken();
+  if (await rejectedByServer(response)) forgetRejected(signedIn);
   if (!response.ok || response.body === null) throw new StatusStreamError((m) => m.settings.supervisorPanel.streamFailed(response.status));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";

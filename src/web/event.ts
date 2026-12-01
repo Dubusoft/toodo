@@ -15,7 +15,7 @@
  * skipped: the stream stays open and the other listeners and events are still delivered.
  */
 import { onReachable, recoveryCount, serverFetch } from "@/web/connection";
-import { credentials, forgetToken, rejectedByServer, subscribeToken } from "@/web/session";
+import { credentials, forgetRejected, rejectedByServer, subscribeToken } from "@/web/session";
 
 export type Event<T> = { event: string; id: number; payload: T };
 export type EventCallback<T> = (event: Event<T>) => void;
@@ -127,7 +127,7 @@ async function open(signedIn: Record<string, string>, signal: AbortSignal): Prom
   const response = await serverFetch("/api/events", { headers, signal });
   if (await rejectedByServer(response)) {
     // Stops this connection: forgetting the token disconnects.
-    forgetToken();
+    forgetRejected(signedIn);
   }
   if (!response.ok || response.body === null) {
     throw new Error(`event stream failed: ${response.status}`);

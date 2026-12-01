@@ -20,7 +20,7 @@ import {
 import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
 import { parseServerSentEvents } from "@/web/event";
-import { credentials, forgetToken, rejectedByServer } from "@/web/session";
+import { credentials, forgetRejected, rejectedByServer } from "@/web/session";
 
 const MACHINES_PATH = "/api/machines";
 const machinesKey = ["machines"] as const;
@@ -48,7 +48,7 @@ async function answer<R>(t: Texts, path: string, request?: MachineRequest): Prom
       ? { headers: signedIn }
       : { method: "POST", headers: { ...signedIn, "content-type": "application/json" }, body: JSON.stringify(request) },
   );
-  if (await rejectedByServer(response)) forgetToken();
+  if (await rejectedByServer(response)) forgetRejected(signedIn);
   const body: unknown = await response.json().catch(() => null);
   if (typeof body === "object" && body !== null && "ok" in body) {
     if (body.ok === true) return body as unknown as R;
@@ -185,7 +185,7 @@ async function follow(signal: AbortSignal, t: Texts, onJob: (job: MachineJob) =>
   const signedIn = credentials();
   if (signedIn === null) throw new Error(t.noToken);
   const response = await serverFetch(`${MACHINES_PATH}/jobs`, { headers: signedIn, signal });
-  if (await rejectedByServer(response)) forgetToken();
+  if (await rejectedByServer(response)) forgetRejected(signedIn);
   if (!response.ok || response.body === null) throw new Error(t.requestFailed(response.status, ""));
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";

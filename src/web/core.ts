@@ -4,7 +4,7 @@
  */
 import { LocalizedError } from "@/lib/error-messages";
 import { serverFetch } from "@/web/connection";
-import { credentials, forgetToken, proxyRefused, rejectedByServer } from "@/web/session";
+import { credentials, forgetRejected, proxyRefused, rejectedByServer } from "@/web/session";
 
 type CommandError = { kind: string; code: string; message: string };
 
@@ -46,7 +46,7 @@ export async function invoke<T>(command: string, args: Record<string, unknown> =
     });
     if (response.status === 401) {
       if (!(await rejectedByServer(response))) throw proxyRefused();
-      forgetToken();
+      forgetRejected(signedIn);
       throw new LocalizedError((m) => m.app.connection.tokenRejected);
     }
     text = await response.text();
