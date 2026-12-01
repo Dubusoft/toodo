@@ -110,15 +110,21 @@ const privateIpv4 = (ip: string): "lan" | "tailscale" | null => {
   return a === 100 && b >= 64 && b <= 127 ? "tailscale" : null;
 };
 
+/** Interfaces of containers and virtual machines on this host (Docker, Podman, libvirt, VMware, VirtualBox, LXC, CNI), which no other device reaches. */
+const VIRTUAL_BRIDGE = /^(docker|br-|veth|virbr|vmnet|vboxnet|lxcbr|lxdbr|cni|flannel|cali|podman|bridge\d)/;
+
 /**
  * The addresses a new computer can download the runner from: `http://<ip>:<port>` for each private IPv4 address this
  * server listens on, LAN ones before Tailscale ones. Listening on every interface, those are the private addresses of
- * its network interfaces; on one private address, that address alone; on loopback or a public address, none.
+ * its network interfaces but the bridges of containers and virtual machines; on one private address, that address
+ * alone; on loopback or a public address, none.
  */
 export function serverAddresses(listen: Listen, port: number, interfaces = networkInterfaces()): string[] {
   const wildcard = listen.hostname === "0.0.0.0" || listen.hostname === "::";
   const ips = wildcard
-    ? Object.values(interfaces).flatMap((entries) => (entries ?? []).filter((entry) => !entry.internal).map((entry) => entry.address))
+    ? Object.entries(interfaces)
+      .filter(([name]) => !VIRTUAL_BRIDGE.test(name))
+      .flatMap(([, entries]) => (entries ?? []).filter((entry) => !entry.internal).map((entry) => entry.address))
     : [listen.hostname];
   const found = [...new Set(ips)].filter((ip) => privateIpv4(ip) !== null);
   const ordered = [...found.filter((ip) => privateIpv4(ip) === "lan"), ...found.filter((ip) => privateIpv4(ip) === "tailscale")];

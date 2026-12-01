@@ -171,10 +171,19 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   const path = [dirname(bun), join(home, ".local", "bin"), ...(d.env.PATH ?? "/usr/local/bin:/usr/bin:/bin").split(":")]
     .filter((dir, i, all) => dir !== "" && all.indexOf(dir) === i).join(":");
   // `dori setup --yes` writes ~/.dori/config.json (kept stored values, defaults for the rest) and the lead's folder; the
-  // web app shows Dori's settings once that file exists. It ends with `dori doctor`, whose summary line is passed on.
-  const setup = await must(d, ["env", `PATH=${path}`, bun, join(scripts, "src", "cli.ts"), "setup", "--yes"], "dori setup --yes");
-  const doctor = setup.split("\n").find((line) => line.startsWith("DOCTOR ok="));
-  if (doctor) d.log(`Dori's checks: ${doctor.slice("DOCTOR ".length)} (run dori doctor for each one and its fix)`);
+  // web app shows Dori's settings once that file exists. It ends with `dori doctor`, whose summary line is passed on
+  // with each failed check and its fix, so what fails shows without running dori doctor.
+  const setup = (await must(d, ["env", `PATH=${path}`, bun, join(scripts, "src", "cli.ts"), "setup", "--yes"], "dori setup --yes")).split("\n");
+  const doctor = setup.find((line) => line.startsWith("DOCTOR ok="));
+  if (doctor) {
+    d.log(`Dori's checks: ${doctor.slice("DOCTOR ".length)} (run dori doctor for each one and its fix)`);
+    setup.forEach((line, i) => {
+      if (!line.startsWith("FAIL ")) return;
+      d.log(`  ${line.trimEnd()}`);
+      const fix = setup[i + 1];
+      if (fix?.startsWith("     fix: ")) d.log(`  ${fix.trimEnd()}`);
+    });
+  }
   return { bun, path };
 };
 

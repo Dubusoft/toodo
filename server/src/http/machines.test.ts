@@ -177,7 +177,7 @@ describe("machines", () => {
     ]);
   });
 
-  test("offers the private addresses the server listens on, LAN before Tailscale, and none on loopback or a public one", () => {
+  test("offers the private addresses the server listens on, LAN before Tailscale, but no container or VM bridge, and none on loopback or a public one", () => {
     const entry = (address: string, internal = false) => ({
       address, internal, family: "IPv4" as const, netmask: "255.255.255.0", mac: "00:00:00:00:00:00", cidr: null,
     });
@@ -187,6 +187,10 @@ describe("machines", () => {
       en0: [entry("192.168.1.10"), entry("169.254.3.4")],
       en1: [entry("203.0.113.9"), entry("10.0.0.5"), entry("192.168.1.10")],
       utun3: [entry("172.32.0.1"), entry("172.20.0.1")],
+      docker0: [entry("172.17.0.1")],
+      "br-3f2a9c1d7e4b": [entry("172.18.0.1")],
+      virbr0: [entry("192.168.122.1")],
+      bridge100: [entry("192.168.64.1")],
     };
     expect(serverAddresses({ hostname: "0.0.0.0", port: 47616 }, 47616, interfaces)).toEqual([
       "http://192.168.1.10:47616", "http://10.0.0.5:47616", "http://172.20.0.1:47616", "http://100.101.2.3:47616",
