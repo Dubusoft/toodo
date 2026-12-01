@@ -72,15 +72,34 @@ export function forgetToken(): void {
   changed();
 }
 
+/**
+ * Forgets the token `signedIn` bore, which the server rejected. A token stored since, by a sign-in in this tab or another,
+ * stays: a request that went out before it, such as another tab's event stream, says nothing about it.
+ */
+export function forgetRejected(signedIn: Record<string, string>): void {
+  const token = getToken();
+  if (token !== null && authorization(token).Authorization === signedIn.Authorization) forgetToken();
+}
+
 /** Whether this browser has a token. */
 export function isSignedIn(): boolean {
   return getToken() !== null;
 }
 
-/** Calls `listener` whenever the token changes. */
+/**
+ * Calls `listener` whenever the token changes, here or in another tab of this app, which keeps it in the same storage: a
+ * tab another one signed out shows the sign-in screen, and one another tab signed in uses the new token.
+ */
 export function subscribeToken(listener: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY || event.key === null) listener();
+  };
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(listener);
+    removeEventListener("storage", onStorage);
+  };
 }
 
 export function authorization(token: string): Record<string, string> {
@@ -119,7 +138,7 @@ export async function apiRequest(path: string, init: RequestInit = {}): Promise<
   const response = await serverFetch(path, { ...init, headers: { ...signedIn, ...init.headers } });
   if (response.status === 401) {
     if (!(await rejectedByServer(response))) throw proxyRefused();
-    forgetToken();
+    forgetRejected(signedIn);
     throw new LocalizedError((m) => m.app.connection.tokenRejected);
   }
   if (!response.ok) {

@@ -20,6 +20,36 @@ function handoff(): string | undefined {
   return document.cookie.split("; ").find((cookie) => cookie.startsWith("__Host-toodo-token="));
 }
 
+describe("the token another tab changes", () => {
+  afterEach(() => localStorage.clear());
+
+  it("tells this tab when another tab signs in or out, and not for other keys", async () => {
+    const session = await freshSession();
+    const listener = vi.fn();
+    const unsubscribe = session.subscribeToken(listener);
+
+    dispatchEvent(new StorageEvent("storage", { key: "toodo-chat-outbox" }));
+    expect(listener).not.toHaveBeenCalled();
+    dispatchEvent(new StorageEvent("storage", { key: "toodo-server-token" }));
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    dispatchEvent(new StorageEvent("storage", { key: "toodo-server-token" }));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a token stored after the one the server rejected", async () => {
+    const session = await freshSession();
+    session.setToken("new-token");
+
+    session.forgetRejected(session.authorization("old-token"));
+    expect(session.getToken()).toBe("new-token");
+
+    session.forgetRejected(session.authorization("new-token"));
+    expect(session.getToken()).toBeNull();
+  });
+});
+
 describe("the token handed to the app added to the Home Screen", () => {
   afterEach(() => {
     localStorage.clear();

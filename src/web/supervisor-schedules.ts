@@ -8,7 +8,7 @@ import { useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
 import type { ScheduledJob, ScheduleRequest, ScheduleTimeZone } from "@/lib/supervisor-schedules";
 import { serverFetch } from "@/web/connection";
-import { credentials, forgetToken, rejectedByServer } from "@/web/session";
+import { credentials, forgetRejected, rejectedByServer } from "@/web/session";
 
 const SCHEDULES_PATH = "/api/supervisor/schedules";
 const queryKey = ["supervisor-schedules"] as const;
@@ -26,7 +26,7 @@ async function call(t: Messages["settings"]["schedules"], request?: ScheduleRequ
       ? { headers: signedIn }
       : { method: "POST", headers: { ...signedIn, "content-type": "application/json" }, body: JSON.stringify(request) },
   );
-  if (await rejectedByServer(response)) forgetToken();
+  if (await rejectedByServer(response)) forgetRejected(signedIn);
   const body: unknown = await response.json().catch(() => null);
   if (typeof body === "object" && body !== null && "ok" in body) {
     if (body.ok === true && "jobs" in body && "timeZone" in body) {
