@@ -85,6 +85,7 @@ import {
   subscribeChatOutbox,
   type OutboxMessage,
 } from "@/lib/chat-outbox";
+import { randomId } from "@/lib/random-id";
 import {
   chatMessages,
   listTasks,
@@ -434,7 +435,7 @@ function Actions({ message }: { message: ChatMessage }) {
             aria-pressed={chosen === action.key}
             isDisabled={chosen !== null || choose.isPending}
             changesData
-            onClick={() => choose.mutate({ messageId: message.id, key: action.key, clientId: crypto.randomUUID() })}
+            onClick={() => choose.mutate({ messageId: message.id, key: action.key, clientId: randomId() })}
           />
         ))}
       </div>
@@ -630,9 +631,19 @@ function useTriggerMenuAboveComposer(composer: RefObject<HTMLElement | null>) {
 /** A file picked for the next message: uploading, uploaded, or failed, with the digest of its bytes. */
 type Upload = { key: string; file: File; digest: string; preview: string | null; attachment: ChatAttachment | null; error: string | null };
 
-/** The SHA-256 of a file's bytes, which tells the same image pasted again from a different one. */
+/**
+ * The digest of a file's bytes, which tells the same image pasted again from a different one: their SHA-256, or
+ * on a page that is not a secure context (a server reached over plain HTTP), which has no `crypto.subtle`, their
+ * size with their 32-bit FNV-1a hash.
+ */
 async function fileDigest(file: File): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (crypto.subtle === undefined) {
+    let fnv = 0x811c9dc5;
+    for (const byte of bytes) fnv = Math.imul(fnv ^ byte, 0x01000193);
+    return `${bytes.length}:${(fnv >>> 0).toString(16)}`;
+  }
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
@@ -735,7 +746,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
       const digest = await fileDigest(file);
       if (heldDigests.current.has(digest)) continue;
       heldDigests.current.add(digest);
-      const key = crypto.randomUUID();
+      const key = randomId();
       const preview = inlineImages.includes(file.type) ? URL.createObjectURL(file) : null;
       setUploads((current) => [...current, { key, file, digest, preview, attachment: null, error: null }]);
       const settle = (change: Partial<Upload>) =>
@@ -769,7 +780,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
     // Speech still being recognized would land in the emptied draft.
     voice.speech.abort();
     atBottom.current = true;
-    void queueChatMessage({ clientId: crypto.randomUUID(), place, body, attachments }, refreshChat);
+    void queueChatMessage({ clientId: randomId(), place, body, attachments }, refreshChat);
     setDraft("");
     for (const upload of uploads) if (upload.preview) URL.revokeObjectURL(upload.preview);
     heldDigests.current.clear();

@@ -537,6 +537,31 @@ describe("Chat", () => {
     expect(mocked.sendChatMessage.mock.calls[0][3]).toEqual([41]);
   });
 
+  it("sends a message with a file on a page that is not a secure context", async () => {
+    // A server reached over plain HTTP on a private network: no `crypto.randomUUID` and no `crypto.subtle`.
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    serve([]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(2, "user", "Here") });
+    vi.mocked(uploadChatAttachment).mockResolvedValue({ id: 41, name: "notes.txt", contentType: "text/plain", size: 5 } as Awaited<
+      ReturnType<typeof uploadChatAttachment>
+    >);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const input = await screen.findByRole("combobox");
+
+    fireEvent.paste(input, { clipboardData: { files: [new File(["notes"], "notes.txt", { type: "text/plain" })], getData: () => "" } });
+    await waitFor(() => expect(uploadChatAttachment).toHaveBeenCalledOnce());
+    fireEvent.input(input, { target: { textContent: "Here" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    const [, body, clientId, attachments] = mocked.sendChatMessage.mock.calls[0];
+    expect(body).toBe("Here");
+    expect(clientId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(attachments).toEqual([41]);
+  });
+
   it("attaches the same pasted image once and a different one beside it", async () => {
     serve([]);
     vi.mocked(uploadChatAttachment).mockImplementation(async (file) => ({
