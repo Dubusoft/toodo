@@ -423,8 +423,9 @@ The routes need no token:
   `409` once set up, `403` on a connection that isn't allowed or without the right setup
   code from another machine, and `404` when the server has no remote access.
   Otherwise it starts the toodo.dev connect and answers `{ "signInUrl": string }`, the
-  toodo.dev account page that signs the owner in and then approves this machine's code;
-  `502` when the connect fails.
+  toodo.dev account page that signs the owner in (a browser already signed in skips that)
+  and asks to approve this machine's code; once approved, that page opens this server in
+  the app as soon as it is online. `502` when the connect fails.
 The sign-in screen asks for it above the command when one is set
 (`GET /api/sign-in/password` answers `{ "enabled": boolean, "available": boolean }`, whether
 one is set and whether this request may send it, and needs no token), and a

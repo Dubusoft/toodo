@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { HANDLE_PATTERN, RELAY_APPS } from "../../src/lib/remote-access.ts";
-import type { AccountReply, AccountSessionReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
+import type { AccountReply, AccountSessionReply, ConnectApproveReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
 import { handleBase } from "./handles.ts";
 import { admin, fixture, migrations, origin } from "./test-fixture.ts";
 
@@ -437,12 +437,16 @@ test("device approval discloses the token only once even when two polls race", a
   expect(await (await f.request(`/connect/${request.userCode}`, { headers: cookie })).json()).toEqual({
     machine: "Workshop", expiresAt: f.now() + 600,
   });
-  expect((await f.post("/connect/approve", { userCode: request.userCode }, cookie)).status).toBe(200);
+  const approved = await f.post("/connect/approve", { userCode: request.userCode }, cookie);
+  expect(approved.status).toBe(200);
+  const { machineId } = await approved.json<ConnectApproveReply>();
   const results = await Promise.all([get(), get()].map(async result => (await result).json<ConnectPollReply>()));
   expect(results.map(result => result.status).sort()).toEqual(["approved", "expired"]);
   const issued = results.find(result => result.status === "approved");
   expect(issued).toMatchObject({ handle, hostname: `${handle}.toodo.dev`, machineToken: expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(await (await get()).json()).toEqual({ status: "expired" });
+  const account = await (await f.request("/account", { headers: cookie })).json<AccountReply>();
+  expect(account.handles[0]?.machines.map(machine => machine.id)).toEqual([machineId]);
 });
 
 test("denied and expired device requests cannot be approved", async () => {

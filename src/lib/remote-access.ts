@@ -120,6 +120,8 @@ export type ReserveHandleRequest = { readonly handle: string };
 export type ConnectDetails = { readonly machine: string; readonly expiresAt: number };
 export type ConnectDeny = { readonly userCode: string };
 export type ConnectApprove = ConnectDeny & { readonly handle: string };
+/** `POST /api/v1/connect/approve`: the {@link LinkedMachine} `id` the approval links, whose `hostId` shows once it uplinks. */
+export type ConnectApproveReply = { readonly machineId: number };
 export type SuspendRequest = { readonly reason: string };
 export type AdminHandleReply = Omit<RemoteStatus, "status"> & {
   readonly status: HandleStatus | "released";

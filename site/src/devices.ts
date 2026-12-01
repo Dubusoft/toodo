@@ -61,9 +61,10 @@ export async function deny(store: Store, code: string): Promise<void> {
   if (!updated) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
 }
 
-export async function approve(handles: Handles, request: { readonly code: string; readonly name: string; readonly userId: number }): Promise<void> {
+/** Approves the pending request `code` for the handle `name`; returns the id of the machine link it adds. */
+export async function approve(handles: Handles, request: { readonly code: string; readonly name: string; readonly userId: number }): Promise<number> {
   const { store } = handles;
-  await store.lock(request.name, async row => {
+  return await store.lock(request.name, async row => {
     owned(row, request.userId);
     if (row.status === "suspended") throw new ApiError("suspended", "Remote access for this handle is suspended.");
     const device = await pending(store, request.code);
@@ -77,15 +78,17 @@ export async function approve(handles: Handles, request: { readonly code: string
       throw new ApiError("conflict", `This handle already links ${MAX_MACHINES} machines. Remove one on the account page first.`);
     }
     // The machine is added next to the ones the handle links; the first one becomes the primary.
-    const [approved] = await store.db.batch([
+    const [approved, inserted] = await store.db.batch<{ readonly id: number }>([
       store.sql(`UPDATE connect_requests SET status = 'approved', handle = ?
         WHERE id = ? AND expires_at > ? AND status = 'pending' RETURNING id`, row.handle, device.id, store.now()),
       store.sql(`INSERT INTO machine_links (handle, name, token_hash, request_id)
-        SELECT handle, machine, NULL, id FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'`,
-      device.id, row.handle),
+        SELECT handle, machine, NULL, id FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'
+        RETURNING id`, device.id, row.handle),
       handles.promote(row.handle),
     ]);
-    if (!approved?.results.length) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
+    const machine = inserted?.results[0];
+    if (!approved?.results.length || !machine) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
+    return machine.id;
   });
 }
 
