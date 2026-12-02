@@ -58,11 +58,11 @@ const zonedTime = (year: number, month: number, day: number, hour: number, minut
 };
 
 /**
- * The reset time `/usage` prints ("Dec 2 at 7:09pm (Asia/Seoul)", "11am (Asia/Seoul)") as epoch ms, the first such
+ * The reset time `/usage` prints ("Dec 2 at 7:09pm (Asia/Seoul)", "Dec 2, 7:09pm (Asia/Seoul)", "11am (Asia/Seoul)") as epoch ms, the first such
  * time after a day before `now`; undefined when it does not read as one.
  */
 export const parseResetAt = (text: string, now: number): number | undefined => {
-  const m = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,? (\d{4}))? at )?(\d{1,2})(?::(\d{2}))?\s*(am|pm) \(([^)]+)\)$/i.exec(text.trim());
+  const m = /^(?:([A-Z][a-z]{2}) (\d{1,2})(?:,? (\d{4}))?(?: at|,) )?(\d{1,2})(?::(\d{2}))?\s*(am|pm) \(([^)]+)\)$/i.exec(text.trim());
   if (!m) return undefined;
   const [, mon, day, year, hourText, minuteText, meridiem, timeZone = ""] = m;
   const hour = (Number(hourText) % 12) + (meridiem?.toLowerCase() === "pm" ? 12 : 0);

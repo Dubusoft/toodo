@@ -24,6 +24,8 @@ const cliOutput = (extra: Record<string, unknown> = {}): string =>
 test("a /usage reset time reads in its own zone, rolling into the next year or day when it has passed", () => {
   expect(parseResetAt("Dec 2 at 7:09pm (Asia/Seoul)", NOW)).toBe(Date.parse("2026-12-02T10:09:00.000Z"));
   expect(parseResetAt("Dec 3 at 11am (Asia/Seoul)", NOW)).toBe(Date.parse("2026-12-03T02:00:00.000Z"));
+  expect(parseResetAt("Dec 3, 11am (Asia/Seoul)", NOW)).toBe(Date.parse("2026-12-03T02:00:00.000Z"));
+  expect(parseResetAt("Dec 2, 9:09pm (Asia/Seoul)", NOW)).toBe(Date.parse("2026-12-02T12:09:00.000Z"));
   expect(parseResetAt("Jan 4 at 12am (America/New_York)", NOW)).toBe(Date.parse("2027-01-04T05:00:00.000Z"));
   expect(parseResetAt("3:30pm (Asia/Seoul)", NOW)).toBe(Date.parse("2026-12-02T06:30:00.000Z") + 86_400_000);
   expect(parseResetAt("soon", NOW)).toBeUndefined();
