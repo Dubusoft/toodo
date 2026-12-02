@@ -133,6 +133,16 @@ export const details = {
     discord: "Discord",
     pr: "PR",
   },
+  attachments: {
+    count: (n: number) => (n === 0 ? "Files" : `Files (${n})`),
+    ofTask: (id: number) => `Files of #${id}`,
+    choose: "Files to attach to the task",
+    add: "Attach files",
+    uploading: "Uploading...",
+    download: (name: string) => `Download ${name}`,
+    removeFile: (name: string) => `Remove ${name}`,
+    remove: "Remove",
+  },
   threads: {
     ofTask: (id: number) => `Threads of #${id}`,
     count: (n: number) => `Threads (${n})`,

@@ -98,6 +98,8 @@ export const queryKeys = {
   taskRelations: ["tasks", "relations"] as const,
   /** Deleted workspaces and tasks; under "tasks", so a tasks-changed event refetches them. */
   archive: ["tasks", "archive"] as const,
+  /** The files attached to a task; under "tasks", so a tasks-changed event refetches them. */
+  taskAttachments: (task: TaskId) => ["tasks", "attachments", task] as const,
   backups: ["backups"] as const,
   backupSettings: ["backup-settings"] as const,
   backupStatus: ["backup-status"] as const,
@@ -331,6 +333,33 @@ export async function uploadChatAttachment(file: File): Promise<ChatAttachment> 
     body: file,
   });
   return (await response.json()) as ChatAttachment;
+}
+
+/** The files attached to a task, in the order they were uploaded. */
+export function useTaskAttachments(task: TaskId) {
+  return useQuery({ queryKey: queryKeys.taskAttachments(task), queryFn: () => unwrap(commands.listTaskAttachments(task)) });
+}
+
+/** Uploads files and attaches them to a task; the task's files are then those the server answers with. */
+export function useAttachToTask(task: TaskId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (files: readonly File[]) => {
+      const uploaded: ChatAttachmentId[] = [];
+      for (const file of files) uploaded.push((await uploadChatAttachment(file)).id);
+      return unwrap(commands.attachToTask(task, uploaded));
+    },
+    onSuccess: (attached) => queryClient.setQueryData(queryKeys.taskAttachments(task), attached),
+  });
+}
+
+/** Removes a file from a task and deletes it. */
+export function useRemoveTaskAttachment(task: TaskId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (attachment: ChatAttachmentId) => unwrap(commands.removeTaskAttachment(task, attachment)),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.taskAttachments(task) }),
+  });
 }
 
 /**

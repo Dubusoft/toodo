@@ -134,6 +134,16 @@ export const details: Partial<Messages["details"]> = {
     discord: "Discord",
     pr: "PR",
   },
+  attachments: {
+    count: (n: number) => (n === 0 ? "첨부 파일" : `첨부 파일 (${n}개)`),
+    ofTask: (id: number) => `#${id} 첨부 파일`,
+    choose: "태스크에 첨부할 파일",
+    add: "파일 첨부",
+    uploading: "올리는 중...",
+    download: (name: string) => `${name} 다운로드`,
+    removeFile: (name: string) => `${name} 삭제`,
+    remove: "삭제",
+  },
   threads: {
     ofTask: (id: number) => `#${id} 채팅 스레드`,
     count: (n: number) => `채팅 스레드 (${n}개)`,

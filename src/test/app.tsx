@@ -75,6 +75,7 @@ vi.mock("@/lib/bindings", () => ({
     listChatChannels: vi.fn(),
     reorderChatChannels: vi.fn(),
     listChatThreads: vi.fn(),
+    listTaskAttachments: vi.fn(),
     listStickyNotes: vi.fn(),
     createStickyNote: vi.fn(),
     updateStickyNote: vi.fn(),
@@ -349,6 +350,7 @@ beforeEach(async () => {
     data: [{ id: 1, name: "general", push: true, createdAt: 1, unread: 0 }],
   });
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [] });
+  mocked.listTaskAttachments.mockResolvedValue({ status: "ok", data: [] });
   mocked.markChatRead.mockResolvedValue({ status: "ok", data: null });
   mocked.listEffectiveGuidelines.mockResolvedValue({ status: "ok", data: [] });
 });

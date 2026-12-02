@@ -286,7 +286,7 @@ async function download(attachment: ChatAttachment) {
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function downloadLogged(attachment: ChatAttachment) {
+export function downloadLogged(attachment: ChatAttachment) {
   void download(attachment).catch((error: unknown) => console.error("toodo: download failed", error));
 }
 
