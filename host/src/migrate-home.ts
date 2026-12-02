@@ -3,7 +3,7 @@
 // compatibility link at each old path but the worktrees', and undoes it again from its journal: automatically when a
 // step fails after the first change, or with `toodo migrate-home --rollback` after an interrupted run.
 //
-// The order (plan 3.5″): refuse while lanes are open or autopilot is not paused; check everything before changing
+// The order (plan 3.5″): refuse while non-allowed lanes are open or autopilot is not paused; check everything before changing
 // anything; snapshot what the run changes into ~/.dori/backup/pre-migrate-<ts>/ (the database through the server's
 // export, the unit files, crontab, and restic config as they are in prev/ and rewritten in next/); stop the services;
 // move each tree with its link; write the layout marker; copy the lead's omo memory repo and drop the config path keys;
@@ -18,6 +18,7 @@ import {
   chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { parseArgs } from "node:util";
 
 import { parseEnvFile } from "../../dori/skills/dori-mode/scripts/src/credentials.ts";
 import { canonicalPath, LAYOUT_MARKER, rootRefusal, toodoDataDir } from "../../server/src/home/root.ts";
@@ -111,6 +112,8 @@ type Journal = {
   version: 1;
   status: "running" | "done" | "failed" | "rolled-back" | "rollback-failed";
   startedAt: string;
+  /** Lane keys explicitly allowed to stay open; absent in journals that predate --allow-lane. */
+  allowedLaneKeys?: readonly string[];
   /** The snapshot dir, relative to the live root (~/.dori or ~/.toodo). */
   snapshot: string;
   /** Files restored from the snapshot on rollback: config.json, runner-config.json, install.json, data-dir. */
@@ -532,11 +535,13 @@ const startAndVerify = async (l: MigrateLayout, p: Paths, j: Journal, a: Migrate
 // Migrate
 
 export type MigrateResult = { readonly root: string; readonly journal: string; readonly tasks: number | null };
+export type MigrateOptions = { readonly allowedLaneKeys?: readonly string[] };
 
 /** Runs the migration; throws `MigrateRefused` with nothing changed, or `MigrateFailed` after rolling back. */
-export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter): Promise<MigrateResult> => {
+export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter, options: MigrateOptions = {}): Promise<MigrateResult> => {
   const p = pathsOf(l);
-  const open = await a.openLanes();
+  const allowed = new Set(options.allowedLaneKeys);
+  const open = (await a.openLanes()).filter((key) => !allowed.has(key));
   if (open.length) throw new MigrateRefused(`open lanes: ${open.join(", ")}`);
   if (!(await a.autopilotPaused())) throw new MigrateRefused("autopilot is not paused: run dori autopilot pause");
   const { config } = preflight(l, p);
@@ -544,11 +549,13 @@ export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter): Promise<
   const ts = stamp(a.now());
   const j: Journal = {
     version: 1, status: "running", startedAt: a.now().toISOString(), snapshot: join("backup", `pre-migrate-${ts}`),
+    allowedLaneKeys: [...allowed],
     configs: [], units: [], crontab: false, restic: [], stopped: [], tasks: null, steps: [],
   };
   writeJournal(p, j);
   let current = "journal";
   try {
+    if (allowed.size) a.log(`toodo: allowed lane keys: ${JSON.stringify(j.allowedLaneKeys)}`);
     const step = async (name: string, body: StepBody) => {
       current = name;
       await runStep(p, j, a, name, body);
@@ -663,6 +670,36 @@ export const rollbackHome = async (l: MigrateLayout, a: MigrateAdapter): Promise
   return { problems: await rollback(l, p, j, a) };
 };
 
+/** Both CLIs supply the service configuration from their own installation. */
+export const migrateHomeCommand = async (
+  d: { platform: string; log: MigrateAdapter["log"]; error: MigrateAdapter["log"] },
+  argv: readonly string[],
+  setup: (rollback: boolean) => { layout: MigrateLayout; adapter: MigrateAdapter },
+): Promise<number> => {
+  const { values } = parseArgs({
+    args: [...argv], options: { rollback: { type: "boolean" }, "allow-lane": { type: "string", multiple: true, default: [] } }, strict: true,
+  });
+  if (d.platform !== "linux") {
+    d.error(`toodo: migrate-home works on ${SERVICE_UNIT}, a systemd user service on a Linux host`);
+    return 1;
+  }
+  try {
+    const { layout, adapter } = setup(values.rollback === true);
+    if (values.rollback) {
+      const { problems } = await rollbackHome(layout, adapter);
+      d.log(problems.length ? "toodo: rollback incomplete; run toodo migrate-home --rollback again" : "toodo: rolled back to ~/.dori");
+      return problems.length ? 1 : 0;
+    }
+    const result = await migrateHome(layout, adapter, { allowedLaneKeys: values["allow-lane"] });
+    d.log(`toodo: moved into ${result.root} (${result.tasks ?? 0} tasks); journal ${result.journal}`);
+    return 0;
+  } catch (e) {
+    if (!(e instanceof MigrateRefused || e instanceof MigrateFailed)) throw e;
+    d.error(`toodo: ${e.message}`);
+    return 1;
+  }
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The host's layout and adapter
 
@@ -708,7 +745,7 @@ export const systemAdapter = (d: SystemDeps): MigrateAdapter => {
       copyTree: (from, to) => { cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, errorOnExist: true, force: false }); },
     },
     units: {
-      isActive: async (unit) => (await d.run(["systemctl", "--user", "is-active", unit])).out === "active",
+      isActive: async (unit) => (await d.run(["systemctl", "--user", "is-active", unit])).out.trim() === "active",
       stop: (units) => must(["systemctl", "--user", "stop", ...units]),
       start: (units) => must(["systemctl", "--user", "start", ...units]),
       daemonReload: () => must(["systemctl", "--user", "daemon-reload"]),
@@ -716,7 +753,7 @@ export const systemAdapter = (d: SystemDeps): MigrateAdapter => {
     crontab: {
       read: async () => {
         const ran = await d.run(["crontab", "-l"]);
-        if (ran.code === 0) return ran.out === "" ? "" : `${ran.out}\n`;
+        if (ran.code === 0) return ran.out === "" || ran.out.endsWith("\n") ? ran.out : `${ran.out}\n`;
         if (/no crontab/i.test(ran.out)) return null;
         throw new Error(`crontab -l failed: ${ran.out}`);
       },

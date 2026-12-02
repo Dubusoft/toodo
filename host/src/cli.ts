@@ -19,7 +19,7 @@ import { DATABASE_FILE } from "../../server/src/main.ts";
 import { openReader, schemaVersion } from "../../server/src/storage/database.ts";
 import { Storage } from "../../server/src/storage/storage.ts";
 import { healthcheckPaths, parsePingFile } from "./healthcheck.ts";
-import { hostLayout, MigrateFailed, migrateHome, MigrateRefused, rollbackHome, systemAdapter } from "./migrate-home.ts";
+import { hostLayout, migrateHomeCommand, systemAdapter } from "./migrate-home.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
 
@@ -43,7 +43,7 @@ const USAGE = `Usage: toodo update [--dev | --main] [--force]
                     [--format markdown|csv] [--workspace ID] [--label LABEL] [--time-zone ZONE]
                     [--data-dir DIR]
        toodo service install
-       toodo migrate-home [--rollback]
+       toodo migrate-home [--rollback] [--allow-lane KEY]...
        toodo --version | --help
 
 Runs Toodo and Dori on this host as the one systemd user service ${UNIT}, from the
@@ -81,13 +81,14 @@ Commands:
                    systemd, carrying the TOODO_* settings of toodo-server.service and
                    DORI_CONFIG of dori-supervisor.service; it enables and starts nothing
                    (see docs/host.md for the switch)
-  migrate-home     move this host into the one Toodo root ~/.toodo while no lane is open
-                   and autopilot is paused: snapshot into ~/.dori/backup/pre-migrate-<ts>,
+  migrate-home     move this host into the one Toodo root ~/.toodo with autopilot paused
+                   and no open lanes except those allowed: snapshot into ~/.dori/backup/pre-migrate-<ts>,
                    stop the services, move ~/.dori, /data/repos (worktrees to worktree/),
                    /data/dori, and ~/.local/share/toodo-server under it with a link at each
                    old path, write the layout marker, switch units, crontab, and restic
                    config, then start and check; a failure rolls everything back, and
                    --rollback undoes an interrupted or finished run from its journal
+                   Repeat --allow-lane KEY to permit named idle lanes; rollback ignores it.
 
 The data directory is --data-dir, else $TOODO_DATA_DIR, else the one ${UNIT} sets, else
 the one toodo init recorded in ~/.config/toodo/data-dir, else ~/.local/share/toodo-server.`;
@@ -433,29 +434,17 @@ const main = async (args: string[]): Promise<number> => {
       );
     }
     if (command === "migrate-home") {
-      const { values } = parseArgs({ args: rest, options: { rollback: { type: "boolean" } }, strict: true });
-      if (!systemdOnly(command)) return 1;
-      const home = process.env.HOME || homedir();
-      const config = hostConfig(process.env, undefined);
-      const layout = hostLayout(process.env, home, unitDir(process.env));
-      const adapter = systemAdapter({
-        env: process.env, home, run: realRun, fetch: (input, init) => fetch(input, init), base: loopbackOrigin(config.listen),
-        dataDir: config.dataDir, bun: process.execPath, sleep: (ms) => Bun.sleep(ms), log: (line) => { console.log(line); },
+      return await migrateHomeCommand({ platform: process.platform, log: console.log, error: console.error }, rest, () => {
+        const home = process.env.HOME || homedir();
+        const config = hostConfig(process.env, undefined);
+        return {
+          layout: hostLayout(process.env, home, unitDir(process.env)),
+          adapter: systemAdapter({
+            env: process.env, home, run: realRun, fetch: (input, init) => fetch(input, init), base: loopbackOrigin(config.listen),
+            dataDir: config.dataDir, bun: process.execPath, sleep: (ms) => Bun.sleep(ms), log: console.log,
+          }),
+        };
       });
-      try {
-        if (values.rollback) {
-          const { problems } = await rollbackHome(layout, adapter);
-          console.log(problems.length ? "toodo: rollback incomplete; run toodo migrate-home --rollback again" : "toodo: rolled back to ~/.dori");
-          return problems.length ? 1 : 0;
-        }
-        const result = await migrateHome(layout, adapter);
-        console.log(`toodo: moved into ${result.root} (${result.tasks ?? 0} tasks); journal ${result.journal}`);
-        return 0;
-      } catch (e) {
-        if (!(e instanceof MigrateRefused || e instanceof MigrateFailed)) throw e;
-        console.error(`toodo: ${e.message}`);
-        return 1;
-      }
     }
     if (command === "service" && rest.length === 1 && rest[0] === "install") {
       return await serviceInstall({ env: process.env, run: realRun, platform: process.platform, bun: process.execPath, log: (line) => { console.log(line); } });

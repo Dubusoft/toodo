@@ -380,4 +380,14 @@ describe("toodo migrate-home", () => {
     expect(await migrateHome(f.layout, adapter(f)).catch((e: unknown) => e)).toBeInstanceOf(MigrateRefused);
     expect(listing(f.base)).toEqual(before);
   });
+
+  test("migrates with only the allowed lane open and records its key", async () => {
+    const f = fixture();
+    f.lanes = ["operator"];
+    const logs: string[] = [];
+    const result = await migrateHome(f.layout, { ...adapter(f), log: (line) => logs.push(line) }, { allowedLaneKeys: ["operator"] });
+    expectMigrated(f);
+    expect(JSON.parse(readFileSync(result.journal, "utf8"))).toMatchObject({ status: "done", allowedLaneKeys: ["operator"] });
+    expect(logs).toContain('toodo: allowed lane keys: ["operator"]');
+  });
 });

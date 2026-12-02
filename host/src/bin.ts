@@ -41,7 +41,7 @@ if (command === "serve") {
       platform: process.platform,
       exe: process.execPath,
       log: (line) => { console.log(line); },
-      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(5000) }),
+      fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(5000) }),
       sleep: (ms) => Bun.sleep(ms),
       uid: process.getuid?.() ?? 0,
       confirm: async (question) => (process.stdin.isTTY ? confirm(question) : undefined),

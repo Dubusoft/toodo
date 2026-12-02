@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -9,7 +9,8 @@ import { VERSION } from "../../server/src/http/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
-import { type Deps, init, type Install, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, uninstall, update } from "./install.ts";
+import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, uninstall, update } from "./install.ts";
+import { JOURNAL_FILE } from "./migrate-home.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };
 
@@ -285,6 +286,129 @@ describe("init with Dori", () => {
     const d = deps(() => false);
     rmSync(join(home, "bundle", "dori-src"), { recursive: true });
     await expect(init(d, ["--no-service"])).rejects.toThrow("this release carries no Dori");
+  });
+});
+
+describe("release migrate-home", () => {
+  const fixture = (manager: Install["manager"] = "systemd") => {
+    const lines: string[] = [];
+    const d = deps(() => false, lines);
+    const env = { HOME: home, XDG_CONFIG_HOME: join(home, "custom-config") };
+    const p = paths(env);
+    const bun = join(home, ".local", "lib", "toodo-bun", "bin", "bun");
+    const install: Install = {
+      manager, listen: "0.0.0.0:47995", dataDir: join(home, ".local", "share", "toodo-server"),
+      lib: p.lib, dori: { bun, path: "/usr/bin" },
+    };
+    mkdirSync(p.config, { recursive: true });
+    mkdirSync(dirname(p.unit), { recursive: true });
+    writeFileSync(join(p.config, "install.json"), JSON.stringify(install));
+    writeFileSync(p.unit, renderUnit(install));
+    return { d: { ...d, env }, lines, p, install, bun };
+  };
+
+  test("exports from the installed address and data directory, and stops the active release unit", async () => {
+    const { d, lines, p, install } = fixture();
+    const journal = join(home, ".dori", JOURNAL_FILE);
+    const lanes = join(home, ".dori", "state", "lanes");
+    mkdirSync(lanes, { recursive: true });
+    for (const key of ["operator", "observer"]) writeFileSync(join(lanes, `${key}.json`), "{}");
+    writeFileSync(join(home, ".dori", "state", "autopilot-pause.json"), "{}");
+    mkdirSync(install.dataDir, { recursive: true });
+    writeFileSync(join(install.dataDir, "web-token"), "release-secret\n");
+    const db = join(install.dataDir, DATABASE_FILE);
+    createDatabase(db);
+    openWriter(db).close();
+    const requests: [string, string | null][] = [];
+    const ran: string[] = [];
+    let stopFailed = false;
+    const result = await installCommand({
+      ...d,
+      fetch: async (input, init) => {
+        requests.push([input, new Headers(init?.headers).get("Authorization")]);
+        return new Response(new Uint8Array(readFileSync(db)));
+      },
+      run: async (argv) => {
+        const cmd = argv.join(" ");
+        ran.push(cmd);
+        if (cmd === "crontab -l") return { code: 1, out: "no crontab\n" };
+        if (cmd === "systemctl --user is-active toodo.service") return { code: 0, out: "active\n" };
+        // Stop at the service boundary before touching the real legacy /data paths.
+        if (cmd === "systemctl --user stop toodo.service" && !stopFailed) {
+          stopFailed = true;
+          return { code: 1, out: "test stop failure\n" };
+        }
+        return { code: 0, out: "" };
+      },
+    }, "migrate-home", ["--allow-lane", "operator", "--allow-lane", "observer"]);
+    expect(result).toBe(1);
+    expect(requests).toEqual([["http://127.0.0.1:47995/api/backups/export", "Bearer release-secret"]]);
+    expect(ran).toContain("systemctl --user stop toodo.service");
+    expect(lines.some((line) => line.includes("MIGRATE_FAILED at stop") && line.includes("test stop failure"))).toBe(true);
+    const backup = join(home, ".dori", "backup");
+    const [snapshot] = readdirSync(backup);
+    expect(readFileSync(join(backup, snapshot!, "prev", "units", "toodo.service"), "utf8")).toBe(readFileSync(p.unit, "utf8"));
+    expect(JSON.parse(readFileSync(join(backup, snapshot!, JOURNAL_FILE), "utf8")).allowedLaneKeys).toEqual(["operator", "observer"]);
+    expect(existsSync(journal)).toBe(false);
+  });
+
+  test("rolls back from the journal and rebuilds a missing wrapper with the installed Bun", async () => {
+    const { d, lines, p, install, bun } = fixture();
+    const root = join(home, ".toodo");
+    const legacy = join(home, ".dori");
+    const snapshot = "backup/pre-migrate-test";
+    mkdirSync(join(root, "runner", "bin"), { recursive: true });
+    mkdirSync(join(root, "state", "lanes"), { recursive: true });
+    writeFileSync(join(root, "state", "lanes", "other.json"), "{}");
+    symlinkSync(".toodo", legacy);
+    writeFileSync(join(p.config, "install.json"), JSON.stringify({ ...install, dataDir: join(root, "data") }));
+    writeFileSync(join(root, JOURNAL_FILE), JSON.stringify({
+      version: 1, snapshot, configs: [], units: [], crontab: false, restic: [], stopped: [],
+      steps: [{ name: "move-root", state: "done" }],
+    }));
+    expect(await installCommand(d, "migrate-home", ["--rollback", "--allow-lane", "operator"])).toBe(0);
+    expect(lines).toContain("toodo: rolled back to ~/.dori");
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(join(legacy, snapshot, JOURNAL_FILE))).toBe(true);
+    expect(readFileSync(join(legacy, "runner", "bin", "dori"), "utf8")).toBe(
+      `#!/bin/sh\nexec "${bun}" "$HOME/.dori/runner/bin/dori.js" "$@"\n`,
+    );
+  });
+
+  test("reports refusal from the migration without changing the host", async () => {
+    const { d, lines } = fixture();
+    const lanes = join(home, ".dori", "state", "lanes");
+    mkdirSync(lanes, { recursive: true });
+    writeFileSync(join(lanes, "release-lane.json"), "{}");
+    expect(await installCommand(d, "migrate-home", [])).toBe(1);
+    expect(lines).toEqual(["toodo: MIGRATE_REFUSED open lanes: release-lane"]);
+    expect(existsSync(join(home, ".dori", JOURNAL_FILE))).toBe(false);
+  });
+
+  test("refuses with only the open lane whose key was not allowed", async () => {
+    const { d, lines } = fixture();
+    const lanes = join(home, ".dori", "state", "lanes");
+    mkdirSync(lanes, { recursive: true });
+    for (const key of ["operator", "operator-other"]) writeFileSync(join(lanes, `${key}.json`), "{}");
+    expect(await installCommand(d, "migrate-home", ["--allow-lane", "operator"])).toBe(1);
+    expect(lines).toEqual(["toodo: MIGRATE_REFUSED open lanes: operator-other"]);
+    expect(existsSync(join(home, ".dori", JOURNAL_FILE))).toBe(false);
+  });
+
+  test("rejects non-Linux and non-systemd release installs", async () => {
+    const { d, lines } = fixture("process");
+    expect(await installCommand({ ...d, platform: "darwin" }, "migrate-home", [])).toBe(1);
+    expect(await installCommand(d, "migrate-home", ["--rollback"])).toBe(1);
+    expect(lines).toEqual([
+      "toodo: migrate-home works on toodo.service, a systemd user service on a Linux host",
+      "toodo: MIGRATE_REFUSED migrate-home requires an installed toodo.service systemd user service",
+    ]);
+  });
+
+  test("lists migrate-home in release help", async () => {
+    const lines: string[] = [];
+    expect(await installCommand(deps(() => false, lines), "--help", [])).toBe(0);
+    expect(lines.join("\n")).toContain("toodo migrate-home [--rollback] [--allow-lane KEY]...");
   });
 });
 
