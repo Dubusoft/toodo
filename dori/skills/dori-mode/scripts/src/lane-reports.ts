@@ -75,7 +75,7 @@ export type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unkn
  * effect and the mark repeats the effect: the journal dedupes the event by id, and a thread post may show twice.
  * A row stamped with an older non-zero generation than its lane's (laneGeneration: a session recovery replaced) is
  * routed late too, with ` (from a replaced session)`, so it never acts as the lane. A long or multi-line row's body is
- * saved to a file and its event carries the path (reportLine). Progress posted to the thread is marked `[System]`
+ * saved to a file and its event carries the path (reportLine). Progress posted to the thread is marked
  * relayed (freshness.ts relayedText), so the owner never reads it as the lane speaking. The consumed row records the
  * event it became (eventId), the done claim's `done-claim:<key>:<at>` included.
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the

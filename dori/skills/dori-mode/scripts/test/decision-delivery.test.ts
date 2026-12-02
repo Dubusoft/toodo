@@ -185,7 +185,7 @@ test("a queued direct answer stays open and the lane acknowledgement closes it o
   await decisionDeliveryTick(deps, store, lanes);
   expect(readDecisions(dir).decisions[0]).toMatchObject({ state: "closed", choice: 2, revisions: [{ delivery: { state: "acked" } }] });
   expect(fake.posts.slice(1)).toEqual([{
-    place: { kind: "thread", id: 1 }, body: "[System] d1 결정 반영: 2번(Build a replacement). 레인 ap-957-1이 2번을 받았습니다.", buttons: [],
+    place: { kind: "thread", id: 1 }, body: "d1 결정 반영: 2번(Build a replacement). 레인 ap-957-1이 2번을 받았습니다.", buttons: [],
   }]);
   expect(events.map(([id]) => id)).toEqual(["decision-acked:d1:r1"]);
 });
@@ -196,7 +196,7 @@ test("an acked answer whose close failed is closed by the next round, under the 
   const fake = fakeChat();
   let down = true;
   const chat = { ...fake.chat, reply: async (...args: Parameters<typeof fake.chat.reply>) => {
-    if (down && args[1].startsWith("[System]")) throw new Error("chat unavailable");
+    if (down && args[1].includes(" 결정 반영:")) throw new Error("chat unavailable");
     return fake.chat.reply(...args);
   } };
   const { events, deps } = tickOf(dir, chat);

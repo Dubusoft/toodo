@@ -30,7 +30,7 @@ test("a done text counts as the owner's language by the share of its letters in 
 const poster = (stateDir: string, toodo: ReportPostDeps["toodo"]) =>
   autoReportPoster({ config: { stateDir }, toodo, now: () => T0, home: "/home/test", language: () => "Korean" });
 
-const report = "[System] 로그인 버그(ap-12-1) 완료했습니다.\n로그인 버그를 고쳤습니다\n근거: https://github.com/acme/app/pull/1 abc1234";
+const report = "로그인 버그(ap-12-1) 완료했습니다.\n로그인 버그를 고쳤습니다\n근거: https://github.com/acme/app/pull/1 abc1234";
 
 test("an auto report for a legacy Discord lane lands in the Toodo task thread and records its receipt", async () => {
   const state = withState();

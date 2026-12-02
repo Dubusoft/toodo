@@ -260,7 +260,7 @@ test("a pending Toodo inbox poll does not hold up the next supervisor heartbeat"
 }, 30_000);
 
 // A stalled delivery task cannot hand TASK_STALLED to the lead, so the owner is told in the Toodo default room.
-stallTest("delivery", (s) => until(s.subscribe, () => s.posts.some(({ channelId, body }) => channelId === 1 && body.startsWith("[System] ") && body.includes("TASK_STALLED delivery")), 10_000, "the TASK_STALLED delivery notice"));
+stallTest("delivery", (s) => until(s.subscribe, () => s.posts.some(({ channelId, body }) => channelId === 1 && body.startsWith("도리 경고: ") && body.includes("TASK_STALLED delivery")), 10_000, "the TASK_STALLED delivery notice"));
 stallTest("notices");
 stallTest("sweeps");
 stallTest("polling");

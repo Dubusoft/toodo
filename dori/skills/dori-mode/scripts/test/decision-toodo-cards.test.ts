@@ -127,7 +127,7 @@ test("pressing button 2 on the card sends the answer straight to the lane and ta
   expect(await w.route(press)).toBe("direct");
   expect(w.store.get("decision-d1-r1")?.text).toBe("[dori] Owner answered d1 (Which path?): 2. Replace. Revision r1. Confirm with: ~/.dori/runner/bin/dori report ack decision-d1-r1");
   expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 choice=2 "Replace" decision-d1-r1 from toodo:thread/1/click:toodo-${press.id} via button: queued for the lane, nothing to do`]);
-  expect(w.toodo.posts.at(-1)).toMatchObject({ threadId: 1, body: "[System] d1: 2번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [press.id] });
+  expect(w.toodo.posts.at(-1)).toMatchObject({ threadId: 1, body: "d1: 2번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [press.id] });
   // The same press seen again (a restart before the take) adds nothing.
   expect(await w.route(press)).toBe("direct");
   expect(w.toodo.posts).toHaveLength(2);
@@ -175,7 +175,7 @@ test("a reply on the card: a bare number answers the lane directly, any other te
   await v.tick();
   expect(await v.route(v.say(1, "3"))).toBe("direct");
   expect(v.store.get("decision-d1-r1")?.text).toStartWith("[dori] Owner answered d1 (Which path?): 3. Drop. Revision r1.");
-  expect(v.toodo.posts.at(-1)?.body).toBe("[System] d1: 3번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
+  expect(v.toodo.posts.at(-1)?.body).toBe("d1: 3번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.");
 });
 
 test("a request answered by a reply reaches the lead with its value; the close settles the reply in Toodo and posts one close line under the card", async () => {
@@ -193,7 +193,7 @@ test("a request answered by a reply reaches the lead with its value; the close s
   expect(w.toodo.receipts).toEqual([`ack ${value.id}`, `handled ${value.id} reply ${w.toodo.posts[0]?.id}`]);
   await w.tick();
   await w.tick();
-  expect(w.toodo.posts.slice(1).map((p) => p.body)).toEqual(["[System] d1 요청 처리. 레인 ap-1731-1에 전달합니다."]);
+  expect(w.toodo.posts.slice(1).map((p) => p.body)).toEqual(["d1 요청 처리. 레인 ap-1731-1에 전달합니다."]);
 });
 
 test("a close's --from can name an owner reply in the Toodo chat that no decision recorded: it is acked and handled, and the close does not say the lead decided", async () => {
@@ -209,7 +209,7 @@ test("a close's --from can name an owner reply in the Toodo chat that no decisio
   expect(w.toodo.receipts).toEqual([`ack ${reply.id}`, `handled ${reply.id} reply ${w.toodo.posts[0]?.id}`]);
   await w.tick();
   await w.tick();
-  expect(w.toodo.posts.slice(1).map((p) => p.body)).toEqual(["[System] d1 결정 반영: 1번(Keep). 레인 ap-1731-1에 전달합니다."]);
+  expect(w.toodo.posts.slice(1).map((p) => p.body)).toEqual(["d1 결정 반영: 1번(Keep). 레인 ap-1731-1에 전달합니다."]);
 });
 
 test("closing a card clears its thread's waiting mark and the tick does not repost the close", async () => {

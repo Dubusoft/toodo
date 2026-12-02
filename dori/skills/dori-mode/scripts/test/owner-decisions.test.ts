@@ -109,7 +109,7 @@ test("closing an answered card confirms it in the same chat and resolves the ans
   const closed = await closeOwnerDecision(ctx, decision.id, { text: "Proceed with option one.", choice: 1 });
   expect(closed.decision.state).toBe("closed");
   expect(fake.posts.slice(1)).toEqual([{
-    place: { kind: "thread", id: 42 }, body: "[System] d1 결정 반영: 1번(Use the existing API). Proceed with option one.", buttons: [],
+    place: { kind: "thread", id: 42 }, body: "d1 결정 반영: 1번(Use the existing API). Proceed with option one.", buttons: [],
   }]);
   const [receipt] = readdirSync(join(dir, "resolved"));
   if (!receipt) throw new Error("missing resolution receipt");

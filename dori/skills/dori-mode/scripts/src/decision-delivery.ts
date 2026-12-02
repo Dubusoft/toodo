@@ -254,7 +254,7 @@ export const decisionDeliveryRefusal = (stateDir: string, message: Pick<LaneMess
 /** Owner-facing status when a direct answer is first recorded by inbound routing. */
 export const decisionNoticeText = (d: OwnerDecision, r: AnswerRevision): string | undefined => {
   if (r.choice === undefined) return undefined;
-  return `[System] ${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
+  return `${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
 };
 
 /** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
