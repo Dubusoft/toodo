@@ -20,21 +20,21 @@ test("the shipped example config loads, with ~ paths expanded and unset fields d
   expect(c.guard.diskFreeMinGb).toBe(50);
 });
 
-test("leadCwd defaults to ~/.dori/lead; the legacy defaultCwd is read only while leadCwd is absent", async () => {
+test("leadCwd defaults to the Toodo root's lead/; the legacy defaultCwd is read only while leadCwd is absent", async () => {
   const path = join(state.dir, "lead-cwd.json");
   await Bun.write(path, JSON.stringify({}));
-  expect((await loadConfig(path, "/home/ana")).leadCwd).toBe("/home/ana/.dori/lead");
+  expect((await loadConfig(path, "/home/ana")).leadCwd).toBe("/home/ana/.toodo/lead");
   await Bun.write(path, JSON.stringify({ defaultCwd: "~/old" }));
   expect((await loadConfig(path, "/home/ana")).leadCwd).toBe("/home/ana/old");
   await Bun.write(path, JSON.stringify({ defaultCwd: "~/old", leadCwd: "/srv/lead" }));
   expect((await loadConfig(path, "/home/ana")).leadCwd).toBe("/srv/lead");
 });
 
-test("path defaults and toodo-server token files follow the Toodo root: a home without the marker keeps the old ones, a marked root its own with the old token as fallback", () => {
+test("path defaults and toodo-server token files follow the Toodo root: a root without the marker keeps the old names, a marked root its own with the old token as fallback", () => {
   const home = join(state.dir, "root-home");
   const old = join(home, ".local", "share", "toodo-server");
   mkdirSync(home);
-  expect(defaultConfig(home)).toMatchObject({ stateDir: join(home, ".dori", "state"), leadCwd: join(home, ".dori", "lead"), worktreeRoot: "" });
+  expect(defaultConfig(home)).toMatchObject({ stateDir: join(home, ".toodo", "state"), leadCwd: join(home, ".toodo", "lead"), worktreeRoot: "" });
   mkdirSync(join(home, ".dori"));
   expect(defaultConfig(home)).toMatchObject({ stateDir: join(home, ".dori", "state"), leadCwd: join(home, ".dori", "lead"), worktreeRoot: "" });
   expect(builtInTunables(home).toodoEvents.tokenFile).toBe(join(old, "web-token"));

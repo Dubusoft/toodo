@@ -5,6 +5,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkS
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { migrateRunnerHome, type MigrationAdapter } from "../src/runner/migrate-home.ts";
+import { normalizeRunnerConfig } from "../src/runner/migrate-config.ts";
 import { migrationFs } from "../src/runner/migrate-fs.ts";
 import { serviceFiles, type MigrationService, type ServicePlatform } from "../src/runner/migrate-service.ts";
 import { laneRoot, parsePolicy } from "../src/runner/policy.ts";
@@ -283,3 +284,39 @@ for (const [reason, setup, expected] of [
     expect(f.online()).toBe(true);
   });
 }
+
+test("normalizeRunnerConfig rewrites paths under a ~/.dori that only links to the root, host command scripts included, and leaves a real ~/.dori alone", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "dori-normalize-")));
+  homes.push(home);
+  const next = join(home, ".toodo");
+  put(join(next, ".layout"), "");
+  symlinkSync(".toodo", join(home, ".dori"));
+  const file = join(next, "runner/runner-config.json");
+  put(file, `${JSON.stringify({
+    sandboxCheck: ["~/.dori/runner/bin/lane-sandbox", "--check"],
+    allowedRoots: [home, `${home}/.dori/lead`],
+    hostCommands: { deploy: { argv: ["~/.dori/bin/deploy.sh", "~/.dori/arg"], cwd: `${home}/.dori/lead/app` } },
+  })}\n`);
+  const root = { root: next, real: next, runner: join(next, "runner") };
+  expect(normalizeRunnerConfig(home, root)).toBe(`RUNNER_CONFIG_NORMALIZED ${file} sandboxCheck[0],allowedRoots,hostCommands`);
+  expect(JSON.parse(text(file))).toEqual({
+    sandboxCheck: [join(next, "runner/bin/lane-sandbox"), "--check"],
+    allowedRoots: [home, join(next, "lead")],
+    hostCommands: { deploy: { argv: [join(next, "bin/deploy.sh"), "~/.dori/arg"], cwd: join(next, "lead/app") } },
+  });
+  expect(lstatSync(file).mode & 0o777).toBe(0o600);
+  expect(normalizeRunnerConfig(home, root)).toBe("");
+
+  const legacyHome = realpathSync(mkdtempSync(join(tmpdir(), "dori-normalize-")));
+  homes.push(legacyHome);
+  const legacy = join(legacyHome, ".dori");
+  const legacyFile = join(legacy, "runner/runner-config.json");
+  const original = `${JSON.stringify({ sandboxCheck: ["~/.dori/runner/bin/lane-sandbox"] })}\n`;
+  put(legacyFile, original);
+  expect(normalizeRunnerConfig(legacyHome, { root: legacy, real: legacy, runner: join(legacy, "runner") })).toBe("");
+  const other = join(legacyHome, ".toodo");
+  put(join(other, "runner/runner-config.json"), original);
+  expect(normalizeRunnerConfig(legacyHome, { root: other, real: other, runner: join(other, "runner") })).toBe("");
+  expect(text(legacyFile)).toBe(original);
+  expect(text(join(other, "runner/runner-config.json"))).toBe(original);
+});

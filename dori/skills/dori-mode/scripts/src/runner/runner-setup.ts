@@ -1,10 +1,12 @@
 // The engine of `dori runner setup`: prunes runner-config.json of keys parsePolicy no longer reads, applies
 // `--set`/`--unset`, asks the rest (config-keys.ts), validates with parsePolicy and writes the file back. The file IO is
-// injected, local (`~/.dori/runner`) or over ssh (a POSIX sh script on stdin, or an encoded PowerShell command).
+// injected, local (the runner directory) or over ssh (a POSIX sh script on stdin, or an encoded PowerShell command), where
+// the runner directory is the one the host resolves (RUNNER_DIR_SH, RUNNER_DIR_PS1).
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { configureKeys, pruneRunnerConfig, readSeenKeys, RUNNER_CONFIG_KEYS, RUNNER_UNASKED_KEYS, runnerConfigDefault, writeSeenKeys, type Json, type KeyPrompter } from "../config-keys.ts";
+import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home/root.ts";
 import { encodedPowerShell, sshArgv, type GuardMachine } from "../remote-guard.ts";
 import type { Ran, Runner } from "../run.ts";
 import { writeFileAtomic } from "../setup.ts";
@@ -48,16 +50,18 @@ const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64
 
 /** POSIX sh: print the file, or the absent sentinel. */
 export const posixReadScript = (): string => [
-  `f="$HOME/.dori/runner/${POLICY_FILE}"`,
+  RUNNER_DIR_SH,
+  `f="$R/${POLICY_FILE}"`,
   `if [ -f "$f" ]; then cat "$f"; else echo ${REMOTE_ABSENT}; fi`,
   "",
 ].join("\n");
 
-/** POSIX sh: write `text` (base64 in the script, never raw) to `~/.dori/runner/<name>` through a 0600 tmp file and mv. */
+/** POSIX sh: write `text` (base64 in the script, never raw) to `<runner dir>/<name>` through a 0600 tmp file and mv. */
 export const posixWriteScript = (name: string, text: string): string => [
   "set -e",
   "umask 077",
-  'd="$HOME/.dori/runner"',
+  RUNNER_DIR_SH,
+  'd="$R"',
   'mkdir -p "$d"',
   'chmod 700 "$d"',
   `f="$d/${name}"`,
@@ -70,7 +74,7 @@ export const posixWriteScript = (name: string, text: string): string => [
   "",
 ].join("\n");
 
-const WIN_DIR = "$d = Join-Path $env:USERPROFILE '.dori\\runner'";
+const WIN_DIR = `${RUNNER_DIR_PS1}; $d = $R`;
 
 /** PowerShell: `DORI_RUNNER_CONFIG <base64>` (no console encoding in the way), or the absent sentinel. */
 export const windowsReadScript = (): string => [
@@ -80,7 +84,7 @@ export const windowsReadScript = (): string => [
   `if (Test-Path -LiteralPath $f) { Write-Output ('DORI_RUNNER_CONFIG ' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f))) } else { Write-Output '${REMOTE_ABSENT}' }`,
 ].join("\n");
 
-/** PowerShell: write `text` (base64 in the command) to `%USERPROFILE%\.dori\runner\<name>` through a tmp file and Move-Item. */
+/** PowerShell: write `text` (base64 in the command) to `<runner dir>\<name>` through a tmp file and Move-Item. */
 export const windowsWriteScript = (name: string, text: string): string => [
   "$ErrorActionPreference = 'Stop'",
   WIN_DIR,
@@ -103,7 +107,7 @@ export const remoteRunnerConfigIO = (run: Runner, machine: GuardMachine, kind: "
   };
   const windows = kind === "windows";
   return {
-    where: `${machine.label}:${windows ? "%USERPROFILE%\\.dori\\runner\\" : "~/.dori/runner/"}${POLICY_FILE}`,
+    where: `${machine.label}:<runner dir>${windows ? "\\" : "/"}${POLICY_FILE}`,
     // Any POSIX runner (Linux or macOS) shares one set of path rules.
     platform: windows ? "win32" : "linux",
     read: async () => {

@@ -65,7 +65,7 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner migrate-home [--rollback] | runner omo-profile";
+export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner migrate-home [--rollback] | runner omo-profile | runner normalize-config";
 
 /** How long a runner that replaced its bundle keeps running, so the upgrade's result reaches the supervisor first. */
 const SELF_UPGRADE_EXIT_DELAY_MS = 1_000;
@@ -538,6 +538,13 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
     if (sub === "omo-profile") {
       // For `dori runner install` on a Mac: the omo profile its sandboxed lanes run under (omo-profile.ts).
       const line = ensureOmoLaneProfile(homedir());
+      if (line) console.log(line);
+      return 0;
+    }
+    if (sub === "normalize-config") {
+      // For `dori runner install`: runner-config.json paths still under a ~/.dori that only links to the root (migrate-config.ts).
+      const { normalizeRunnerConfig } = await import("./migrate-config.ts");
+      const line = normalizeRunnerConfig(homedir());
       if (line) console.log(line);
       return 0;
     }

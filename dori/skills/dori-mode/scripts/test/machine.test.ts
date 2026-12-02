@@ -126,19 +126,19 @@ test("a remote launch hands the complete brief text to the machine's runner, nev
   const shipped = await Bun.file(input.brief).text();
   const start = startInput();
   expect(start?.briefText).toBe(shipped);
-  expect(String(start?.briefText)).toContain(`~/.dori/runner/bin/dori report ${input.key} done`);
+  expect(String(start?.briefText)).toContain(`~/.toodo/runner/bin/dori report ${input.key} done`);
   expect(JSON.stringify(start)).not.toContain(state.dir);
 });
 
 test("remote footer reports through the runner's lane CLI; local footer through dori report; neither types into a pane", () => {
   const remote = footer(lane());
-  expect(remote).toContain('~/.dori/runner/bin/dori report remote-lane done --text "<one line>"');
+  expect(remote).toContain('~/.toodo/runner/bin/dori report remote-lane done --text "<one line>"');
   expect(remote).not.toContain("dori claim-done remote-lane");
   expect(remote).not.toContain("[REPORT]");
   expect(remote).not.toContain("hc:t1");
   const local = footer(lane({ machine: undefined }));
   expect(local).toContain('When done: dori report remote-lane done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>"');
-  expect(local).not.toContain("~/.dori/runner/bin/dori");
+  expect(local).not.toContain("~/.toodo/runner/bin/dori");
   expect(local).not.toContain("[REPORT]");
   for (const text of [local, remote]) {
     expect(text).toContain("Rewritten paths under briefs/<key>.files are read-only snapshots of lead files; do not edit them. Write every output to DORI_LANE_OUT, including updated versions of an attached file.");
@@ -259,7 +259,7 @@ test("an objection tells a remote lane to read the reasons with its runner's dor
   await claimDone(d, lane(), "closed acme/app#3");
   await objectDone(d, (await d.registry.read("remote-lane")) ?? lane(), ["changelog missing"]);
   const objection = sent(world).at(-1) ?? "";
-  expect(objection).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.dori/runner/bin/dori lane status remote-lane, keep working, and claim again when fixed. Confirm you got this message: ~/.dori/runner/bin/dori report ack not-done-remote-lane-1767268800000");
+  expect(objection).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.toodo/runner/bin/dori lane status remote-lane, keep working, and claim again when fixed. Confirm you got this message: ~/.toodo/runner/bin/dori report ack not-done-remote-lane-1767268800000");
   expectRemote();
 });
 
@@ -268,7 +268,7 @@ test("freshness nudges a quiet remote lane through its runner without touching t
   await d.registry.write(lane({ openedAt: new Date(T0 - 16 * 60_000).toISOString() }));
   expect((await freshnessTick(d)).map((act) => act.kind)).toEqual(["nudged"]);
   expectRemote();
-  expect(opsOf("send")[0]?.args).toMatchObject({ text: expect.stringContaining("~/.dori/runner/bin/dori report remote-lane"), opts: { refuseWhileAsking: true } });
+  expect(opsOf("send")[0]?.args).toMatchObject({ text: expect.stringContaining("~/.toodo/runner/bin/dori report remote-lane"), opts: { refuseWhileAsking: true } });
 });
 
 test("dead-panes scopes remote reads and state independently from local IDs", async () => {

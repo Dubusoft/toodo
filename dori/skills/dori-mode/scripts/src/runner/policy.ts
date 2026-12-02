@@ -181,7 +181,7 @@ export const grantPathRefusal = (
 };
 
 export type ParsePolicyOptions = {
-  /** The runner directory whose `lanes` directory joins allowedRoots; absent: `~/.dori/runner` under `home`. */
+  /** The runner directory whose `lanes` directory joins allowedRoots; absent: the runner directory of the Toodo root of `home`. */
   readonly runnerDir?: string;
   /** Receives one `RUNNER_CONFIG_KEY_IGNORED <key>: <why>` line per retired key the file still holds. */
   readonly warn?: (line: string) => void;
@@ -285,7 +285,7 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
   const explicit = (value.allowedRoots as string[] | undefined) ?? [];
   const base = explicit.length ? explicit : derivedRoots({ tmp, home, hasRepoRoots: reposRoot !== undefined || worktreeRoot !== undefined });
   const allowedRoots = [...base];
-  const lanes = p.join(options.runnerDir ?? (root ? root.root.runner : p.join(home, ".dori", "runner")), RUNNER_PATHS.lanes);
+  const lanes = p.join(options.runnerDir ?? (root ? root.root.runner : p.join(home, ".toodo", "runner")), RUNNER_PATHS.lanes);
   if (!allowedRoots.some((r) => underRoot(p.resolve(r), p.resolve(lanes), p))) allowedRoots.push(lanes);
   for (const root of [reposRoot, effectiveWorktreeRoot({ reposRoot, worktreeRoot }, options.platform)]) {
     if (root !== undefined && !allowedRoots.some((r) => p.resolve(r) === p.resolve(root))) allowedRoots.push(root);

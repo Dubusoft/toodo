@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveToodoHome } from "../../../../../server/src/home/root.ts";
 
-/** The private env file `dori setup` writes: dori-supervisor.service loads it with EnvironmentFile, the supervisor Worker of toodo.service reads it itself (loadEnvFile). */
-export const envFilePath = (home = homedir()): string => join(home, ".dori", "env");
+/** The private env file `dori setup` writes: dori-supervisor.service loads it with EnvironmentFile, the supervisor Worker of toodo.service reads it itself (loadEnvFile). It sits in the Toodo root. */
+export const envFilePath = (home = homedir()): string => join(resolveToodoHome(home).root, "env");
 
 const ASSIGNMENT = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*/gm;
 

@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
+import { RUNNER_DIR_SH } from "../../../../../server/src/home/root.ts";
 import { hasLocalRunnerState, planRemove, removeRunner, removeScript, windowsRemoveScript } from "../src/runner/remove.ts";
 import { forgetRunner, HUB_FILE } from "../src/runner/hub.ts";
 import { encodedPowerShell } from "../src/remote-guard.ts";
@@ -34,7 +35,7 @@ test("on a POSIX worker the uninstall goes on stdin to the fixed command sh -s a
   const script = calls[0]!.opts?.stdin ?? "";
   expect(script).toBe(removeScript());
   expect(script).toContain("systemctl --user disable --now dori-runner.service");
-  expect(script).toContain('R="$HOME/.dori/runner"');
+  expect(script).toContain(RUNNER_DIR_SH);
   expect(script).toContain('rm -rf "$R"');
   expect(script).toContain('launchctl bootout "$D/com.dori.runner"');
   expect(script).not.toContain("hc-core");

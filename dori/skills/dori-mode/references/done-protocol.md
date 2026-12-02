@@ -38,7 +38,7 @@ When the deliverable is a review or gate review, run it through the omo gate rev
 
 A lane runs on the machine it was placed on; a task's `machine:<label>` ref pins it there. When the work needs another machine's data, device, checkout or service, do not copy or pull it to your machine: report `blocked` naming that machine. The lead closes the lane and re-runs the work there (`dori launch --machine <label>`, or a `machine:` ref on the autopilot task).
 
-A lane on another machine (`dori launch --machine`) reports the same way with its runner's `~/.dori/runner/bin/dori report <key> ...`, so everything below applies unchanged (remote worktree checks are skipped and say so in the close receipt).
+A lane on another machine (`dori launch --machine`) reports the same way with its runner's `~/.toodo/runner/bin/dori report <key> ...`, so everything below applies unchanged (remote worktree checks are skipped and say so in the close receipt).
 
 ## What happens next
 

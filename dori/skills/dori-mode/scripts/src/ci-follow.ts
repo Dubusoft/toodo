@@ -7,6 +7,7 @@ import { ghJson } from "./gh-json.ts";
 import { githubTargets, type OpenPull, sameRepoHead } from "./github-events.ts";
 import { diskGuardPath, sampleHost } from "./host-guard.ts";
 import { launchLane, SandboxRefusal } from "./launch.ts";
+import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import {
@@ -171,7 +172,7 @@ const panesReader = (deps: FlowDeps): ((lane: Lane) => Promise<Pane[] | Error>) 
 export const queueSteering = (
   store: LaneMessageStore, now: number, lane: Pick<Lane, "key" | "machine">, message: Pick<LaneMessage, "id" | "subject" | "text" | "refuseWhileAsking">,
 ): LaneMessage => {
-  const dori = lane.machine ? "~/.dori/runner/bin/dori" : "dori";
+  const dori = lane.machine ? RUNNER_LANE_CLI : "dori";
   const queued = queueLaneMessage(store, now, {
     id: message.id, lane: lane.key, subject: message.subject, whileWorking: true,
     ...(message.refuseWhileAsking ? { refuseWhileAsking: true } : {}),

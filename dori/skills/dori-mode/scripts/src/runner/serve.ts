@@ -779,7 +779,7 @@ export type DispatchDeps = {
   readonly policy: RunnerPolicy;
   /** `fs.realpathSync` in production: resolves symlinks and throws for a missing path. */
   readonly realpath: (path: string) => string;
-  /** Where a `lane.start` without `cwd` gets its directory (`<runnerDir>/lanes/<key>`); absent: `~/.dori/runner`. */
+  /** Where a `lane.start` without `cwd` gets its directory (`<runnerDir>/lanes/<key>`); absent: the Toodo root's `runner/`. */
   readonly runnerDir?: string;
   /** Publishes the `cmd.result` event (through the outbox). */
   readonly publish: (body: RunnerEventBodies["cmd.result"]) => void;

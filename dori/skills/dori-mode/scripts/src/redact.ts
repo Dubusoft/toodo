@@ -27,7 +27,7 @@ export const replaceKnownSecrets = (values: Iterable<string>): void => {
 
 let envCache: { readonly key: string; readonly values: readonly string[] } | undefined;
 
-/** Secret values of the dori env file (`~/.dori/env`), re-read when the file changes; none when it is absent or unreadable. */
+/** Secret values of the dori env file (`env` in the Toodo root, envFilePath), re-read when the file changes; none when it is absent or unreadable. */
 const envFileSecrets = (): readonly string[] => {
   let path: string;
   try { path = envFilePath(process.env.HOME || undefined); } catch { return []; }

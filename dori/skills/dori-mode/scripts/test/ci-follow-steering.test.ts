@@ -253,7 +253,7 @@ test("a remote lane gets the close text through its machine's runner, with the r
   closedDecision(t.deps.config.stateDir, remote.key, { kind: "request", options: [], choice: undefined, closeText: "The code is in ~/in/code.txt" });
   const d = await relayDecisionClose(t.deps, readDecisions(t.deps.config.stateDir).decisions[0] as never);
   expect(t.labels).toEqual(["mac-mini"]);
-  expect(t.typed).toEqual(["[LEAD] Answer to your request d1 (Which store?). The code is in ~/in/code.txt. Confirm you got this message: ~/.dori/runner/bin/dori report ack decision-close-d1"]);
+  expect(t.typed).toEqual(["[LEAD] Answer to your request d1 (Which store?). The code is in ~/in/code.txt. Confirm you got this message: ~/.toodo/runner/bin/dori report ack decision-close-d1"]);
   expect(d.relay?.state).toBe("relayed");
 });
 
@@ -272,7 +272,7 @@ test("dori lane send types the lead's text once into a local and a remote lane t
   expect(t.labels).toEqual(["local", "mac-mini"]);
   expect(t.typed).toEqual([
     `[LEAD] rebase onto dev, then push. Confirm you got this message: dori report ack ${id}`,
-    `[LEAD] stop and wait. Confirm you got this message: ~/.dori/runner/bin/dori report ack lane-send-mac-lane-${T0 + MIN}`,
+    `[LEAD] stop and wait. Confirm you got this message: ~/.toodo/runner/bin/dori report ack lane-send-mac-lane-${T0 + MIN}`,
   ]);
 });
 

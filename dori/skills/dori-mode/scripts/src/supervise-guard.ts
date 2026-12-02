@@ -8,6 +8,7 @@ import { pauseLane, type PauseResult } from "./pause.ts";
 import type { Lane } from "./registry.ts";
 import type { GuardMachine, KillResult, MachineSample } from "./remote-guard.ts";
 import { systemText } from "./supervise-loop.ts";
+import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { errLine } from "./line-text.ts";
 
 /** The machine guard's state file in the supervisor stateDir, so a restart does not re-report unchanged machines. */
@@ -147,7 +148,7 @@ export const criticalTick = async (
   const entering = !state.get(label);
   state.set(label, true);
   const where = scope.kind === "local" ? "on this host," : `on machine ${scope.machine.label}, where this lane runs,`;
-  const heavy = scope.kind === "local" ? "dori heavy <label> -- <command>" : "~/.dori/runner/bin/dori heavy <label> -- <command>";
+  const heavy = scope.kind === "local" ? "dori heavy <label> -- <command>" : `${RUNNER_LANE_CLI} heavy <label> -- <command>`;
   const head = `HOST_GUARD CRITICAL ${scope.kind === "local" ? "" : `${machineTag(label)} `}${reasons.join(" | ")}`;
   const lanes = lanesIn(scope, open);
   let failure = "";

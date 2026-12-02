@@ -269,7 +269,7 @@ describe("runner setup on a Windows runner", () => {
     const win = run("windows");
     expect(win.io.platform).toBe("win32");
     expect(await win.code).toBe(0);
-    expect(win.lines).toContain("RUNNER_SETUP_WRITTEN win:%USERPROFILE%\\.dori\\runner\\runner-config.json");
+    expect(win.lines).toContain("RUNNER_SETUP_WRITTEN win:<runner dir>\\runner-config.json");
     const posix = run("posix");
     expect(await posix.code).toBe(1);
     expect(posix.lines.at(-1)).toMatch(/^RUNNER_SETUP_FAILED invalid runner-config: .*must be an absolute path.*; nothing was written$/);

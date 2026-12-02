@@ -436,8 +436,8 @@ test("paths resolve per OS: Windows from USERPROFILE and TEMP, macOS adds TMPDIR
   expect(win.omoTmp).toBe("C:\\Users\\dori\\.cache\\omo-tmp");
   expect(win.sessions).toBe("C:\\Users\\dori\\.omo\\agent\\sessions");
   expect(win.memoryAgents).toBe("C:\\Users\\dori\\.omo\\memory\\agents");
-  expect(win.evidence).toBe("C:\\Users\\dori\\.dori\\runner\\evidence");
-  expect(win.secrets).toEqual(["C:\\Users\\dori\\.dori\\secrets", "C:\\Users\\dori\\.secrets"]);
+  expect(win.evidence).toBe("C:\\Users\\dori\\.toodo\\runner\\evidence");
+  expect(win.secrets).toEqual(["C:\\Users\\dori\\.toodo\\secrets", "C:\\Users\\dori\\.dori\\secrets", "C:\\Users\\dori\\.secrets"]);
   expect(win.varTmp).toBeUndefined();
   expect(cleanupPaths("win32", { USERPROFILE: "D:\\u", TMP: "D:\\t" }, "x").temps).toEqual(["D:\\t"]);
   expect(cleanupPaths("win32", { USERPROFILE: "D:\\u", LOCALAPPDATA: "D:\\u\\AppData\\Local" }, "x").temps).toEqual(["D:\\u\\AppData\\Local\\Temp"]);

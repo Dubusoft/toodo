@@ -6,7 +6,7 @@ import { effectiveWorktreeRoot, loadPolicy, parsePolicy, POLICY_FILE, RETIRED_PO
 import { BUILT_IN } from "../tunables.ts";
 
 /**
- * The local runner's policy when `~/.dori/runner/runner-config.json` is absent (design D20): derived from the lead's
+ * The local runner's policy when `<runnerDir>/runner-config.json` is absent (design D20): derived from the lead's
  * `config.json`, so a plain single-host install starts lanes with no new file. A present file wins unchanged (main.ts).
  *
  * - `agents.default`: `agentCommand` with `laneThinking` applied the way launch.ts applies it (only to a template with a

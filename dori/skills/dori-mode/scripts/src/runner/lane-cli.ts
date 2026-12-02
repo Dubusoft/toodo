@@ -18,7 +18,7 @@ import type { Connector, Transport } from "./transport.ts";
  * `toodo get|search|guidelines`, and only for the lane's own
  * key; any other subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`. A report goes to the runner's lane socket with the lane's token, read from
  * the file `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the
- * runner accepts it only from the lane it started. `heavy` uses the host's `~/.dori/heavy/slot.N` directories,
+ * runner accepts it only from the lane it started. `heavy` uses the host's `<root>/heavy/slot.N` directories (heavyDirOf),
  * the same ones `dori heavy` on the host takes, so every footer on a machine shares one slot count.
  */
 
@@ -48,7 +48,7 @@ export type LaneCliDeps = {
   readonly clock?: Clock;
   readonly spawn?: (argv: readonly string[]) => Promise<number>;
   readonly readFile?: (path: string) => string;
-  /** The runner directory holding `briefs/<key>.token`; default `~/.dori/runner`. */
+  /** The runner directory holding `briefs/<key>.token`; default the Toodo root's `runner/`. */
   readonly runnerDir?: string;
   /** Defaults to `process.platform`. */
   readonly platform?: string;

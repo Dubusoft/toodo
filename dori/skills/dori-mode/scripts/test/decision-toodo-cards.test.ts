@@ -125,7 +125,7 @@ test("pressing button 2 on the card sends the answer straight to the lane and ta
   const card = w.toodo.posts[0]!;
   const press = w.say(1, "2. Replace", { message: card.id, key: "d1:2" });
   expect(await w.route(press)).toBe("direct");
-  expect(w.store.get("decision-d1-r1")?.text).toBe("[dori] Owner answered d1 (Which path?): 2. Replace. Revision r1. Confirm with: ~/.dori/runner/bin/dori report ack decision-d1-r1");
+  expect(w.store.get("decision-d1-r1")?.text).toBe("[dori] Owner answered d1 (Which path?): 2. Replace. Revision r1. Confirm with: ~/.toodo/runner/bin/dori report ack decision-d1-r1");
   expect(w.emitted).toEqual([`DECISION_ANSWER_DIRECT ap-1731-1 d1 r1 choice=2 "Replace" decision-d1-r1 from toodo:thread/1/click:toodo-${press.id} via button: queued for the lane, nothing to do`]);
   expect(w.toodo.posts.at(-1)).toMatchObject({ threadId: 1, body: "d1: 2번으로 기록했습니다. 레인 ap-1731-1에 전달하는 중입니다.", handles: [press.id] });
   // The same press seen again (a restart before the take) adds nothing.

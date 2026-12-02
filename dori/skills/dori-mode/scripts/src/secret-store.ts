@@ -2,12 +2,13 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveToodoHome } from "../../../../../server/src/home/root.ts";
 import { replaceFileDurable } from "./durable-write.ts";
 import { run, type Runner } from "./run.ts";
 import { SECRET_NAME } from "./secret-name.ts";
 
-/** The store directory under a home directory. */
-export const secretsDir = (home: string = homedir()): string => join(home, ".dori", "secrets");
+/** The store directory in the Toodo root of a home directory. */
+export const secretsDir = (home: string = homedir()): string => join(resolveToodoHome(home).root, "secrets");
 
 export type SecretBackend = "cred" | "plain";
 export type SecretEntry = { readonly name: string; readonly backend: SecretBackend };

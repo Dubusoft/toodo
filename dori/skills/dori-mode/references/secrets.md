@@ -31,7 +31,7 @@ There's no `get` or `show`, and no host command prints a value.
 
 ## How lanes get values
 
-A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.dori/runner/bin/dori` on a remote runner. The agent and every shell it spawns inherit every stored value under its name.
+A lane's pane command exports its `DORI_LANE_*` variables, then runs `eval "$(<dori> secret env)"`, then the agent. `<dori>` is the lane CLI the footer points at: `dori` from PATH on the supervisor host, `~/.toodo/runner/bin/dori` on a remote runner. The agent and every shell it spawns inherit every stored value under its name.
 
 `dori secret env` works only inside a lane. It asks the runner over the lane socket with the lane's token, and, when `DORI_SECRET_ENV_LOAD=1` is set, prints one line per value:
 
@@ -93,7 +93,7 @@ It still runs unsandboxed as the host user. Never register one that runs a file 
 
 ### Worker host commands
 
-Work that has to happen on the worker a lane runs on (a Mac's keychain, a TestFlight upload) goes in that worker's `~/.dori/runner/runner-config.json` `hostCommands`, which the owner edits and lanes cannot write:
+Work that has to happen on the worker a lane runs on (a Mac's keychain, a TestFlight upload) goes in that worker's `~/.toodo/runner/runner-config.json` `hostCommands`, which the owner edits and lanes cannot write:
 
 ```json
 "hostCommands": {

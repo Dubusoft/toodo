@@ -24,8 +24,8 @@
   <key>AbandonProcessGroup</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>@HOME@/.dori/runner/hc.log</string>
+  <string>@RUNNER@/hc.log</string>
   <key>StandardErrorPath</key>
-  <string>@HOME@/.dori/runner/hc.log</string>
+  <string>@RUNNER@/hc.log</string>
 </dict>
 </plist>

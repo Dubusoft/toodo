@@ -74,7 +74,7 @@ for (const remote of [false, true]) test(`required report refusal names the ${re
   const t = await setup({ remote }, true);
   const reply = await t.ask({ kind: "done", key: "lane-a", token: "tok-a", text: "done" });
   expect(reply).toEqual({ ok: false, code: "LANE_REPORT_REQUIRED",
-    detail: `lane-a: DORI_LANE_OUT is empty; write your report to ${JSON.stringify(join(t.runnerDir, "briefs/lane-a.out/report.md"))}, then run ${remote ? "~/.dori/runner/bin/dori" : "dori"} report lane-a done --text "<one line>" --evidence "<summary>"` });
+    detail: `lane-a: DORI_LANE_OUT is empty; write your report to ${JSON.stringify(join(t.runnerDir, "briefs/lane-a.out/report.md"))}, then run ${remote ? "~/.toodo/runner/bin/dori" : "dori"} report lane-a done --text "<one line>" --evidence "<summary>"` });
   expect(t.published).toEqual([]);
 });
 

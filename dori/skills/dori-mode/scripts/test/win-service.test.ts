@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { clearShellModes, machineKind } from "../src/remote-guard.ts";
 import { livenessIo } from "../src/runner/liveness.ts";
+import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../server/src/home/root.ts";
 import { WIN_KILL_RUNNER, remoteRunnerCli, remoteRunnerService } from "../src/runner/service.ts";
 import type { Ran, Runner } from "../src/run.ts";
 
@@ -16,14 +17,14 @@ const TASK = "-TaskPath '\\dori\\' -TaskName 'dori-runner'";
 test("the POSIX forms are unchanged and stay the default", () => {
   expect(remoteRunnerCli("runner probe --json", "posix")).toBe(remoteRunnerCli("runner probe --json"));
   expect(remoteRunnerCli("runner probe --json")).toBe(
-    `if [ -x "$HOME/.dori/runner/bin/dori" ]; then "$HOME/.dori/runner/bin/dori" runner probe --json; else PATH="$HOME/.bun/bin:$PATH" bun "$HOME/.dori/runner/bin/dori.js" runner probe --json; fi`,
+    `${RUNNER_DIR_SH}; if [ -x "$R/bin/dori" ]; then "$R/bin/dori" runner probe --json; else PATH="$HOME/.bun/bin:$PATH" bun "$R/bin/dori.js" runner probe --json; fi`,
   );
   for (const action of ["restart", "stop"] as const) expect(remoteRunnerService(action, "posix")).toBe(remoteRunnerService(action));
   expect(remoteRunnerService("restart")).toContain("systemctl --user restart dori-runner.service");
 });
 
 test("the Windows CLI runs the dori.ps1 shim and passes its exit status on", () => {
-  expect(decodePs(remoteRunnerCli("runner export-outbox", "windows"))).toBe('& "$env:USERPROFILE\\.dori\\runner\\bin\\dori.ps1" runner export-outbox; exit $LASTEXITCODE');
+  expect(decodePs(remoteRunnerCli("runner export-outbox", "windows"))).toBe(`${RUNNER_DIR_PS1}; & (Join-Path $R 'bin\\dori.ps1') runner export-outbox; exit $LASTEXITCODE`);
 });
 
 test("Windows restart stops the task, ends the recorded tree, then starts the task", () => {
@@ -50,15 +51,15 @@ test("Windows stop disables and stops the task and ends the tree, without starti
 });
 
 test("the tree is killed from runner-task.pid only while that pid still runs dori.js", () => {
-  expect(WIN_KILL_RUNNER).toContain("'.dori\\runner\\runner-task.pid'");
+  expect(WIN_KILL_RUNNER).toContain("Join-Path $R 'runner-task.pid'");
   expect(WIN_KILL_RUNNER).toContain("if ($DoriProc -and $DoriProc.CommandLine -like '*dori.js*') { & taskkill.exe /PID $DoriId /T /F | Out-Null }");
 });
 
 test("the task wrapper is killed from runner-task-wrapper.pid before the runner tree", () => {
   const wrapper = WIN_KILL_RUNNER.indexOf("if ($DoriProc -and $DoriProc.CommandLine -like '*runner-task.ps1*') { & taskkill.exe /PID $DoriId /T /F | Out-Null }");
-  expect(WIN_KILL_RUNNER).toContain("'.dori\\runner\\runner-task-wrapper.pid'");
+  expect(WIN_KILL_RUNNER).toContain("Join-Path $R 'runner-task-wrapper.pid'");
   expect(wrapper).toBeGreaterThan(-1);
-  expect(wrapper).toBeLessThan(WIN_KILL_RUNNER.indexOf("'.dori\\runner\\runner-task.pid'"));
+  expect(wrapper).toBeLessThan(WIN_KILL_RUNNER.indexOf("Join-Path $R 'runner-task.pid'"));
 });
 
 test("liveness probes and restarts a worker in the form of its kind", async () => {

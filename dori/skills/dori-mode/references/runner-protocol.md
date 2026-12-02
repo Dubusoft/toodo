@@ -250,7 +250,7 @@ or validate keeps the last good policy: `RUNNER_CONFIG_INVALID <why>` (state `in
 | `grants` | named path grants a sandboxed lane gets only when its launch asks for them by name (`dori launch --grant NAME`, `lane.start.grants`): `{"<name>": {"write": [dirs], "read": [dirs]}}`, absolute or `~/...`; see [Path grants](#path-grants) | none |
 
 A `lane.start` without `cwd` (`dori launch --machine M` with no `--cwd`) starts in its own directory `<runnerDir>/lanes/<key>`
-(`~/.dori/runner/lanes/<key>`, `%USERPROFILE%\.dori\runner\lanes\<key>` on Windows). The runner fills it before the
+(`~/.toodo/runner/lanes/<key>`, `%USERPROFILE%\.dori\runner\lanes\<key>` on Windows). The runner fills it before the
 `allowedRoots` check, creates it (0700) when the start runs, and the `lane.start` result reports it as `cwd`. The
 runner creates `<runnerDir>/lanes` at start and always admits it as an allowed root (unless a listed root already holds
 it); the runner-directory safety check audits each `lanes/<key>` directory itself but not what the lane puts in it.
@@ -404,7 +404,7 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   protocol bump is needed: the supervisor starts a sign-in only on a runner that reports `accounts`. `tool.cancel` stops
   a running job.
 - `runner.upgrade` takes one part of a new bundle (`data`: base64 of the `total`-byte bundle from `offset`) into
-  `~/.dori/runner/bin/dori.js.<sha256>.part`: offset 0 starts it afresh, any other offset must continue the staged bytes
+  `~/.toodo/runner/bin/dori.js.<sha256>.part`: offset 0 starts it afresh, any other offset must continue the staged bytes
   exactly. The part that completes it is checked against `sha256`, renamed over `bin/dori.js`, and the runner exits a
   second later so its service starts the new bundle. The local runner refuses it (`dori update` restarts it on the
   supervisor's source), and the runner records no command body. One older than it refuses it
@@ -483,7 +483,7 @@ its pending command count stays current between hellos.
 
 ## Runner directory
 
-Everything lives under `~/.dori/runner`:
+Everything lives under `~/.toodo/runner`:
 
 | Path | What |
 |---|---|
@@ -503,7 +503,7 @@ Directories must be 0700 and files 0600 (under `bin/` and `bun/`, where `dori ru
 bun, any mode without group or other write, such as a release's 0755 bun), owned by the runner's uid, with no symlinks
 anywhere. `dori runner serve` checks this with lstat before opening anything; on the first bad entry it prints
 `RUNNER_DIR_UNSAFE <path> <reason>` and a `To fix: <command>` line to stderr and exits 1 (11 under `--enroll-only`, so
-an installer reports an unsafe directory rather than a refused enrollment). It never repairs permissions. The supervisor creates `~/.dori/runner` and `sock/` as 0700
+an installer reports an unsafe directory rather than a refused enrollment). It never repairs permissions. The supervisor creates `~/.toodo/runner` and `sock/` as 0700
 when they're missing, and the socket itself is 0600.
 
 There's no peer credential check on the socket. Bun's unix sockets don't expose the peer's uid (no `SO_PEERCRED`).
@@ -529,19 +529,19 @@ install succeed. The supervisor issues the enrollment code in its own process an
 `ssh <target> sh -s`. That command line never changes: everything else goes on ssh's stdin as one sh script.
 `dori runner remove <label>` undoes an install: it removes the runner service (or, for an hc install, closes its hc
 terminal `<label>/dori-runner` and runs the same script over `hc exec`), stops a runner process left, signs the
-runner's toodo.dev link out, and deletes `~/.dori/runner` (keys included) on the worker, leaves hc's core running, and
+runner's toodo.dev link out, and deletes `~/.toodo/runner` (keys included) on the worker, leaves hc's core running, and
 only then revokes the runner and drops it from both state files.
 
 - The bundle is `bun build src/runner/bin.ts --target=bun`, a single file holding only the runner. It is written to
-  `~/.dori/runner/bin/dori.js` through a temporary file and `mv`. A Linux worker needs `bun` on its PATH. A macOS
-  worker takes it from the PATH, `~/.dori/runner/bun/bun`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/.bun/bin`, and
-  otherwise downloads the latest release into `~/.dori/runner/bun`.
+  `~/.toodo/runner/bin/dori.js` through a temporary file and `mv`. A Linux worker needs `bun` on its PATH. A macOS
+  worker takes it from the PATH, `~/.toodo/runner/bun/bun`, `/opt/homebrew/bin`, `/usr/local/bin` or `~/.bun/bin`, and
+  otherwise downloads the latest release into `~/.toodo/runner/bun`.
 - On Linux, `~/.config/systemd/user/dori-runner.service` (from `templates/dori-runner-remote.service`) runs
-  `bun ~/.dori/runner/bin/dori.js runner serve --label <label> --listen <host>:7411`. It has no
+  `bun ~/.toodo/runner/bin/dori.js runner serve --label <label> --listen <host>:7411`. It has no
   `EnvironmentFile`: a worker holds no supervisor credentials.
 - The enrollment code and the supervisor fingerprint are shell variables in the script. They reach
   `runner serve --enroll-only` through a pipe from the `printf` builtin, so they appear in no process's argv on either
-  machine. A worker that already has `~/.dori/runner/keys/supervisor.pub` skips enrollment: a reinstall or an upgrade
+  machine. A worker that already has `~/.toodo/runner/keys/supervisor.pub` skips enrollment: a reinstall or an upgrade
   keeps its keys. A pasted install (Settings > Machines & accounts) enrolls every time, so a computer removed in the
   web app, whose key the supervisor revoked and whose endpoints it dropped, gets both back when it is added again.
 - On macOS the install boots the agent out of its domain, waits up to 30 s for launchd to let go of a runner that is
@@ -566,7 +566,7 @@ only then revokes the runner and drops it from both state files.
   Chrome is never killed or scripted.
 - Then, on Linux, linger is turned on and the unit is enabled and restarted. On macOS the agent is loaded into
   `gui/<uid>` (`user/<uid>` when there is no GUI session or it refuses the agent), enabled first and kickstarted, and the domain is recorded in
-  `~/.dori/runner/launchd-domain`. Either way a new bundle takes effect.
+  `~/.toodo/runner/launchd-domain`. Either way a new bundle takes effect.
 
 **hc.** hc is required, and its core gets an autostart unit or agent so it is up after a reboot:
 
@@ -584,7 +584,7 @@ only then revokes the runner and drops it from both state files.
   `restart dori-runner.service`; a failure exits 6. The runner unit has `Wants=hc-core.service` and
   `After=hc-core.service`. On macOS it writes `~/Library/LaunchAgents/com.dori.hc.plist` (from
   `templates/dori-hc-launchd.plist`, a one-shot `hc server start` at login with no `KeepAlive`, output to
-  `~/.dori/runner/hc.log`; hc runs the core as its own launchd job, so the agent stays loaded as not running) and enables and
+  `~/.toodo/runner/hc.log`; hc runs the core as its own launchd job, so the agent stays loaded as not running) and enables and
   bootstraps it only when `launchctl print` doesn't find `com.dori.hc` in the runner's domain. It never boots it out,
   since that would end every lane.
 - The script prints `DORI_HC enabled`.
@@ -709,7 +709,7 @@ has one.
 
 ## Health and probe
 
-The runner rewrites `~/.dori/runner/health` (`{pid, gen, monotonicMs, wallAt}`, 0600) at start and then every
+The runner rewrites `~/.toodo/runner/health` (`{pid, gen, monotonicMs, wallAt}`, 0600) at start and then every
 15 seconds, on a timer of its own. `dori runner probe [--json]` runs on the runner's host and reads it. The age comes
 from the file's mtime, so it is measured on the host's own clock.
 
@@ -723,7 +723,7 @@ from the file's mtime, so it is measured on the host's own clock.
 
 Every runner (local, remote, Windows) sweeps its own host once a day (`src/runner/cleanup.ts`); there is no per-machine
 cron or tmpfiles rule. The first check runs 10 minutes after start and then hourly; a sweep runs when
-the last one recorded in `~/.dori/runner/logs/cleanup.json` is at least 24 hours old, so restarts neither skip nor repeat
+the last one recorded in `~/.toodo/runner/logs/cleanup.json` is at least 24 hours old, so restarts neither skip nor repeat
 a day.
 
 | Target | Root (Linux/macOS; Windows) | Action |
@@ -734,7 +734,7 @@ a day.
 | `/var/tmp` | Linux only | the user's own files older than 30 days |
 | browser profiles | `.<id>.bun-chrome` directly in a temp root | removed when untouched for 2 hours |
 | omo sessions | `~/.omo/agent/sessions/<cwd>/*.jsonl` | untouched 14 days: moved with their `-artifacts` dir to `~/.omo/agent/sessions-archive/<cwd>/` |
-| empty artifact dirs | empty `*-artifacts` session dirs, empty dirs under `~/.dori/runner/evidence` | removed after a day |
+| empty artifact dirs | empty `*-artifacts` session dirs, empty dirs under `~/.toodo/runner/evidence` | removed after a day |
 | memory agents | `~/.omo/memory/agents/<slug>-<hash>` | removed when untouched for 30 days |
 | worktree records | every workspace repo the runner reports | `git worktree prune` |
 | closed lanes' `node_modules` | `<worktree>/node_modules` of each worktree (cwd and recorded worktrees) of a lane the registry records as closed | removed once the lane's last activity (its close, the worktree's `HEAD`, index and `HEAD` log) is 3 days old and nothing in the worktree, its `.git` or its `node_modules` changed for 6 hours; `report` by default |
@@ -814,7 +814,7 @@ target carries `mode`, `removed`, `bytes`, `candidates`, `candidateBytes`, `kept
 not run, `skip`; the report has `dryRun` and `worktreePrune.{mode,ok,failed,candidates}`. Bytes of a removed browser
 profile or memory agent are its files' total size.
 
-To check a host, read `~/.dori/runner/logs/cleanup.json` there (`at` is the last sweep) or find the `RUNNER_CLEANUP`
+To check a host, read `~/.toodo/runner/logs/cleanup.json` there (`at` is the last sweep) or find the `RUNNER_CLEANUP`
 line in the runner's log.
 
 ## Closed-lane worktree cleanup
@@ -917,7 +917,7 @@ link.
 | 30 min offline, or the restart circuit open | the runner is lost: `LANE_RUNNER_LOST <key> runner=<label>` (urgent) once for each open lane it owns; nothing is moved |
 
 Each decision runs `dori runner probe --json` on the runner's host: over ssh for a worker, using
-`~/.dori/runner/bin/dori.js`, and directly for the local runner. It ends one of three ways:
+`~/.toodo/runner/bin/dori.js`, and directly for the local runner. It ends one of three ways:
 
 - **Unreachable** (ssh fails or times out after 20 s, the machine is unknown, or there is no probe answer): no
   restart; the next decision waits 2 min, doubling to 30 min.
@@ -947,7 +947,7 @@ The local runner's unit is restarted; every other runner gets the new bundle the
 A worker with no ssh machine (one added by a pasted command or linked over the relay) gets it over its own link
 instead: once it is connected (it may still be reconnecting after the supervisor restart; up to 2 minutes), the
 bundle goes as `runner.upgrade` parts of 192 KiB in order, the runner checks the last one against the bundle's
-sha256, replaces `~/.dori/runner/bin/dori.js` and exits, and its service (systemd, launchd or the Windows task
+sha256, replaces `~/.toodo/runner/bin/dori.js` and exits, and its service (systemd, launchd or the Windows task
 wrapper) starts it again on the new bundle. A runner from before `runner.upgrade` refuses it
 `RUNNER_CMD_REJECTED unknown-type`; running its pasted command once more installs one that takes it.
 The update then waits up to 2 minutes for a hello with a higher gen before it goes to the next runner. A runner
@@ -1010,20 +1010,20 @@ brief. It then queues `lane.start` for the supervisor (`runner_admin` in `runner
 runner is connected; a request waits at most 2 minutes. A runner launch needs `--cwd` and takes no target pane. On the worker, the runner:
 
 - checks the command against `runner-config.json` (the `cwd` must be under `allowedRoots`);
-- opens an hc terminal named after the key, writes the brief to `~/.dori/runner/briefs/<key>.md` and issues the lane a
+- opens an hc terminal named after the key, writes the brief to `~/.toodo/runner/briefs/<key>.md` and issues the lane a
   fresh 32-byte token;
 - runs the agent of its own profile `default` (`agents.default`, with `{prompt}`, `{model}` and `{brief}` filled in),
   with `DORI_LANE_KEY` and `DORI_LANE_TOKEN` in front of it. The lead never sends an argv.
 
-The runner keeps only the token's sha256, with the lane's pane, tab and cwd, in `~/.dori/runner/lanes.json`; that is
+The runner keeps only the token's sha256, with the lane's pane, tab and cwd, in `~/.toodo/runner/lanes.json`; that is
 its hello inventory. Its `lane.started` gives the supervisor the pane. `lane.close` and `lane.stop` close the
 pane, delete the brief and forget the token. `lane.recover` starts the lane again from its brief when its pane or agent
 is gone, and leaves a live one alone. The agent runs in the hc pane, not under the runner, so a runner restart
 does not end a lane.
 
-**Reporting.** A runner lane's footer has it report with `~/.dori/runner/bin/dori` (a wrapper the installer puts there
+**Reporting.** A runner lane's footer has it report with `~/.toodo/runner/bin/dori` (a wrapper the installer puts there
 for the bundle). In a lane that CLI takes only `report`, `claim-done` and `heavy`, and only for the lane's own key; any
-other command exits 2 with `DORI_CLI_UNSUPPORTED_ON_RUNNER <cmd>`. A report goes over `~/.dori/runner/sock/lane.d/lane`
+other command exits 2 with `DORI_CLI_UNSUPPORTED_ON_RUNNER <cmd>`. A report goes over `~/.toodo/runner/sock/lane.d/lane`
 with the lane's token. The socket has a directory of its own so the Linux lane sandbox can bind the directory rather
 than the socket file: a restarted runner binds a new socket at the same path, and a lane started before the restart
 reaches it. The runner refuses a token that is not that key's own (`RUNNER_LANE_AUTH_FAILED`) and puts an

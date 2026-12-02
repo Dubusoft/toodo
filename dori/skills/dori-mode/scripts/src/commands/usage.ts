@@ -68,8 +68,8 @@ export const USAGE = `dori <command> [options]
   supervise                            own inbound/sweeps and restart a cold idle lead
   runner serve [--label LABEL] [--enroll] [--listen HOST:PORT] [--relay WSS_ORIGIN]
                                        a worker listens on its private address; the local runner connects over
-                                       ~/.dori/runner/sock/control; signed handshake, heartbeats, reports lane
-                                       observations; commands are checked against ~/.dori/runner/runner-config.json;
+                                       ~/.toodo/runner/sock/control; signed handshake, heartbeats, reports lane
+                                       observations; commands are checked against ~/.toodo/runner/runner-config.json;
                                        --enroll reads code= and fingerprint= lines on stdin first; --enroll-only enrolls and exits
   runner migrate-home [--rollback]     move an idle remote runner from ~/.dori to ~/.toodo, or undo its journaled move
   runner install (TARGET [--label LABEL] | --machine LABEL) [--set KEY=VALUE ...] [--unset KEY ...] [--yes]
@@ -84,7 +84,7 @@ export const USAGE = `dori <command> [options]
                                        current value (Enter keeps it; required keys with a value are not asked again); keys the file no longer reads are removed (backup in
                                        runner-config.json.bak); --new asks only keys never shown before; --yes asks nothing
   runner remove LABEL                  stop and delete the runner on that worker over ssh, revoke its key and forget its endpoint (RUNNER_REMOVED)
-  runner probe [--json]                on a runner host: alive/stalled/dead from ~/.dori/runner/health; exit 0 only when healthy
+  runner probe [--json]                on a runner host: alive/stalled/dead from ~/.toodo/runner/health; exit 0 only when healthy
   runner enroll --machine LABEL        a one-time enrollment code (10 min) and the supervisor key fingerprint, on stdout only
   runner revoke LABEL                  delete the runner's key, close its connection, refuse its hellos (RUNNER_REVOKED)
   runner rotate LABEL                  have the connected runner switch to a new key; prints the new key fingerprint

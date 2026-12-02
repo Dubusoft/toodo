@@ -1,4 +1,9 @@
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { resolveToodoHome, type ToodoRoot } from "../../../../../../server/src/home/root.ts";
 import { isRecord } from "../durable-write.ts";
+import { writeFileAtomic } from "../setup.ts";
+import { RUNNER_FILE_MODE } from "./fs-safety.ts";
 
 export class MigrationRefused extends Error {
   constructor(readonly reason: string) { super(`MIGRATE_REFUSED ${reason}`); }
@@ -72,11 +77,45 @@ export const migrateConfig = (text: string, p: MigrationPaths) => {
   }
   if (isRecord(config.hostCommands)) {
     for (const command of Object.values(config.hostCommands)) {
-      if (isRecord(command) && Object.hasOwn(command, "cwd")) command.cwd = path("hostCommands", command.cwd);
+      if (!isRecord(command)) continue;
+      if (Object.hasOwn(command, "argv")) command.argv = head("hostCommands", command.argv);
+      if (Object.hasOwn(command, "cwd")) command.cwd = path("hostCommands", command.cwd);
     }
   }
   return {
     text: changed.size === 0 ? text : `${JSON.stringify(config, null, 2)}\n`,
     changed: [...changed],
   };
+};
+
+/**
+ * `dori runner normalize-config`, which `dori runner install` runs once the new bundle is in place: on a host whose
+ * `~/.dori` is only a symlink to the resolved Toodo root, the paths in runner-config.json that still name `~/.dori` are
+ * rewritten to that root (migrateConfig), so the runner keeps working once the symlink is deleted. A root that is a real
+ * `~/.dori` directory (a host not migrated yet) is never touched. Returns the line to print, or "" when nothing changed.
+ */
+export const normalizeRunnerConfig = (home: string, root: Pick<ToodoRoot, "root" | "real" | "runner"> = resolveToodoHome(home)): string => {
+  const legacy = join(home, ".dori");
+  if (root.root === legacy || lstatSync(legacy, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return "";
+  let target: string;
+  try { target = realpathSync(legacy); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+  if (target !== root.real) return "";
+  const file = join(root.runner, "runner-config.json");
+  let text: string;
+  try { text = readFileSync(file, "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+  const migrated = migrateConfig(text, {
+    home, legacy, unified: root.root,
+    repos: join(legacy, "repos"), worktrees: join(legacy, "worktree"), newRepos: join(root.root, "repos"), newWorktree: join(root.root, "worktree"),
+  });
+  if (migrated.changed.length === 0) return "";
+  writeFileAtomic(file, migrated.text, RUNNER_FILE_MODE);
+  return `RUNNER_CONFIG_NORMALIZED ${file} ${migrated.changed.join(",")}`;
 };

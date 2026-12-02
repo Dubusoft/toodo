@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { parseEnvFile } from "../../dori/skills/dori-mode/scripts/src/credentials.ts";
+import { envFilePath, parseEnvFile } from "../../dori/skills/dori-mode/scripts/src/credentials.ts";
 import type * as B from "../../src/lib/api.ts";
 import { CommandError } from "../../server/src/commands/errors.ts";
 import { reviewReport } from "../../server/src/commands/review.ts";
@@ -219,11 +219,13 @@ const units = async (d: DoctorDeps): Promise<{ checks: Check[]; active: boolean 
       : fail("unit checkout", `${UNIT} runs ${dir || "no checkout"}, not ${ROOT}`, `toodo service install from the checkout to run, then systemctl --user restart ${UNIT}`));
     const assigned = (await systemctl("show", UNIT, "--property=Environment", "--value")).out.split(/\s+/);
     const files = (await systemctl("show", UNIT, "--property=EnvironmentFiles", "--value")).out;
-    const secrets = parseEnvFile(readText(join(d.env.HOME || homedir(), ".dori", "env"))).map(([name]) => name);
+    const envFile = envFilePath(d.env.HOME || homedir());
+    const secrets = parseEnvFile(readText(envFile)).map(([name]) => name);
     const leaked = secrets.filter((name) => assigned.some((a) => a.startsWith(`${name}=`)));
-    if (files.includes(".dori/env")) checks.push(fail("unit secrets", `${UNIT} loads ~/.dori/env with EnvironmentFile`, "toodo service install"));
+    // An older unit loaded the env file with EnvironmentFile, from ~/.dori before the move.
+    if (files.includes(envFile) || files.includes(".dori/env")) checks.push(fail("unit secrets", `${UNIT} loads ${envFile} with EnvironmentFile`, "toodo service install"));
     else if (leaked.length) checks.push(fail("unit secrets", `${UNIT} sets ${leaked.join(", ")} in its environment`, "toodo service install"));
-    else checks.push(ok("unit secrets", "none in the unit's environment; the supervisor Worker reads ~/.dori/env"));
+    else checks.push(ok("unit secrets", `none in the unit's environment; the supervisor Worker reads ${envFile}`));
   }
   for (const legacy of LEGACY_UNITS) {
     if ((await systemctl("is-active", legacy)).out !== "active") continue;

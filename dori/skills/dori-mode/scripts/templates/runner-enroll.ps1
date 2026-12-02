@@ -93,7 +93,7 @@
       4 { Write-Host 'This Windows cannot take a runner: it needs x64 Windows 10 1809 or later.' -ForegroundColor Red }
       5 { Write-Host 'The enrollment did not go through; the lines above say why. Only when they say the command expired, make a new one in the web app.' -ForegroundColor Red }
       6 { Write-Host 'The Task Scheduler refused the runner task; see the lines above.' -ForegroundColor Red }
-      11 { Write-Host 'The runner directory %USERPROFILE%\.dori\runner failed its safety check, so nothing was enrolled: fix it as the lines above say, then run this same command again (within 10 minutes of making it, else make a new one in the web app).' -ForegroundColor Red }
+      11 { Write-Host 'The runner directory (runner\ in the Toodo root) failed its safety check, so nothing was enrolled: fix it as the lines above say, then run this same command again (within 10 minutes of making it, else make a new one in the web app).' -ForegroundColor Red }
       default { Write-Host "The install failed with exit code ${Code}; see the lines above." -ForegroundColor Red }
     }
   } finally {

@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 
 import { ConfigKeyError, DORI_CONFIG_KEYS, parseSetArgs } from "./config-keys.ts";
 import { configPath } from "./config.ts";
+import { envFilePath } from "./credentials.ts";
 import { doctorMain } from "./doctor.ts";
 import { run } from "./run.ts";
 import { ReposError } from "./repos.ts";
@@ -146,7 +147,7 @@ export const setupMain = async (args: readonly string[]): Promise<number> => {
         home,
         user: userInfo().username,
         configPath: cfg,
-        envPath: join(home, ".dori", "env"),
+        envPath: envFilePath(home),
         unitDir: join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "systemd", "user"),
         templatesDir: join(import.meta.dir, "..", "templates"),
         bins: { dori: Bun.which("dori") ?? join(home, ".bun", "bin", "dori"),

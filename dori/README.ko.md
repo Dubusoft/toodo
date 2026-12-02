@@ -20,7 +20,7 @@ Dori는 Toodo의 일부입니다. Toodo 설치 스크립트(`toodo init`)가 서
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"
 ```
 
-공개 저장소 Dubusoft/toodo(Dori는 그 `dori/` 디렉터리에 있습니다)를 로그인 없이 `~/.dori/src`에 받고, 스킬을 `~/.agents/skills/dori-mode`에 링크하고, `bun link`로 `dori`를 PATH에 올린 뒤 `dori setup`을 실행합니다. 에이전트가 다른 곳에서 스킬을 읽는다면 `SKILLS_DIR`를 지정하세요.
+공개 저장소 Dubusoft/toodo(Dori는 그 `dori/` 디렉터리에 있습니다)를 로그인 없이 `~/.toodo/src`에 받고, 스킬을 `~/.agents/skills/dori-mode`에 링크하고, `bun link`로 `dori`를 PATH에 올린 뒤 `dori setup`을 실행합니다. 에이전트가 다른 곳에서 스킬을 읽는다면 `SKILLS_DIR`를 지정하세요.
 
 `dori setup`은 새 GitHub 이슈로 일을 시작할지를 묻고, 원하면 부팅 때 hc 코어와 슈퍼바이저가 뜨도록 systemd 사용자 유닛도 설치합니다(`--advanced`는 모델, 폴더, 나머지 키도 묻습니다). 시스템 단계마다 먼저 묻습니다. 언제든 다시 실행해도 됩니다. 현재 값이 기본값으로 나오고 Enter를 누르면 그대로 둡니다. 파이프로 bash에 넘기면 물어볼 터미널이 없어서 안내만 출력하니 `dori setup`을 직접 실행하세요. 스크립트용: `dori setup --yes [--autostart]`.
 
@@ -57,7 +57,7 @@ Dori는 사용자의 말투를 따라갑니다. 짧고 편하게, 소문자로 �
 
 ## 설정
 
-설정 파일은 `~/.dori/config.json` 하나이고, 어느 항목이든 빼도 됩니다. 보통 정해 두는 항목은 아래와 같아요.
+설정 파일은 `~/.toodo/config.json` 하나이고, 어느 항목이든 빼도 됩니다. 보통 정해 두는 항목은 아래와 같아요.
 
 | 항목 | 뜻 |
 |---|---|
@@ -86,7 +86,7 @@ Dori는 사용자의 말투를 따라갑니다. 짧고 편하게, 소문자로 �
 
 ## 세션 레지스트리
 
-레인마다 `~/.dori/state/lanes/` 아래에 JSON 파일이 하나씩 생깁니다. 메신저 스레드와 hc pane, pane과 에이전트 세션 id를 연결하고, 상태(`working`, `done-claimed`, `verified-done`, `not-done`, `closed`)와 그 변화 이력을 남깁니다.
+레인마다 `~/.toodo/state/lanes/` 아래에 JSON 파일이 하나씩 생깁니다. 메신저 스레드와 hc pane, pane과 에이전트 세션 id를 연결하고, 상태(`working`, `done-claimed`, `verified-done`, `not-done`, `closed`)와 그 변화 이력을 남깁니다.
 
 `dori sync`는 이 기록을 실제로 떠 있는 pane과 비교해서 어긋난 곳을 알려 줍니다. 사라진 pane, 바뀐 세션 id, 끝났다는 걸 증명할 방법이 없는 레인 같은 것들입니다. 아무것도 지우지 않습니다. `--write`를 붙이면 찾은 세션 id를 저장합니다.
 

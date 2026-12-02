@@ -47,8 +47,8 @@ const deps = (patch: Partial<SetupDeps> = {}): SetupDeps => ({
   interactive: false,
   home: join(state.dir, "home"),
   user: "ana",
-  configPath: join(state.dir, "home", ".dori", "config.json"),
-  envPath: join(state.dir, "home", ".dori", "env"),
+  configPath: join(state.dir, "home", ".toodo", "config.json"),
+  envPath: join(state.dir, "home", ".toodo", "env"),
   unitDir: join(state.dir, "home", ".config", "systemd", "user"),
   templatesDir: TEMPLATES,
   bins: { dori: "/opt/bun/bin/dori", hc: "/opt/hc/bin/hc", shell: "/bin/zsh" },
@@ -107,7 +107,7 @@ test("the supervisor unit has a watchdog, a start limit and an OnFailure owner a
 test("autostart writes the notify unit and an executable notify script but enables only the main units", async () => {
   const d = deps();
   expect(await runSetup(d, { autostart: true })).toBe(0);
-  expect(mode(join(d.home, ".dori", FAILURE_NOTIFY))).toBe(0o755);
+  expect(mode(join(d.home, ".toodo", FAILURE_NOTIFY))).toBe(0o755);
   expect(existsSync(join(d.unitDir, NOTIFY_UNIT))).toBe(true);
   const enable = host.calls.find((c) => c[0] === "systemctl" && c[2] === "enable");
   expect(enable).toEqual(["systemctl", "--user", "enable", ...hostServices()]);
@@ -123,7 +123,7 @@ test("autostart installs and starts hc-core, writes the boot prep from its templ
   expect(unit).toContain("ExecStart=/opt/hc/bin/hc server start\n");
   expect(unit).toMatch(/^Environment=PATH=\/opt\/bun\/bin:\/opt\/hc\/bin:/m);
   expect(unit).not.toMatch(/@\w+@/);
-  expect(readFileSync(join(d.home, ".dori", BOOT_PREP), "utf8")).toBe(readFileSync(join(TEMPLATES, BOOT_PREP), "utf8"));
+  expect(readFileSync(join(d.home, ".toodo", BOOT_PREP), "utf8")).toBe(readFileSync(join(TEMPLATES, BOOT_PREP), "utf8"));
   expect(host.calls.filter((c) => c[0] === "systemctl" && (c[2] === "enable" || c[2] === "start")).map((c) => c.join(" "))).toEqual([
     "systemctl --user enable hc-core.service dori-supervisor.service",
     "systemctl --user start hc-core.service",
@@ -155,7 +155,7 @@ test("non-interactive setup writes config and units, and a second run leaves the
   expect(readManagedPanes(join(d.home, ".dori", "state"))).toEqual({});
 
   expect(readdirSync(d.unitDir).sort()).toEqual(["dori-failure-notify@.service", "dori-supervisor.service", "hc-core.service"]);
-  const boot = join(d.home, ".dori", "dori-boot-prep.sh");
+  const boot = join(d.home, ".toodo", "dori-boot-prep.sh");
   expect(mode(boot)).toBe(0o755);
   expect(readFileSync(join(d.unitDir, "dori-supervisor.service"), "utf8")).toContain(`EnvironmentFile=${d.envPath}`);
   const system = host.calls.map((c) => c.join(" "));
@@ -195,7 +195,7 @@ test("a missing leadCwd, stateDir and unit dir are created, the rendered files h
     expect(log).toContain(`SETUP created ${dir}`);
   }
   expect(readFileSync(join(d.unitDir, "dori-supervisor.service"), "utf8")).toContain(`WorkingDirectory=${cwd}\n`);
-  for (const f of [...hostServices().map((u) => join(d.unitDir, u)), join(d.home, ".dori", "dori-boot-prep.sh")]) expect(readFileSync(f, "utf8").split(state.dir).join("<TMP>")).not.toMatch(/\/home\/ubuntu|\/data\b/);
+  for (const f of [...hostServices().map((u) => join(d.unitDir, u)), join(d.home, ".toodo", "dori-boot-prep.sh")]) expect(readFileSync(f, "utf8").split(state.dir).join("<TMP>")).not.toMatch(/\/home\/ubuntu|\/data\b/);
   log = [];
   expect(await runSetup(d, { autostart: true })).toBe(0);
   expect(log.some((l) => l.startsWith("SETUP created"))).toBe(false);
@@ -227,7 +227,7 @@ test("setup persists optional repo answers and rereads the chosen state director
 test("a blank optional repo answer persists an empty list", async () => {
   const d = deps();
   expect(await runSetup(d, { advanced: true })).toBe(0);
-  const dir = join(d.home, ".dori", "state");
+  const dir = join(d.home, ".toodo", "state");
   expect(existsSync(join(dir, "github-repos.json"))).toBe(true);
   expect(new Repos(dir).list()).toEqual([]);
 });
@@ -396,7 +396,7 @@ test("a first interactive setup asks two questions, records every key as settled
     "Start work automatically when a watched GitHub repo gets a new issue?",
     "Start hc and the supervisor automatically at boot (systemd user units)?",
   ]);
-  const seen = JSON.parse(readFileSync(join(state.dir, "home", ".dori", "state", SETUP_KEYS_FILE), "utf8")) as string[];
+  const seen = JSON.parse(readFileSync(join(state.dir, "home", ".toodo", "state", SETUP_KEYS_FILE), "utf8")) as string[];
   expect(seen).toEqual(DORI_CONFIG_KEYS.map((s) => s.key).sort());
 
   const advanced = everyQuestion();
@@ -410,11 +410,11 @@ test("answering yes to issue auto-start asks the logins and repos; no clears the
   const d = deps({ interactive: true, prompt: { ...defaults, confirm: async (q, f) => q.startsWith("Start work automatically") ? true : f, ask: async (q, current) => q.startsWith("GitHub accounts") ? "Octo" : q.startsWith("GitHub repos") ? "o/r" : current } });
   expect(await runSetup(d)).toBe(0);
   expect(readJson(d.configPath).githubIssueAuthors).toEqual(["octo"]);
-  expect(new Repos(join(d.home, ".dori", "state")).list()).toEqual(["o/r"]);
+  expect(new Repos(join(d.home, ".toodo", "state")).list()).toEqual(["o/r"]);
   const off = deps({ interactive: true, prompt: { ...defaults, confirm: async (q, f) => q.startsWith("Start work automatically") ? false : f } });
   expect(await runSetup(off, {})).toBe(0);
   expect(readJson(d.configPath).githubIssueAuthors).toEqual([]);
-  expect(new Repos(join(d.home, ".dori", "state")).list()).toEqual(["o/r"]);
+  expect(new Repos(join(d.home, ".toodo", "state")).list()).toEqual(["o/r"]);
 });
 
 const backups = (configPath: string): string[] =>
@@ -451,7 +451,7 @@ test("keys config.json no longer reads are warned about and kept once, then remo
   expect(all).toHaveLength(2);
   expect(readFileSync(all[0]!, "utf8")).toBe(before);
   expect(readFileSync(all[1]!, "utf8")).toBe(warned);
-  expect(JSON.parse(readFileSync(join(d.home, ".dori", "state", CONFIG_REMOVALS_FILE), "utf8"))).toEqual([]);
+  expect(JSON.parse(readFileSync(join(d.home, ".toodo", "state", CONFIG_REMOVALS_FILE), "utf8"))).toEqual([]);
 });
 
 test("a config with a newer schemaVersion is refused before anything is written", async () => {
@@ -544,7 +544,7 @@ test("legacy pane keys are migrated into state before they are removed from the 
   const d = deps();
   await Bun.write(d.configPath, JSON.stringify({ leadPane: "p9", laneWorkspace: "w9" }));
   expect(await runSetup(d)).toBe(0);
-  expect(readManagedPanes(join(d.home, ".dori", "state"))).toEqual({ leadPane: "p9", migrated: true });
+  expect(readManagedPanes(join(d.home, ".toodo", "state"))).toEqual({ leadPane: "p9", migrated: true });
   expect(readJson(d.configPath)).not.toHaveProperty("leadPane");
   expect(log).toContain("SETUP_KEY_REMOVED leadPane (no longer read from config.json)");
 });
@@ -579,11 +579,11 @@ test("migrate prunes, asks only keys never shown before, records them, and touch
   expect(log.at(-1)).toBe("SETUP_MIGRATE_DONE");
 });
 
-test("the lead directory defaults to ~/.dori/lead, which setup creates; a legacy defaultCwd keeps its value as leadCwd", async () => {
+test("the lead directory defaults to the Toodo root's lead/, which setup creates; a legacy defaultCwd keeps its value as leadCwd", async () => {
   const fresh = deps();
   expect(await runSetup(fresh)).toBe(0);
-  expect(readJson(fresh.configPath).leadCwd).toBe("~/.dori/lead");
-  expect(existsSync(join(fresh.home, ".dori", "lead"))).toBe(true);
+  expect(readJson(fresh.configPath).leadCwd).toBe("~/.toodo/lead");
+  expect(existsSync(join(fresh.home, ".toodo", "lead"))).toBe(true);
 
   for (const input of [{}, { migrate: true }]) {
     const d = deps();
@@ -608,7 +608,7 @@ test("the lead directory defaults to ~/.dori/lead, which setup creates; a legacy
 test("migrate without a config creates nothing", async () => {
   const d = deps();
   expect(await runSetup(d, { migrate: true })).toBe(0);
-  expect(existsSync(join(d.home, ".dori"))).toBe(false);
+  expect(existsSync(join(d.home, ".toodo"))).toBe(false);
   expect(log).toEqual([`SETUP_MIGRATE_SKIPPED no config at ${d.configPath}; run dori setup`]);
 });
 

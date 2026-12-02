@@ -58,7 +58,7 @@ export const holdServeLock = (dir: string): (() => void) | undefined => {
 };
 
 /**
- * `runner/` in the Toodo root of `home` (resolveToodoHome: `~/.dori/runner` on an install from before the move); every
+ * `runner/` in the Toodo root of `home` (resolveToodoHome); every
  * runner module takes the directory as an argument and defaults to this.
  */
 export const defaultRunnerDir = (home: string = homedir()): string => resolveToodoHome(home).runner;

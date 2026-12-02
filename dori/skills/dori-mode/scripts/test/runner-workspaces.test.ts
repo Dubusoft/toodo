@@ -119,7 +119,7 @@ test("parsePolicy judges a Windows runner's paths by win32 rules whatever platfo
     reposRoot: "C:\\Users\\x\\repos", worktreeRoot: "D:/wt",
     workspaces: { "acme/app": "\\\\?\\C:\\src\\app", "acme/lib": "\\\\server\\share\\lib", "acme/home": "C:\\Users\\x\\work\\home" },
   });
-  expect(p.allowedRoots).toEqual(["C:\\Temp", "C:\\Users\\x\\.dori\\runner\\lanes", "C:\\Users\\x\\repos", "D:/wt"]);
+  expect(p.allowedRoots).toEqual(["C:\\Temp", "C:\\Users\\x\\.toodo\\runner\\lanes", "C:\\Users\\x\\repos", "D:/wt"]);
   expect(parsePolicy({ reposRoot: "C:\\repos" }, "C:\\Users\\x", "C:\\Temp", win).allowedRoots).toContain("C:\\repos\\worktrees");
   for (const bad of ["repos", "C:repos", "..\\repos"]) expect(() => parsePolicy({ reposRoot: bad }, "C:\\Users\\x", "C:\\Temp", win)).toThrow("runner-config: reposRoot must be an absolute path");
   // The same file read with POSIX rules (a POSIX runner) still refuses a drive path.

@@ -29,7 +29,7 @@ import { errText } from "../line-text.ts";
  * - developer caches (cleanup-dev-caches.ts, `report` by default): macOS Xcode DerivedData and iOS DeviceSupport folders,
  *   unavailable simulators through `xcrun simctl delete unavailable`, and the bun, npm and pnpm caches through
  *   `bun pm cache rm`, `npm cache verify` and `pnpm store prune` only.
- * Never removed: anything outside those roots, `~/.dori/secrets`, `~/.secrets`, an open lane's cwd, sandbox TMPDIR,
+ * Never removed: anything outside those roots, the Toodo root's `secrets` (and a legacy `~/.dori/secrets`), `~/.secrets`, an open lane's cwd, sandbox TMPDIR,
  * session dir and memory agent, the lead's memory agent, any git checkout (a worktree, dirty or clean, stays as it is),
  * anything a process holds open or runs in (Linux /proc, macOS lsof; Windows refuses to delete an open file), sockets,
  * FIFOs, symlinks, lock files and other users' files.
@@ -172,8 +172,9 @@ export const cleanupPaths = (os: string, env: Readonly<Record<string, string | u
     ? [env.TEMP || env.TMP || path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Temp")]
     : [...(os === "darwin" && env.TMPDIR ? [env.TMPDIR] : []), "/tmp"];
   const unique = [...new Set(temps.filter((t) => path.isAbsolute(t)).map((t) => stripSlash(path.normalize(t), path)))];
-  // The Toodo root by this host's rules (TOODO_HOME from `env`); another platform's paths keep the name from before the move.
-  const root = os === process.platform ? resolveToodoHome(home, (name) => env[name]).root : path.join(home, ".dori");
+  // The Toodo root by this host's rules (TOODO_HOME from `env`); another platform's paths, which this host cannot stat,
+  // get the default ~/.toodo.
+  const root = os === process.platform ? resolveToodoHome(home, (name) => env[name]).root : path.join(home, ".toodo");
   return {
     os, home, omoTmp,
     laneSandbox: path.join(omoTmp, "lane-sandbox"),
@@ -183,6 +184,7 @@ export const cleanupPaths = (os: string, env: Readonly<Record<string, string | u
     evidence: path.join(root, "runner", "evidence"),
     temps: unique,
     ...(os === "linux" ? { varTmp: "/var/tmp" } : {}),
+    // A legacy ~/.dori/secrets left beside a root elsewhere stays protected too.
     secrets: [...new Set([path.join(root, "secrets"), path.join(home, ".dori", "secrets"), path.join(home, ".secrets")])],
   };
 };

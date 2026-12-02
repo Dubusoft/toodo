@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { secretStoreChecks } from "../src/doctor.ts";
 import type { Runner } from "../src/run.ts";
+import { secretsDir } from "../src/secret-store.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -13,7 +14,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const home = (): string => { const dir = mkdtempSync(join(tmpdir(), "dori-doctor-secrets-")); dirs.push(dir); return dir; };
 /** A runner on which systemd-creds is `available` or not. */
 const creds = (available: boolean): Runner => async () => ({ code: available ? 0 : 1, out: "", err: "" });
-const store = (h: string): string => { const dir = join(h, ".dori", "secrets"); mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700); return dir; };
+const store = (h: string): string => { const dir = secretsDir(h); mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700); return dir; };
 const put = (dir: string, file: string, mode: number): void => { writeFileSync(join(dir, file), "x", { mode }); chmodSync(join(dir, file), mode); };
 const check = async (h: string, available = true, config: object = defaultConfig()) =>
   (await secretStoreChecks({ config: config as ReturnType<typeof defaultConfig>, home: h, run: creds(available) }))[0]!;

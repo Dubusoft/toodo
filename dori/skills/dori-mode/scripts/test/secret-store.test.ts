@@ -30,7 +30,7 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), "secret-store-")); dir = jo
 afterEach(() => { rmSync(home, { recursive: true, force: true }); });
 
 describe("secretsDir", () => {
-  test("joins home/.dori/secrets", () => expect(secretsDir("/h")).toBe(join("/h", ".dori", "secrets")));
+  test("is secrets/ in the Toodo root (~/.toodo for a home without one)", () => expect(secretsDir("/h")).toBe(join("/h", ".toodo", "secrets")));
 });
 
 test("writes always use plain with tight modes, without probing or encrypting", async () => {
