@@ -154,7 +154,7 @@ describe("StickyNotes", () => {
 
     fireEvent.click(await within(await screen.findByRole("listitem", { name: "Note #4" })).findByRole("button", { name: "Edit Note #4" }));
     const form = screen.getByRole("form", { name: "Edit Note #4" });
-    expect(form).toHaveTextContent("saving withdraws it and hands your edit to the lead as a new note");
+    expect(form).toHaveTextContent("saving withdraws it and hands your edit to Dori as a new note");
     fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "Speed up search everywhere" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() =>
@@ -164,7 +164,7 @@ describe("StickyNotes", () => {
 
     fireEvent.click(within(screen.getByRole("listitem", { name: "Note #3" })).getByRole("button", { name: "Remove Note #3" }));
     const confirm = screen.getByRole("group", { name: "Remove Note #3?" });
-    expect(confirm).toHaveTextContent("The lead has this note already. Remove it so the lead drops it?");
+    expect(confirm).toHaveTextContent("Dori has this note already. Remove it so Dori drops it?");
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(mocked.removeStickyNote).toHaveBeenCalledWith(3));
   });
@@ -181,7 +181,7 @@ describe("StickyNotes", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "Fix it all" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
-    expect(await within(form).findByRole("alert")).toHaveTextContent("The lead closed this note already");
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Dori closed this note already");
   });
 
   it("posts a note with Ctrl+Enter under one client id and clears the form", async () => {
