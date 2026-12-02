@@ -166,7 +166,7 @@ test("a task without a mode: ref launches in the mode judged from its content an
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(h.inputs[0]).toMatchObject({ mode: "mass-ulw" });
   expect(h.startReasons).toEqual([
-    `Autopilot ${KEY}: mode mass-ulw, judged from the task: title names an investigation ("Investigate"), asks for a choice among options ("recommend")`,
+    `Autopilot ${KEY}: mode mass-ulw, judged from the task: title names an investigation ("Investigate"), staged work ("Investigate first"), asks for a choice among options ("recommend")`,
   ]);
 });
 

@@ -44,15 +44,20 @@ const INVESTIGATION_TITLE = /(검토|조사|실태|점검|진단|리서치|resea
 const DECISION_ASK = /권장 설계|권고|가능 여부|방안|recommend|trade-?offs?|rank them|find ways|measure first|root cause|원인을 찾/i;
 /** Work stated to span many places or to split into parallel parts. */
 const WIDE_SCOPE = /병렬|parallel|여러 저장소|multiple repos|across (?:the )?repos|전수|every screen|모든 화면/i;
+/**
+ * A staged ask: investigate first, then fix or change what the investigation finds, including the usual
+ * investigate-first line (fix only if needed, otherwise not adopted).
+ */
+const STAGED_ASK = /조사 후 수정|먼저 조사|조사하고[^\n.]*수정|단계별|단계적|investigat\w*\s+first|investigat\w*,?\s+(?:and\s+)?then|then fix|staged/i;
 const WIDE_CRITERIA = 5;
 const LONG_DESCRIPTION = 1800;
-/** Weight at which the signals send a task to mass-ulw: an investigation title alone, or two other signals. */
+/** Weight at which the signals send a task to mass-ulw: an investigation title or a staged ask alone, or two other signals. */
 const MASS_ULW_SCORE = 2;
 
 /**
  * The lane mode for a task without a `mode:` ref, read from its content as the dori-mode routing describes it: ulw for
  * clear, contained work, mass-ulw for work that spans many places, splits into parallel parts, or must be investigated
- * before deciding what to change. Deterministic, so the same content always gets the same mode; `reason` names the
+ * before deciding what to change, or is asked in stages (investigate, then fix). Deterministic, so the same content always gets the same mode; `reason` names the
  * signals found, for the launch record.
  */
 export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "criteria">): { readonly mode: LaneMode; readonly reason: string } => {
@@ -60,6 +65,8 @@ export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "crite
   const signals: { readonly weight: number; readonly text: string }[] = [];
   const investigation = INVESTIGATION_TITLE.exec(task.title);
   if (investigation) signals.push({ weight: 2, text: `title names an investigation ("${investigation[0]}")` });
+  const staged = STAGED_ASK.exec(`${task.title}\n${body}`);
+  if (staged) signals.push({ weight: 2, text: `staged work ("${staged[0]}")` });
   const decision = DECISION_ASK.exec(body);
   if (decision) signals.push({ weight: 1, text: `asks for a choice among options ("${decision[0]}")` });
   const wide = WIDE_SCOPE.exec(body);
@@ -68,7 +75,7 @@ export const judgeMode = (task: Pick<ToodoTask, "title" | "description" | "crite
   if (task.description.length > LONG_DESCRIPTION) signals.push({ weight: 1, text: `description of ${task.description.length} characters` });
   const score = signals.reduce((sum, s) => sum + s.weight, 0);
   const mode: LaneMode = score >= MASS_ULW_SCORE ? "mass-ulw" : "ulw";
-  const found = signals.length ? signals.map((s) => s.text).join(", ") : "no investigation or wide-scope signal";
+  const found = signals.length ? signals.map((s) => s.text).join(", ") : "no investigation, wide-scope or staged signal";
   return { mode, reason: `judged from the task: ${found}` };
 };
 /** Hex digits of a contract version and of a guideline snapshot hash. */

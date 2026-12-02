@@ -54,9 +54,17 @@ test("base, branch, mode and model refs set the contract", () => {
 
 test("without a mode: ref the mode is judged from the content: investigation or wide work runs mass-ulw, contained work ulw", () => {
   const mode = (over: Partial<ToodoTask>) => ready(plan(task(958, over))).contract;
-  // A contained fix whose description carries the usual investigate-first line stays ulw.
+  // A contained fix with no investigation, wide-scope or staged signal stays ulw.
+  expect(mode({ title: "Chat: the mute toggle shows late", description: "Show the toggle state as soon as it changes." }))
+    .toMatchObject({ mode: "ulw", modeReason: "judged from the task: no investigation, wide-scope or staged signal" });
+  // 2FA is not a staged ask.
+  expect(mode({ title: "로그인 2단계 인증 문구 수정" })).toMatchObject({ mode: "ulw" });
+  // A staged ask (investigate, then fix) reaches mass-ulw on its own, the usual investigate-first line included.
   expect(mode({ title: "Chat: the mute toggle shows late", description: "Investigate first; fix only if needed, otherwise conclude as not_adopted." }))
-    .toMatchObject({ mode: "ulw", modeReason: "judged from the task: no investigation or wide-scope signal" });
+    .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: staged work (\"Investigate first\")" });
+  expect(mode({ title: "채팅 음소거 지연", description: "먼저 조사하고 원인에 맞게 수정" }))
+    .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: staged work (\"먼저 조사\")" });
+  expect(mode({ title: "Chat mute lag", description: "Investigate, then fix the toggle." })).toMatchObject({ mode: "mass-ulw" });
   expect(mode({ title: "Relay usage 점검: requests vs limits" }))
     .toMatchObject({ mode: "mass-ulw", modeReason: "judged from the task: title names an investigation (\"점검\")" });
   // The in_review status is not a review to do.
@@ -197,7 +205,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 결과와 근거(링크, 파일, 확인한 내용)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고 태스크는 기준 체크 후 완료(completed)된다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",
-    "- 모드 ulw (judged from the task: no investigation or wide-scope signal)",
+    "- 모드 ulw (judged from the task: no investigation, wide-scope or staged signal)",
     `- 계약 버전 ${contract.version}, 가이드라인 스냅샷 ${contract.guidelines.hash}`,
     "",
   ].join("\n"));
