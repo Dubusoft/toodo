@@ -38,6 +38,7 @@ import { Avatar } from "@astryxdesign/core/Avatar";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Carousel } from "@astryxdesign/core/Carousel";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { useLightbox } from "@astryxdesign/core/Lightbox";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
@@ -124,14 +125,14 @@ import { apiRequest } from "@/web/session";
 /** The channel and thread the chat shows, kept across starts. */
 type Selection = { channel: ChatChannelId; thread: ChatThreadId | null };
 
-/** Where the chat opens from outside: a channel or thread, or the default room with a finished task mentioned. */
-export type ChatOpening = Selection | { mention: TaskId };
+/** Where the chat opens from outside: a channel or thread, or a channel with a finished task mentioned. */
+export type ChatOpening = Selection | { mention: TaskId; channel: ChatChannelId };
 
 /**
- * Opens the chat on the default room with a finished task's number started in its composer, as the
- * task's thread in the chat does. Null where the app provides no chat.
+ * Opens the chat on `channel` with a finished task's number started in its composer, as the task's
+ * thread in the chat does. Null where the app provides no chat.
  */
-export const MentionInChannel = createContext<((id: TaskId) => void) | null>(null);
+export const MentionInChannel = createContext<((id: TaskId, channel: ChatChannelId) => void) | null>(null);
 
 const selectionKey = "toodo-chat-place";
 
@@ -805,10 +806,30 @@ function grow(bubble: HTMLElement, from: Size, follow: () => void) {
 }
 
 /**
+ * The button that follows a finished task up in a channel: straight to the only channel, or, with
+ * several, through a menu of them.
+ */
+function MentionButton({ onMention }: { onMention: (channel: ChatChannelId) => void }) {
+  const m = useMessages();
+  const channels = useChatChannels().data ?? [];
+  const button = { variant: "secondary", size: "sm", label: m.chat.mentionInChannel, icon: <AtSign /> } as const;
+  if (channels.length < 2) return <Button {...button} onClick={() => onMention(channels[0]?.id ?? firstChannel)} />;
+  return (
+    <DropdownMenu
+      presentation="adaptive"
+      placement="above"
+      alignment="center"
+      items={channels.map((channel) => ({ id: String(channel.id), label: `#${channel.name}`, onClick: () => onMention(channel.id) }))}
+      renderTrigger={(trigger) => <Button {...trigger} {...button} />}
+    />
+  );
+}
+
+/**
  * The messages of one channel or thread with a composer, which a closed thread replaces
  * with a note, or, given `onMention`, with a button that follows the thread's finished task up in
- * a channel. `focused` focuses the composer, its caret after the draft, as it opens. What it shows
- * counts as read. Give it a `key` per place.
+ * a channel, picked from a menu when there are several. `focused` focuses the composer, its caret
+ * after the draft, as it opens. What it shows counts as read. Give it a `key` per place.
  */
 export function Conversation({
   place,
@@ -820,7 +841,7 @@ export function Conversation({
   place: ChatPlace;
   open?: boolean;
   label: string;
-  onMention?: () => void;
+  onMention?: (channel: ChatChannelId) => void;
   focused?: boolean;
 }) {
   const { locale, m } = useI18n();
@@ -1133,7 +1154,7 @@ export function Conversation({
         ) : onMention !== undefined ? (
           <div className="flex flex-col items-center gap-1.5 px-1 py-1">
             <p className="text-center text-xs text-muted-foreground">{m.chat.taskFinished}</p>
-            <Button variant="secondary" size="sm" label={m.chat.mentionInChannel} icon={<AtSign />} onClick={onMention} />
+            <MentionButton onMention={onMention} />
           </div>
         ) : (
           <p className="px-1 py-2 text-center text-xs text-muted-foreground">
@@ -2096,13 +2117,14 @@ function ChatPanel({
     setComposerFocused(false);
   };
 
-  // A finished task is followed up in the default room: its number starts the draft there, after
-  // anything already typed, ready to go on writing.
-  const mention = (id: TaskId) => {
-    const room: ChatPlace = { channel: firstChannel };
+  // A finished task is followed up in a channel: its number starts the draft there, after anything
+  // already typed (once: a draft that mentions it already is kept), ready to go on writing.
+  const mention = (id: TaskId, channel: ChatChannelId) => {
+    const room: ChatPlace = { channel };
     const typed = (localStorage.getItem(draftKey(room)) ?? "").trimEnd();
-    localStorage.setItem(draftKey(room), `${typed === "" ? "" : `${typed} `}#${id} `);
-    select({ channel: firstChannel, thread: null });
+    const mentioned = new RegExp(`(^|\\s)#${id}(?=\\s|$)`).test(typed);
+    localStorage.setItem(draftKey(room), mentioned ? `${typed} ` : `${typed === "" ? "" : `${typed} `}#${id} `);
+    select({ channel, thread: null });
     setComposerFocused(true);
     setMentions((count) => count + 1);
   };
@@ -2110,7 +2132,7 @@ function ChatPanel({
   // A clicked notification shows its channel or thread, once.
   useEffect(() => {
     if (target === null) return;
-    if ("mention" in target) mention(target.mention);
+    if ("mention" in target) mention(target.mention, target.channel);
     else select(target);
     onTargetShown();
   }, [target]);
@@ -2296,7 +2318,7 @@ function ChatPanel({
                 place={place}
                 label={label}
                 open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
-                onMention={finishedTask === undefined ? undefined : () => mention(finishedTask.id)}
+                onMention={finishedTask === undefined ? undefined : (channel) => mention(finishedTask.id, channel)}
                 focused={composerFocused}
               />
             </>
