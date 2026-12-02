@@ -1,4 +1,5 @@
 import {
+  createContext,
   Suspense,
   useDeferredValue,
   useEffect,
@@ -122,6 +123,15 @@ import { apiRequest } from "@/web/session";
 
 /** The channel and thread the chat shows, kept across starts. */
 type Selection = { channel: ChatChannelId; thread: ChatThreadId | null };
+
+/** Where the chat opens from outside: a channel or thread, or the default room with a finished task mentioned. */
+export type ChatOpening = Selection | { mention: TaskId };
+
+/**
+ * Opens the chat on the default room with a finished task's number started in its composer, as the
+ * task's thread in the chat does. Null where the app provides no chat.
+ */
+export const MentionInChannel = createContext<((id: TaskId) => void) | null>(null);
 
 const selectionKey = "toodo-chat-place";
 
@@ -2040,15 +2050,19 @@ function ChatPanel({
   onClose: () => void;
   onClosed: () => void;
   onShowTask: (id: TaskId) => void;
-  target: Selection | null;
+  target: ChatOpening | null;
   onTargetShown: () => void;
 }) {
   const m = useMessages();
   const channels = useChatChannels();
-  const [selection, setSelection] = useState(() => target ?? storedSelection());
+  const [selection, setSelection] = useState(() =>
+    target === null || "mention" in target ? storedSelection() : target,
+  );
   const [searching, setSearching] = useState(false);
   // Whether the conversation shown next focuses its composer, as after a mention of a finished task.
   const [composerFocused, setComposerFocused] = useState(false);
+  // Each mention draws the default room's conversation anew, so it takes the draft even when already shown.
+  const [mentions, setMentions] = useState(0);
   const allThreads = useChatThreads({});
   // The tasks of every thread are loaded, finished ones too, so past chats are named by their task.
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
@@ -2090,12 +2104,14 @@ function ChatPanel({
     localStorage.setItem(draftKey(room), `${typed === "" ? "" : `${typed} `}#${id} `);
     select({ channel: firstChannel, thread: null });
     setComposerFocused(true);
+    setMentions((count) => count + 1);
   };
 
   // A clicked notification shows its channel or thread, once.
   useEffect(() => {
     if (target === null) return;
-    select(target);
+    if ("mention" in target) mention(target.mention);
+    else select(target);
     onTargetShown();
   }, [target]);
 
@@ -2276,7 +2292,7 @@ function ChatPanel({
                 onShowTask={onShowTask}
               />
               <Conversation
-                key={JSON.stringify(place)}
+                key={`${JSON.stringify(place)} ${mentions}`}
                 place={place}
                 label={label}
                 open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
@@ -2299,7 +2315,7 @@ function ChatPanel({
  * While threads wait on the owner's decision it rings in amber and carries a flag with their
  * count, which stays until they are answered; the chat never opens by itself.
  * The chat opens and closes with an animation. `open` is kept by the app so a clicked notification can open it too, at the channel
- * or thread in `target`, which `onTargetShown` reports the chat took.
+ * or thread in `target` (or the default room with a task mentioned), which `onTargetShown` reports the chat took.
  */
 export function Chat({
   open,
@@ -2311,7 +2327,7 @@ export function Chat({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onShowTask: (id: TaskId) => void;
-  target?: Selection | null;
+  target?: ChatOpening | null;
   onTargetShown?: () => void;
 }) {
   const m = useMessages();

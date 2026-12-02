@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
-import { Chat } from "@/components/chat-panel";
+import { Chat, type ChatOpening, MentionInChannel } from "@/components/chat-panel";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { DoriConnectGuide } from "@/components/dori-connect-guide";
@@ -46,7 +46,7 @@ import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import { cn } from "@/lib/utils";
-import { type ChatTarget, chatTargetAt, listenForOpenChat, listenForOpenTask } from "@/web/push";
+import { chatTargetAt, listenForOpenChat, listenForOpenTask } from "@/web/push";
 
 // The review screen loads only when it is first shown.
 const Review = lazy(() => import("@/components/review").then((module) => ({ default: module.Review })));
@@ -172,7 +172,12 @@ export default function App() {
   };
   const narrow = useNarrow();
   const serverDown = useServerDown();
-  const [chatTarget, setChatTarget] = useState<ChatTarget | null>(() => chatTargetAt(location.search));
+  const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() => chatTargetAt(location.search));
+  // A finished task's thread in its details follows the task up in the channel, as in the chat.
+  const mentionInChannel = (id: TaskId) => {
+    setChatTarget({ mention: id });
+    setChatOpen(true);
+  };
   useEffect(
     () =>
       listenForOpenChat((target) => {
@@ -287,217 +292,219 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-dvh bg-background text-foreground print:block print:h-auto">
-      {menuOpen && (
-        <div aria-hidden className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setMenuOpen(false)} />
-      )}
-      <aside
-        ref={drawer}
-        inert={settingsOpen}
-        role={menuOpen ? "dialog" : undefined}
-        aria-modal={menuOpen || undefined}
-        aria-label={menuOpen ? m.app.menu : undefined}
-        className={cn(
-          // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
-          "flex min-h-0 w-64 shrink-0 flex-col gap-4 overflow-hidden border-r bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
-          "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
-          !menuOpen && "max-md:hidden",
-          // The offline banner floats over the drawer's foot, so the account row sits above it.
-          serverDown && "max-md:pb-40",
+    <MentionInChannel value={mentionInChannel}>
+      <div className="flex h-dvh bg-background text-foreground print:block print:h-auto">
+        {menuOpen && (
+          <div aria-hidden className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setMenuOpen(false)} />
         )}
-      >
-        <div className="flex items-center gap-2">
-          <h1 className="flex items-center gap-2 px-1 text-lg font-semibold tracking-tight">
-            <img src={appIcon} alt="" className="size-6" />
-            Toodo
-          </h1>
-          <IconButton
-            variant="ghost"
-            size="sm"
-            className="ml-auto min-h-11 min-w-11 md:hidden"
-            label={m.app.closeMenu}
-            icon={<X />}
-            ref={closeMenuButton}
-            onClick={() => setMenuOpen(false)}
-          />
+        <aside
+          ref={drawer}
+          inert={settingsOpen}
+          role={menuOpen ? "dialog" : undefined}
+          aria-modal={menuOpen || undefined}
+          aria-label={menuOpen ? m.app.menu : undefined}
+          className={cn(
+            // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
+            "flex min-h-0 w-64 shrink-0 flex-col gap-4 overflow-hidden border-r bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
+            "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
+            !menuOpen && "max-md:hidden",
+            // The offline banner floats over the drawer's foot, so the account row sits above it.
+            serverDown && "max-md:pb-40",
+          )}
+        >
+          <div className="flex items-center gap-2">
+            <h1 className="flex items-center gap-2 px-1 text-lg font-semibold tracking-tight">
+              <img src={appIcon} alt="" className="size-6" />
+              Toodo
+            </h1>
+            <IconButton
+              variant="ghost"
+              size="sm"
+              className="ml-auto min-h-11 min-w-11 md:hidden"
+              label={m.app.closeMenu}
+              icon={<X />}
+              ref={closeMenuButton}
+              onClick={() => setMenuOpen(false)}
+            />
+          </div>
+          <div className="-mx-3 -my-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-1 short:flex-none short:overflow-visible">
+            <ErrorBoundary label="the tasks that need attention">
+              <NeedsAttention
+                onShow={showTask}
+                onOpenChat={(target) => {
+                  setMenuOpen(false);
+                  setChatTarget(target);
+                  setChatOpen(true);
+                }}
+              />
+            </ErrorBoundary>
+            <nav className="flex flex-col gap-0.5">
+              <Button
+                variant={reviewing ? "secondary" : "ghost"}
+                className="justify-start max-md:min-h-11"
+                label={m.app.review}
+                icon={<ChartColumn />}
+                aria-pressed={reviewing}
+                onClick={() => openPage({ page: "review" })}
+              />
+              <Button
+                variant={showingAll ? "secondary" : "ghost"}
+                className="justify-start max-md:min-h-11"
+                label={m.app.allWorkspaces}
+                icon={<Layers />}
+                aria-pressed={showingAll}
+                isDisabled={!workspaces.data?.length}
+                onClick={() => openPage({ page: "all", view: "timeline", task: null })}
+              />
+            </nav>
+            <ErrorBoundary label="the workspace list">
+              <WorkspaceList
+                selectedId={reviewing || showingAll ? null : (selected?.id ?? null)}
+                onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
+                onShowLane={showLane}
+                onSetUpDori={doriConnected === false ? () => openSettings("dori-setup") : undefined}
+              />
+            </ErrorBoundary>
+          </div>
+          <ErrorBoundary label="the account menu">
+            <AccountMenu onOpenSettings={showSettings} triggerRef={settingsButton} />
+          </ErrorBoundary>
+        </aside>
+        <div className="flex min-w-0 flex-1 flex-col" inert={menuOpen || settingsOpen}>
+          <header className="flex items-center gap-2 border-b px-2 py-1.5 md:hidden print:hidden">
+            <IconButton
+              variant="ghost"
+              size="sm"
+              className="min-h-11 min-w-11"
+              label={m.app.openMenu}
+              icon={<Menu />}
+              ref={openMenuButton}
+              onClick={() => setMenuOpen(true)}
+            />
+            <span className="font-semibold tracking-tight">Toodo</span>
+          </header>
+          <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-6 print:block print:overflow-visible print:p-0">
+            <div className="contents print:hidden">
+              <InstallBanner />
+            </div>
+            <ErrorBoundary label="this view" resetKey={reviewing ? "review" : showingAll ? "all" : selected?.id}>
+              {reviewing ? (
+                <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
+                  <Review onShowTask={showTask} />
+                </Suspense>
+              ) : route.page === "all" && workspaces.data?.length ? (
+                <TaskList
+                  key="all"
+                  workspace={null}
+                  view={route.view}
+                  onViewChange={(view) => navigate({ page: "all", view, task: null })}
+                  selectedTask={route.task}
+                  onSelectTask={(task) => navigate({ ...route, task })}
+                  timelineScale={timelineScale}
+                  onTimelineScaleChange={setTimelineScale}
+                  shownTask={shownTask}
+                  onTaskShown={() => setShownTask(null)}
+                  detailLane={detailLane}
+                  onDetailLaneChange={setDetailLane}
+                />
+              ) : selected ? (
+                <TaskList
+                  key={selected.id}
+                  workspace={selected}
+                  selectedTask={route.page === "workspace" ? route.task : null}
+                  onSelectTask={(task) => navigate({ page: "workspace", workspace: selected.id, task })}
+                  timelineScale={timelineScale}
+                  onTimelineScaleChange={setTimelineScale}
+                  draft={drafts.get(selected.id)}
+                  onDraftChange={(draft) => setDraft(selected.id, draft)}
+                  detailLane={detailLane}
+                  onDetailLaneChange={setDetailLane}
+                />
+              ) : (
+                // A failed load is explained, with a retry, in the sidebar's workspace list.
+                !workspaces.isPending && !workspaces.isError && (
+                  <EmptyState
+                    icon={<FolderPlus />}
+                    title={m.app.workspace.firstTitle}
+                    hint={m.app.workspace.firstHint}
+                    action={
+                      <Button
+                        ref={addFirstButton}
+                        variant="primary"
+                        label={m.app.workspace.add}
+                        icon={<Plus />}
+                        aria-haspopup="dialog"
+                        onClick={() => setAddingFirst(true)}
+                      />
+                    }
+                  />
+                )
+              )}
+            </ErrorBoundary>
+            {loneLane !== null && (
+              <Suspense fallback={null}>
+                <TaskDetailsSheet title={m.details.sheet.laneTitle} onClose={() => setLoneLane(null)}>
+                  <LoneLane key={loneLane} laneKey={loneLane} />
+                </TaskDetailsSheet>
+              </Suspense>
+            )}
+          </main>
         </div>
-        <div className="-mx-3 -my-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-1 short:flex-none short:overflow-visible">
-          <ErrorBoundary label="the tasks that need attention">
-            <NeedsAttention
-              onShow={showTask}
-              onOpenChat={(target) => {
-                setMenuOpen(false);
-                setChatTarget(target);
-                setChatOpen(true);
+        <SettingsDialog
+          open={settingsOpen}
+          openAt={settingsAt}
+          onClose={() => setSettingsOpen(false)}
+          returnFocus={() => (settingsFromDrawer.current ? openMenuButton.current : settingsButton.current)}
+        />
+        {addingFirst && (
+          <NewWorkspaceDialog
+            onCreated={(workspace) => {
+              setAddingFirst(false);
+              openPage({ page: "workspace", workspace: workspace.id, task: null });
+            }}
+            onClose={() => {
+              setAddingFirst(false);
+              addFirstButton.current?.focus();
+            }}
+          />
+        )}
+        {!settingsOpen && doriConnected === false && !chatOpen && <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />}
+        {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
+        {(doriConnected !== false || chatOpen) && (
+          <ErrorBoundary label="the chat">
+            <Chat
+              open={chatOpen}
+              onOpenChange={setChatOpen}
+              target={chatTarget}
+              onTargetShown={() => setChatTarget(null)}
+              onShowTask={(id) => {
+                // A phone has no room for both, so the chat gives way to the task's details.
+                if (narrow) setChatOpen(false);
+                showTask(id);
               }}
             />
           </ErrorBoundary>
-          <nav className="flex flex-col gap-0.5">
-            <Button
-              variant={reviewing ? "secondary" : "ghost"}
-              className="justify-start max-md:min-h-11"
-              label={m.app.review}
-              icon={<ChartColumn />}
-              aria-pressed={reviewing}
-              onClick={() => openPage({ page: "review" })}
-            />
-            <Button
-              variant={showingAll ? "secondary" : "ghost"}
-              className="justify-start max-md:min-h-11"
-              label={m.app.allWorkspaces}
-              icon={<Layers />}
-              aria-pressed={showingAll}
-              isDisabled={!workspaces.data?.length}
-              onClick={() => openPage({ page: "all", view: "timeline", task: null })}
-            />
-          </nav>
-          <ErrorBoundary label="the workspace list">
-            <WorkspaceList
-              selectedId={reviewing || showingAll ? null : (selected?.id ?? null)}
-              onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
-              onShowLane={showLane}
-              onSetUpDori={doriConnected === false ? () => openSettings("dori-setup") : undefined}
+        )}
+        {doriConnected !== false && (
+          <ErrorBoundary label="the sticky notes">
+            <StickyNotes
+              open={stickyOpen}
+              onOpenChange={setStickyOpen}
+              chatOpen={chatOpen}
+              onShowThread={(thread) => {
+                setChatTarget({ channel: thread.channelId, thread: thread.id });
+                setChatOpen(true);
+              }}
+              onShowTask={(id) => {
+                if (narrow) setStickyOpen(false);
+                showTask(id);
+              }}
             />
           </ErrorBoundary>
-        </div>
-        <ErrorBoundary label="the account menu">
-          <AccountMenu onOpenSettings={showSettings} triggerRef={settingsButton} />
-        </ErrorBoundary>
-      </aside>
-      <div className="flex min-w-0 flex-1 flex-col" inert={menuOpen || settingsOpen}>
-        <header className="flex items-center gap-2 border-b px-2 py-1.5 md:hidden print:hidden">
-          <IconButton
-            variant="ghost"
-            size="sm"
-            className="min-h-11 min-w-11"
-            label={m.app.openMenu}
-            icon={<Menu />}
-            ref={openMenuButton}
-            onClick={() => setMenuOpen(true)}
-          />
-          <span className="font-semibold tracking-tight">Toodo</span>
-        </header>
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-6 print:block print:overflow-visible print:p-0">
-          <div className="contents print:hidden">
-            <InstallBanner />
-          </div>
-          <ErrorBoundary label="this view" resetKey={reviewing ? "review" : showingAll ? "all" : selected?.id}>
-            {reviewing ? (
-              <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
-                <Review onShowTask={showTask} />
-              </Suspense>
-            ) : route.page === "all" && workspaces.data?.length ? (
-              <TaskList
-                key="all"
-                workspace={null}
-                view={route.view}
-                onViewChange={(view) => navigate({ page: "all", view, task: null })}
-                selectedTask={route.task}
-                onSelectTask={(task) => navigate({ ...route, task })}
-                timelineScale={timelineScale}
-                onTimelineScaleChange={setTimelineScale}
-                shownTask={shownTask}
-                onTaskShown={() => setShownTask(null)}
-                detailLane={detailLane}
-                onDetailLaneChange={setDetailLane}
-              />
-            ) : selected ? (
-              <TaskList
-                key={selected.id}
-                workspace={selected}
-                selectedTask={route.page === "workspace" ? route.task : null}
-                onSelectTask={(task) => navigate({ page: "workspace", workspace: selected.id, task })}
-                timelineScale={timelineScale}
-                onTimelineScaleChange={setTimelineScale}
-                draft={drafts.get(selected.id)}
-                onDraftChange={(draft) => setDraft(selected.id, draft)}
-                detailLane={detailLane}
-                onDetailLaneChange={setDetailLane}
-              />
-            ) : (
-              // A failed load is explained, with a retry, in the sidebar's workspace list.
-              !workspaces.isPending && !workspaces.isError && (
-                <EmptyState
-                  icon={<FolderPlus />}
-                  title={m.app.workspace.firstTitle}
-                  hint={m.app.workspace.firstHint}
-                  action={
-                    <Button
-                      ref={addFirstButton}
-                      variant="primary"
-                      label={m.app.workspace.add}
-                      icon={<Plus />}
-                      aria-haspopup="dialog"
-                      onClick={() => setAddingFirst(true)}
-                    />
-                  }
-                />
-              )
-            )}
-          </ErrorBoundary>
-          {loneLane !== null && (
-            <Suspense fallback={null}>
-              <TaskDetailsSheet title={m.details.sheet.laneTitle} onClose={() => setLoneLane(null)}>
-                <LoneLane key={loneLane} laneKey={loneLane} />
-              </TaskDetailsSheet>
-            </Suspense>
-          )}
-        </main>
+        )}
+        {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
+        {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
       </div>
-      <SettingsDialog
-        open={settingsOpen}
-        openAt={settingsAt}
-        onClose={() => setSettingsOpen(false)}
-        returnFocus={() => (settingsFromDrawer.current ? openMenuButton.current : settingsButton.current)}
-      />
-      {addingFirst && (
-        <NewWorkspaceDialog
-          onCreated={(workspace) => {
-            setAddingFirst(false);
-            openPage({ page: "workspace", workspace: workspace.id, task: null });
-          }}
-          onClose={() => {
-            setAddingFirst(false);
-            addFirstButton.current?.focus();
-          }}
-        />
-      )}
-      {!settingsOpen && doriConnected === false && !chatOpen && <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />}
-      {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
-      {(doriConnected !== false || chatOpen) && (
-        <ErrorBoundary label="the chat">
-          <Chat
-            open={chatOpen}
-            onOpenChange={setChatOpen}
-            target={chatTarget}
-            onTargetShown={() => setChatTarget(null)}
-            onShowTask={(id) => {
-              // A phone has no room for both, so the chat gives way to the task's details.
-              if (narrow) setChatOpen(false);
-              showTask(id);
-            }}
-          />
-        </ErrorBoundary>
-      )}
-      {doriConnected !== false && (
-        <ErrorBoundary label="the sticky notes">
-          <StickyNotes
-            open={stickyOpen}
-            onOpenChange={setStickyOpen}
-            chatOpen={chatOpen}
-            onShowThread={(thread) => {
-              setChatTarget({ channel: thread.channelId, thread: thread.id });
-              setChatOpen(true);
-            }}
-            onShowTask={(id) => {
-              if (narrow) setStickyOpen(false);
-              showTask(id);
-            }}
-          />
-        </ErrorBoundary>
-      )}
-      {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
-      {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
-    </div>
+    </MentionInChannel>
   );
 }
