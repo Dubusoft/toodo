@@ -14,6 +14,7 @@ import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, DEFAULT_PORT, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
+import { resolveToodoHome } from "../../server/src/home/root.ts";
 import { serverAddresses } from "../../server/src/http/machines.ts";
 import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
 import { VERSION } from "../../server/src/http/version.ts";
@@ -312,6 +313,7 @@ Commands:
                                  for the setup code init prints; 127.0.0.1:PORT keeps it to
                                  this machine
              --data-dir DIR      database, backups, and tokens (default
+                                 <Toodo root>/data when the root holds the .layout marker, else
                                  $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
              --no-mcp            do not print how to connect coding agents over MCP
   update   install the newest version of this install's channel (prereleases when this is
@@ -457,10 +459,12 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     return 1;
   }
   const mcp = install.dori ? registerMcp(d, url, install.dataDir) : undefined;
-  // Dori reaches the server at the default address with the tokens of the default data directory (its tunables).
+  // Dori reaches the server at the default address with the tokens of the root's data/ once migrated, else of the old
+  // default data directory (its tunables, dori/skills/dori-mode/scripts/src/tunables.ts).
   const home = d.env.HOME || homedir();
-  if (install.dori && (url !== `http://127.0.0.1:${DEFAULT_PORT}` || install.dataDir !== join(home, ".local", "share", "toodo-server"))) {
-    d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${join(home, ".local", "share", "toodo-server")}; with another address or data directory its chat and task updates do not reach this one`);
+  const doriTokens = resolveToodoHome(home, (name) => d.env[name]).data ?? join(home, ".local", "share", "toodo-server");
+  if (install.dori && (url !== `http://127.0.0.1:${DEFAULT_PORT}` || resolve(install.dataDir) !== resolve(doriTokens))) {
+    d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${doriTokens}; with another address or data directory its chat and task updates do not reach this one`);
   }
   // The summary of what runs, then the numbered steps left to the person, then the MCP commands, each under its heading.
   const { bold, yellow } = styles(d.color === true);

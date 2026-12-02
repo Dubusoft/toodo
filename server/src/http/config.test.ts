@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { configFromEnv, DEFAULT_PORT, listensBeyondLoopback } from "./config.ts";
 
@@ -30,6 +33,34 @@ describe("config", () => {
       'TOODO_LISTEN "localhost:8080" is not an address: invalid socket address syntax',
     );
     expect(failure({ TOODO_PUSH_SUBJECT: "toodo@example.com" })).toContain("is not a mailto: or https: URL");
+  });
+
+  describe("the default data directory follows the Toodo root", () => {
+    let scratch = "";
+    afterEach(() => { rmSync(scratch, { recursive: true, force: true }); });
+    const home = (marker: boolean): string => {
+      scratch = realpathSync(mkdtempSync(join(tmpdir(), "toodo-config-")));
+      const dir = join(scratch, "home");
+      mkdirSync(join(dir, ".toodo"), { recursive: true });
+      if (marker) writeFileSync(join(dir, ".toodo", ".layout"), "");
+      return dir;
+    };
+    const at = (dir: string, vars: Record<string, string>) => configFromEnv((name) => (name === "HOME" ? dir : vars[name]));
+
+    test("a root with the layout marker keeps data in <root>/data", () => {
+      const dir = home(true);
+      expect(at(dir, {}).dataDir).toBe(join(dir, ".toodo", "data"));
+    });
+
+    test("a root without the marker keeps the old default", () => {
+      const dir = home(false);
+      expect(at(dir, {}).dataDir).toBe(join(dir, ".local/share/toodo-server"));
+      expect(at(dir, { XDG_DATA_HOME: "/data" }).dataDir).toBe("/data/toodo-server");
+    });
+
+    test("TOODO_DATA_DIR wins over the root", () => {
+      expect(at(home(true), { TOODO_DATA_DIR: "/elsewhere" }).dataDir).toBe("/elsewhere");
+    });
   });
 
   test("the server password is taken over plain HTTP from a private network unless that is off", () => {

@@ -379,6 +379,12 @@ const paths = async (d: DoctorDeps): Promise<Check[]> => {
   for (const [name, path] of [["leadCwd", d.config.leadCwd], ["stateDir", d.config.stateDir]] as const) {
     checks.push(d.exists(path) ? ok(name, path) : fail(name, `${path} does not exist`, `mkdir -p ${path}`));
   }
+  // omo hashes the cwd string for the lead's memory repo (memory-check.ts), so a symlinked leadCwd names another repo than its realpath.
+  const lead = d.config.leadCwd;
+  const real = d.exists(lead) ? realpathSync(lead) : lead;
+  if (real !== lead) {
+    checks.push(warn("leadCwd realpath", `${lead} resolves to ${real}; omo hashes the path string for the memory repo, so the lead's memory is the one of ${lead}`, `set leadCwd in ${d.configPath} to ${real}`));
+  }
   return checks;
 };
 
