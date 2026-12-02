@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { acquireSlot, pidAlive } from "../heavy-slot.ts";
 import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
@@ -65,7 +66,7 @@ const laneToken = (deps: LaneCliDeps, key: string): string | undefined => {
   const file = deps.env.DORI_LANE_TOKEN_FILE;
   if (file) return fromFile(file);
   if (deps.env.DORI_LANE_TOKEN) return deps.env.DORI_LANE_TOKEN;
-  return key ? fromFile(join(deps.runnerDir ?? join(homedir(), ".dori", "runner"), "briefs", `${key}.token`)) : undefined;
+  return key ? fromFile(join(deps.runnerDir ?? resolveToodoHome(homedir()).runner, "briefs", `${key}.token`)) : undefined;
 };
 
 const heavyMaxLoad = (raw: string | undefined): number => {
@@ -73,7 +74,7 @@ const heavyMaxLoad = (raw: string | undefined): number => {
   return Number.isFinite(n) && n > 0 ? n : Infinity;
 };
 
-export const heavyDirOf = (home: string = homedir()): string => join(home, ".dori", "heavy");
+export const heavyDirOf = (home: string = homedir()): string => join(resolveToodoHome(home).root, "heavy");
 
 type Reply = { ok: boolean; code?: string; detail?: string; [k: string]: unknown };
 

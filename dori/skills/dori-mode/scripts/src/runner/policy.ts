@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve as resolvePath, sep, win32 } from "node:path";
+import { canonicalPath, laneSubtrees, resolveToodoHome, type ToodoRoot, type Variable } from "../../../../../../server/src/home/root.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { hostCommands as parseHostCommands, type SecretCommand } from "../config.ts";
 import { validateFileKey } from "../lane-file-contract.ts";
@@ -106,7 +107,7 @@ export const DEFAULT_POLICY: RunnerPolicy = { agents: {}, allowedRoots: [], sand
 /** Rules beyond the protocol schema rules (which pass through under their own names, e.g. `unknown-field`). */
 export type PolicyRule =
   | "not-a-command" | "agent-profile" | "cwd-outside-roots" | "cwd-missing" | "sandbox-required" | "sandbox-unavailable" | "command-not-argv" | "jobs-denied"
-  | "grant-unknown" | "grant-unsandboxed" | "grant-path";
+  | "grant-unknown" | "grant-unsandboxed" | "grant-path" | "cwd-root-subtree" | "cwd-root-ancestor";
 
 export type CheckResult = { readonly ok: true; readonly command: AnySupervisorCommand } | { readonly ok: false; readonly rule: string; readonly detail: string };
 
@@ -136,13 +137,17 @@ const derivedRoots = (o: { readonly tmp: string; readonly home: string; readonly
  * scripts the host runs (a checkout) is refused at lane start (resolveGrants), where the filesystem is read.
  */
 export const grantPathRefusal = (
-  path: string, o: { readonly home: string; readonly runtimeDir?: string }, p: typeof posix = posix,
+  path: string, o: { readonly home: string; readonly runtimeDir?: string; readonly root?: LaneRoot }, p: typeof posix = posix,
 ): string | undefined => {
   if (!p.isAbsolute(path)) return "is not absolute";
   if (path.includes(":")) return "holds ':'";
   const full = p.resolve(path);
   if (underRoot(full, p.resolve(o.home), p)) return "covers the home directory";
-  const off = [p.join(o.home, ".dori"), p.join(o.home, ".config"), "/run/user", o.runtimeDir].filter((d): d is string => d !== undefined && d !== "");
+  // Inside the Toodo root only a directory under the lead's (laneSubtrees) may be granted; without the root (another
+  // platform's file) every name the root may have is refused.
+  const inside = o.root ? laneSubtrees(o.root.root).grant(inRootSpelling(o.root, full)).verdict === "allow" : false;
+  const roots = inside ? [] : [p.join(o.home, ".dori"), ...(o.root?.names ?? [p.join(o.home, ".toodo")])];
+  const off = [...roots, p.join(o.home, ".config"), "/run/user", o.runtimeDir].filter((d): d is string => d !== undefined && d !== "");
   for (const dir of off) {
     const d = p.resolve(dir);
     if (underRoot(d, full, p) || underRoot(full, d, p)) return `overlaps ${d}`;
@@ -159,6 +164,8 @@ export type ParsePolicyOptions = {
   readonly platform?: NodeJS.Platform;
   /** The runner's XDG_RUNTIME_DIR when set, refused in grants like /run/user (grantPathRefusal). */
   readonly runtimeDir?: string;
+  /** The runner's Toodo root, judging grants inside it (grantPathRefusal); absent: resolved from `home` on this platform. */
+  readonly root?: LaneRoot;
 };
 
 /**
@@ -168,6 +175,7 @@ export type ParsePolicyOptions = {
 export function parsePolicy(value: unknown, home: string = homedir(), tmp: string = tmpdir(), options: ParsePolicyOptions = {}): RunnerPolicy {
   if (!isRecord(value)) throw new Error("runner-config must be a JSON object");
   const p = runnerPaths(options.platform);
+  const root = options.root ?? (p === runnerPaths() ? laneRoot(home) : undefined);
   const known = new Set<string>(RUNNER_POLICY_KEYS);
   for (const key of Object.keys(value)) {
     if (Object.hasOwn(RETIRED_POLICY_KEYS, key)) options.warn?.(`RUNNER_CONFIG_KEY_IGNORED ${key}: ${RETIRED_POLICY_KEYS[key]}; remove it from runner-config.json (dori runner setup does)`);
@@ -224,7 +232,7 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
         if (!strings(raw)) throw new Error(`runner-config: grants.${name}.${kind} must be a string array`);
         return raw.map((path) => {
           const full = expandHome(path, home, p);
-          const why = grantPathRefusal(full, { home, ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}) }, p);
+          const why = grantPathRefusal(full, { home, ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}), ...(root ? { root } : {}) }, p);
           if (why) throw new Error(`runner-config: grants.${name}.${kind} ${path} ${why}`);
           return full;
         });
@@ -244,7 +252,7 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
   const explicit = (value.allowedRoots as string[] | undefined) ?? [];
   const base = explicit.length ? explicit : derivedRoots({ tmp, home, hasRepoRoots: reposRoot !== undefined || worktreeRoot !== undefined });
   const allowedRoots = [...base];
-  const lanes = p.join(options.runnerDir ?? p.join(home, ".dori", "runner"), RUNNER_PATHS.lanes);
+  const lanes = p.join(options.runnerDir ?? (root ? root.root.runner : p.join(home, ".dori", "runner")), RUNNER_PATHS.lanes);
   if (!allowedRoots.some((r) => underRoot(p.resolve(r), p.resolve(lanes), p))) allowedRoots.push(lanes);
   for (const root of [reposRoot, effectiveWorktreeRoot({ reposRoot, worktreeRoot }, options.platform)]) {
     if (root !== undefined && !allowedRoots.some((r) => p.resolve(r) === p.resolve(root))) allowedRoots.push(root);
@@ -300,7 +308,7 @@ export const runtimeDirOption = (): { readonly runtimeDir?: string } =>
  */
 export const resolveGrants = (
   policy: Pick<RunnerPolicy, "grants">, names: readonly string[],
-  o: { readonly home: string; readonly runtimeDir?: string; readonly realpath: (path: string) => string; readonly isCheckout: (path: string) => boolean },
+  o: { readonly home: string; readonly runtimeDir?: string; readonly root?: LaneRoot; readonly realpath: (path: string) => string; readonly isCheckout: (path: string) => boolean },
 ): { readonly write: string[]; readonly read: string[] } => {
   const write: string[] = [];
   const read: string[] = [];
@@ -326,13 +334,53 @@ const underRoot = (root: string, path: string, p: typeof posix = runnerPaths()):
 };
 
 /**
- * `cwd-missing` / `cwd-outside-roots` for `path` (absolute, resolving, under an allowed root), else undefined.
+ * A runner's Toodo root and every name that leads into it: the root as resolved, its real path, and ~/.dori when that is
+ * a link to it (an install moved to ~/.toodo keeps ~/.dori as one).
+ */
+export type LaneRoot = { readonly root: ToodoRoot; readonly names: readonly string[] };
+
+/** The Toodo root of the user whose home directory is `home` (resolveToodoHome, which throws TOODO_HOME_REFUSED). */
+export const laneRoot = (home: string = homedir(), variable?: Variable): LaneRoot => {
+  const root = resolveToodoHome(home, variable);
+  const legacy = join(home, ".dori");
+  const names = [root.root, root.real, ...(legacy !== root.root && canonicalPath(legacy) === root.real ? [legacy] : [])];
+  return { root, names: [...new Set(names)] };
+};
+
+/** `path` (absolute) spelled from the root's real path when it lies under one of the root's names, else normalized; no filesystem access. */
+export const inRootSpelling = (r: LaneRoot, path: string): string => {
+  const full = resolvePath(path);
+  const name = r.names.find((n) => underRoot(n, full));
+  return name === undefined ? full : join(r.root.real, relative(name, full));
+};
+
+/**
+ * Why lane `key` may not start in `cwd` (absolute, symlinks resolved), else undefined; the runner's final judgment of
+ * a `lane.start` and the lead's early refusal of a local --cwd. Inside the root only a worktree or the lane's own runner
+ * directory (laneSubtrees: `cwd-root-subtree`); the root's parent or any directory above it would open the whole root
+ * (`cwd-root-ancestor`). Anything else is left to the allowed roots.
+ */
+export const laneCwdRefusal = (r: LaneRoot, cwd: string, key: string): { readonly rule: PolicyRule; readonly detail: string } | undefined => {
+  const path = inRootSpelling(r, cwd);
+  const verdict = laneSubtrees(r.root).cwd(path, key).verdict;
+  if (verdict === "refuse") return { rule: "cwd-root-subtree", detail: path };
+  if (verdict === "outside" && r.names.some((name) => underRoot(path, name))) return { rule: "cwd-root-ancestor", detail: path };
+  return undefined;
+};
+
+type PathRefusal = { readonly rule: string; readonly detail: string };
+
+/**
+ * `cwd-missing` / `cwd-outside-roots` for `path` (absolute, resolving, under an allowed root), else its real path.
  * A lexical pre-check runs first: a path whose `path.resolve` form is under neither a root's normalized nor its
  * real form is refused with no filesystem access, because `realpath` on a macOS TCC-protected folder (~/Documents)
  * blocks the launchd-run runner instead of failing. Only a lexically admitted path is then realpath'd and re-checked
- * against the real roots, so a symlink inside a root that escapes it is still refused.
+ * against the real roots, so a symlink inside a root that escapes it is still refused. With `root`, a path through
+ * one of the root's names (`~/.dori/...` of a moved install) is first spelled from the root's real path (inRootSpelling).
  */
-const checkRootedPath = (policy: RunnerPolicy, path: string, realpath: (path: string) => string, missingOk = false): { readonly rule: string; readonly detail: string } | undefined => {
+const checkRootedPath = (
+  policy: RunnerPolicy, path: string, realpath: (path: string) => string, missingOk = false, root?: LaneRoot,
+): PathRefusal | { readonly real: string } => {
   if (!isAbsolute(path)) return { rule: "cwd-missing", detail: `${path} is not absolute` };
   // Roots are safe to resolve (the operator chose them); $TMPDIR-style roots resolve elsewhere (/var -> /private/var) and a path may use either form.
   const roots: string[] = [];
@@ -341,15 +389,15 @@ const checkRootedPath = (policy: RunnerPolicy, path: string, realpath: (path: st
     lexicalRoots.push(resolvePath(root));
     try { const real = realpath(root); roots.push(real); lexicalRoots.push(real); } catch { /* a root that does not exist admits nothing */ }
   }
-  const normalized = resolvePath(path);
-  if (!lexicalRoots.some((root) => underRoot(root, normalized))) return { rule: "cwd-outside-roots", detail: normalized };
+  const normalized = root ? inRootSpelling(root, path) : resolvePath(path);
+  if (!lexicalRoots.some((r) => underRoot(r, normalized))) return { rule: "cwd-outside-roots", detail: normalized };
   let resolved: string;
   try {
-    resolved = realpath(path);
+    resolved = realpath(normalized);
   } catch {
     if (!missingOk) return { rule: "cwd-missing", detail: path };
     // A path to be created (git worktree add): resolve its nearest existing ancestor and re-append the normalized rest.
-    let head = resolvePath(path);
+    let head = normalized;
     const tail: string[] = [];
     for (;;) {
       try { resolved = join(realpath(head), ...tail); break; } catch {
@@ -360,8 +408,8 @@ const checkRootedPath = (policy: RunnerPolicy, path: string, realpath: (path: st
       }
     }
   }
-  if (!roots.some((root) => underRoot(root, resolved))) return { rule: "cwd-outside-roots", detail: resolved };
-  return undefined;
+  if (!roots.some((r) => underRoot(r, resolved))) return { rule: "cwd-outside-roots", detail: resolved };
+  return { real: resolved };
 };
 
 /**
@@ -369,17 +417,22 @@ const checkRootedPath = (policy: RunnerPolicy, path: string, realpath: (path: st
  * `foreground_cwd`/`cwd`: `cwd-missing` / `cwd-outside-roots` (lexical pre-check without touching the path, then symlinks
  * resolved, path segments compared), else undefined.
  */
-export const checkCwd = (policy: RunnerPolicy, path: string, realpath: (path: string) => string): { readonly rule: string; readonly detail: string } | undefined =>
-  checkRootedPath(policy, path, realpath);
+export const checkCwd = (policy: RunnerPolicy, path: string, realpath: (path: string) => string): PathRefusal | undefined => {
+  const checked = checkRootedPath(policy, path, realpath);
+  return "rule" in checked ? checked : undefined;
+};
 
 /**
  * Checks a parsed supervisor command frame against the policy. `realpath` resolves symlinks and throws when the
  * path does not exist (as `fs.realpathSync` does). Every `cwd` (`lane.start`, `lane.adopt`, `job.run`,
  * `wait.check`) and `lane.git.root` must be absolute, resolve and lie under `allowedRoots`. A `lane.start` without
  * `cwd` gets its own `laneCwd(runnerDir, key)` before that check, which may not exist yet (the start creates it); the
- * returned command carries the filled `cwd`.
+ * returned command carries the filled `cwd`. A `lane.start`'s final cwd, given or filled, is then judged against the
+ * runner's Toodo root `root` (laneCwdRefusal).
  */
-export function checkCommand(policy: RunnerPolicy, command: unknown, realpath: (path: string) => string, runnerDir: string = defaultRunnerDir()): CheckResult {
+export function checkCommand(
+  policy: RunnerPolicy, command: unknown, realpath: (path: string) => string, runnerDir: string = defaultRunnerDir(), root: LaneRoot = laneRoot(),
+): CheckResult {
   const reject = (rule: string, detail: string): CheckResult => ({ ok: false, rule, detail });
   // A shell string is reported by its own rule rather than as a generic type error.
   if (isRecord(command) && command.type === "job.run" && isRecord(command.body) && command.body.command !== undefined) {
@@ -416,13 +469,15 @@ export function checkCommand(policy: RunnerPolicy, command: unknown, realpath: (
   }
   const paths = [body.cwd, frame.type === "lane.git" ? body.root : undefined].filter((p): p is string => typeof p === "string");
   for (const path of paths) {
-    const refused = checkRootedPath(policy, path, realpath, path === laneDir);
+    const checked = checkRootedPath(policy, path, realpath, path === laneDir, root);
+    if ("rule" in checked) return reject(checked.rule, checked.detail);
+    const refused = frame.type === "lane.start" ? laneCwdRefusal(root, checked.real, frame.body.key) : undefined;
     if (refused) return reject(refused.rule, refused.detail);
   }
   // A lane.git path is under the allowed roots too; worktree-add's does not exist yet.
   if (frame.type === "lane.git" && typeof body.path === "string") {
-    const refused = checkRootedPath(policy, body.path, realpath, body.op === "worktree-add");
-    if (refused) return reject(refused.rule, refused.detail);
+    const checked = checkRootedPath(policy, body.path, realpath, body.op === "worktree-add", root);
+    if ("rule" in checked) return reject(checked.rule, checked.detail);
   }
   return { ok: true, command: frame };
 }

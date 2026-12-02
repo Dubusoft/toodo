@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { lstat, mkdir, readdir, readlink, realpath, rename, rm, rmdir, unlink } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
+import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import type { Lane } from "../registry.ts";
 import type { Runner } from "../run.ts";
 import { sweepArtifacts } from "./cleanup-artifacts.ts";
@@ -171,16 +172,18 @@ export const cleanupPaths = (os: string, env: Readonly<Record<string, string | u
     ? [env.TEMP || env.TMP || path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "Temp")]
     : [...(os === "darwin" && env.TMPDIR ? [env.TMPDIR] : []), "/tmp"];
   const unique = [...new Set(temps.filter((t) => path.isAbsolute(t)).map((t) => stripSlash(path.normalize(t), path)))];
+  // The Toodo root by this host's rules (TOODO_HOME from `env`); another platform's paths keep the name from before the move.
+  const root = os === process.platform ? resolveToodoHome(home, (name) => env[name]).root : path.join(home, ".dori");
   return {
     os, home, omoTmp,
     laneSandbox: path.join(omoTmp, "lane-sandbox"),
     sessions: path.join(omoAgent, "sessions"),
     sessionsArchive: path.join(omoAgent, "sessions-archive"),
     memoryAgents: path.join(home, ".omo", "memory", "agents"),
-    evidence: path.join(home, ".dori", "runner", "evidence"),
+    evidence: path.join(root, "runner", "evidence"),
     temps: unique,
     ...(os === "linux" ? { varTmp: "/var/tmp" } : {}),
-    secrets: [path.join(home, ".dori", "secrets"), path.join(home, ".secrets")],
+    secrets: [...new Set([path.join(root, "secrets"), path.join(home, ".dori", "secrets"), path.join(home, ".secrets")])],
   };
 };
 

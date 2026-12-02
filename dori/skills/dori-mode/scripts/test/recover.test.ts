@@ -107,6 +107,23 @@ test.each(["recover", "start"])("a timed-out %s proposal is retired by its faile
   expect(opsOf(world, "recover")).toHaveLength(1);
 });
 
+test.each([
+  ["the directory its runner made", { cwd: "/runner/lanes/recover-lane", cwdOrigin: "runner" as const }, undefined],
+  ["the lead's cwd of a record from before cwdOrigin", { cwd: "/repo" }, undefined],
+  ["a --cwd it was launched with", { cwdOrigin: "explicit" as const }, "state"],
+  ["another cwd of a record from before cwdOrigin", {}, "state"],
+])("10 a lane started again from its brief in %s sends a cwd only when one was given", async (_name, fields, want) => {
+  const { deps, lane, world } = await fixture();
+  expect(deps.config.leadCwd).toBe("/repo");
+  await deps.registry.patch(lane.key, { runner: "local", ...fields });
+  const ops: LaneOps = { ...deps.ops, recover: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", "RUNNER_LANE_UNKNOWN recover-lane"); } };
+  await recoverLanes({ ...deps, ops }, lane.key);
+  const sent = opsOf(world, "start")[0]?.args as Record<string, unknown> | undefined;
+  expect(sent?.key).toBe(lane.key);
+  if (want === undefined) expect(sent !== undefined && "cwd" in sent).toBe(false);
+  else expect(sent?.cwd).toBe(state.dir);
+});
+
 test.each(["autoClose: lead\nissue: changed/repo#2", "autoClose: invalid\nissue: invalid"])("relaunch retains stored policy despite edited declarations: %s", async (body) => {
   const { deps, lane } = await fixture();
   const existing = { ...lane, runner: "local", autoClose: "machine" as const, ghIssue: "a/b#1", fileRun: { id: "00000000-0000-4000-8000-0000000000aa", requiredReport: true } };

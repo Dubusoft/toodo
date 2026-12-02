@@ -1,13 +1,14 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync, type Stats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { writeFileAtomic } from "../setup.ts";
 import { tryStateLock } from "../state-lock.ts";
 import { currentUserSid, evaluateSddl, IO_REPARSE_TAG_AF_UNIX, readSddl, type AclInfo } from "./win-acl.ts";
 import { LANE_KEY } from "../registry.ts";
 
 /**
- * The runner directory and its safety rules. The directory (default `~/.dori/runner`) and every directory under it
+ * The runner directory and its safety rules. The directory (default `runner/` in the Toodo root) and every directory under it
  * are 0700, every file is 0600 (under `bin/` and `bun/`, where `dori runner install` puts the runner's wrapper and
  * bun, any mode that only the owner can write, such as a release's 0755 bun), nothing in it is a symlink, and
  * everything is owned by the runner's user. A runner that finds otherwise at start writes
@@ -56,8 +57,11 @@ export const holdServeLock = (dir: string): (() => void) | undefined => {
   return tryStateLock(path);
 };
 
-/** `~/.dori/runner` under `home`; every runner module takes the directory as an argument and defaults to this. */
-export const defaultRunnerDir = (home: string = homedir()): string => join(home, ".dori", "runner");
+/**
+ * `runner/` in the Toodo root of `home` (resolveToodoHome: `~/.dori/runner` on an install from before the move); every
+ * runner module takes the directory as an argument and defaults to this.
+ */
+export const defaultRunnerDir = (home: string = homedir()): string => resolveToodoHome(home).runner;
 
 export type UnsafeReason = "symlink" | "mode" | "owner" | "not-directory" | "not-file" | "acl" | "remote";
 

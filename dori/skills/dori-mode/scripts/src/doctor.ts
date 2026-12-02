@@ -24,6 +24,7 @@ import { type Clock, realClock, type Runner, run } from "./run.ts";
 import { LEGACY_PRESENCE, unitState } from "./status.ts";
 import { openOperations } from "./operations.ts";
 import { checkRunnerDir, defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
+import { resolveToodoHome, ToodoHomeRefused } from "../../../../../server/src/home/root.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
@@ -619,8 +620,23 @@ export const secretStoreChecks = async (d: Pick<DoctorDeps, "config" | "home" | 
   return [ok(id, entries.length ? `${entries.length} secrets` : "no secrets stored")];
 };
 
+/**
+ * The Toodo root this host resolves (TOODO_HOME, DORI_HOME, ~/.toodo with its layout marker, ~/.dori, ~/.toodo) and the
+ * step that chose it; a root the resolver refuses fails, naming why.
+ */
+const toodoRoot = (d: Pick<DoctorDeps, "home" | "env">): Check => {
+  try {
+    const env = d.env ?? process.env;
+    const root = resolveToodoHome(d.home, (name) => env[name]);
+    return ok("toodo root", `${root.root} (${root.source}${root.unified ? ", layout marker" : ""})`);
+  } catch (e) {
+    if (!(e instanceof ToodoHomeRefused)) throw e;
+    return fail("toodo root", e.message, "point TOODO_HOME at a directory of its own under the home directory, outside the caches and temp dirs");
+  }
+};
+
 export const runDoctor = async (d: DoctorDeps): Promise<Check[]> => {
-  return (await Promise.all([units(d), hc(d), paths(d), config(d), Promise.resolve(configSources(d)), toodoChatCheck(d), Promise.resolve(heartbeat(d)), Promise.resolve(issues(d)), Promise.resolve(leadWakes(d)), Promise.resolve(memory(d)), tools(d), recovery(d), Promise.resolve(runnerChecks(d)), sandbox(d), Promise.resolve(homeEntries(d)), secretStoreChecks(d)])).flat();
+  return (await Promise.all([Promise.resolve(toodoRoot(d)), units(d), hc(d), paths(d), config(d), Promise.resolve(configSources(d)), toodoChatCheck(d), Promise.resolve(heartbeat(d)), Promise.resolve(issues(d)), Promise.resolve(leadWakes(d)), Promise.resolve(memory(d)), tools(d), recovery(d), Promise.resolve(runnerChecks(d)), sandbox(d), Promise.resolve(homeEntries(d)), secretStoreChecks(d)])).flat();
 };
 
 export const doctorExit = (checks: readonly Check[]): number => (checks.some((c) => c.level === "FAIL") ? 1 : 0);

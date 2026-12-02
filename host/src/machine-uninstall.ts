@@ -17,6 +17,7 @@
 import { existsSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import { resolveToodoHome } from "../../server/src/home/root.ts";
 import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
 import type { Deps } from "./install.ts";
 
@@ -25,14 +26,17 @@ export const RUNNER_UNIT = "dori-runner.service";
 export const RUNNER_LAUNCHD_LABEL = "com.dori.runner";
 /** The one-shot launchd job of Dori's automatic update on macOS (auto-update.ts AUTO_UPDATE_UNIT); it stays loaded once run. */
 const AUTO_UPDATE_JOB = "dori-auto-update";
-/** The runner's own command of a worker install, relative to the home directory (runner/install.ts). */
-const WORKER_RUNNER = join(".dori", "runner", "bin", "dori.js");
+/** The runner's own command of a worker install, under its runner directory (runner/install.ts). */
+const WORKER_RUNNER = join("bin", "dori.js");
+/** The same command as an hc terminal runs it, relative to the home directory, under either name of the Toodo root. */
+const WORKER_RUNNER_RELATIVE = /(^|\s)\.(dori|toodo)\/runner\/bin\/dori\.js runner serve/;
 /** The supervisor's records of runners on other machines (runner/machines.ts, runner/endpoints.ts); `local` is its own. */
 const REMOTE_RUNNER_FILES = ["runner-machines.json", "runner-endpoints.json"];
 const LOCAL_RUNNER = "local";
 const STOP_TRIES = 50;
 
-export const runnerDir = (home: string): string => join(home, ".dori", "runner");
+/** `runner/` in the Toodo root of `home` (resolveToodoHome: ~/.dori/runner on an install from before the move). */
+export const runnerDir = (home: string): string => resolveToodoHome(home).runner;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -111,8 +115,8 @@ export const leftovers = async (d: Deps, home: string, lib: string): Promise<{ r
   for (const proc of await processes(d)) {
     if (proc.pid === process.pid) continue;
     if (proc.args.includes(`${lib}/`)) found.push(proc);
-    else if (proc.args.includes(`${join(home, WORKER_RUNNER)} runner serve`)) found.push(proc);
-    else if (new RegExp(`(^|\\s)${WORKER_RUNNER.replace(/\./g, "\\.")} runner serve`).test(proc.args) && homes.includes((await cwdOf(d, proc.pid)) ?? "")) found.push(proc);
+    else if (proc.args.includes(`${join(runnerDir(home), WORKER_RUNNER)} runner serve`)) found.push(proc);
+    else if (WORKER_RUNNER_RELATIVE.test(proc.args) && homes.includes((await cwdOf(d, proc.pid)) ?? "")) found.push(proc);
   }
   return found;
 };
@@ -150,7 +154,7 @@ export const removeWorkerRunner = async (d: Deps, home: string, unitDir: string,
   const dir = runnerDir(home);
   const unit = join(unitDir, RUNNER_UNIT);
   const plist = join(agentDir, `${RUNNER_LAUNCHD_LABEL}.plist`);
-  if (![unit, plist, join(home, WORKER_RUNNER)].some((path) => existsSync(path))) return { removed, problems };
+  if (![unit, plist, join(dir, WORKER_RUNNER)].some((path) => existsSync(path))) return { removed, problems };
   d.log("Removing the Dori runner installed on this machine");
   if (existsSync(unit)) {
     await d.run(["systemctl", "--user", "disable", "--now", RUNNER_UNIT]);
@@ -178,14 +182,15 @@ export const unloadUpdateJob = async (d: Deps): Promise<void> => {
   if (d.platform === "darwin") for (const domain of [`gui/${d.uid}`, `user/${d.uid}`]) await d.run(["launchctl", "bootout", `${domain}/${AUTO_UPDATE_JOB}`]);
 };
 
-/** Dori's state directory: config.json's `stateDir` (`~` for the home directory), else ~/.dori/state. */
+/** Dori's state directory: config.json's `stateDir` (`~` for the home directory), else `state/` in the Toodo root. */
 const stateDir = (home: string): string => {
-  const config = join(home, ".dori", "config.json");
+  const root = resolveToodoHome(home);
+  const config = root.config;
   try {
     const value = (JSON.parse(readFileSync(config, "utf8")) as { stateDir?: unknown }).stateDir;
     if (typeof value === "string" && value !== "") return value.startsWith("~/") ? join(home, value.slice(2)) : value === "~" ? home : value;
   } catch { /* no config, or not JSON: the default */ }
-  return join(home, ".dori", "state");
+  return root.state;
 };
 
 /** The labels of the runners this machine's supervisor installed on other machines, from Dori's state. */
