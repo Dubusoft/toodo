@@ -70,6 +70,11 @@ export function formatRemaining(at: Timestamp, now: Timestamp = Date.now() / 100
   return units.years(Math.floor(days / 365));
 }
 
+/** The day and time of `at` without the year or seconds ("Dec 2, 16:00"), for a moment a few days away at most. */
+export function formatClock(at: Timestamp, locale: Locale = "en"): string {
+  return new Date(at * 1000).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: displayTimeZone });
+}
+
 /** The full local date and time of `at` without seconds, for tooltips and detail views. */
 export function formatFull(at: Timestamp, locale: Locale = "en"): string {
   return new Date(at * 1000).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone });

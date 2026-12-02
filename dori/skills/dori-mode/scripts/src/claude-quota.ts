@@ -93,23 +93,25 @@ export const classifyClaude = (results: readonly QuotaResult[], at: number, prov
 export const skippedText = (skipped: readonly ClaudeSkip[]): string => skipped.map((s) => `${s.name} (${s.reason})`).join(", ");
 
 /**
- * Time left until a reset, as the quota block shows it: whole days plus whole hours ("2d 6h", days alone when no hour
- * remains) from 24h up, half-hours below 24h, whole minutes below 1h. Every step rounds down.
+ * Time left until a reset, counted the way the Usage panel counts it (src/locales/en/settings.ts), so both show the
+ * same figure: the two largest whole units ("2d 6h", "3h 20m", "45m"), rounded down, and "now" in the last minute.
  */
 export const resetIn = (resetAt: number, now: number): string => {
-  if (resetAt - now <= 0) return "now";
   const totalMinutes = Math.floor((resetAt - now) / 60_000);
-  if (totalMinutes < 60) return `${totalMinutes}m`;
+  if (totalMinutes < 1) return "now";
   const days = Math.floor(totalMinutes / 1440);
-  if (days > 0) {
-    const hours = Math.floor((totalMinutes % 1440) / 60);
-    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  }
-  return `${Math.floor(totalMinutes / 30) / 2}h`;
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  return `${minutes}m`;
 };
 
-const windowText = (name: string, w: ClaudeWindow, now: number, timeZone: string | undefined): string =>
-  `${name} ${w.usedPct}% used${w.resetAt !== undefined ? ` (resets in ${resetIn(w.resetAt, now)}, ${displayTime(w.resetAt, timeZone, "short")})` : ""}`;
+const windowText = (name: string, w: ClaudeWindow, now: number, timeZone: string | undefined): string => {
+  if (w.resetAt === undefined) return `${name} ${w.usedPct}% used`;
+  const left = resetIn(w.resetAt, now);
+  return `${name} ${w.usedPct}% used (resets ${left === "now" ? "now" : `in ${left}`}, ${displayTime(w.resetAt, timeZone, "short")})`;
+};
 
 /** One line: "QUOTA | Claude default: 5h 85% used (resets in 3h, ...), 7d 40% used | login-2: 7d 10% used". Usage only, no verdict. */
 export const usageLine = (usage: ClaudeUsage, timeZone?: string): string =>

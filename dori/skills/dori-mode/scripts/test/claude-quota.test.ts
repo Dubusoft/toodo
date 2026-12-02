@@ -32,8 +32,8 @@ test("the quota text is pi-quota's own block with no QUOTA line, with or without
 test("the dori quota line names every account with each window's usage and reset time, and no gate verdict", async () => {
   const read = await readUsage(lookupOf(claude(15, 50, { account: "a" }), { kind: "success", provider: "anthropic", account: "b", windows: [{ label: "Weekly", remainingPercent: 90 }] }), NOW, AbortSignal.timeout(5_000));
   expect(read.text).toBe("pi-quota text");
-  expect(usageLine(read.usage ?? { at: NOW, accounts: [] }, "Asia/Seoul")).toBe("QUOTA | Claude a: 5h 85% used (resets in 3h, 10-22 15:10 KST), 7d 50% used (resets in 1d 10h, 10-23 22:00 KST) | b: 7d 10% used");
-  expect(usageLine(read.usage ?? { at: NOW, accounts: [] })).toContain("(resets in 3h, 10-22 06:10 UTC)");
+  expect(usageLine(read.usage ?? { at: NOW, accounts: [] }, "Asia/Seoul")).toBe("QUOTA | Claude a: 5h 85% used (resets in 3h 10m, 10-22 15:10 KST), 7d 50% used (resets in 1d 10h, 10-23 22:00 KST) | b: 7d 10% used");
+  expect(usageLine(read.usage ?? { at: NOW, accounts: [] })).toContain("(resets in 3h 10m, 10-22 06:10 UTC)");
   expect(await readUsage(lookupOf(openai), NOW, AbortSignal.timeout(5_000))).toEqual({ text: "pi-quota text", skipped: [] });
   expect(NO_CLAUDE).toBe("QUOTA | no Claude subscription usage reported");
 });
@@ -62,15 +62,15 @@ test("omo's records become one quota result per account under its quota provider
   expect(classifyClaude(results, NOW).skipped).toEqual([{ name: "b", reason: "auth stale - run /login" }]);
 });
 
-test("the quota block is the one pi-quota printed for the same windows", () => {
+test("the quota block draws a bar per window with the time left to its reset, right-aligned", () => {
   const now = Date.parse("2026-11-30T02:10:00.000Z");
   expect(quotaText(quotaResultsOf(OMO_RECORDS.slice(1, 3)), now)).toBe([
     "   [OpenAI: default]",
-    "     Weekly               5.5h",
+    "     Weekly             5h 33m",
     "     ███████████████████████░░ 91%",
     "",
     "   [OpenAI: login-2]",
-    "     Five-hour            2.5h",
+    "     Five-hour          2h 48m",
     "     ████████████░░░░░░░░░░░░░ 47%",
     "     Weekly             6d 21h",
     "     ███████████████████████░░ 92%",
@@ -78,11 +78,18 @@ test("the quota block is the one pi-quota printed for the same windows", () => {
   expect(quotaText([{ kind: "unavailable", provider: "claude-sdk-oauth", reason: "auth stale - run /login" }], now)).toBe("   [Claude SDK]: auth stale - run /login");
 });
 
-test("the time to a reset reads like pi-quota: days plus whole hours from 24h, half-hours below, minutes below 1h", () => {
+test("the time to a reset counts like the Usage panel: the two largest whole units, and now in the last minute", () => {
   const H = 3_600_000;
   expect(resetIn(NOW + 54 * H + 59 * 60_000, NOW)).toBe("2d 6h");
   expect(resetIn(NOW + 48 * H + 59 * 60_000, NOW)).toBe("2d");
-  expect(resetIn(NOW + 23 * H + 59 * 60_000, NOW)).toBe("23.5h");
+  expect(resetIn(NOW + 23 * H + 59 * 60_000, NOW)).toBe("23h 59m");
+  expect(resetIn(NOW + 4 * H + 30_000, NOW)).toBe("4h");
   expect(resetIn(NOW + 59 * 60_000, NOW)).toBe("59m");
-  expect(resetIn(NOW, NOW)).toBe("now");
+  expect(resetIn(NOW + 59_000, NOW)).toBe("now");
+  expect(resetIn(NOW - 60_000, NOW)).toBe("now");
+});
+
+test("the dori quota line says a window resets now in its last minute, not in 0m", () => {
+  const usage = { at: RESET_5H - 30_000, accounts: [{ name: "a", fiveHour: { usedPct: 100, resetAt: RESET_5H } }] };
+  expect(usageLine(usage, "Asia/Seoul")).toBe("QUOTA | Claude a: 5h 100% used (resets now, 10-22 15:10 KST)");
 });

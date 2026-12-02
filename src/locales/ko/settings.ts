@@ -615,7 +615,7 @@ export const settings: Partial<Messages["settings"]> = {
     fiveHour: "5시간 한도",
     weekly: "주간 한도",
     used: (percent: number) => `${percent}% 사용`,
-    resetsIn: (left) => (spanText(left) === null ? "곧 초기화" : `${spanText(left)} 후 초기화`),
+    resetsIn: (left, at) => (spanText(left) === null ? `곧 초기화 (${at})` : `${spanText(left)} 후 초기화 (${at})`),
     rateLimited: (left) => `요청 제한 중, ${spanText(left) ?? "잠시"} 후 다시 확인`,
     staleRead: (age: string) => `마지막 정상 읽기 ${age} 전`,
     readAgo: (age: string) => `${age} 전에 읽음`,

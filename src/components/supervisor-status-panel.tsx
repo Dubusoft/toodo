@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Card } from "@astryxdesign/core/Card";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
-import { useMessages } from "@/lib/i18n";
+import { useI18n, useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
 import type { SupervisorLane, SupervisorQuotaAccount, SupervisorQuotaWindow, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { formatClock } from "@/lib/timeline";
 import { useSupervisorNotice } from "@/web/host-status";
 import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
@@ -42,7 +43,8 @@ function until(ms: number): { days: number; hours: number; minutes: number } {
 }
 
 function QuotaWindow({ name, window, now }: { name: string; window: SupervisorQuotaWindow; now: number }) {
-  const t = useMessages().settings.supervisorPanel;
+  const { locale, m } = useI18n();
+  const t = m.settings.supervisorPanel;
   const high = window.usedPct >= HIGH_USAGE_PCT;
   const label = window.window === "5h" ? t.fiveHour : t.weekly;
   return (
@@ -52,7 +54,7 @@ function QuotaWindow({ name, window, now }: { name: string; window: SupervisorQu
         <span className={high ? "font-semibold tabular-nums text-destructive" : "font-medium tabular-nums"}>{t.used(window.usedPct)}</span>
       </div>
       <ProgressBar label={`${name} ${label}`} isLabelHidden value={window.usedPct} variant={high ? "error" : "accent"} />
-      {window.resetAt !== null && <span className="text-xs text-muted-foreground">{t.resetsIn(until(window.resetAt - now))}</span>}
+      {window.resetAt !== null && <span className="text-xs text-muted-foreground">{t.resetsIn(until(window.resetAt - now), formatClock(window.resetAt / 1000, locale))}</span>}
     </div>
   );
 }
