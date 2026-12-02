@@ -58,7 +58,7 @@ export function TaskThreads({ task }: { task: Task }) {
                     place={{ thread: thread.id }}
                     label={name}
                     open={thread.status === "open" && !finished}
-                    onMention={finished && mentionInChannel !== null ? () => mentionInChannel(task.id) : undefined}
+                    onMention={finished && mentionInChannel !== null ? (channel) => mentionInChannel(task.id, channel) : undefined}
                   />
                 </div>
               )}

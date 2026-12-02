@@ -33,7 +33,7 @@ import { SettingsDialog, type SettingsSection } from "@/components/settings-dial
 import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList } from "@/components/workspace-list";
-import type { Task, TaskId, WorkspaceId } from "@/lib/bindings";
+import type { ChatChannelId, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
@@ -174,8 +174,8 @@ export default function App() {
   const serverDown = useServerDown();
   const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() => chatTargetAt(location.search));
   // A finished task's thread in its details follows the task up in the channel, as in the chat.
-  const mentionInChannel = (id: TaskId) => {
-    setChatTarget({ mention: id });
+  const mentionInChannel = (id: TaskId, channel: ChatChannelId) => {
+    setChatTarget({ mention: id, channel });
     setChatOpen(true);
   };
   useEffect(
