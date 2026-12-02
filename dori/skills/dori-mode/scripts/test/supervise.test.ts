@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -28,7 +28,7 @@ import { TransientSuperviseError } from "../src/supervise-journal.ts";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
-const fixture = (extra: Record<string, unknown> = {}) => {
+const fixture = (extra: Record<string, unknown> = {}, runningLead: { readonly paneCwd?: string; readonly pwd?: string; readonly cwd?: string } = {}) => {
   const state = withState();
   cleanups.push(state.done);
   // The evidence deadline is measured on this clock, so a sleep must move it forward.
@@ -58,12 +58,12 @@ const fixture = (extra: Record<string, unknown> = {}) => {
   const world = newWorld();
   const session = "11111111-1111-4111-8111-111111111111";
   const config = { sessionsDir: join(state.dir, "sessions"), leadCwd: "/repo", ...extra };
-  const dir = sessionDirFor(config.sessionsDir, "/repo");
+  const dir = sessionDirFor(config.sessionsDir, runningLead.paneCwd ?? "/repo");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `2027-01-15T08-00-00-000Z_${session}.jsonl`);
   writeFileSync(file, "{}\n");
   utimesSync(file, clock.now() / 1000, clock.now() / 1000);
-  const pane = { pane_id: "hc:t1", workspace_id: "", cwd: "/repo", agent: "omo", agent_status: "idle", revision: 0 };
+  const pane = { pane_id: "hc:t1", workspace_id: "", cwd: runningLead.paneCwd ?? "/repo", agent: "omo", agent_status: "idle", revision: 0 };
   world.panes.push(pane);
   let active = session;
   let launchedId = session;
@@ -84,7 +84,10 @@ const fixture = (extra: Record<string, unknown> = {}) => {
     const ok = (out = "") => ({ code: 0, out, err: "" });
     if (argv[0] === "omo" && argv[1] === "auth") return { code: 1, out: auth[argv[argv.indexOf("--provider") + 1] ?? ""] ?? "", err: "" };
     if (argv[0] === "ps" && argv[1] === "-A") return ok(pid ? `${pid} 10 /usr/bin/omo --session-id ${launchedId}\n102 ${pid} tail -F events\n103 1 tail -F orphan\n104 1 other-agent\n10 1 /bin/bash` : "");
-    if (argv[0] === "ps" && argv[1] === "eww") return ok(argv.at(-1) === "103" ? `tail -F orphan PI_SESSION_ID=${session}` : "PI_SESSION_ID=other");
+    if (argv[0] === "ps" && argv[1] === "eww") {
+      if (argv.at(-1) === "101" && runningLead.pwd) return ok(`omo --session-id ${launchedId} PWD=${runningLead.pwd} SHELL=/bin/bash`);
+      return ok(argv.at(-1) === "103" ? `tail -F orphan PI_SESSION_ID=${session}` : "PI_SESSION_ID=other");
+    }
     if (argv[0] === "kill") {
       if (argv[2] === String(pid)) { pid = 0; pane.agent = ""; pane.agent_status = ""; }
       return ok();
@@ -106,7 +109,7 @@ const fixture = (extra: Record<string, unknown> = {}) => {
       return ok(JSON.stringify({
         address: addr, state: "live", cwd: at.cwd, created_ms: 1, pid: 10,
         status: at.agent ? { app: at.agent, state } : null,
-        foreground: lead && pid ? { pid, argv: ["omo", "--session-id", launchedId] } : null,
+        foreground: lead && pid ? { pid, argv: ["omo", "--session-id", launchedId], cwd: pid === 101 ? runningLead.cwd : undefined } : null,
       }));
     }
     waiting = false;
@@ -137,9 +140,10 @@ const fixture = (extra: Record<string, unknown> = {}) => {
       launchedId = active;
       pid = 201;
       // A healthy omo writes its holder pid file at once; a hung cold start only creates the empty directory.
-      mkdirSync(join(dir, "session-holders", active), { recursive: true });
+      const launchDir = sessionDirFor(config.sessionsDir, deps.config.leadCwd);
+      mkdirSync(join(launchDir, "session-holders", active), { recursive: true });
       if (hangs > 0) hangs--;
-      else writeFileSync(join(dir, "session-holders", active, `${pid}.json`), "{}");
+      else writeFileSync(join(launchDir, "session-holders", active, `${pid}.json`), "{}");
       pane.agent = "omo";
       pane.agent_status = "idle";
       waiting = true;
@@ -754,6 +758,44 @@ test.each(["idle", "done"])("an %s cold lead switches session, model and thinkin
   supervisor.enqueue("after", "INBOUND after");
   await supervisor.flush();
   expect(restartStarts(f)).toHaveLength(1);
+});
+
+test.each(["request", "context cap", "stale cache"])("a restart due to %s relaunches a lead in a different cwd", async (trigger) => {
+  const f = fixture({}, { pwd: "/old repo", cwd: "/old repo" });
+  const supervisor = new Supervisor(f.deps);
+  if (trigger === "request") requestLeadRestart(f.deps.config, f.clock.now());
+  else {
+    if (trigger === "context cap") appendFileSync(f.file, `${JSON.stringify({ message: { usage: { totalTokens: 1_000_000 } } })}\n`);
+    else f.cold();
+    supervisor.enqueue("moved", "INBOUND moved");
+  }
+  const lines = await quiet(() => supervisor.flush());
+  expect(restartStarts(f).map((call) => isLaunch(call) ? call[5]?.split(" && ")[0] : call[5])).toEqual(["cd /repo"]);
+  expect(lines.filter((line) => line.startsWith("LEAD_CWD_MOVED "))).toEqual([
+    expect.stringContaining("hc:t1 lead runs in /old repo, leadCwd is /repo"),
+  ]);
+  expect(lines).toContain(`LEAD_RESTARTED hc:t1 ${f.session()}`);
+});
+
+test.each(["renamed alias", "retargeted alias", "unchanged alias"])("lead restart respects cwd for a %s", async (scenario) => {
+  const state = withState();
+  cleanups.push(state.done);
+  const physical = join(state.dir, "physical");
+  const old = join(state.dir, "lead");
+  const next = join(state.dir, "new-lead");
+  mkdirSync(physical);
+  mkdirSync(next);
+  const physicalCwd = realpathSync(physical);
+  symlinkSync(scenario === "retargeted alias" ? next : physical, old);
+  const leadCwd = scenario === "renamed alias" ? physical : old;
+  const f = fixture({ leadCwd }, { paneCwd: old, pwd: old, cwd: physicalCwd });
+  const supervisor = new Supervisor(f.deps);
+  requestLeadRestart(f.deps.config, f.clock.now());
+  const lines = await quiet(() => supervisor.flush());
+  const moved = scenario !== "unchanged alias";
+  expect(restartStarts(f).map((call) => isLaunch(call) ? call[5]?.split(" && ")[0] : call[5])).toEqual([moved ? `cd ${leadCwd}` : "/new"]);
+  expect(lines.filter((line) => line.startsWith("LEAD_CWD_MOVED "))).toHaveLength(moved ? 1 : 0);
+  expect(lines).toContain(`LEAD_RESTARTED hc:t1 ${f.session()}`);
 });
 
 test("a soft restart without a new session file falls back to a process launch", async () => {

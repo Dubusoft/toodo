@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -10,7 +10,7 @@ import { eventClass } from "./event-policy.ts";
 import { paneRow, type Pane, quoteForPane, readScreen } from "./panes.ts";
 import type { Runner } from "./run.ts";
 import { readCarried, writeCarried } from "./inbox.ts";
-import { procTable, resolveSession, sessionDirFor } from "./session-id.ts";
+import { processPwd, procTable, resolveSession, sessionDirFor } from "./session-id.ts";
 import { completeLeadRestart } from "./lead-restart.ts";
 import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
@@ -30,6 +30,13 @@ export const LEAD_SKILL = fileURLToPath(new URL("../../SKILL.md", import.meta.ur
 
 const heldLine = (queue: ReturnType<typeof launchQueue>): string =>
   `LAUNCH_QUEUE held launches are still waiting; start each after dori can-launch says CAN_LAUNCH${launchQueueText(queue)}`;
+
+/** hc reports the foreground's physical cwd; resolve the configured path to compare it, even if it is a symlink. */
+const samePhysicalCwd = (physical: string, configured: string): boolean => {
+  if (physical === configured) return true;
+  try { return realpathSync(configured) === physical; }
+  catch (e) { if (e instanceof Error && "code" in e) return false; throw e; }
+};
 
 /** How much of the lead's session file is read from its end to find an open tool call. */
 const SESSION_TAIL_BYTES = 256 * 1024;
@@ -444,7 +451,8 @@ export class LeadLifecycle {
 
   /**
    * Starts a soft restart when the lead is idle: the reused lead gets /new instead of a process restart. Returns the
-   * soft:<old session> restart and when it began, or the restart unchanged when the lead is busy or unidentified.
+   * soft:<old session> restart and when it began, or the restart unchanged when the lead is busy, unidentified,
+   * or running in a different cwd.
    */
   private async beginSoft(restart: Restart): Promise<{ readonly restart: Restart; readonly startedAt?: number }> {
     const { deps } = this;
@@ -452,8 +460,20 @@ export class LeadLifecycle {
     const pane = await paneRow(deps.run, deps.config.leadPane);
     if (!pane || !idle(pane)) return { restart };
     const hit = await resolveSession(deps.config.leadPane, pane.cwd ?? deps.config.leadCwd, await procTable(deps.run), { run: deps.run, sessionsDir: deps.tunables.sessionsDir });
+    if (!hit.pid) return { restart };
+    const pwd = await processPwd(deps.run, hit.pid);
     const latest = await paneRow(deps.run, deps.config.leadPane);
-    if (!hit.pid || !idle(latest)) return { restart };
+    if (!idle(latest)) return { restart };
+    const { leadCwd, leadPane } = deps.config;
+    const foreground = latest?.foregroundCwd;
+    const physical = foreground?.pid === hit.pid ? foreground.path : undefined;
+    // pane.cwd is the terminal's launch directory. The lead's PWD preserves the spelling that omo uses for identity,
+    // while the foreground cwd catches a changed symlink target (or a chdir) even if PWD still matches.
+    const moved = pwd && pwd !== leadCwd ? pwd : physical && !samePhysicalCwd(physical, leadCwd) ? physical : undefined;
+    if (moved) {
+      console.log(`LEAD_CWD_MOVED ${leadPane} lead runs in ${moved}, leadCwd is ${leadCwd}; process restart instead of a soft restart`);
+      return { restart };
+    }
     const old = (await this.sessionFile(pane.cwd ?? deps.config.leadCwd)).id || hit.id;
     if (restart.request) this.journal = { ...this.journal, models: restart.request.models };
     const startedAt = deps.clock.now();
