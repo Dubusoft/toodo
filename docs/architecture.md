@@ -266,6 +266,9 @@ as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain
 - The web app reads and changes notes with `list_sticky_notes`, `create_sticky_note`,
   `update_sticky_note`, and `remove_sticky_note`; each change is announced as
   `sticky-notes-changed`.
+- The lead takes, asks about, and closes notes with MCP tools only local agents reach
+  (`take_sticky_notes`, `create_thread` with `sticky_note_id`, `close_sticky_note`; see
+  [Sticky Notes in docs/server.md](server.md#sticky-notes)).
 - Removing a workspace, a thread, or a task keeps the note: its workspace or thread becomes
   unset, and a purged task drops off its list.
 - A merge import leaves the other server's notes out; the tasks they became come over as

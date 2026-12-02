@@ -315,9 +315,48 @@ export const listThreads = struct("ListThreads", {
   task_id: optional(i64),
 });
 
-export const createThread = struct("CreateThread", {
+const threadFields = struct("CreateThread", {
   title: required(string),
-  task_id: required(i64),
+  task_id: optional(i64),
+  sticky_note_id: optional(i64),
+});
+
+/** A title and exactly one of `task_id`, for the thread a task follows, and
+ * `sticky_note_id`, for a thread that asks the owner about a taken sticky note. */
+export const createThread: Decoder<
+  | { title: string; task_id: number; sticky_note_id: null }
+  | { title: string; task_id: null; sticky_note_id: number }
+> = (value) => {
+  const read = threadFields(value);
+  if (read.task_id !== null && read.sticky_note_id === null) return { title: read.title, task_id: read.task_id, sticky_note_id: null };
+  if (read.task_id === null && read.sticky_note_id !== null) return { title: read.title, task_id: null, sticky_note_id: read.sticky_note_id };
+  throw new ArgumentError(
+    `send exactly one of task_id and sticky_note_id: create_thread {"task_id": 3, "title": "..."} opens the thread of task 3, and create_thread {"sticky_note_id": 5, "title": "..."} opens one to ask about sticky note 5`,
+  );
+};
+
+export const listStickyNotes = struct("ListStickyNotes", {
+  open: defaulted(bool, () => true),
+  workspace_id: optional(i64),
+  before: optional(i64),
+});
+
+const stickyNoteRef = struct("GetStickyNote", { id: optional(i64), thread_id: optional(i64) });
+
+/** Exactly one of `id`, the note's, and `thread_id`, the thread that asks about it. */
+export const getStickyNote: Decoder<{ id: number; thread_id: null } | { id: null; thread_id: number }> = (value) => {
+  const read = stickyNoteRef(value);
+  if (read.id !== null && read.thread_id === null) return { id: read.id, thread_id: null };
+  if (read.id === null && read.thread_id !== null) return { id: null, thread_id: read.thread_id };
+  throw new ArgumentError(
+    `send exactly one of id and thread_id: get_sticky_note {"id": 5} reads sticky note 5, and get_sticky_note {"thread_id": 9} the note asked about in thread 9`,
+  );
+};
+
+export const closeStickyNote = struct("CloseStickyNote", {
+  id: required(i64),
+  task_ids: list(i64),
+  note: optional(string),
 });
 
 export const updateThread = struct("UpdateThread", {

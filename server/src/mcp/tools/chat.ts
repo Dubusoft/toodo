@@ -118,11 +118,12 @@ export function listThreads(storage: Storage, request: ReturnType<typeof R.listT
   return threads.listChatThreads(storage.db, filter).map(thread);
 }
 
-export function createThread(storage: Storage, request: ReturnType<typeof R.createThread>): B.ChatThread {
-  const title = threadTitle(request.title);
+/** Opens the thread of a task in the first channel. A thread about a sticky note is opened
+ * by `askAboutStickyNote` instead. */
+export function createThread(storage: Storage, task: number, title: string): B.ChatThread {
   const created = threads.createChatThread(
     storage.db,
-    { channel: FIRST_CHANNEL, title, task: taskId(request.task_id) },
+    { channel: FIRST_CHANNEL, title: threadTitle(title), task: taskId(task) },
     storage.now(),
   );
   return thread(created);

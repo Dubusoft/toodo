@@ -15,6 +15,7 @@ import * as edits from "./edits.ts";
 import * as lifecycle from "./lifecycle.ts";
 import * as queries from "./queries.ts";
 import * as R from "./requests.ts";
+import * as sticky from "./sticky.ts";
 import * as workspaces from "./workspaces.ts";
 
 /** What the tools run on. */
@@ -56,6 +57,11 @@ function guidelineChanged<T extends { workspaceId: number | null }>(context: Too
 
 function chatChanged<T>(context: ToolContext, value: T): T {
   context.notifier.chatChanged();
+  return value;
+}
+
+function stickyNotesChanged<T>(context: ToolContext, value: T): T {
+  context.notifier.stickyNotesChanged();
   return value;
 }
 
@@ -207,11 +213,26 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   create_channel: tool(R.createChannel, (context, args) =>
     chatChanged(context, chat.createChannel(context.storage, args))),
   list_threads: tool(R.listThreads, ({ reader }, args) => chat.listThreads(reader, args)),
-  create_thread: tool(R.createThread, (context, args) =>
-    chatChanged(context, chat.createThread(context.storage, args))),
+  create_thread: tool(R.createThread, (context, args) => {
+    if (args.task_id !== null) return chatChanged(context, chat.createThread(context.storage, args.task_id, args.title));
+    const asked = sticky.askAboutStickyNote(context.storage, args.sticky_note_id, args.title);
+    return stickyNotesChanged(context, chatChanged(context, asked));
+  }),
   update_thread: tool(R.updateThread, (context, args) => {
     const { thread, awaiting } = chat.updateThread(context.storage, args);
     if (awaiting !== null) context.notifier.agentAwaiting(awaiting.notice, awaiting.latest);
     return chatChanged(context, thread);
+  }),
+  peek_sticky_notes: plain(({ storage }) => sticky.pendingStickyNotes(storage, false)),
+  take_sticky_notes: plain((context) => {
+    const taken = sticky.pendingStickyNotes(context.storage, true);
+    return taken.length > 0 ? stickyNotesChanged(context, taken) : taken;
+  }),
+  list_sticky_notes: tool(R.listStickyNotes, ({ reader }, args) => sticky.listStickyNotes(reader, args)),
+  get_sticky_note: tool(R.getStickyNote, ({ reader }, args) => sticky.getStickyNote(reader, args)),
+  close_sticky_note: tool(R.closeStickyNote, (context, args) => {
+    const closed = sticky.closeStickyNote(context.storage, args);
+    if (closed.thread !== null) context.notifier.chatChanged();
+    return stickyNotesChanged(context, closed);
   }),
 };

@@ -51,4 +51,6 @@ export interface Notifier {
   agentTyping(at: B.ChatPlace, typing: boolean): void;
   /** A person chose an action on the agent's message; the chat changed with it. */
   actionChosen(chosen: B.ChatActionChosen): void;
+  /** A sticky note was posted, changed, taken, asked about, or closed. */
+  stickyNotesChanged(): void;
 }
