@@ -154,6 +154,52 @@ test("doctor names the sensitive host paths a lane can read, probed through the 
   expect(find(await runDoctor({ ...f.deps, run: real }), "lane exposure")).toMatchObject({ level: "OK", detail: expect.stringContaining("none readable in a lane") });
 });
 
+test("doctor reports readable or hidden stores under TOODO_HOME and checks paths from that root's hide list", async () => {
+  const f = fixture();
+  const home = f.deps.home;
+  const wrapper = join(home, ".local", "bin", "lane-sandbox");
+  // A wrapper that hides nothing: whatever doctor probes shows up as readable.
+  writeFileSync(wrapper, '#!/bin/sh\nif [ "$1" = --check ]; then echo DORI_LANE_FILES=1; exit 0; fi\nexec "$@"\n');
+  chmodSync(wrapper, 0o755);
+  const root = join(home, "srv", "toodo");
+  mkdirSync(join(root, "data"), { recursive: true });
+  mkdirSync(join(root, "backup", "pre-migrate-1"), { recursive: true });
+  writeFileSync(join(root, "env"), "SECRET=1\n");
+  writeFileSync(join(root, "data", "toodo.db"), "SQLite format 3\0");
+  writeFileSync(join(root, "data", "web-token"), "fake-web-token\n");
+  writeFileSync(join(root, "data", "mcp-token"), "fake-mcp-token\n");
+  writeFileSync(join(root, "backup", "pre-migrate-1", "config.json"), "{}\n");
+  const notes = join(home, "notes");
+  mkdirSync(notes);
+  writeFileSync(join(notes, "n.md"), "x");
+  writeFileSync(join(root, "lane-sandbox-hide"), `${notes}\n`);
+  const real = async (argv: readonly string[], opts?: { cwd?: string }): Promise<Ran> => {
+    if (argv[0] !== "env") return f.deps.run(argv, {});
+    const child = Bun.spawn([...argv], { cwd: opts?.cwd, env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+    return { code: await child.exited, out: await new Response(child.stdout).text(), err: await new Response(child.stderr).text() };
+  };
+
+  const deps = { ...f.deps, env: { ...f.deps.env, TOODO_HOME: root }, run: real };
+  const check = find(await runDoctor(deps), "lane exposure");
+  expect(check).toMatchObject({ level: "WARN", fix: expect.stringContaining("~/srv/toodo/lane-sandbox-hide") });
+  for (const p of ["~/srv/toodo/env", "~/srv/toodo/data", "~/srv/toodo/backup", "~/srv/toodo/lane-sandbox-hide", "~/notes"]) expect({ p, probed: check.detail.includes(p) }).toEqual({ p, probed: true });
+
+  // Model a lane that cannot open these fixture paths, while still executing the probe on any other paths.
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "$1" = --check ]; then echo DORI_LANE_FILES=1; exit 0; fi
+if [ "$4" != lane-exposure ]; then exec "$@"; fi
+for p do
+  shift
+  case "$p" in
+    "$HOME/srv/toodo/env"|"$HOME/srv/toodo/data"|"$HOME/srv/toodo/backup"|"$HOME/srv/toodo/lane-sandbox-hide"|"$HOME/notes") ;;
+    *) set -- "$@" "$p" ;;
+  esac
+done
+exec "$@"
+`);
+  expect(find(await runDoctor(deps), "lane exposure")).toMatchObject({ level: "OK", detail: "5 sensitive path(s) checked, none readable in a lane" });
+});
+
 test("doctor probes lane exposure through the shipped Linux template, whose lane input and output binds need existing sources", async () => {
   const f = fixture();
   const home = f.deps.home;

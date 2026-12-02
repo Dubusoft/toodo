@@ -109,7 +109,7 @@ Stored values are registered with dori's output masking. The supervisor loads al
 
 ## Lane sandbox hiding
 
-Both lane sandbox scripts hide `~/.dori/secrets` (and `~/.dori/env`, `~/.dori/state`, other lanes' runner entries, `~/.ssh` keys, gh's `hosts.yml`, `~/.npmrc` and the shared credential list `CREDENTIAL_DENY` in `scripts/src/lane-sandbox-install.ts`). A lane gets values only through its environment. `~/.dori/lane-sandbox-hide` lists extra host paths to hide, one per line, globs allowed. `lane-sandbox --explain` prints the exact table.
+Both lane sandbox scripts hide the Toodo root's `secrets` (and its `env`, `state`, `lane-sandbox-hide`, `gateway-locks`, `data` and `backup`, the list `ROOT_DENY` in `scripts/src/lane-sandbox-install.ts`, other lanes' runner entries, `~/.ssh` keys, gh's `hosts.yml`, `~/.npmrc` and the shared credential list `CREDENTIAL_DENY` there). The rest of the root is read-only for a lane but its work dirs `research` and `heavy`. A lane gets values only through its environment. `lane-sandbox-hide` in the root (`~/.dori/lane-sandbox-hide` before the move) lists extra host paths to hide, one per line, globs allowed. `lane-sandbox --explain` prints the exact table.
 
 ## Error codes
 
