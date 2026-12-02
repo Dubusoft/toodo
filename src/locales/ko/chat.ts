@@ -40,6 +40,8 @@ export const chat: Partial<Messages["chat"]> = {
   autoSendCountdown: (seconds) => `${seconds}초 후 보냅니다...`,
   cancelAutoSend: "취소",
   threadClosed: "닫힌 스레드입니다. 메시지를 쓰려면 다시 여세요.",
+  taskFinished: "완료된 작업입니다. 후속 요청은 채널에서 이어 가세요.",
+  mentionInChannel: "채널에서 멘션하기",
   decision: "결정",
   decisionHint: ", 답변 대기 중",
   threadStatus: { closed: "닫힘" },
