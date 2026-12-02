@@ -746,8 +746,10 @@ function useTypingReply(typing: boolean, newestAgent: number | undefined) {
 /**
  * Grows `bubble` in place out of a bubble of `from`'s size, the typing dots' bubble it replaces. Its content
  * keeps its full width all along, so its lines do not rewrap, and fades in as the bubble grows around it;
- * `follow` keeps the conversation at the bottom meanwhile. Sizes are layout sizes, which the chat's opening
- * zoom does not scale.
+ * `follow` keeps the conversation at the bottom meanwhile. Its width and height grow by the same length at
+ * every moment, the side with less to grow stopping once it has its size, so a tall reply on a phone does not
+ * grow taller faster than it grows wide, nor a wide one on a desktop wider faster than tall. Sizes are layout
+ * sizes, which the chat's opening zoom does not scale.
  */
 function grow(bubble: HTMLElement, from: Size, follow: () => void) {
   // jsdom has no Web Animations.
@@ -756,13 +758,21 @@ function grow(bubble: HTMLElement, from: Size, follow: () => void) {
   const content = [...bubble.children].filter((child) => child instanceof HTMLElement);
   for (const child of content) child.style.width = `${child.offsetWidth}px`;
   bubble.style.overflow = "hidden";
-  const growing = bubble.animate(
-    [
-      { width: `${from.width}px`, height: `${from.height}px` },
-      { width: `${to.width}px`, height: `${to.height}px` },
-    ],
-    { duration: GROW_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
-  );
+  const distance = (side: keyof Size) => Math.abs(to[side] - from[side]);
+  const farthest = Math.max(distance("width"), distance("height"));
+  // The easing applies to the progress the keyframe offsets divide, so both sides follow one curve of length.
+  const growing = (["width", "height"] as const)
+    .filter((side) => distance(side) >= 1)
+    .map((side) =>
+      bubble.animate(
+        [
+          { [side]: `${from[side]}px`, offset: 0 },
+          { [side]: `${to[side]}px`, offset: distance(side) / farthest },
+          { [side]: `${to[side]}px`, offset: 1 },
+        ],
+        { duration: GROW_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      ),
+    );
   for (const child of content) {
     child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], { duration: GROW_MS, easing: "ease-out" });
   }
@@ -776,8 +786,10 @@ function grow(bubble: HTMLElement, from: Size, follow: () => void) {
     for (const child of content) child.style.width = "";
     follow();
   };
-  growing.onfinish = done;
-  growing.oncancel = done;
+  const [first] = growing;
+  if (first === undefined) return done();
+  first.onfinish = done;
+  first.oncancel = done;
 }
 
 /**
