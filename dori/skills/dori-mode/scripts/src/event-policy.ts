@@ -22,6 +22,8 @@ export type EventPolicy = {
 
 const URGENT_KINDS = [
   "INBOUND", "LANE_NOT_DONE", "LANE_REPORT",
+  // An owner's sticky note for the lead to register as tasks (messenger/toodo-sticky.ts).
+  "STICKY_NOTE",
   // A lane waiting on its agent's on-screen question instead of dori report (ask-user.ts).
   "LANE_ASKING",
   "DEAD_PANE", "UNRECOGNISED_PANE", "NO-PROGRESS",
@@ -171,8 +173,8 @@ export const DEFAULT_EVENT_POLICY: EventPolicy = {
   ]),
 };
 
-/** The owner's chat messages reach the lead through its journal: they may only be lead classes. */
-const LEAD_ONLY_KINDS = ["INBOUND"];
+/** The owner's chat messages and sticky notes reach the lead through its journal: they may only be lead classes. */
+const LEAD_ONLY_KINDS = ["INBOUND", "STICKY_NOTE"];
 
 export class EventPolicyError extends Error {}
 

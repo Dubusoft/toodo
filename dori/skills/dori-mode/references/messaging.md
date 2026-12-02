@@ -148,3 +148,15 @@ An answer that goes to the lead gets no notice from the supervisor: the lead's `
 | edit or delete after delivery | woken once |
 | more than one possible target | woken, as today |
 | thread post failed, queue damaged, delivery unconfirmed | woken once when it needs action; a failure a retry clears is digest |
+
+## Sticky notes
+
+The owner jots down work on the Toodo app's sticky notes board, optionally for a workspace, for you to turn into tasks. The supervisor hands you each new note as urgent `STICKY_NOTE #<id> workspace=<id|none> owner <text>` (id `toodo-sticky:<id>`; scripts.md, Toodo sticky notes), which `dori inbox take` lists under `## memo`, right after the owner chat. A note is not a chat message: it gets no `dori ack` and no chat reply, and the board already shows it as delivered.
+
+1. Owner chat in the same batch comes first. A note that needs a long investigation is registered as a task now and investigated in a lane later.
+2. Read it with `get_sticky_note id=<id>`, decide its workspace and look for duplicates with `search_tasks`.
+3. **Clear:** create its task or tasks (Purpose and Background, criteria, `refs: ["sticky:<id>"]`), then `close_sticky_note id=<id> task_ids=[...]`, then `dori resolved toodo-sticky:<id>`, then one line in the default room (`dori send --to toodo`) naming the note and its tasks.
+4. **Unclear:** `create_thread sticky_note_id=<id>`, ask in that thread with `reply_in_chat thread_id=<thread>` (with `actions` buttons when the choices are known), mark it `update_thread id=<thread> awaiting=true`, then `dori resolved toodo-sticky:<id>`. Create no task before the answer. The answer arrives as `INBOUND toodo:thread/<thread> ...`: find its note with `get_sticky_note thread_id=<thread>` (this works after a restart too), ack it, create the tasks, `close_sticky_note` (which closes the thread too) and mark the answer handled with `dori handled toodo:thread/<thread> <messageId> --task <id>`.
+5. **Duplicate or nothing to do:** `close_sticky_note id=<id> task_ids=[] note="duplicate of #<task>"`, then `dori resolved toodo-sticky:<id>` and the one line in the default room.
+
+Never mark a task made from a note for autopilot unless the owner asks for that task. Until `dori resolved`, the note is an open decision: after a cold start `dori inbox take` lists `unresolved:toodo-sticky:<id>`, and past `resolveTimeoutMin` it comes back as urgent `UNRESOLVED toodo-sticky:<id>`. Its status says where you left it: `taken`, register it or ask; `asking`, its thread waits on the owner.
