@@ -20,9 +20,9 @@ export const scrubForThread = (line: string, home: string): string =>
 
 /**
  * A thread post the supervisor makes for a lane (a `dori report progress` row):
- * marked `[System]` and relayed, so the owner never reads it as the lane, or the lead, speaking.
+ * marked as relayed from the lane, so the owner never reads it as the lane, or the lead, speaking.
  */
-export const relayedText = (key: string, text: string): string => `[System] 레인 ${key} 전달: ${text}`;
+export const relayedText = (key: string, text: string): string => `레인 ${key} 전달: ${text}`;
 
 export type SweepAct = { readonly kind: "nudged" | "no-progress" | "idle-escalate" | "working-while-paused" | "warn"; readonly lane: string; readonly detail: string };
 

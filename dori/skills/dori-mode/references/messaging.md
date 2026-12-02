@@ -54,7 +54,7 @@ Only two forms qualify. The whole message, after trimming whitespace, must be on
 
 ### Answer buttons
 
-A question with options (a lane's, or one the lead opened with `dori decision open`; never a `[요청]` request) is a card with one button per option (Decision cards in the Toodo chat, below). A press names the decision and the option, so a button answers exactly one question even in a shared thread. A press is routed like this, and the owner sees a `[System]` status line or a refusal under the card:
+A question with options (a lane's, or one the lead opened with `dori decision open`; never a `[요청]` request) is a card with one button per option (Decision cards in the Toodo chat, below). A press names the decision and the option, so a button answers exactly one question even in a shared thread. A press is routed like this, and the owner sees a status line or a refusal under the card:
 
 - a press on a closed decision says it is closed; one after the lane acked the answer says the lane already has it and records nothing;
 - a press on the option already chosen changes nothing;
@@ -65,12 +65,12 @@ The lead's lines for a direct answer name the option text and the button: `DECIS
 
 ### Decision cards in the Toodo chat
 
-Every open decision and request is a card in the Toodo chat (`decision-toodo.ts` posts it when it opens, `decision-toodo-cards.ts` keeps it current from the supervisor's notices round): in its task's thread, else in the Toodo thread it was asked from (`dori decision open --thread toodo:thread/<id>`), else in the default room; the Toodo chat has no decisions channel of its own. A question's card carries one button per option (action key `d<ID>:<N>`, label `N. <option>`, the recommended one primary); a request's card has none and is answered with a reply. While a card waits on the owner (the decision is open and no direct answer is on its way) its thread is marked waiting: the app lists its task under Needs answer. The mark comes off once the owner answered, and a closed decision gets one `[System]` close line under its card. The card has no close button; the close line is the close confirmation.
+Every open decision and request is a card in the Toodo chat (`decision-toodo.ts` posts it when it opens, `decision-toodo-cards.ts` keeps it current from the supervisor's notices round): in its task's thread, else in the Toodo thread it was asked from (`dori decision open --thread toodo:thread/<id>`), else in the default room; the Toodo chat has no decisions channel of its own. A question's card carries one button per option (action key `d<ID>:<N>`, label `N. <option>`, the recommended one primary); a request's card has none and is answered with a reply. While a card waits on the owner (the decision is open and no direct answer is on its way) its thread is marked waiting: the app lists its task under Needs answer. The mark comes off once the owner answered, and a closed decision gets one close line under its card. The card has no close button; the close line is the close confirmation.
 
 The owner's answers there are routed before they are journaled:
 
-- a card button press (a choice message) is an answer-button click: a direct answer to the lane (`DECISION_ANSWER_DIRECT ... from toodo:thread/<id>/click:toodo-<message> via button`), else an answer the lead holds; the owner gets the `[System]` status line or the refusal under it, and it is never INBOUND;
-- a reply in the card's place in a qualifying form (`N`, `d<ID>=<N>`) is a direct answer with its `[System]` status line, never INBOUND;
+- a card button press (a choice message) is an answer-button click: a direct answer to the lane (`DECISION_ANSWER_DIRECT ... from toodo:thread/<id>/click:toodo-<message> via button`), else an answer the lead holds; the owner gets the status line or the refusal under it, and it is never INBOUND;
+- a reply in the card's place in a qualifying form (`N`, `d<ID>=<N>`) is a direct answer with its status line, never INBOUND;
 - any other reply there is recorded as the lead's answer (`OWNER_DECISION_ANSWERED`, its first one) and arrives as `INBOUND toodo:thread/<id> ...` as well, which is where a request's value is. `dori decision close d<ID> --text "..."` settles it as usual: it acks the reply and records it handled in Toodo (linked to the card), and relays `--text` to the lane.
 
 A free-text answer is unchanged: it goes to the lead whole, and the lead's `dori decision close --text` relays it.
@@ -104,7 +104,7 @@ A lane on a worker machine is told to ack with the runner's own CLI, `~/.dori/ru
 
 ### Owner-facing notices
 
-The supervisor keeps one `[System]` status message per direct answer in the decision's thread and edits it in place as the answer moves. The text is in the owner's language; in Korean:
+The supervisor keeps one status message per direct answer in the decision's thread and edits it in place as the answer moves. The text is in the owner's language; in Korean:
 
 | State | Notice |
 |---|---|

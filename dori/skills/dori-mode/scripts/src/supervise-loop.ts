@@ -73,7 +73,10 @@ import { errLine } from "./line-text.ts";
 
 export { RUNNER_HUB_RETRY_MS } from "./supervise-runners.ts";
 
-/** Every text the supervisor itself posts to the owner starts with this, so readers can tell it from the lead. */
+/**
+ * Every text the supervisor itself types into a lane's pane starts with this, so the lane can tell it from the lead.
+ * Its Toodo chat posts carry no prefix: they are the chat agent's messages and say what they are in their own words.
+ */
 export const SYSTEM_PREFIX = "[System] ";
 export const systemText = (text: string): string => text.startsWith(SYSTEM_PREFIX) ? text : `${SYSTEM_PREFIX}${text}`;
 
@@ -897,10 +900,9 @@ export const supervise = async (
     release = probe.step("lock", () => acquireSupervisor(deps.config.stateDir));
     const stateDir = deps.config.stateDir;
     const chat = () => toodoChat(deps.tunables.toodoWriter);
-    // A [System] post of the supervisor's own on the Toodo chat: at `channel` when it is a Toodo chat ref, else in the
-    // default room.
+    // A post of the supervisor's own on the Toodo chat: at `channel` when it is a Toodo chat ref, else in the default room.
     const systemPost = async (channel: string | undefined, text: string): Promise<void> => {
-      await chat().reply(channel && isToodoRef(channel) ? parseToodoRef(channel) : TOODO_DEFAULT_ROOM, systemText(text));
+      await chat().reply(channel && isToodoRef(channel) ? parseToodoRef(channel) : TOODO_DEFAULT_ROOM, text);
     };
     const supervisor = probe.step("supervisor", () => new Supervisor(deps, {
       persistLeadPane: (pane) => { saveLeadPane(stateDir, pane); },
