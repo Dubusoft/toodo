@@ -135,6 +135,7 @@ export const app = {
     dependenciesNotDone: "This task cannot start yet: a task it depends on is not done. Finish or conclude its prerequisites first.",
     invalidTransition: "The task cannot move to that status from the one it is in now. Reload the page to see its current status.",
     notPermitted: "This connection may not make that change.",
+    stickyNoteTaken: "The lead has this note already, so it can no longer be changed. Tell the lead in the chat instead.",
   },
   /** Shown instead of the text of an error the app itself ran into, such as a reply it could not read. */
   unexpectedError: "Something went wrong in the app. Reload the page; if it keeps happening, check the browser console.",

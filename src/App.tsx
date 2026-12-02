@@ -30,6 +30,7 @@ import { NeedsAttention } from "@/components/needs-attention";
 import { EmptyState, TaskList, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
+import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList } from "@/components/workspace-list";
 import type { Task, TaskId, WorkspaceId } from "@/lib/bindings";
@@ -158,7 +159,17 @@ export default function App() {
   }, [routeTask]);
   // The chat opens from its button, from a clicked chat notification, from a decision under Needs
   // attention, or at an address with `?chat`; the place named is shown until the chat takes it.
-  const [chatOpen, setChatOpen] = useState(() => new URLSearchParams(location.search).has("chat"));
+  const [chatOpen, setChatOpenState] = useState(() => new URLSearchParams(location.search).has("chat"));
+  // The sticky notes board opens over the same corner, so opening one closes the other.
+  const [stickyOpen, setStickyOpenState] = useState(false);
+  const setChatOpen = (open: boolean) => {
+    setChatOpenState(open);
+    if (open) setStickyOpenState(false);
+  };
+  const setStickyOpen = (open: boolean) => {
+    setStickyOpenState(open);
+    if (open) setChatOpenState(false);
+  };
   const narrow = useNarrow();
   const serverDown = useServerDown();
   const [chatTarget, setChatTarget] = useState<ChatTarget | null>(() => chatTargetAt(location.search));
@@ -463,6 +474,23 @@ export default function App() {
             onShowTask={(id) => {
               // A phone has no room for both, so the chat gives way to the task's details.
               if (narrow) setChatOpen(false);
+              showTask(id);
+            }}
+          />
+        </ErrorBoundary>
+      )}
+      {doriConnected !== false && (
+        <ErrorBoundary label="the sticky notes">
+          <StickyNotes
+            open={stickyOpen}
+            onOpenChange={setStickyOpen}
+            chatOpen={chatOpen}
+            onShowThread={(thread) => {
+              setChatTarget({ channel: thread.channelId, thread: thread.id });
+              setChatOpen(true);
+            }}
+            onShowTask={(id) => {
+              if (narrow) setStickyOpen(false);
               showTask(id);
             }}
           />
