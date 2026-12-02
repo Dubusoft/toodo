@@ -285,9 +285,13 @@ export function makeCommands(invoke: Invoke) {
 		 *  lost answer stores it once and returns the note first stored.
 		 */
 		createStickyNote: (note: NewStickyNote) => typedError<StickyNote, CommandError>(invoke("create_sticky_note", { note })),
-		/**  Replaces the body and workspace of a note that is still posted. */
+		/**
+		 *  Changes the body and workspace of an open note. A posted note is changed in place; a
+		 *  note the lead has is closed as dismissed and replaced by a new posted note with the
+		 *  change, which is returned, so the lead receives the new text as a note of its own.
+		 */
 		updateStickyNote: (id: StickyNoteId, edit: StickyNoteEdit) => typedError<StickyNote, CommandError>(invoke("update_sticky_note", { id, edit })),
-		/**  Takes a note that is still posted off the board, closing it as dismissed. */
+		/**  Takes an open note off the board, closing it (and its question thread) as dismissed. */
 		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
 	};
 }
@@ -618,8 +622,8 @@ export type CommandErrorCode =
 "unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | "stickyNoteNotFound" | 
 /**  The request breaks a rule. */
 "rejected" | 
-/**  The sticky note reached the lead already, so it can no longer be edited or removed. */
-"stickyNoteTaken" | 
+/**  The sticky note is closed already, so it can no longer be edited or removed. */
+"stickyNoteClosed" | 
 /**  The dependency would make the task DAG cyclic or make a task depend on itself. */
 "dependencyCycle" | 
 /**  The task cannot move to the requested status from its current one. */
@@ -1118,7 +1122,7 @@ export type StickyNote = {
 	overdue: boolean,
 };
 
-/**  What the owner changes on a posted note. */
+/**  What the owner changes on an open note. */
 export type StickyNoteEdit = {
 	workspaceId: WorkspaceId | null,
 	/**  Markdown, at most 4000 characters after trimming. */
@@ -1135,9 +1139,9 @@ export type StickyNoteFilter = {
 export type StickyNoteId = number;
 
 /**
- *  Where a sticky note stands: `posted` on the board, which the owner may still change;
- *  `taken` by the lead; `asking`, while the lead asks about it in a chat thread; closed as
- *  `registered` with its tasks or `dismissed` without.
+ *  Where a sticky note stands: `posted` on the board; `taken` by the lead; `asking`, while
+ *  the lead asks about it in a chat thread; closed as `registered` with its tasks or
+ *  `dismissed` without. The owner may change or remove it until it is closed.
  */
 export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
 

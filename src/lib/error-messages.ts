@@ -37,8 +37,8 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.panicked;
     case "guidelineNotFound":
       return copy.guidelineMissing;
-    case "stickyNoteTaken":
-      return copy.stickyNoteTaken;
+    case "stickyNoteClosed":
+      return copy.stickyNoteClosed;
     case "storageFailed":
       return copy.storageFailed(error.message);
     case "notFound":

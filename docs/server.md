@@ -807,7 +807,9 @@ call them.
 
 1. `take_sticky_notes` returns the `posted` notes oldest first and marks them `taken`, with
    `takenAt`, so the next call returns only newer ones; `peek_sticky_notes` returns them
-   without marking them. A taken note no longer changes from the app.
+   without marking them. The owner may still remove a taken note from the app, which
+   dismisses it with the close note `removed by owner`, or edit it, which dismisses it with
+   `replaced by sticky note #<id>` and posts the edit as that new note for the next take.
 2. `close_sticky_note` closes a taken or asking note: with `task_ids`, the tasks made for it,
    it is `registered`; without them it is `dismissed`, which needs a `note` saying why. Its
    question thread, if any, is closed with it and waits on nobody any more.
@@ -1108,8 +1110,11 @@ command without a toodo.dev account.
   open notes oldest first or, with `open` false, 50 closed ones before `before`, the latest
   posted first. `create_sticky_note` (`{ "note": { "workspaceId", "body", "clientId" } }`)
   posts one, once per `clientId`; `update_sticky_note` (`{ "id", "edit": { "workspaceId",
-  "body" } }`) and `remove_sticky_note` (`{ "id" }`) change a note only while it is
-  `posted`, and fail with `stickyNoteTaken` once the lead has taken it or it is closed.
+  "body" } }`) and `remove_sticky_note` (`{ "id" }`) change a note while it is open, and
+  fail with `stickyNoteClosed` once it is closed. A posted note is edited in place; a taken
+  or asking one is dismissed as `replaced by sticky note #<id>` and `update_sticky_note`
+  answers with that new posted note. A removal dismisses the note as `removed by owner`;
+  either closes the note's question thread.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
   `chat-typing`, `chat-action-chosen`, `app-language-changed`, and `sticky-notes-changed`

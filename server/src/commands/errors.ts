@@ -37,7 +37,7 @@ export function codeKind(code: CommandErrorCode): CommandErrorKind {
     case "invalidTransition":
     case "dependenciesNotDone":
     case "notPermitted":
-    case "stickyNoteTaken":
+    case "stickyNoteClosed":
       return "rejected";
     case "external":
       return "external";
@@ -116,8 +116,8 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "sticky_note_not_found":
     case "chat_thread_without_sticky_note":
       return "stickyNoteNotFound";
-    case "sticky_note_not_posted":
-      return "stickyNoteTaken";
+    case "sticky_note_closed":
+      return "stickyNoteClosed";
     case "device_not_found":
     case "push_subscription_not_found":
     case "chat_action_not_found":

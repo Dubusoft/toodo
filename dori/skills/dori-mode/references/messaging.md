@@ -160,3 +160,5 @@ The owner jots down work on the Toodo app's sticky notes board, optionally for a
 5. **Duplicate or nothing to do:** `close_sticky_note id=<id> task_ids=[] note="duplicate of #<task>"`, then `dori resolved toodo-sticky:<id>` and the one line in the default room.
 
 Never mark a task made from a note for autopilot unless the owner asks for that task. Until `dori resolved`, the note is an open decision: after a cold start `dori inbox take` lists `unresolved:toodo-sticky:<id>`, and past `resolveTimeoutMin` it comes back as urgent `UNRESOLVED toodo-sticky:<id>`. Its status says where you left it: `taken`, register it or ask; `asking`, its thread waits on the owner.
+
+The owner may still remove or edit a note you have until you close it. `get_sticky_note` then shows it `dismissed` with close note `removed by owner`, or `replaced by sticky note #<new>` (the edit, which reaches you as its own `STICKY_NOTE #<new>`), and `close_sticky_note` refuses it. Drop it: `dori resolved toodo-sticky:<id>`, no reply; tasks you already made from it are handled with the new note (update or conclude them).

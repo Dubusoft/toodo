@@ -29,7 +29,7 @@ const bodyLimit = 4000;
 /**
  * The floating sticky notes button, left of the chat's, with the count of open notes, and the
  * board it opens: post a note for the lead, see where each open one stands, and change or
- * remove one until the lead takes it. The badge turns red while a note waits undelivered for
+ * remove one until the lead closes it. The badge turns red while a note waits undelivered for
  * over 10 minutes.
  * The app keeps `open`, so the board and the chat never show at once. On a phone the board fills
  * the screen and the button hides while it or the chat (`chatOpen`) is open.
@@ -221,9 +221,10 @@ function NoteBody({ note, workspaces }: { note: StickyNote; workspaces: Workspac
 }
 
 /**
- * An open note. While it is posted, buttons edit it in place and remove it once confirmed; once
- * the lead has it, it only shows where it stands, and while the lead asks about it, opens the
- * question's thread in the chat.
+ * An open note, with buttons that edit it and remove it once confirmed. A posted note is edited
+ * in place; one the lead has already is replaced by a new note with the edit, and the form and
+ * the confirmation say so. While the lead asks about it, a button opens the question's thread
+ * in the chat.
  */
 function OpenNote({
   note,
@@ -243,7 +244,7 @@ function OpenNote({
   const [confirming, setConfirming] = useState(false);
   const [refocus, setRefocus] = useState<"edit" | "remove" | null>(null);
   const name = t.item(note.id);
-  const posted = note.status === "posted";
+  const delivered = note.status !== "posted";
 
   function stopEditing() {
     setEditing(false);
@@ -255,7 +256,7 @@ function OpenNote({
     setRefocus("remove");
   }
 
-  if (editing && posted) {
+  if (editing) {
     return (
       <li aria-label={name} className="rounded-xl border bg-card p-2.5">
         <NoteForm label={t.edit(name)} workspaces={workspaces} note={note} onClose={stopEditing} />
@@ -269,7 +270,7 @@ function OpenNote({
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <NoteBody note={note} workspaces={workspaces} />
         </div>
-        {posted && !confirming && (
+        {!confirming && (
           <div className="flex shrink-0 items-center gap-0.5 max-md:gap-2">
             <IconButton
               size="sm"
@@ -298,14 +299,14 @@ function OpenNote({
       {note.status === "asking" && thread !== undefined && (
         <Button size="sm" variant="secondary" className="self-start" label={t.viewQuestion} onClick={() => onShowThread(thread)} />
       )}
-      {posted && confirming && (
+      {confirming && (
         <div
           role="group"
           aria-label={t.removeLabel(name)}
           className="flex flex-wrap items-center gap-1 text-xs max-md:gap-2"
           onKeyDown={escapeCloses(stopConfirming, removeNote.isPending)}
         >
-          <span className="mr-1">{t.removeQuestion}</span>
+          <span className="mr-1">{delivered ? t.removeDeliveredQuestion : t.removeQuestion}</span>
           <Button
             changesData
             size="sm"
@@ -418,6 +419,7 @@ function NoteForm({
         hasAutoFocus
         onChange={setBody}
       />
+      {note && note.status !== "posted" && <p className="text-xs text-muted-foreground">{t.editDelivered}</p>}
       {note && guard.asking ? (
         <DiscardConfirm
           label={t.discardEditLabel}
