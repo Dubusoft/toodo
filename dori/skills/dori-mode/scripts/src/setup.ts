@@ -1,5 +1,5 @@
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 import { configureKeys, DORI_CONFIG_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
 import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, removalReason } from "./config-schema.ts";
@@ -284,7 +284,7 @@ const runMigrate = async (d: SetupDeps, input: SetupInput): Promise<number> => {
     return 0;
   }
   const raw = readConfigObject(d.configPath);
-  const stateDir = expandHome(str(raw.stateDir) || "~/.dori/state", d.home);
+  const stateDir = expandHome(str(raw.stateDir) || defaultConfig(d.home).stateDir, d.home);
   const seenPath = join(stateDir, SETUP_KEYS_FILE);
   const seen = readSeenKeys(seenPath);
   const configured = await configureKeys({
@@ -346,11 +346,14 @@ export const runSetup = async (d: SetupDeps, input: SetupInput = {}): Promise<nu
   const chain = typeof leadStored === "object" && leadStored !== null ? leadStored : undefined;
   if (chain && "leadModel" in patch) consumed.push("leadModel");
   const leadModel = chain ? "" : given("leadModel") ?? await askAdvanced("leadModel", "Lead model", str(raw.leadModel), defaultModel);
+  // The path defaults are written the way config.json keeps paths under the home directory: `~/...`.
+  const tilde = (path: string): string => (path.startsWith(d.home + sep) ? `~/${path.slice(d.home.length + 1).split(sep).join("/")}` : path);
+  const stateFallback = tilde(base.stateDir);
   // A file not yet migrated keeps its lead directory under the old defaultCwd name; pruneObsolete then drops that key.
   // An existing file written before schema step 4 with neither key ran the lead in the home directory and keeps it.
-  const leadFallback = existsSync(d.configPath) && !(typeof raw[CONFIG_SCHEMA_KEY] === "number" && raw[CONFIG_SCHEMA_KEY] >= 4) ? "~" : "~/.dori/lead";
+  const leadFallback = existsSync(d.configPath) && !(typeof raw[CONFIG_SCHEMA_KEY] === "number" && raw[CONFIG_SCHEMA_KEY] >= 4) ? "~" : tilde(base.leadCwd);
   const leadCwd = (input.cwd ?? given("leadCwd") ?? await askAdvanced("leadCwd", "Working directory of the lead session (local lanes started without --cwd start here too)", str(raw.leadCwd) || str(raw.defaultCwd) || leadFallback)).trim() || leadFallback;
-  const stateDir = (input.stateDir ?? given("stateDir") ?? await askAdvanced("stateDir", "State directory", str(raw.stateDir) || "~/.dori/state")).trim() || "~/.dori/state";
+  const stateDir = (input.stateDir ?? given("stateDir") ?? await askAdvanced("stateDir", "State directory", str(raw.stateDir) || stateFallback)).trim() || stateFallback;
   const repos = new Repos(expandHome(stateDir, d.home));
   const givenAuthors = input.issueAuthors ?? givenList("githubIssueAuthors");
   const storedAuthors = strings(raw.githubIssueAuthors);

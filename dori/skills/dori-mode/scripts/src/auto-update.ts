@@ -34,7 +34,7 @@ export const AUTO_UPDATE_LOG = "auto-update.log";
 /** How often a release install asks npm for a newer version of its channel. */
 export const RELEASE_CHECK_MS = 5 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
-export const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
+export const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TOODO_HOME", "DORI_HOME", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
 /**
  * The GitHub tokens the update's `git fetch` of the private repo authenticates with (through gh's credential helper),
  * when the supervisor has them. They go to systemd-run by name only, so it copies each value from its own environment

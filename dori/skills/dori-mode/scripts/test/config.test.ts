@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { CONFIG_FILE_KEYS, defaultConfig, fill, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
 import { CONFIG_SCHEMA_VERSION, migrateConfigSchema } from "../src/config-schema.ts";
 import { reviewEnabledFor } from "../src/review-gate.ts";
 import { withState } from "./fakes.ts";
-import { BUILT_IN } from "../src/tunables.ts";
+import { BUILT_IN, builtInTunables } from "../src/tunables.ts";
 
 const state = withState();
 afterEach(() => {
@@ -27,6 +28,28 @@ test("leadCwd defaults to ~/.dori/lead; the legacy defaultCwd is read only while
   expect((await loadConfig(path, "/home/ana")).leadCwd).toBe("/home/ana/old");
   await Bun.write(path, JSON.stringify({ defaultCwd: "~/old", leadCwd: "/srv/lead" }));
   expect((await loadConfig(path, "/home/ana")).leadCwd).toBe("/srv/lead");
+});
+
+test("path defaults and toodo-server token files follow the Toodo root: a home without the marker keeps the old ones, a marked root its own with the old token as fallback", () => {
+  const home = join(state.dir, "root-home");
+  const old = join(home, ".local", "share", "toodo-server");
+  mkdirSync(home);
+  expect(defaultConfig(home)).toMatchObject({ stateDir: join(home, ".dori", "state"), leadCwd: join(home, ".dori", "lead"), worktreeRoot: "" });
+  mkdirSync(join(home, ".dori"));
+  expect(defaultConfig(home)).toMatchObject({ stateDir: join(home, ".dori", "state"), leadCwd: join(home, ".dori", "lead"), worktreeRoot: "" });
+  expect(builtInTunables(home).toodoEvents.tokenFile).toBe(join(old, "web-token"));
+  expect(builtInTunables(home).toodoWriter.tokenFile).toBe(join(old, "mcp-token"));
+
+  const root = join(home, ".toodo");
+  mkdirSync(join(root, "data"), { recursive: true });
+  writeFileSync(join(root, ".layout"), "");
+  expect(defaultConfig(home)).toMatchObject({ stateDir: join(root, "state"), leadCwd: join(root, "dori"), worktreeRoot: join(root, "worktree") });
+  expect(builtInTunables(home).toodoWriter.tokenFile).toBe(join(root, "data", "mcp-token"));
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, "mcp-token"), "t");
+  expect(builtInTunables(home).toodoWriter.tokenFile).toBe(join(old, "mcp-token"));
+  writeFileSync(join(root, "data", "mcp-token"), "t");
+  expect(builtInTunables(home).toodoWriter.tokenFile).toBe(join(root, "data", "mcp-token"));
 });
 
 test("leadDiet is built in: a leadDiet key in the file is ignored", async () => {

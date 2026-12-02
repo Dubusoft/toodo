@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { resolveToodoHome, type ToodoRoot } from "../../../../../server/src/home/root.ts";
+
 import { type AutopilotConfig, DEFAULT_AUTOPILOT, parseAutopilotConfig } from "./autopilot.ts";
 import { DEFAULT_DISPLAY_TIME_ZONE, validTimeZone } from "./display-time.ts";
 import { legacyPaneKeys, managedPanesPath, resolveManagedPanes } from "./managed-panes.ts";
@@ -169,9 +171,9 @@ export type DoriConfig = {
   /** GitHub logins whose new or reopened issues wake the lead as GH_ISSUE; anyone else is digest only. */
   readonly githubIssueAuthors: readonly string[];
   /**
-   * Only worktrees under this directory are removed by the closed-lane cleanup sweep. Empty (the default): the local
-   * runner's reported root (runner-config `worktreeRoot`, else `<reposRoot>/worktrees`) is used, and without one the
-   * sweep is off.
+   * Only worktrees under this directory are removed by the closed-lane cleanup sweep. Empty (the default under a root
+   * without the layout marker): the local runner's reported root (runner-config `worktreeRoot`, else
+   * `<reposRoot>/worktrees`) is used, and without one the sweep is off. Under a marked root the default is its worktree/.
    */
   readonly worktreeRoot: string;
   /** Free-text language the owner reads (e.g. "Korean"). Unset or blank: lanes get no language instruction. */
@@ -270,17 +272,35 @@ export type LeadModel = { readonly model: string; readonly thinking?: string };
 /** omo's agent session directory; not configurable (session-id.ts depends on its layout). */
 export const omoSessionsDir = (home = homedir()): string => join(home, ".omo", "agent", "sessions");
 
-export const defaultConfig = (home = homedir()): DoriConfig => ({
-  stateDir: join(home, ".dori", "state"),
+/**
+ * The Toodo root the path defaults follow (server/src/home/root.ts). A home with no root on disk yet resolves to
+ * ~/.toodo, but config.json is still written under ~/.dori (configPath), which makes ~/.dori the root from then on, and
+ * the lane sandbox hides the state directory there; so such a home gets ~/.dori's paths, the ones it keeps once the
+ * file exists.
+ */
+const defaultRoot = (home: string): Pick<ToodoRoot, "state" | "lead" | "worktree" | "unified"> => {
+  const root = resolveToodoHome(home);
+  if (root.source !== "default") return root;
+  const dori = join(home, ".dori");
+  return { state: join(dori, "state"), lead: join(dori, "lead"), worktree: join(dori, "worktrees"), unified: false };
+};
+
+/**
+ * The built-in config. The path keys follow the Toodo root: `<root>/state` and the lead's directory under it (`lead/`
+ * without the layout marker, `dori/` with it); `worktreeRoot` is the marked root's worktree/ and stays empty without
+ * the marker. A home without the marker gets the same values as before the root existed.
+ */
+export const defaultConfig = (home = homedir(), root = defaultRoot(home)): DoriConfig => ({
+  stateDir: root.state,
   ignorePanes: [],
   leadPane: "",
-  leadCwd: join(home, ".dori", "lead"),
+  leadCwd: root.lead,
   agentCommand: ["omo", "--model", "{model}", "{prompt}"],
   defaultModel: "anthropic-subscription/claude-opus-5-5",
   leadArgs: [],
   githubIssueAuthors: [],
   secretCommands: {},
-  worktreeRoot: "",
+  worktreeRoot: root.unified ? root.worktree : "",
   heavySlots: 1,
   heavyKill: ["qemu-system", "emulator", "expo export"],
   heavyMaxLoad: 80,
