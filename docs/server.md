@@ -807,7 +807,9 @@ call them.
 
 1. `take_sticky_notes` returns the `posted` notes oldest first and marks them `taken`, with
    `takenAt`, so the next call returns only newer ones; `peek_sticky_notes` returns them
-   without marking them. The owner may still remove a taken note from the app, which
+   without marking them. A note is left out for 30 seconds after it is posted and while the
+   owner edits it in the app, so the lead receives the saved text; the server announces
+   `sticky-notes-changed` when such a hold ends. The owner may still remove a taken note from the app, which
    dismisses it with the close note `removed by owner`, or edit it, which dismisses it with
    `replaced by sticky note #<id>` and posts the edit as that new note for the next take.
 2. `close_sticky_note` closes a taken or asking note: with `task_ids`, the tasks made for it,

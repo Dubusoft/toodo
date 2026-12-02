@@ -4,7 +4,9 @@ import { taskId, workspaceId, type TaskId, type WorkspaceId } from "../domain/mo
 import { FIRST_CHANNEL, chatThreadId, type ChatThread, type ChatThreadId } from "../domain/chat.ts";
 import { debugString } from "../domain/rust.ts";
 import {
+  EDIT_HOLD,
   nextStickyNoteStatus,
+  POSTED_HOLD,
   parseStickyNoteStatus,
   stickyNoteId,
   type StickyNote,
@@ -55,6 +57,7 @@ type StickyNoteRow = {
   readonly thread_id: number | null;
   readonly created_at: number;
   readonly updated_at: number;
+  readonly held_until: number | null;
   readonly taken_at: number | null;
   readonly closed_at: number | null;
   readonly close_note: string | null;
@@ -63,7 +66,7 @@ type StickyNoteRow = {
 };
 
 const SELECT = `SELECT n.id, n.workspace_id, n.body, n.status, n.client_id, n.thread_id, n.created_at,
-         n.updated_at, n.taken_at, n.closed_at, n.close_note,
+         n.updated_at, n.held_until, n.taken_at, n.closed_at, n.close_note,
          (SELECT group_concat(t.task_id, ',') FROM (SELECT task_id FROM sticky_note_tasks
             WHERE note_id = n.id ORDER BY task_id) AS t) AS task_ids
      FROM sticky_notes n`;
@@ -83,6 +86,7 @@ function stickyNote(row: StickyNoteRow): StickyNote {
     taskIds: row.task_ids === null ? [] : row.task_ids.split(",").map((id) => taskId(Number(id))),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    heldUntil: row.held_until,
     takenAt: row.taken_at,
     closedAt: row.closed_at,
     closeNote: row.close_note,
@@ -132,12 +136,12 @@ function closeNote(storage: Storage, note: StickyNote, status: StickyNoteStatus,
   }
 }
 
-/** Inserts a posted note and returns its ID. */
-function insertStickyNote(storage: Storage, input: NewStickyNote): StickyNoteId {
+/** Inserts a posted note, held on the board until `heldUntil`, and returns its ID. */
+function insertStickyNote(storage: Storage, input: NewStickyNote, heldUntil: number | null): StickyNoteId {
   const result = storage.db.run(
-    `INSERT INTO sticky_notes (workspace_id, body, client_id, created_at, updated_at)
-     VALUES (?1, ?2, ?3, ?4, ?4)`,
-    [input.workspaceId, input.body, input.clientId, storage.now()],
+    `INSERT INTO sticky_notes (workspace_id, body, client_id, created_at, updated_at, held_until)
+     VALUES (?1, ?2, ?3, ?4, ?4, ?5)`,
+    [input.workspaceId, input.body, input.clientId, storage.now(), heldUntil],
   );
   return stickyNoteId(Number(result.lastInsertRowid));
 }
@@ -168,18 +172,23 @@ export function listStickyNotes(storage: Storage, filter: StickyNoteFilter): Sti
     .map(stickyNote);
 }
 
-/** The posted notes the lead has not received yet, oldest first. With `take` they are marked
- * taken in the same transaction, so a note posted meanwhile is either among them or left
- * posted for the next take. */
+/** The posted notes the lead has not received yet and the board no longer holds, oldest
+ * first. With `take` they are marked taken in the same transaction, so a note posted or let
+ * go meanwhile is either among them or left posted for the next take. */
 export function pendingStickyNotes(storage: Storage, take: boolean): StickyNote[] {
   const posted = () =>
-    storage.db.query<StickyNoteRow, []>(`${SELECT} WHERE n.status = 'posted' ORDER BY n.id`).all().map(stickyNote);
+    storage.db
+      .query<StickyNoteRow, [number]>(
+        `${SELECT} WHERE n.status = 'posted' AND (n.held_until IS NULL OR n.held_until <= ?1) ORDER BY n.id`,
+      )
+      .all(storage.now())
+      .map(stickyNote);
   if (!take) return posted();
   return storage.transaction(() => {
     const notes = posted();
     const now = storage.now();
     for (const note of notes) {
-      storage.db.run("UPDATE sticky_notes SET status = ?2, taken_at = ?3, updated_at = ?3 WHERE id = ?1", [
+      storage.db.run("UPDATE sticky_notes SET status = ?2, held_until = NULL, taken_at = ?3, updated_at = ?3 WHERE id = ?1", [
         note.id,
         leadChange(note, "take"),
         now,
@@ -230,7 +239,17 @@ export function closeStickyNote(storage: Storage, id: StickyNoteId, close: Stick
   }, "immediate");
 }
 
-/** Posts a note, for a live workspace or none. A note posted before with the same
+/** When the earliest hold on a posted note ends, after `now`, or `null` when none is held. */
+export function nextStickyNoteRelease(storage: Storage): number | null {
+  return storage.db
+    .query<{ at: number | null }, [number]>(
+      "SELECT min(held_until) AS at FROM sticky_notes WHERE status = 'posted' AND held_until > ?1",
+    )
+    .get(storage.now())?.at ?? null;
+}
+
+/** Posts a note, for a live workspace or none, held on the board for `POSTED_HOLD` so the
+ * owner can still change it before the lead takes it. A note posted before with the same
  * `clientId` is returned as it is instead. */
 export function createStickyNote(storage: Storage, input: NewStickyNote): StickyNote {
   return storage.transaction(() => {
@@ -239,16 +258,16 @@ export function createStickyNote(storage: Storage, input: NewStickyNote): Sticky
       if (row !== null) return requireStickyNote(storage, stickyNoteId(row.id));
     }
     ensureLiveWorkspace(storage, input.workspaceId);
-    return requireStickyNote(storage, insertStickyNote(storage, input));
+    return requireStickyNote(storage, insertStickyNote(storage, input, storage.now() + POSTED_HOLD));
   }, "immediate");
 }
 
 /**
  * Changes the body and workspace of an open note and returns the note with the change. A
- * posted note, which the lead has not received, is changed in place. A note the lead has
- * (taken or asking) is replaced instead: a new posted note carries the edit, so the lead
- * receives it as a note of its own, and the old one is closed as dismissed, replaced by it,
- * with its question thread.
+ * posted note, which the lead has not received, is changed in place and no longer held, so
+ * the lead takes the saved text. A note the lead has (taken or asking) is replaced instead:
+ * a new posted note carries the edit, so the lead receives it as a note of its own, and the
+ * old one is closed as dismissed, replaced by it, with its question thread.
  */
 export function updateStickyNote(storage: Storage, id: StickyNoteId, edit: StickyNoteEdit): StickyNote {
   return storage.transaction(() => {
@@ -256,16 +275,34 @@ export function updateStickyNote(storage: Storage, id: StickyNoteId, edit: Stick
     if (note.status !== "posted") {
       const status = ownerChange(note, "replace");
       ensureLiveWorkspace(storage, edit.workspaceId);
-      const replacement = insertStickyNote(storage, { ...edit, clientId: null });
+      const replacement = insertStickyNote(storage, { ...edit, clientId: null }, null);
       closeNote(storage, note, status, replacedBy(replacement), storage.now());
       return requireStickyNote(storage, replacement);
     }
     ownerChange(note, "edit");
     ensureLiveWorkspace(storage, edit.workspaceId);
     storage.db.run(
-      "UPDATE sticky_notes SET body = ?2, workspace_id = ?3, updated_at = ?4 WHERE id = ?1",
+      "UPDATE sticky_notes SET body = ?2, workspace_id = ?3, held_until = NULL, updated_at = ?4 WHERE id = ?1",
       [id, edit.body, edit.workspaceId, storage.now()],
     );
+    return requireStickyNote(storage, id);
+  }, "immediate");
+}
+
+/**
+ * Holds a posted note on the board for `EDIT_HOLD` while the owner edits it, so the lead does
+ * not take the text being changed, or with `held` false lets it go when the edit is closed.
+ * A note the lead has already, or a closed one, is returned unchanged: its edit replaces it.
+ */
+export function holdStickyNote(storage: Storage, id: StickyNoteId, held: boolean): StickyNote {
+  return storage.transaction(() => {
+    const note = requireStickyNote(storage, id);
+    if (note.status === "posted") {
+      storage.db.run("UPDATE sticky_notes SET held_until = ?2 WHERE id = ?1", [
+        id,
+        held ? storage.now() + EDIT_HOLD : null,
+      ]);
+    }
     return requireStickyNote(storage, id);
   }, "immediate");
 }

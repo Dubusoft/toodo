@@ -153,6 +153,9 @@ export const MIGRATIONS: readonly string[] = [
      PRIMARY KEY (note_id, task_id)
    ) WITHOUT ROWID;
    CREATE INDEX sticky_note_tasks_task ON sticky_note_tasks (task_id);`,
+  // 67: a posted sticky note may be held on the board until a time, while the owner may still
+  // change it, before the lead takes it.
+  `ALTER TABLE sticky_notes ADD COLUMN held_until INTEGER;`,
 ];
 
 /** The schema version this server reads and writes. */

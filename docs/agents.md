@@ -166,8 +166,9 @@ workspace or none. The lead turns each into tasks. The sticky note tools are for
 agents only; chat apps connected over OAuth neither see nor call them.
 
 1. `take_sticky_notes` returns the notes posted since the last take, oldest first, and
-   marks them taken: the board shows them as delivered. `peek_sticky_notes` returns the
-   same notes without marking them. The owner may still remove a note you have (closed as
+   marks them taken: the board shows them as delivered. A note just posted, or one the
+   owner is editing, waits on the board until the owner is done. `peek_sticky_notes`
+   returns the same notes without marking them. The owner may still remove a note you have (closed as
    `removed by owner`) or edit it (closed as `replaced by sticky note #<id>`, the edit
    arriving as that new note); `close_sticky_note` then refuses it, so drop it and work on
    the new note.

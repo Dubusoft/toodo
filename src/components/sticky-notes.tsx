@@ -14,6 +14,7 @@ import {
   useChatThreads,
   useClosedStickyNotes,
   useCreateStickyNote,
+  useHoldStickyNote,
   useRemoveStickyNote,
   useStickyNotes,
   useUpdateStickyNote,
@@ -25,6 +26,9 @@ import { cn } from "@/lib/utils";
 
 /** The most characters the server keeps in a note, after trimming. */
 const bodyLimit = 4000;
+
+/** How often an open edit holds its posted note again, within the server's two-minute hold. */
+const editHoldRefreshMs = 60_000;
 
 /**
  * The floating sticky notes button, left of the chat's, with the count of open notes, and the
@@ -334,7 +338,8 @@ function OpenNote({
 /**
  * The workspace and Markdown of a new note, or of `note` while it is edited. Ctrl+Enter or
  * Cmd+Enter submits; a new note is posted under one client id until it lands, so a retry stores it
- * once. Closing an edit with typed changes asks first, and so does Escape.
+ * once. Closing an edit with typed changes asks first, and so does Escape. While a posted note is
+ * edited the server holds it from the lead, who takes the saved text once the edit closes.
  */
 function NoteForm({
   label,
@@ -351,7 +356,10 @@ function NoteForm({
   const t = m.sticky;
   const createNote = useCreateStickyNote();
   const updateNote = useUpdateStickyNote();
+  const holdNote = useHoldStickyNote();
+  const { mutate: hold } = holdNote;
   const mutation = note ? updateNote : createNote;
+  const heldId = note?.status === "posted" ? note.id : null;
   const initialWorkspace = note?.workspaceId ?? null;
   const initialBody = note?.body ?? "";
   const [workspaceId, setWorkspaceId] = useState<WorkspaceId | null>(initialWorkspace);
@@ -362,6 +370,17 @@ function NoteForm({
   const guard = useDiscardGuard(changed, onClose ?? (() => {}), mutation.isPending);
   const pending = mutation.isPending;
   const empty = body.trim() === "";
+  const error = mutation.error ?? holdNote.error;
+
+  useEffect(() => {
+    if (heldId === null) return;
+    hold({ id: heldId, held: true });
+    const refresh = setInterval(() => hold({ id: heldId, held: true }), editHoldRefreshMs);
+    return () => {
+      clearInterval(refresh);
+      hold({ id: heldId, held: false });
+    };
+  }, [heldId, hold]);
 
   function save() {
     if (pending || empty) return;
@@ -445,9 +464,9 @@ function NoteForm({
           </span>
         </div>
       )}
-      {mutation.error && (
+      {error && (
         <p role="alert" className="text-xs text-destructive">
-          {errorMessage(mutation.error, m)}
+          {errorMessage(error, m)}
         </p>
       )}
     </form>

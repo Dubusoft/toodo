@@ -9,6 +9,7 @@ vi.mock("@/lib/bindings", () => ({
     listStickyNotes: vi.fn(),
     createStickyNote: vi.fn(),
     updateStickyNote: vi.fn(),
+    holdStickyNote: vi.fn(),
     removeStickyNote: vi.fn(),
     listWorkspaces: vi.fn(),
     listChatThreads: vi.fn(),
@@ -79,6 +80,7 @@ describe("StickyNotes", () => {
     vi.resetAllMocks();
     mocked.listWorkspaces.mockResolvedValue(ok([app]));
     mocked.listChatThreads.mockResolvedValue(ok([question]));
+    mocked.holdStickyNote.mockImplementation((id) => Promise.resolve(ok(note(id, "Held"))));
   });
 
   it("counts the open notes on its button and opens the board from it", async () => {
@@ -108,6 +110,17 @@ describe("StickyNotes", () => {
     expect(within(list).getByRole("listitem", { name: "Note #2" })).toHaveTextContent("Waiting over 10 minutes");
     expect(within(list).getByRole("listitem", { name: "Note #3" })).toHaveTextContent("Asking you");
     expect(within(list).getByRole("listitem", { name: "Note #4" })).toHaveTextContent("Delivered");
+  });
+
+  it("holds a posted note from the lead while it is edited and lets it go when the edit closes", async () => {
+    renderBoard([note(1, "Fix the login page")]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Note #1" }));
+    await waitFor(() => expect(mocked.holdStickyNote).toHaveBeenCalledWith(1, true));
+    expect(mocked.holdStickyNote).not.toHaveBeenCalledWith(1, false);
+    const form = screen.getByRole("form", { name: "Edit Note #1" });
+    fireEvent.click(within(form).getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(mocked.holdStickyNote).toHaveBeenLastCalledWith(1, false));
   });
 
   it("edits and removes a posted note", async () => {
@@ -147,6 +160,7 @@ describe("StickyNotes", () => {
     await waitFor(() =>
       expect(mocked.updateStickyNote).toHaveBeenCalledWith(4, { workspaceId: null, body: "Speed up search everywhere" }),
     );
+    expect(mocked.holdStickyNote).not.toHaveBeenCalled();
 
     fireEvent.click(within(screen.getByRole("listitem", { name: "Note #3" })).getByRole("button", { name: "Remove Note #3" }));
     const confirm = screen.getByRole("group", { name: "Remove Note #3?" });

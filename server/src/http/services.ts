@@ -59,6 +59,8 @@ export class Services implements Notifier {
   /** Called on every announcement, such as the MCP listen streams that read their
    * resources again then. */
   readonly #listeners = new Set<() => void>();
+  /** Announces the sticky notes again when the next hold on a posted note ends. */
+  #stickyRelease: ReturnType<typeof setTimeout> | undefined;
 
   constructor(init: ServicesInit) {
     this.storage = init.storage;
@@ -74,6 +76,7 @@ export class Services implements Notifier {
     this.restoreLimit = init.restoreLimit ?? RESTORE_LIMIT;
     this.attachmentLimit = init.attachmentLimit ?? ATTACHMENT_LIMIT;
     this.#announced = this.reader.statusCursor();
+    this.scheduleStickyRelease();
   }
 
   emit(name: string, payload: unknown): void {
@@ -147,6 +150,18 @@ export class Services implements Notifier {
    * them again. */
   stickyNotesChanged(): void {
     this.emit(EVENT_NAMES.stickyNotesChanged, null satisfies B.StickyNotesChanged);
+    this.scheduleStickyRelease();
+  }
+
+  /** Announces the sticky notes again once the earliest hold on a posted note ends, so the
+   * lead's supervisor takes it then instead of at its next safety poll. */
+  scheduleStickyRelease(): void {
+    clearTimeout(this.#stickyRelease);
+    this.#stickyRelease = undefined;
+    const at = this.reader.nextStickyNoteRelease();
+    if (at === null) return;
+    this.#stickyRelease = setTimeout(() => this.stickyNotesChanged(), (at - this.reader.now()) * 1000);
+    this.#stickyRelease.unref();
   }
 
   /** Tells every open app the App language now set, so its screens switch without a reload. */

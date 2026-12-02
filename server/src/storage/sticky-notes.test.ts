@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import { FIRST_CHANNEL } from "../domain/chat.ts";
 import { workspaceId } from "../domain/model.ts";
-import { stickyNoteId } from "../domain/sticky.ts";
+import { EDIT_HOLD, POSTED_HOLD, stickyNoteId } from "../domain/sticky.ts";
 import { createChatThread, listChatThreads } from "./chat-threads.ts";
 import { expectFailure, memoryStorage, newTask, workspace } from "./storage-fixtures.ts";
 import { CLOSED_PAGE, REMOVED_BY_OWNER, replacedBy } from "./sticky-notes.ts";
@@ -13,7 +13,7 @@ test("a posted note is stored once per client id, for a live workspace or none",
   const posted = storage.createStickyNote({ workspaceId: toodo.id, body: "Fix login", clientId: "c1" });
   expect(posted).toEqual({
     id: posted.id, workspaceId: toodo.id, body: "Fix login", status: "posted", clientId: "c1", threadId: null,
-    taskIds: [], createdAt: 100, updatedAt: 100, takenAt: null, closedAt: null, closeNote: null,
+    taskIds: [], createdAt: 100, updatedAt: 100, heldUntil: 100 + POSTED_HOLD, takenAt: null, closedAt: null, closeNote: null,
   });
   storage.setClock(() => 200);
   expect(storage.createStickyNote({ workspaceId: null, body: "Again", clientId: "c1" })).toEqual(posted);
@@ -53,7 +53,7 @@ test("an edit of a note the lead has replaces it with a new posted note, which t
   const storage = memoryStorage(100);
   const toodo = workspace(storage);
   const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1" });
-  storage.setClock(() => 110);
+  storage.setClock(() => 100 + POSTED_HOLD);
   expect(storage.pendingStickyNotes(true).map((n) => n.id)).toEqual([note.id]);
   const thread = storage.askAboutStickyNote(note.id, "Which build?");
 
@@ -76,9 +76,48 @@ test("an edit of a note the lead has replaces it with a new posted note, which t
   });
 });
 
+test("a posted note is held from the lead for a while after posting and while the owner edits it", () => {
+  const storage = memoryStorage(100);
+  const note = storage.createStickyNote({ workspaceId: null, body: "Fix login", clientId: "c1" });
+  const pending = () => storage.pendingStickyNotes(false).map((n) => n.id);
+  expect(pending()).toEqual([]);
+  expect(storage.nextStickyNoteRelease()).toBe(100 + POSTED_HOLD);
+
+  // Opening the edit holds it past the posted hold; the open edit holds it again.
+  storage.setClock(() => 110);
+  expect(storage.holdStickyNote(note.id, true).heldUntil).toBe(110 + EDIT_HOLD);
+  storage.setClock(() => 100 + POSTED_HOLD);
+  expect(storage.pendingStickyNotes(true)).toEqual([]);
+  storage.setClock(() => 170);
+  storage.holdStickyNote(note.id, true);
+  storage.setClock(() => 110 + EDIT_HOLD);
+  expect(pending()).toEqual([]);
+  expect(storage.nextStickyNoteRelease()).toBe(170 + EDIT_HOLD);
+
+  // Saving lets it go with the saved text.
+  storage.updateStickyNote(note.id, { workspaceId: null, body: "Fix sign-in" });
+  expect(storage.nextStickyNoteRelease()).toBeNull();
+  expect(storage.pendingStickyNotes(true).map((n) => [n.id, n.body, n.status, n.heldUntil])).toEqual([
+    [note.id, "Fix sign-in", "taken", null],
+  ]);
+  expect(storage.holdStickyNote(note.id, true)).toMatchObject({ status: "taken", heldUntil: null });
+
+  // Closing the edit without saving lets it go too, and a lapsed hold lets it go on its own.
+  const closed = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c2" });
+  storage.holdStickyNote(closed.id, true);
+  storage.holdStickyNote(closed.id, false);
+  const lapsed = storage.createStickyNote({ workspaceId: null, body: "Ship again", clientId: "c3" });
+  storage.holdStickyNote(lapsed.id, true);
+  expect(pending()).toEqual([closed.id]);
+  storage.setClock(() => storage.getStickyNote(lapsed.id)!.heldUntil!);
+  expect(pending()).toEqual([closed.id, lapsed.id]);
+  expectFailure(() => storage.holdStickyNote(stickyNoteId(99), true), { kind: "sticky_note_not_found", note: 99 });
+});
+
 test("the owner removes a note the lead has, and its question thread closes with it", () => {
   const storage = memoryStorage(100);
   const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1" });
+  storage.setClock(() => 100 + POSTED_HOLD);
   storage.pendingStickyNotes(true);
   const thread = storage.askAboutStickyNote(note.id, "Which build?");
   storage.setClock(() => 200);
@@ -88,6 +127,7 @@ test("the owner removes a note the lead has, and its question thread closes with
   expect(listChatThreads(storage.db, {}).find((t) => t.id === thread.id)).toMatchObject({ status: "closed", awaitingAt: null });
 
   const registered = storage.createStickyNote({ workspaceId: null, body: "Fix login", clientId: "c2" });
+  storage.setClock(() => 200 + POSTED_HOLD);
   storage.pendingStickyNotes(true);
   const task = storage.createTask(newTask(workspace(storage), "Fix login"));
   storage.closeStickyNote(registered.id, { tasks: [task.id], note: null });

@@ -250,7 +250,7 @@ as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain
 
 | Status | Meaning |
 | --- | --- |
-| `posted` | On the board. The owner edits it in place or removes it. |
+| `posted` | On the board. The owner edits it in place or removes it. The lead takes it once the board no longer holds it (`held_until`). |
 | `taken` | Handed to the lead, which does not mean the lead read it. The owner may still remove it, or edit it, which replaces it with a new posted note. |
 | `asking` | The lead asks the owner about it in its chat thread (`thread_id`). |
 | `registered` | Closed with the tasks the lead made for it. |
@@ -263,6 +263,13 @@ as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain
   the supervisor hands to the lead as a note of its own. A removal dismisses it as
   `removed by owner`. Either closes the note's question thread, and the lead's
   `close_sticky_note` on it is refused, so `get_sticky_note` tells the lead what happened.
+- A posted note is held on the board (`held_until`) for 30 seconds after it is posted and
+  while the owner edits it, so the lead takes the text the owner settled on instead of a
+  draft. Opening an edit holds it for two minutes, renewed every minute while the edit stays
+  open; saving or closing the edit lets it go, and a hold left by a closed tab lapses on its
+  own. When the earliest hold ends the server announces `sticky-notes-changed`, so the
+  supervisor takes the note then. A note the lead has already is not held: its edit replaces
+  it.
 - `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
   note first stored.
 - A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,
@@ -270,8 +277,8 @@ as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain
 - A chat thread names the note asked about in it (`ChatThread.stickyNoteId`), so the
   owner's answer in the thread leads back to its note.
 - The web app reads and changes notes with `list_sticky_notes`, `create_sticky_note`,
-  `update_sticky_note`, and `remove_sticky_note`; each change is announced as
-  `sticky-notes-changed`.
+  `update_sticky_note`, `hold_sticky_note`, and `remove_sticky_note`; each change is
+  announced as `sticky-notes-changed`.
 - The lead takes, asks about, and closes notes with MCP tools only local agents reach
   (`take_sticky_notes`, `create_thread` with `sticky_note_id`, `close_sticky_note`; see
   [Sticky Notes in docs/server.md](server.md#sticky-notes)).

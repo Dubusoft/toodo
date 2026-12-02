@@ -65,6 +65,9 @@ export type StickyNote = {
   /** Unix seconds, as are the other times. */
   readonly createdAt: number;
   readonly updatedAt: number;
+  /** Until when a posted note stays on the board instead of being handed to the lead: a
+   * while after it is posted, and while the owner edits it. */
+  readonly heldUntil: number | null;
   /** When it was handed to the lead, which does not mean the lead read it. */
   readonly takenAt: number | null;
   /** Set once it is registered or dismissed. */
@@ -72,6 +75,15 @@ export type StickyNote = {
   /** Why it was dismissed, or what the lead noted on closing it. */
   readonly closeNote: string | null;
 };
+
+/** How long a posted note stays on the board before the lead may take it, in seconds, so
+ * the owner can still fix or remove it first. */
+export const POSTED_HOLD = 30;
+
+/** How long the owner's opening a posted note for editing keeps it from the lead, in
+ * seconds; the app holds it again while the edit stays open, and saving or closing the edit
+ * lets it go. */
+export const EDIT_HOLD = 2 * 60;
 
 /** How long a note may wait on the board before it is overdue, in seconds. */
 export const TAKE_WITHIN = 10 * 60;

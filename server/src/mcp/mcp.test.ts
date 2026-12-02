@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type * as B from "../../../src/lib/api.ts";
 import { FIRST_CHANNEL, chatMessageId } from "../domain/chat.ts";
 import type { Task } from "../domain/model.ts";
+import { POSTED_HOLD } from "../domain/sticky.ts";
 import { chooseChatAction, postUserMessage } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
@@ -346,6 +347,11 @@ test("Sticky note tools take each note once, ask about one in its thread, and cl
   const post = (body: string) => storage.createStickyNote({ workspaceId: task.workspaceId, body, clientId: null });
   const [clear, unclear, duplicate] = [post("Add a logout button"), post("Fix the thing"), post("Add logout")];
   const ids = (notes: { id: number }[]) => notes.map((note) => note.id);
+
+  // The board holds a note for a while after it is posted.
+  expect(await value(served, "take_sticky_notes")).toEqual([]);
+  const posted = storage.now();
+  storage.setClock(() => posted + POSTED_HOLD);
 
   // Peeking marks nothing; taking marks them once, so the next take and peek are empty.
   expect(ids(await value(served, "peek_sticky_notes"))).toEqual([clear.id, unclear.id, duplicate.id]);

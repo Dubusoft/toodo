@@ -291,6 +291,12 @@ export function makeCommands(invoke: Invoke) {
 		 *  change, which is returned, so the lead receives the new text as a note of its own.
 		 */
 		updateStickyNote: (id: StickyNoteId, edit: StickyNoteEdit) => typedError<StickyNote, CommandError>(invoke("update_sticky_note", { id, edit })),
+		/**
+		 *  Keeps a posted note from the lead for two minutes while the owner edits it, or with
+		 *  `held` false lets it go when the edit closes; the app holds it again while the edit
+		 *  stays open. A note the lead has already is returned unchanged.
+		 */
+		holdStickyNote: (id: StickyNoteId, held: boolean) => typedError<StickyNote, CommandError>(invoke("hold_sticky_note", { id, held })),
 		/**  Takes an open note off the board, closing it (and its question thread) as dismissed. */
 		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
 	};
