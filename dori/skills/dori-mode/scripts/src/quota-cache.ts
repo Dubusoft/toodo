@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { claudeCliUsageRead, omoClaudeCliAccounts, withClaudeCliReads } from "./claude-cli-quota.ts";
 import { omoQuotaLookup, type QuotaResult, quotaText, type UsageLookup } from "./claude-quota.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
@@ -152,8 +153,20 @@ type SharedQuotaConfig = { readonly stateDir: string; readonly autopilot: { read
 const sharedCacheOptions = (config: SharedQuotaConfig): QuotaCacheOptions =>
   ({ path: quotaCachePath(config.stateDir), ttlMs: config.autopilot.quotaCacheSec * 1000, now: Date.now });
 
-/** The live quota lookup every dori caller shares: omo's subscription limits behind the cache in `stateDir`. */
-export const sharedQuotaLookup = (config: SharedQuotaConfig): UsageLookup => cachedQuotaLookup(omoQuotaLookup(), sharedCacheOptions(config));
+/**
+ * The live quota lookup every dori caller shares: omo's subscription limits, with the Claude accounts omo cannot read
+ * read through the Claude CLI (claude-cli-quota.ts), behind the cache in `stateDir`.
+ */
+export const sharedQuotaLookup = (config: SharedQuotaConfig): UsageLookup => {
+  const options = sharedCacheOptions(config);
+  const lookup = withClaudeCliReads(omoQuotaLookup(), {
+    accounts: () => omoClaudeCliAccounts(),
+    cached: (result) => readCache(options.path)?.entries[keyOf(result)]?.good,
+    read: claudeCliUsageRead(),
+    now: options.now,
+  });
+  return cachedQuotaLookup(lookup, options);
+};
 
 /** The peek at the cache `sharedQuotaLookup` keeps. */
 export const sharedQuotaPeek = (config: SharedQuotaConfig): QuotaPeek => cachedQuotaPeek(sharedCacheOptions(config));
