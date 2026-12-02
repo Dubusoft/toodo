@@ -170,6 +170,42 @@ for (const { name, width, height } of [
   });
 }
 
+for (const { name, width, height } of [
+  { name: "desktop", width: 1440, height: 900 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test(`follows a finished task's thread in its details up in the channel on ${name}`, async ({ app, server }, testInfo) => {
+    await app.setViewportSize({ width, height });
+    const task = await createTask(server, { workspaceId: 1, title: "Mention from the details" });
+    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
+    await server.rpc("create_chat_thread", { thread: { title: "Details thread", taskId: task.id } });
+    await server.mcp("complete_task", { id: task.id, note: "Shipped" });
+    await app.goto(`${server.url}/?task=${task.id}`);
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await details
+      .getByRole("list", { name: `Threads of #${task.id}` })
+      .getByRole("button", { name: `#${task.id} Mention from the details` })
+      .click();
+
+    // The thread takes no more messages: a button to mention the task in the channel replaces the composer.
+    const mention = details.getByRole("button", { name: "Mention in channel" });
+    await expect(mention).toBeVisible();
+    await expect(details.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
+    expect((await box(mention)).right).toBeLessThanOrEqual(width);
+    await testInfo.attach(`finished thread in details on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+
+    // It opens the chat on the default room with the task's number typed, the caret after it.
+    await mention.click();
+    const chat = app.getByRole("dialog", { name: "Chat" });
+    await expect(chat.getByRole("heading", { name: "#general" })).toBeVisible();
+    const input = chat.getByRole("combobox", { name: "Message input" });
+    await expect.poll(() => draft(input)).toBe(`#${task.id} `);
+    await expect(input).toBeFocused();
+    await expect.poll(() => caretAtEnd(input)).toBe(true);
+    await testInfo.attach(`mention from details on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+  });
+}
+
 test("completes a task number in a task's thread", async ({ app, server }, testInfo) => {
   await app.setViewportSize({ width: 1440, height: 900 });
   const task = await createTask(server, { workspaceId: 1, title: "Discuss the mention menu" });

@@ -1,6 +1,6 @@
 import { useMessages } from "@/lib/i18n";
-import { useState } from "react";
-import { Conversation, ThreadActions, ThreadStatusBadge, taskName } from "@/components/chat-panel";
+import { useContext, useState } from "react";
+import { Conversation, MentionInChannel, ThreadActions, ThreadStatusBadge, taskName } from "@/components/chat-panel";
 import { DetailField } from "@/components/task-common";
 import type { ChatThreadId, Task } from "@/lib/bindings";
 import { useChatChannels, useChatThreads } from "@/lib/queries";
@@ -9,13 +9,16 @@ import { cn } from "@/lib/utils";
 /**
  * The chat thread that follows the task, opening its conversation in place. A task has one
  * thread, which the agent opens (or the chat, when the task is opened there); left out while
- * the task has none.
+ * the task has none. A finished task's thread takes no more messages: it offers a mention of the
+ * task in the channel instead, as in the chat.
  */
 export function TaskThreads({ task }: { task: Task }) {
   const m = useMessages();
   const threads = useChatThreads({ taskId: task.id });
   const channels = useChatChannels();
   const [shown, setShown] = useState<ChatThreadId | null>(null);
+  const mentionInChannel = useContext(MentionInChannel);
+  const finished = task.status === "done";
   const list = threads.data ?? [];
   const channelName = (id: number) => channels.data?.find((channel) => channel.id === id)?.name ?? String(id);
   if (list.length === 0) return null;
@@ -50,7 +53,13 @@ export function TaskThreads({ task }: { task: Task }) {
               </div>
               {open && (
                 <div className="flex h-80 flex-col overflow-hidden rounded-md border">
-                  <Conversation key={thread.id} place={{ thread: thread.id }} label={name} open={thread.status === "open"} />
+                  <Conversation
+                    key={thread.id}
+                    place={{ thread: thread.id }}
+                    label={name}
+                    open={thread.status === "open" && !finished}
+                    onMention={finished && mentionInChannel !== null ? () => mentionInChannel(task.id) : undefined}
+                  />
                 </div>
               )}
             </li>
