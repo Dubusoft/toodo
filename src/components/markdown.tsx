@@ -1,10 +1,14 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
+import type { Parent, RootContent } from "mdast";
 import type { ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { TaskLinks, TaskNumberLink } from "@/components/task-links";
+import type { TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
+import { taskIdsOf, taskTextParts } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 
 // Only these open in the system browser; anything else (relative paths) stays plain text.
@@ -79,17 +83,65 @@ const components: Components = {
   th: ({ children }) => <th className="border px-2 py-1 text-left font-medium">{children}</th>,
   td: ({ children }) => <td className="border px-2 py-1">{children}</td>,
   hr: () => <hr className="border-border" />,
+  // Only `remarkTaskNumbers` makes spans, each holding one task number.
+  span: ({ node, children }) => (
+    <TaskNumberLink number={{ id: Number(node?.properties.dataTaskId), text: String(children) }} />
+  ),
 };
 
-/** A task description rendered as GitHub-flavored Markdown. */
-export default function Markdown({ source, className }: { source: string; className?: string }) {
-  return (
+// Code and links keep their text as written, so a URL's #fragment is never a task number.
+const keepsText = new Set<RootContent["type"]>(["code", "inlineCode", "link", "linkReference"]);
+
+function linkTaskNumbers(parent: Parent) {
+  parent.children = parent.children.flatMap((child): RootContent[] => {
+    if (child.type === "text") {
+      return taskTextParts(child.value).map((part) =>
+        typeof part === "string"
+          ? { type: "text", value: part }
+          : { type: "text", value: part.text, data: { hName: "span", hProperties: { dataTaskId: part.id } } },
+      );
+    }
+    if ("children" in child && !keepsText.has(child.type)) linkTaskNumbers(child);
+    return [child];
+  }) as Parent["children"];
+}
+
+/** Turns each task number in the text into a span `components.span` renders as a `TaskNumberLink`. */
+function remarkTaskNumbers() {
+  return linkTaskNumbers;
+}
+
+/**
+ * A task description rendered as GitHub-flavored Markdown. With `onShowTask`, each task number
+ * in its text (`#12`) of a task that exists links to that task.
+ */
+export default function Markdown({
+  source,
+  className,
+  onShowTask,
+}: {
+  source: string;
+  className?: string;
+  onShowTask?: (id: TaskId) => void;
+}) {
+  // A number in code or a link is resolved too, though never shown as a link: cheaper than parsing twice.
+  const ids = onShowTask === undefined ? [] : taskIdsOf(taskTextParts(source));
+  const markdown = (
     <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
       {/* Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
           and ranges (10~20), and remark-gfm's default strikes everything between two of them. */}
-      <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }]]} components={components}>
+      <ReactMarkdown
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], ...(ids.length > 0 ? [remarkTaskNumbers] : [])]}
+        components={components}
+      >
         {source}
       </ReactMarkdown>
     </div>
+  );
+  if (onShowTask === undefined || ids.length === 0) return markdown;
+  return (
+    <TaskLinks ids={ids} onShowTask={onShowTask}>
+      {markdown}
+    </TaskLinks>
   );
 }

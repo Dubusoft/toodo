@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { StickyNotes } from "@/components/sticky-notes";
-import { commands, type ChatThread, type StickyNote, type Workspace } from "@/lib/bindings";
+import { commands, type ChatThread, type StickyNote, type Task, type Workspace } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -13,6 +13,7 @@ vi.mock("@/lib/bindings", () => ({
     removeStickyNote: vi.fn(),
     listWorkspaces: vi.fn(),
     listChatThreads: vi.fn(),
+    listTasks: vi.fn(),
   },
 }));
 
@@ -61,13 +62,14 @@ function renderBoard(notes: StickyNote[], open = true) {
   mocked.listStickyNotes.mockImplementation((filter) => Promise.resolve(ok(filter.open ? notes : [])));
   const onOpenChange = vi.fn();
   const onShowThread = vi.fn();
+  const onShowTask = vi.fn();
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <StickyNotes open={open} onOpenChange={onOpenChange} chatOpen={false} onShowThread={onShowThread} onShowTask={vi.fn()} />
+      <StickyNotes open={open} onOpenChange={onOpenChange} chatOpen={false} onShowThread={onShowThread} onShowTask={onShowTask} />
     </QueryClientProvider>,
   );
-  return { onOpenChange, onShowThread };
+  return { onOpenChange, onShowThread, onShowTask };
 }
 
 // Markdown is lazy-loaded; transform it once here so no test pays for that within its timeout.
@@ -205,5 +207,17 @@ describe("StickyNotes", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "View question" }));
     expect(onShowThread).toHaveBeenCalledWith(question);
+  });
+
+  it("opens the task a note names by its number, leaving unknown numbers and code as text", async () => {
+    mocked.listTasks.mockResolvedValue(ok([{ id: 5, title: "Login page" } as Task]));
+    const { onShowTask } = renderBoard([note(1, "Follow up on #5 and #404, not `#5`")]);
+
+    const link = await screen.findByRole("button", { name: "Open task #5: Login page" });
+    expect(link).toHaveTextContent(/^#5$/);
+    expect(screen.queryByRole("button", { name: /#404/ })).not.toBeInTheDocument();
+    expect(screen.getByText("#5", { selector: "code" })).toBeInTheDocument();
+    fireEvent.click(link);
+    expect(onShowTask).toHaveBeenCalledWith(5);
   });
 });

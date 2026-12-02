@@ -1,10 +1,13 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { commands, type Task } from "@/lib/bindings";
 import Markdown from "./markdown";
 
 const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("@/web/opener", () => ({ openUrl }));
+vi.mock("@/lib/bindings", () => ({ commands: { listTasks: vi.fn() } }));
 
 describe("Markdown", () => {
   beforeEach(() => openUrl.mockClear());
@@ -50,5 +53,39 @@ describe("Markdown", () => {
     expect(openUrl).toHaveBeenCalledWith("https://example.com/docs");
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "logo" })).toHaveAttribute("href", "https://example.com/a.png");
+  });
+
+  describe("task numbers", () => {
+    const source = "Done in #12, not #99. `#12` and [docs](https://example.com/a#12) and https://example.com/b#12";
+
+    it("stay text without onShowTask", () => {
+      const { container } = render(<Markdown source={source} />);
+
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(container).toHaveTextContent("Done in #12, not #99.");
+    });
+
+    it("link to tasks that exist, outside code and links", async () => {
+      vi.mocked(commands.listTasks).mockResolvedValue({
+        status: "ok",
+        data: [{ id: 12, title: "Fix login" } as Task],
+      });
+      const onShowTask = vi.fn();
+      const { container } = render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <Markdown source={source} onShowTask={onShowTask} />
+        </QueryClientProvider>,
+      );
+
+      const link = await screen.findByRole("button", { name: "Open task #12: Fix login" });
+      expect(link).toHaveTextContent(/^#12$/);
+      expect(screen.getAllByRole("button")).toHaveLength(1);
+      expect(container.querySelector("code")).toHaveTextContent("#12");
+      expect(screen.getByRole("link", { name: "docs" })).toHaveAttribute("href", "https://example.com/a#12");
+      expect(screen.getByRole("link", { name: "https://example.com/b#12" })).toBeInTheDocument();
+      expect(container).toHaveTextContent("not #99.");
+      fireEvent.click(link);
+      expect(onShowTask).toHaveBeenCalledWith(12);
+    });
   });
 });

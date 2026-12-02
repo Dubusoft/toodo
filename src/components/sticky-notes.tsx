@@ -180,6 +180,7 @@ function Board({
                     workspaces={workspaces}
                     thread={threads.data?.find((thread) => thread.id === note.threadId)}
                     onShowThread={onShowThread}
+                    onShowTask={onShowTask}
                   />
                 ))}
               </ul>
@@ -200,8 +201,16 @@ const statusVariant: Record<StickyNote["status"], BadgeVariant> = {
   dismissed: toneBadges.neutral,
 };
 
-/** A note's status badge, workspace, and when it was posted, above its Markdown. */
-function NoteBody({ note, workspaces }: { note: StickyNote; workspaces: Workspace[] }) {
+/** A note's status badge, workspace, and when it was posted, above its Markdown, whose task numbers link to their tasks. */
+function NoteBody({
+  note,
+  workspaces,
+  onShowTask,
+}: {
+  note: StickyNote;
+  workspaces: Workspace[];
+  onShowTask: (id: TaskId) => void;
+}) {
   const m = useMessages();
   const { locale } = useI18n();
   const t = m.sticky;
@@ -219,7 +228,7 @@ function NoteBody({ note, workspaces }: { note: StickyNote; workspaces: Workspac
         </time>
       </div>
       <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{note.body}</p>}>
-        <Markdown source={note.body} className="text-foreground" />
+        <Markdown source={note.body} className="text-foreground" onShowTask={onShowTask} />
       </Suspense>
     </>
   );
@@ -236,11 +245,13 @@ function OpenNote({
   workspaces,
   thread,
   onShowThread,
+  onShowTask,
 }: {
   note: StickyNote;
   workspaces: Workspace[];
   thread: ChatThread | undefined;
   onShowThread: (thread: ChatThread) => void;
+  onShowTask: (id: TaskId) => void;
 }) {
   const m = useMessages();
   const t = m.sticky;
@@ -273,7 +284,7 @@ function OpenNote({
     <li aria-label={name} className="flex flex-col gap-1.5 rounded-xl border bg-amber-50 p-2.5 dark:bg-amber-950/30">
       <div className="flex items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <NoteBody note={note} workspaces={workspaces} />
+          <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
         </div>
         {!confirming && (
           <div className="flex shrink-0 items-center gap-0.5 max-md:gap-2">
@@ -494,7 +505,7 @@ function PastNotes({ workspaces, onShowTask }: { workspaces: Workspace[]; onShow
         <ul aria-label={t.past} className="flex flex-col divide-y rounded-xl border bg-card">
           {notes.map((note) => (
             <li key={note.id} aria-label={t.item(note.id)} className="flex flex-col gap-1.5 px-2.5 py-2">
-              <NoteBody note={note} workspaces={workspaces} />
+              <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
               {note.closeNote && <p className="text-xs text-muted-foreground">{note.closeNote}</p>}
               {note.taskIds.length > 0 && (
                 <div className="flex flex-wrap gap-1">

@@ -105,16 +105,16 @@ function serve(messages: ChatMessage[], channels = [channel(1, "general")], thre
   mocked.listChatThreads.mockResolvedValue({ status: "ok", data: threads });
 }
 
-function OpenableChat() {
+function OpenableChat({ onShowTask }: { onShowTask: (id: number) => void }) {
   const [open, setOpen] = useState(false);
-  return <Chat open={open} onOpenChange={setOpen} onShowTask={() => {}} />;
+  return <Chat open={open} onOpenChange={setOpen} onShowTask={onShowTask} />;
 }
 
-function renderChat() {
+function renderChat(onShowTask: (id: number) => void = () => {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <OpenableChat />
+      <OpenableChat onShowTask={onShowTask} />
     </QueryClientProvider>,
   );
   return queryClient;
@@ -1141,5 +1141,27 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.updateChatThread).toHaveBeenCalledWith(5, { status: "closed" }));
     expect(await screen.findByText("This thread is closed. Reopen it to write in it.")).toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
+
+  it("opens the task a message names by its number, in agent, owner, and system messages alike", async () => {
+    serveTasks([task(12, "in_progress")]);
+    serve([
+      message(1, "agent", "Fixed in **#12**, not #999"),
+      message(2, "user", "Check #12 against https://example.com/x#12"),
+      message(3, "system", "Task #12 was closed"),
+    ]);
+    const onShowTask = vi.fn();
+    renderChat(onShowTask);
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Open task #12: Task 12" })).toHaveLength(3));
+    for (const link of screen.getAllByRole("button", { name: "Open task #12: Task 12" })) {
+      expect(link).toHaveTextContent(/^#12$/);
+      fireEvent.click(link);
+    }
+    expect(onShowTask.mock.calls).toEqual([[12], [12], [12]]);
+    expect(screen.getByText(/not #999/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /#999/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/https:\/\/example\.com\/x#12/)).toBeInTheDocument();
   });
 });
