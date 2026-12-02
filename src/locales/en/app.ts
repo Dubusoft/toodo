@@ -21,6 +21,7 @@ export const app = {
   resizeReset: (label: string) => `${label} (double-click to reset)`,
   markdownDone: "Done",
   markdownNotDone: "Not done",
+  openTaskNumber: (id: number, title: string) => `Open task #${id}: ${title}`,
   account: {
     button: (name: string) => `Account: ${name}`,
     fallbackName: "Account",

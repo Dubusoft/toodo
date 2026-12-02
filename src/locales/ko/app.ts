@@ -22,6 +22,7 @@ export const app: Partial<Messages["app"]> = {
   resizeReset: (label) => `${label} (두 번 클릭해 초기화)`,
   markdownDone: "완료",
   markdownNotDone: "미완료",
+  openTaskNumber: (id, title) => `태스크 #${id} 열기: ${title}`,
   account: {
     button: (name: string) => `계정: ${name}`,
     fallbackName: "계정",

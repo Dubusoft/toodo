@@ -63,6 +63,7 @@ import { settingsShown } from "@/components/settings-dialog";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useReorderDrag } from "@/components/use-reorder-drag";
 import { Markdown, StatusBadge } from "@/components/task-common";
+import { PlainTaskText } from "@/components/task-links";
 import { TypingDots } from "@/components/typing-dots";
 import doriAvatar from "@/web/dori-avatar.png";
 import {
@@ -498,23 +499,30 @@ function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRef: Ref<
 
 /**
  * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
+ * With `onShowTask`, the task numbers in their text link to their tasks.
  */
 function Messages({
   agent,
   messages,
   reply,
   growReply,
+  onShowTask,
 }: {
   agent: ChatAgent;
   messages: readonly ChatMessage[];
   reply: number | null;
   growReply: Ref<HTMLDivElement>;
+  onShowTask?: (id: TaskId) => void;
 }) {
   const m = useMessages();
   return messages.map((message) => {
     switch (message.author) {
       case "system":
-        return <ChatSystemMessage key={message.id}>{message.body}</ChatSystemMessage>;
+        return (
+          <ChatSystemMessage key={message.id}>
+            <PlainTaskText text={message.body} onShowTask={onShowTask} />
+          </ChatSystemMessage>
+        );
       case "agent":
         return (
           <Message key={message.id} sender="assistant" avatar={<AgentAvatar agent={agent} />}>
@@ -524,7 +532,7 @@ function Messages({
                   <>
                     {!photosAlone(message) && (
                       <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
-                        <Markdown source={message.body} className="text-inherit" />
+                        <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
                       </Suspense>
                     )}
                     <Actions message={message} />
@@ -548,7 +556,9 @@ function Messages({
                     {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
                   </span>
                 ) : message.body === "" || photosAlone(message) ? null : (
-                  <span className="whitespace-pre-wrap break-words-keep">{message.body}</span>
+                  <span className="whitespace-pre-wrap break-words-keep">
+                    <PlainTaskText text={message.body} onShowTask={onShowTask} />
+                  </span>
                 )
               }
               attachments={message.attachments}
@@ -837,12 +847,14 @@ export function Conversation({
   label,
   onMention,
   focused = false,
+  onShowTask,
 }: {
   place: ChatPlace;
   open?: boolean;
   label: string;
   onMention?: (channel: ChatChannelId) => void;
   focused?: boolean;
+  onShowTask?: (id: TaskId) => void;
 }) {
   const { locale, m } = useI18n();
   const chat = useChat(place);
@@ -1006,7 +1018,7 @@ export function Conversation({
           // New messages start at the bottom, as in other chats.
           <div className="mt-auto">
             <ChatMessageList density="compact">
-              <Messages agent={agent} messages={messages} reply={reply} growReply={growReply} />
+              <Messages agent={agent} messages={messages} reply={reply} growReply={growReply} onShowTask={onShowTask} />
               {outgoing.map((item) => (
                 <Message key={item.clientId} sender="user">
                   <ChatMessageBubble
@@ -2320,6 +2332,7 @@ function ChatPanel({
                 open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
                 onMention={finishedTask === undefined ? undefined : (channel) => mention(finishedTask.id, channel)}
                 focused={composerFocused}
+                onShowTask={onShowTask}
               />
             </>
           )}
