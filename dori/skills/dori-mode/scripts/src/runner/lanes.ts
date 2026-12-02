@@ -10,7 +10,7 @@ import { agentArgv, argvModel, outsideDenyRules, powershellLaunchLine, quote, re
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
-import { checkCwd, effectiveWorktreeRoot, laneCwd, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
+import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
 import { checkLaneFilesBody, LaneFileError, treeDigest } from "../lane-file-contract.ts";
@@ -346,7 +346,7 @@ export class RunnerLanes {
     // Grants resolve before a terminal opens: a name the table no longer has, or a path it may not name, starts nothing.
     const granted = input.grants?.length
       ? resolveGrants(this.deps.policy, input.grants, {
-        home: homedir(), ...runtimeDirOption(), realpath: this.deps.realpath ?? realpathSync, isCheckout: (path) => existsSync(join(path, ".git")),
+        home: homedir(), root: laneRoot(), ...runtimeDirOption(), realpath: this.deps.realpath ?? realpathSync, isCheckout: (path) => existsSync(join(path, ".git")),
       })
       : undefined;
     const outside = sandboxedLane(input.profile, input.sandbox) ? undefined : this.outsideRules(cwd);

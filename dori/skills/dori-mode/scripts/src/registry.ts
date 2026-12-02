@@ -57,6 +57,11 @@ export type Lane = {
   readonly autoClose?: "machine";
   /** Local directory: command Done signals and worktree checks run here. Remote lanes leave it unset (leadCwd). */
   readonly cwd?: string;
+  /**
+   * Who chose a local lane's `cwd`: `explicit` (dori launch --cwd), or `runner` (none given: the runner's own
+   * `lanes/<key>`, which a recovery asks for again by sending none). Absent on lanes recorded before the field.
+   */
+  readonly cwdOrigin?: "explicit" | "runner";
   /** A remote lane's working directory on its machine; never used as a local path. */
   readonly remoteCwd?: string;
   readonly model?: string;
@@ -156,6 +161,12 @@ export type Lane = {
 };
 
 export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
+
+/**
+ * A local lane's cwd as a checkout git may run in, else undefined: the directory a runner made for a lane started
+ * without --cwd (`cwdOrigin: "runner"`) holds no checkout, so git work for that lane runs in leadCwd as it did before.
+ */
+export const laneCheckout = (lane: Pick<Lane, "cwd" | "cwdOrigin">): string | undefined => (lane.cwdOrigin === "runner" ? undefined : lane.cwd);
 
 export const withStatus = (lane: Lane, status: LaneStatus, note: string, at: string, patch: Partial<Lane> = {}): Lane => ({
   ...lane,

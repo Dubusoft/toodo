@@ -139,6 +139,18 @@ test("sendVerified types nothing when the pane list cannot be read", async () =>
   expect(world.calls.filter((c) => c[0] === "hc" && c[2] === "send")).toEqual([]);
 });
 
+test("a lane in the directory its runner made closes with only its worktrees queued, removed from leadCwd: that directory is no checkout", async () => {
+  const own = "/home/test/.toodo/runner/lanes/demo-lane";
+  await at(T0).registry.write({ ...lane, cwd: own, cwdOrigin: "runner" });
+  livePane();
+  await claimDone(at(T0), { ...lane, cwd: own, cwdOrigin: "runner" }, "merged acme/app#1 abc123");
+  await watchTick(at(T0));
+  expect((await watchTick(at(T0 + 5 * MIN + 1)))[0]).toBe("LANE_CLOSED demo-lane closed seen-claim");
+  const after = await at(T0).registry.read("demo-lane");
+  expect(after?.receipt).toMatchObject({ queue: { worktrees: [{ path: WT, root: "/repo" }] } });
+  expect(JSON.stringify(after?.receipt)).not.toContain(own);
+});
+
 test("five quiet minutes after a claim is handed over the lane is closed, and the next pass removes its queued worktree", async () => {
   livePane();
   await claimDone(at(T0), lane, "merged acme/app#1 abc123");

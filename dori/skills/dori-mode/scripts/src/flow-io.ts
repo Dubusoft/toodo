@@ -1,7 +1,7 @@
 import type { WorktreeFact } from "./branch-cleanup.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { openOperations, operationId, type OperationState, type OperationStore, perform, type ReadBack } from "./operations.ts";
-import type { Lane } from "./registry.ts";
+import { type Lane, laneCheckout } from "./registry.ts";
 import type { Ran } from "./run.ts";
 import type { Check } from "./signals.ts";
 
@@ -54,7 +54,8 @@ export const readLane = async (deps: FlowDeps, lane: Lane, want: { readonly done
     worktrees.push((await probeWorktree(deps, lane, path)) ?? listed.find((w) => w.path === path) ?? { path, exists: true, error: "git lists no worktree there" });
   }
   const checks = inspection.done?.checks;
-  return { worktrees, ...(checks ? { checks } : {}), cwdGone, root: lane.cwd && !cwdGone ? lane.cwd : deps.config.leadCwd };
+  const checkout = laneCheckout(lane);
+  return { worktrees, ...(checks ? { checks } : {}), cwdGone, root: checkout && !cwdGone ? checkout : deps.config.leadCwd };
 };
 
 export const withOperations = async <T>(deps: FlowDeps, body: (store: OperationStore) => Promise<T>): Promise<T> => {

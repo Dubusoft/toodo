@@ -3,7 +3,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { actRecorded, probeWorktree, type Step, withOperations } from "./flow-io.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { operationId, type OperationState, settleOperation } from "./operations.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { type Lane, laneCheckout, statusOf } from "./registry.ts";
 import { runnerCheckouts, runnerWorktreeRoot } from "./runner/hub.ts";
 
 /** The worktree root a lane's cleanup may remove under: its runner's reported root, else (local lanes only) `config.worktreeRoot`. */
@@ -167,7 +167,8 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
   const openLanes = await deps.registry.open();
   const busy = new Set([deps.config.leadCwd, ...openLanes.flatMap((l) => [l.cwd ?? "", l.remoteCwd ?? "", ...(l.worktrees ?? [])])]
     .filter(Boolean).map(trimPath));
-  const repo = lane.cwd && cwdThere ? lane.cwd : deps.config.leadCwd;
+  const checkout = laneCheckout(lane);
+  const repo = checkout && cwdThere ? checkout : deps.config.leadCwd;
   return withOperations(deps, async (store) => {
     const act = actRecorded(deps, store, lane);
     const out: string[] = [];

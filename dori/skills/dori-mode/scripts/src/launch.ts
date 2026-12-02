@@ -8,6 +8,7 @@ import { linkLaneTask } from "./lane-toodo.ts";
 import { LANE_KEY, type Lane, type LaneMode } from "./registry.ts";
 import { iso } from "./run.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
+import { laneCwdRefusal, laneRoot } from "./runner/policy.ts";
 import { runnerOs } from "./runner-sandbox.ts";
 import type { StartupVerdict } from "./runner/protocol.ts";
 import { doneRepos, doneSyntaxErrors } from "./signals.ts";
@@ -92,25 +93,25 @@ export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promis
     const keywords: unknown = deps.tunables.massLaunchKeywords;
     if (typeof keywords !== "string" || !keywords.startsWith("/mass-ulw") || keywords.includes("?") || input.brief.includes("?")) throw new LaunchError("massLaunchKeywords must start with /mass-ulw and the prompt (keywords and brief path) must contain no '?'");
   }
-  const unbindable = sandboxedCwdInDoriHome(deps, input);
-  if (unbindable) throw new LaunchError(`--cwd ${input.cwd} is inside ${unbindable}, which the lane sandbox cannot bind; put the worktree outside it (e.g. under ${dirname(deps.config.leadCwd)})`);
+  const refused = localCwdRefusal(deps, input);
+  if (refused) throw new LaunchError(refused);
   const sharing = await threadSharers(deps, input);
   if (sharing.length && !input.shareThread) throw new LaunchError(`thread ${input.thread} already has open lane ${sharing.join(", ")}; one thread per lane, or pass --share-thread`);
 };
 
-const within = (dir: string, parent: string): boolean => { const r = relative(parent, dir); return r === "" || (!r.startsWith("..") && !r.startsWith("/")); };
-
 /**
- * The dori home (~/.dori) when a local launch's --cwd is inside it (every new local lane, --pane ones too, is sandboxed):
- * lane-sandbox mounts a read-only tmpfs there and hides the state dir, so no directory under it can be bound as the
- * lane's cwd. A remote lane's directory is on its own machine.
+ * Why this host's runner would refuse a local launch's --cwd (policy.ts laneCwdRefusal, its final judgment of the
+ * start), so the launch fails before the round trip; else undefined. Inside the Toodo root a lane works only in a
+ * worktree or, started without --cwd, in its own runner directory. Lexical here: the runner judges the cwd with
+ * symlinks resolved. A remote lane's directory is on its own machine, judged by that runner.
  */
-const sandboxedCwdInDoriHome = (deps: FlowDeps, input: LaunchInput): string | undefined => {
+const localCwdRefusal = (deps: FlowDeps, input: LaunchInput): string | undefined => {
   if (!input.cwd || input.machine) return undefined;
-  const state = resolve(deps.config.stateDir);
-  const home = basename(state) === "state" && basename(dirname(state)) === ".dori" ? dirname(state) : join(homedir(), ".dori"); // the sandbox always uses $HOME/.dori
-  const cwd = resolve(input.cwd);
-  return within(cwd, home) ? home : undefined;
+  const root = laneRoot(deps.home ?? homedir());
+  const refused = laneCwdRefusal(root, resolve(input.cwd), input.key);
+  if (!refused) return undefined;
+  const where = refused.rule === "cwd-root-ancestor" ? "holds" : "is inside";
+  return `--cwd ${input.cwd} ${where} the Toodo root ${root.root.root} (${refused.rule}); start a local lane in a worktree under ${root.root.worktree}, or without --cwd in its own runner directory`;
 };
 
 /** Open lanes on the input's thread. */
@@ -137,8 +138,9 @@ export const validatePlacement = async (deps: FlowDeps, input: LaunchInput, cwd:
   const { top, origin } = await gitOf(deps, input.key, cwd);
   if (!top) return;
   for (const other of await deps.registry.open()) {
-    if (other.key === input.key || other.machine) continue;
-    const dir = other.cwd ?? deps.config.leadCwd;
+    // A lane without a cwd works in its own runner directory, never another lane's checkout.
+    if (other.key === input.key || other.machine || !other.cwd) continue;
+    const dir = other.cwd;
     if (dir === cwd || (await gitOf(deps, other.key, dir)).top === top) throw new LaunchError(`${cwd} is the checkout open lane ${other.key} works in (${top}); give this lane its own worktree with --cwd`);
   }
   const want = doneRepos(input.done);
@@ -271,15 +273,18 @@ const grantRefusal = (input: LaunchInput, error: unknown): string | undefined =>
   return rule ? `LAUNCH_GRANT_REFUSED ${input.key}: ${where} refused --grant ${input.grants.join(",")} (${rule[0]}); the owner edits its runner-config.json grants table` : undefined;
 };
 
-/** Where a lane's directory lives: a remote path is kept apart from the local cwd that signals and git checks use. */
-const laneDirs = (machine: string | undefined, dir: string | undefined, leadCwd: string): Pick<Lane, "cwd" | "remoteCwd"> =>
-  machine ? (dir ? { remoteCwd: dir } : {}) : { cwd: dir ?? leadCwd };
+/**
+ * Where a lane's directory lives: a remote path is kept apart from the local cwd that signals and git checks use. A lane
+ * without --cwd has none until its runner reports the directory it made (launchLane).
+ */
+const laneDirs = (machine: string | undefined, dir: string | undefined): Pick<Lane, "cwd" | "cwdOrigin" | "remoteCwd"> =>
+  !dir ? {} : machine ? { remoteCwd: dir } : { cwd: dir, cwdOrigin: "explicit" };
 
 /** The lane fields a launch and an adoption both record; a relaunch (`existing`) keeps its other fields and its recorded times. */
 const baseDraft = (deps: FlowDeps, input: LaunchInput, dir: string | undefined, existing?: Lane): Lane => ({
   ...(existing ?? {}), key: input.key, title: input.title, thread: input.thread ?? "none", ...(input.machine ? { machine: input.machine } : {}),
   runner: machineRunner(input.machine), runnerAdoptedAt: existing?.runnerAdoptedAt ?? deps.clock.now(),
-  brief: input.brief, done: input.done, ...laneDirs(input.machine, dir, deps.config.leadCwd), openedAt: existing?.openedAt ?? iso(deps.clock),
+  brief: input.brief, done: input.done, ...laneDirs(input.machine, dir), openedAt: existing?.openedAt ?? iso(deps.clock),
 });
 
 /** The hint for a pane id this host's runner does not hold: lanes without --machine are local lanes. */
@@ -324,7 +329,8 @@ const reserveLane = async (deps: FlowDeps, input: LaunchInput, lane: Lane, token
   const release = await acquireStateLock(join(deps.registry.dir, "launch.lock.sqlite"));
   try {
     await validateLaunch(deps, input);
-    await validatePlacement(deps, input, lane.cwd ?? deps.config.leadCwd);
+    // A lane without --cwd gets a fresh directory from its runner: no other lane's checkout, no repo to match.
+    if (input.cwd !== undefined) await validatePlacement(deps, input, input.cwd);
     const shared = await threadSharers(deps, input);
     const draft: SharedThreadLane = { ...lane, ...(shared.length ? { threadSharedWith: shared } : {}) };
     await deps.registry.update(input.key, (current) => {
@@ -423,10 +429,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
   }, undefined, Boolean(existing));
   if (sandbox && !input.machine) await checkLocalSandbox(deps, input.key);
   const notes = [...prepared.notes, ...(choice.skipped ? [`SANDBOX_SKIPPED ${input.key}: ${choice.skipped}`] : [])];
+  // Without --cwd the start names none, local or remote: the lane's runner starts it in its own directory
+  // (<runner dir>/lanes/<key>) and reports that directory back in the result. The lead's own directory is never a lane's.
   const dir = input.cwd;
-  // The lead's leadCwd (a local directory) means nothing on another machine: without --cwd the start names none and that machine's
-  // runner starts the lane in its own directory (~/.dori/runner/lanes/<key>), reporting the directory back in the result.
-  const cwd = dir ?? (input.machine ? undefined : deps.config.leadCwd);
   const briefFile = Bun.file(input.brief);
   if (!(await briefFile.exists())) throw new LaunchError(`brief not found: ${input.brief}`);
   let draft: SharedThreadLane = {
@@ -449,7 +454,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     // The lead-side brief keeps the footer for reference; the runner writes its own copy on the lane's host.
     await Bun.write(input.brief, brief);
     const start: StartInput = {
-      key: input.key, cmdId, briefText: brief, files: prepared.files, done: input.done, thread: draft.thread, ...(cwd !== undefined ? { cwd } : {}), sandbox, mode, model,
+      key: input.key, cmdId, briefText: brief, files: prepared.files, done: input.done, thread: draft.thread, ...(dir !== undefined ? { cwd: dir } : {}), sandbox, mode, model,
       ...((input.review ?? existing?.review) ? { review: true as const } : {}),
       keywords: mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
       ...(input.machine ? { machine: input.machine } : { heavySlots: deps.config.heavySlots, heavyMaxLoad: deps.config.heavyMaxLoad }),
@@ -464,7 +469,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     }
     progress.started = true;
     // A runner profile that pins its own model runs that one instead of `model`: recovery judges the lane against it.
-    const lane: Lane = { ...draft, ...(result.model ? { model: result.model } : {}), ...(input.machine && !dir && result.cwd ? { remoteCwd: result.cwd } : {}), fileRun: prepared.files.run, pendingFileRun: undefined, pane: result.pane, ...(result.tab ? { tab: result.tab } : {}) };
+    const lane: Lane = { ...draft, ...(result.model ? { model: result.model } : {}), ...(!dir && result.cwd ? (input.machine ? { remoteCwd: result.cwd } : { cwd: result.cwd, cwdOrigin: "runner" as const }) : {}), fileRun: prepared.files.run, pendingFileRun: undefined, pane: result.pane, ...(result.tab ? { tab: result.tab } : {}) };
     const committed = await commitLaunched(deps, lane, existing, token, prepared);
     // A fresh lane on the Toodo chat is linked to its task (made when it has none); a relaunch keeps its link.
     const linked = existing ? undefined : await linkLaneTask(deps, committed, input.workspace);

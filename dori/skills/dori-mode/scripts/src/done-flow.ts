@@ -41,6 +41,8 @@ export type FlowDeps = {
   readonly exists?: (path: string) => boolean;
   /** PATH lookup for laneSandbox.command; absent uses Bun.which. */
   readonly which?: (cmd: string) => string | null;
+  /** The home directory whose Toodo root judges a local --cwd (launch.ts); absent uses os.homedir(). */
+  readonly home?: string;
   /** The OS runner `label` last reported (Windows runners run lanes unsandboxed); absent reads the hub's runners table. */
   readonly runnerOs?: (label: string) => string | undefined;
   /** The lane worktree root runner `label` last reported; absent reads the hub's runners table. */

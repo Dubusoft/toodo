@@ -43,7 +43,7 @@ export type RemoveRequest = { readonly machine: GuardMachine; readonly label: st
 const HC_REMOVE_START = "DORI_REMOVE_START";
 
 /** What a runner process's command line holds, whether its service or an hc terminal (a relative path) started it. */
-const RUNNER_PROCESS = String.raw`\.dori/runner/bin/dori\.js runner serve`;
+const RUNNER_PROCESS = String.raw`\.(dori|toodo)/runner/bin/dori\.js runner serve`;
 
 /**
  * The POSIX sh uninstall, branching on `uname -s`: it stops the service and any runner process left, signs the runner's

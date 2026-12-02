@@ -132,7 +132,7 @@ test("run by sh on Linux, the script stops the runner, signs its link out, delet
     "uname -s",
     "systemctl --user disable --now dori-runner.service",
     "systemctl --user daemon-reload",
-    "pkill -f \\.dori/runner/bin/dori\\.js runner serve",
+    "pkill -f \\.(dori|toodo)/runner/bin/dori\\.js runner serve",
     "curl -sS -m 15 -o /dev/null -w %{http_code} -X POST -H @- -H content-type: application/json -d {} https://toodo.dev/api/v1/remote/forget",
   ]);
 });

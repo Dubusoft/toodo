@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCommand, checkCwd, checkQuery, loadPolicy, parsePolicy, rejection, resolveGrants, type RunnerPolicy } from "../src/runner/policy.ts";
+import { checkCommand, checkCwd, checkQuery, laneRoot, loadPolicy, parsePolicy, rejection, resolveGrants, type RunnerPolicy } from "../src/runner/policy.ts";
 
 const policy: RunnerPolicy = { agents: { omo: ["omo", "run"] }, allowedRoots: ["/data/repos"], sandbox: "required", jobs: "allow" };
 
@@ -259,17 +259,18 @@ describe("runner command policy", () => {
     expect(parsePolicy({ agents, allowedRoots: ["/home/u", "/data/repos"], reposRoot: "/data/repos", worktreeRoot: "/srv/wt" }, "/home/u").allowedRoots)
       .toEqual(["/home/u", "/data/repos", "/srv/wt"]);
     expect(parsePolicy({ agents, allowedRoots: ["/home/u"] }, "/home/u").allowedRoots).toEqual(["/home/u"]);
-    // The lanes directory joins a list that does not already hold it.
-    expect(parsePolicy({ agents, allowedRoots: ["/srv"] }, "/home/u").allowedRoots).toEqual(["/srv", "/home/u/.dori/runner/lanes"]);
+    // The lanes directory joins a list that does not already hold it: under the Toodo root, which for a home with
+    // neither ~/.dori nor a marked ~/.toodo (this /home/u) is the default ~/.toodo.
+    expect(parsePolicy({ agents, allowedRoots: ["/srv"] }, "/home/u").allowedRoots).toEqual(["/srv", "/home/u/.toodo/runner/lanes"]);
     // The same directory spelled with a trailing slash or through ~ is not added twice.
     expect(parsePolicy({ agents, allowedRoots: ["/home/u/repos/", "/home/u/wt"], reposRoot: "~/repos", worktreeRoot: "/home/u/wt/" }, "/home/u").allowedRoots)
-      .toEqual(["/home/u/repos/", "/home/u/wt", "/home/u/.dori/runner/lanes"]);
+      .toEqual(["/home/u/repos/", "/home/u/wt", "/home/u/.toodo/runner/lanes"]);
   });
 
   test("without allowedRoots (or with []) the roots are derived: temp, home only without reposRoot/worktreeRoot, then the lanes directory", () => {
     const agents = { omo: ["omo", "run"] };
     const roots = (v: Record<string, unknown>) => parsePolicy({ agents, ...v }, "/home/u", "/tmp").allowedRoots;
-    const lanes = "/home/u/.dori/runner/lanes";
+    const lanes = "/home/u/.toodo/runner/lanes"; // the Toodo root of a home without ~/.dori is ~/.toodo
     expect(roots({ reposRoot: "~/repos" })).toEqual(["/tmp", lanes, "/home/u/repos", "/home/u/repos/worktrees"]);
     expect(roots({ allowedRoots: [], reposRoot: "/data/repos", defaultCwd: "~/work" })).toEqual(["/tmp", lanes, "/data/repos", "/data/repos/worktrees"]);
     expect(roots({ worktreeRoot: "/srv/wt" })).toEqual(["/tmp", lanes, "/srv/wt"]);
@@ -374,5 +375,81 @@ describe("runner-config hostCommands", () => {
     expect(refusal({ Up: { argv: ["/bin/true"], lanes: ["*"] } })).toStartWith("runner-config: hostCommands.Up must be");
     expect(refusal({ up: { argv: [], lanes: ["*"] } })).toStartWith("runner-config: hostCommands.up.argv must be");
     expect(refusal({ up: { argv: ["/bin/true"], lanes: ["*"], cwd: "rel" } })).toStartWith("runner-config: hostCommands.up.cwd must be");
+  });
+});
+
+describe("a lane's directory against the runner's Toodo root", () => {
+  // A moved install: ~/.toodo holds the layout marker (worktree/, repos/, dori/) and ~/.dori is a link to it.
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "lane-root-")));
+  const home = join(base, "home");
+  const root = join(home, ".toodo");
+  for (const dir of ["worktree/toodo-k", "repos/toodo", "dori/blog-writer/runs", "dori/private", "secrets", "runner/lanes/other"]) mkdirSync(join(root, dir), { recursive: true });
+  mkdirSync(join(home, "work", "x"), { recursive: true });
+  writeFileSync(join(root, ".layout"), "");
+  symlinkSync(".toodo", join(home, ".dori"));
+  const lr = laneRoot(home, () => undefined);
+  const { cwd: _, ...noCwd } = start().body as Record<string, unknown>;
+  const startAt = (cwd?: string) => ({ ...start(), body: { ...noCwd, key: "lane-k", ...(cwd !== undefined ? { cwd } : {}) } });
+  const installed: RunnerPolicy = { ...policy, allowedRoots: [home] }; // what `dori runner install` writes: $HOME (and the temp dir)
+  const judge = (cwd: string | undefined, p: RunnerPolicy = installed, realpath: (path: string) => string = realpathSync): string => {
+    const r = checkCommand(p, startAt(cwd), realpath, lr.root.runner, lr);
+    return r.ok ? `ok ${String((r.command.body as { cwd?: unknown }).cwd)}` : r.rule;
+  };
+
+  test("the root is the marked ~/.toodo, also named by the ~/.dori link", () => {
+    expect(lr.root.root).toBe(root);
+    expect(lr.names).toContain(join(home, ".dori"));
+  });
+
+  test.each([
+    ["1 no cwd: the lane's own lanes/<key>", undefined, `ok ${join(root, "runner", "lanes", "lane-k")}`],
+    ["2 a clone under repos/", "repos/toodo", "cwd-root-subtree"],
+    ["3 a worktree", "worktree/toodo-k", `ok ${join(root, "worktree", "toodo-k")}`],
+    ["4 a worktree through the ~/.dori link", "~/.dori/worktree/toodo-k", `ok ${join(home, ".dori", "worktree", "toodo-k")}`],
+    ["5 another lane's runner dir", "runner/lanes/other", "cwd-root-subtree"],
+    ["6 the lead's dir", "dori", "cwd-root-subtree"],
+    ["the root itself", "", "cwd-root-subtree"],
+    ["8 a directory outside the root, under an allowed root", "~/work/x", `ok ${join(home, "work", "x")}`],
+    ["12 the root's parent (the home directory)", "~", "cwd-root-ancestor"],
+  ])("lane.start cwd: %s", (_name, cwd, verdict) => {
+    const path = cwd === undefined ? undefined : cwd.startsWith("~") ? join(home, cwd.slice(1)) : join(root, cwd);
+    expect(judge(path)).toBe(verdict);
+  });
+
+  test("11 the ~/.dori spelling passes the lexical check against a root named only as ~/.toodo, while a path outside every root is refused without being resolved", () => {
+    const p: RunnerPolicy = { ...policy, allowedRoots: [join(root, "worktree")] };
+    const resolved: string[] = [];
+    const spy = (path: string): string => { resolved.push(path); return realpathSync(path); };
+    expect(judge(join(home, ".dori", "worktree", "toodo-k"), p, spy)).toBe(`ok ${join(home, ".dori", "worktree", "toodo-k")}`);
+    resolved.length = 0;
+    expect(judge(join(home, "Documents", "x"), p, spy)).toBe("cwd-outside-roots");
+    expect(resolved.filter((path) => path.includes("Documents"))).toEqual([]);
+  });
+
+  test("12 with TOODO_HOME at ~/work/toodo, ~/work holds the root and is refused", () => {
+    mkdirSync(join(home, "work", "toodo"), { recursive: true });
+    const at = laneRoot(home, (name) => (name === "TOODO_HOME" ? join(home, "work", "toodo") : undefined));
+    expect(rejection(checkCommand(installed, startAt(join(home, "work")), realpathSync, at.root.runner, at))).toBe("RUNNER_CMD_REJECTED cwd-root-ancestor");
+    expect(checkCommand(installed, startAt(join(home, "work", "x")), realpathSync, at.root.runner, at).ok).toBe(true);
+  });
+
+  test("a grant inside the root may name only a directory under the lead's, by either name of the root", () => {
+    const grant = (path: string): string | undefined => {
+      try { parsePolicy({ grants: { g: { write: [path] } } }, home, "/tmp", { runnerDir: lr.root.runner, root: lr }); return undefined; }
+      catch (e) { return (e as Error).message; }
+    };
+    for (const ok of ["dori/blog-writer", "dori/blog-writer/runs"]) expect(grant(join(root, ok))).toBeUndefined();
+    expect(grant(join(home, ".dori", "dori", "blog-writer"))).toBeUndefined();
+    for (const refused of ["dori", "dori/private/x", "secrets", "", "worktree/x", "repos/x"]) {
+      expect(grant(join(root, refused))).toBe(`runner-config: grants.g.write ${join(root, refused)} overlaps ${root}`);
+    }
+    expect(grant(home)).toBe(`runner-config: grants.g.write ${home} covers the home directory`);
+    // At lane start a symlink is judged by where it points.
+    symlinkSync(join(root, "secrets"), join(base, "sneaky"));
+    symlinkSync(join(root, "dori", "blog-writer"), join(base, "writer"));
+    const o = { home, root: lr, realpath: realpathSync, isCheckout: () => false };
+    const table = { grants: { s: { write: [join(base, "sneaky")], read: [] }, w: { write: [join(base, "writer")], read: [] } } };
+    expect(() => resolveGrants(table, ["s"], o)).toThrow(`RUNNER_CMD_REJECTED grant-path s.write ${join(base, "sneaky")} overlaps ${root}`);
+    expect(resolveGrants(table, ["w"], o)).toEqual({ write: [join(root, "dori", "blog-writer")], read: [] });
   });
 });

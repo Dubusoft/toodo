@@ -196,7 +196,10 @@ const unknownToRunner = (error: unknown): boolean => error instanceof LaneOpsErr
 /** Starts the lane again from its brief through its runner (`lane.start`, launchLane with the stored record). */
 const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, session: string | undefined): Promise<Relaunched> => {
   lane = stored;
-  const cwd = lane.machine ? lane.remoteCwd : lane.cwd;
+  // A local lane in the directory its runner made starts without a cwd again, so that runner gives it back its own
+  // lanes/<key>; so does a record from before cwdOrigin that holds the lead's cwd, which launch then filled in for none.
+  const runnerChosen = lane.cwdOrigin === "runner" || (lane.cwdOrigin === undefined && lane.cwd === deps.config.leadCwd);
+  const cwd = lane.machine ? lane.remoteCwd : runnerChosen ? undefined : lane.cwd;
   const launched = await launchLane(deps, {
     key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, thread: lane.thread,
     model: lane.model ?? deps.config.defaultModel,
