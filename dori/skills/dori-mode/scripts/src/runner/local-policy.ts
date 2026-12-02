@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_LANE_SANDBOX, type DoriConfig, withThinking } from "../config.ts";
-import { DEFAULT_POLICY, effectiveWorktreeRoot, loadPolicy, parsePolicy, POLICY_FILE, RETIRED_POLICY_KEYS, type RunnerPolicy, runtimeDirOption } from "./policy.ts";
+import { effectiveWorktreeRoot, loadPolicy, parsePolicy, POLICY_FILE, RETIRED_POLICY_KEYS, type RunnerPolicy, runtimeDirOption } from "./policy.ts";
 import { BUILT_IN } from "../tunables.ts";
 
 /**
@@ -50,14 +50,13 @@ export const localPolicy = (cfg: LocalPolicyConfig, env: { readonly home?: strin
 
 /**
  * The policy a runner serves with (at start and on every reload): runner-config.json wins when present; without it the
- * local runner derives its policy from config.json (D20) and a worker keeps the empty default (no profiles, no roots).
+ * local runner derives its policy from config.json (D20) and a worker uses the remote loader's defaults.
  * A local file with only placement keys layers them on. Throws on an unreadable or invalid file; `warn` gets one line per
  * retired key the file still holds (policy.ts RETIRED_POLICY_KEYS).
  */
 export const runnerPolicy = (runnerDir: string, remote: boolean, cfg: LocalPolicyConfig, warn?: (line: string) => void): RunnerPolicy => {
-  const hasFile = existsSync(join(runnerDir, POLICY_FILE));
-  if (remote) return hasFile ? loadPolicy(runnerDir, warn) : DEFAULT_POLICY;
-  return hasFile ? localRunnerPolicy(runnerDir, cfg, warn ? { warn } : {}) : localPolicy(cfg);
+  if (remote) return loadPolicy(runnerDir, warn);
+  return existsSync(join(runnerDir, POLICY_FILE)) ? localRunnerPolicy(runnerDir, cfg, warn ? { warn } : {}) : localPolicy(cfg);
 };
 
 /** The runner-config keys that only declare placement; a file holding nothing else keeps the derived local policy. */

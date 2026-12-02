@@ -60,12 +60,12 @@ import { loadRelayKey } from "../../../../../../host/src/relay/uplink.ts";
 import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.ts";
 
 /**
- * The commands a runner host runs: `runner serve` and `runner probe`. `dori runner ...` hands these two to this module,
+ * The commands a runner host runs. `dori runner ...` hands them to this module,
  * and `bin.ts` runs it on its own, so the bundle installed on worker machines holds only the runner and not the rest of
  * the CLI. Returns the process exit code.
  */
 
-export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner omo-profile";
+export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner migrate-home [--rollback] | runner omo-profile";
 
 /** How long a runner that replaced its bundle keeps running, so the upgrade's result reaches the supervisor first. */
 const SELF_UPGRADE_EXIT_DELAY_MS = 1_000;
@@ -507,7 +507,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
   }
 };
 
-/** Runs `serve` or `probe` from `args` (the words after `runner`). */
+/** Runs a host command from `args` (the words after `runner`). */
 export const runnerHostMain = async (args: readonly string[]): Promise<number> => {
   // Inside a lane this bundle is the lane-mode `dori`: report, claim-done and heavy for the lane's own key, nothing else.
   if (process.env.DORI_LANE_KEY) {
@@ -522,10 +522,18 @@ export const runnerHostMain = async (args: readonly string[]): Promise<number> =
       options: {
         label: { type: "string" }, enroll: { type: "boolean" }, "enroll-only": { type: "boolean" }, listen: { type: "string" },
         relay: { type: "string" }, service: { type: "string" }, json: { type: "boolean" }, "link-code-stdin": { type: "boolean" },
+        rollback: { type: "boolean" },
       },
     });
     const [sub, ...extra] = parsed.positionals;
     if (extra.length) fail(RUNNER_HOST_USAGE, 2);
+    if (sub === "migrate-home") {
+      if (Object.keys(parsed.values).some((option) => option !== "rollback")) fail(RUNNER_HOST_USAGE, 2);
+      const { migrateRunnerHome } = await import("./migrate-home.ts");
+      console.log(await migrateRunnerHome(parsed.values.rollback === true).catch(failWith));
+      return 0;
+    }
+    if (parsed.values.rollback) fail(RUNNER_HOST_USAGE, 2);
     if (sub === "probe") return probeMain(parsed.values.json === true);
     if (sub === "omo-profile") {
       // For `dori runner install` on a Mac: the omo profile its sandboxed lanes run under (omo-profile.ts).

@@ -191,6 +191,8 @@ export type ParsePolicyOptions = {
   readonly runtimeDir?: string;
   /** The runner's Toodo root, judging grants inside it (grantPathRefusal); absent: resolved from `home` on this platform. */
   readonly root?: LaneRoot;
+  /** A remote worker without an explicit override owns the clones and worktrees inside its unified root. */
+  readonly useUnifiedDefaults?: boolean;
 };
 
 /**
@@ -241,8 +243,9 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
     if (full === undefined || !p.isAbsolute(full)) throw new Error(`runner-config: ${key} must be an absolute path or start with ~/`);
     return full;
   };
-  const reposRoot = rootPath("reposRoot");
-  const worktreeRoot = rootPath("worktreeRoot");
+  const unified = options.useUnifiedDefaults && root?.root.unified ? root.root : undefined;
+  const reposRoot = rootPath("reposRoot") ?? unified?.repos ?? undefined;
+  const worktreeRoot = rootPath("worktreeRoot") ?? unified?.worktree;
   // Every lane gets the worktree root read-write and each repo's .git under the repos root (lane-sandbox).
   for (const [key, dir] of [["reposRoot", reposRoot], ["worktreeRoot", effectiveWorktreeRoot({ reposRoot, worktreeRoot }, options.platform)]] as const) {
     const why = dir === undefined ? undefined : writeTargetRefusal(dir, { home, ...(root ? { root } : {}) }, p);
@@ -314,16 +317,19 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
   };
 }
 
-/** Loads `<runnerDir>/runner-config.json`; an absent file yields the defaults (no agents, no roots). */
+/** Loads a worker policy. Only a marked unified home supplies placement defaults for absent path keys. */
 export function loadPolicy(runnerDir: string, warn?: (line: string) => void): RunnerPolicy {
+  const home = homedir();
+  const root = laneRoot(home);
+  const options = { runnerDir, root, useUnifiedDefaults: true, ...(warn ? { warn } : {}), ...runtimeDirOption() };
   let text: string;
   try {
     text = readFileSync(join(runnerDir, POLICY_FILE), "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_POLICY;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return root.root.unified ? parsePolicy({}, home, tmpdir(), options) : DEFAULT_POLICY;
     throw error;
   }
-  return parsePolicy(JSON.parse(text), homedir(), tmpdir(), { runnerDir, ...(warn ? { warn } : {}), ...runtimeDirOption() });
+  return parsePolicy(JSON.parse(text), home, tmpdir(), options);
 }
 
 /** `{runtimeDir}` from this process's XDG_RUNTIME_DIR, else nothing. */
