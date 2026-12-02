@@ -439,12 +439,13 @@ const copyMemory = (l: MigrateLayout, a: MigrateAdapter, config: Record<string, 
   // The old processes' locks are not the new lead's to inherit.
   const locks = join(to, "runtime", "locks");
   for (const name of existsSync(locks) ? readdirSync(locks) : []) rmSync(join(locks, name), { recursive: true, force: true });
-  // Plan 3.1 [R3]: the config-like places may not name the old cwd or agent; transcripts, facts, and reflections are
-  // records and keep it.
+  // Plan 3.1 [R3]: repo/system, repo/skills, runtime/push-queue, and runtime/worktrees may not name the old cwd or agent.
+  // Records in repo/notes, repo/people, and repo/reference keep it.
   const needles = [cwd.old, basename(from)];
-  const hits = ["repo", join("runtime", "push-queue"), join("runtime", "worktrees")].flatMap((sub) =>
-    filesUnder(join(to, sub), (name) => name === ".git").map((file) => join(to, sub, file)),
-  ).filter((path) => {
+  const hits = [["repo", "system"], ["repo", "skills"], ["runtime", "push-queue"], ["runtime", "worktrees"]].flatMap((parts) => {
+    const sub = join(...parts);
+    return filesUnder(join(to, sub), (name) => name === ".git").map((file) => join(to, sub, file));
+  }).filter((path) => {
     const text = readFileSync(path, "utf8");
     return needles.some((needle) => text.includes(needle));
   });

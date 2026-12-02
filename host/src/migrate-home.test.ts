@@ -283,6 +283,36 @@ describe("toodo migrate-home", () => {
     expect(f.calls).toEqual(["crontab -l", "export", "stop toodo.service blog.service", "crontab install", "daemon-reload", "start toodo.service blog.service"]);
   });
 
+  test("memory records keep the old cwd byte-for-byte", async () => {
+    const f = fixture();
+    const facts = `cwd ${join(f.dataRoot, "dori")}\n`;
+    const observations = `cwd ${join(f.dataRoot, "dori")}\n`;
+    put(join(f.memory, "repo", "notes", "facts", "x.md"), facts);
+    put(join(f.memory, "repo", "people", "p", "observations.md"), observations);
+
+    await migrateHome(f.layout, adapter(f));
+
+    const memory = memoryAgentDir(f.home, join(canonicalPath(f.home), ".toodo", "dori"));
+    expect(readFileSync(join(memory, "repo", "notes", "facts", "x.md"))).toEqual(Buffer.from(facts));
+    expect(readFileSync(join(memory, "repo", "people", "p", "observations.md"))).toEqual(Buffer.from(observations));
+    expect(readFileSync(join(memory, "repo", "MEMORY.md"), "utf8")).toBe("# Memory\n- the owner prefers Korean\n");
+    expect(readdirSync(join(memory, "runtime", "locks"))).toEqual([]);
+    expect(existsSync(join(f.memory, "runtime", "locks", "lead.lock"))).toBe(true);
+  });
+
+  test("an old cwd in repo/system fails the memory step and rolls back", async () => {
+    const f = fixture();
+    put(join(f.memory, "repo", "system", "identity.md"), `cwd ${join(f.dataRoot, "dori")}\n`);
+    const before = listing(f.base);
+
+    const error = await migrateHome(f.layout, adapter(f)).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(MigrateFailed);
+    expect((error as MigrateFailed).step).toBe("memory");
+    expect(existsSync(memoryAgentDir(f.home, join(canonicalPath(f.home), ".toodo", "dori")))).toBe(false);
+    expectRolledBack(f, before);
+  });
+
   const boundaries = [
     { after: 1, failing: "move-worktree", obstacle: (f: Fixture) => put(join(f.legacy, "worktree"), "in the way\n") },
     { after: 2, failing: "move-repos", obstacle: (f: Fixture) => put(join(f.legacy, "repos"), "in the way\n") },
