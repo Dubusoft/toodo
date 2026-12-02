@@ -41,7 +41,7 @@ test("stored statuses parse, and unknown ones do not", () => {
 function note(status: StickyNoteStatus): StickyNote {
   return {
     id: stickyNoteId(1), workspaceId: null, body: "Fix login", status, clientId: null, threadId: null, taskIds: [],
-    createdAt: 1000, updatedAt: 1000, takenAt: null, closedAt: null, closeNote: null,
+    createdAt: 1000, updatedAt: 1000, heldUntil: null, takenAt: null, closedAt: null, closeNote: null,
   };
 }
 

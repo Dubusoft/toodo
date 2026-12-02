@@ -259,6 +259,8 @@ const ENTRIES: readonly Entry[] = [
     stickyNotesChanged(s, sticky.createStickyNote(s.storage, note))),
   def("updateStickyNote", ["id:int", "edit:object:StickyNoteEdit"], (s, id, edit) =>
     stickyNotesChanged(s, sticky.updateStickyNote(s.storage, id, edit))),
+  def("holdStickyNote", ["id:int", "held:bool"], (s, id, held) =>
+    stickyNotesChanged(s, sticky.holdStickyNote(s.storage, id, held))),
   def("removeStickyNote", ["id:int"], (s, id) => stickyNotesChanged(s, sticky.removeStickyNote(s.storage, id))),
 
   def("getBackupSettings", [], (s) => backup.getBackupSettings(s.backups)),

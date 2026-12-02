@@ -62,5 +62,8 @@ export const updateStickyNote: Command<"updateStickyNote"> = command((storage, i
     body: stickyNoteBody(edit.body),
   }), storage.now()));
 
+export const holdStickyNote: Command<"holdStickyNote"> = command((storage, id, held) =>
+  stickyNote(storage.holdStickyNote(stickyNoteId(id), held), storage.now()));
+
 export const removeStickyNote: Command<"removeStickyNote"> = command((storage, id) =>
   stickyNote(storage.removeStickyNote(stickyNoteId(id)), storage.now()));

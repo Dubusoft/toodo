@@ -467,6 +467,18 @@ export function useUpdateStickyNote() {
   );
 }
 
+/** Keeps a posted note from the lead while the owner edits it, or lets it go once the edit
+ * closes. The holds and releases run one after another, so a release never overtakes the hold
+ * it ends. */
+export function useHoldStickyNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, held }: { id: StickyNoteId; held: boolean }) => unwrap(commands.holdStickyNote(id, held)),
+    scope: { id: "hold-sticky-note" },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.stickyNotes }),
+  });
+}
+
 /** Takes a note still on the board off it, as dismissed; the server refuses one the lead has taken. */
 export function useRemoveStickyNote() {
   return useStickyNoteMutation((id: StickyNoteId) => unwrap(commands.removeStickyNote(id)));

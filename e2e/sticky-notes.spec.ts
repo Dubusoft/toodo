@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import type { ScratchServer } from "./server";
 
 type StickyNote = { id: number; workspaceId: number | null; body: string; status: string; closeNote: string | null };
 
@@ -18,6 +19,14 @@ async function withDori(app: Page) {
     route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
   );
   await app.reload();
+}
+
+/** Posts a note and hands it to the lead at once, letting go the hold a new note gets. */
+async function postTaken(server: ScratchServer, body: string, clientId: string): Promise<StickyNote> {
+  const note = await server.rpc<StickyNote>("create_sticky_note", { note: { workspaceId: null, body, clientId } });
+  await server.rpc("hold_sticky_note", { id: note.id, held: false });
+  await server.mcp("take_sticky_notes");
+  return note;
 }
 
 test("posts a note from the board, then edits and removes it while it waits for the lead", async ({ app, server }) => {
@@ -43,11 +52,20 @@ test("posts a note from the board, then edits and removes it while it waits for 
   await expect(app.getByRole("button", { name: "Close sticky notes" }).first()).toBeVisible();
 
   const name = (await note.getAttribute("aria-label")) ?? "";
+  const id = Number(name.replace("Note #", ""));
+  // The lead could take it now, but not once the owner opens it for editing, and then gets the saved text.
+  await server.rpc("hold_sticky_note", { id, held: false });
+  expect(await server.mcp<StickyNote[]>("peek_sticky_notes")).toMatchObject([{ id }]);
   await note.getByRole("button", { name: `Edit ${name}` }).click();
+  await expect.poll(() => server.mcp<StickyNote[]>("peek_sticky_notes")).toEqual([]);
+  expect(await server.mcp<StickyNote[]>("take_sticky_notes")).toEqual([]);
   const edit = note.getByRole("form", { name: `Edit ${name}` });
   await edit.getByRole("textbox", { name: "Note" }).fill("Add a dark theme everywhere");
   await edit.getByRole("button", { name: "Save" }).click();
   await expect(note).toContainText("Add a dark theme everywhere");
+  expect(await server.mcp<StickyNote[]>("take_sticky_notes")).toMatchObject([
+    { id, body: "Add a dark theme everywhere", status: "taken" },
+  ]);
 
   await note.getByRole("button", { name: `Remove ${name}` }).click();
   await note.getByRole("group", { name: `Remove ${name}?` }).getByRole("button", { name: "Delete" }).click();
@@ -61,10 +79,7 @@ test("posts a note from the board, then edits and removes it while it waits for 
 });
 
 test("hands the edit of a note the lead has to the lead as a new note, and removes one the lead has", async ({ app, server }) => {
-  const note = await server.rpc<StickyNote>("create_sticky_note", {
-    note: { workspaceId: null, body: "Make the export faster", clientId: "e2e-taken" },
-  });
-  await server.mcp("take_sticky_notes");
+  const note = await postTaken(server, "Make the export faster", "e2e-taken");
   await withDori(app);
 
   await app.getByRole("button", { name: /^Open sticky notes/ }).click();
@@ -99,10 +114,7 @@ test("hands the edit of a note the lead has to the lead as a new note, and remov
 });
 
 test("opens the chat at the thread the lead asks about a note in", async ({ app, server }) => {
-  const note = await server.rpc<StickyNote>("create_sticky_note", {
-    note: { workspaceId: null, body: "Make the export faster", clientId: "e2e-asking" },
-  });
-  await server.mcp("take_sticky_notes");
+  const note = await postTaken(server, "Make the export faster", "e2e-asking");
   await server.mcp("create_thread", { sticky_note_id: note.id, title: "Which export do you mean?" });
   await withDori(app);
 

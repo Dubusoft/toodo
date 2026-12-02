@@ -412,7 +412,7 @@ describe("schema creation and migrations", () => {
 
     const db = openWriter(path);
     try {
-      expect(schemaVersion(db)).toBe(66);
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
       db.run(
         `INSERT INTO sticky_notes (id, workspace_id, body, status, client_id, thread_id, created_at, updated_at, taken_at)
          VALUES (1, 1, 'Fix login', 'asking', 'c1', 7, 10, 10, 20)`,
@@ -437,6 +437,24 @@ describe("schema creation and migrations", () => {
       ]);
       expect(db.query("SELECT count(*) AS n FROM sticky_note_tasks").get()).toEqual({ n: 0 });
       expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("version 67 keeps the sticky notes of a version 66 database, none of them held", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 10));
+    expect(schemaVersion(old)).toBe(66);
+    old.run("INSERT INTO sticky_notes (id, body, created_at, updated_at) VALUES (1, 'Fix login', 10, 10)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT id, status, held_until FROM sticky_notes").all()).toEqual([
+        { id: 1, status: "posted", held_until: null },
+      ]);
     } finally {
       db.close();
     }
