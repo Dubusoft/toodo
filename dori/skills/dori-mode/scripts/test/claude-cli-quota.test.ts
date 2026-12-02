@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { CLI_READ_AFTER_MS, type ClaudeCliAccount, claudeCliUsageRead, type CliUsageRead, omoClaudeCliAccounts, parseCliUsage, parseResetAt, withClaudeCliReads } from "../src/claude-cli-quota.ts";
+import { CLI_READ_AFTER_MS, type ClaudeCliAccount, claudeCliUsageRead, type CliUsageRead, omoClaudeCliAccounts, omoSdkClaude, parseCliUsage, parseResetAt, withClaudeCliReads } from "../src/claude-cli-quota.ts";
 import type { QuotaResult, UsageLookup } from "../src/claude-quota.ts";
 
 const NOW = Date.parse("2026-12-02T06:47:54.000Z");
@@ -115,16 +115,40 @@ test("the CLI runs in the account's config dir without a foreign token; a missin
   const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN;
   process.env.CLAUDE_CODE_OAUTH_TOKEN = "other-login";
   try {
-    expect((await claudeCliUsageRead(answer)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL))?.map((w) => [w.label, w.remainingPercent])).toEqual([["Five-hour", 51], ["Weekly", 87]]);
-    expect(await claudeCliUsageRead(answer)(ACCOUNTS[1] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+    expect((await claudeCliUsageRead(() => answer)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL))?.map((w) => [w.label, w.remainingPercent])).toEqual([["Five-hour", 51], ["Weekly", 87]]);
+    expect(await claudeCliUsageRead(() => answer)(ACCOUNTS[1] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
   } finally {
     if (saved === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN; else process.env.CLAUDE_CODE_OAUTH_TOKEN = saved;
   }
-  expect(await claudeCliUsageRead(join(agentDir, "no-such-claude"))(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+  expect(await claudeCliUsageRead(() => join(agentDir, "no-such-claude"))(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+  expect(await claudeCliUsageRead(() => undefined)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
   const hang = fakeClaude("hanging-claude", "exec sleep 30");
   const started = Date.now();
-  expect(await claudeCliUsageRead(hang, 200)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
+  expect(await claudeCliUsageRead(() => hang, 200)(ACCOUNTS[0] as ClaudeCliAccount, SIGNAL)).toBeUndefined();
   expect(Date.now() - started).toBeLessThan(5_000);
+});
+
+test("the executable is the SDK one the newest omo version pins and has downloaded; no runtime, pin or file gives none", () => {
+  agentDir = mkdtempSync(join(tmpdir(), "omo-runtime-"));
+  expect(omoSdkClaude(join(agentDir, "absent"))).toBeUndefined();
+  const sdk = "@anthropic-ai+claude-agent-sdk-linux-x64";
+  const install = (omo: string, pin: unknown, downloaded?: string): string => {
+    mkdirSync(join(agentDir, omo), { recursive: true });
+    writeFileSync(join(agentDir, omo, "claude-code-pin.json"), JSON.stringify(pin));
+    if (downloaded === undefined) return "";
+    mkdirSync(join(agentDir, omo, "claude-code", sdk, downloaded), { recursive: true });
+    const path = join(agentDir, omo, "claude-code", sdk, downloaded, "claude");
+    writeFileSync(path, "");
+    return path;
+  };
+  const pin = { name: "@anthropic-ai/claude-agent-sdk-linux-x64", version: "0.3.321" };
+  install("5.1.100", pin); // pinned, not downloaded yet
+  install("5.1.95", { name: "../../elsewhere", version: "0.3.321" }, "0.3.321");
+  expect(omoSdkClaude(agentDir)).toBeUndefined();
+  install("5.1.9", pin, "0.3.321");
+  const newest = install("5.1.90", pin, "0.3.321");
+  install("5.1.90", pin, "0.3.300"); // an older download beside the pinned one
+  expect(omoSdkClaude(agentDir)).toBe(newest);
 });
 
 test("omo's Claude CLI accounts are named with their config dirs; other slots and an unreadable auth.json give none", () => {
