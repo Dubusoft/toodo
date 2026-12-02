@@ -23,6 +23,7 @@ import { exportTo } from "../../server/src/storage/backup.ts";
 import { openReader } from "../../server/src/storage/database.ts";
 import { DORI_SRC, doriCli, type DoriSetup, installDori, registerMcp, removeDori, unregisterMcp } from "./dori-install.ts";
 import { forgetLink, forgetRemoteAccess, remoteRunners, removeRemoteRunners, removeWorkerRunner, runnerDir, stopLeftovers, unloadUpdateJob } from "./machine-uninstall.ts";
+import { hostLayout, migrateHomeCommand, MigrateRefused, systemAdapter } from "./migrate-home.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
 
@@ -293,6 +294,7 @@ const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR
        toodo uninstall [--purge [--yes]]
        toodo remote connect [--link CODE] | status | disconnect | forget
        toodo password [set | off | status]
+       toodo migrate-home [--rollback] [--allow-lane KEY]...
        toodo serve
        toodo --version | --help
 
@@ -348,6 +350,11 @@ Commands:
            HTTPS or a private network without running the sign-in command here; off turns
            it off, status shows
            whether it is on; see toodo password --help
+  migrate-home
+           move the legacy host layout into ~/.toodo on a Linux systemd user install, with
+           autopilot paused and no open lanes except those allowed; --rollback undoes a run
+           from its journal. Repeat --allow-lane KEY to permit named idle lanes; rollback
+           ignores it.
   serve    run the server in the foreground (what the service runs)`;
 
 // `--scope user` makes Toodo reach Claude Code in every project, not only the directory the
@@ -706,6 +713,25 @@ export const installCommand = async (d: Deps, command: string, argv: readonly st
       return uninstall(d, argv);
     case "update":
       return update(d, argv);
+    case "migrate-home":
+      return migrateHomeCommand({ ...d, error: d.log }, argv, (rollback) => {
+        const p = paths(d.env);
+        const install = readInstall(p);
+        if (install?.manager !== "systemd") throw new MigrateRefused(`migrate-home requires an installed ${UNIT} systemd user service`);
+        const home = d.env.HOME || homedir();
+        const layout = hostLayout(d.env, home, dirname(p.unit));
+        // The journal always describes the legacy source, even after install.json has been switched to ~/.toodo/data.
+        if (!rollback && resolve(install.dataDir) !== layout.serverData) {
+          throw new MigrateRefused(`the installed data directory ${install.dataDir} is not the legacy directory ${layout.serverData}`);
+        }
+        return {
+          layout,
+          adapter: systemAdapter({
+            ...d, home, base: localUrl(install.listen), dataDir: install.dataDir,
+            bun: d.env.DORI_BUN || install.dori?.bun || "bun",
+          }),
+        };
+      });
     case "start":
     case "restart": {
       const install = installed(d);
