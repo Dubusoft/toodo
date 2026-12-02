@@ -583,7 +583,8 @@ only then revokes the runner and drops it from both state files.
   `hc server start`), runs `systemctl --user enable hc-core.service dori-runner.service`, `start hc-core.service` and
   `restart dori-runner.service`; a failure exits 6. The runner unit has `Wants=hc-core.service` and
   `After=hc-core.service`. On macOS it writes `~/Library/LaunchAgents/com.dori.hc.plist` (from
-  `templates/dori-hc-launchd.plist`, `hc serve`, `KeepAlive`, output to `~/.dori/runner/hc.log`) and enables and
+  `templates/dori-hc-launchd.plist`, a one-shot `hc server start` at login with no `KeepAlive`, output to
+  `~/.dori/runner/hc.log`; hc runs the core as its own launchd job, so the agent stays loaded as not running) and enables and
   bootstraps it only when `launchctl print` doesn't find `com.dori.hc` in the runner's domain. It never boots it out,
   since that would end every lane.
 - The script prints `DORI_HC enabled`.
