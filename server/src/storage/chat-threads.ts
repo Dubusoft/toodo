@@ -68,7 +68,7 @@ function thread(row: ThreadRow): ChatThread {
   };
 }
 
-function findThread(db: Database, id: ChatThreadId): ChatThread {
+export function findThread(db: Database, id: ChatThreadId): ChatThread {
   const row = db.query<ThreadRow, [number]>(`${THREAD_SELECT} WHERE t.id = ?1`).get(id);
   if (row === null) {
     throw new StorageError({ kind: "chat_thread_not_found", thread: id });

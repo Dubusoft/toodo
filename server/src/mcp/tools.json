@@ -339,6 +339,48 @@
     }
   },
   {
+    "name": "close_sticky_note",
+    "description": "Close a sticky note you took: with task_ids, the tasks you created for it (put sticky:<id> in their refs), it is registered; without them it is dismissed, and note must say why, such as a duplicate. Its question thread, if any, is closed with it. Returns the note with its tasks.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The sticky note, taken or asking.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "note": {
+          "default": null,
+          "description": "What you noted on closing it; required when task_ids is empty.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task_ids": {
+          "default": [],
+          "description": "The tasks the note was registered as; leave empty to dismiss it.",
+          "items": {
+            "pattern": "^[0-9]+$",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "complete_task",
     "description": "Complete an active task after manual criteria and URL checks succeed. Record an optional note and append refs.",
     "inputSchema": {
@@ -906,17 +948,29 @@
   },
   {
     "name": "create_thread",
-    "description": "Open the thread of task_id, titled title, in the first channel; the task's detail in the app shows its conversation. A task has one thread, so look for it with list_threads task_id first. Post in it with reply_in_chat thread_id. Returns the thread.",
+    "description": "Open a thread in the first channel, titled title, for exactly one of task_id or sticky_note_id. With task_id it is the task's thread, which the task's detail in the app shows; a task has one thread, so look for it with list_threads task_id first. With sticky_note_id it asks the owner about a sticky note you took (take_sticky_notes) that is unclear: the note becomes asking and names the thread. Post in it with reply_in_chat thread_id. Returns the thread.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
-        "task_id": {
-          "description": "The task it follows; the task's detail in the app shows the thread.",
+        "sticky_note_id": {
+          "default": null,
+          "description": "The taken sticky note to ask the owner about; the note then waits on the answer as asking. Send this or task_id, not both.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
-            "string"
+            "string",
+            "null"
+          ]
+        },
+        "task_id": {
+          "default": null,
+          "description": "The task it follows; the task's detail in the app shows the thread. Send this or sticky_note_id, not both.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
           ]
         },
         "title": {
@@ -925,7 +979,6 @@
         }
       },
       "required": [
-        "task_id",
         "title"
       ],
       "type": "object"
@@ -1104,6 +1157,37 @@
     }
   },
   {
+    "name": "get_sticky_note",
+    "description": "Read a sticky note with the tasks it was registered as and the thread that asks about it, by exactly one of id or thread_id; thread_id finds the note an owner's answer in that thread is about.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "default": null,
+          "description": "The sticky note.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "default": null,
+          "description": "The chat thread opened about the note with create_thread sticky_note_id.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "get_task",
     "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, commits, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived): follow their rules and read their memories before working on the task.",
     "inputSchema": {
@@ -1173,6 +1257,42 @@
         "thread_id": {
           "default": null,
           "description": "Only messages in this thread. Without channel_id or thread_id, every message.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "list_sticky_notes",
+    "description": "List sticky notes: the open ones (posted, taken, asking) oldest first, or with open false a page of the closed ones (registered, dismissed), the latest first; workspace_id narrows them and before pages back.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "default": null,
+          "description": "With open false, only notes before this one.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "open": {
+          "default": true,
+          "description": "List the open notes, or the closed ones when false.",
+          "type": "boolean"
+        },
+        "workspace_id": {
+          "default": null,
+          "description": "Only notes posted for this workspace.",
           "pattern": "^[0-9]+$",
           "type": [
             "integer",
@@ -1264,7 +1384,7 @@
   },
   {
     "name": "list_threads",
-    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, and unread; channel_id or task_id narrows them.",
+    "description": "List chat threads, the latest active first, with status (open or closed), closedAt, taskId, stickyNoteId (the sticky note asked about in it), and unread; channel_id or task_id narrows them.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1404,6 +1524,14 @@
   {
     "name": "peek_pending",
     "description": "Read the chat messages people sent in the Toodo app that you have not received yet, oldest first, without marking them received; take_pending marks them.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "peek_sticky_notes",
+    "description": "Read the sticky notes the owner posted in the Toodo app that you have not taken yet, oldest first, without marking them taken; take_sticky_notes marks them.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -2043,6 +2171,14 @@
   {
     "name": "take_pending",
     "description": "Take the chat messages people sent in the Toodo app that you have not received yet, oldest first, and mark them received, so the next call returns only newer ones. Then ack_chat them, answer with reply_in_chat (handles marks them handled), or mark_chat_handled them with the task you made. A message not handled within 10 minutes shows overdue. A message with choiceOf records a person's click on an action of your message (choiceOf.messageId, choiceOf.key; the body is the action's label). Files on a message are listed in attachments; read each with GET /mcp/attachments/<id> on this server and the same bearer token.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "take_sticky_notes",
+    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. Register each as tasks or ask about it, then close it with close_sticky_note.",
     "inputSchema": {
       "properties": {},
       "type": "object"

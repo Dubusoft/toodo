@@ -66,6 +66,10 @@ export type StorageFailure =
   | { readonly kind: "sticky_note_not_found"; readonly note: number }
   /** The owner edits or removes a note only while it is posted, before the lead has it. */
   | { readonly kind: "sticky_note_not_posted"; readonly note: number; readonly status: string }
+  /** The lead asks about a note only once it took it, and closes it only while it is open. */
+  | { readonly kind: "sticky_note_not_open"; readonly note: number; readonly status: string; readonly change: "ask" | "close" }
+  /** The thread was not opened to ask about a note. */
+  | { readonly kind: "chat_thread_without_sticky_note"; readonly thread: number }
   | { readonly kind: "device_not_found"; readonly device: number }
   /** The device has not subscribed to push notifications. */
   | { readonly kind: "push_subscription_not_found"; readonly device: number }
@@ -168,6 +172,15 @@ function describe(failure: StorageFailure): string {
       return `sticky note ${failure.note} does not exist`;
     case "sticky_note_not_posted":
       return `sticky note ${failure.note} is ${failure.status}; only a posted note, which the lead has not taken yet, can be edited or removed`;
+    case "sticky_note_not_open":
+      if (failure.status === "posted") {
+        return `sticky note ${failure.note} is posted; take it with take_sticky_notes first`;
+      }
+      return failure.change === "ask"
+        ? `sticky note ${failure.note} is ${failure.status}; a thread is opened only for a taken note, and a note has one thread (get_sticky_note ${failure.note} shows it)`
+        : `sticky note ${failure.note} is ${failure.status} already; get_sticky_note ${failure.note} shows its tasks and close note`;
+    case "chat_thread_without_sticky_note":
+      return `chat thread ${failure.thread} was not opened about a sticky note; list_threads shows each thread's stickyNoteId`;
     case "device_not_found":
       return `device ${failure.device} does not exist`;
     case "push_subscription_not_found":

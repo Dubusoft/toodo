@@ -645,6 +645,8 @@ The MCP server has 44 tools:
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `ack_chat`, `reply_in_chat`,
   `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
+- Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
+  `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `close_sticky_note`.
 
 Two of them help an agent wire a plan:
 
@@ -735,9 +737,11 @@ Each message carries its `channelId` and `threadId`. `list_chat` lists the lates
 with their receipts, of every place or only of `channel_id` (the channel itself) or
 `thread_id`, and `before` pages back. `list_channels` lists the channels with `push` and
 `unread`, and `create_channel` adds one. `create_thread` opens the thread of `task_id` in
-channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first);
-`list_threads` lists threads by `channel_id` or `task_id` with their `status`, `closedAt`,
-`lastMessage`, and `awaitingAt`; and `update_thread` changes a
+channel 1 (a task has one thread, so `list_threads` with `task_id` finds it first), or with
+`sticky_note_id` instead a thread that asks about a sticky note (see
+[Sticky notes](#sticky-notes)); `list_threads` lists threads by `channel_id` or `task_id`
+with their `status`, `closedAt`, `lastMessage`, `awaitingAt`, and `stickyNoteId`; and
+`update_thread` changes a
 thread's `title`, its task (`task_id`, or `unlink_task`), its `status`, or its waiting
 state (`awaiting`). Set `awaiting: true` while the agent waits for an answer, such as a
 decision or a request: the first waiting time is kept in `awaitingAt`, waiting threads
@@ -793,6 +797,29 @@ Each person's message shows its receipt in the app: sent, then read once the age
 acknowledges it. One not handled within 10 minutes shows that it waits for an answer. A message the agent posts reaches the devices that turned on **Agent
 messages in the chat** under [Notifications](#notifications). Chat apps connected over
 OAuth do not get the chat tools.
+
+### Sticky Notes
+
+The owner posts sticky notes for the lead to turn into tasks (see
+[docs/architecture.md](architecture.md)), and the lead works through them with MCP tools that
+only local agents with the MCP token reach: chat apps connected over OAuth neither list nor
+call them.
+
+1. `take_sticky_notes` returns the `posted` notes oldest first and marks them `taken`, with
+   `takenAt`, so the next call returns only newer ones; `peek_sticky_notes` returns them
+   without marking them. A taken note no longer changes from the app.
+2. `close_sticky_note` closes a taken or asking note: with `task_ids`, the tasks made for it,
+   it is `registered`; without them it is `dismissed`, which needs a `note` saying why. Its
+   question thread, if any, is closed with it and waits on nobody any more.
+3. `create_thread` with `sticky_note_id` instead of `task_id` opens a thread in channel 1 to
+   ask the owner about a taken note, which becomes `asking`; the thread carries
+   `stickyNoteId`, and `get_sticky_note` with `thread_id` finds the note from it.
+
+`list_sticky_notes` lists the open notes oldest first, or with `open: false` a page of the
+closed ones latest first (`before` pages back); `workspace_id` narrows either list.
+`get_sticky_note` takes exactly one of `id` and `thread_id` and replies with the note, its
+`tasks` (`id`, `workspaceId`, `title`, `status`), and its `thread`. Each change is announced
+as `sticky-notes-changed`.
 
 ### Task Resources
 

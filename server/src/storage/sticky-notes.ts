@@ -1,7 +1,7 @@
 // The sticky notes the owner posts for the lead, with the tasks each was registered as.
 
-import { taskId, workspaceId, type WorkspaceId } from "../domain/model.ts";
-import { chatThreadId } from "../domain/chat.ts";
+import { taskId, workspaceId, type TaskId, type WorkspaceId } from "../domain/model.ts";
+import { FIRST_CHANNEL, chatThreadId, type ChatThread, type ChatThreadId } from "../domain/chat.ts";
 import { debugString } from "../domain/rust.ts";
 import {
   nextStickyNoteStatus,
@@ -12,6 +12,8 @@ import {
   type StickyNoteId,
   type StickyNoteStatus,
 } from "../domain/sticky.ts";
+import { taskExists, threadPlace } from "./chat-places.ts";
+import { createChatThread, findThread } from "./chat-threads.ts";
 import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
 import { getWorkspace } from "./workspaces.ts";
@@ -22,8 +24,16 @@ export type NewStickyNote = Pick<StickyNote, "workspaceId" | "body" | "clientId"
 /** What the owner changes on a posted note: its body and workspace. */
 export type StickyNoteEdit = Pick<StickyNote, "workspaceId" | "body">;
 
-/** Which notes to list: the open ones, or a page of the closed ones before `before`. */
-export type StickyNoteFilter = { readonly open: boolean; readonly before: StickyNoteId | null };
+/** Which notes to list: the open ones, or a page of the closed ones before `before`; with
+ * `workspace`, only the notes posted for it. */
+export type StickyNoteFilter = {
+  readonly open: boolean;
+  readonly before: StickyNoteId | null;
+  readonly workspace?: WorkspaceId;
+};
+
+/** How the lead closes a note: registered as `tasks`, or dismissed without any, with `note`. */
+export type StickyNoteClose = { readonly tasks: readonly TaskId[]; readonly note: string | null };
 
 /** How many closed notes one list returns. */
 export const CLOSED_PAGE = 50;
@@ -85,6 +95,15 @@ function requireStickyNote(storage: Storage, id: StickyNoteId): StickyNote {
   return note;
 }
 
+/** Refuses a change of the lead that does not apply to the note's status. */
+function leadChange(note: StickyNote, change: Extract<StickyNoteChange, "take" | "ask" | "register" | "dismiss">): StickyNoteStatus {
+  const next = nextStickyNoteStatus(note.status, change);
+  if (next === null) {
+    throw new StorageError({ kind: "sticky_note_not_open", note: note.id, status: note.status, change: change === "ask" ? "ask" : "close" });
+  }
+  return next;
+}
+
 /** Refuses a change of the owner to a note the lead has already. */
 function ownerChange(note: StickyNote, change: Extract<StickyNoteChange, "edit" | "remove">): StickyNoteStatus {
   const next = nextStickyNoteStatus(note.status, change);
@@ -100,18 +119,94 @@ function ensureLiveWorkspace(storage: Storage, workspace: WorkspaceId | null): v
 
 /** The open notes, oldest first, or a page of the closed ones, the latest posted first. */
 export function listStickyNotes(storage: Storage, filter: StickyNoteFilter): StickyNote[] {
+  const workspace = filter.workspace ?? null;
   if (filter.open) {
     return storage.db
-      .query<StickyNoteRow, []>(`${SELECT} WHERE n.closed_at IS NULL ORDER BY n.id`)
-      .all()
+      .query<StickyNoteRow, [number | null]>(
+        `${SELECT} WHERE n.closed_at IS NULL AND (?1 IS NULL OR n.workspace_id = ?1) ORDER BY n.id`,
+      )
+      .all(workspace)
       .map(stickyNote);
   }
   return storage.db
-    .query<StickyNoteRow, [number | null, number]>(
-      `${SELECT} WHERE n.closed_at IS NOT NULL AND (?1 IS NULL OR n.id < ?1) ORDER BY n.id DESC LIMIT ?2`,
+    .query<StickyNoteRow, [number | null, number, number | null]>(
+      `${SELECT} WHERE n.closed_at IS NOT NULL AND (?1 IS NULL OR n.id < ?1)
+         AND (?3 IS NULL OR n.workspace_id = ?3) ORDER BY n.id DESC LIMIT ?2`,
     )
-    .all(filter.before, CLOSED_PAGE)
+    .all(filter.before, CLOSED_PAGE, workspace)
     .map(stickyNote);
+}
+
+/** The posted notes the lead has not received yet, oldest first. With `take` they are marked
+ * taken in the same transaction, so a note posted meanwhile is either among them or left
+ * posted for the next take. */
+export function pendingStickyNotes(storage: Storage, take: boolean): StickyNote[] {
+  const posted = () =>
+    storage.db.query<StickyNoteRow, []>(`${SELECT} WHERE n.status = 'posted' ORDER BY n.id`).all().map(stickyNote);
+  if (!take) return posted();
+  return storage.transaction(() => {
+    const notes = posted();
+    const now = storage.now();
+    for (const note of notes) {
+      storage.db.run("UPDATE sticky_notes SET status = ?2, taken_at = ?3, updated_at = ?3 WHERE id = ?1", [
+        note.id,
+        leadChange(note, "take"),
+        now,
+      ]);
+    }
+    return notes.map((note) => requireStickyNote(storage, note.id));
+  }, "immediate");
+}
+
+/** The note asked about in `thread`. */
+export function stickyNoteOfThread(storage: Storage, thread: ChatThreadId): StickyNote {
+  const row = storage.db.query<StickyNoteRow, [number]>(`${SELECT} WHERE n.thread_id = ?1`).get(thread);
+  if (row !== null) return stickyNote(row);
+  threadPlace(storage.db, thread);
+  throw new StorageError({ kind: "chat_thread_without_sticky_note", thread });
+}
+
+/** Opens a thread titled `title` in the first channel to ask the owner about a taken note,
+ * which then waits on the answer as `asking`. Returns the thread, which names the note. */
+export function askAboutStickyNote(storage: Storage, id: StickyNoteId, title: string): ChatThread {
+  return storage.transaction(() => {
+    const status = leadChange(requireStickyNote(storage, id), "ask");
+    const now = storage.now();
+    const thread = createChatThread(storage.db, { channel: FIRST_CHANNEL, title, task: null }, now);
+    storage.db.run("UPDATE sticky_notes SET status = ?2, thread_id = ?3, updated_at = ?4 WHERE id = ?1", [
+      id,
+      status,
+      thread.id,
+      now,
+    ]);
+    return findThread(storage.db, thread.id);
+  }, "immediate");
+}
+
+/** Closes a taken or asking note: registered as `close.tasks`, or dismissed when there are
+ * none. Its question thread, if any, is closed with it and waits on nobody any more. */
+export function closeStickyNote(storage: Storage, id: StickyNoteId, close: StickyNoteClose): StickyNote {
+  return storage.transaction(() => {
+    const note = requireStickyNote(storage, id);
+    const status = leadChange(note, close.tasks.length > 0 ? "register" : "dismiss");
+    for (const task of close.tasks) taskExists(storage.db, task);
+    const now = storage.now();
+    for (const task of close.tasks) {
+      storage.db.run("INSERT OR IGNORE INTO sticky_note_tasks (note_id, task_id) VALUES (?1, ?2)", [id, task]);
+    }
+    storage.db.run(
+      "UPDATE sticky_notes SET status = ?2, close_note = ?3, closed_at = ?4, updated_at = ?4 WHERE id = ?1",
+      [id, status, close.note, now],
+    );
+    if (note.threadId !== null) {
+      storage.db.run(
+        `UPDATE chat_threads SET status = 'closed', closed_at = coalesce(closed_at, ?2), awaiting_at = NULL
+         WHERE id = ?1`,
+        [note.threadId, now],
+      );
+    }
+    return requireStickyNote(storage, id);
+  }, "immediate");
 }
 
 /** Posts a note, for a live workspace or none. A note posted before with the same

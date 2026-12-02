@@ -114,6 +114,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_thread_not_found":
       return "chatThreadNotFound";
     case "sticky_note_not_found":
+    case "chat_thread_without_sticky_note":
       return "stickyNoteNotFound";
     case "sticky_note_not_posted":
       return "stickyNoteTaken";
@@ -143,6 +144,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_thread_task_taken":
     case "chat_action_chosen":
     case "chat_attachment_not_free":
+    case "sticky_note_not_open":
       return "rejected";
     case "self_relation":
     case "plan_link_out_of_range":

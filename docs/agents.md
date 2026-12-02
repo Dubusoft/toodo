@@ -159,6 +159,38 @@ shared fragments the agents read:
   { "id": 43, "note": "Shipped in #42.", "outcome": "shipped_with", "shipped_with": 42 }
   ```
 
+## Sticky Notes
+
+The owner posts sticky notes on the app's board: a piece of work in a few words, for a
+workspace or none. The lead turns each into tasks. The sticky note tools are for local
+agents only; chat apps connected over OAuth neither see nor call them.
+
+1. `take_sticky_notes` returns the notes posted since the last take, oldest first, and
+   marks them taken: the board shows them as delivered and the owner can no longer edit
+   them. `peek_sticky_notes` returns the same notes without marking them.
+2. For a clear note, look for duplicates with `search_tasks`, create the tasks with
+   `refs: ["sticky:<id>"]`, then close the note with the tasks it became:
+
+   ```json
+   { "id": 7, "task_ids": [53, 54] }
+   ```
+
+3. For an unclear note, ask the owner in a thread opened for it, post the question with
+   `reply_in_chat` `thread_id`, and mark the thread `awaiting` with `update_thread`. The
+   note is `asking` until it is closed; create no task before the answer.
+
+   ```json
+   { "sticky_note_id": 8, "title": "Note #8: which page?" }
+   ```
+
+   The owner's answer arrives as a chat message in that thread; `get_sticky_note`
+   `{"thread_id": N}` finds the note it is about. Closing the note closes its thread.
+4. A note with nothing to do, such as a duplicate, is dismissed: `close_sticky_note`
+   without `task_ids` and with a `note` saying why.
+
+`list_sticky_notes` lists the open notes, or with `open: false` the closed ones, and
+`get_sticky_note` reads one with its tasks and thread.
+
 ## Rules for Orchestrators
 
 - Add a prerequisite to an `in_progress` task last, with all prerequisites in one
