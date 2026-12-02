@@ -207,6 +207,7 @@ export class RunnerHub {
     mkdirSync(deps.stateDir, { recursive: true });
     this.path = join(deps.stateDir, HUB_FILE);
     this.db = new Database(this.path, { create: true });
+    this.db.run("PRAGMA busy_timeout = 5000");
     this.db.run("PRAGMA journal_mode = WAL");
     this.db.run(
       `CREATE TABLE IF NOT EXISTS runners (
@@ -464,6 +465,7 @@ export const resetRunnerGen = (stateDir: string, label: string): boolean => {
   const path = join(stateDir, HUB_FILE);
   if (!existsSync(path)) return false;
   const db = new Database(path);
+  db.run("PRAGMA busy_timeout = 5000");
   try {
     const row = db.query("SELECT hostId, maxGen FROM runners WHERE label = ?").get(label) as { hostId: string | null; maxGen: number } | null;
     if (!row) return false;
@@ -484,6 +486,7 @@ export const forgetRunner = (stateDir: string, label: string): boolean => {
   const path = join(stateDir, HUB_FILE);
   if (!existsSync(path)) return false;
   const db = new Database(path);
+  db.run("PRAGMA busy_timeout = 5000");
   try {
     const has = (table: string) => db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== null;
     if (has("runner_attempts")) db.query("DELETE FROM runner_attempts WHERE label = ?").run(label);

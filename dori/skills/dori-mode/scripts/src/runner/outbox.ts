@@ -164,6 +164,7 @@ export class Outbox {
     closeSync(openSync(path, "a", 0o600));
     chmodSync(path, 0o600);
     this.db = new Database(path);
+    this.db.run("PRAGMA busy_timeout = 5000");
     this.db.run("PRAGMA journal_mode = WAL");
     this.db.run("PRAGMA synchronous = FULL");
     this.db.run(`CREATE TABLE IF NOT EXISTS events (
