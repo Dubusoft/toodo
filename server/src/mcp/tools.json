@@ -1189,7 +1189,7 @@
   },
   {
     "name": "get_task",
-    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, commits, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived): follow their rules and read their memories before working on the task.",
+    "description": "Read one task with its whole history: description, refs, status timeline with the reasons given for starts, pauses, and completions, progress, decision, and blocker notes, completion note (the conclusion of a task done as not_adopted), pull request, commits, and the tasks it depends on, that depend on it, and that are related to it (id, title, status). ready says whether it can start (or resume) now, and blockedBy which of the tasks it depends on keep it from that: not done yet, or done as not_adopted, which never unblocks it. Use it to learn what an earlier task decided, and follow its links with further get_task calls. guidelines lists the guidelines the task follows, the global ones and those of its workspace (only the global ones once it is archived): follow their rules and read their memories before working on the task. attachments lists the files attached to the task, such as the outputs of earlier work; read each with GET /mcp/attachments/<id> (same bearer token).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1205,6 +1205,37 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "attach_to_task",
+    "description": "Attach files to a task, such as the outputs of the work done on it, so people open them from the task in the Toodo app. Upload each file first with POST /mcp/attachments?name=<file name> (the raw bytes as the body, Content-Type set, same bearer token; it returns the attachment with its id), then pass the ids here; an upload a task or chat message already took is refused. Returns the task as get_task does, with its attachments.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "description": "IDs of files you uploaded with POST /mcp/attachments, up to 10.",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "task_id": {
+          "description": "The task that gets the files.",
+          "pattern": "^[0-9]+$",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "attachments"
       ],
       "type": "object"
     }

@@ -122,6 +122,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "push_subscription_not_found":
     case "chat_action_not_found":
     case "chat_attachment_not_found":
+    case "task_attachment_not_found":
       return "notFound";
     case "transition":
       return "invalidTransition";

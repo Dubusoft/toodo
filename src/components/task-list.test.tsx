@@ -15,6 +15,8 @@ vi.mock("@/lib/bindings", () => ({
     updateWorkspace: vi.fn(),
     listEffectiveGuidelines: vi.fn(),
     deleteDoneTasks: vi.fn(),
+    listTaskAttachments: vi.fn(),
+    removeTaskAttachment: vi.fn(),
   },
 }));
 
@@ -276,6 +278,24 @@ describe("TaskList of a workspace", () => {
     const menu = await openMenu(4, details);
     expect(within(menu).getByRole("menuitem", { name: "Pause #4" })).toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Link issue to #4" })).not.toBeInTheDocument();
+  });
+
+  it("lists the files attached to a task and removes one only once confirmed", async () => {
+    const report = { id: 7, name: "report.md", contentType: "text/markdown", size: 2048 };
+    const shot = { id: 8, name: "shot.png", contentType: "image/png", size: 10 };
+    mocked.listTaskAttachments.mockResolvedValueOnce(ok([report, shot])).mockResolvedValue(ok([report]));
+    mocked.removeTaskAttachment.mockResolvedValue(ok(null));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md2.0 KB", "shot.png10 B"]);
+    expect(mocked.listTaskAttachments).toHaveBeenCalledWith(4);
+    fireEvent.click(within(files).getByRole("button", { name: "Remove shot.png" }));
+    expect(mocked.removeTaskAttachment).not.toHaveBeenCalled();
+    fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
+    await waitFor(() => expect(within(files).queryByText("shot.png")).not.toBeInTheDocument());
   });
 
   it("deletes the done tasks of the workspace only once confirmed", async () => {

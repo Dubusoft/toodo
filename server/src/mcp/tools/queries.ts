@@ -1,13 +1,16 @@
 // Reading tasks: lists, search, details with their links, and the review report.
 
 import type * as B from "../../../../src/lib/api.ts";
+import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
+import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
 import { commitRecord, reviewReport as renderReport } from "../../commands/review.ts";
 import { task as taskShape, taskPageLimit } from "../../commands/types.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
 import { taskId, workspaceId } from "../../domain/model.ts";
 import { debugString, trim } from "../../domain/rust.ts";
+import { taskAttachments } from "../../storage/chat-attachments.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type * as R from "./requests.ts";
@@ -219,6 +222,9 @@ export type TaskDetails = {
   /** The global guidelines and those of the task's workspace, to read before working on it:
    * global rules, the workspace's rules, global memories, then the workspace's memories. */
   guidelines: B.Guideline[];
+  /** The files attached to the task, such as the outputs of the work on it; read each at
+   * `/mcp/attachments/<id>`. */
+  attachments: B.ChatAttachment[];
 };
 
 const ascending = (ids: Iterable<TaskId>) => [...ids].sort((a, b) => a - b);
@@ -342,7 +348,14 @@ export function taskDetails(storage: Storage, id: number): TaskDetails {
     dependents: links.links(links.dependents(task.id)),
     related: links.links(links.related(task.id)),
     guidelines: taskGuidelines(storage, task.workspaceId),
+    attachments: taskAttachments(storage.db, task.id).map(attachment),
   };
+}
+
+/** Attaches files the agent uploaded to a task and returns the task with its files. */
+export function attachToTask(storage: Storage, request: ReturnType<typeof R.attachToTask>): TaskDetails {
+  attachFiles(storage, "agent", request.task_id, request.attachments);
+  return taskDetails(storage, request.task_id);
 }
 
 /** Links two tasks as related and returns the first with its links. */

@@ -96,6 +96,18 @@ export function makeCommands(invoke: Invoke) {
 		/**  Removes the related link between two tasks, given in either order. */
 		removeTaskRelation: (taskId: TaskId, relatedId: TaskId) => typedError<null, CommandError>(invoke("remove_task_relation", { taskId, relatedId })),
 		getTask: (id: TaskId) => typedError<Task, CommandError>(invoke("get_task", { id })),
+		/**
+		 *  The files attached to a task, in the order they were uploaded; people's apps read each
+		 *  at `/api/chat/attachments/<id>`.
+		 */
+		listTaskAttachments: (taskId: TaskId) => typedError<ChatAttachment[], CommandError>(invoke("list_task_attachments", { taskId })),
+		/**
+		 *  Attaches files uploaded for it (`POST /api/chat/attachments`) to a task, which keeps
+		 *  them apart from the chat; returns the task's files.
+		 */
+		attachToTask: (taskId: TaskId, attachments: ChatAttachmentId[]) => typedError<ChatAttachment[], CommandError>(invoke("attach_to_task", { taskId, attachments })),
+		/**  Removes a file from a task and deletes it. */
+		removeTaskAttachment: (taskId: TaskId, attachmentId: ChatAttachmentId) => typedError<null, CommandError>(invoke("remove_task_attachment", { taskId, attachmentId })),
 		/**  Creates a `planned` task without dependencies, with its completion criteria. */
 		createTask: (task: NewTask) => typedError<Task, CommandError>(invoke("create_task", { task })),
 		updateTask: (task: TaskEdit) => typedError<Task, CommandError>(invoke("update_task", { task })),

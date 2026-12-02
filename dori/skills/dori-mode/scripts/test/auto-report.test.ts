@@ -52,7 +52,7 @@ test("an auto report that cannot reach the task thread records nothing", async (
   expect(pendingReported(state.dir)).toEqual([]);
 });
 
-test("the auto report attaches lane review files and names any file the Toodo server rejects", async () => {
+test("the auto report attaches lane review files, names any file the Toodo server rejects, and gives the task the outputs it lacks", async () => {
   const state = withState();
   cleanups.push(state.done);
   const stateDir = join(state.dir, "state"), out = join(state.dir, "research", lane.key);
@@ -67,6 +67,7 @@ test("the auto report attaches lane review files and names any file the Toodo se
   writeFileSync(tokenFile, "mcp-1\n");
   const uploads: string[] = [];
   const posts: unknown[] = [];
+  const attached: unknown[] = [];
   using server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
     const url = new URL(req.url);
     if (url.pathname === "/mcp/attachments") {
@@ -87,11 +88,18 @@ test("the auto report attaches lane review files and names any file the Toodo se
     } else if (name === "reply_in_chat" && "thread_id" in args && "body" in args) {
       posts.push(args);
       result = { id: 31, channelId: 1, threadId: args.thread_id, author: "agent", body: args.body, attachments: [] };
+    } else if (name === "get_task" && "id" in args && args.id === 12) {
+      result = { task: { id: 12 }, attachments: [{ id: 90, name: "sheet.webp", contentType: "image/webp", size: 4 }] };
+    } else if (name === "attach_to_task") {
+      attached.push(args);
+      result = { task: { id: 12 }, attachments: [] };
     } else return new Response(null, { status: 400 });
     return Response.json({ jsonrpc: "2.0", id: rpc.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
   } });
   const deps = depsFor(newWorld(), fakeClock(T0), stateDir, { toodoWriter: { url: server.url.href, tokenFile } });
   expect(await poster(stateDir, (target, text) => postLaneReportToodo(deps, target, text))(lane, claim)).toBe("toodo:31");
-  expect(uploads).toEqual(["huge.mp4", "sheet.webp", "preview.gif"]);
+  // The thread gets the review files; the task, which has sheet.webp already, gets the report and the rest.
+  expect(uploads).toEqual(["huge.mp4", "sheet.webp", "preview.gif", "huge.mp4", "report.md", "preview.gif"]);
   expect(posts).toEqual([{ thread_id: 7, body: `[report]\n${report}\nNot attached: huge.mp4`, handles: [], attachments: [2, 3] }]);
+  expect(attached).toEqual([{ task_id: 12, attachments: [5, 6] }]);
 });

@@ -280,6 +280,11 @@ export const replyInChat = struct("ReplyInChat", {
   attachments: list(i64),
 });
 
+export const attachToTask = struct("AttachToTask", {
+  task_id: required(i64),
+  attachments: required(vec(i64)),
+});
+
 export const searchChat = struct("SearchChat", {
   query: required(string),
   channel_id: optional(i64),

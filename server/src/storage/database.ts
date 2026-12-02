@@ -156,6 +156,11 @@ export const MIGRATIONS: readonly string[] = [
   // 67: a posted sticky note may be held on the board until a time, while the owner may still
   // change it, before the lead takes it.
   `ALTER TABLE sticky_notes ADD COLUMN held_until INTEGER;`,
+  // 68: files attached to a task, such as the outputs of the work done on it. They are uploads
+  // like a chat message's, kept apart from the chat: a file is on a message or on a task, never
+  // both. A purged task lets its files go, and the sweep of unsent uploads removes them.
+  `ALTER TABLE chat_attachments ADD COLUMN task_id INTEGER REFERENCES tasks (id) ON DELETE SET NULL;
+   CREATE INDEX chat_attachments_task ON chat_attachments (task_id) WHERE task_id IS NOT NULL;`,
 ];
 
 /** The schema version this server reads and writes. */

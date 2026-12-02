@@ -100,6 +100,10 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const details = queries.removeRelated(context.storage, args);
     return changed(context, details.task, details);
   }),
+  attach_to_task: tool(R.attachToTask, (context, args) => {
+    const details = queries.attachToTask(context.storage, args);
+    return changed(context, details.task, details);
+  }),
   current_task: tool(R.currentTask, ({ reader }, args) => queries.currentTask(reader, args)),
   create_task: tool(R.createTask, (context, args) => {
     const created = create.createTask(context.storage, args);
