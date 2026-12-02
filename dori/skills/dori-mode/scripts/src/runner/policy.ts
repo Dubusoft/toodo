@@ -107,7 +107,7 @@ export const DEFAULT_POLICY: RunnerPolicy = { agents: {}, allowedRoots: [], sand
 /** Rules beyond the protocol schema rules (which pass through under their own names, e.g. `unknown-field`). */
 export type PolicyRule =
   | "not-a-command" | "agent-profile" | "cwd-outside-roots" | "cwd-missing" | "sandbox-required" | "sandbox-unavailable" | "command-not-argv" | "jobs-denied"
-  | "grant-unknown" | "grant-unsandboxed" | "grant-path" | "cwd-root-subtree" | "cwd-root-ancestor";
+  | "grant-unknown" | "grant-unsandboxed" | "grant-path" | "cwd-root-subtree" | "cwd-root-ancestor" | "write-target";
 
 export type CheckResult = { readonly ok: true; readonly command: AnySupervisorCommand } | { readonly ok: false; readonly rule: string; readonly detail: string };
 
@@ -130,11 +130,36 @@ const derivedRoots = (o: { readonly tmp: string; readonly home: string; readonly
   [...new Set([o.tmp, o.hasRepoRoots ? undefined : o.home].filter((r): r is string => r !== undefined && r !== ""))];
 
 /**
+ * The directories that hold a compatibility symlink once the Toodo root moves (`/data/dori` and `/data/repos` on the
+ * host, `~/work/repos` on a macOS runner). A lane may write below one (a worktree, a grant), but none of them, nor a
+ * directory above one, may become writable for a lane: from a writable parent it could remove or repoint the link.
+ * None on Windows, which has no lane sandbox.
+ */
+export const compatLinkParents = (home: string, p: typeof posix = runnerPaths()): string[] =>
+  p === win32 ? [] : ["/data", p.join(home, "work")];
+
+/**
+ * Why `target` may not be made writable for a lane (a grant, a lane's cwd, the worktree root, the repos root), else
+ * undefined: it is, or holds, a compatLinkParents entry or the Toodo root (~/.dori and each of `root`'s names; without
+ * `root`, ~/.toodo too). Below them is left to the other checks. Compared as written: a caller that reads the
+ * filesystem passes the resolved form too.
+ */
+export const writeTargetRefusal = (
+  target: string, o: { readonly home: string; readonly root?: LaneRoot }, p: typeof posix = runnerPaths(),
+): string | undefined => {
+  const full = p.resolve(target);
+  const protectedDirs = [...compatLinkParents(o.home, p), p.join(o.home, ".dori"), ...(o.root?.names ?? [p.join(o.home, ".toodo")])];
+  for (const dir of protectedDirs) if (underRoot(full, p.resolve(dir), p)) return `covers ${p.resolve(dir)}`;
+  return undefined;
+};
+
+/**
  * Why `path` may not be in a grant, else undefined. Refused: a relative path or one holding `:` (the wrapper lists are
  * colon-separated); `/`, the home directory or any directory above it; anything that holds or lies under ~/.dori (the
  * runner directory, the state dir, secrets), ~/.config (credentials) or the user runtime
- * directory (/run/user, XDG_RUNTIME_DIR: the D-Bus session bus and the systemd user manager). A host directory whose
- * scripts the host runs (a checkout) is refused at lane start (resolveGrants), where the filesystem is read.
+ * directory (/run/user, XDG_RUNTIME_DIR: the D-Bus session bus and the systemd user manager); a compatLinkParents entry
+ * or anything above one (writeTargetRefusal; below one is fine). A host directory whose scripts the host runs (a
+ * checkout) is refused at lane start (resolveGrants), where the filesystem is read.
  */
 export const grantPathRefusal = (
   path: string, o: { readonly home: string; readonly runtimeDir?: string; readonly root?: LaneRoot }, p: typeof posix = posix,
@@ -152,7 +177,7 @@ export const grantPathRefusal = (
     const d = p.resolve(dir);
     if (underRoot(d, full, p) || underRoot(full, d, p)) return `overlaps ${d}`;
   }
-  return undefined;
+  return writeTargetRefusal(full, o, p);
 };
 
 export type ParsePolicyOptions = {
@@ -218,6 +243,11 @@ export function parsePolicy(value: unknown, home: string = homedir(), tmp: strin
   };
   const reposRoot = rootPath("reposRoot");
   const worktreeRoot = rootPath("worktreeRoot");
+  // Every lane gets the worktree root read-write and each repo's .git under the repos root (lane-sandbox).
+  for (const [key, dir] of [["reposRoot", reposRoot], ["worktreeRoot", effectiveWorktreeRoot({ reposRoot, worktreeRoot }, options.platform)]] as const) {
+    const why = dir === undefined ? undefined : writeTargetRefusal(dir, { home, ...(root ? { root } : {}) }, p);
+    if (why) throw new Error(`runner-config: ${key} ${dir} ${why}`);
+  }
   let grants: Record<string, PathGrant> | undefined;
   if (value.grants !== undefined) {
     if (!isRecord(value.grants)) throw new Error("runner-config: grants must be an object of name -> {write, read}");
@@ -428,10 +458,12 @@ export const checkCwd = (policy: RunnerPolicy, path: string, realpath: (path: st
  * `wait.check`) and `lane.git.root` must be absolute, resolve and lie under `allowedRoots`. A `lane.start` without
  * `cwd` gets its own `laneCwd(runnerDir, key)` before that check, which may not exist yet (the start creates it); the
  * returned command carries the filled `cwd`. A `lane.start`'s final cwd, given or filled, is then judged against the
- * runner's Toodo root `root` (laneCwdRefusal).
+ * runner's Toodo root `root` (laneCwdRefusal), and one whose cwd or effective worktree root (both bound read-write for
+ * the lane) writeTargetRefusal refuses under `home`, as written or resolved, is `write-target`.
  */
 export function checkCommand(
   policy: RunnerPolicy, command: unknown, realpath: (path: string) => string, runnerDir: string = defaultRunnerDir(), root: LaneRoot = laneRoot(),
+  home: string = homedir(),
 ): CheckResult {
   const reject = (rule: string, detail: string): CheckResult => ({ ok: false, rule, detail });
   // A shell string is reported by its own rule rather than as a generic type error.
@@ -473,6 +505,16 @@ export function checkCommand(
     if ("rule" in checked) return reject(checked.rule, checked.detail);
     const refused = frame.type === "lane.start" ? laneCwdRefusal(root, checked.real, frame.body.key) : undefined;
     if (refused) return reject(refused.rule, refused.detail);
+  }
+  if (frame.type === "lane.start") {
+    const worktreeRoot = effectiveWorktreeRoot(policy);
+    for (const target of [body.cwd === laneDir ? undefined : body.cwd as string, worktreeRoot]) {
+      if (target === undefined) continue;
+      let real = target;
+      try { real = realpath(target); } catch { /* a missing worktree root: the wrapper's -try bind skips it */ }
+      const why = writeTargetRefusal(target, { home, root }) ?? writeTargetRefusal(real, { home, root });
+      if (why) return reject("write-target", `${target} ${why}`);
+    }
   }
   // A lane.git path is under the allowed roots too; worktree-add's does not exist yet.
   if (frame.type === "lane.git" && typeof body.path === "string") {

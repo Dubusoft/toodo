@@ -280,7 +280,8 @@ read-write path, so a cwd under one stays writable); the wrapper takes only thes
 
 The table may not name, and parsing refuses (`RUNNER_CONFIG_INVALID`): a relative path or one holding `:`; `/`, the home
 directory or anything above it; anything that holds or lies under `~/.dori`, `~/.config` or the user runtime directory
-(`/run/user`, `XDG_RUNTIME_DIR`: the D-Bus session bus and the systemd user manager). At each start and relaunch the
+(`/run/user`, `XDG_RUNTIME_DIR`: the D-Bus session bus and the systemd user manager); `/data` or `~/work`, which hold
+the compatibility symlinks of the Toodo root move, or anything above them (a path below them is fine). At each start and relaunch the
 runner resolves every granted path (`realpath`) and checks the real form again, and refuses a write grant that is a git
 checkout (it holds `.git`): the host runs that checkout's scripts, so grant a data directory inside it instead (for
 example `/data/dori/blog-writer/runs`, never `/data/dori/blog-writer`). A refused or unknown name starts nothing
@@ -308,7 +309,8 @@ A refusal is `RUNNER_CMD_REJECTED <rule>` with one of these rules: a schema rule
 `unknown-field` or `unknown-type`), `agent-profile`, `cwd-missing` (the path does not resolve), `cwd-outside-roots`
 (compared by path segment after resolving symlinks on both sides, so `/data/repos-evil` is not under `/data/repos`),
 `sandbox-required`, `sandbox-unavailable` (the `sandboxCheck` failed; it arrives inside a `RUNNER_CMD_FAILED` detail), `command-not-argv` (a `job.run` command that is not an array of strings), `jobs-denied`,
-`grant-unknown` (a `grants` name the table lacks), `grant-unsandboxed` (grants on a start with `sandbox: false`) or `grant-path` (a granted path refused at start, see [Path grants](#path-grants)).
+`grant-unknown` (a `grants` name the table lacks), `grant-unsandboxed` (grants on a start with `sandbox: false`), `grant-path` (a granted path refused at start, see [Path grants](#path-grants)) or `write-target` (a `lane.start` whose cwd or effective worktree root, both bound read-write for the lane, is or holds `/data`, `~/work` or `~/.dori`, as written or resolved).
+Parsing refuses (`RUNNER_CONFIG_INVALID`) a `reposRoot` or effective worktree root that is or holds one of them too; `allowedRoots` binds nothing and is not judged.
 `guard.kill` accepts only lane keys. Every `cwd` (`lane.start`, `lane.adopt`, `job.run`, `wait.check`) and
 `lane.git.root` is checked the same way: absolute, resolving, under `allowedRoots`.
 
