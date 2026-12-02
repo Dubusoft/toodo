@@ -1,6 +1,8 @@
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { resolveToodoHome } from "../../../../../server/src/home/root.ts";
 import { type DeliveryConfig, omoSessionsDir } from "./config.ts";
 import { DEFAULT_RESOLVE_KINDS } from "./decision-obligations.ts";
 import { DEFAULT_EVENT_POLICY, type EventPolicy } from "./event-policy.ts";
@@ -68,14 +70,27 @@ export type Tunables = {
   readonly delivery: DeliveryConfig;
 };
 
-export const builtInTunables = (home = homedir()): Tunables => ({
+/**
+ * A toodo-server token file (`web-token`, `mcp-token`): in `data`, the data/ of a Toodo root with the layout marker,
+ * unless the file is missing there and still present in the server's old default directory, ~/.local/share/toodo-server
+ * (the fallback goes once the move has had a release). A root without the marker (`data` null) reads the old directory,
+ * as before.
+ */
+const serverTokenFile = (home: string, data: string | null, name: string): string => {
+  const legacy = join(home, ".local", "share", "toodo-server", name);
+  if (data === null) return legacy;
+  const file = join(data, name);
+  return !existsSync(file) && existsSync(legacy) ? legacy : file;
+};
+
+export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).data): Tunables => ({
   leadDiet: true,
   cacheTtlMin: 5,
   leadContextCapTokens: 250_000,
   githubPollSeconds: 90,
   githubTimeoutMs: 30_000,
-  toodoEvents: { enabled: true, url: "http://127.0.0.1:47616", tokenFile: join(home, ".local", "share", "toodo-server", "web-token") },
-  toodoWriter: { url: "http://127.0.0.1:47616", tokenFile: join(home, ".local", "share", "toodo-server", "mcp-token") },
+  toodoEvents: { enabled: true, url: "http://127.0.0.1:47616", tokenFile: serverTokenFile(home, data, "web-token") },
+  toodoWriter: { url: "http://127.0.0.1:47616", tokenFile: serverTokenFile(home, data, "mcp-token") },
   launchKeywords: "ulw set goal and work",
   massLaunchKeywords: "/mass-ulw set goal and work",
   laneThinking: "medium",

@@ -326,11 +326,13 @@ export const fakeLaneOps = (w: World): LaneOps => {
 
 /** FlowDeps over the World, plus `ops` (a fakeLaneOps over the same World) for modules that reach lanes through the facade. */
 const fileRunCounters = new WeakMap<World, number>();
+// Built once: resolving the Toodo root of a home that does not exist costs many failed lookups, and each one under
+// macOS's automounted /home takes milliseconds.
+const TEST_TUNABLES = builtInTunables("/home/test");
+const TEST_CONFIG = defaultConfig("/home/test");
 /** BUILT_IN for a /home/test home, with the toodo event stream off. */
-export const testTunables = (patch: Partial<Tunables> = {}): Tunables => {
-  const base = builtInTunables("/home/test");
-  return { ...base, toodoEvents: { ...base.toodoEvents, enabled: false }, ...patch };
-};
+export const testTunables = (patch: Partial<Tunables> = {}): Tunables =>
+  ({ ...TEST_TUNABLES, toodoEvents: { ...TEST_TUNABLES.toodoEvents, enabled: false }, ...patch });
 
 /** A fixture patch split into its config part and its tunables part (keys of BUILT_IN). */
 export const splitTunables = (patch: Partial<DoriConfig & Tunables>): { readonly config: Partial<DoriConfig>; readonly tunables: Partial<Tunables> } => {
@@ -344,7 +346,7 @@ export const splitTunables = (patch: Partial<DoriConfig & Tunables>): { readonly
 
 export const depsFor = (w: World, clock: Clock, stateDir: string, patch: Partial<DoriConfig & Tunables> = {}): FlowDeps & { readonly ops: LaneOps } => {
   const split = splitTunables(patch);
-  const config: DoriConfig = { ...defaultConfig("/home/test"), stateDir, leadCwd: "/repo", worktreeRoot: "/data/repos/worktrees", leadPane: "hc:t1", ...split.config };
+  const config: DoriConfig = { ...TEST_CONFIG, stateDir, leadCwd: "/repo", worktreeRoot: "/data/repos/worktrees", leadPane: "hc:t1", ...split.config };
   const tunables = testTunables(split.tunables);
   // The local sandbox wrapper is installed unless a test says otherwise (override `which`).
   return { run: fakeRunner(w), clock, registry: new Registry(stateDir), config, tunables, exists: (path) => !w.removed.includes(path), ops: fakeLaneOps(w),
