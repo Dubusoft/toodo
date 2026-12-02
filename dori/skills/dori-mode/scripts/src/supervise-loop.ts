@@ -34,12 +34,13 @@ import { doriBun, run, type Runner, setDefaultRunTimeout } from "./run.ts";
 import { canLaunch, clearLaunchHold, launchHeld } from "./routing.ts";
 import { machineVerdict, summaryOf } from "./placement.ts";
 import { isToodoRef, parseToodoRef, supervisorToodoChat, TOODO_CHAT_POLL_MS, TOODO_CHAT_WAKE_EVENTS, TOODO_DEFAULT_ROOM, toodoChat, toodoErrorText } from "./messenger/toodo-chat.ts";
+import { supervisorToodoSticky, TOODO_STICKY_WAKE_EVENTS } from "./messenger/toodo-sticky.ts";
 import { autoReportPoster } from "./auto-report.ts";
 import { appendLaneToodo, postLaneReportToodo } from "./lane-toodo.ts";
 import { routeToodoOwnerMessage, toodoDecisionTick } from "./decision-toodo-cards.ts";
 import type { DirectRouting } from "./decision-inbound.ts";
 import { taskBlocker, taskFinisher } from "./task-finish.ts";
-import { ToodoWriter } from "./toodo-client.ts";
+import { ToodoMcp, ToodoWriter } from "./toodo-client.ts";
 import { writeGatewayStatus } from "./gateway-status.ts";
 import { collectStatus, type StatusDeps } from "./status.ts";
 import { STATUS_PANEL_PASS_MS, STATUS_PANEL_SCREEN_LINES, statusPanelPass } from "./status-panel.ts";
@@ -926,7 +927,15 @@ export const supervise = async (
       pollMs: TOODO_CHAT_POLL_MS, log: (line) => { console.error(line); },
       route: (m) => routeToodoOwnerMessage(toodoRouting, chat, m),
     });
-    const autopilot = autopilotTask(deps, ops, registry, (event) => { if (TOODO_CHAT_WAKE_EVENTS.has(event)) toodoChatInbound.wake(); });
+    // The owner's sticky notes reach the lead as STICKY_NOTE events, read like the chat (messenger/toodo-sticky.ts).
+    const toodoStickyInbound = supervisorToodoSticky({
+      mcp: () => new ToodoMcp(deps.tunables.toodoWriter), enqueue: enqueueToodo, now: deps.clock.now,
+      pollMs: TOODO_CHAT_POLL_MS, log: (line) => { console.error(line); },
+    });
+    const autopilot = autopilotTask(deps, ops, registry, (event) => {
+      if (TOODO_CHAT_WAKE_EVENTS.has(event)) toodoChatInbound.wake();
+      if (TOODO_STICKY_WAKE_EVENTS.has(event)) toodoStickyInbound.wake(event);
+    });
     const waits = probe.step("waits", () => new Waits(deps.config.stateDir, deps.tunables.waitMaxFailures, hubCall));
     const { github, review, follow, poll: pollGithub } = githubPolling(deps, probe, registry.enqueueFor("github"));
     ci = follow;
@@ -993,6 +1002,7 @@ export const supervise = async (
         // The Toodo chat's safety poll, not awaited: a slow toodo-server never holds the heartbeat back, and a tick while
         // one runs joins it.
         void registry.guard("toodo", toodoChatInbound.tick()).catch((e: unknown) => { console.error(`TOODO_CHAT_ERROR ${toodoErrorText(e)}`); });
+        void registry.guard("toodo", toodoStickyInbound.tick()).catch((e: unknown) => { console.error(`TOODO_STICKY_ERROR ${toodoErrorText(e)}`); });
         writeHeartbeat(deps);
       }),
       task("delivery", 5_000, async () => {

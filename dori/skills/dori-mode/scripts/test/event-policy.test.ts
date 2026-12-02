@@ -56,6 +56,10 @@ test("the done claim and lane-ending events, a close after a received claim too,
   }
 });
 
+test("an owner's sticky note wakes the lead", () => {
+  expect(eventClass("STICKY_NOTE #3 workspace=none owner fix the login page")).toBe("lead-urgent");
+});
+
 test("a seen-claim close with no task left to finish is digest; one whose task is unfinished stays urgent", () => {
   for (const line of ["LANE_CLOSED alpha closed seen-claim toodo=done https://x", "LANE_CLOSED alpha closed seen-claim toodo=no-task https://x", "LANE_CLOSED alpha closed seen-claim toodo=no-task"]) {
     expect([line, eventClass(line)]).toEqual([line, "lead-digest"]);
@@ -165,6 +169,7 @@ test.each([
   [{ kinds: { "* merged": "lead-urgent" } }, "* merged"],
   [{ kinds: { "GH_PR  merged": "lead-urgent" } }, "GH_PR  merged"],
   [{ kinds: { INBOUND: "engine-only" } }, "owner messages must reach the lead"],
+  [{ kinds: { STICKY_NOTE: "engine-only" } }, "owner messages must reach the lead"],
   [{ kinds: ["INBOUND"] }, "eventPolicy.kinds"],
   ["lead-urgent", "eventPolicy must be an object"],
 ])("a malformed eventPolicy %j is refused", (raw, message) => {
