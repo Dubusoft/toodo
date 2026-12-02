@@ -27,6 +27,14 @@ describe("Markdown", () => {
     expect(container).toHaveTextContent("<script>alert(1)</script>");
   });
 
+  it("strikes through only double tildes, so home paths and ranges stay plain", () => {
+    const source = "Logs (~/.dori/out) and (~/.toodo/in) took 10~20 min, 30~40 min. ~~old plan~~ dropped";
+    const { container } = render(<Markdown source={source} />);
+
+    expect([...container.querySelectorAll("del")].map((del) => del.textContent)).toEqual(["old plan"]);
+    expect(container).toHaveTextContent("Logs (~/.dori/out) and (~/.toodo/in) took 10~20 min, 30~40 min.");
+  });
+
   it("drops links that are not web or mail links", () => {
     const { container } = render(<Markdown source={"[run](javascript:alert(1)) and [file](docs/a.md)"} />);
 

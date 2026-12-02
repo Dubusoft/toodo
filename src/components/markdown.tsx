@@ -85,7 +85,9 @@ const components: Components = {
 export default function Markdown({ source, className }: { source: string; className?: string }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      {/* Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
+          and ranges (10~20), and remark-gfm's default strikes everything between two of them. */}
+      <ReactMarkdown remarkPlugins={[[remarkGfm, { singleTilde: false }]]} components={components}>
         {source}
       </ReactMarkdown>
     </div>
