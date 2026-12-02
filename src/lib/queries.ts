@@ -37,6 +37,10 @@ import {
   type NewWorkspace,
   type ReviewSnapshotId,
   type SaveReviewSnapshotRequest,
+  type NewStickyNote,
+  type StickyNote,
+  type StickyNoteEdit,
+  type StickyNoteId,
   type Task,
   type TaskEdit,
   type TaskId,
@@ -116,6 +120,11 @@ export const queryKeys = {
   chatSearch: (query: string, place: ChatPlace | null) => ["chat", "search", query, place] as const,
   /** The bytes of an attachment as an object URL; not under "chat": a file never changes. */
   chatAttachment: (id: ChatAttachmentId) => ["chat-attachment", id] as const,
+  /** Every list of sticky notes, refetched on sticky-notes-changed events. */
+  stickyNotes: ["sticky-notes"] as const,
+  openStickyNotes: ["sticky-notes", "open"] as const,
+  /** The closed notes, loaded in pages back from the latest. */
+  closedStickyNotes: ["sticky-notes", "closed"] as const,
 };
 
 /**
@@ -416,6 +425,51 @@ export function useUploadRestore() {
     mutationFn: uploadRestore,
     onSuccess: () => queryClient.invalidateQueries(),
   });
+}
+
+/** The open sticky notes: posted, taken by the lead, or asked about; the oldest first. */
+export function useStickyNotes() {
+  return useQuery({
+    queryKey: queryKeys.openStickyNotes,
+    queryFn: () => unwrap(commands.listStickyNotes({ open: true })),
+  });
+}
+
+/** The registered and dismissed sticky notes, the latest first, a page at a time; loaded only while `enabled`. */
+export function useClosedStickyNotes(enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: queryKeys.closedStickyNotes,
+    queryFn: ({ pageParam }) => unwrap(commands.listStickyNotes({ open: false, before: pageParam })),
+    initialPageParam: null as StickyNoteId | null,
+    // The server answers a full page while there may be more; an empty one ends them.
+    getNextPageParam: (page: StickyNote[]) => (page.length === 0 ? undefined : page[page.length - 1].id),
+    enabled,
+  });
+}
+
+/** A command that changes a sticky note; the lists refetch once it lands. */
+function useStickyNoteMutation<T>(mutationFn: (variables: T) => Promise<StickyNote>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.stickyNotes }),
+  });
+}
+
+export function useCreateStickyNote() {
+  return useStickyNoteMutation((note: NewStickyNote) => unwrap(commands.createStickyNote(note)));
+}
+
+/** Changes a note still on the board; the server refuses one the lead has taken. */
+export function useUpdateStickyNote() {
+  return useStickyNoteMutation(({ id, edit }: { id: StickyNoteId; edit: StickyNoteEdit }) =>
+    unwrap(commands.updateStickyNote(id, edit)),
+  );
+}
+
+/** Takes a note still on the board off it, as dismissed; the server refuses one the lead has taken. */
+export function useRemoveStickyNote() {
+  return useStickyNoteMutation((id: StickyNoteId) => unwrap(commands.removeStickyNote(id)));
 }
 
 export function useWorkspaces() {
@@ -754,6 +808,7 @@ export function useServerEvents() {
       ),
       events.guidelinesChanged.listen((event) => invalidateGuidelines(queryClient, event.payload.workspaceId)),
       events.chatChanged.listen(() => queryClient.invalidateQueries({ queryKey: queryKeys.chat })),
+      events.stickyNotesChanged.listen(() => queryClient.invalidateQueries({ queryKey: queryKeys.stickyNotes })),
       events.appLanguageChanged.listen((event) => queryClient.setQueryData(appLanguageKey, event.payload)),
     ];
     return () => {

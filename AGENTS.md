@@ -108,7 +108,7 @@ Layout:
     English; a language set on the host outside these shows as unset. Followed, Korean shows Korean and any
     other language or none shows English. A key the Korean catalog lacks shows its English
     text. Each catalog has one module per area
-    (`common`, `app`, `tasks`, `details`, `chat`, `settings`, `review`, `alerts`); `en` defines the
+    (`common`, `app`, `tasks`, `details`, `chat`, `settings`, `review`, `alerts`, `sticky`); `en` defines the
     keys and their types (a message with values is a function of them), `ko` is a
     `Partial` of each area. Components read them with `useMessages()` (or `useI18n()` for
     the locale of dates), and a sentence with elements in it is a catalog string with

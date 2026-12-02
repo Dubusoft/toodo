@@ -1,0 +1,174 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { StickyNotes } from "@/components/sticky-notes";
+import { commands, type ChatThread, type StickyNote, type Workspace } from "@/lib/bindings";
+
+vi.mock("@/lib/bindings", () => ({
+  commands: {
+    listStickyNotes: vi.fn(),
+    createStickyNote: vi.fn(),
+    updateStickyNote: vi.fn(),
+    removeStickyNote: vi.fn(),
+    listWorkspaces: vi.fn(),
+    listChatThreads: vi.fn(),
+  },
+}));
+
+const mocked = vi.mocked(commands);
+
+const app: Workspace = { id: 1, name: "app", description: null, repository: null, machine: null, archivedAt: null };
+
+function ok<T>(data: T) {
+  return { status: "ok" as const, data };
+}
+
+function note(id: number, body: string, overrides: Partial<StickyNote> = {}): StickyNote {
+  return {
+    id,
+    workspaceId: null,
+    body,
+    status: "posted",
+    threadId: null,
+    taskIds: [],
+    createdAt: 1700000000,
+    takenAt: null,
+    closedAt: null,
+    closeNote: null,
+    overdue: false,
+    ...overrides,
+  };
+}
+
+const question: ChatThread = {
+  id: 7,
+  channelId: 2,
+  title: "Note #3",
+  taskId: null,
+  status: "open",
+  createdAt: 1,
+  closedAt: null,
+  awaitingAt: 2,
+  unread: 0,
+  lastMessageAt: 2,
+  lastMessage: "Which repository?",
+  stickyNoteId: 3,
+};
+
+/** Renders the button with the board open on `notes`, and the callbacks it reports to. */
+function renderBoard(notes: StickyNote[], open = true) {
+  mocked.listStickyNotes.mockImplementation((filter) => Promise.resolve(ok(filter.open ? notes : [])));
+  const onOpenChange = vi.fn();
+  const onShowThread = vi.fn();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <StickyNotes open={open} onOpenChange={onOpenChange} chatOpen={false} onShowThread={onShowThread} onShowTask={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  return { onOpenChange, onShowThread };
+}
+
+// Markdown is lazy-loaded; transform it once here so no test pays for that within its timeout.
+beforeAll(async () => {
+  await import("@/components/markdown");
+});
+
+describe("StickyNotes", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocked.listWorkspaces.mockResolvedValue(ok([app]));
+    mocked.listChatThreads.mockResolvedValue(ok([question]));
+  });
+
+  it("counts the open notes on its button and opens the board from it", async () => {
+    const { onOpenChange } = renderBoard([note(1, "Fix the login page"), note(2, "Add dark mode", { overdue: true })], false);
+
+    const button = await screen.findByRole("button", {
+      name: "Open sticky notes, 2 open, 1 not delivered for over 10 minutes",
+    });
+    expect(screen.queryByRole("dialog", { name: "Sticky notes" })).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it("shows each open note with where it stands and its workspace", async () => {
+    renderBoard([
+      note(1, "Fix the login page", { workspaceId: app.id }),
+      note(2, "Add dark mode", { overdue: true }),
+      note(3, "Rename the CLI", { status: "asking", threadId: question.id }),
+      note(4, "Speed up search", { status: "taken", takenAt: 1700000100 }),
+    ]);
+
+    const list = await screen.findByRole("list", { name: "Open notes" });
+    const first = within(list).getByRole("listitem", { name: "Note #1" });
+    expect(within(first).getByText("Fix the login page")).toBeInTheDocument();
+    expect(within(first).getByText("Waiting")).toBeInTheDocument();
+    expect(await within(first).findByText("app")).toBeInTheDocument();
+    expect(within(list).getByRole("listitem", { name: "Note #2" })).toHaveTextContent("Waiting over 10 minutes");
+    expect(within(list).getByRole("listitem", { name: "Note #3" })).toHaveTextContent("Asking you");
+    expect(within(list).getByRole("listitem", { name: "Note #4" })).toHaveTextContent("Delivered");
+  });
+
+  it("edits and removes only the notes still posted", async () => {
+    mocked.updateStickyNote.mockResolvedValue(ok(note(1, "Fix the sign-in page")));
+    mocked.removeStickyNote.mockResolvedValue(ok(note(1, "Fix the login page", { status: "dismissed", closedAt: 1 })));
+    renderBoard([note(1, "Fix the login page"), note(4, "Speed up search", { status: "taken" })]);
+
+    const taken = await screen.findByRole("listitem", { name: "Note #4" });
+    expect(within(taken).queryByRole("button", { name: "Edit Note #4" })).not.toBeInTheDocument();
+    expect(within(taken).queryByRole("button", { name: "Remove Note #4" })).not.toBeInTheDocument();
+
+    const posted = screen.getByRole("listitem", { name: "Note #1" });
+    fireEvent.click(within(posted).getByRole("button", { name: "Edit Note #1" }));
+    const form = within(screen.getByRole("listitem", { name: "Note #1" })).getByRole("form", { name: "Edit Note #1" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "  Fix the sign-in page " } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocked.updateStickyNote).toHaveBeenCalledWith(1, { workspaceId: null, body: "Fix the sign-in page" }),
+    );
+
+    fireEvent.click(await within(screen.getByRole("listitem", { name: "Note #1" })).findByRole("button", { name: "Remove Note #1" }));
+    const confirm = screen.getByRole("group", { name: "Remove Note #1?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mocked.removeStickyNote).toHaveBeenCalledWith(1));
+  });
+
+  it("says why a note the lead took meanwhile cannot be changed", async () => {
+    mocked.updateStickyNote.mockResolvedValue({
+      status: "error",
+      error: { code: "stickyNoteTaken", kind: "invalidState", message: "sticky note 1 was taken" },
+    } as unknown as Awaited<ReturnType<typeof commands.updateStickyNote>>);
+    renderBoard([note(1, "Fix the login page")]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Note #1" }));
+    const form = screen.getByRole("form", { name: "Edit Note #1" });
+    fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "Fix it all" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+
+    expect(await within(form).findByRole("alert")).toHaveTextContent("The lead has this note already");
+  });
+
+  it("posts a note with Ctrl+Enter under one client id and clears the form", async () => {
+    mocked.createStickyNote.mockResolvedValue(ok(note(5, "Write release notes")));
+    renderBoard([]);
+
+    expect(await screen.findByText("No open notes.")).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "Post" });
+    const field = within(form).getByRole("textbox", { name: "Note" });
+    fireEvent.change(field, { target: { value: " Write release notes " } });
+    fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() => expect(mocked.createStickyNote).toHaveBeenCalledTimes(1));
+    const [posted] = mocked.createStickyNote.mock.calls[0];
+    expect(posted).toEqual({ workspaceId: null, body: "Write release notes", clientId: expect.any(String) });
+    await waitFor(() => expect(field).toHaveValue(""));
+  });
+
+  it("opens the thread the lead asks about a note in", async () => {
+    const { onShowThread } = renderBoard([note(3, "Rename the CLI", { status: "asking", threadId: question.id })]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "View question" }));
+    expect(onShowThread).toHaveBeenCalledWith(question);
+  });
+});

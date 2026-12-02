@@ -75,6 +75,10 @@ vi.mock("@/lib/bindings", () => ({
     listChatChannels: vi.fn(),
     reorderChatChannels: vi.fn(),
     listChatThreads: vi.fn(),
+    listStickyNotes: vi.fn(),
+    createStickyNote: vi.fn(),
+    updateStickyNote: vi.fn(),
+    removeStickyNote: vi.fn(),
   },
   events: {
     tasksChanged: { listen: vi.fn() },
@@ -83,6 +87,7 @@ vi.mock("@/lib/bindings", () => ({
     chatChanged: { listen: vi.fn() },
     chatTyping: { listen: vi.fn() },
     appLanguageChanged: { listen: vi.fn() },
+    stickyNotesChanged: { listen: vi.fn() },
   },
 }));
 
@@ -333,6 +338,8 @@ beforeEach(async () => {
   mockedEvents.chatChanged.listen.mockResolvedValue(() => {});
   mockedEvents.chatTyping.listen.mockResolvedValue(() => {});
   mockedEvents.appLanguageChanged.listen.mockResolvedValue(() => {});
+  mockedEvents.stickyNotesChanged.listen.mockResolvedValue(() => {});
+  mocked.listStickyNotes.mockResolvedValue({ status: "ok", data: [] });
   mocked.listChat.mockResolvedValue({
     status: "ok",
     data: { agent: { name: "Agent", avatarUrl: null }, messages: [], hasEarlier: false, typingUntil: null },

@@ -1,0 +1,96 @@
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+
+type StickyNote = { id: number; workspaceId: number | null; body: string; status: string };
+
+async function box(locator: Locator) {
+  const found = await locator.boundingBox();
+  if (found === null) throw new Error("not shown");
+  return { ...found, right: found.x + found.width, bottom: found.y + found.height };
+}
+
+/**
+ * Shows the app as on a host with Dori set up, where the sticky notes button sits beside the chat's:
+ * the scratch server runs without the host, so it has no Dori config to answer with.
+ */
+async function withDori(app: Page) {
+  await app.route("**/api/dori/config", (route) =>
+    route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
+  );
+  await app.reload();
+}
+
+test("posts a note from the board, then edits and removes it while it waits for the lead", async ({ app, server }) => {
+  await withDori(app);
+  await app.getByRole("button", { name: /^Open sticky notes/ }).click();
+  const board = app.getByRole("dialog", { name: "Sticky notes" });
+  await expect(board.getByText("No open notes.")).toBeVisible();
+
+  const form = board.getByRole("form", { name: "Post" });
+  await form.getByRole("combobox", { name: "Workspace" }).click();
+  await app.getByRole("option", { name: "beta" }).click();
+  await form.getByRole("textbox", { name: "Note" }).fill("Add a dark theme to the settings");
+  await form.getByRole("textbox", { name: "Note" }).press("ControlOrMeta+Enter");
+
+  const note = board.getByRole("listitem", { name: /^Note #\d+$/ });
+  await expect(note).toContainText("Add a dark theme to the settings");
+  await expect(note).toContainText("Waiting");
+  await expect(note).toContainText("beta");
+  await expect(form.getByRole("textbox", { name: "Note" })).toHaveValue("");
+  expect(await server.rpc<StickyNote[]>("list_sticky_notes", { filter: { open: true } })).toMatchObject([
+    { workspaceId: 2, body: "Add a dark theme to the settings", status: "posted" },
+  ]);
+  await expect(app.getByRole("button", { name: "Close sticky notes" }).first()).toBeVisible();
+
+  const name = (await note.getAttribute("aria-label")) ?? "";
+  await note.getByRole("button", { name: `Edit ${name}` }).click();
+  const edit = note.getByRole("form", { name: `Edit ${name}` });
+  await edit.getByRole("textbox", { name: "Note" }).fill("Add a dark theme everywhere");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(note).toContainText("Add a dark theme everywhere");
+
+  await note.getByRole("button", { name: `Remove ${name}` }).click();
+  await note.getByRole("group", { name: `Remove ${name}?` }).getByRole("button", { name: "Delete" }).click();
+  await expect(board.getByText("No open notes.")).toBeVisible();
+  expect(await server.rpc<StickyNote[]>("list_sticky_notes", { filter: { open: false } })).toMatchObject([
+    { body: "Add a dark theme everywhere", status: "dismissed" },
+  ]);
+
+  await board.getByRole("button", { name: "Past notes" }).click();
+  await expect(board.getByRole("listitem", { name }).getByText("Dismissed")).toBeVisible();
+});
+
+test("opens the chat at the thread the lead asks about a note in", async ({ app, server }) => {
+  const note = await server.rpc<StickyNote>("create_sticky_note", {
+    note: { workspaceId: null, body: "Make the export faster", clientId: "e2e-asking" },
+  });
+  await server.mcp("take_sticky_notes");
+  await server.mcp("create_thread", { sticky_note_id: note.id, title: "Which export do you mean?" });
+  await withDori(app);
+
+  await app.getByRole("button", { name: /^Open sticky notes/ }).click();
+  const board = app.getByRole("dialog", { name: "Sticky notes" });
+  const item = board.getByRole("listitem", { name: `Note #${note.id}` });
+  await expect(item).toContainText("Asking you");
+  await expect(item.getByRole("button", { name: `Edit Note #${note.id}` })).toHaveCount(0);
+  await item.getByRole("button", { name: "View question" }).click();
+
+  const chat = app.getByRole("dialog", { name: "Chat" });
+  await expect(chat.getByRole("heading", { name: "Which export do you mean?" })).toBeVisible();
+  await expect(board).toHaveCount(0);
+});
+
+for (const viewport of [
+  { name: "desktop", width: 1280, height: 720 },
+  { name: "phone", width: 390, height: 844 },
+]) {
+  test(`keeps the sticky notes button beside the chat's without overlap on a ${viewport.name}`, async ({ app }) => {
+    await app.setViewportSize(viewport);
+    await withDori(app);
+    const sticky = await box(app.getByRole("button", { name: /^Open sticky notes/ }));
+    const chat = await box(app.getByRole("button", { name: /^Open chat/ }));
+    expect(sticky.right).toBeLessThanOrEqual(chat.x);
+    expect(Math.abs(sticky.bottom - chat.bottom)).toBeLessThan(1);
+    expect(sticky.bottom).toBeLessThanOrEqual(viewport.height);
+  });
+}

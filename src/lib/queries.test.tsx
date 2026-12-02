@@ -38,6 +38,7 @@ test("a tasks-changed event refetches the tasks, their links, the archive, and r
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -65,6 +66,7 @@ test("a chat-changed event refetches the chat and nothing else", () => {
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -80,6 +82,34 @@ test("a chat-changed event refetches the chat and nothing else", () => {
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
 });
 
+test("a sticky-notes-changed event refetches the open and past notes and not the chat", () => {
+  const client = new QueryClient();
+  client.setQueryData(queryKeys.openStickyNotes, []);
+  client.setQueryData(queryKeys.closedStickyNotes, { pages: [], pageParams: [] });
+  client.setQueryData(queryKeys.chat, { pages: [], pageParams: [] });
+  for (const event of [
+    mockedEvents.tasksChanged,
+    mockedEvents.workspacesChanged,
+    mockedEvents.guidelinesChanged,
+    mockedEvents.chatChanged,
+    mockedEvents.appLanguageChanged,
+    mockedEvents.stickyNotesChanged,
+  ]) {
+    event.listen.mockResolvedValue(() => {});
+  }
+  renderHook(() => useServerEvents(), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+
+  mockedEvents.stickyNotesChanged.listen.mock.lastCall?.[0]({ event: "sticky-notes-changed", id: 3, payload: null });
+
+  expect(client.getQueryState(queryKeys.openStickyNotes)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(queryKeys.closedStickyNotes)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(false);
+});
+
 test("a guidelines-changed event refetches its workspace's guidelines, and every list for a global one", () => {
   const { invalidated, wrapper } = guidelinesClient();
   for (const event of [
@@ -88,6 +118,7 @@ test("a guidelines-changed event refetches its workspace's guidelines, and every
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
@@ -127,6 +158,7 @@ test("an app-language-changed event takes each language set elsewhere", () => {
     mockedEvents.guidelinesChanged,
     mockedEvents.chatChanged,
     mockedEvents.appLanguageChanged,
+    mockedEvents.stickyNotesChanged,
   ]) {
     event.listen.mockResolvedValue(() => {});
   }
