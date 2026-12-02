@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
-import type { DoriConfigEdit, DoriConfigSaved, DoriConfigStore, DoriConfigView } from "../../../src/lib/dori-config.ts";
+import type { DoriConfigEdit, DoriConfigSaved, DoriConfigStore, DoriConfigView, DoriModelList } from "../../../src/lib/dori-config.ts";
 import { signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
 let servers: TestServer[] = [];
@@ -17,6 +17,8 @@ const view = (value: string): DoriConfigView => ({
   entries: [{ key: "ownerLanguage", kind: "string", describe: "Language", values: null, required: false, value, access: "edit", restart: false }],
 });
 
+const MODELS: DoriModelList = { models: ["anthropic/claude-opus", "openai/gpt-5"], error: "omo auth check failed for groq (exit 2)" };
+
 function memoryStore(refuse?: { key: string; status: 400 | 403 | 409; message: string }) {
   let value = "Korean";
   const edits: DoriConfigEdit[] = [];
@@ -24,6 +26,7 @@ function memoryStore(refuse?: { key: string; status: 400 | 403 | 409; message: s
   const slowStarted = Promise.withResolvers<void>();
   const store: DoriConfigStore = {
     view: () => view(value),
+    models: async () => MODELS,
     save: async (edit) => {
       edits.push(edit);
       if (edit.key === refuse?.key) return { status: refuse.status, message: refuse.message };
@@ -72,6 +75,17 @@ describe("dori config", () => {
     expect(await refused.text()).toBe("agentCommand is changed only on the host");
     for (const body of ["{", "null", { key: "ownerLanguage" }, { key: 1, value: "x" }]) expect((await put(server, body)).status).toBe(400);
     expect(memory.edits).toEqual([{ key: "ownerLanguage", value: "English" }, { key: "agentCommand", value: "sh" }]);
+  });
+
+  test("the model list answers the store's list behind the web gate, and is missing without a store", async () => {
+    const server = await start(memoryStore().store);
+    expect((await server.fetch("GET", "/api/dori/models", {})).status).toBe(401);
+    const response = await server.fetch("GET", "/api/dori/models", { token: WEB });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(MODELS);
+    const reader = (await signInDevice(server, { label: "Reader", scope: "read" })).body.token as string;
+    expect((await server.fetch("GET", "/api/dori/models", { token: reader })).status).toBe(200);
+    expect((await (await start()).fetch("GET", "/api/dori/models", { token: WEB })).status).toBe(404);
   });
 
   test("a read-only device sees the config but cannot change it", async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { readManagedPanes } from "../src/managed-panes.ts";
@@ -9,6 +9,7 @@ import { DORI_CONFIG_KEYS } from "../src/config-keys.ts";
 import { CONFIG_REMOVALS_FILE, mergeConfig, type Prompter, renderTemplate, runSetup, saveConfig, type SetupDeps, SetupError, SETUP_KEYS_FILE, NOTIFY_UNIT, FAILURE_NOTIFY, BOOT_PREP } from "../src/setup.ts";
 import { hostServices } from "../src/host-runtimes.ts";
 import { CONFIG_SCHEMA_VERSION } from "../src/config-schema.ts";
+import { type DoriConfig, leadCommand, loadConfig } from "../src/config.ts";
 import { withState } from "./fakes.ts";
 
 const TEMPLATES = join(import.meta.dir, "..", "templates");
@@ -148,7 +149,9 @@ test("non-interactive setup writes config and units, and a second run leaves the
   expect(existsSync(d.envPath)).toBe(false);
   const cfg = readJson(d.configPath);
   expect(cfg).not.toHaveProperty("custom");
-  expect(cfg).toMatchObject({ hooks: { threadReply: ["notify", "{text}"] }, leadCwd: "~/code", stateDir: "~/.dori/state" });
+  expect(cfg).toMatchObject({ hooks: { threadReply: ["notify", "{text}"] }, leadCwd: "~/code" });
+  // The state directory is a code default: setup writes it only when given.
+  expect(cfg).not.toHaveProperty("stateDir");
   expect(cfg).not.toHaveProperty("leadPane");
   expect(cfg).not.toHaveProperty("laneWorkspace");
   // The supervisor creates and records the lead's hc terminal; setup opens none.
@@ -181,7 +184,7 @@ test("a leadModel fallback chain in the config is kept by setup and never asked 
   const ask = d.prompt.ask;
   expect(await runSetup({ ...d, interactive: true, prompt: { ...d.prompt, ask: async (q, def) => { asked.push(q); return ask(q, def); } } }, { advanced: true, cwd: "~/code" })).toBe(0);
   expect(readJson(d.configPath).leadModel).toEqual(chain);
-  expect(asked).toContain("State directory [required]");
+  expect(asked.some((q) => q.startsWith("State directory"))).toBe(false);
   expect(asked.some((q) => q.startsWith("Lead model"))).toBe(false);
 });
 
@@ -372,7 +375,6 @@ test("--set values are applied as given and never asked", async () => {
   expect(await runSetup(d, { advanced: true, patch: { defaultModel: "x/y", leadThinking: "high" } })).toBe(0);
   expect(readJson(d.configPath)).toMatchObject({ defaultModel: "x/y", leadThinking: "high" });
   expect(asked.some((q) => q.startsWith("Default model") || q.startsWith("leadThinking"))).toBe(false);
-  expect(asked).toContain("State directory [required]");
   expect(log).toContain("SETUP_KEY_SET defaultModel");
   expect(log).toContain("SETUP_KEY_SET leadThinking");
 });
@@ -401,8 +403,12 @@ test("a first interactive setup asks two questions, records every key as settled
 
   const advanced = everyQuestion();
   expect(await runSetup(deps({ prompt: advanced.prompt, interactive: true }), { advanced: true })).toBe(0);
-  for (const q of ["Default model for lanes", "Lead model [optional]", "Working directory of the lead session", "State directory [required]", "GitHub repos to watch", "Edit the other optional keys too?"]) {
+  for (const q of ["Default model for lanes", "Lead model [optional]", "GitHub repos to watch", "Edit the other optional keys too?"]) {
     expect(advanced.asked.some((a) => a.startsWith(q))).toBe(true);
+  }
+  // The fixed keys are code defaults: never asked, not even with --advanced.
+  for (const q of ["Working directory of the lead session", "State directory", "stateDir", "leadCwd", "worktreeRoot"]) {
+    expect(advanced.asked.some((a) => a.startsWith(q))).toBe(false);
   }
 });
 
@@ -468,7 +474,7 @@ test("a config with a newer schemaVersion is refused before anything is written"
 
 test("migrate from schema 9 removes every Discord setting in one run and does not report it again", async () => {
   const d = deps();
-  const retained = { defaultModel: "a/b", leadCwd: "~", stateDir: "~/.dori/state", ownerLanguage: "English" };
+  const retained = { defaultModel: "a/b", leadCwd: "~", stateDir: "~/state", ownerLanguage: "English" };
   const discordSettings = {
     discord: { ownerId: "legacy-owner" },
     discordChannels: ["legacy-main"],
@@ -485,7 +491,7 @@ test("migrate from schema 9 removes every Discord setting in one run and does no
   await Bun.write(d.configPath, before);
 
   expect(await runSetup(d, { migrate: true })).toBe(0);
-  expect(readJson(d.configPath)).toEqual({ schemaVersion: 10, ...retained, autopilot: { tickSec: 120 } });
+  expect(readJson(d.configPath)).toEqual({ schemaVersion: CONFIG_SCHEMA_VERSION, ...retained, autopilot: { tickSec: 120 } });
   expect(log.flatMap((line) => /^SETUP_KEY_REMOVED (\S+) \(/.exec(line)?.[1] ?? []).sort()).toEqual(retiredKeys);
   expect(log.filter((line) => line.startsWith("SETUP_KEY_REMOVAL_PENDING "))).toEqual([]);
   expect(backups(d.configPath).map((path) => readFileSync(path, "utf8"))).toEqual([before]);
@@ -521,9 +527,9 @@ test("a pre-v2 config without worktreeRoot gets its old default written; a set v
   expect(readJson(d.configPath)).toMatchObject({ schemaVersion: CONFIG_SCHEMA_VERSION, worktreeRoot: "/data/repos/worktrees" });
   expect(log.some((l) => l.startsWith("SETUP_KEY_SET worktreeRoot ("))).toBe(true);
 
-  await Bun.write(d.configPath, JSON.stringify({ worktreeRoot: "", ...core }));
+  await Bun.write(d.configPath, JSON.stringify({ worktreeRoot: "/srv/worktrees", ...core }));
   expect(await runSetup(d, { migrate: true })).toBe(0);
-  expect(readJson(d.configPath).worktreeRoot).toBe("");
+  expect(readJson(d.configPath).worktreeRoot).toBe("/srv/worktrees");
 
   const fresh = deps({ home: join(state.dir, "fresh"), configPath: join(state.dir, "fresh", "config.json") });
   expect(await runSetup(fresh)).toBe(0);
@@ -538,6 +544,62 @@ test("a current config that needs no change is neither written nor backed up", a
   expect(readFileSync(d.configPath, "utf8")).toBe(text);
   expect(backups(d.configPath)).toEqual([]);
   expect(log).toContain(`SETUP config unchanged: ${d.configPath}`);
+});
+
+/** A home with the Toodo root's layout marker, so the path defaults are <home>/.toodo's. */
+const markedHome = (d: SetupDeps): string => {
+  const root = join(d.home, ".toodo");
+  mkdirSync(join(root, "data"), { recursive: true });
+  writeFileSync(join(root, ".layout"), "");
+  return root;
+};
+
+/** What a config resolves to, minus the keys whose presence alone differs once a no-op value is removed. */
+const effective = (c: DoriConfig) => {
+  const { leadModel: _model, leadThinking: _thinking, review, ...rest } = c;
+  return { ...rest, reviewedRepos: review?.repos ?? [], lead: leadCommand(c, "PROMPT") };
+};
+
+test("migrate to 11 removes the values equal to the built-in default or with no effect, and the config resolves the same", async () => {
+  const d = deps();
+  const root = markedHome(d);
+  const model = "anthropic-subscription/claude-opus-5-5";
+  const agentCommand = ["omo", "--model", "{model}", "--thinking", "medium", "{prompt}"];
+  const deploy = { argv: ["deploy"], secrets: ["DEPLOY_TOKEN"], lanes: ["*"] };
+  const before = {
+    schemaVersion: 10, stateDir: "~/.toodo/state", leadCwd: "~/.toodo/dori", worktreeRoot: join(root, "worktree"),
+    agentCommand, defaultModel: model, leadModel: model, leadThinking: "medium", ownerLanguage: "Korean",
+    review: { repos: [] }, secretCommands: { deploy: { ...deploy, repos: [] } },
+  };
+  await Bun.write(d.configPath, JSON.stringify(before));
+  const copy = join(state.dir, "before.json");
+  await Bun.write(copy, JSON.stringify(before));
+
+  expect(await runSetup(d, { migrate: true })).toBe(0);
+  expect(readJson(d.configPath)).toEqual({ schemaVersion: 11, agentCommand, defaultModel: model, ownerLanguage: "Korean", secretCommands: { deploy } });
+  expect(log.flatMap((line) => /^SETUP_KEY_REMOVED (\S+) \(/.exec(line)?.[1] ?? []).sort())
+    .toEqual(["leadCwd", "leadModel", "leadThinking", "review", "secretCommands.deploy.repos", "stateDir", "worktreeRoot"]);
+  expect(effective(await loadConfig(d.configPath, d.home))).toEqual(effective(await loadConfig(copy, d.home)));
+  expect(leadCommand(await loadConfig(d.configPath, d.home), "PROMPT")).toEqual(["omo", "--model", model, "--thinking", "medium", "PROMPT"]);
+});
+
+test("migrate to 11 keeps every value that differs from the default, and leaves a file already at 11 alone", async () => {
+  const d = deps();
+  markedHome(d);
+  const kept = {
+    stateDir: "~/state", leadCwd: "~/.toodo/lead", worktreeRoot: "~/.toodo/worktree",
+    agentCommand: ["omo", "--model", "{model}", "--thinking=medium", "{prompt}"], defaultModel: "a/b", leadModel: "c/d", leadThinking: "high",
+    review: { repos: ["o/r"] }, secretCommands: { deploy: { argv: ["deploy"], secrets: [], lanes: ["*"], repos: ["o/r"] } },
+  };
+  await Bun.write(d.configPath, JSON.stringify({ schemaVersion: 10, ...kept }));
+  expect(await runSetup(d, { migrate: true })).toBe(0);
+  expect(readJson(d.configPath)).toEqual({ schemaVersion: 11, ...kept });
+  expect(log.filter((line) => line.startsWith("SETUP_KEY_REMOVED "))).toEqual([]);
+
+  const current = `${JSON.stringify({ schemaVersion: 11, stateDir: "~/.toodo/state", leadModel: "a/b", defaultModel: "a/b", review: { repos: [] } }, null, 2)}\n`;
+  await Bun.write(d.configPath, current);
+  expect(await runSetup(d, { migrate: true })).toBe(0);
+  expect(readFileSync(d.configPath, "utf8")).toBe(current);
 });
 
 test("legacy pane keys are migrated into state before they are removed from the config", async () => {
@@ -582,7 +644,7 @@ test("migrate prunes, asks only keys never shown before, records them, and touch
 test("the lead directory defaults to the Toodo root's lead/, which setup creates; a legacy defaultCwd keeps its value as leadCwd", async () => {
   const fresh = deps();
   expect(await runSetup(fresh)).toBe(0);
-  expect(readJson(fresh.configPath).leadCwd).toBe("~/.toodo/lead");
+  expect(readJson(fresh.configPath)).not.toHaveProperty("leadCwd");
   expect(existsSync(join(fresh.home, ".toodo", "lead"))).toBe(true);
 
   for (const input of [{}, { migrate: true }]) {
@@ -612,18 +674,14 @@ test("migrate without a config creates nothing", async () => {
   expect(log).toEqual([`SETUP_MIGRATE_SKIPPED no config at ${d.configPath}; run dori setup`]);
 });
 
-test("a required key left without a value is reported as a config problem", async () => {
+test("unsetting defaultModel, leadCwd and stateDir leaves their built-in defaults and is no problem", async () => {
   const d = deps();
-  expect(await runSetup(d, { unset: ["defaultModel", "leadCwd", "stateDir"] })).toBe(2);
-  const missing = [
-    "SETUP_KEY_MISSING stateDir [required]",
-    "SETUP_KEY_MISSING leadCwd [required]",
-    "SETUP_KEY_MISSING defaultModel [required]",
-  ];
-  expect(log.filter((line) => line.startsWith("SETUP_KEY_MISSING "))).toEqual(missing);
-  expect(log.at(-1)).toBe("SETUP_DONE with problems: config");
+  await Bun.write(d.configPath, JSON.stringify({ schemaVersion: CONFIG_SCHEMA_VERSION, defaultModel: "a/b", leadCwd: "~/work", stateDir: "~/state" }));
+  expect(await runSetup(d, { unset: ["defaultModel", "leadCwd", "stateDir"] })).toBe(0);
+  expect(readJson(d.configPath)).toEqual({ schemaVersion: CONFIG_SCHEMA_VERSION });
+  expect(log.some((line) => line.startsWith("SETUP_KEY_MISSING "))).toBe(false);
+  expect(log.at(-1)).toBe("SETUP_DONE");
   log = [];
-  expect(await runSetup(d, { migrate: true })).toBe(2);
-  expect(log.filter((line) => line.startsWith("SETUP_KEY_MISSING "))).toEqual(missing);
-  expect(log.at(-1)).toBe("SETUP_MIGRATE_DONE with problems: config");
+  expect(await runSetup(d, { migrate: true })).toBe(0);
+  expect(log.at(-1)).toBe("SETUP_MIGRATE_DONE");
 });

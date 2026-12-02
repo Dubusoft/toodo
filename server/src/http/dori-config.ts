@@ -1,6 +1,7 @@
 // The Dori config on the Settings page: `GET /api/dori/config` shows the keys of the host's
 // config.json and `PUT /api/dori/config` changes one, through the store the host hands over
 // (`DoriConfigStore`, implemented by Dori). The supervisor applies a saved change itself.
+// `GET /api/dori/models` lists the models omo on the host can run, for the model pickers.
 
 import type { DoriConfigEdit, DoriConfigStore } from "../../../src/lib/dori-config.ts";
 import { json, text } from "./auth.ts";
@@ -16,6 +17,10 @@ export class DoriConfigRoutes {
 
   get(): Response {
     return json(200, this.#store.view());
+  }
+
+  async models(): Promise<Response> {
+    return json(200, await this.#store.models());
   }
 
   put(body: string): Promise<Response> {
