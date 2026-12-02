@@ -85,6 +85,7 @@ const openHubDb = (stateDir: string): Database => {
   mkdirSync(stateDir, { recursive: true });
   const path = join(stateDir, HUB_FILE);
   const db = new Database(path, { create: true });
+  db.run("PRAGMA busy_timeout = 5000");
   db.run("PRAGMA journal_mode = WAL");
   db.run("CREATE TABLE IF NOT EXISTS hub_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
   db.transaction(() => {

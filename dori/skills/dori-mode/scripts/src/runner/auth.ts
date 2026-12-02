@@ -336,6 +336,8 @@ export class SupervisorAuth {
     this.keys = loadOrCreateKeyPair(join(dir, SUPERVISOR_KEY_FILE));
     const path = join(stateDir, HUB_FILE);
     this.db = new Database(path, { create: true });
+    // The supervisor's hub writes this file too: wait out its lock instead of failing with "database is locked".
+    this.db.run("PRAGMA busy_timeout = 5000");
     this.db.run("PRAGMA journal_mode = WAL");
     this.db.run(
       `CREATE TABLE IF NOT EXISTS runner_keys (

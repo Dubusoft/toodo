@@ -92,6 +92,7 @@ export class RunnerState {
       chmodSync(file, 0o600);
     }
     this.db = new Database(path);
+    this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("PRAGMA synchronous = FULL");
     this.db.exec(`
