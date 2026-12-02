@@ -88,7 +88,7 @@ test("hands the edit of a note the lead has to the lead as a new note, and remov
   await expect(taken).toContainText("Delivered");
   await taken.getByRole("button", { name: `Edit Note #${note.id}` }).click();
   const edit = taken.getByRole("form", { name: `Edit Note #${note.id}` });
-  await expect(edit).toContainText("saving withdraws it and hands your edit to the lead as a new note");
+  await expect(edit).toContainText("saving withdraws it and hands your edit to Dori as a new note");
   await edit.getByRole("textbox", { name: "Note" }).fill("Make the CSV export faster");
   await edit.getByRole("button", { name: "Save" }).click();
 
@@ -104,7 +104,7 @@ test("hands the edit of a note the lead has to the lead as a new note, and remov
   await expect(replacement).toContainText("Delivered");
   await replacement.getByRole("button", { name: `Remove Note #${handed!.id}` }).click();
   const confirm = replacement.getByRole("group", { name: `Remove Note #${handed!.id}?` });
-  await expect(confirm).toContainText("The lead has this note already");
+  await expect(confirm).toContainText("Dori has this note already");
   await confirm.getByRole("button", { name: "Delete" }).click();
   await expect(board.getByText("No open notes.")).toBeVisible();
   expect(await server.rpc<StickyNote[]>("list_sticky_notes", { filter: { open: false } })).toMatchObject([

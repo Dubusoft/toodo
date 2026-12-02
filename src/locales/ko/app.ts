@@ -136,7 +136,7 @@ export const app: Partial<Messages["app"]> = {
     dependenciesNotDone: "의존하는 태스크가 아직 끝나지 않아 이 태스크를 시작할 수 없습니다. 선행 태스크를 먼저 완료하거나 마무리하세요.",
     invalidTransition: "현재 상태에서는 태스크를 그 상태로 바꿀 수 없습니다. 페이지를 새로고침해 현재 상태를 확인하세요.",
     notPermitted: "이 연결로는 그 변경을 할 수 없습니다.",
-    stickyNoteClosed: "리드가 이미 닫은 메모라 더 바꿀 수 없습니다. 이 메모로 만든 태스크를 바꾸거나 새 메모를 붙여 주세요.",
+    stickyNoteClosed: "Dori가 이미 닫은 메모라 더 바꿀 수 없습니다. 이 메모로 만든 태스크를 바꾸거나 새 메모를 붙여 주세요.",
   },
   unexpectedError: "앱에서 문제가 발생했습니다. 페이지를 새로고침하고, 문제가 계속되면 브라우저 콘솔을 확인하세요.",
   serverText: {
