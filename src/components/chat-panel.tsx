@@ -16,6 +16,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  AtSign,
   Bell,
   BellOff,
   CheckCheck,
@@ -49,6 +50,7 @@ import {
   ChatMessageList,
   ChatMessageMetadata,
   ChatSystemMessage,
+  type ChatComposerInputHandle,
   type ChatComposerTrigger,
   type ChatMessageStatus,
 } from "@astryxdesign/core/Chat";
@@ -794,9 +796,23 @@ function grow(bubble: HTMLElement, from: Size, follow: () => void) {
 
 /**
  * The messages of one channel or thread with a composer, which a closed thread replaces
- * with a note. What it shows counts as read. Give it a `key` per place.
+ * with a note, or, given `onMention`, with a button that follows the thread's finished task up in
+ * a channel. `focused` focuses the composer, its caret after the draft, as it opens. What it shows
+ * counts as read. Give it a `key` per place.
  */
-export function Conversation({ place, open = true, label }: { place: ChatPlace; open?: boolean; label: string }) {
+export function Conversation({
+  place,
+  open = true,
+  label,
+  onMention,
+  focused = false,
+}: {
+  place: ChatPlace;
+  open?: boolean;
+  label: string;
+  onMention?: () => void;
+  focused?: boolean;
+}) {
   const { locale, m } = useI18n();
   const chat = useChat(place);
   const queryClient = useQueryClient();
@@ -823,6 +839,10 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
   const picker = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLDivElement>(null);
   useTriggerMenuAboveComposer(composer);
+  const input = useRef<ChatComposerInputHandle>(null);
+  useEffect(() => {
+    if (focused) input.current?.focus();
+  }, []);
   const messages = chat.data === undefined ? [] : chatMessages(chat.data);
   const storedClientIds = new Set(messages.map((message) => message.clientId));
   const outgoing = outbox.filter((message) => samePlace(message.place, place) && !storedClientIds.has(message.clientId));
@@ -1049,6 +1069,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
                 onClick={() => picker.current?.click()}
               />
               <ChatComposerInput
+                handleRef={input}
                 className="min-w-0 flex-1 self-center"
                 placeholder={m.chat.messageAgent(agent.name)}
                 maxRows={6}
@@ -1099,6 +1120,11 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
               )
             )}
           </>
+        ) : onMention !== undefined ? (
+          <div className="flex flex-col items-center gap-1.5 px-1 py-1">
+            <p className="text-center text-xs text-muted-foreground">{m.chat.taskFinished}</p>
+            <Button variant="secondary" size="sm" label={m.chat.mentionInChannel} icon={<AtSign />} onClick={onMention} />
+          </div>
         ) : (
           <p className="px-1 py-2 text-center text-xs text-muted-foreground">
             {m.chat.threadClosed}
@@ -2021,6 +2047,8 @@ function ChatPanel({
   const channels = useChatChannels();
   const [selection, setSelection] = useState(() => target ?? storedSelection());
   const [searching, setSearching] = useState(false);
+  // Whether the conversation shown next focuses its composer, as after a mention of a finished task.
+  const [composerFocused, setComposerFocused] = useState(false);
   const allThreads = useChatThreads({});
   // The tasks of every thread are loaded, finished ones too, so past chats are named by their task.
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
@@ -2051,6 +2079,17 @@ function ChatPanel({
     localStorage.setItem(selectionKey, JSON.stringify(next));
     setListShown(false);
     setSearching(false);
+    setComposerFocused(false);
+  };
+
+  // A finished task is followed up in the default room: its number starts the draft there, after
+  // anything already typed, ready to go on writing.
+  const mention = (id: TaskId) => {
+    const room: ChatPlace = { channel: firstChannel };
+    const typed = (localStorage.getItem(draftKey(room)) ?? "").trimEnd();
+    localStorage.setItem(draftKey(room), `${typed === "" ? "" : `${typed} `}#${id} `);
+    select({ channel: firstChannel, thread: null });
+    setComposerFocused(true);
   };
 
   // A clicked notification shows its channel or thread, once.
@@ -2120,6 +2159,9 @@ function ChatPanel({
   const place = placeOf(selection);
   const taskList = tasks.data ?? [];
   const threadLabel = thread === undefined ? "" : threadName(thread, taskList);
+  // A finished task's thread takes no more messages: what follows it up is asked in a channel.
+  const finishedTask =
+    thread?.taskId == null ? undefined : taskList.find((task) => task.id === thread.taskId && task.status === "done");
   const defaultRoom = channelList.find((candidate) => candidate.id === firstChannel)?.name ?? "general";
   const label = thread !== undefined ? threadLabel : `#${channel?.name ?? defaultRoom}`;
   const searchLabel = (id: ChatThreadId, title: string) => {
@@ -2237,7 +2279,9 @@ function ChatPanel({
                 key={JSON.stringify(place)}
                 place={place}
                 label={label}
-                open={thread === undefined || thread.status === "open"}
+                open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
+                onMention={finishedTask === undefined ? undefined : () => mention(finishedTask.id)}
+                focused={composerFocused}
               />
             </>
           )}

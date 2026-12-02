@@ -39,6 +39,8 @@ export const chat = {
   autoSendCountdown: (seconds: number) => `Sending in ${seconds}s...`,
   cancelAutoSend: "Cancel",
   threadClosed: "This thread is closed. Reopen it to write in it.",
+  taskFinished: "This task is done. Follow it up in the channel.",
+  mentionInChannel: "Mention in channel",
   decision: "Decision",
   decisionHint: ", waiting on your answer",
   threadStatus: { closed: "Closed" },

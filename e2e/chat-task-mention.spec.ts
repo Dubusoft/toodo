@@ -8,6 +8,16 @@ async function box(locator: Locator) {
   return { ...found, right: found.x + found.width, bottom: found.y + found.height };
 }
 
+/**
+ * Shows the app as on a host with Dori set up, where the chat is offered: the scratch server runs
+ * without the host, so it has no Dori config to answer with. Each test reloads before it opens the chat.
+ */
+test.beforeEach(async ({ app }) => {
+  await app.route("**/api/dori/config", (route) =>
+    route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
+  );
+});
+
 async function openChat(app: Page) {
   await app.getByRole("button", { name: /^Open chat/ }).click();
   const chat = app.getByRole("dialog", { name: "Chat" });
@@ -101,6 +111,62 @@ for (const { name, width, height } of [
     await expect(chat.getByText("#12 #11 #10", { exact: true })).toBeVisible();
     await expect.poll(() => draft(input)).toBe("");
     await testInfo.attach(`sent on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+  });
+}
+
+/** Whether the caret is collapsed at the end of the composer's text. */
+async function caretAtEnd(input: Locator) {
+  return await input.evaluate((element) => {
+    const page = element.ownerDocument;
+    const selection = page.getSelection();
+    if (selection === null || selection.rangeCount === 0 || !selection.isCollapsed) return false;
+    const caret = selection.getRangeAt(0);
+    if (!element.contains(caret.endContainer)) return false;
+    const before = page.createRange();
+    before.selectNodeContents(element);
+    before.setEnd(caret.endContainer, caret.endOffset);
+    return before.toString().length === (element.textContent ?? "").length;
+  });
+}
+
+for (const { name, width, height } of [
+  { name: "desktop", width: 1440, height: 900 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test(`follows a finished task's thread up in the channel on ${name}`, async ({ app, server }, testInfo) => {
+    await app.setViewportSize({ width, height });
+    const task = await createTask(server, { workspaceId: 1, title: "Ship the mention button" });
+    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
+    const thread = await server.rpc<{ id: number; channelId: number }>("create_chat_thread", {
+      thread: { title: "Mention button", taskId: task.id },
+    });
+    await server.mcp("complete_task", { id: task.id, note: "Shipped" });
+    // The chat opens on the finished task's thread, as a notification of it opens it.
+    await app.evaluate(
+      (place) => localStorage.setItem("toodo-chat-place", JSON.stringify(place)),
+      { channel: thread.channelId, thread: thread.id },
+    );
+    await app.reload();
+    const chat = await openChat(app);
+    await expect(chat.getByRole("heading", { name: new RegExp(`^#${task.id} `) })).toBeVisible();
+
+    // The thread takes no more messages: a button to mention the task in the channel replaces the composer.
+    const mention = chat.getByRole("button", { name: "Mention in channel" });
+    await expect(mention).toBeVisible();
+    await expect(chat.getByRole("combobox", { name: "Message input" })).toHaveCount(0);
+    expect((await box(mention)).right).toBeLessThanOrEqual(width);
+    await testInfo.attach(`finished thread on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+
+    // It opens the default room with the task's number typed, the caret after it, ready to go on.
+    await mention.click();
+    await expect(chat.getByRole("heading", { name: "#general" })).toBeVisible();
+    const input = chat.getByRole("combobox", { name: "Message input" });
+    await expect.poll(() => draft(input)).toBe(`#${task.id} `);
+    await expect(input).toBeFocused();
+    await expect.poll(() => caretAtEnd(input)).toBe(true);
+    await testInfo.attach(`mention in the channel on ${name}`, { body: await app.screenshot(), contentType: "image/png" });
+    await app.keyboard.type("needs a follow-up");
+    await expect.poll(() => draft(input)).toBe(`#${task.id} needs a follow-up`);
   });
 }
 
