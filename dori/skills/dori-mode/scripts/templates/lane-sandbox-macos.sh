@@ -9,7 +9,7 @@
 # runner set it; the lead never runs behind this wrapper): without it the command is refused (exit 2), never run
 # unsandboxed. Host paths come from the environment, colon-separated:
 #   LANE_SANDBOX_RW      extra writable directories (e.g. your worktree root, a scratch dir; the runner's grants)
-#   LANE_SANDBOX_RO      extra readable directories (the runner's grants); the ~/.dori/runner, ~/.ssh, credential
+#   LANE_SANDBOX_RO      extra readable directories (the runner's grants); the root's runner dir, ~/.ssh, credential
 #                        and hide-list refusals come after them
 #   LANE_SANDBOX_NO_CWD  directories too broad to make writable as the cwd (e.g. the parents of the worktree root)
 #   DORI_LANE_TOKEN_FILE the lane's own token file, readable
@@ -19,29 +19,29 @@
 #
 # Seatbelt cannot hide or remap paths the way bubblewrap does; it only refuses access (EPERM). So the profile allows
 # reads almost everywhere and refuses writes outside $HOME and /opt/homebrew, which are writable but for what the host
-# later runs or trusts outside the sandbox: what dori runs or trusts in ~/.dori (its runner dir, dori itself, its config,
-# the scripts its secret commands run, the lead's cwd and the attachment pins), ~/.ssh, ~/Library/LaunchAgents, ~/Library/Keychains, the shell
+# later runs or trusts outside the sandbox: the Toodo root (T in the ROOT block below: ~/.toodo, TOODO_HOME, or ~/.dori
+# before the move) with everything in it but its work dirs (ROOT_RW: research and heavy), ~/.ssh, ~/Library/LaunchAgents, ~/Library/Keychains, the shell
 # startup files, ~/.local/bin, ~/.bun/bin, ~/.cargo/bin, ~/.gitconfig and ~/.config/git and gh (HOST_RUN below),
-# and the directories holding them (~, ~/.dori, ~/.config, ~/.local, ~/.bun, ~/.cargo, ~/Library) themselves, so none of them
-# can be renamed away and replaced by a symlink. Writable again after those refusals: the cwd (worktree) and its git
+# and the directories holding them (~, ~/.config, ~/.local, ~/.bun, ~/.cargo, ~/Library) and the links the move leaves (~/.dori,
+# ~/work, ~/work/repos) themselves, so none of them can be renamed away and replaced by a symlink. Writable again after those refusals: the cwd (worktree) and its git
 # common dir, the runner's worktree root and the .git directories of the repos under its repos root, the lane's own
 # TMPDIR, ~/.omo, ~/.cache, the lane's brief out dir, package caches, Xcode's per-user dirs, /tmp,
 # Claude Code's lock dir, the user's login keychain file (and its atomic-write temp copies) and the terminal and null
-# devices; the hooks of those git dirs stay refused. The rest of ~/.dori (~/.dori/research and ~/.dori/heavy among it)
-# is writable like the rest of $HOME. ~/.dori is readable but for targeted refusals that come after every grant: ~/.dori/runner (but the runner's lane socket and bin and the lane's own brief, files, out dir, token and
-# lanes/<key>, re-opened after it) and the credential stores in CREDENTIALS and MAC_CREDENTIALS below (~/.dori/env,
-# secrets, state, lane-sandbox-hide and gateway-locks; cloud, kube, gpg, docker, git and registry logins, keyrings,
-# browser profiles and cookie stores, shell history), refused for reads and writes alike; of ~/.dori/state only
-# review-inputs is readable again. ~/.ssh is refused but for config, known_hosts and *.pub. ~/.config is readable but
+# devices, and the root's work dirs; the hooks of those git dirs stay refused, and so does a cwd's git dir that is the
+# root's or holds it. The root is readable but for targeted refusals that come after every grant: its runner dir (but the runner's lane socket and bin and the lane's own brief, files, out dir, token and
+# lanes/<key>, re-opened after it) and the credential stores in CREDENTIALS, MAC_CREDENTIALS and ROOT_CREDENTIALS below
+# (the root's env, secrets, state, lane-sandbox-hide, gateway-locks, server data and backups; cloud, kube, gpg, docker,
+# git and registry logins, keyrings, browser profiles and cookie stores, shell history), refused for reads and writes
+# alike; of the root's state only review-inputs is readable again. ~/.ssh is refused but for config, known_hosts and *.pub. ~/.config is readable but
 # for its credential stores, gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch (dori secret env), and
 # gh runs with GH_CONFIG_DIR in the lane's TMPDIR, holding a copy of ~/.config/gh/config.yml. /bin/ps and /usr/bin/log
 # refuse to run sandboxed and run outside the profile. A unix socket connect is not a file read to
-# Seatbelt, so sockets get their own rules: none under ~/.dori
+# Seatbelt, so sockets get their own rules: none under the root
 # but the lane socket (sock/lane.d/lane), none under ~/.config but the ssh agent's when SSH_AUTH_SOCK lives there. herdr-core's (hc)
 # state and runtime dirs and any other hc control socket (HC_SOCKET, the hc config's socket) are refused outright like
 # the hide list below, as hc runs commands on the host for whoever reaches it.
-# Host paths listed one per line in ~/.dori/lane-sandbox-hide ('#' starts a comment; the lead owns that file), ~/.dori's
-# own entries included, are refused outright, reads, writes and socket connects alike, over every rule above. Every path
+# Host paths listed one per line in lane-sandbox-hide in the root ('#' starts a comment; the lead owns that file), the
+# root's own entries included, are refused outright, reads, writes and socket connects alike, over every rule above. Every path
 # is resolved first (macOS /var and /tmp are symlinks into /private) and reaches the profile as a -D parameter, never as
 # profile text. An entry of either list may be a glob (* and ? within one path component, [...] a class): it becomes a
 # regex refusing every path it matches and everything below one, whether it exists now or appears later; the part
@@ -60,17 +60,23 @@ fi
 # through its environment at launch (dori secret env)); the Linux template and `dori doctor` use the same list. The profile refuses reads and
 # writes of each after every grant, so ~/.config/gh/hosts.yml stays hidden.
 # BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)
-CREDENTIALS=".dori/env .dori/secrets .dori/state .dori/lane-sandbox-hide .dori/gateway-locks .secrets .aws .azure
-  .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm .config/cloudflare .cloudflared
-  .terraform.d/credentials.tfrc.json .vault-token .docker/config.json .config/containers/auth.json .gnupg
-  .password-store .local/share/keyrings .local/share/gnome-keyring .local/share/kwalletd .config/age .age
-  .config/sops .config/Bitwarden .config/keepassxc .config/1Password .git-credentials .netrc .pypirc
-  .cargo/credentials .cargo/credentials.toml .gem/credentials .m2/settings.xml .gradle/gradle.properties
-  .config/composer/auth.json .yarnrc .yarnrc.yml .pnpmrc .npmrc .config/pnpm/auth.ini .config/glab-cli .nuget/NuGet
-  .config/gh/hosts.yml .local/share/toodo-server .mozilla .config/google-chrome .config/chromium
-  .config/BraveSoftware .config/microsoft-edge .config/discord .config/Slack .config/Signal
+CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm
+  .config/cloudflare .cloudflared .terraform.d/credentials.tfrc.json .vault-token .docker/config.json
+  .config/containers/auth.json .gnupg .password-store .local/share/keyrings .local/share/gnome-keyring
+  .local/share/kwalletd .config/age .age .config/sops .config/Bitwarden .config/keepassxc .config/1Password
+  .git-credentials .netrc .pypirc .cargo/credentials .cargo/credentials.toml .gem/credentials .m2/settings.xml
+  .gradle/gradle.properties .config/composer/auth.json .yarnrc .yarnrc.yml .pnpmrc .npmrc .config/pnpm/auth.ini
+  .config/glab-cli .nuget/NuGet .config/gh/hosts.yml .local/share/toodo-server .mozilla .config/google-chrome
+  .config/chromium .config/BraveSoftware .config/microsoft-edge .config/discord .config/Slack .config/Signal
   .local/share/TelegramDesktop .config/Code/User/globalStorage .vscode .vscode-server .*_history .lesshst"
 # END CREDENTIALS
+# The Toodo root T as the runner resolves it (and R, its runner dir), what no lane reads in it (ROOT_CREDENTIALS,
+# refused like CREDENTIALS) and the directories holding the move's compatibility links, which no lane gets writable.
+# BEGIN ROOT (rendered from ROOT_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)
+T=${TOODO_HOME:-${DORI_HOME:-}}; [ -n "$T" ] || { [ -e "$HOME/.toodo/.layout" ] && T=$HOME/.toodo; }; [ -n "$T" ] || { if [ -d "$HOME/.dori" ]; then T=$HOME/.dori; else T=$HOME/.toodo; fi; }; R="$T/runner"
+ROOT_CREDENTIALS="env secrets state lane-sandbox-hide gateway-locks data backup"
+LINK_PARENTS=("/data" "$HOME/work")
+# END ROOT
 # The macOS browser cookie and login stores, refused like CREDENTIALS. Their paths hold spaces, which the
 # space-separated CREDENTIALS list cannot carry.
 MAC_CREDENTIALS=(
@@ -79,16 +85,21 @@ MAC_CREDENTIALS=(
   "Library/Cookies"
 )
 
-# What the host later runs or trusts outside the sandbox, under $HOME: refused for writes after the $HOME write grant.
-# The lane's brief out dir and the login keychain file are writable again after it. An entry may be a glob, like the
-# CREDENTIALS ones (config.json* covers dori's config and its backups, existing or not).
-HOST_RUN=".dori/runner .dori/bin .dori/src .dori/dori-boot-prep.sh .dori/config.json* .dori/ops .dori/lead
-  .dori/lane-attachments .dori/worktrees .ssh Library/LaunchAgents Library/Keychains .bashrc .bash_profile .bash_login .bash_logout .profile
+# What the host later runs or trusts outside the sandbox, under $HOME: refused for writes after the $HOME write grant,
+# like the whole root (build_profile). The lane's brief out dir, the root's work dirs (ROOT_RW) and the login keychain
+# file are writable again after it. An entry may be a glob, like the CREDENTIALS ones.
+HOST_RUN=".ssh Library/LaunchAgents Library/Keychains .bashrc .bash_profile .bash_login .bash_logout .profile
   .zshrc .zprofile .zshenv .zlogin .zlogout .local/bin .bun/bin .cargo/bin .gitconfig .config/git .config/gh
   .config/herdr-core"
 # The directories holding HOST_RUN entries, refused as themselves only: renaming one away would leave its old path free
 # for a symlink into a writable directory.
-HOST_RUN_PARENTS=". .dori .config .local .bun .cargo Library"
+HOST_RUN_PARENTS=". .config .local .bun .cargo Library"
+# The names the move leaves as links (~/.dori to the root, ~/work/repos to its repos) and the directory holding the
+# latter, refused as themselves only, never resolved: a lane can neither remove nor repoint one, and still writes below
+# ~/work. As a real directory (before the move) ~/.dori is the root, which is refused as a whole.
+HOST_RUN_LINKS=".dori work work/repos"
+# The root's work dirs: writable again after the root's write refusal.
+ROOT_RW="research heavy"
 
 SBX=/usr/bin/sandbox-exec
 # macOS's own OpenSSL-format root bundle (what curl and git use by default).
@@ -183,6 +194,33 @@ split_paths() { local IFS=:; set -f; SPLIT=($1); set +f; }
 
 H="${HOME:?}"
 H=$(canon "$H")
+# The root and its runner dir by their real paths, as every path reaches the profile (~/.dori may be a link to the root).
+T=$(canon "$T")
+R=$(canon "$R")
+# The root's lane worktrees: worktree/ under a root with the layout marker, worktrees/ in one from before the move.
+if [ -e "$T/.layout" ]; then WT=worktree; else WT=worktrees; fi
+# A ~/.dori left as a directory of its own beside a root elsewhere (TOODO_HOME) may still hold Dori's secrets: it gets
+# the root's write and credential refusals too.
+OLD=
+if [ -d "$H/.dori" ] && [ ! -L "$H/.dori" ] && [ "$(canon "$H/.dori")" != "$T" ]; then OLD=$(canon "$H/.dori"); fi
+
+# write_target_ok PATH (a real path): whether PATH may be made writable as the cwd's git common dir, which only the
+# wrapper finds (the runner judges the cwd and the worktree root themselves). Never the root, a LINK_PARENTS entry or a
+# directory above one; inside the root only a worktree, a repo's .git or this lane's runner dir.
+write_target_ok() {
+  local p=$1 l rest name
+  for l in "$T" "${LINK_PARENTS[@]}"; do
+    l=$(canon "$l")
+    case "$l" in "$p" | "$p"/*) return 1 ;; esac
+  done
+  case "$p" in "$R/lanes/$key" | "$R/lanes/$key"/*) return 0 ;; "$T"/*) ;; *) return 0 ;; esac
+  rest=${p#"$T"/}
+  case "$rest" in "$WT"/?*) return 0 ;; repos/?*) ;; *) return 1 ;; esac
+  name=${rest#repos/}
+  name=${name%%/*}
+  case "$rest" in "repos/$name/.git" | "repos/$name/.git"/*) return 0 ;; esac
+  return 1
+}
 key=${DORI_LANE_KEY:-}
 key=${key//[^A-Za-z0-9._-]/_}
 case "$key" in . | ..) key="_$key" ;; esac
@@ -191,7 +229,7 @@ case "$key" in . | ..) key="_$key" ;; esac
 # Fills the globals PROFILE and PARAMS.
 build_profile() {
   local n=0 p w_rules="" r_rules="" o_rules="" d_rules="" g_rules="" h_rules="" a_rules="" gcd broad kc rr
-  local u_rules="" l_rules=""
+  local u_rules="" l_rules="" q
   PARAMS=()
   # param NAME PATH: adds -D NAME=<real path of PATH>.
   # The paths --explain lists, each as resolved for its parameter (LAST is the last one param resolved).
@@ -200,7 +238,7 @@ build_profile() {
   param_raw() { PARAMS+=(-D "$1=$2"); }
   w() { param "W$n" "$1"; XW+=("$LAST"); w_rules="$w_rules (subpath (param \"W$n\"))"; n=$((n + 1)); }
   r() { param "R$n" "$1"; XR+=("$LAST"); r_rules="$r_rules (subpath (param \"R$n\"))"; n=$((n + 1)); }
-  # o PATH: one of the lane's own entries under ~/.dori/runner, readable again after the runner refusal.
+  # o PATH: one of the lane's own entries under the runner dir, readable again after the runner refusal.
   o() { param "O$n" "$1"; XO+=("$LAST"); o_rules="$o_rules (subpath (param \"O$n\"))"; n=$((n + 1)); }
 
   param HOME_DIR "$H"
@@ -215,13 +253,26 @@ build_profile() {
     n=$((n + 1))
   done
   set +f
+  # The whole root (and a ~/.dori of its own beside it): what dori runs or trusts there and any entry made later.
+  for p in "$T" ${OLD:+"$OLD"}; do
+    deny_target "U$n" "$p"
+    XRUN+=("$SHOWN")
+    u_rules="$u_rules $TARGET"
+    n=$((n + 1))
+  done
   for p in $HOST_RUN_PARENTS; do
     param "L$n" "$H/$p"
     l_rules="$l_rules (literal (param \"L$n\"))"
     n=$((n + 1))
   done
+  for p in $HOST_RUN_LINKS; do
+    param_raw "L$n" "$(canon_parent "$H/$p")"
+    l_rules="$l_rules (literal (param \"L$n\"))"
+    n=$((n + 1))
+  done
 
   w "$LT"
+  for p in $ROOT_RW; do w "$T/$p"; done
   for p in "$H/.omo" "$H/.cache" "$H/.npm" "$H/.bun/install/cache" \
     "$H/.cargo/registry" "$H/.cargo/git" "$H/Library/Caches" "$H/Library/Developer" /tmp; do
     w "$p"
@@ -267,46 +318,50 @@ build_profile() {
   else
     w "$C"
     if gcd=$(git -C "$C" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -d "$gcd" ]; then
-      w "$gcd"
-      # A hook written by a lane would run outside the sandbox at the next git command on the host.
-      param HOOKS "$gcd/hooks"
-      XHOOKS+=("$LAST")
-      d_rules="$d_rules (deny file-write* (subpath (param \"HOOKS\")))"
+      if write_target_ok "$(canon "$gcd")"; then
+        w "$gcd"
+        # A hook written by a lane would run outside the sandbox at the next git command on the host.
+        param HOOKS "$gcd/hooks"
+        XHOOKS+=("$LAST")
+        d_rules="$d_rules (deny file-write* (subpath (param \"HOOKS\")))"
+      elif [ -n "$key" ]; then
+        echo "lane-sandbox: warning: the cwd's git dir $gcd is the Toodo root's or holds a protected directory; not making it writable" >&2
+      fi
     fi
   fi
 
-  o "$H/.dori/runner/sock/lane.d"
-  o "$H/.dori/runner/bin"
-  o "$H/.dori/runner/briefs/$key.md"
+  o "$R/sock/lane.d"
+  o "$R/bin"
+  o "$R/briefs/$key.md"
   if [ -n "${DORI_LANE_TOKEN_FILE:-}" ]; then o "$DORI_LANE_TOKEN_FILE"; fi
-  o "$H/.dori/runner/briefs/$key.files"
-  o "$H/.dori/runner/briefs/$key.out"
-  w "$H/.dori/runner/briefs/$key.out"
-  # A lane started without --cwd works in ~/.dori/runner/lanes/<key>: readable here, writable as the cwd above.
-  if [ -n "$key" ]; then o "$H/.dori/runner/lanes/$key"; fi
+  o "$R/briefs/$key.files"
+  o "$R/briefs/$key.out"
+  w "$R/briefs/$key.out"
+  # A lane started without --cwd works in <root>/runner/lanes/<key>: readable here, writable as the cwd above.
+  if [ -n "$key" ]; then o "$R/lanes/$key"; fi
   split_paths "${LANE_SANDBOX_RO:-}"
   for p in ${SPLIT[@]+"${SPLIT[@]}"}; do
     if [ -n "$p" ]; then r "$p"; fi
   done
 
-  param DORI "$H/.dori"
-  param DORI_RUNNER "$H/.dori/runner"
-  param DORI_BRIEFS "$H/.dori/runner/briefs"
-  XDORI_RUNNER=$(canon "$H/.dori/runner")
-  param DORI_LANES "$H/.dori/runner/lanes"
+  param DORI "$T"
+  param DORI_RUNNER "$R"
+  param DORI_BRIEFS "$R/briefs"
+  XDORI_RUNNER=$R
+  param DORI_LANES "$R/lanes"
   param SSH "$H/.ssh"
   XSSH=$LAST
   param_raw SSH_PUB "^$(re_escape "$XSSH")/[^/]+[.]pub\$"
   param SSH_CONFIG "$H/.ssh/config"
   param SSH_KNOWN_HOSTS "$H/.ssh/known_hosts"
-  param DORI_SECRETS "$H/.dori/secrets"
+  param DORI_SECRETS "$T/secrets"
   XDORI_SECRETS=$LAST
   param DOCKER_HOME "$H/.docker/run/docker.sock"
   param DOCKER_VAR /var/run/docker.sock
   param_raw DOCKER_VAR_LINK "$(canon_parent /var/run/docker.sock)"
-  param LANE_SOCK "$H/.dori/runner/sock/lane.d/lane"
+  param LANE_SOCK "$R/sock/lane.d/lane"
   param CONFIG "$H/.config"
-  param REVIEW_INPUTS "$H/.dori/state/review-inputs"
+  param REVIEW_INPUTS "$T/state/review-inputs"
   XREVIEW_INPUTS=$LAST
   # SSH_AUTH_SOCK may name a symlink under ~/.config to the agent's socket: both names stay usable.
   case "${SSH_AUTH_SOCK:-}" in
@@ -333,7 +388,16 @@ build_profile() {
     c_rules="$c_rules $TARGET"
     n=$((n + 1))
   done
-  if [ -f "$H/.dori/lane-sandbox-hide" ]; then
+  # The root's own (and a ~/.dori's of its own beside it), refused for reads and writes like the ones above.
+  for p in $ROOT_CREDENTIALS; do
+    for q in "$T" ${OLD:+"$OLD"}; do
+      deny_target "CRED$n" "$q/$p"
+      XCRED+=("$SHOWN")
+      c_rules="$c_rules $TARGET"
+      n=$((n + 1))
+    done
+  done
+  if [ -f "$T/lane-sandbox-hide" ]; then
     while IFS= read -r p || [ -n "$p" ]; do
       p=${p%%#*}
       p=$(printf '%s' "$p" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -346,7 +410,7 @@ build_profile() {
 (deny network-outbound (remote unix-socket $TARGET))"
         n=$((n + 1))
       fi
-    done <"$H/.dori/lane-sandbox-hide"
+    done <"$T/lane-sandbox-hide"
   fi
   # herdr-core (hc): whoever reaches its control socket runs any command on the host, outside the sandbox (hc exec, hc
   # run), and its state dir holds every terminal's screen and the environment the core restarts terminals with. Refused
@@ -378,11 +442,11 @@ build_profile() {
   # Later rules win over earlier ones in SBPL. Writes: the $HOME and Homebrew grant, then the HOST_RUN refusals, then
   # the specific write grants (which re-open the lane's out dir, a cwd-less lane's cwd and the login
   # keychain under them), then the credential and git hooks refusals over every grant. Reads: every read refusal comes
-  # after the read grants (LANE_SANDBOX_RO): a grant never re-opens ~/.dori/runner, ~/.ssh or a credential store. Only
-  # the lane's own runner entries are re-opened after the runner refusal, and ~/.dori/state/review-inputs after the
+  # after the read grants (LANE_SANDBOX_RO): a grant never re-opens the runner dir, ~/.ssh or a credential store. Only
+  # the lane's own runner entries are re-opened after the runner refusal, and the root's state/review-inputs after the
   # credential refusal.
   # realpath() of a directory opens it, and omo resolves every parent of its cwd: a cwd-less lane's parents are
-  # ~/.dori/runner/lanes, ~/.dori/runner and ~/.dori (readable as a whole). The two under the runner get file-read-data
+  # <root>/runner/lanes, <root>/runner and the root (readable as a whole). The two under the runner get file-read-data
   # on the directory itself (the names of its entries), never on anything under it: the other lanes' files stay refused.
   # /bin/ps is setuid root, and a sandboxed process cannot exec a setuid binary; /usr/bin/log refuses to run sandboxed
   # ("Cannot run while sandboxed"). These two alone run outside the profile; they write nothing.
@@ -498,7 +562,8 @@ if [ -z "${DORI_LANE_KEY:-}" ]; then
 fi
 
 LT="$H/.cache/omo-tmp/lane-sandbox/${key:?}"
-mkdir -p "$LT" "$H/.dori/heavy"
+mkdir -p "$LT"
+for p in $ROOT_RW; do mkdir -p "$T/$p"; done
 chmod 700 "$LT"
 LT=$(canon "$LT")
 # gh reads its login from hosts.yml, which stays refused, and Seatbelt cannot put an empty file in its place: gh gets a

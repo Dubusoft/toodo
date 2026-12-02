@@ -25,19 +25,19 @@
 #                        writable, so omo cannot back up <cwd>/.omo/omo.jsonc there; omo tolerates that failure.
 # Each existing top-level entry of $HOME is bound read-write; $HOME itself stays read-only, so no new
 # top-level entry (a missing shell startup file such as ~/.bash_profile) can be created there. What the host runs outside
-# the sandbox stays read-only: the shell startup files, ~/.gitconfig, ~/.dori itself and what dori runs or trusts in it
-# (DORI_HOST below; the rest of ~/.dori, ~/.dori/research and ~/.dori/heavy among it, is bound read-write), and
+# the sandbox stays read-only: the shell startup files, ~/.gitconfig, the Toodo root (T in the ROOT block below: ~/.toodo,
+# TOODO_HOME, or ~/.dori before the move) with everything in it but its work dirs (ROOT_RW: research and heavy), and
 # ~/.local/bin, ~/.bun/bin, ~/.cargo/bin, the systemd, autostart and environment.d user config and git's and gh's
 # config (gh aliases can run a shell), each made on the host when missing (an empty directory there is harmless) and
 # bound read-only right after the top-level binds; the read-write binds after it (caches,
 # grants, the cwd, worktrees, repos' .git) sit outside that list and stay writable, and each writable
 # .git's hooks are bound read-only again. What no lane may read is hidden after every read-write bind, so neither the
-# cwd nor a grant can re-expose it: ~/.dori/runner, ~/.ssh and ~/.dori/state, each an empty read-only tmpfs with only the lane's own runner entries, ssh known_hosts and
+# cwd nor a grant can re-expose it: the root's runner and state dirs and ~/.ssh, each an empty read-only tmpfs with only the lane's own runner entries, ssh known_hosts and
 # config, state/review-inputs and the ssh agent socket bound back; herdr-core's (hc) runtime and state dirs and any other
-# hc control socket (HC_SOCKET, the hc config's socket), as hc runs commands on the host for whoever reaches it; the credential stores below (~/.dori/env, secrets
-# and gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch (dori secret env)), each hidden file an empty
-# read-only file, and every other host path listed one per line in
-# ~/.dori/lane-sandbox-hide ('#' starts a comment), ~/.dori's own entries included; the lead owns that file, and a lane
+# hc control socket (HC_SOCKET, the hc config's socket), as hc runs commands on the host for whoever reaches it; the credential stores below (the
+# root's env, secrets, server data and backups, and gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch
+# (dori secret env)), each hidden file an empty read-only file, and every other host path listed one per line in
+# lane-sandbox-hide in the root ('#' starts a comment), the root's own entries included; the lead owns that file, and a lane
 # can neither read nor change it. An entry of either list may be a glob (* ? [...], dotfiles matched too): each existing
 # path it matches when the lane starts is hidden, and one matching nothing is skipped.
 set -eu
@@ -46,17 +46,24 @@ set -eu
 # through its environment at launch (dori secret env)); the macOS template and `dori doctor` use the same list. Each one that exists (each match,
 # for a glob) is hidden after every bind, like the hide list below.
 # BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)
-CREDENTIALS=".dori/env .dori/secrets .dori/state .dori/lane-sandbox-hide .dori/gateway-locks .secrets .aws .azure
-  .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm .config/cloudflare .cloudflared
-  .terraform.d/credentials.tfrc.json .vault-token .docker/config.json .config/containers/auth.json .gnupg
-  .password-store .local/share/keyrings .local/share/gnome-keyring .local/share/kwalletd .config/age .age
-  .config/sops .config/Bitwarden .config/keepassxc .config/1Password .git-credentials .netrc .pypirc
-  .cargo/credentials .cargo/credentials.toml .gem/credentials .m2/settings.xml .gradle/gradle.properties
-  .config/composer/auth.json .yarnrc .yarnrc.yml .pnpmrc .npmrc .config/pnpm/auth.ini .config/glab-cli .nuget/NuGet
-  .config/gh/hosts.yml .local/share/toodo-server .mozilla .config/google-chrome .config/chromium
-  .config/BraveSoftware .config/microsoft-edge .config/discord .config/Slack .config/Signal
+CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .config/hcloud .config/flyctl .config/helm
+  .config/cloudflare .cloudflared .terraform.d/credentials.tfrc.json .vault-token .docker/config.json
+  .config/containers/auth.json .gnupg .password-store .local/share/keyrings .local/share/gnome-keyring
+  .local/share/kwalletd .config/age .age .config/sops .config/Bitwarden .config/keepassxc .config/1Password
+  .git-credentials .netrc .pypirc .cargo/credentials .cargo/credentials.toml .gem/credentials .m2/settings.xml
+  .gradle/gradle.properties .config/composer/auth.json .yarnrc .yarnrc.yml .pnpmrc .npmrc .config/pnpm/auth.ini
+  .config/glab-cli .nuget/NuGet .config/gh/hosts.yml .local/share/toodo-server .mozilla .config/google-chrome
+  .config/chromium .config/BraveSoftware .config/microsoft-edge .config/discord .config/Slack .config/Signal
   .local/share/TelegramDesktop .config/Code/User/globalStorage .vscode .vscode-server .*_history .lesshst"
 # END CREDENTIALS
+
+# The Toodo root T as the runner resolves it (and R, its runner dir), what no lane reads in it (ROOT_CREDENTIALS, hidden
+# like CREDENTIALS) and the directories holding the move's compatibility links, which no lane gets writable.
+# BEGIN ROOT (rendered from ROOT_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)
+T=${TOODO_HOME:-${DORI_HOME:-}}; [ -n "$T" ] || { [ -e "$HOME/.toodo/.layout" ] && T=$HOME/.toodo; }; [ -n "$T" ] || { if [ -d "$HOME/.dori" ]; then T=$HOME/.dori; else T=$HOME/.toodo; fi; }; R="$T/runner"
+ROOT_CREDENTIALS="env secrets state lane-sandbox-hide gateway-locks data backup"
+LINK_PARENTS=("/data" "$HOME/work")
+# END ROOT
 
 # --check: preflight for `dori doctor` and the runner. Runs before the usage and DORI_LANE_KEY refusal
 # below so it also answers on the lead; exit 3 (not 2) keeps "no sandbox here" apart from a usage error.
@@ -122,14 +129,23 @@ chmod 700 "$LT"
 # a grant bound below, so it cannot remove or repoint a symlink /data holds) and top-level symlinks recreated.
 top=${H#/}
 top=/${top%%/*}
-# ~/.dori is bound read-only from the host, where bwrap cannot create a mount point: make the ones it needs there now,
-# and the work dirs a lane writes in (no new top-level entry can be made in ~/.dori inside the sandbox).
-mkdir -p "$H/.dori/heavy" "$H/.dori/research" "$H/.dori/runner" "$H/.lane-tmp"
-# What dori runs or trusts in ~/.dori, kept read-only: the runner dir (hidden below but for the lane's own entries),
-# dori itself and its boot script, its config (hooks and secret commands run on the host), the scripts secret commands
-# run, the lead's cwd, the attachment pins and the old watchdog copy. A trailing * is a prefix (config.json backups).
-# The credential stores in ~/.dori (CREDENTIALS) are hidden below. Every other existing entry is bound read-write.
-DORI_HOST="runner bin src dori-boot-prep.sh config.json* ops lead lane-attachments worktrees"
+# The root is bound read-only from the host, where bwrap cannot create a mount point: make the ones it needs there now,
+# the work dirs a lane writes in (ROOT_RW) among them. Everything else in the root is read-only for a lane, the root
+# itself included (no entry can be added, renamed away or replaced): what dori runs or trusts there (its runner dir,
+# itself, its config and hooks, the scripts its secret commands run, the lead's cwd) and any entry made later; its
+# credential stores (ROOT_CREDENTIALS) are hidden below. T and R are bound and compared by their real paths, as ~/.dori
+# may be a link to the root.
+ROOT_RW="research heavy"
+for p in $ROOT_RW runner; do mkdir -p "$T/$p"; done
+mkdir -p "$H/.lane-tmp"
+T=$(readlink -f "$T")
+R=$(readlink -f "$R")
+# The root's lane worktrees: worktree/ under a root with the layout marker, worktrees/ in one from before the move.
+if [ -e "$T/.layout" ]; then WT=worktree; else WT=worktrees; fi
+# A ~/.dori left as a directory of its own beside a root elsewhere (TOODO_HOME) may still hold Dori's secrets: it stays
+# read-only and its credential stores are hidden like the root's. A ~/.dori link is left as it is in the read-only $HOME.
+OLD=
+if [ -d "$H/.dori" ] && [ ! -L "$H/.dori" ] && [ "$(readlink -f "$H/.dori")" != "$T" ]; then OLD=$H/.dori; fi
 # What the host runs outside the sandbox: top-level files (one missing cannot be created, as $HOME is read-only) and
 # directories, made here when missing so a lane cannot create them under a writable parent.
 host_run_files=(.bashrc .bash_profile .bash_login .bash_logout .profile .zshrc .zprofile .zshenv .zlogin .zlogout
@@ -156,12 +172,13 @@ opts+=(
   --die-with-parent
   --perms 0755 --dir "$(dirname "$H")"
   --ro-bind "$H" "$H"
-  --ro-bind "$H/.dori" "$H/.dori"
 )
+if [ -n "$OLD" ]; then opts+=(--ro-bind "$OLD" "$OLD"); fi
 if [ "$review" = 0 ]; then
 # Each existing top-level entry of $HOME read-write, except the host-run files, ~/.ssh and ~/.dori (hidden or read-only
 # below), the private TMPDIR's mount point and the dirs bound read-write below. A symlink is left as it is: binding it
-# would bind its target.
+# would bind its target. One that holds the root (~/.toodo, or ~/work for a TOODO_HOME under it) is made read-only
+# again at the root below.
 shopt -s nullglob dotglob
 for e in "$H"/*; do
   n=${e##*/}
@@ -172,22 +189,6 @@ done
 shopt -u nullglob dotglob
 # The host-run entries read-only, before every read-write bind below (so a cwd under one stays writable). A missing
 # file is skipped; $HOME is read-only, so a lane cannot create it.
-# Each existing top-level entry of ~/.dori read-write, but DORI_HOST and the credential stores; ~/.dori itself stays
-# read-only, so none of them can be renamed away and replaced.
-shopt -s nullglob dotglob
-dori_entries=("$H/.dori"/*)
-shopt -u nullglob dotglob
-set -f
-for e in ${dori_entries[@]+"${dori_entries[@]}"}; do
-  [ -L "$e" ] && continue
-  n=${e##*/}
-  for p in $DORI_HOST $CREDENTIALS; do
-    case "$p" in .dori/*) p=${p#.dori/} ;; .*) continue ;; esac
-    case "$p" in *\*) [ "${n#"${p%\*}"}" != "$n" ] && continue 2 ;; *) [ "$n" = "$p" ] && continue 2 ;; esac
-  done
-  opts+=(--bind "$e" "$e")
-done
-set +f
 for p in "${host_run_files[@]}"; do opts+=(--ro-bind-try "$H/$p" "$H/$p"); done
 for p in "${host_run_dirs[@]}"; do opts+=(--ro-bind "$H/$p" "$H/$p"); done
 fi
@@ -235,6 +236,11 @@ else
     opts+=(--bind-try "$p" "$p")
   done
 fi
+# The root read-only again after every read-write bind above that may hold it (a top-level entry of $HOME), then its
+# work dirs read-write; the grants, the cwd, the worktree root and each repo's .git come after it, so the ones inside
+# the root stay writable. A review lane writes none of them.
+opts+=(--ro-bind "$T" "$T")
+if [ "$review" = 0 ]; then for p in $ROOT_RW; do opts+=(--bind "$T/$p" "$T/$p"); done; fi
 
 if [ "$review" = 0 ] && [ -n "${LANE_SANDBOX_RW:-}" ]; then
   IFS=: read -r -a extra <<<"$LANE_SANDBOX_RW"
@@ -268,12 +274,31 @@ opts+=(--unsetenv DBUS_SESSION_BUS_ADDRESS)
 # terminal still reports its state over OSC 7501, which is terminal output, not the socket.
 for v in HC_SOCKET HC_SESSION HC_TERMINAL_SOCKET HC_TERMINAL_ID HC_SCOPE; do opts+=(--unsetenv "$v"); done
 
+# write_target_ok PATH (a real path): whether PATH may be bound read-write as the cwd's git common dir, which only the
+# wrapper finds (the runner judges the cwd and the worktree root themselves). Never the root, a LINK_PARENTS entry or a
+# directory above one; inside the root only a worktree, a repo's .git or this lane's runner dir.
+write_target_ok() {
+  local p=$1 l rest name
+  for l in "$T" "${LINK_PARENTS[@]}"; do
+    l=$(readlink -f "$l" 2>/dev/null || printf '%s' "$l")
+    case "$l" in "$p" | "$p"/*) return 1 ;; esac
+  done
+  case "$p" in "$R/lanes/$key" | "$R/lanes/$key"/*) return 0 ;; "$T"/*) ;; *) return 0 ;; esac
+  rest=${p#"$T"/}
+  case "$rest" in "$WT"/?*) return 0 ;; repos/?*) ;; *) return 1 ;; esac
+  name=${rest#repos/}
+  name=${name%%/*}
+  case "$rest" in "repos/$name/.git" | "repos/$name/.git"/*) return 0 ;; esac
+  return 1
+}
+
 # Working directory
 C=$(pwd -P)
 broad=0
 gits=()
 case "$C" in / | /home | "$H") broad=1 ;; esac
-# A cwd under the runner dir (a lane started without --cwd: ~/.dori/runner/lanes/<key>) is bound with that dir below.
+# A cwd under the runner dir (a lane started without --cwd: <root>/runner/lanes/<key>) is bound with that dir below;
+# both are real paths, so a root reached through the ~/.dori link is still recognized.
 runner_cwd=0
 if [ -n "${LANE_SANDBOX_NO_CWD:-}" ]; then
   IFS=: read -r -a nocwd <<<"$LANE_SANDBOX_NO_CWD"
@@ -286,7 +311,7 @@ case "$broad" in
     echo "lane-sandbox: warning: cwd $C is too broad; not binding it rw" >&2
     ;;
   *)
-    case "$C" in "$H/.dori/runner" | "$H/.dori/runner"/*) runner_cwd=1 ;; esac
+    case "$C" in "$R" | "$R"/*) runner_cwd=1 ;; esac
     if [ "$review" = 1 ]; then
       # The review snapshot and its git common dir, read-only: git log/diff/show work, nothing can be written there.
       [ "$runner_cwd" = 1 ] || opts+=(--ro-bind "$C" "$C")
@@ -296,8 +321,12 @@ case "$broad" in
     else
       [ "$runner_cwd" = 1 ] || opts+=(--bind "$C" "$C")
       if gcd=$(git -C "$C" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -d "$gcd" ]; then
-        opts+=(--bind "$gcd" "$gcd")
-        gits+=("$gcd")
+        if write_target_ok "$(readlink -f "$gcd")"; then
+          opts+=(--bind "$gcd" "$gcd")
+          gits+=("$gcd")
+        else
+          echo "lane-sandbox: warning: the cwd's git dir $gcd is the Toodo root's or holds a protected directory; not binding it rw" >&2
+        fi
       fi
     fi
     ;;
@@ -352,7 +381,6 @@ keep_agent() {
 # state, and other lanes' briefs and tokens are not a lane's to read. The lane socket's own directory is bound, not the
 # socket file: a restarted runner unlinks the socket and binds a new one at the same path, which a bind of the old file
 # would never show (the lane would dial the dead inode). A worker runner host's dori (the lane's `dori report`) lives in bin.
-R="$H/.dori/runner"
 opts+=(--tmpfs "$R" --dir "$R/sock")
 keep --ro-bind-try "$R/sock/lane.d"
 keep --ro-bind-try "$R/bin"
@@ -360,7 +388,7 @@ keep --ro-bind-try "$R/briefs/$key.md"
 keep --ro-bind "$R/briefs/$key.files"
 if [ -n "${DORI_LANE_TOKEN_FILE:-}" ]; then keep --ro-bind-try "$DORI_LANE_TOKEN_FILE"; fi
 # Mount points for the read-write binds below (bwrap cannot mkdir one once the tmpfs is read-only), among them a
-# cwd-less lane's ~/.dori/runner/lanes/<key>.
+# cwd-less lane's <root>/runner/lanes/<key>.
 opts+=(--dir "$R/briefs/$key.out" --dir "$R/lanes/$key")
 if [ "$runner_cwd" = 1 ]; then opts+=(--dir "$C"); fi
 opts+=(--remount-ro "$R")
@@ -382,12 +410,12 @@ if [ "$review" = 1 ] && [ -d "$H/.config" ]; then
   opts+=(--tmpfs "$H/.config" --remount-ro "$H/.config")
   trees+=("$(readlink -f "$H/.config")")
 fi
-if [ -d "$H/.dori/state" ]; then
+if [ -d "$T/state" ]; then
   # The state dir may hold tokens; a lane reads only the review inputs the lead hands it.
-  opts+=(--tmpfs "$H/.dori/state")
-  keep --ro-bind-try "$H/.dori/state/review-inputs"
-  opts+=(--remount-ro "$H/.dori/state")
-  trees+=("$(readlink -f "$H/.dori/state")")
+  opts+=(--tmpfs "$T/state")
+  keep --ro-bind-try "$T/state/review-inputs"
+  opts+=(--remount-ro "$T/state")
+  trees+=("$(readlink -f "$T/state")")
 fi
 
 # Then each credential store, the hide list and review credentials. A hidden file is an empty read-only file (read from /dev/null at setup):
@@ -445,12 +473,16 @@ set -f
 creds=($CREDENTIALS)
 set +f
 for p in "${creds[@]}"; do hide_glob "$H/$p"; done
-if [ -f "$H/.dori/lane-sandbox-hide" ]; then
+for p in $ROOT_CREDENTIALS; do
+  hide_glob "$T/$p"
+  if [ -n "$OLD" ]; then hide_glob "$OLD/$p"; fi
+done
+if [ -f "$T/lane-sandbox-hide" ]; then
   while IFS= read -r p || [ -n "$p" ]; do
     p=${p%%#*}
     p=$(printf '%s' "$p" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     hide_glob "$p"
-  done <"$H/.dori/lane-sandbox-hide"
+  done <"$T/lane-sandbox-hide"
 fi
 # herdr-core (hc): whoever reaches its control socket runs any command on the host, outside the sandbox (hc exec, hc
 # run), and its state dir holds every terminal's screen and the environment the core restarts terminals with. The runner

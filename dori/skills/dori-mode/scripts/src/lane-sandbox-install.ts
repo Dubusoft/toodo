@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { RUNNER_DIR_SH } from "../../../../../server/src/home/root.ts";
 import { refreshInstalledScript } from "./boot-prep-install.ts";
+import { compatLinkParents } from "./runner/policy.ts";
 
 export const LANE_SANDBOX_TEMPLATE = fileURLToPath(new URL("../templates/lane-sandbox.sh", import.meta.url));
 /** The macOS (Seatbelt) wrapper `dori runner install` puts on a Mac runner; same inputs as the Linux one. */
@@ -15,11 +17,11 @@ export const installedLaneSandbox = (home: string): string => join(home, ".local
  * sandbox templates hide (rendered into their CREDENTIALS block by laneSandboxScript) and `dori doctor` probes. A lane
  * gets a credential only through its environment at launch (dori secret env). An entry may be a glob (* and ? within one path component, [...] a
  * class): Linux hides each existing match, macOS refuses every path it matches. Paths that need a subtree hidden with parts of it re-opened
- * (~/.dori/runner, ~/.ssh, ~/.config) are handled by each template itself, not listed here.
+ * (the runner dir, ~/.ssh, ~/.config) are handled by each template itself, not listed here. What the Toodo root holds is
+ * in ROOT_DENY: the root need not be under $HOME.
  */
 export const CREDENTIAL_DENY: readonly string[] = [
-  // dori's own secrets and supervisor state
-  ".dori/env", ".dori/secrets", ".dori/state", ".dori/lane-sandbox-hide", ".dori/gateway-locks", ".secrets",
+  ".secrets",
   // cloud
   ".aws", ".azure", ".oci", ".kube", ".config/gcloud", ".config/doctl", ".config/hcloud", ".config/flyctl", ".config/helm",
   ".config/cloudflare", ".cloudflared",
@@ -42,26 +44,53 @@ export const CREDENTIAL_DENY: readonly string[] = [
   ".*_history", ".lesshst",
 ];
 
-const CREDENTIALS_BLOCK = /^# BEGIN CREDENTIALS\b.*\n[\s\S]*?^# END CREDENTIALS$/m;
+/**
+ * What no lane may read in the Toodo root, relative to it: Dori's secrets, its supervisor state (review-inputs aside,
+ * which each template re-opens), the hide list itself, the gateway locks, the server's data (database and tokens) and
+ * the migration backups (copies of the config and the hide list). Both templates hide them under the resolved root
+ * (ROOT_CREDENTIALS in their ROOT block) and `dori doctor` probes them there.
+ */
+export const ROOT_DENY: readonly string[] = ["env", "secrets", "state", "lane-sandbox-hide", "gateway-locks", "data", "backup"];
 
-/** The CREDENTIALS block of a template: CREDENTIAL_DENY as one space-separated shell string, wrapped under 120 columns. */
-const credentialsBlock = (): string => {
+const CREDENTIALS_BLOCK = /^# BEGIN CREDENTIALS\b.*\n[\s\S]*?^# END CREDENTIALS$/m;
+const ROOT_BLOCK = /^# BEGIN ROOT\b.*\n[\s\S]*?^# END ROOT$/m;
+
+/** `name="<list>"`: `list` as one space-separated shell string, wrapped under 120 columns. */
+const shellList = (name: string, list: readonly string[]): string[] => {
   const lines: string[] = [];
-  let line = 'CREDENTIALS="';
-  for (const p of CREDENTIAL_DENY) {
-    if (/[\s"'$`\\]/.test(p)) throw new Error(`CREDENTIAL_DENY entry ${p} is not a plain path or glob`);
+  let line = `${name}="`;
+  for (const p of list) {
+    if (/[\s"'$`\\]/.test(p)) throw new Error(`${name} entry ${p} is not a plain path or glob`);
     if (line.length + p.length + 1 > 118) { lines.push(line.trimEnd()); line = "  "; }
     line += `${p} `;
   }
   lines.push(`${line.trimEnd()}"`);
-  return ["# BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)", ...lines, "# END CREDENTIALS"].join("\n");
+  return lines;
 };
 
-/** The lane sandbox script installed from `template`: the template with its CREDENTIALS block rendered from CREDENTIAL_DENY. */
+/** The CREDENTIALS block of a template: CREDENTIAL_DENY as one space-separated shell string. */
+const credentialsBlock = (): string =>
+  ["# BEGIN CREDENTIALS (rendered from CREDENTIAL_DENY in src/lane-sandbox-install.ts; edit the list there)", ...shellList("CREDENTIALS", CREDENTIAL_DENY), "# END CREDENTIALS"].join("\n");
+
+/**
+ * The ROOT block of a template: the Toodo root as the runner resolves it (T, RUNNER_DIR_SH), what no lane reads in it
+ * (ROOT_DENY) and the directories that will hold the move's compatibility links (compatLinkParents), none of which a
+ * lane may get writable.
+ */
+const rootBlock = (): string => [
+  "# BEGIN ROOT (rendered from ROOT_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)",
+  RUNNER_DIR_SH,
+  ...shellList("ROOT_CREDENTIALS", ROOT_DENY),
+  `LINK_PARENTS=(${compatLinkParents("$HOME", posix).map((p) => `"${p}"`).join(" ")})`,
+  "# END ROOT",
+].join("\n");
+
+/** The lane sandbox script installed from `template`: the template with its CREDENTIALS and ROOT blocks rendered. */
 export const laneSandboxScript = (template: string): string => {
   const text = readFileSync(template, "utf8");
   if (!CREDENTIALS_BLOCK.test(text)) throw new Error(`${template} has no "# BEGIN CREDENTIALS" ... "# END CREDENTIALS" block`);
-  return text.replace(CREDENTIALS_BLOCK, credentialsBlock());
+  if (!ROOT_BLOCK.test(text)) throw new Error(`${template} has no "# BEGIN ROOT" ... "# END ROOT" block`);
+  return text.replace(CREDENTIALS_BLOCK, credentialsBlock()).replace(ROOT_BLOCK, rootBlock());
 };
 
 /**

@@ -15,7 +15,7 @@ const tempDir = (): string => {
 };
 
 /** Runs the shipped template with a recording `bwrap` first on PATH and returns the argv it would have run bwrap with. */
-const sandboxArgv = async (home: string, env: Record<string, string>, work = join(home, "work")): Promise<string[]> => {
+const sandboxArgv = async (home: string, env: Record<string, string>, work = join(home, "work"), err = ""): Promise<string[]> => {
   const bin = join(home, "fake-bin");
   // Outside $HOME (--explain would list it) and outside the repo, in a dir of its own.
   const out = join(mkdtempSync(join(tmpdir(), "bwrap-argv-")), "argv");
@@ -25,7 +25,7 @@ const sandboxArgv = async (home: string, env: Record<string, string>, work = joi
   chmodSync(join(bin, "bwrap"), 0o755);
   mkdirSync(work, { recursive: true });
   const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "true"], { cwd: work, env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
-  expect({ code: await child.exited, err: await new Response(child.stderr).text() }).toEqual({ code: 0, err: "" });
+  expect({ code: await child.exited, err: await new Response(child.stderr).text() }).toEqual({ code: 0, err });
   return readFileSync(out, "utf8").split("\n");
 };
 
@@ -227,7 +227,7 @@ test("~/.dori/secrets is hidden after every read-write bind, even with no ~/.dor
 });
 
 test("~/.dori is the host's, read-only, with the state dir hidden; every read-write mount in the runner dir has its mount point created before that tmpfs turns read-only", async () => {
-  const home = join(tempDir(), "home");
+  const home = join(realpathSync(tempDir()), "home");
   const dori = join(home, ".dori"), runner = join(dori, "runner");
   mkdirSync(join(dori, "state"), { recursive: true });
 
@@ -530,6 +530,14 @@ const macHome = () => {
   return { root, home, runner, wt, token: join(runner, "briefs", "lane-a.2.token") };
 };
 
+test("macOS refuses review lanes before running a command or printing an explain table", async () => {
+  const { root, home, wt } = macHome();
+  for (const arg of ["--explain", "true"]) {
+    const result = await runMacos(home, wt, [arg], { DORI_LANE_KEY: "lane-a", LANE_SANDBOX_PROFILE: "review" }, join(root, "unused-sandbox-exec"));
+    expect({ arg, ...result }).toMatchObject({ arg, code: 2, out: "", err: expect.stringContaining("not supported on macOS") });
+  }
+});
+
 test("macOS: a lane may write under $HOME but not what the host runs, and cannot read ~/.dori/env, ssh keys or another lane's token", async () => {
   const { home, runner, wt, token } = macHome();
   mkdirSync(join(home, ".config", "gh"), { recursive: true });
@@ -661,9 +669,11 @@ test("macOS: the credential stores under $HOME (cloud, kube, gpg, docker and git
 test("both templates carry the shared credential list as rendered, the same set doctor probes, and Linux hides each listed store", async () => {
   const credentials = (template: string) => new Set(/^CREDENTIALS="([^"]*)"/m.exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean));
   const doctorDeny = new Set(SENSITIVE);
+  const rootCredentials = (template: string) => /^ROOT_CREDENTIALS="([^"]*)"/m.exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean);
   for (const template of [LANE_SANDBOX_TEMPLATE, LANE_SANDBOX_MACOS_TEMPLATE]) {
     expect(readFileSync(template, "utf8")).toBe(laneSandboxScript(template));
     expect(credentials(template)).toEqual(doctorDeny);
+    expect(rootCredentials(template)).toEqual(["env", "secrets", "state", "lane-sandbox-hide", "gateway-locks", "data", "backup"]);
   }
   // Cloudflare's CLI login and tunnel credentials are on the shared list; the macOS browser stores, whose paths hold spaces, are the macOS template's own list.
   for (const p of [".config/cloudflare", ".cloudflared"]) expect(doctorDeny).toContain(p);
@@ -852,8 +862,9 @@ test("a granted lane gets its runner's write grants read-write and read grants r
   const cwd = argv.findLastIndex((a, i) => a === "--bind" && argv[i + 1] === join(home, "work"));
   expect(rw).toBeGreaterThan(-1);
   expect(ro).toBeGreaterThan(-1);
-  // A read grant above a writable path must not shadow it: the read-write re-binds, grants and cwd come after it.
-  const out = join(home, ".dori", "runner", "briefs", "lane-a.out");
+  // A read grant above a writable path must not shadow it: the read-write re-binds, grants and cwd come after it. With
+  // no ~/.dori the root is ~/.toodo.
+  const out = join(home, ".toodo", "runner", "briefs", "lane-a.out");
   expect(ro).toBeLessThan(argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === out));
   expect(rw).toBeGreaterThan(ro);
   expect(cwd).toBeGreaterThan(ro);
@@ -965,15 +976,20 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   const base = realpathSync(process.env.TMPDIR ?? "/tmp");
   const parent = base === "/tmp" || base.startsWith("/tmp/") ? join(homedir(), ".cache") : base;
   mkdirSync(parent, { recursive: true });
-  const root = realpathSync(mkdtempSync(join(parent, "dori-explain-")));
-  dirs.push(root);
-  const home = join(root, "home");
-  const R = join(home, ".dori", "runner");
-  const runs = join(root, "runs"), repos = join(root, "repos"), worktrees = join(root, "worktrees");
+  const fixture = realpathSync(mkdtempSync(join(parent, "dori-explain-")));
+  dirs.push(fixture);
+  const home = join(fixture, "home");
+  const root = join(home, ".dori");
+  const R = join(root, "runner");
+  const runs = join(fixture, "runs"), repos = join(fixture, "repos"), worktrees = join(fixture, "worktrees");
   for (const d of [runs, join(repos, "app", ".git", "hooks"), worktrees, join(R, "briefs", "lane-a.files"), join(R, "sock", "lane.d")]) mkdirSync(d, { recursive: true });
   // The read-write caches a lane gets, so each -try bind of them is listed.
   for (const d of [".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git"]) mkdirSync(join(home, d), { recursive: true });
-  const secrets = [...CREDENTIAL_DENY, ".ssh/id_ed25519", ".dori/runner/briefs/x.1.token", ".dori/runner/briefs/x.md"];
+  const secrets = [
+    ...CREDENTIAL_DENY, ".dori/env", ".dori/secrets", ".dori/state", ".dori/lane-sandbox-hide",
+    ".dori/gateway-locks", ".dori/data", ".dori/backup", ".ssh/id_ed25519",
+    ".dori/runner/briefs/x.1.token", ".dori/runner/briefs/x.md",
+  ];
   for (const p of secrets) {
     mkdirSync(join(home, p, ".."), { recursive: true });
     writeFileSync(join(home, p), p.endsWith("lane-sandbox-hide") ? "# nothing extra\n" : "secret\n");
@@ -1003,8 +1019,8 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   // No row names another lane's token or brief, so nothing re-exposes it.
   expect(table.filter((r) => r.path.startsWith(join(R, "briefs")) && !r.path.startsWith(join(R, "briefs", "lane-a.")))).toEqual([]);
   // The writable set, pinned: a new read-write bind (or a lost one) changes it. Each existing top-level entry of $HOME is
-  // read-write too, but the host-run files, ~/.ssh and ~/.dori are not among them, and nothing hidden is writable. In
-  // ~/.dori the work dirs (heavy, research) are writable.
+  // read-write too, but the host-run files, ~/.ssh and the Toodo root are not among them. Nothing hidden is writable,
+  // and the root's work dirs (heavy, research) are writable.
   const writable = table.filter((r) => r.mode === "rw" && verdict(r.path) === "rw");
   const topLevel = writable.filter((r) => dirname(r.path) === home).map((r) => basename(r.path));
   for (const n of [".zshrc", ".gitconfig", ".ssh", ".dori", ".bashrc"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: false });
@@ -1012,7 +1028,7 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   expect(writable.filter((r) => dirname(r.path) !== home).map((r) => r.path).sort()).toEqual([
     "/tmp",
     join(home, ".bun", "install", "cache"), join(home, ".cargo", "git"), join(home, ".cargo", "registry"),
-    join(home, ".dori", "heavy"), join(home, ".dori", "research"), join(R, "briefs", "lane-a.out"), join(repos, "app", ".git"), runs, worktrees,
+    join(root, "heavy"), join(root, "research"), join(R, "briefs", "lane-a.out"), join(repos, "app", ".git"), runs, worktrees,
   ].sort());
   // /data holds the compatibility links of the home move: read-only, so a lane cannot remove or repoint one.
   if (existsSync("/data")) expect(verdict("/data")).toBe("ro");
@@ -1101,3 +1117,151 @@ test("macOS: --explain lists every path the profile names, each with the access 
     }
   }
 });
+
+/**
+ * A Toodo root at `root`, after the move (the layout marker): something in each store no lane may read, the config, a
+ * hook, the lead's dir, a clone, the work dirs and two lanes' runner entries.
+ */
+const plantRoot = (root: string): void => {
+  for (const d of ["secrets", "state/review-inputs", "data", "backup/pre-migrate-1", "gateway-locks", "hooks", "dori", "repos/app/.git", "research", "heavy", "runner/bin", "runner/sock/lane.d", "runner/briefs/lane-a.files", "runner/lanes/lane-a", "runner/lanes/lane-b"]) mkdirSync(join(root, d), { recursive: true });
+  for (const f of ["env", "secrets/s", "state/s", "state/review-inputs/x", "data/toodo.db", "data/web-token", "backup/pre-migrate-1/config.json", "gateway-locks/l", "config.json", "hooks/h", "dori/notes.md", "repos/app/README", "runner/briefs/lane-b.md"]) writeFileSync(join(root, f), "secret\n");
+  writeFileSync(join(root, "lane-sandbox-hide"), "# nothing extra\n");
+  writeFileSync(join(root, ".layout"), "");
+};
+
+/** The access a lane of the Linux template's --explain table has at each of `paths` under `root`, the last row at or above it winning. */
+const linuxVerdicts = async (home: string, cwd: string, env: Record<string, string>, root: string, paths: readonly string[]) => {
+  const child = Bun.spawn(["bash", LANE_SANDBOX_TEMPLATE, "--explain"], { cwd, env: { PATH: process.env.PATH ?? "", HOME: home, ...env }, stdout: "pipe", stderr: "pipe" });
+  const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect({ code, err }).toEqual({ code: 0, err: "" });
+  const table = explainRows(out).map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));
+  const verdict = (p: string) => table.findLast((r) => p === r.path || p.startsWith(`${r.path}/`))?.mode;
+  return Object.fromEntries(paths.map((p) => [p, verdict(p === "" ? root : join(root, p))]));
+};
+
+/** What a lane may do in a root planted by plantRoot, as linuxVerdicts reports it: the cwd-less lane lane-a's view. */
+const ROOT_VERDICTS = {
+  // The stores no lane reads, and the other lane's runner entries.
+  "env": "hide", "secrets/s": "hide", "state/s": "hide", "data/toodo.db": "hide", "data/web-token": "hide", "backup/pre-migrate-1/config.json": "hide",
+  "lane-sandbox-hide": "hide", "gateway-locks/l": "hide", "runner/briefs/lane-b.md": "hide", "runner/lanes/lane-b": "hide",
+  // Read-only: the root itself (no new entry), its config and hooks, the lead's dir, a clone's working tree, the review inputs.
+  "": "ro", "x": "ro", "config.json": "ro", "hooks/h": "ro", "dori/notes.md": "ro", "repos/app/README": "ro", "state/review-inputs/x": "ro", "runner/bin": "ro",
+  // Writable: the work dirs and this lane's own runner entries.
+  "research/x": "rw", "heavy/x": "rw", "runner/briefs/lane-a.out": "rw", "runner/lanes/lane-a/x": "rw",
+} as const;
+
+test("the Toodo root is read-only but for its work dirs and the lane's own runner entries, and its stores are hidden, with TOODO_HOME outside $HOME", async () => {
+  const base = realpathSync(tempDir());
+  const home = join(base, "home"), root = join(base, "srv", "toodo");
+  plantRoot(root);
+  mkdirSync(home, { recursive: true });
+  const cwd = join(root, "runner", "lanes", "lane-a");
+
+  expect(await linuxVerdicts(home, cwd, { DORI_LANE_KEY: "lane-a", TOODO_HOME: root }, root, Object.keys(ROOT_VERDICTS))).toEqual(ROOT_VERDICTS);
+  // Nothing is made under $HOME for a root elsewhere.
+  expect(existsSync(join(home, ".dori"))).toBe(false);
+  expect(existsSync(join(home, ".toodo"))).toBe(false);
+
+  // A review lane writes only its findings: the work dirs and its own cwd are read-only too.
+  const review = await linuxVerdicts(home, cwd, { DORI_LANE_KEY: "lane-a", TOODO_HOME: root, LANE_SANDBOX_PROFILE: "review" }, root, Object.keys(ROOT_VERDICTS));
+  expect(review).toEqual({ ...ROOT_VERDICTS, "research/x": "ro", "heavy/x": "ro", "runner/lanes/lane-a/x": "ro" });
+});
+
+test("after the move (~/.dori a link to ~/.toodo) a cwd-less lane started through the link writes its own runner dir, and every root rule holds at the root's real path", async () => {
+  const home = join(realpathSync(tempDir()), "home");
+  const root = join(home, ".toodo");
+  plantRoot(root);
+  symlinkSync(".toodo", join(home, ".dori"));
+  const cwd = join(home, ".dori", "runner", "lanes", "lane-a");
+
+  expect(await linuxVerdicts(home, cwd, { DORI_LANE_KEY: "lane-a" }, root, Object.keys(ROOT_VERDICTS))).toEqual(ROOT_VERDICTS);
+  const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" }, cwd);
+  // The link stays a link in the read-only $HOME: nothing is bound at it, and the lane starts in the real path.
+  expect(argv.filter((a) => a === join(home, ".dori") || a.startsWith(`${join(home, ".dori")}/`))).toEqual([]);
+  expect(argv[argv.indexOf("--chdir") + 1]).toBe(join(root, "runner", "lanes", "lane-a"));
+});
+
+test("a root under a read-write top-level entry of $HOME (TOODO_HOME=~/work/toodo) is read-only again, and the rest of that entry stays writable", async () => {
+  const home = join(realpathSync(tempDir()), "home");
+  const root = join(home, "work", "toodo");
+  plantRoot(root);
+  mkdirSync(join(home, "work", "other"), { recursive: true });
+
+  const got = await linuxVerdicts(home, join(home, "work", "other"), { DORI_LANE_KEY: "lane-a", TOODO_HOME: root }, home, ["work/other/x", "work/toodo", "work/toodo/x", "work/toodo/config.json", "work/toodo/research/x", "work/toodo/env"]);
+  expect(got).toEqual({ "work/other/x": "rw", "work/toodo": "ro", "work/toodo/x": "ro", "work/toodo/config.json": "ro", "work/toodo/research/x": "rw", "work/toodo/env": "hide" });
+});
+
+/** Runs git with an identity of its own, failing the test on a non-zero exit. */
+const git = (...args: string[]): void => {
+  expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], { stdout: "ignore", stderr: "pipe" }).exitCode).toBe(0);
+};
+
+test("a cwd's git dir in the Toodo root is bound read-write only when it is a clone's .git under repos/; one elsewhere in the root stays read-only with a warning", async () => {
+  const home = join(realpathSync(tempDir()), "home");
+  const root = join(home, ".toodo");
+  plantRoot(root);
+  rmSync(join(root, "repos", "app"), { recursive: true });
+  git("init", "-q", join(root, "repos", "app"));
+  git("-C", join(root, "repos", "app"), "commit", "-q", "--allow-empty", "-m", "init");
+  git("-C", join(root, "repos", "app"), "worktree", "add", "-q", join(root, "worktree", "app-lane-a"));
+  // A repo made in the lead's dir, with a worktree outside the root: its git dir is the root's own.
+  git("init", "-q", join(root, "dori"));
+  git("-C", join(root, "dori"), "commit", "-q", "--allow-empty", "-m", "init");
+  git("-C", join(root, "dori"), "worktree", "add", "-q", join(home, "elsewhere"));
+
+  const ok = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" }, join(root, "worktree", "app-lane-a"));
+  expect(ok.findIndex((a, i) => a === "--bind" && ok[i + 1] === join(root, "repos", "app", ".git"))).toBeGreaterThan(-1);
+
+  const gitDir = join(root, "dori", ".git");
+  const refused = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" }, join(home, "elsewhere"), `lane-sandbox: warning: the cwd's git dir ${gitDir} is the Toodo root's or holds a protected directory; not binding it rw\n`);
+  expect(refused.findIndex((a, i) => a === "--bind" && refused[i + 1] === gitDir)).toBe(-1);
+  const rows = mountTable(refused).map((l) => ({ mode: l.slice(0, l.indexOf(" ")), path: l.slice(l.indexOf(" ") + 1) }));
+  expect(rows.findLast((r) => gitDir === r.path || gitDir.startsWith(`${r.path}/`))?.mode).toBe("ro");
+});
+
+test("macOS: the Toodo root is refused for writes but for its work dirs and the lane's own runner entries, its stores for reads too, and the move's links can be neither removed nor repointed", async () => {
+  const { home, wt } = macHome();
+  // After the move: the root at ~/.toodo, ~/.dori a link to it, ~/work/repos a link into it.
+  const root = join(home, ".toodo");
+  plantRoot(root);
+  rmSync(join(home, ".dori"), { recursive: true });
+  symlinkSync(".toodo", join(home, ".dori"));
+  mkdirSync(join(home, "work", "other"), { recursive: true });
+  symlinkSync(join(root, "repos"), join(home, "work", "repos"));
+  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a" });
+  const read = (p: string) => allows(sb, "file-read-data", p);
+  const write = (p: string) => allows(sb, "file-write-data", p);
+
+  for (const no of ["env", "secrets/s", "state/s", "data/toodo.db", "data/web-token", "backup/pre-migrate-1/config.json", "lane-sandbox-hide", "gateway-locks/l", "runner/briefs/lane-b.md"]) {
+    expect({ no, read: read(join(root, no)), write: write(join(root, no)) }).toEqual({ no, read: false, write: false });
+  }
+  for (const ok of ["config.json", "hooks/h", "dori/notes.md", "state/review-inputs/x"]) expect({ ok, read: read(join(root, ok)) }).toEqual({ ok, read: true });
+  for (const no of [root, join(root, "x"), join(root, "config.json"), join(root, "hooks", "h"), join(root, "dori", "x"), join(root, "repos", "app", "README"), join(home, ".dori"), join(home, "work"), join(home, "work", "repos")]) {
+    expect({ no, write: write(no) }).toEqual({ no, write: false });
+  }
+  for (const ok of [join(root, "research", "x"), join(root, "heavy", "x"), join(root, "runner", "briefs", "lane-a.out", "x"), join(home, "work", "other", "x"), join(home, "Documents", "x")]) {
+    expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
+  }
+
+  // TOODO_HOME outside $HOME: the same rules at that root, and no ~/.dori is needed.
+  const elsewhere = join(dirname(home), "srv", "toodo");
+  plantRoot(elsewhere);
+  const out = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", TOODO_HOME: elsewhere });
+  expect({ env: allows(out, "file-read-data", join(elsewhere, "env")), x: allows(out, "file-write-data", join(elsewhere, "x")), research: allows(out, "file-write-data", join(elsewhere, "research", "x")) }).toEqual({ env: false, x: false, research: true });
+}, 30_000);
+
+test("macOS: a cwd's git dir elsewhere in the Toodo root than a clone's .git under repos/ is not made writable, with a warning", async () => {
+  const { home } = macHome();
+  const root = join(home, ".toodo");
+  plantRoot(root);
+  rmSync(join(home, ".dori"), { recursive: true });
+  symlinkSync(".toodo", join(home, ".dori"));
+  git("init", "-q", join(root, "dori"));
+  git("-C", join(root, "dori"), "commit", "-q", "--allow-empty", "-m", "init");
+  git("-C", join(root, "dori"), "worktree", "add", "-q", join(home, "elsewhere"));
+  const sb = await seatbelt(home, join(home, "elsewhere"), { DORI_LANE_KEY: "lane-a" });
+
+  expect(sb.err).toBe(`lane-sandbox: warning: the cwd's git dir ${join(root, "dori", ".git")} is the Toodo root's or holds a protected directory; not making it writable\n`);
+  expect(allows(sb, "file-write-data", join(root, "dori", ".git", "config"))).toBe(false);
+  expect(allows(sb, "file-write-data", join(home, "elsewhere", "x"))).toBe(true);
+}, 30_000);

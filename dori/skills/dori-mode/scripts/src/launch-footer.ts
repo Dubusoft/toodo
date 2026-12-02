@@ -50,7 +50,19 @@ const worktreeLine = (root: string, key: string): string =>
  * host (templates/lane-sandbox.sh and lane-sandbox-macos.sh); a lane without a sandbox is told it has none.
  */
 const sandboxLine = (lane: Pick<Lane, "sandbox">): string => lane.sandbox
-  ? "- Sandbox permissions: writable = the cwd and its git dir, DORI_LANE_OUT, the runner's worktree root and each .git under its repos root (hooks stay read-only), TMPDIR, /tmp, ~/.omo, ~/.cache and the package caches, ~/.dori's work dirs (research and heavy among them), plus write grants. Read-only = the system, the rest of $HOME, ~/.dori itself and what dori runs or trusts in it (runner, bin, src, config.json, ops, lead, lane-attachments), the brief and briefs/<key>.files, ~/.ssh known_hosts and config, ~/.config/git and gh's config without its hosts.yml login, plus read grants. Hidden = ~/.dori/runner but the lane's own entries (other lanes' briefs and tokens, the control sockets), ~/.dori/env, secrets, state, lane-sandbox-hide and gateway-locks, gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch), the rest of ~/.ssh and ~/.config, credential stores (cloud, kube, gpg, keyrings, docker, git and registry logins, browser and chat app profiles, shell history), docker sockets, herdr-core's (hc) control sockets and state dir and every path or glob in the host's ~/.dori/lane-sandbox-hide, applied after the cwd and grants so neither re-opens them on Linux. On macOS a hidden path is refused for reads (EPERM) after every grant but its name still lists, and only the lane-sandbox-hide entries and ~/.dori/secrets are refused for writes after the grants too, so a write grant or cwd covering another hidden path makes it writable (still unreadable). The exact table is what `lane-sandbox --explain` prints on the host."
+  ? "- Sandbox permissions: writable = the cwd and its git dir, DORI_LANE_OUT, "
+    + "the runner's worktree root and each .git under its repos root (hooks stay read-only), TMPDIR, /tmp, ~/.omo, "
+    + "~/.cache and the package caches, the Toodo root's work dirs (research and heavy), plus write grants. "
+    + "Read-only = the system, the rest of $HOME, the Toodo root (TOODO_HOME if set, otherwise ~/.toodo or legacy ~/.dori) "
+    + "apart from writable or hidden exceptions, the brief and briefs/<key>.files, ~/.ssh known_hosts and config, "
+    + "~/.config/git and gh's config without its hosts.yml login, plus read grants. "
+    + "Hidden = the root's runner dir except the lane's own entries, and the root's env, secrets, state, lane-sandbox-hide, "
+    + "gateway-locks, data and backup; gh's hosts.yml login and ~/.npmrc (GitHub and registry tokens arrive in the lane environment at launch); "
+    + "the rest of ~/.ssh and ~/.config; credential stores (cloud, kube, gpg, keyrings, docker, git and registry logins, "
+    + "browser and chat app profiles, shell history); docker sockets; herdr-core's (hc) control sockets and state dir; "
+    + "and every path or glob in the root's lane-sandbox-hide. On Linux the hides apply after the cwd and grants. "
+    + "On macOS hidden paths can still list by name, but their contents are refused; the credential stores and hide-list paths "
+    + "are also protected from writes after grants. This describes the general profile; `lane-sandbox --explain` prints the exact table on the host."
   : "- Sandbox permissions: none. This lane runs without a lane sandbox, so only omo's own path rules bound it.";
 
 /** The footer line naming a lane's path grants; the paths themselves live in its runner's runner-config.json. */

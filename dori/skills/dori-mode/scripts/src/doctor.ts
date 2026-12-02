@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -24,14 +24,14 @@ import { type Clock, realClock, type Runner, run } from "./run.ts";
 import { LEGACY_PRESENCE, unitState } from "./status.ts";
 import { openOperations } from "./operations.ts";
 import { checkRunnerDir, defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
-import { resolveToodoHome, ToodoHomeRefused } from "../../../../../server/src/home/root.ts";
+import { canonicalPath, resolveToodoHome, ToodoHomeRefused } from "../../../../../server/src/home/root.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
 import { RESTART_CIRCUIT_MAX, RESTART_CIRCUIT_WINDOW_MS } from "./runner/liveness.ts";
 import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
 import { LABEL_PATTERN, MIN_PROTO, PROTO } from "./runner/protocol.ts";
-import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript } from "./lane-sandbox-install.ts";
+import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, type SecretEntry } from "./secret-store.ts";
 
@@ -135,9 +135,28 @@ const sandbox = async (d: Pick<DoctorDeps, "home" | "run" | "platform" | "which"
 
 /**
  * Paths under $HOME the exposure probe checks: the credential stores the lane sandbox templates hide (CREDENTIAL_DENY)
- * and ~/.ssh private keys (id_*) added from the host's ~/.ssh.
+ * and ~/.ssh private keys (id_*) added from the host's ~/.ssh. Those in the Toodo root (ROOT_DENY) are probed under
+ * each of rootDirs.
  */
 export const SENSITIVE: readonly string[] = CREDENTIAL_DENY;
+
+/**
+ * Where the lane sandbox templates hide ROOT_DENY: the Toodo root this host resolves, and a ~/.dori left as a directory
+ * of its own beside a root elsewhere. A root the resolver refuses is left to the toodo root check, and ~/.dori stands in
+ * for it.
+ */
+const rootDirs = (d: Pick<DoctorDeps, "home" | "env">): string[] => {
+  const env = d.env ?? process.env;
+  const legacy = join(d.home, ".dori");
+  let root = legacy;
+  try {
+    root = resolveToodoHome(d.home, (name) => env[name]).root;
+  } catch (e) {
+    if (!(e instanceof ToodoHomeRefused)) throw e;
+  }
+  const own = lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() === true && realpathSync(legacy) !== canonicalPath(root);
+  return own ? [root, legacy] : [root];
+};
 /** The existing paths a glob entry (* ? [...], as the lane sandbox templates expand it) matches, dotfiles included; a plain path as is. */
 const globMatches = (p: string): string[] => {
   const parts = p.split("/");
@@ -155,10 +174,11 @@ const PROBE = 'for p do if [ -d "$p" ]; then [ -n "$(ls -A "$p" 2>/dev/null)" ] 
 
 /**
  * Which sensitive host paths a lane can read, measured by running a probe through the installed wrapper as a lane
- * (DORI_LANE_KEY set, cwd /): the credential stores above, ~/.ssh private keys and each path in ~/.dori/lane-sandbox-hide.
+ * (DORI_LANE_KEY set, cwd /): the credential stores above, ~/.ssh private keys, the root's ROOT_DENY stores and
+ * each path in the Toodo root's lane-sandbox-hide.
  * Only paths with content on the host are probed. The runner's worktree and repos roots are not part of the probe.
  */
-const exposure = async (d: Pick<DoctorDeps, "home" | "run">, installed: string): Promise<Check> => {
+const exposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed: string): Promise<Check> => {
   const nonEmpty = (p: string): boolean => {
     try {
       return statSync(p).isDirectory() ? readdirSync(p).length > 0 : statSync(p).size > 0;
@@ -172,16 +192,18 @@ const exposure = async (d: Pick<DoctorDeps, "home" | "run">, installed: string):
   } catch {
     // no ~/.ssh on this host
   }
-  const hidePath = join(d.home, ".dori", "lane-sandbox-hide");
+  const roots = rootDirs(d);
+  const hidePath = join(roots[0] as string, "lane-sandbox-hide");
   const hidden = existsSync(hidePath) ? readFileSync(hidePath, "utf8").split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : [];
-  const candidates = [...new Set([...SENSITIVE, ...keys].map((p) => join(d.home, p)).concat(hidden).flatMap(globMatches))].filter(nonEmpty);
+  const inRoots = roots.flatMap((root) => ROOT_DENY.map((p) => join(root, p)));
+  const candidates = [...new Set([...SENSITIVE, ...keys].map((p) => join(d.home, p)).concat(inRoots, hidden).flatMap(globMatches))].filter(nonEmpty);
   if (candidates.length === 0) return ok("lane exposure", "none of the known credential stores exist on this host");
   const probe = await asProbeLane(d, installed, [], ["/bin/sh", "-c", PROBE, "lane-exposure", ...candidates]);
   if (probe.code !== 0) return warn("lane exposure", `could not probe what a lane can read (${probe.err.trim() || `exit ${probe.code}`})`, "run dori doctor again once the lane sandbox check passes");
   const seen = new Set(probe.out.split(/\r?\n/).filter(Boolean));
   const home = (p: string) => (p.startsWith(`${d.home}/`) ? `~/${p.slice(d.home.length + 1)}` : p);
   const readable = candidates.filter((p) => seen.has(p));
-  if (readable.length) return warn("lane exposure", `a lane can read ${readable.map(home).join(", ")}`, "dori update installs the current wrapper; list any other path in ~/.dori/lane-sandbox-hide");
+  if (readable.length) return warn("lane exposure", `a lane can read ${readable.map(home).join(", ")}`, `dori update installs the current wrapper; list any other path in ${home(hidePath)}`);
   return ok("lane exposure", `${candidates.length} sensitive path(s) checked, none readable in a lane`);
 };
 
@@ -261,20 +283,26 @@ const hcExposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed
  * known too.
  */
 const KNOWN_HOME_ENTRIES: ReadonlySet<string> = new Set([
-  ".dori", ".ssh", ".config", ".local", ".cache", ".omo", ".lane-tmp", ".bsk", ".npm", ".npm-global", ".bun", ".cargo", ".rustup", ".nvm",
+  ".dori", ".toodo", ".ssh", ".config", ".local", ".cache", ".omo", ".lane-tmp", ".bsk", ".npm", ".npm-global", ".bun", ".cargo", ".rustup", ".nvm",
   ".gitconfig", ".npmrc", ".profile", ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".zshrc", ".zshenv", ".zprofile",
   ".zlogin", ".zlogout", ".oh-my-zsh", ".fzf", ".fzf.bash", ".fzf.zsh", ".inputrc", ".tmux.conf", ".vim", ".vimrc", ".viminfo",
   ".hushlogin", ".sudo_as_admin_successful", ".selected_editor", ".wget-hsts", ".motd_shown", ".landscape",
 ]);
-/** What dori itself keeps directly in ~/.dori; its credential stores (CREDENTIAL_DENY) are known too. */
-const KNOWN_DORI_ENTRIES: ReadonlySet<string> = new Set(["runner", "heavy", "lead", "research", "config.json", "src", "bin", "dori-boot-prep.sh", "freshness.log"]);
+/**
+ * What dori itself keeps directly in the Toodo root, under the names from before and after the move; its credential
+ * stores (ROOT_DENY) are known too.
+ */
+const KNOWN_DORI_ENTRIES: ReadonlySet<string> = new Set([
+  "runner", "heavy", "research", "config.json", "src", "bin", "dori-boot-prep.sh", "freshness.log", "hooks", "ops", "lane-attachments",
+  "lead-checks", "lead", "dori", "worktrees", "worktree", "repos", ".layout",
+]);
 
 /**
- * Entries a lane can read that nobody has looked at: a $HOME dot entry or a ~/.dori entry outside the known sets above
- * and not in ~/.dori/lane-sandbox-hide. A lane can read $HOME and ~/.dori, so a new tool's credential file there is
- * readable until it is hidden. Only hosts with a lane sandbox (Linux, macOS) are checked.
+ * Entries a lane can read that nobody has looked at: a $HOME dot entry or an entry of the Toodo root outside the known
+ * sets above and not in the root's lane-sandbox-hide. A lane can read $HOME and the root, so a new tool's credential
+ * file there is readable until it is hidden. Only hosts with a lane sandbox (Linux, macOS) are checked.
  */
-const homeEntries = (d: Pick<DoctorDeps, "home" | "platform">): Check[] => {
+const homeEntries = (d: Pick<DoctorDeps, "home" | "platform" | "env">): Check[] => {
   const platform = d.platform ?? process.platform;
   if (platform !== "linux" && platform !== "darwin") return [];
   const list = (dir: string): string[] => {
@@ -284,16 +312,18 @@ const homeEntries = (d: Pick<DoctorDeps, "home" | "platform">): Check[] => {
       return [];
     }
   };
-  const hidePath = join(d.home, ".dori", "lane-sandbox-hide");
+  const root = rootDirs(d)[0] as string;
+  const shown = (p: string) => (p.startsWith(`${d.home}/`) ? `~/${p.slice(d.home.length + 1)}` : p);
+  const hidePath = join(root, "lane-sandbox-hide");
   const hidden = new Set(existsSync(hidePath) ? readFileSync(hidePath, "utf8").split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : []);
   const homeKnown = new Set([...KNOWN_HOME_ENTRIES, ...CREDENTIAL_DENY.map((p) => p.split("/")[0] as string)]);
-  const doriKnown = new Set([...KNOWN_DORI_ENTRIES, ...CREDENTIAL_DENY.filter((p) => p.startsWith(".dori/")).map((p) => p.slice(".dori/".length))]);
+  const doriKnown = new Set([...KNOWN_DORI_ENTRIES, ...ROOT_DENY]);
   const unknown = [
-    ...list(d.home).filter((n) => n.startsWith(".") && !homeKnown.has(n)).map((n) => [`~/${n}`, join(d.home, n)] as const),
-    ...list(join(d.home, ".dori")).filter((n) => !doriKnown.has(n)).map((n) => [`~/.dori/${n}`, join(d.home, ".dori", n)] as const),
-  ].filter(([, path]) => !hidden.has(path)).map(([shown]) => shown).sort();
-  if (unknown.length) return [warn("lane home entries", `a lane can read ${unknown.join(", ")}, which dori does not know; check that none holds a credential`, "list each one that does in ~/.dori/lane-sandbox-hide")];
-  return [ok("lane home entries", "every $HOME dot entry and ~/.dori entry is known or hidden")];
+    ...list(d.home).filter((n) => n.startsWith(".") && !homeKnown.has(n)).map((n) => join(d.home, n)),
+    ...list(root).filter((n) => !doriKnown.has(n)).map((n) => join(root, n)),
+  ].filter((path) => !hidden.has(path)).map(shown).sort();
+  if (unknown.length) return [warn("lane home entries", `a lane can read ${unknown.join(", ")}, which dori does not know; check that none holds a credential`, `list each one that does in ${shown(hidePath)}`)];
+  return [ok("lane home entries", `every $HOME dot entry and ${shown(root)} entry is known or hidden`)];
 };
 
 /**
