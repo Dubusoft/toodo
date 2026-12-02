@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { bytes, checkLaneFilesBody, compare, fileSize, hash, invalidFiles, LaneFileError, limit, portableComponent, portablePath, totalSize, treeDigest, validateFileKey, validateLaneTree } from "../lane-file-contract.ts";
+import { RUNNER_LANE_CLI } from "../launch-footer.ts";
 import { ensureRunnerSubdir, writeRunnerFile } from "./fs-safety.ts";
 import { currentUserSid, evaluateSddl, readSddl } from "./win-acl.ts";
 import type { LaneBriefFiles, LaneFile, LaneFileRun, LaneFileTree, LaneOutputFiles, RunnerEventBodies } from "./protocol.ts";
@@ -208,7 +209,7 @@ export const captureOutput = (runnerDir: string, key: string, run: LaneFileRun, 
     const tree = { directories, files };
     validateLaneTree(key, tree, true, true);
     if (run.requiredReport && files.length === 0) throw new LaneFileError("LANE_REPORT_REQUIRED", key,
-      `DORI_LANE_OUT is empty; write your report to ${JSON.stringify(join(root, "report.md"))}, then run ${remote ? "~/.dori/runner/bin/dori" : "dori"} report ${key} done --text "<one line>" --evidence "<summary>"`);
+      `DORI_LANE_OUT is empty; write your report to ${JSON.stringify(join(root, "report.md"))}, then run ${remote ? RUNNER_LANE_CLI : "dori"} report ${key} done --text "<one line>" --evidence "<summary>"`);
     return tree;
   } catch (error) {
     if (error instanceof LaneFileError) throw error;

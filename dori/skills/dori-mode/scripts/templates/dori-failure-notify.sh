@@ -8,7 +8,7 @@ unit="${1:-unknown unit}"
 cfg="${DORI_CONFIG:-{{CONFIG}}}"
 state="$(jq -r '.stateDir // empty' "$cfg" 2>/dev/null)"
 case "$state" in
-  ""|"~") state="$HOME/.dori/state" ;;
+  ""|"~") state="$(dirname "$cfg")/state" ;; # the config sits in the Toodo root
   "~/"*) state="$HOME/${state#"~/"}" ;;
 esac
 disk="$(df -Pk "$state" 2>/dev/null | awk 'NR==2 { printf "%.1f GB free", $4 / 1048576 }')"

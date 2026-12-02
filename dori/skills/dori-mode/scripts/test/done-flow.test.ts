@@ -114,7 +114,7 @@ test("a remote lane on its runner is told where to read the reasons with the run
   const remote: Lane = { ...lane, key: "remote-lane", machine: "box", runner: "box", reportVia: "cli" };
   await at(T0).registry.write(remote);
   await objectDone(at(T0), remote, ["tests red"]);
-  expect(sent(world).at(-1)).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.dori/runner/bin/dori lane status remote-lane, keep working, and claim again when fixed. Confirm you got this message: ~/.dori/runner/bin/dori report ack not-done-remote-lane-1767268800000");
+  expect(sent(world).at(-1)).toBe("[LEAD] not done: the Done check of remote-lane did not pass; the lead has the reasons. Read them with ~/.toodo/runner/bin/dori lane status remote-lane, keep working, and claim again when fixed. Confirm you got this message: ~/.toodo/runner/bin/dori report ack not-done-remote-lane-1767268800000");
 });
 
 test("a done claim records the lane's open same-repo PRs at their live head SHA, never a fork PR, and nothing for a failed read", async () => {

@@ -11,7 +11,7 @@ import { splitDone } from "./signals.ts";
  */
 /** The `dori` a lane runs: the runner's lane-mode CLI on a worker (installed by `dori runner install`), else the `dori` on PATH. */
 export const laneCli = (lane: Pick<Lane, "machine">): string => (lane.machine ? RUNNER_LANE_CLI : "dori");
-export const RUNNER_LANE_CLI = "~/.dori/runner/bin/dori";
+export const RUNNER_LANE_CLI = "~/.toodo/runner/bin/dori";
 
 /** Whether a `Done =` line names a `merged <repo>#N` signal (the PR the supervisor merges after the claim). */
 const hasMergedSignal = (done: string): boolean => splitDone(done).some((part) => /^merged\s/i.test(part.trim()));
@@ -92,7 +92,7 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(lane.fileRun?.requiredReport ? ["- This lane declares deliverable: report. Write at least one regular report file in DORI_LANE_OUT before claiming done."] : []),
   ...(lane.machine
     ? [
-      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret run (alias host) and toodo get|search|guidelines, and only for this lane's key.`,
+      `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret run (alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
       `- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`,
     ]
     : [

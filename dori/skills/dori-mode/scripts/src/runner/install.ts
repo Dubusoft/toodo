@@ -17,6 +17,7 @@ import { HC_CORE_UNIT, HC_CORE_UNIT_TEMPLATE, HC_INSTALL_URL, HC_LAUNCHD_LABEL, 
 import { HC_PANE_PREFIX } from "../runtime/types.ts";
 import { OMO_INSTALL_URL, OMO_WINDOWS_INSTALL_URL } from "../tool-jobs.ts";
 import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
+import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home/root.ts";
 
 /**
  * Installs or upgrades the runner on a remote Linux or macOS machine over ssh, as design 3.2 and 5.4 lay out. The ssh
@@ -29,20 +30,23 @@ import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
  * sends `enroll.ok` on stdin in a second pass, which pins the key and starts the service. No network listener or
  * running supervisor is needed for enrollment. Reinstalls with an already pinned key need only one pass.
  *
- * On both systems the script writes the bundle to `~/.dori/runner/bin/dori.js` through a temporary file and `mv`, the
- * `~/.dori/runner/bin/dori` wrapper that runs it with an absolute bun, creates `~/.dori/runner/evidence` (or tightens an
+ * The runner directory `<root>/runner` (`$R` below) follows the Toodo root as RUNNER_DIR_SH resolves it on the host
+ * (`~/.toodo` on a migrated host), and every unit, plist and wrapper the script writes names that resolved directory.
+ * On both systems the script writes the bundle to `<root>/runner/bin/dori.js` through a temporary file and `mv`, the
+ * `<root>/runner/bin/dori` wrapper that runs it with an absolute bun, creates `<root>/runner/evidence` (or tightens an
  * existing one) at 0700, and enrolls once (skipped when
- * `~/.dori/runner/keys/supervisor.pub` already exists, so a reinstall or upgrade keeps the runner's keys; a pasted
- * install enrolls every time, see EnrollIssue `reenroll`).
+ * `<root>/runner/keys/supervisor.pub` already exists, so a reinstall or upgrade keeps the runner's keys; a pasted
+ * install enrolls every time, see EnrollIssue `reenroll`). An existing runner-config.json is normalized by the new
+ * bundle (`runner normalize-config`, migrate-config.ts) when its paths still name a legacy root that is only a symlink.
  *
  * Linux needs `bun` on the remote PATH; it writes `~/.config/systemd/user/dori-runner.service`, turns on linger, and
  * enables and restarts the unit so a new bundle takes effect.
  *
- * macOS takes `bun` from PATH, then from `~/.dori/runner/bun/bun`, `/opt/homebrew/bin`, `/usr/local/bin` or
- * `~/.bun/bin`, and otherwise downloads the latest release zip into `~/.dori/runner/bun/bun`. It writes the launchd
+ * macOS takes `bun` from PATH, then from `<root>/runner/bun/bun`, `/opt/homebrew/bin`, `/usr/local/bin` or
+ * `~/.bun/bin`, and otherwise downloads the latest release zip into `<root>/runner/bun/bun`. It writes the launchd
  * user agent `~/Library/LaunchAgents/com.dori.runner.plist` (KeepAlive), boots it into `gui/<uid>` (or `user/<uid>`
- * when no GUI session exists), kickstarts it, and records that domain in `~/.dori/runner/launchd-domain`. Nothing
- * outside `~/.dori` and that plist is touched.
+ * when no GUI session exists), kickstarts it, and records that domain in `<root>/runner/launchd-domain`. Nothing
+ * outside the Toodo root and that plist is touched.
  *
  * hc (herdr-core), the only terminal runtime, is looked up on the user's login-shell PATH, which becomes its core's
  * PATH (every lane shell hc opens inherits it). An hc it lacks is taken from `~/.local/bin`, or installed there with its
@@ -67,9 +71,9 @@ import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
  * An hc host (`InstallRequest.transport` "hc") is reached through the supervisor host's hc instead of ssh, and its runner
  * runs in an hc terminal rather than a service unit: the machine is added once with `hc machine add --install --name
  * <label>` (which copies hc there), the bundle and both lane-sandbox wrappers go up with `hc file write` as `.tmp` files
- * under `~/.dori/runner/bin`, the same script in its "hc" mode runs on `hc exec -i ... sh -s` (it moves those files into
- * place instead of carrying them, writes no unit or agent, stops one an earlier ssh install left, and prints `DORI_BUN
- * <path>` instead of starting a service), enrollment takes the same two passes, and the runner is (re)started as the kept
+ * in the machine's home (HC_UPLOADS), the same script in its "hc" mode runs on `hc exec -i ... sh -s` (it moves those
+ * files into the resolved runner directory instead of carrying them, writes no unit or agent, stops one an earlier ssh
+ * install left, and prints `DORI_BUN <path>` and `DORI_RUNNER <runner dir>` instead of starting a service), enrollment takes the same two passes, and the runner is (re)started as the kept
  * terminal `<label>/dori-runner` (`hc run --keep`), replacing the previous one. Its first line, `DORI_INSTALL_START`,
  * tells the script's own exit codes from hc's.
  *
@@ -124,8 +128,11 @@ export type InstallTransport = "ssh" | "hc";
 export const HC_RUNNER_TERMINAL = "dori-runner";
 /** The first line the script prints in its "hc" mode: without it, a failed `hc exec` is hc's own failure. */
 const HC_SCRIPT_START = "DORI_INSTALL_START";
-/** Where an hc install uploads the files the script moves into place, relative to the machine's home. */
-const HC_UPLOADS = { bundle: ".dori/runner/bin/dori.js.tmp", linux: ".dori/runner/bin/lane-sandbox.linux.tmp", macos: ".dori/runner/bin/lane-sandbox.macos.tmp" } as const;
+/**
+ * Where an hc install uploads the files the script moves into place, relative to the machine's home: the runner
+ * directory is known only once the script has resolved it there.
+ */
+const HC_UPLOADS = { bundle: ".toodo-runner-bundle.tmp", linux: ".toodo-runner-lane-sandbox.linux.tmp", macos: ".toodo-runner-lane-sandbox.macos.tmp" } as const;
 
 /** hc's core unit and launchd plist texts (default: runtime/hc.ts HC_CORE_UNIT_TEMPLATE, HC_LAUNCHD_PLIST_TEMPLATE); their `@NAME@` markers are filled on the remote host. */
 export type HcTemplates = { readonly unit: string; readonly plist: string };
@@ -153,7 +160,7 @@ export type InstallDeps = {
   readonly hcTemplates?: HcTemplates;
   /** The Windows payload templates; default to the files under templates/. */
   readonly windowsTemplates?: WindowsTemplates;
-  /** The lane-sandbox wrapper a Linux host gets as `~/.dori/runner/bin/lane-sandbox`; defaults to templates/lane-sandbox.sh. */
+  /** The lane-sandbox wrapper a Linux host gets as `<root>/runner/bin/lane-sandbox`; defaults to templates/lane-sandbox.sh. */
   readonly laneSandbox?: string;
   /** The lane-sandbox wrapper a macOS host gets there instead; defaults to templates/lane-sandbox-macos.sh. */
   readonly laneSandboxMacos?: string;
@@ -252,7 +259,7 @@ export const installScript = (
     String.raw`esc() { printf '%s' "$1" | sed -e 's/[\|&]/\\&/g'; }`,
     // A plist value is XML text as well.
     String.raw`xesc() { esc "$(printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')"; }`,
-    'R="$HOME/.dori/runner"',
+    RUNNER_DIR_SH,
     'if [ "$OS" = Linux ]; then',
     `  BUN=$(command -v bun) || exit ${INSTALL_EXIT.noBun}`,
     '  mkdir -p "$R/bin" "$HOME/.config/systemd/user" || exit 1',
@@ -266,10 +273,11 @@ export const installScript = (
     '  if [ -z "$BUN" ]; then',
     `    case "$(uname -m)" in arm64) A=aarch64 ;; x86_64) A=x64 ;; *) exit ${INSTALL_EXIT.noBun} ;; esac`,
     `    mkdir -p "$R/bun" || exit ${INSTALL_EXIT.noBun}`,
-    `    chmod 700 "$HOME/.dori" "$R" "$R/bun" || exit ${INSTALL_EXIT.noBun}`,
-    `    T=$(mktemp -d "$R/bun-download.XXXXXX") || exit ${INSTALL_EXIT.noBun}`,
-    `    curl -fsSL -o "$T/bun.zip" "${BUN_RELEASE}/bun-darwin-$A.zip" </dev/null && unzip -q "$T/bun.zip" -d "$T" </dev/null && mv -f "$T/bun-darwin-$A/bun" "$R/bun/bun" && chmod 700 "$R/bun/bun" || { rm -rf "$T"; exit ${INSTALL_EXIT.noBun}; }`,
-    '    rm -rf "$T"',
+    `    chmod 700 "$T" "$R" "$R/bun" || exit ${INSTALL_EXIT.noBun}`,
+    `    DL=$(mktemp -d "$R/bun-download.XXXXXX") || exit ${INSTALL_EXIT.noBun}`,
+    `    curl -fsSL -o "$DL/bun.zip" "${BUN_RELEASE}/bun-darwin-$A.zip" </dev/null && unzip -q "$DL/bun.zip" -d "$DL" </dev/null && mv -f "$DL/bun-darwin-$A/bun" "$R/bun/bun" && chmod 700 "$R/bun/bun" || { rm -rf "$DL"; exit ${INSTALL_EXIT.noBun}; }`,
+    '    rm -rf "$DL"',
+    '    unset DL',
     '    BUN="$R/bun/bun"',
     "  fi",
     `  "$BUN" --version </dev/null >/dev/null 2>&1 || exit ${INSTALL_EXIT.noBun}`,
@@ -278,15 +286,15 @@ export const installScript = (
     // `evidence/` holds lane QA artifacts on the host. It is created here, and an existing one (left 0755 by a tool that
     // made it) is tightened, since the runner refuses to start on any runner directory that is not 0700.
     'mkdir -p "$R/evidence" || exit 1',
-    'chmod 700 "$HOME/.dori" "$R" "$R/bin" "$R/evidence" || exit 1',
+    'chmod 700 "$T" "$R" "$R/bin" "$R/evidence" || exit 1',
     // Lanes run sandboxed through the lane-sandbox wrapper, installed beside the runner's own files: bubblewrap on Linux,
     // Seatbelt (sandbox-exec) on macOS. It needs no extra paths here: the runner socket, the lane's brief and token file
     // and its cwd are handled by the wrapper itself, and the lead's verify directory is not on this host.
     ...(viaHc ? [
-      // Both wrappers were uploaded; this host's one becomes lane-sandbox.tmp and the other goes.
-      'case "$OS" in Linux) W=linux; X=macos ;; *) W=macos; X=linux ;; esac',
-      'mv -f "$R/bin/lane-sandbox.$W.tmp" "$R/bin/lane-sandbox.tmp" || exit 1',
-      'rm -f "$R/bin/lane-sandbox.$X.tmp"',
+      // Both wrappers were uploaded to the home; this host's one becomes lane-sandbox.tmp and the other goes.
+      `case "$OS" in Linux) W=${HC_UPLOADS.linux}; X=${HC_UPLOADS.macos} ;; *) W=${HC_UPLOADS.macos}; X=${HC_UPLOADS.linux} ;; esac`,
+      'mv -f "$HOME/$W" "$R/bin/lane-sandbox.tmp" || exit 1',
+      'rm -f "$HOME/$X"',
       "unset W X",
     ] : [
       'if [ "$OS" = Linux ]; then',
@@ -308,11 +316,12 @@ export const installScript = (
       `  A=${quote(JSON.stringify(agentCommand))}`,
       '  case "$OS" in Darwin) TR=/private/tmp ;; *) TR=/tmp ;; esac',
       `  H=$(printf '%s' "$HOME" | sed -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g')`,
+      `  RJ=$(printf '%s' "$R" | sed -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g')`,
       // The sandboxed argv is the wrapper, then A's elements: A without its leading '['.
-      '  W="$H/.dori/runner/bin/lane-sandbox"',
+      '  W="$RJ/bin/lane-sandbox"',
       `  printf '{"agents":{"default":%s,"sandboxed":["%s",%s},"allowedRoots":["%s","%s"],"sandbox":"required","sandboxCheck":["%s","--check"]}\\n' "$A" "$W" "\${A#?}" "$H" "$TR" "$W" > "$R/runner-config.json.tmp" || exit 1`,
       '  mv -f "$R/runner-config.json.tmp" "$R/runner-config.json" || exit 1',
-      "  unset A H TR W",
+      "  unset A H RJ TR W",
     ] : ["  :"]),
     "else",
     "  M=",
@@ -322,11 +331,14 @@ export const installScript = (
     `  [ -z "$M" ] || printf 'RUNNER_CONFIG_SANDBOX_MISSING %s in %s; add them to sandbox lanes on this runner\\n' "\${M# }" "$R/runner-config.json"`,
     "  unset M",
     "fi",
-    ...(viaHc ? ['chmod 600 "$R/bin/dori.js.tmp" || exit 1'] : [`cat > "$R/bin/dori.js.tmp" <<'${HEREDOC}' || exit 1`, `${body(bundle)}${HEREDOC}`]),
+    ...(viaHc ? [`mv -f "$HOME/${HC_UPLOADS.bundle}" "$R/bin/dori.js.tmp" && chmod 600 "$R/bin/dori.js.tmp" || exit 1`] : [`cat > "$R/bin/dori.js.tmp" <<'${HEREDOC}' || exit 1`, `${body(bundle)}${HEREDOC}`]),
     'mv -f "$R/bin/dori.js.tmp" "$R/bin/dori.js" || exit 1',
     // The `dori` a runner lane runs (its footer names this path): the bundle in lane mode.
-    `printf '#!/bin/sh\\nexec "%s" "$HOME/.dori/runner/bin/dori.js" "$@"\\n' "$BUN" > "$R/bin/dori" || exit 1`,
+    `printf '#!/bin/sh\\nexec "%s" "%s/bin/dori.js" "$@"\\n' "$BUN" "$R" > "$R/bin/dori" || exit 1`,
     'chmod 700 "$R/bin/dori" || exit 1',
+    // An upgrade on a migrated host: paths in the operator's runner-config.json that still name ~/.dori, now only a
+    // symlink to the resolved root, are rewritten to that root by the new bundle (migrate-config.ts normalizeRunnerConfig).
+    `if [ -L "$HOME/.dori" ] && [ "$T" != "$HOME/.dori" ] && [ -f "$R/runner-config.json" ]; then "$BUN" "$R/bin/dori.js" runner normalize-config </dev/null || printf 'RUNNER_CONFIG_NORMALIZE_FAILED %s\\n' "$R/runner-config.json"; fi`,
     // Enrollment comes before the hc and omo installs below: a first pass stops here (exit 9) for the exchange, so the
     // time those installers take does not count against the one-time code's 10 minutes.
     ...enrollLines(label, issue),
@@ -366,7 +378,7 @@ export const installScript = (
 };
 
 /**
- * The script's enrollment: once, only while `~/.dori/runner/keys/supervisor.pub` is missing (every time for `reenroll`,
+ * The script's enrollment: once, only while `<root>/runner/keys/supervisor.pub` is missing (every time for `reenroll`,
  * whose second pass pins the reply over the old key); the code and fingerprint
  * reach the enrolling process through a pipe from the `printf` builtin, never an argv.
  */
@@ -420,6 +432,7 @@ const hcModeTail = (label: string, issue: EnrollIssue): string[] => [
   "  fi",
   "fi",
   `printf 'DORI_BUN %s\\n' "$BUN"`,
+  `printf 'DORI_RUNNER %s\\n' "$R"`,
   "exit 0",
   "",
 ];
@@ -430,7 +443,7 @@ const unitModeTail = (
     'if [ "$OS" = Linux ]; then',
     `cat > "$R/dori-runner.service.tmp" <<'${HEREDOC}' || exit 1`,
     `${body(unit)}${HEREDOC}`,
-    `sed -e "s|@BUN@|$BUN|g" -e "s|@PATH@|$PATH|g" "$R/dori-runner.service.tmp" > "$HOME/.config/systemd/user/dori-runner.service" || exit 1`,
+    `sed -e "s|@BUN@|$BUN|g" -e "s|@PATH@|$PATH|g" -e "s|@RUNNER@|$(esc "$R")|g" "$R/dori-runner.service.tmp" > "$HOME/.config/systemd/user/dori-runner.service" || exit 1`,
     'rm -f "$R/dori-runner.service.tmp"',
     'chmod 644 "$HOME/.config/systemd/user/dori-runner.service"',
     `cat > "$R/${HC_CORE_UNIT}.tmp" <<'${HEREDOC}' || exit 1`,
@@ -442,7 +455,7 @@ const unitModeTail = (
     `PL="$HOME/Library/LaunchAgents/${RUNNER_LAUNCHD_LABEL}.plist"`,
     `cat > "$R/${RUNNER_LAUNCHD_LABEL}.plist.tmp" <<'${HEREDOC}' || exit 1`,
     `${body(plist)}${HEREDOC}`,
-    `sed -e "s|@BUN@|$BUN|g" -e "s|@PATH@|$(xesc "$(dirname "$BUN"):$LP")|g" -e "s|@HOME@|$HOME|g" "$R/${RUNNER_LAUNCHD_LABEL}.plist.tmp" > "$R/${RUNNER_LAUNCHD_LABEL}.plist.new" || exit 1`,
+    `sed -e "s|@BUN@|$BUN|g" -e "s|@PATH@|$(xesc "$(dirname "$BUN"):$LP")|g" -e "s|@RUNNER@|$(xesc "$R")|g" "$R/${RUNNER_LAUNCHD_LABEL}.plist.tmp" > "$R/${RUNNER_LAUNCHD_LABEL}.plist.new" || exit 1`,
     `rm -f "$R/${RUNNER_LAUNCHD_LABEL}.plist.tmp"`,
     // Variables an operator added to the old plist's EnvironmentVariables are carried over (PLIST_ENV_KEEP); plutil
     // turns a binary plist into XML first. When that fails the new plist is written as it is and the loss is printed.
@@ -491,7 +504,7 @@ const unitModeTail = (
     `CP="$HOME/Library/LaunchAgents/${HC_LAUNCHD_LABEL}.plist"`,
     `cat > "$R/${HC_LAUNCHD_LABEL}.plist.tmp" <<'${HEREDOC}' || exit 1`,
     `${body(hc.plist)}${HEREDOC}`,
-    `sed -e "s|@HC_BIN@|$(xesc "$HC")|g" -e "s|@PATH@|$(xesc "$LP")|g" -e "s|@HOME@|$(xesc "$HOME")|g" "$R/${HC_LAUNCHD_LABEL}.plist.tmp" > "$CP" || exit 1`,
+    `sed -e "s|@HC_BIN@|$(xesc "$HC")|g" -e "s|@PATH@|$(xesc "$LP")|g" -e "s|@HOME@|$(xesc "$HOME")|g" -e "s|@RUNNER@|$(xesc "$R")|g" "$R/${HC_LAUNCHD_LABEL}.plist.tmp" > "$CP" || exit 1`,
     `rm -f "$R/${HC_LAUNCHD_LABEL}.plist.tmp"`,
     'chmod 644 "$CP"',
     ': >> "$R/hc.log" && chmod 600 "$R/hc.log" || exit 1',
@@ -563,12 +576,12 @@ const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
 
 /**
  * The PowerShell install script for a Windows worker, uploaded with scp and run from that file by `winRun`. Each step
- * appends `<ISO time> <step>` to `%USERPROFILE%\.dori\runner-install.log` as it starts, so a hang shows where it
+ * appends `<ISO time> <step>` to `runner-install.log` in the Toodo root (RUNNER_DIR_PS1's `$T`) as it starts, so a hang shows where it
  * stopped. It is pure ASCII: the bundle and every template travel as base64 literals written byte-exact with `[IO.File]::WriteAllBytes`, so no code
  * page, BOM or line-ending conversion can touch them. In order it:
  *
  * - refuses anything but x64 Windows 10 1809+ (exit 4);
- * - creates `%USERPROFILE%\.dori\runner` with a protected DACL (the user, SYSTEM and Administrators) and the user as
+ * - creates the runner directory (`$R`, `<root>\runner`) with a protected DACL (the user, SYSTEM and Administrators) and the user as
  *   owner, through icacls;
  * - installs the pinned Bun into `bun\<dir>\` after checking the zip's SHA-256, and falls back to the baseline build
  *   when `bun.exe --version` fails (exit 3 when none works); bun directories other than the new and the previous one
@@ -610,7 +623,8 @@ export const windowsInstallScript = (
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
     "function Exit-Dori([int]$Code, [string]$Why) { [Console]::Error.WriteLine($Why); exit $Code }",
-    "function Step([string]$N) { $L = Join-Path $env:USERPROFILE '.dori'; [void][IO.Directory]::CreateDirectory($L); [IO.File]::AppendAllText((Join-Path $L 'runner-install.log'), ([DateTime]::UtcNow.ToString('o') + ' ' + $N + [char]10), [Text.Encoding]::ASCII) }",
+    RUNNER_DIR_PS1,
+    "function Step([string]$N) { [void][IO.Directory]::CreateDirectory($T); [IO.File]::AppendAllText((Join-Path $T 'runner-install.log'), ([DateTime]::UtcNow.ToString('o') + ' ' + $N + [char]10), [Text.Encoding]::ASCII) }",
     "Step 'start'",
     "Step 'checks'",
     "$Arch = $env:PROCESSOR_ARCHITEW6432",
@@ -619,7 +633,6 @@ export const windowsInstallScript = (
     `if ($Arch -ne 'AMD64' -or $Build -lt 17763) { Exit-Dori ${INSTALL_EXIT.notLinux} ('unsupported Windows host: ' + $Arch + ' build ' + $Build + '; a runner needs x64 Windows 10 1809 or later') }`,
     "Step 'acl'",
     "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-    "$R = Join-Path $env:USERPROFILE '.dori\\runner'",
     "$Bin = Join-Path $R 'bin'",
     "[void][IO.Directory]::CreateDirectory($R)",
     // Protected (no inheritance from the profile), full control for the user, SYSTEM and Administrators only; children inherit it.
@@ -796,7 +809,7 @@ const installResult = (kind: InstallKind, r: Ran, bundle: string): InstallResult
     return { ok: true, version: bundleVersion(bundle), ...(hc ? { hc } : {}) };
   }
   if (r.timedOut || r.code === RUN_TIMEOUT_CODE || r.code === 255) {
-    return { ok: false, code: "RUNNER_INSTALL_UNREACHABLE", detail: windows ? `${detail} (progress: %USERPROFILE%\\.dori\\runner-install.log on the host)` : detail };
+    return { ok: false, code: "RUNNER_INSTALL_UNREACHABLE", detail: windows ? `${detail} (progress: runner-install.log in the Toodo root on the host)` : detail };
   }
   if (windows && r.code === INSTALL_EXIT.notLinux) return { ok: false, code: "RUNNER_INSTALL_UNSUPPORTED", detail: `unsupported OS: a Windows runner needs x64 Windows 10 1809 or later (${detail})` };
   if (!windows && (r.code === INSTALL_EXIT.notLinux || NOT_POSIX.test(r.err))) return { ok: false, code: "RUNNER_INSTALL_UNSUPPORTED", detail: `unsupported OS: only Linux and macOS machines take a runner (${detail})` };
@@ -912,14 +925,16 @@ const installOverHc = async (deps: InstallDeps, req: InstallRequest): Promise<In
   if (!result.ok) return fail("install", result.code, result.detail);
   const bun = /^DORI_BUN (.+)$/m.exec(r.out)?.[1]?.trim();
   if (!bun) return fail("install", "RUNNER_INSTALL_FAILED", "the install pass did not report its bun");
+  const runnerDir = /^DORI_RUNNER (.+)$/m.exec(r.out)?.[1]?.trim();
+  if (!runnerDir) return fail("install", "RUNNER_INSTALL_FAILED", "the install pass did not report its runner directory");
   step("install", "done");
   // The previous runner's terminal goes first: its name is taken while it lives, and one label has one runner.
   step("service", "start", `hc terminal ${label}/${HC_RUNNER_TERMINAL}`);
   await hcRuntime(run).close(`${HC_PANE_PREFIX}${label}/${HC_RUNNER_TERMINAL}`);
   const started = await hc([
     "--json", "run", "--on", label, "--bg", "--keep", "--no-parent", "--no-notify", "--name", HC_RUNNER_TERMINAL, "--label", `dori.runner=${label}`,
-    // The unit's UMask=0077; the relative path starts at the machine's home, the terminal's cwd.
-    "--", "sh", "-c", 'umask 077 && exec "$@"', "sh", bun, ".dori/runner/bin/dori.js", "runner", "serve", "--label", label, "--listen", req.listenAddress,
+    // The unit's UMask=0077.
+    "--", "sh", "-c", 'umask 077 && exec "$@"', "sh", bun, `${runnerDir}/bin/dori.js`, "runner", "serve", "--label", label, "--listen", req.listenAddress,
   ]);
   if (started.code !== 0) return fail("service", "RUNNER_INSTALL_FAILED", hcDetail("run", started));
   const removed = [...r.out.matchAll(/^RUNNER_UNIT_REMOVED (.+)$/gm)].map((m) => m[1]);

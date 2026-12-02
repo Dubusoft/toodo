@@ -15,7 +15,7 @@ import { downloadToken, PasteEnrollments } from "../src/runner/paste-enroll.ts";
 
 const CODE = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo";
 const FINGERPRINT = "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
-const UNIT = "ExecStart=@BUN@ %h/.dori/runner/bin/dori.js runner serve --label @LABEL@ --listen @LISTEN@\nEnvironment=PATH=@PATH@\n";
+const UNIT = "ExecStart=@BUN@ @RUNNER@/bin/dori.js runner serve --label @LABEL@ --listen @LISTEN@\nEnvironment=PATH=@PATH@\n";
 const BUNDLE = "console.log('runner bundle');\n";
 const machine = { label: "worker-a", target: "dori@worker-a" };
 const AGENT = ["omo", "--model", "{model}", "{prompt}"];
@@ -104,7 +104,7 @@ const fakeHost = () => {
     chmodSync(join(bin, name), 0o755);
   };
   tool("uname", "echo Linux");
-  tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; [ "$3" = omo-profile ] && exit 0; cat > '${join(home, "enroll-stdin")}'; mkdir -p "$HOME/.dori/runner/keys"; echo pinned > "$HOME/.dori/runner/keys/supervisor.pub"`);
+  tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; [ "$3" = omo-profile ] && exit 0; [ "$3" = normalize-config ] && { echo "normalize-config" >> '${join(home, "normalized")}'; exit 0; }; cat > '${join(home, "enroll-stdin")}'; mkdir -p "$HOME/.toodo/runner/keys"; echo pinned > "$HOME/.toodo/runner/keys/supervisor.pub"`);
   tool("loginctl", "exit 0");
   tool("systemctl", "exit 0");
   tool("hc", "exit 0");
@@ -170,7 +170,7 @@ test("real runner enroll-only completes two SSH stdio passes without a superviso
     expect(calls.every((c) => c.argv.at(-1) === "sh -s")).toBe(true);
     expect(calls[0]!.opts!.stdin).not.toContain("reply=");
     expect(calls[1]!.opts!.stdin).toContain("reply=");
-    const worker = new RunnerAuth(join(host.home, ".dori/runner"));
+    const worker = new RunnerAuth(join(host.home, ".toodo/runner"));
     expect(worker.supervisorKey()).toBe(auth.publicKey);
     expect(auth.key(req.label)?.pubKey).toBe(worker.keyPair().pub);
     expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
@@ -206,7 +206,7 @@ test("a computer removed in the web app and added again by a pasted command enro
     removeRunnerEndpoint(stateDir, "worker-a");
     expect(await add()).toEqual([INSTALL_EXIT.enrollPending, 0]);
     expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-a": ["100.101.1.2:7411"] });
-    expect(auth.key("worker-a")).toMatchObject({ pubKey: new RunnerAuth(join(host.home, ".dori/runner")).keyPair().pub });
+    expect(auth.key("worker-a")).toMatchObject({ pubKey: new RunnerAuth(join(host.home, ".toodo/runner")).keyPair().pub });
     expect(auth.key("worker-a")?.revokedAt).toBeUndefined();
   } finally { auth.close(); }
 });
@@ -257,12 +257,12 @@ test("run by sh, the script installs, enrolls through a pipe, and keeps the keys
   const script = installScript(BUNDLE, remoteUnit(UNIT, "worker-a", "100.101.1.2:7411"), "worker-a", "100.101.1.2:7411", { code: CODE, fingerprint: FINGERPRINT }, undefined, AGENT);
   const first = await runScript(host, script);
   expect(first).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
-  const policyFile = join(host.home, ".dori/runner/runner-config.json");
-  const wrapperPath = join(host.home, ".dori/runner/bin/lane-sandbox");
+  const policyFile = join(host.home, ".toodo/runner/runner-config.json");
+  const wrapperPath = join(host.home, ".toodo/runner/bin/lane-sandbox");
   expect(JSON.parse(readFileSync(policyFile, "utf8"))).toEqual({
     agents: { default: AGENT, sandboxed: [wrapperPath, ...AGENT] }, allowedRoots: [host.home, "/tmp"], sandbox: "required", sandboxCheck: [wrapperPath, "--check"],
   });
-  expect(loadPolicy(join(host.home, ".dori/runner"))).toMatchObject({ sandbox: "required", sandboxCheck: [wrapperPath, "--check"] });
+  expect(loadPolicy(join(host.home, ".toodo/runner"))).toMatchObject({ sandbox: "required", sandboxCheck: [wrapperPath, "--check"] });
   expect(statSync(policyFile).mode & 0o777).toBe(0o600);
   expect(readFileSync(wrapperPath, "utf8")).toBe(readFileSync(LANE_SANDBOX_TEMPLATE, "utf8"));
   expect(statSync(wrapperPath).mode & 0o777).toBe(0o700);
@@ -274,15 +274,15 @@ test("run by sh, the script installs, enrolls through a pipe, and keeps the keys
   expect(argvLog).toContain("systemctl --user restart dori-runner.service");
   expect(argvLog).toContain("loginctl enable-linger dori");
   expect(readFileSync(join(host.home, "enroll-stdin"), "utf8")).toBe(`code=${CODE}\nfingerprint=${FINGERPRINT}\n`);
-  expect(readFileSync(join(host.home, ".dori/runner/bin/dori.js"), "utf8")).toBe(BUNDLE);
-  const wrapper = join(host.home, ".dori/runner/bin/dori");
-  expect(readFileSync(wrapper, "utf8")).toBe(`#!/bin/sh\nexec "${join(host.bin, "bun")}" "$HOME/.dori/runner/bin/dori.js" "$@"\n`);
+  expect(readFileSync(join(host.home, ".toodo/runner/bin/dori.js"), "utf8")).toBe(BUNDLE);
+  const wrapper = join(host.home, ".toodo/runner/bin/dori");
+  expect(readFileSync(wrapper, "utf8")).toBe(`#!/bin/sh\nexec "${join(host.bin, "bun")}" "${join(host.home, ".toodo/runner/bin/dori.js")}" "$@"\n`);
   expect(statSync(wrapper).mode & 0o777).toBe(0o700);
-  expect(statSync(join(host.home, ".dori/runner")).mode & 0o777).toBe(0o700);
+  expect(statSync(join(host.home, ".toodo/runner")).mode & 0o777).toBe(0o700);
   const unit = readFileSync(join(host.home, ".config/systemd/user/dori-runner.service"), "utf8");
-  expect(unit).toContain(`ExecStart=${join(host.bin, "bun")} %h/.dori/runner/bin/dori.js runner serve --label worker-a --listen 100.101.1.2:7411`);
+  expect(unit).toContain(`ExecStart=${join(host.bin, "bun")} ${join(host.home, ".toodo/runner/bin/dori.js")} runner serve --label worker-a --listen 100.101.1.2:7411`);
   expect(unit).not.toMatch(/@[A-Z]+@/);
-  expect(existsSync(join(host.home, ".dori/runner/dori-runner.service.tmp"))).toBe(false);
+  expect(existsSync(join(host.home, ".toodo/runner/dori-runner.service.tmp"))).toBe(false);
 
   writeFileSync(host.log, "");
   writeFileSync(policyFile, '{"agents":{"mine":["claude"]}}\n', { mode: 0o600 });
@@ -314,18 +314,18 @@ test("on Darwin with bun on PATH, the script writes the launchd agent, boots it 
   expect(script).not.toContain('$(dirname "$BUN"):$PATH');
   const result = await runDarwin(host, script);
   expect(result).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
-  expect(loadPolicy(join(host.home, ".dori/runner")).allowedRoots).toEqual([host.home, "/private/tmp"]);
+  expect(JSON.parse(readFileSync(join(host.home, ".toodo/runner/runner-config.json"), "utf8")).allowedRoots).toEqual([host.home, "/private/tmp"]);
   const bun = join(host.bin, "bun");
   const plist = readFileSync(plistPath(host.home), "utf8");
   expect(plist).not.toMatch(/@[A-Z]+@/);
-  expect(programArguments(plist)).toEqual([bun, join(host.home, ".dori/runner/bin/dori.js"), ...ARGS]);
+  expect(programArguments(plist)).toEqual([bun, join(host.home, ".toodo/runner/bin/dori.js"), ...ARGS]);
   expect(plist).toContain(`<key>PATH</key>\n    <string>${host.bin}:/opt/login&amp;tools|x/bin:${host.bin}</string>`);
-  expect(plist).toContain(`<string>${join(host.home, ".dori/runner/runner.log")}</string>`);
+  expect(plist).toContain(`<string>${join(host.home, ".toodo/runner/runner.log")}</string>`);
   expect(statSync(plistPath(host.home)).mode & 0o777).toBe(0o644);
-  const domain = join(host.home, ".dori/runner/launchd-domain");
+  const domain = join(host.home, ".toodo/runner/launchd-domain");
   expect(readFileSync(domain, "utf8")).toBe("gui/501\n");
   expect(statSync(domain).mode & 0o777).toBe(0o600);
-  expect(readFileSync(join(host.home, ".dori/runner/bin/dori"), "utf8")).toBe(`#!/bin/sh\nexec "${bun}" "$HOME/.dori/runner/bin/dori.js" "$@"\n`);
+  expect(readFileSync(join(host.home, ".toodo/runner/bin/dori"), "utf8")).toBe(`#!/bin/sh\nexec "${bun}" "${join(host.home, ".toodo/runner/bin/dori.js")}" "$@"\n`);
   const argvLog = readFileSync(host.log, "utf8");
   expect(argvLog).toContain(`launchctl bootstrap gui/501 ${plistPath(host.home)}`);
   expect(argvLog).toContain("launchctl enable gui/501/com.dori.runner");
@@ -337,7 +337,7 @@ test("on Darwin with bun on PATH, the script writes the launchd agent, boots it 
   expect(argvLog).toContain("runner serve --enroll-only --label worker-a");
   expect(readFileSync(join(host.home, "enroll-stdin"), "utf8")).toBe(`code=${CODE}\nfingerprint=${FINGERPRINT}\n`);
   expect(existsSync(join(host.home, ".config"))).toBe(false);
-  expect(existsSync(join(host.home, ".dori/runner/com.dori.runner.plist.tmp"))).toBe(false);
+  expect(existsSync(join(host.home, ".toodo/runner/com.dori.runner.plist.tmp"))).toBe(false);
 });
 
 test("on Darwin a reinstall keeps the variables an operator added to the agent's EnvironmentVariables and renews the template's", async () => {
@@ -364,9 +364,9 @@ test("on Darwin a reinstall keeps the variables an operator added to the agent's
     ["DORI_CLEANUP_TARGETS", "closedNodeModules=on"],
     ["DORI_EXTRA", "a&amp;b c"],
   ]);
-  expect(programArguments(plist)).toEqual([join(host.bin, "bun"), join(host.home, ".dori/runner/bin/dori.js"), ...ARGS]);
+  expect(programArguments(plist)).toEqual([join(host.bin, "bun"), join(host.home, ".toodo/runner/bin/dori.js"), ...ARGS]);
   expect(statSync(plistPath(host.home)).mode & 0o777).toBe(0o644);
-  const left = new Bun.Glob("com.dori.runner.plist.*").scanSync({ cwd: join(host.home, ".dori/runner") });
+  const left = new Bun.Glob("com.dori.runner.plist.*").scanSync({ cwd: join(host.home, ".toodo/runner") });
   expect([...left]).toEqual([]);
   // A second run keeps them once, not twice.
   expect((await runDarwin(host, darwinScript())).code).toBe(0);
@@ -374,7 +374,7 @@ test("on Darwin a reinstall keeps the variables an operator added to the agent's
 });
 
 const CANDIDATES = ["/opt/homebrew/bin/bun", "/usr/local/bin/bun"];
-test.skipIf(!Bun.which("zip") || CANDIDATES.some((p) => existsSync(p)))("on Darwin with no bun anywhere, the script downloads the release zip into ~/.dori/runner/bun", async () => {
+test.skipIf(!Bun.which("zip") || CANDIDATES.some((p) => existsSync(p)))("on Darwin with no bun anywhere, the script downloads the release zip into ~/.toodo/runner/bun", async () => {
   const host = darwinHost();
   const stage = join(host.home, "stage");
   mkdirSync(join(stage, "bun-darwin-aarch64"), { recursive: true });
@@ -385,17 +385,17 @@ test.skipIf(!Bun.which("zip") || CANDIDATES.some((p) => existsSync(p)))("on Darw
   host.tool("curl", `while [ $# -gt 0 ]; do [ "$1" = -o ] && O=$2; shift; done; cp '${join(host.home, "fixture.zip")}' "$O"`);
   const result = await runDarwin(host, darwinScript());
   expect(result).toMatchObject({ code: 0, err: "" });
-  const bun = join(host.home, ".dori/runner/bun/bun");
+  const bun = join(host.home, ".toodo/runner/bun/bun");
   expect(statSync(bun).mode & 0o777).toBe(0o700);
   expect(readFileSync(host.log, "utf8")).toContain("curl -fsSL -o");
   expect(readFileSync(host.log, "utf8")).toContain("https://github.com/oven-sh/bun/releases/latest/download/bun-darwin-aarch64.zip");
   const plist = readFileSync(plistPath(host.home), "utf8");
   expect(programArguments(plist)[0]).toBe(bun);
-  expect(plist).toContain(`<string>${join(host.home, ".dori/runner/bun")}:/opt/login&amp;tools|x/bin:${host.bin}</string>`);
-  expect(readFileSync(join(host.home, ".dori/runner/bin/dori"), "utf8")).toContain(`exec "${bun}"`);
-  const left = new Bun.Glob("bun-download.*").scanSync({ cwd: join(host.home, ".dori/runner"), onlyFiles: false });
+  expect(plist).toContain(`<string>${join(host.home, ".toodo/runner/bun")}:/opt/login&amp;tools|x/bin:${host.bin}</string>`);
+  expect(readFileSync(join(host.home, ".toodo/runner/bin/dori"), "utf8")).toContain(`exec "${bun}"`);
+  const left = new Bun.Glob("bun-download.*").scanSync({ cwd: join(host.home, ".toodo/runner"), onlyFiles: false });
   expect([...left]).toEqual([]);
-  checkRunnerDir(join(host.home, ".dori/runner"));
+  checkRunnerDir(join(host.home, ".toodo/runner"));
 });
 
 test("on Darwin a failing download exits with the no-bun code", async () => {
@@ -411,7 +411,7 @@ test("on Darwin without a gui domain, the script falls back to the user domain",
   const host = darwinHost(`[ "$1" = print ] && exit 113; exit 0`);
   const result = await runDarwin(host, darwinScript());
   expect(result).toMatchObject({ code: 0, err: "" });
-  expect(readFileSync(join(host.home, ".dori/runner/launchd-domain"), "utf8")).toBe("user/501\n");
+  expect(readFileSync(join(host.home, ".toodo/runner/launchd-domain"), "utf8")).toBe("user/501\n");
   const argvLog = readFileSync(host.log, "utf8");
   expect(argvLog).toContain(`launchctl bootstrap user/501 ${plistPath(host.home)}`);
   expect(argvLog).toContain("launchctl kickstart -k user/501/com.dori.runner");
@@ -425,8 +425,8 @@ test("on Darwin the agent is enabled before bootstrap, and a gui domain that ref
   expect(result.code).toBe(0);
   expect(result.err).toBe("");
   expect(result.out).toContain(`RUNNER_LAUNCHD_BOOTSTRAP_FAILED gui/501 ${plistPath(host.home)}: Bootstrap failed: 5: Input/output error \n`);
-  expect(existsSync(join(host.home, ".dori/runner/launchd.err"))).toBe(false);
-  expect(readFileSync(join(host.home, ".dori/runner/launchd-domain"), "utf8")).toBe("user/501\n");
+  expect(existsSync(join(host.home, ".toodo/runner/launchd.err"))).toBe(false);
+  expect(readFileSync(join(host.home, ".toodo/runner/launchd-domain"), "utf8")).toBe("user/501\n");
   const lines = readFileSync(host.log, "utf8").split("\n").filter((l) => l.startsWith("launchctl "));
   expect(lines.filter((l) => l.startsWith("launchctl bootstrap gui/501 "))).toHaveLength(5);
   const enable = lines.indexOf("launchctl enable user/501/com.dori.runner");
@@ -453,19 +453,19 @@ test("on Darwin an earlier runner agent still loaded after bootout is waited out
     `launchctl bootstrap gui/501 ${plistPath(host.home)}`,
   ]);
   expect(lines.filter((l) => l.startsWith("launchctl bootstrap "))).toHaveLength(1);
-  expect(readFileSync(join(host.home, ".dori/runner/launchd-domain"), "utf8")).toBe("gui/501\n");
+  expect(readFileSync(join(host.home, ".toodo/runner/launchd-domain"), "utf8")).toBe("gui/501\n");
 });
 
 test("on Darwin the script installs the seatbelt lane-sandbox and a starter policy that runs sandboxed lanes behind it", async () => {
   const host = darwinHost();
   const result = await runDarwin(host, darwinScript());
   expect(result.code).toBe(0);
-  const policyFile = join(host.home, ".dori/runner/runner-config.json");
-  const wrapperPath = join(host.home, ".dori/runner/bin/lane-sandbox");
+  const policyFile = join(host.home, ".toodo/runner/runner-config.json");
+  const wrapperPath = join(host.home, ".toodo/runner/bin/lane-sandbox");
   expect(JSON.parse(readFileSync(policyFile, "utf8"))).toEqual({
     agents: { default: AGENT, sandboxed: [wrapperPath, ...AGENT] }, allowedRoots: [host.home, "/private/tmp"], sandbox: "required", sandboxCheck: [wrapperPath, "--check"],
   });
-  expect(loadPolicy(join(host.home, ".dori/runner"))).toMatchObject({ sandbox: "required", sandboxCheck: [wrapperPath, "--check"] });
+  expect(loadPolicy(join(host.home, ".toodo/runner"))).toMatchObject({ sandbox: "required", sandboxCheck: [wrapperPath, "--check"] });
   expect(readFileSync(wrapperPath, "utf8")).toBe(readFileSync(LANE_SANDBOX_MACOS_TEMPLATE, "utf8"));
   expect(readFileSync(wrapperPath, "utf8")).toContain('o "$R/briefs/$key.files"');
   expect(readFileSync(wrapperPath, "utf8")).toContain('w "$R/briefs/$key.out"');
@@ -473,7 +473,7 @@ test("on Darwin the script installs the seatbelt lane-sandbox and a starter poli
   expect(statSync(wrapperPath).mode & 0o777).toBe(0o700);
   expect(result.out).not.toContain("RUNNER_CONFIG_SANDBOX_MISSING");
   // The installed bundle adds the omo profile those lanes run under; a Linux host has no nested sandbox to avoid.
-  expect(readFileSync(host.log, "utf8")).toContain(`bun ${join(host.home, ".dori/runner/bin/dori.js")} runner omo-profile\n`);
+  expect(readFileSync(host.log, "utf8")).toContain(`bun ${join(host.home, ".toodo/runner/bin/dori.js")} runner omo-profile\n`);
   // A reinstall over an operator's file names every key it lacks for sandboxed lanes, and leaves the file alone.
   writeFileSync(policyFile, '{"agents":{"default":["claude"]}}\n', { mode: 0o600 });
   const again = await runDarwin(host, darwinScript());
@@ -485,7 +485,7 @@ test("on Darwin the script installs the seatbelt lane-sandbox and a starter poli
 test("a Linux reinstall over a complete sandbox policy prints no missing-key line; the generated script parses under sh -n", async () => {
   const host = fakeHost();
   expect((await runScript(host, linuxScript())).code).toBe(0);
-  const wrapper = readFileSync(join(host.home, ".dori/runner/bin/lane-sandbox"), "utf8");
+  const wrapper = readFileSync(join(host.home, ".toodo/runner/bin/lane-sandbox"), "utf8");
   expect(wrapper).toContain('keep --ro-bind "$R/briefs/$key.files"');
   expect(wrapper).toContain('keep --bind "$R/briefs/$key.out"');
   expect(wrapper).toContain('echo "DORI_LANE_FILES=1"');
@@ -506,35 +506,52 @@ test("on any other OS the script exits with the unsupported code before touching
   host.tool("uname", "echo FreeBSD");
   const result = await runScript(host, darwinScript());
   expect(result.code).toBe(INSTALL_EXIT.notLinux);
-  expect(existsSync(join(host.home, ".dori"))).toBe(false);
+  expect(existsSync(join(host.home, ".toodo"))).toBe(false);
 });
 
 test("the runner directory the script leaves passes the runner's own safety check, on Linux and on Darwin", async () => {
   const linux = fakeHost();
   const linuxScript = installScript(BUNDLE, remoteUnit(UNIT, "worker-a", "h:1"), "worker-a", "h:1", { code: CODE, fingerprint: FINGERPRINT }, undefined, AGENT);
   expect((await runScript(linux, linuxScript)).code).toBe(0);
-  checkRunnerDir(join(linux.home, ".dori/runner"));
+  checkRunnerDir(join(linux.home, ".toodo/runner"));
   const darwin = darwinHost();
-  mkdirSync(join(darwin.home, ".dori/runner"), { recursive: true, mode: 0o700 });
-  writeFileSync(join(darwin.home, ".dori/runner/runner.log"), "old\n", { mode: 0o644 });
+  mkdirSync(join(darwin.home, ".toodo/runner"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(darwin.home, ".toodo/runner/runner.log"), "old\n", { mode: 0o644 });
   expect((await runDarwin(darwin, darwinScript())).code).toBe(0);
-  expect(statSync(join(darwin.home, ".dori/runner/runner.log")).mode & 0o777).toBe(0o600);
-  expect(readFileSync(join(darwin.home, ".dori/runner/runner.log"), "utf8")).toBe("old\n");
-  checkRunnerDir(join(darwin.home, ".dori/runner"));
+  expect(statSync(join(darwin.home, ".toodo/runner/runner.log")).mode & 0o777).toBe(0o600);
+  expect(readFileSync(join(darwin.home, ".toodo/runner/runner.log"), "utf8")).toBe("old\n");
+  checkRunnerDir(join(darwin.home, ".toodo/runner"));
 });
 
-test("the script creates ~/.dori/runner/evidence at 0700 and tightens an existing 0755 one, on Linux and on Darwin", async () => {
+test("the script creates ~/.toodo/runner/evidence at 0700 and tightens an existing 0755 one, on Linux and on Darwin", async () => {
   for (const [makeHost, runIt, script] of [[fakeHost, runScript, linuxScript], [darwinHost, runDarwin, darwinScript]] as const) {
     const fresh = makeHost();
     expect((await runIt(fresh, script())).code).toBe(0);
-    expect(statSync(join(fresh.home, ".dori/runner/evidence")).mode & 0o777).toBe(0o700);
+    expect(statSync(join(fresh.home, ".toodo/runner/evidence")).mode & 0o777).toBe(0o700);
     const loose = makeHost();
-    mkdirSync(join(loose.home, ".dori/runner/evidence"), { recursive: true, mode: 0o700 });
-    chmodSync(join(loose.home, ".dori/runner/evidence"), 0o755);
+    mkdirSync(join(loose.home, ".toodo/runner/evidence"), { recursive: true, mode: 0o700 });
+    chmodSync(join(loose.home, ".toodo/runner/evidence"), 0o755);
     expect((await runIt(loose, script())).code).toBe(0);
-    expect(statSync(join(loose.home, ".dori/runner/evidence")).mode & 0o777).toBe(0o700);
-    checkRunnerDir(join(loose.home, ".dori/runner"));
+    expect(statSync(join(loose.home, ".toodo/runner/evidence")).mode & 0o777).toBe(0o700);
+    checkRunnerDir(join(loose.home, ".toodo/runner"));
   }
+});
+
+test("an upgrade where ~/.dori only links to the resolved root has the new bundle normalize runner-config.json; a real ~/.dori stays the root", async () => {
+  const host = fakeHost();
+  mkdirSync(join(host.home, ".toodo/runner"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(host.home, ".toodo/.layout"), "");
+  symlinkSync(".toodo", join(host.home, ".dori"));
+  writeFileSync(join(host.home, ".toodo/runner/runner-config.json"), "{}\n", { mode: 0o600 });
+  expect((await runScript(host, linuxScript())).code).toBe(0);
+  expect(readFileSync(join(host.home, "normalized"), "utf8")).toBe("normalize-config\n");
+  const legacy = fakeHost();
+  mkdirSync(join(legacy.home, ".dori/runner"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(legacy.home, ".dori/runner/runner-config.json"), "{}\n", { mode: 0o600 });
+  expect((await runScript(legacy, linuxScript())).code).toBe(0);
+  expect(existsSync(join(legacy.home, "normalized"))).toBe(false);
+  expect(readFileSync(join(legacy.home, ".dori/runner/bin/dori.js"), "utf8")).toBe(BUNDLE);
+  expect(readFileSync(join(legacy.home, ".config/systemd/user/dori-runner.service"), "utf8")).toContain(join(legacy.home, ".dori/runner/bin/dori.js"));
 });
 
 test("the launchd plist is checked against the heredoc delimiter too", () => {
@@ -618,14 +635,14 @@ test("on Linux the script writes the hc core unit from the login shell, enables 
   expect(unit).toContain(`Environment=PATH=${LOGIN_DIR}:${host.bin}:/usr/bin:/bin\n`);
   expect(unit).not.toMatch(/@[A-Z_]+@/);
   expect(statSync(hcUnitPath(host.home)).mode & 0o777).toBe(0o644);
-  expect(existsSync(join(host.home, ".dori/runner/hc-core.service.tmp"))).toBe(false);
+  expect(existsSync(join(host.home, ".toodo/runner/hc-core.service.tmp"))).toBe(false);
   const lines = logLines(host.log);
   const start = lines.indexOf("systemctl --user start hc-core.service");
   expect(lines).toContain("systemctl --user enable hc-core.service dori-runner.service");
   expect(start).toBeGreaterThan(lines.indexOf("systemctl --user daemon-reload"));
   expect(lines.indexOf("systemctl --user restart dori-runner.service")).toBeGreaterThan(start);
   expect(readFileSync(host.log, "utf8")).not.toContain("herdr");
-  checkRunnerDir(join(host.home, ".dori/runner"));
+  checkRunnerDir(join(host.home, ".toodo/runner"));
 });
 
 /**
@@ -711,7 +728,7 @@ test("without hc on the login PATH and a failing hc installer the script enrolls
     rmSync(join(host.bin, "hc"));
     installerCurl(host, ["hc"]);
     expect((await runIt(host, runIt === runScript ? linuxScript() : darwinScript())).code).toBe(INSTALL_EXIT.noHc);
-    expect(existsSync(join(host.home, ".dori/runner/keys/supervisor.pub"))).toBe(true);
+    expect(existsSync(join(host.home, ".toodo/runner/keys/supervisor.pub"))).toBe(true);
     expect(existsSync(join(host.home, ".config/systemd/user/dori-runner.service"))).toBe(false);
     expect(existsSync(join(host.home, "Library/LaunchAgents/com.dori.runner.plist"))).toBe(false);
   }
@@ -719,7 +736,7 @@ test("without hc on the login PATH and a failing hc installer the script enrolls
 
 test("an unsafe runner directory at enrollment exits with its own code, not the refused-enrollment one, and installs nothing after", async () => {
   const host = fakeHost();
-  host.tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; echo "RUNNER_DIR_UNSAFE $HOME/.dori/runner/bun/bun mode mode=0775" >&2; exit ${INSTALL_EXIT.runnerDir}`);
+  host.tool("bun", `[ "$1" = --version ] && { echo 1.3.0; exit 0; }; echo "RUNNER_DIR_UNSAFE $HOME/.toodo/runner/bun/bun mode mode=0775" >&2; exit ${INSTALL_EXIT.runnerDir}`);
   rmSync(join(host.bin, "hc"));
   installerCurl(host, ["hc"]);
   const result = await runScript(host, linuxScript());
@@ -748,8 +765,8 @@ test("on Darwin the hc agent is bootstrapped into the runner's domain only when 
   const plist = readFileSync(hcPlistPath(host.home), "utf8");
   expect(plist).not.toMatch(/@[A-Z_]+@/);
   expect(programArguments(plist)).toEqual([join(host.bin, "hc"), "server", "start"]);
-  expect(plist).toContain(`<string>${join(host.home, ".dori/runner/hc.log")}</string>`);
-  expect(statSync(join(host.home, ".dori/runner/hc.log")).mode & 0o777).toBe(0o600);
+  expect(plist).toContain(`<string>${join(host.home, ".toodo/runner/hc.log")}</string>`);
+  expect(statSync(join(host.home, ".toodo/runner/hc.log")).mode & 0o777).toBe(0o600);
   const lines = logLines(host.log);
   expect(lines.indexOf(`launchctl bootstrap gui/501 ${hcPlistPath(host.home)}`)).toBeGreaterThan(lines.indexOf("launchctl enable gui/501/com.dori.hc"));
   expect(readFileSync(host.log, "utf8")).not.toMatch(/launchctl (bootout|kill|stop)[^\n]*com\.dori\.hc|herdr/);
@@ -758,7 +775,7 @@ test("on Darwin the hc agent is bootstrapped into the runner's domain only when 
   host.tool("launchctl", `${RUNNER_GONE} exit 0`);
   expect((await runDarwin(host, darwinScript())).code).toBe(0);
   expect(logLines(host.log).filter((l) => l.startsWith("launchctl ") && l.includes("com.dori.hc"))).toEqual(["launchctl print gui/501/com.dori.hc"]);
-  checkRunnerDir(join(host.home, ".dori/runner"));
+  checkRunnerDir(join(host.home, ".toodo/runner"));
 });
 
 test("the script's DORI_HC line is the install result's hc, named on the RUNNER_INSTALLED line", async () => {
@@ -782,7 +799,7 @@ const hcHost = (answer: (args: readonly string[], stdin?: string) => Partial<Ran
   const args = (verb: string) => calls.map((c) => c.argv.slice(1).filter((a) => a !== "--json")).filter((a) => a[0] === verb);
   return { run, calls, args };
 };
-const HC_OK = { out: "DORI_INSTALL_START\nDORI_BUN /opt/bun/bun\n" };
+const HC_OK = { out: "DORI_INSTALL_START\nDORI_BUN /opt/bun/bun\nDORI_RUNNER /home/w/.toodo/runner\n" };
 const hcRequest = () => ({ ...request({ count: 0 }), transport: "hc" as const });
 
 test("over hc, the machine is added once, files go up with hc file write, the script runs on hc exec stdin, and the runner starts in the kept terminal", async () => {
@@ -793,7 +810,7 @@ test("over hc, the machine is added once, files go up with hc file write, the sc
   expect(host.args("machine")).toEqual([["machine", "ls"], ["machine", "add", "--install", "--name", "worker-a", "dori@worker-a"]]);
   const writes = host.calls.filter((c) => c.argv.includes("write"));
   expect(writes.map((c) => [c.argv.at(-1), c.opts?.stdin])).toEqual([
-    [".dori/runner/bin/dori.js.tmp", BUNDLE], [".dori/runner/bin/lane-sandbox.linux.tmp", "linux-wrapper\n"], [".dori/runner/bin/lane-sandbox.macos.tmp", "macos-wrapper\n"],
+    [".toodo-runner-bundle.tmp", BUNDLE], [".toodo-runner-lane-sandbox.linux.tmp", "linux-wrapper\n"], [".toodo-runner-lane-sandbox.macos.tmp", "macos-wrapper\n"],
   ]);
   expect(host.args("exec")).toEqual([["exec", "-i", "--on", "worker-a", "sh", "-s"]]);
   const script = host.calls.find((c) => c.argv.includes("exec"))?.opts?.stdin ?? "";
@@ -806,7 +823,7 @@ test("over hc, the machine is added once, files go up with hc file write, the sc
   expect(verbs.lastIndexOf("kill")).toBeLessThan(verbs.lastIndexOf("run"));
   expect(host.args("run")).toEqual([[
     "run", "--on", "worker-a", "--bg", "--keep", "--no-parent", "--no-notify", "--name", "dori-runner", "--label", "dori.runner=worker-a",
-    "--", "sh", "-c", 'umask 077 && exec "$@"', "sh", "/opt/bun/bun", ".dori/runner/bin/dori.js", ...ARGS,
+    "--", "sh", "-c", 'umask 077 && exec "$@"', "sh", "/opt/bun/bun", "/home/w/.toodo/runner/bin/dori.js", ...ARGS,
   ]]);
   expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
   expect(hcInstallNote("terminal")).toBe("hc=terminal (the runner runs in the kept hc terminal dori-runner)");
@@ -852,6 +869,7 @@ test("over hc, hc's own failures are unreachable, while the script's exit codes 
     [(a) => (a[0] === "machine" ? { code: 5, err: "core down" } : undefined), "RUNNER_INSTALL_UNREACHABLE"],
     [(a) => known(a) ?? (a[0] === "file" ? { code: 1, err: "disk full" } : undefined), "RUNNER_INSTALL_FAILED"],
     [(a) => known(a) ?? (a[0] === "exec" ? { out: "DORI_INSTALL_START\n" } : undefined), "RUNNER_INSTALL_FAILED", "the install pass did not report its bun"],
+    [(a) => known(a) ?? (a[0] === "exec" ? { out: "DORI_INSTALL_START\nDORI_BUN /opt/bun/bun\n" } : undefined), "RUNNER_INSTALL_FAILED", "the install pass did not report its runner directory"],
     [(a) => known(a) ?? (a[0] === "exec" ? HC_OK : a[0] === "run" ? { code: 1, err: '{"error":{"message":"a live terminal is already named \\"dori-runner\\""}}' } : undefined), "RUNNER_INSTALL_FAILED", 'hc run: a live terminal is already named "dori-runner"'],
   ];
   for (const [answer, code, detail] of cases) {
@@ -867,29 +885,29 @@ test("over hc, hc's own failures are unreachable, while the script's exit codes 
 
 test("run by sh in its hc mode, the script moves the uploaded files into place, removes an earlier runner unit, enrolls, and starts nothing", async () => {
   const host = fakeHost();
-  const bin = join(host.home, ".dori/runner/bin");
-  mkdirSync(bin, { recursive: true, mode: 0o755 });
-  writeFileSync(join(bin, "dori.js.tmp"), BUNDLE, { mode: 0o644 });
-  writeFileSync(join(bin, "lane-sandbox.linux.tmp"), "linux-wrapper\n", { mode: 0o644 });
-  writeFileSync(join(bin, "lane-sandbox.macos.tmp"), "macos-wrapper\n", { mode: 0o644 });
+  const bin = join(host.home, ".toodo/runner/bin");
+  writeFileSync(join(host.home, ".toodo-runner-bundle.tmp"), BUNDLE, { mode: 0o644 });
+  writeFileSync(join(host.home, ".toodo-runner-lane-sandbox.linux.tmp"), "linux-wrapper\n", { mode: 0o644 });
+  writeFileSync(join(host.home, ".toodo-runner-lane-sandbox.macos.tmp"), "macos-wrapper\n", { mode: 0o644 });
   const unitFile = join(host.home, ".config/systemd/user/dori-runner.service");
   mkdirSync(join(host.home, ".config/systemd/user"), { recursive: true });
   writeFileSync(unitFile, "old unit\n");
   const script = installScript("", "", "worker-a", "h:1", { code: CODE, fingerprint: FINGERPRINT }, "", AGENT, { unit: "", plist: "" }, "", "", "hc");
   const r = await runScript(host, script);
-  expect(r).toEqual({ code: 0, err: "", out: `DORI_INSTALL_START\nRUNNER_UNIT_REMOVED dori-runner.service\nDORI_BUN ${join(host.bin, "bun")}\n` });
+  expect(r).toEqual({ code: 0, err: "", out: `DORI_INSTALL_START\nRUNNER_UNIT_REMOVED dori-runner.service\nDORI_BUN ${join(host.bin, "bun")}\nDORI_RUNNER ${join(host.home, ".toodo/runner")}\n` });
   expect(readFileSync(join(bin, "dori.js"), "utf8")).toBe(BUNDLE);
   expect(statSync(join(bin, "dori.js")).mode & 0o777).toBe(0o600);
   expect(readFileSync(join(bin, "lane-sandbox"), "utf8")).toBe("linux-wrapper\n");
   expect(statSync(join(bin, "lane-sandbox")).mode & 0o777).toBe(0o700);
-  expect(existsSync(join(bin, "lane-sandbox.macos.tmp"))).toBe(false);
+  expect(existsSync(join(host.home, ".toodo-runner-lane-sandbox.macos.tmp"))).toBe(false);
+  expect(existsSync(join(host.home, ".toodo-runner-bundle.tmp"))).toBe(false);
   expect(existsSync(unitFile)).toBe(false);
   expect(readFileSync(join(host.home, "enroll-stdin"), "utf8")).toBe(`code=${CODE}\nfingerprint=${FINGERPRINT}\n`);
   const log = readFileSync(host.log, "utf8");
   expect(log).toContain("systemctl --user disable --now dori-runner.service");
   expect(log).not.toMatch(/systemctl --user (enable|start|restart)|loginctl/);
   expect(log).not.toContain(CODE);
-  checkRunnerDir(join(host.home, ".dori/runner"));
+  checkRunnerDir(join(host.home, ".toodo/runner"));
   // The files a pass moves must be uploaded again before the next one.
   expect((await runScript(host, script)).code).toBe(1);
 });

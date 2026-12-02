@@ -12,6 +12,7 @@ import { type Check, doneRepos, parseSignal, type SignalIo } from "./signals.ts"
 import { BRANCH_DELETE, type BranchPlan, planBranchCleanup, readBindings, readBranchBindings, type WorktreeFact } from "./branch-cleanup.ts";
 import { eventClass } from "./event-policy.ts";
 import type { EventMeta } from "./supervise-journal.ts";
+import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import { LaneOpsError, type LaneOps, type PaneRef } from "./lane-ops.ts";
 import { deliverLaneMessage, MERGE_VERIFY, queueSteering } from "./ci-follow.ts";
 import { blockedOutcome, finishedOutcome, type LaneMerge, type LaneMergeRead, notCompletedLine, type TaskBlocker, taskCompleted, type TaskFinish, type TaskFinisher } from "./task-finish.ts";
@@ -265,7 +266,7 @@ export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly s
   await deps.ops.notify(lane, { status: "not-done", objection: { at, reasons } });
   // The reasons are never typed: they carry command output and paths, and a pane is a shell line. The lane reads them.
   const text = lane.machine
-      ? `[LEAD] not done: the Done check of ${lane.key} did not pass; the lead has the reasons. Read them with ~/.dori/runner/bin/dori lane status ${lane.key}, keep working, and claim again when fixed`
+      ? `[LEAD] not done: the Done check of ${lane.key} did not pass; the lead has the reasons. Read them with ${RUNNER_LANE_CLI} lane status ${lane.key}, keep working, and claim again when fixed`
       : `[LEAD] not done: the Done check of ${lane.key} did not pass. Read the reasons with dori lane status ${lane.key}, keep working, and claim again when fixed`;
   if (lane.pane) await steerLane(deps, lane, "not-done", text);
   return `LANE_NOT_DONE ${lane.key} ${eventText(reasons.join("; "))}`;

@@ -12,6 +12,7 @@ import { laneOps, machineRunner } from "./lane-ops.ts";
 import type { LocalChildDeps } from "./runner/local-child.ts";
 import { type LaneMessageStore, openLaneMessages } from "./lane-messages.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
+import { heavyDirOf } from "./runner/lane-cli.ts";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
@@ -526,7 +527,7 @@ const openEventSources = (deps: FlowDeps, supervisor: Supervisor, ops: Operation
       heavy: {
         take: async (label: string) => (await trySlot({
           // One heavy-slot directory per host, shared with the lanes' `dori heavy`.
-          dir: join(home || homedir(), ".dori", "heavy"), slots: deps.config.heavySlots, maxLoad: deps.config.heavyMaxLoad, clock: deps.clock,
+          dir: heavyDirOf(home || homedir()), slots: deps.config.heavySlots, maxLoad: deps.config.heavyMaxLoad, clock: deps.clock,
           load: heavyLoad, alive: pidAlive, pid: process.pid,
         }, label)) ?? undefined,
         release: releaseSlot,

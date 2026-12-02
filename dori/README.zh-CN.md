@@ -20,7 +20,7 @@ Dori 是 Toodo 的一部分：Toodo 的安装脚本(`toodo init`)会和服务器
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"
 ```
 
-它会匿名把公开仓库 Dubusoft/toodo(Dori 位于其 `dori/` 目录)克隆到 `~/.dori/src`,把技能链接到 `~/.agents/skills/dori-mode`,用 `bun link` 把 `dori` 放进 PATH,然后启动 `dori setup`。如果你的智能体从别的目录加载技能，请设置 `SKILLS_DIR`。
+它会匿名把公开仓库 Dubusoft/toodo(Dori 位于其 `dori/` 目录)克隆到 `~/.toodo/src`,把技能链接到 `~/.agents/skills/dori-mode`,用 `bun link` 把 `dori` 放进 PATH,然后启动 `dori setup`。如果你的智能体从别的目录加载技能，请设置 `SKILLS_DIR`。
 
 `dori setup` 会询问新的 GitHub issue 是否自动开工，需要的话还会安装 systemd 用户单元，让 hc 核心和 supervisor 开机自启(`--advanced` 还会询问模型、目录和其他键);每个系统级步骤都会先询问。可以随时重新运行：当前值就是默认值，按回车保留。通过管道交给 bash 安装时没有终端可以提问，只会打印提示，请自己运行 `dori setup`。脚本用法:`dori setup --yes [--autostart]`。
 
@@ -57,7 +57,7 @@ Dori 会跟着你的说话方式走。你写得简短、随意、用小写，它
 
 ## 配置
 
-所有配置都在 `~/.dori/config.json` 里，每一项都可以省略。通常需要设置的是这些:
+所有配置都在 `~/.toodo/config.json` 里，每一项都可以省略。通常需要设置的是这些:
 
 | 字段 | 含义 |
 |---|---|
@@ -86,7 +86,7 @@ Dori 会跟着你的说话方式走。你写得简短、随意、用小写，它
 
 ## 会话登记表
 
-每条 lane 在 `~/.dori/state/lanes/` 下有一个 JSON 文件。它把消息线程对应到 hc pane,把 pane 对应到智能体自己的会话 id,并记录状态(`working`、`done-claimed`、`verified-done`、`not-done`、`closed`)以及每次变化的历史。
+每条 lane 在 `~/.toodo/state/lanes/` 下有一个 JSON 文件。它把消息线程对应到 hc pane,把 pane 对应到智能体自己的会话 id,并记录状态(`working`、`done-claimed`、`verified-done`、`not-done`、`closed`)以及每次变化的历史。
 
 `dori sync` 会把登记表和实际在运行的 pane 对照，告诉你哪里对不上：消失的 pane、变了的会话 id、没有办法证明已完成的 lane。它不会删除任何东西。加上 `--write` 会把找到的会话 id 存下来。
 

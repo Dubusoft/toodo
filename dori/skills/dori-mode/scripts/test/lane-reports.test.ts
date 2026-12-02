@@ -306,9 +306,9 @@ test("footer: every lane is told to use dori report and never a pane; a remote l
   expect(old).not.toContain("[REPORT] old-lane |");
   // A remote lane reports through its runner's own dori.
   const remote = footer({ ...on.lane, machine: "m1", reportVia: undefined });
-  expect(remote).toContain('~/.dori/runner/bin/dori report cli-lane done --text "<one line>"');
+  expect(remote).toContain('~/.toodo/runner/bin/dori report cli-lane done --text "<one line>"');
   expect(remote).not.toContain("[REPORT] cli-lane |");
-  expect(remote).toContain("`~/.dori/runner/bin/dori secret run <op>`");
+  expect(remote).toContain("`~/.toodo/runner/bin/dori secret run <op>`");
 });
 
 test("a dori-report lane's row is routed and counts as hearing from it, and an old-footer remote lane's [REPORT] line is never read", async () => {

@@ -91,7 +91,7 @@ test("a critical machine reports its runner's kills and tells its lanes through 
   expect(line).toBe("HOST_GUARD CRITICAL machine=mac_mini memory free 2% < 5%; killed qemu-system-aarch64 3.0 GB (pid 4242) - tell the owner");
   expect(w.ops.filter((e) => e.op === "send").map((e) => e.key)).toEqual(["app-1"]);
   expect(sent(w)[0]).toContain("on machine mac mini, where this lane runs, so its runner killed");
-  expect(sent(w)[0]).toContain("~/.dori/runner/bin/dori heavy");
+  expect(sent(w)[0]).toContain("~/.toodo/runner/bin/dori heavy");
 });
 
 test("a machine entering critical with nothing killed pauses its newest lane once; a failed kill report is in the line", async () => {

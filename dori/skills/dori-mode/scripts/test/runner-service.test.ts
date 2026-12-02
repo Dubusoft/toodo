@@ -75,9 +75,9 @@ test("a failing service manager makes the command fail", async () => {
 
 test("remoteRunnerCli prefers the wrapper and falls back to bun on the PATH", async () => {
   const host = fakeHost("Linux");
-  expect((await exec(host, remoteRunnerCli("runner probe --json"))).calls).toEqual([`bun ${host.home}/.dori/runner/bin/dori.js runner probe --json`]);
-  const wrapper = join(host.home, ".dori/runner/bin/dori");
-  mkdirSync(join(host.home, ".dori/runner/bin"), { recursive: true });
+  expect((await exec(host, remoteRunnerCli("runner probe --json"))).calls).toEqual([`bun ${host.home}/.toodo/runner/bin/dori.js runner probe --json`]);
+  const wrapper = join(host.home, ".toodo/runner/bin/dori");
+  mkdirSync(join(host.home, ".toodo/runner/bin"), { recursive: true });
   writeFileSync(wrapper, `#!/bin/sh\nprintf 'wrapper %s\\n' "$*" >> '${host.log}'\n`);
   chmodSync(wrapper, 0o755);
   writeFileSync(host.log, "");

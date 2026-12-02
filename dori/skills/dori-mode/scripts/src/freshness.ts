@@ -5,6 +5,7 @@ import type { FlowDeps, LaneReads } from "./done-flow.ts";
 import type { LaneReportStore } from "./lane-report-store.ts";
 import { checkPausedLane } from "./pause.ts";
 import { type Lane, statusOf } from "./registry.ts";
+import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import type { SweepView } from "./sweep-view.ts";
 
 /**
@@ -33,10 +34,10 @@ export const sweepActLine = (act: SweepAct): string =>
 /**
  * The nudge an idle silent lane gets: three ways out, each through `dori report` (the lane's runner carries it): claim
  * done, report a blocker outside the lane, or post a progress line and keep working. One line, since it is typed into
- * the pane. A remote lane runs the runner's own `dori` (`~/.dori/runner/bin/dori`).
+ * the pane. A remote lane runs the runner's own `dori` (`~/.toodo/runner/bin/dori`).
  */
 export const nudgeText = (lane: Lane, silentMin: number, ownerLanguage?: string): string => {
-  const dori = lane.machine ? "~/.dori/runner/bin/dori" : "dori";
+  const dori = lane.machine ? RUNNER_LANE_CLI : "dori";
   const done = `claim it: ${dori} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>"`;
   const blocked = `report it: ${dori} report ${lane.key} blocked --text "<what blocks you>"`;
   const language = languageInstruction(ownerLanguage);

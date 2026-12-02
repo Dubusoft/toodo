@@ -33,7 +33,7 @@ import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
 import { LABEL_PATTERN, MIN_PROTO, PROTO } from "./runner/protocol.ts";
 import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
-import { SecretStore, SecretStoreError, type SecretEntry } from "./secret-store.ts";
+import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
 
 export type Level = "OK" | "WARN" | "FAIL";
 export type Check = { readonly id: string; readonly level: Level; readonly detail: string; readonly fix?: string };
@@ -632,7 +632,7 @@ const fileModeOf = (path: string): number | undefined => {
  */
 export const secretStoreChecks = async (d: Pick<DoctorDeps, "config" | "home" | "run" | "secretStore" | "modeOf">): Promise<Check[]> => {
   const id = "secret store";
-  const store = d.secretStore ?? new SecretStore({ dir: join(d.home, ".dori", "secrets"), run: d.run });
+  const store = d.secretStore ?? new SecretStore({ dir: secretsDir(d.home), run: d.run });
   const modeOf = d.modeOf ?? fileModeOf;
   let entries: readonly SecretEntry[];
   try { entries = store.list(); }

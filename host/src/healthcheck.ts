@@ -1,12 +1,13 @@
 // Pings healthchecks.io from the host, so an outage of the one process reaches the owner without Discord. The checks are
 // the ones the host-healthcheck.timer script pinged before the host ran Toodo and Dori in one process:
 // - toodo: the core answers HTTP on its port: any status below 500 pings HC_TOODO_URL, none or a 5xx pings its /fail;
-// - dori: the supervisor's gateway heartbeat (~/.dori/state/gateway-status.json, `at` in ms) is at most DORI_MAX_AGE_MS
+// - dori: the supervisor's gateway heartbeat (state/gateway-status.json in the Toodo root, `at` in ms) is at most DORI_MAX_AGE_MS
 //   old: HC_DORI_URL, else its /fail.
 // The ping URLs are secrets of a kind (anyone holding one can ping), so they are read from their file and never logged.
 // This runs on the main thread, so it makes no *Sync calls (sync-check.test.ts).
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveToodoHome } from "../../server/src/home/root.ts";
 
 export const PING_FILE = join(".config", "host-healthcheck.env");
 export const PING_INTERVAL_MS = 60_000;
@@ -133,7 +134,7 @@ export const healthcheckPaths = (env: Readonly<Record<string, string | undefined
   const home = env.HOME || homedir();
   return {
     pingFile: env.TOODO_HEALTHCHECK_FILE || join(home, PING_FILE),
-    gatewayStatus: join(home, ".dori", "state", "gateway-status.json"),
+    gatewayStatus: join(resolveToodoHome(home, (name) => env[name]).state, "gateway-status.json"),
   };
 };
 

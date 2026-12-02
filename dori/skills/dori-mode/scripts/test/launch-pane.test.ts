@@ -244,7 +244,7 @@ test("a remote lane goes to its machine's runner with its remote directory and n
   const start = starts()[0]!;
   expect(start).toMatchObject({ machine: "m1", cwd: "/home/u/app", sandbox: true });
   expect(start.heavySlots).toBeUndefined();
-  expect(start.briefText).toContain("~/.dori/runner/bin/dori report pane-lane done");
+  expect(start.briefText).toContain("~/.toodo/runner/bin/dori report pane-lane done");
   expect(r.lane).toMatchObject({ machine: "m1", runner: "m1", remoteCwd: "/home/u/app", reportVia: "cli" });
   expect(r.lane.cwd).toBeUndefined();
 });
@@ -321,7 +321,7 @@ test("footer puts the shared done rules first and every lane value after '### Th
     expect(text, name).not.toContain("sent to pane");
   }
   expect(footerDoneRules(footerLane())).toContain("only through `dori heavy <label> -- <command>`");
-  expect(footerDoneRules(footerLane({ machine: "m1", runner: "m1" }))).toContain("only through `~/.dori/runner/bin/dori heavy <label> -- <command>`");
+  expect(footerDoneRules(footerLane({ machine: "m1", runner: "m1" }))).toContain("only through `~/.toodo/runner/bin/dori heavy <label> -- <command>`");
   // laneRules lines follow the shared rules, in config order, for every lane; none adds nothing.
   for (const [, lane] of variants) {
     const rules = footerDoneRules(lane, "Korean", ["Stop at an open PR with CI green; do not merge.", "CI runs the typecheck only."]);
@@ -329,7 +329,7 @@ test("footer puts the shared done rules first and every lane value after '### Th
     expect(footerDoneRules(lane, "Korean", [])).toBe(footerDoneRules(lane, "Korean"));
   }
   expect(footer(footerLane())).toContain('dori report k-1 done --text "<one line>"');
-  expect(footer(footerLane({ machine: "m1", runner: "m1" }))).toContain('~/.dori/runner/bin/dori report k-1 done --text "<one line>"');
+  expect(footer(footerLane({ machine: "m1", runner: "m1" }))).toContain('~/.toodo/runner/bin/dori report k-1 done --text "<one line>"');
   expect(footer(footerLane({ machine: "m1", runner: "m1" }))).not.toContain("claim-done k-1");
   expect(footerDoneRules(footerLane({ reportVia: "cli", autoClose: "machine" }))).toContain("autoClose: machine");
 });

@@ -20,7 +20,7 @@ Dori は Toodo の一部です。Toodo のインストールスクリプト(`too
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"
 ```
 
-公開リポジトリ Dubusoft/toodo(Dori はその `dori/` ディレクトリにあります)をログインなしで `~/.dori/src` に取得し、スキルを `~/.agents/skills/dori-mode` にリンクし、`bun link` で `dori` を PATH に通してから `dori setup` を起動します。エージェントが別の場所からスキルを読む場合は `SKILLS_DIR` を指定してください。
+公開リポジトリ Dubusoft/toodo(Dori はその `dori/` ディレクトリにあります)をログインなしで `~/.toodo/src` に取得し、スキルを `~/.agents/skills/dori-mode` にリンクし、`bun link` で `dori` を PATH に通してから `dori setup` を起動します。エージェントが別の場所からスキルを読む場合は `SKILLS_DIR` を指定してください。
 
 `dori setup` は新しい GitHub issue で仕事を始めるかどうかを尋ね、希望すれば起動時に hc コアとスーパーバイザーが立ち上がるよう systemd ユーザーユニットも入れます(`--advanced` ではモデル、フォルダー、そのほかのキーも尋ねます)。システムに関わる手順はそれぞれ事前に確認します。何度でも実行し直せます。現在の値がデフォルトとして表示され、Enter でそのまま残ります。パイプで bash に渡すと尋ねる端末がないので案内だけを表示します。その場合は `dori setup` を自分で実行してください。スクリプト向け: `dori setup --yes [--autostart]`。
 
@@ -57,7 +57,7 @@ Dori はあなたの話し方に合わせます。短く、くだけた調子で
 
 ## 設定
 
-設定はすべて `~/.dori/config.json` にあり、どの項目も省略できます。たいてい決めておくのは次の項目です。
+設定はすべて `~/.toodo/config.json` にあり、どの項目も省略できます。たいてい決めておくのは次の項目です。
 
 | 項目 | 意味 |
 |---|---|
@@ -86,7 +86,7 @@ Dori はあなたの話し方に合わせます。短く、くだけた調子で
 
 ## セッションレジストリ
 
-レーンごとに `~/.dori/state/lanes/` の下に JSON ファイルがひとつできます。メッセンジャーのスレッドと hc の pane、pane とエージェントのセッション id を結びつけ、状態(`working`、`done-claimed`、`verified-done`、`not-done`、`closed`)とその変化の履歴を残します。
+レーンごとに `~/.toodo/state/lanes/` の下に JSON ファイルがひとつできます。メッセンジャーのスレッドと hc の pane、pane とエージェントのセッション id を結びつけ、状態(`working`、`done-claimed`、`verified-done`、`not-done`、`closed`)とその変化の履歴を残します。
 
 `dori sync` はこの記録を実際に動いている pane と突き合わせて、ずれを教えてくれます。消えた pane、変わったセッション id、完了を証明する手段がないレーンなどです。何も削除しません。`--write` を付けると、見つけたセッション id を保存します。
 

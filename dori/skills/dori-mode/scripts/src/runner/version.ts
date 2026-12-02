@@ -36,7 +36,7 @@ export const sourceVersion = async (run: Runner, dir: string): Promise<string | 
 };
 
 /**
- * The version a runner reports in its hello. An installed runner is a bundle under `~/.dori/runner/bin` with no source
+ * The version a runner reports in its hello. An installed runner is a bundle under `<root>/runner/bin` with no source
  * around it, so the bundle carries the version it was built from; a runner started from the source asks it.
  */
 export const runnerVersion = async (run: Runner, dir: string): Promise<string | undefined> =>

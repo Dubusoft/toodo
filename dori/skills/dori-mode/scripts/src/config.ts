@@ -273,24 +273,11 @@ export type LeadModel = { readonly model: string; readonly thinking?: string };
 export const omoSessionsDir = (home = homedir()): string => join(home, ".omo", "agent", "sessions");
 
 /**
- * The Toodo root the path defaults follow (server/src/home/root.ts). A home with no root on disk yet resolves to
- * ~/.toodo, but config.json is still written under ~/.dori (configPath), which makes ~/.dori the root from then on, and
- * the lane sandbox hides the state directory there; so such a home gets ~/.dori's paths, the ones it keeps once the
- * file exists.
- */
-const defaultRoot = (home: string): Pick<ToodoRoot, "state" | "lead" | "worktree" | "unified"> => {
-  const root = resolveToodoHome(home);
-  if (root.source !== "default") return root;
-  const dori = join(home, ".dori");
-  return { state: join(dori, "state"), lead: join(dori, "lead"), worktree: join(dori, "worktrees"), unified: false };
-};
-
-/**
  * The built-in config. The path keys follow the Toodo root: `<root>/state` and the lead's directory under it (`lead/`
  * without the layout marker, `dori/` with it); `worktreeRoot` is the marked root's worktree/ and stays empty without
- * the marker. A home without the marker gets the same values as before the root existed.
+ * the marker. The root is the one resolveToodoHome picks (server/src/home/root.ts), the same one configPath writes to.
  */
-export const defaultConfig = (home = homedir(), root = defaultRoot(home)): DoriConfig => ({
+export const defaultConfig = (home = homedir(), root: Pick<ToodoRoot, "state" | "lead" | "worktree" | "unified"> = resolveToodoHome(home)): DoriConfig => ({
   stateDir: root.state,
   ignorePanes: [],
   leadPane: "",
@@ -487,7 +474,7 @@ export const assignConfig = (config: DoriConfig, patch: Partial<DoriConfig>): vo
   Object.assign(config as { -readonly [K in keyof DoriConfig]: DoriConfig[K] }, patch);
 };
 
-export const configPath = (): string => process.env.DORI_CONFIG ?? join(homedir(), ".dori", "config.json");
+export const configPath = (): string => process.env.DORI_CONFIG ?? resolveToodoHome(homedir()).config;
 
 export const expandHome = (path: string, home = homedir()): string => (path === "~" ? home : path.startsWith("~/") || path.startsWith("~\\") ? join(home, path.slice(2)) : path);
 

@@ -23,7 +23,7 @@ export const hostServices = (supervisor = SUPERVISOR_UNIT): string[] => [HC_CORE
 
 /**
  * Removes the keys parsePolicy no longer reads (a retired `laneRuntime` among them) from the lead host's local runner
- * config (`<home>/.dori/runner/runner-config.json`), the way `dori runner setup` prunes it: pruneRunnerConfig, the old
+ * config (`runner/runner-config.json` in the Toodo root), the way `dori runner setup` prunes it: pruneRunnerConfig, the old
  * text kept as `runner-config.json.bak`, one `SETUP_RUNNER_KEY_REMOVED <key> (<why>) from <path>` line per key (a retired
  * key's why is its RETIRED_POLICY_KEYS reason). An absent, unreadable or non-object file is left alone: the runner reports
  * it itself. Returns the removed keys. `dori setup --migrate` runs it.

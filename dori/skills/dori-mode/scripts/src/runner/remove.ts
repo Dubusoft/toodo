@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home/root.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { encodedPowerShell, machineKind, sshArgv, type GuardMachine, type KindResult } from "../remote-guard.ts";
@@ -19,7 +20,8 @@ import { stepper, type Progress } from "./steps.ts";
  * `<label>/dori-runner` the runner runs in is closed); Windows workers get `windowsRemoveScript` as an encoded
  * PowerShell command. Either script stops the runner's service and any runner process left, signs the runner's
  * toodo.dev link (`relay/link.json`, from `dori runner relay-link`) out of the owner's account, and deletes
- * `~/.dori/runner`, keys included, so a later install enrolls fresh; `~/.dori` itself stays. hc's core and its autostart
+ * the runner directory `<root>/runner` (the Toodo root as RUNNER_DIR_SH / RUNNER_DIR_PS1 resolve it), keys included, so
+ * a later install enrolls fresh; the root itself stays. hc's core and its autostart
  * unit or agent are left alone (stopping the core would end every lane on the host).
  */
 
@@ -48,18 +50,18 @@ const RUNNER_PROCESS = String.raw`\.(dori|toodo)/runner/bin/dori\.js runner serv
 /**
  * The POSIX sh uninstall, branching on `uname -s`: it stops the service and any runner process left, signs the runner's
  * toodo.dev link out (DORI_LINK_FORGOTTEN, or DORI_LINK_KEPT <service> when the service did not take it; a 401 means it
- * was signed out already), deletes ~/.dori/runner, prints DORI_REMOVED and exits 0.
+ * was signed out already), deletes the runner directory, prints DORI_REMOVED and exits 0.
  */
 export const removeScript = (): string => [
   "set -u",
-  'R="$HOME/.dori/runner"',
+  RUNNER_DIR_SH,
   "OS=$(uname -s)",
   'if [ "$OS" = Linux ]; then',
   `  systemctl --user disable --now ${RUNNER_UNIT} >/dev/null 2>&1 || :`,
   `  rm -f "$HOME/.config/systemd/user/${RUNNER_UNIT}" || exit 1`,
   "  systemctl --user daemon-reload >/dev/null 2>&1 || :",
   'elif [ "$OS" = Darwin ]; then',
-  '  D=$(cat "$HOME/.dori/runner/launchd-domain" 2>/dev/null || echo "gui/$(id -u)")',
+  '  D=$(cat "$R/launchd-domain" 2>/dev/null || echo "gui/$(id -u)")',
   `  launchctl bootout "$D/${RUNNER_LAUNCHD_LABEL}" >/dev/null 2>&1 || :`,
   `  rm -f "$HOME/Library/LaunchAgents/${RUNNER_LAUNCHD_LABEL}.plist" || exit 1`,
   "fi",
@@ -67,9 +69,9 @@ export const removeScript = (): string => [
   'L="$R/relay/link.json"',
   'if [ -f "$L" ]; then',
   String.raw`  S=$(sed -n 's/^ *"service": *"\([^"]*\)".*/\1/p' "$L")`,
-  String.raw`  T=$(sed -n 's/^ *"machineToken": *"\([^"]*\)".*/\1/p' "$L")`,
+  String.raw`  K=$(sed -n 's/^ *"machineToken": *"\([^"]*\)".*/\1/p' "$L")`,
   // The token reaches curl on its stdin as a header, never on a command line ps shows.
-  "  C=$(printf 'authorization: Bearer %s\\n' \"$T\" | curl -sS -m 15 -o /dev/null -w '%{http_code}' -X POST -H @- -H 'content-type: application/json' -d '{}' \"${S%/}/api/v1/remote/forget\" 2>/dev/null) || C=000",
+  "  C=$(printf 'authorization: Bearer %s\\n' \"$K\" | curl -sS -m 15 -o /dev/null -w '%{http_code}' -X POST -H @- -H 'content-type: application/json' -d '{}' \"${S%/}/api/v1/remote/forget\" 2>/dev/null) || C=000",
   "  case \"$C\" in 2??|401) printf 'DORI_LINK_FORGOTTEN\\n' ;; *) printf 'DORI_LINK_KEPT %s\\n' \"$S\" ;; esac",
   "fi",
   'rm -rf "$R" || exit 1',
@@ -88,7 +90,7 @@ export const windowsRemoveScript = (): string => [
   `  Unregister-ScheduledTask ${TASK} -Confirm:$false`,
   "}",
   WIN_KILL_RUNNER,
-  "$R = Join-Path $env:USERPROFILE '.dori\\runner'",
+  RUNNER_DIR_PS1,
   "$L = Join-Path $R 'relay\\link.json'",
   "if (Test-Path -LiteralPath $L) {",
   "  $K = Get-Content -Raw -LiteralPath $L | ConvertFrom-Json",
@@ -152,7 +154,7 @@ export const hasLocalRunnerState = (stateDir: string, label: string): boolean =>
 const removeOverHc = async (deps: RemoveDeps, req: RemoveRequest, step: ReturnType<typeof stepper>): Promise<RemoveResult> => {
   const terminal = `${req.label}/${HC_RUNNER_TERMINAL}`;
   step("connect", "done", `hc machine ${req.label}`);
-  step("uninstall", "start", `close the hc terminal ${terminal}, stop the runner, delete ~/.dori/runner`);
+  step("uninstall", "start", `close the hc terminal ${terminal}, stop the runner, delete its runner directory`);
   await hcRuntime(deps.run).close(`${HC_PANE_PREFIX}${terminal}`);
   const r = await deps.run(["hc", "exec", "-i", "--on", req.label, "sh", "-s"], { stdin: `printf '${HC_REMOVE_START}\\n'\n${removeScript()}`, timeoutMs: REMOVE_TIMEOUT_MS });
   // Without the script's first line the exit code is hc's own (the machine is unreachable, hc failed), not the script's.
@@ -175,7 +177,7 @@ export const removeRunner = async (deps: RemoveDeps, req: RemoveRequest): Promis
     return { ok: false, code, detail: k.detail };
   }
   step("connect", "done", k.kind);
-  step("uninstall", "start", k.kind === "windows" ? "stop and unregister the scheduled task, delete ~/.dori/runner" : "stop and delete the runner service, delete ~/.dori/runner");
+  step("uninstall", "start", k.kind === "windows" ? "stop and unregister the scheduled task, delete the runner directory" : "stop and delete the runner service, delete the runner directory");
   const r = k.kind === "windows"
     ? await deps.run(sshArgv(req.machine.target, encodedPowerShell(windowsRemoveScript())), { timeoutMs: REMOVE_TIMEOUT_MS })
     : await deps.run(sshArgv(req.machine.target, "sh -s"), { stdin: removeScript(), timeoutMs: REMOVE_TIMEOUT_MS });

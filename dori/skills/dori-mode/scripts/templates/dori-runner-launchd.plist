@@ -7,7 +7,7 @@
   <key>ProgramArguments</key>
   <array>
     <string>@BUN@</string>
-    <string>@HOME@/.dori/runner/bin/dori.js</string>
+    <string>@RUNNER@/bin/dori.js</string>
     <string>runner</string>
     <string>serve</string>
     <string>--label</string>
@@ -31,8 +31,8 @@
   <key>Umask</key>
   <integer>63</integer>
   <key>StandardOutPath</key>
-  <string>@HOME@/.dori/runner/runner.log</string>
+  <string>@RUNNER@/runner.log</string>
   <key>StandardErrorPath</key>
-  <string>@HOME@/.dori/runner/runner.log</string>
+  <string>@RUNNER@/runner.log</string>
 </dict>
 </plist>

@@ -8,7 +8,15 @@ set -euo pipefail
 
 repo="https://github.com/${DORI_REPO:-Dubusoft/toodo}.git"
 branch="${DORI_BRANCH:-main}"
-src="${DORI_SRC:-$HOME/.dori/src}"
+# The Toodo root, in the order server/src/home/root.ts resolves it: TOODO_HOME, DORI_HOME, a marked ~/.toodo, a
+# ~/.dori directory left from before the move, then ~/.toodo.
+root="${TOODO_HOME:-${DORI_HOME:-}}"
+if [ -z "$root" ]; then
+  if [ -e "$HOME/.toodo/.layout" ]; then root="$HOME/.toodo"
+  elif [ -d "$HOME/.dori" ]; then root="$HOME/.dori"
+  else root="$HOME/.toodo"; fi
+fi
+src="${DORI_SRC:-$root/src}"
 skills="${SKILLS_DIR:-$HOME/.agents/skills}"
 
 command -v bun >/dev/null || { echo "bun is required: https://bun.sh" >&2; exit 1; }
@@ -37,7 +45,7 @@ fi
 # without node_modules of its own finds Dori's.
 [ -e "$src/node_modules" ] || [ -L "$src/node_modules" ] || ln -s dori/skills/dori-mode/scripts/node_modules "$src/node_modules"
 
-mkdir -p "$HOME/.dori"
+mkdir -p "$root"
 cli="$(command -v dori || echo "$HOME/.bun/bin/dori")"
 
 echo "Installed. Skill: $skills/dori-mode  CLI: $cli"
