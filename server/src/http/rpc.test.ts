@@ -81,7 +81,7 @@ describe("arguments", () => {
     announced.mockRestore();
   });
 
-  test("sticky notes are posted once per client id, changed only while posted, and announced", async () => {
+  test("sticky notes are posted once per client id, changed only while open, and announced", async () => {
     const announced = spyOn(server.services, "stickyNotesChanged");
     const workspace = (await rpc("create_workspace", { workspace: { name: "notes", description: null, repository: null } })).body;
     const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: " Fix login ", clientId: "n1" } })).body;
@@ -97,7 +97,7 @@ describe("arguments", () => {
     expect((await rpc("list_sticky_notes", { filter: { open: false, before: null } })).body).toEqual([removed]);
 
     const refused = await rpc("update_sticky_note", { id: note.id, edit: { body: "Too late" } });
-    expect(refused.body).toMatchObject({ kind: "rejected", code: "stickyNoteTaken" });
+    expect(refused.body).toMatchObject({ kind: "rejected", code: "stickyNoteClosed" });
     expect((await rpc("remove_sticky_note", { id: 999 })).body).toMatchObject({ kind: "notFound", code: "stickyNoteNotFound" });
     expect((await rpc("create_sticky_note", { note: { body: " ", clientId: "n2" } })).body).toMatchObject({ code: "invalidInput" });
     expect(announced.mock.calls.length).toBe(4);

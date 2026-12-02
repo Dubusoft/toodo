@@ -1,5 +1,5 @@
 // Commands for the sticky notes the owner posts on the board for the lead to turn into
-// tasks: list them, post one, and edit or remove one the lead has not taken yet.
+// tasks: list them, post one, and edit or remove one the lead has not closed yet.
 
 import type * as B from "../../../src/lib/api.ts";
 import { workspaceId } from "../domain/model.ts";

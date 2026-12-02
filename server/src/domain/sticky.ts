@@ -13,9 +13,11 @@ export function stickyNoteId(id: number): StickyNoteId {
 
 /**
  * Where a note stands:
- * - `posted`: on the board; the owner may still edit or remove it.
- * - `taken`: handed to the lead; the owner can no longer change it.
- * - `asking`: the lead asks the owner about it in a chat thread.
+ * - `posted`: on the board, not handed to the lead yet; the owner edits it in place.
+ * - `taken`: handed to the lead. The owner may still remove it, or edit it, which replaces it
+ *   with a new posted note so the lead receives the new text as a note of its own.
+ * - `asking`: the lead asks the owner about it in a chat thread; the owner may still
+ *   remove or replace it as while it is taken.
  * - `registered`: closed with the tasks the lead made for it.
  * - `dismissed`: closed without tasks, with a note why.
  */
@@ -27,14 +29,15 @@ export function parseStickyNoteStatus(stored: string): StickyNoteStatus | null {
   return STICKY_NOTE_STATUSES.find((status) => status === stored) ?? null;
 }
 
-/** What happens to a note: the owner edits or removes it, the lead takes it, asks about it,
- * or closes it as registered or dismissed. */
-export type StickyNoteChange = "edit" | "remove" | "take" | "ask" | "register" | "dismiss";
+/** What happens to a note: the owner edits it in place, replaces it with an edited copy, or
+ * removes it; the lead takes it, asks about it, or closes it as registered or dismissed. */
+export type StickyNoteChange = "edit" | "replace" | "remove" | "take" | "ask" | "register" | "dismiss";
 
 /** The statuses each change applies to, and the status it leads to. */
 const CHANGES: Readonly<Record<StickyNoteChange, { readonly from: readonly StickyNoteStatus[]; readonly to: StickyNoteStatus }>> = {
   edit: { from: ["posted"], to: "posted" },
-  remove: { from: ["posted"], to: "dismissed" },
+  replace: { from: ["taken", "asking"], to: "dismissed" },
+  remove: { from: ["posted", "taken", "asking"], to: "dismissed" },
   take: { from: ["posted"], to: "taken" },
   ask: { from: ["taken"], to: "asking" },
   register: { from: ["taken", "asking"], to: "registered" },

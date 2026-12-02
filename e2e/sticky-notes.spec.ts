@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
-type StickyNote = { id: number; workspaceId: number | null; body: string; status: string };
+type StickyNote = { id: number; workspaceId: number | null; body: string; status: string; closeNote: string | null };
 
 async function box(locator: Locator) {
   const found = await locator.boundingBox();
@@ -60,6 +60,44 @@ test("posts a note from the board, then edits and removes it while it waits for 
   await expect(board.getByRole("listitem", { name }).getByText("Dismissed")).toBeVisible();
 });
 
+test("hands the edit of a note the lead has to the lead as a new note, and removes one the lead has", async ({ app, server }) => {
+  const note = await server.rpc<StickyNote>("create_sticky_note", {
+    note: { workspaceId: null, body: "Make the export faster", clientId: "e2e-taken" },
+  });
+  await server.mcp("take_sticky_notes");
+  await withDori(app);
+
+  await app.getByRole("button", { name: /^Open sticky notes/ }).click();
+  const board = app.getByRole("dialog", { name: "Sticky notes" });
+  const taken = board.getByRole("listitem", { name: `Note #${note.id}` });
+  await expect(taken).toContainText("Delivered");
+  await taken.getByRole("button", { name: `Edit Note #${note.id}` }).click();
+  const edit = taken.getByRole("form", { name: `Edit Note #${note.id}` });
+  await expect(edit).toContainText("saving withdraws it and hands your edit to the lead as a new note");
+  await edit.getByRole("textbox", { name: "Note" }).fill("Make the CSV export faster");
+  await edit.getByRole("button", { name: "Save" }).click();
+
+  await expect(taken).toHaveCount(0);
+  const replacement = board.getByRole("listitem", { name: /^Note #\d+$/ });
+  await expect(replacement).toContainText("Make the CSV export faster");
+  await expect(replacement).toContainText("Waiting");
+  const [closed] = await server.rpc<StickyNote[]>("list_sticky_notes", { filter: { open: false } });
+  const [handed] = await server.mcp<StickyNote[]>("take_sticky_notes");
+  expect(handed).toMatchObject({ body: "Make the CSV export faster", status: "taken" });
+  expect(closed).toMatchObject({ id: note.id, status: "dismissed", closeNote: `replaced by sticky note #${handed!.id}` });
+
+  await expect(replacement).toContainText("Delivered");
+  await replacement.getByRole("button", { name: `Remove Note #${handed!.id}` }).click();
+  const confirm = replacement.getByRole("group", { name: `Remove Note #${handed!.id}?` });
+  await expect(confirm).toContainText("The lead has this note already");
+  await confirm.getByRole("button", { name: "Delete" }).click();
+  await expect(board.getByText("No open notes.")).toBeVisible();
+  expect(await server.rpc<StickyNote[]>("list_sticky_notes", { filter: { open: false } })).toMatchObject([
+    { id: handed!.id, status: "dismissed", closeNote: "removed by owner" },
+    { id: note.id, status: "dismissed" },
+  ]);
+});
+
 test("opens the chat at the thread the lead asks about a note in", async ({ app, server }) => {
   const note = await server.rpc<StickyNote>("create_sticky_note", {
     note: { workspaceId: null, body: "Make the export faster", clientId: "e2e-asking" },
@@ -72,7 +110,6 @@ test("opens the chat at the thread the lead asks about a note in", async ({ app,
   const board = app.getByRole("dialog", { name: "Sticky notes" });
   const item = board.getByRole("listitem", { name: `Note #${note.id}` });
   await expect(item).toContainText("Asking you");
-  await expect(item.getByRole("button", { name: `Edit Note #${note.id}` })).toHaveCount(0);
   await item.getByRole("button", { name: "View question" }).click();
 
   const chat = app.getByRole("dialog", { name: "Chat" });

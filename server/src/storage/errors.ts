@@ -64,8 +64,8 @@ export type StorageFailure =
   /** The upload is on a message already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
   | { readonly kind: "sticky_note_not_found"; readonly note: number }
-  /** The owner edits or removes a note only while it is posted, before the lead has it. */
-  | { readonly kind: "sticky_note_not_posted"; readonly note: number; readonly status: string }
+  /** The owner edits or removes a note only while it is open, before the lead closed it. */
+  | { readonly kind: "sticky_note_closed"; readonly note: number; readonly status: string }
   /** The lead asks about a note only once it took it, and closes it only while it is open. */
   | { readonly kind: "sticky_note_not_open"; readonly note: number; readonly status: string; readonly change: "ask" | "close" }
   /** The thread was not opened to ask about a note. */
@@ -170,8 +170,8 @@ function describe(failure: StorageFailure): string {
       return `chat attachment ${failure.attachment} is attached to a message already or was uploaded by the other side of the chat; upload the file again`;
     case "sticky_note_not_found":
       return `sticky note ${failure.note} does not exist`;
-    case "sticky_note_not_posted":
-      return `sticky note ${failure.note} is ${failure.status}; only a posted note, which the lead has not taken yet, can be edited or removed`;
+    case "sticky_note_closed":
+      return `sticky note ${failure.note} is ${failure.status}; only an open note, which the lead has not closed yet, can be edited or removed`;
     case "sticky_note_not_open":
       if (failure.status === "posted") {
         return `sticky note ${failure.note} is posted; take it with take_sticky_notes first`;

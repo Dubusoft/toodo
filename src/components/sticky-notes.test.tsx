@@ -110,16 +110,12 @@ describe("StickyNotes", () => {
     expect(within(list).getByRole("listitem", { name: "Note #4" })).toHaveTextContent("Delivered");
   });
 
-  it("edits and removes only the notes still posted", async () => {
+  it("edits and removes a posted note", async () => {
     mocked.updateStickyNote.mockResolvedValue(ok(note(1, "Fix the sign-in page")));
     mocked.removeStickyNote.mockResolvedValue(ok(note(1, "Fix the login page", { status: "dismissed", closedAt: 1 })));
-    renderBoard([note(1, "Fix the login page"), note(4, "Speed up search", { status: "taken" })]);
+    renderBoard([note(1, "Fix the login page")]);
 
-    const taken = await screen.findByRole("listitem", { name: "Note #4" });
-    expect(within(taken).queryByRole("button", { name: "Edit Note #4" })).not.toBeInTheDocument();
-    expect(within(taken).queryByRole("button", { name: "Remove Note #4" })).not.toBeInTheDocument();
-
-    const posted = screen.getByRole("listitem", { name: "Note #1" });
+    const posted = await screen.findByRole("listitem", { name: "Note #1" });
     fireEvent.click(within(posted).getByRole("button", { name: "Edit Note #1" }));
     const form = within(screen.getByRole("listitem", { name: "Note #1" })).getByRole("form", { name: "Edit Note #1" });
     fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "  Fix the sign-in page " } });
@@ -130,14 +126,39 @@ describe("StickyNotes", () => {
 
     fireEvent.click(await within(screen.getByRole("listitem", { name: "Note #1" })).findByRole("button", { name: "Remove Note #1" }));
     const confirm = screen.getByRole("group", { name: "Remove Note #1?" });
+    expect(confirm).toHaveTextContent("Remove this note?");
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(mocked.removeStickyNote).toHaveBeenCalledWith(1));
   });
 
-  it("says why a note the lead took meanwhile cannot be changed", async () => {
+  it("edits and removes a note the lead has, saying the edit goes to the lead as a new note", async () => {
+    mocked.updateStickyNote.mockResolvedValue(ok(note(5, "Speed up search everywhere")));
+    mocked.removeStickyNote.mockResolvedValue(ok(note(3, "Rename the CLI", { status: "dismissed", closedAt: 1 })));
+    renderBoard([
+      note(4, "Speed up search", { status: "taken" }),
+      note(3, "Rename the CLI", { status: "asking", threadId: question.id }),
+    ]);
+
+    fireEvent.click(await within(await screen.findByRole("listitem", { name: "Note #4" })).findByRole("button", { name: "Edit Note #4" }));
+    const form = screen.getByRole("form", { name: "Edit Note #4" });
+    expect(form).toHaveTextContent("saving withdraws it and hands your edit to the lead as a new note");
+    fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "Speed up search everywhere" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(mocked.updateStickyNote).toHaveBeenCalledWith(4, { workspaceId: null, body: "Speed up search everywhere" }),
+    );
+
+    fireEvent.click(within(screen.getByRole("listitem", { name: "Note #3" })).getByRole("button", { name: "Remove Note #3" }));
+    const confirm = screen.getByRole("group", { name: "Remove Note #3?" });
+    expect(confirm).toHaveTextContent("The lead has this note already. Remove it so the lead drops it?");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mocked.removeStickyNote).toHaveBeenCalledWith(3));
+  });
+
+  it("says why a note the lead closed meanwhile cannot be changed", async () => {
     mocked.updateStickyNote.mockResolvedValue({
       status: "error",
-      error: { code: "stickyNoteTaken", kind: "invalidState", message: "sticky note 1 was taken" },
+      error: { code: "stickyNoteClosed", kind: "rejected", message: "sticky note 1 is registered" },
     } as unknown as Awaited<ReturnType<typeof commands.updateStickyNote>>);
     renderBoard([note(1, "Fix the login page")]);
 
@@ -146,7 +167,7 @@ describe("StickyNotes", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "Fix it all" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
-    expect(await within(form).findByRole("alert")).toHaveTextContent("The lead has this note already");
+    expect(await within(form).findByRole("alert")).toHaveTextContent("The lead closed this note already");
   });
 
   it("posts a note with Ctrl+Enter under one client id and clears the form", async () => {

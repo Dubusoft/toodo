@@ -250,13 +250,19 @@ as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain
 
 | Status | Meaning |
 | --- | --- |
-| `posted` | On the board. The owner may still edit or remove it. |
-| `taken` | Handed to the lead, which does not mean the lead read it. The owner can no longer change it. |
+| `posted` | On the board. The owner edits it in place or removes it. |
+| `taken` | Handed to the lead, which does not mean the lead read it. The owner may still remove it, or edit it, which replaces it with a new posted note. |
 | `asking` | The lead asks the owner about it in its chat thread (`thread_id`). |
 | `registered` | Closed with the tasks the lead made for it. |
-| `dismissed` | Closed without tasks, with a note why; the owner's removal of a posted note ends here. |
+| `dismissed` | Closed without tasks, with a note why; the owner's removal of an open note, and the edit of a taken or asking one, end here. |
 
 - A closed note is kept (`closed_at`, `close_note`) so the board can show what became of it.
+  The owner changes no closed note: a registered one's work lives on in its tasks.
+- Once the lead has a note, the owner's edit does not change it under the lead: the note is
+  dismissed as `replaced by sticky note #<id>` and the edit is posted as that new note, which
+  the supervisor hands to the lead as a note of its own. A removal dismisses it as
+  `removed by owner`. Either closes the note's question thread, and the lead's
+  `close_sticky_note` on it is refused, so `get_sticky_note` tells the lead what happened.
 - `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
   note first stored.
 - A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,

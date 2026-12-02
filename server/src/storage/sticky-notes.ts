@@ -21,7 +21,7 @@ import { getWorkspace } from "./workspaces.ts";
 /** A note to post; `clientId` names it, so posting it again stores it once. */
 export type NewStickyNote = Pick<StickyNote, "workspaceId" | "body" | "clientId">;
 
-/** What the owner changes on a posted note: its body and workspace. */
+/** What the owner changes on an open note: its body and workspace. */
 export type StickyNoteEdit = Pick<StickyNote, "workspaceId" | "body">;
 
 /** Which notes to list: the open ones, or a page of the closed ones before `before`; with
@@ -40,6 +40,11 @@ export const CLOSED_PAGE = 50;
 
 /** Why the owner's removal closed a note. */
 export const REMOVED_BY_OWNER = "removed by owner";
+
+/** Why the owner's edit of a note the lead has closed it: `note` carries the edited text. */
+export function replacedBy(note: StickyNoteId): string {
+  return `replaced by sticky note #${note}`;
+}
 
 type StickyNoteRow = {
   readonly id: number;
@@ -104,11 +109,37 @@ function leadChange(note: StickyNote, change: Extract<StickyNoteChange, "take" |
   return next;
 }
 
-/** Refuses a change of the owner to a note the lead has already. */
-function ownerChange(note: StickyNote, change: Extract<StickyNoteChange, "edit" | "remove">): StickyNoteStatus {
+/** Refuses a change of the owner to a note that is closed already. */
+function ownerChange(note: StickyNote, change: Extract<StickyNoteChange, "edit" | "replace" | "remove">): StickyNoteStatus {
   const next = nextStickyNoteStatus(note.status, change);
-  if (next === null) throw new StorageError({ kind: "sticky_note_not_posted", note: note.id, status: note.status });
+  if (next === null) throw new StorageError({ kind: "sticky_note_closed", note: note.id, status: note.status });
   return next;
+}
+
+/** Closes `note` with `status` and the close note `why` at `now`, and its question thread,
+ * if any, with it, so the thread waits on nobody any more. */
+function closeNote(storage: Storage, note: StickyNote, status: StickyNoteStatus, why: string | null, now: number): void {
+  storage.db.run(
+    "UPDATE sticky_notes SET status = ?2, close_note = ?3, closed_at = ?4, updated_at = ?4 WHERE id = ?1",
+    [note.id, status, why, now],
+  );
+  if (note.threadId !== null) {
+    storage.db.run(
+      `UPDATE chat_threads SET status = 'closed', closed_at = coalesce(closed_at, ?2), awaiting_at = NULL
+       WHERE id = ?1`,
+      [note.threadId, now],
+    );
+  }
+}
+
+/** Inserts a posted note and returns its ID. */
+function insertStickyNote(storage: Storage, input: NewStickyNote): StickyNoteId {
+  const result = storage.db.run(
+    `INSERT INTO sticky_notes (workspace_id, body, client_id, created_at, updated_at)
+     VALUES (?1, ?2, ?3, ?4, ?4)`,
+    [input.workspaceId, input.body, input.clientId, storage.now()],
+  );
+  return stickyNoteId(Number(result.lastInsertRowid));
 }
 
 function ensureLiveWorkspace(storage: Storage, workspace: WorkspaceId | null): void {
@@ -194,17 +225,7 @@ export function closeStickyNote(storage: Storage, id: StickyNoteId, close: Stick
     for (const task of close.tasks) {
       storage.db.run("INSERT OR IGNORE INTO sticky_note_tasks (note_id, task_id) VALUES (?1, ?2)", [id, task]);
     }
-    storage.db.run(
-      "UPDATE sticky_notes SET status = ?2, close_note = ?3, closed_at = ?4, updated_at = ?4 WHERE id = ?1",
-      [id, status, close.note, now],
-    );
-    if (note.threadId !== null) {
-      storage.db.run(
-        `UPDATE chat_threads SET status = 'closed', closed_at = coalesce(closed_at, ?2), awaiting_at = NULL
-         WHERE id = ?1`,
-        [note.threadId, now],
-      );
-    }
+    closeNote(storage, note, status, close.note, now);
     return requireStickyNote(storage, id);
   }, "immediate");
 }
@@ -218,19 +239,28 @@ export function createStickyNote(storage: Storage, input: NewStickyNote): Sticky
       if (row !== null) return requireStickyNote(storage, stickyNoteId(row.id));
     }
     ensureLiveWorkspace(storage, input.workspaceId);
-    const result = storage.db.run(
-      `INSERT INTO sticky_notes (workspace_id, body, client_id, created_at, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?4)`,
-      [input.workspaceId, input.body, input.clientId, storage.now()],
-    );
-    return requireStickyNote(storage, stickyNoteId(Number(result.lastInsertRowid)));
+    return requireStickyNote(storage, insertStickyNote(storage, input));
   }, "immediate");
 }
 
-/** Replaces the body and workspace of a posted note. */
+/**
+ * Changes the body and workspace of an open note and returns the note with the change. A
+ * posted note, which the lead has not received, is changed in place. A note the lead has
+ * (taken or asking) is replaced instead: a new posted note carries the edit, so the lead
+ * receives it as a note of its own, and the old one is closed as dismissed, replaced by it,
+ * with its question thread.
+ */
 export function updateStickyNote(storage: Storage, id: StickyNoteId, edit: StickyNoteEdit): StickyNote {
   return storage.transaction(() => {
-    ownerChange(requireStickyNote(storage, id), "edit");
+    const note = requireStickyNote(storage, id);
+    if (note.status !== "posted") {
+      const status = ownerChange(note, "replace");
+      ensureLiveWorkspace(storage, edit.workspaceId);
+      const replacement = insertStickyNote(storage, { ...edit, clientId: null });
+      closeNote(storage, note, status, replacedBy(replacement), storage.now());
+      return requireStickyNote(storage, replacement);
+    }
+    ownerChange(note, "edit");
     ensureLiveWorkspace(storage, edit.workspaceId);
     storage.db.run(
       "UPDATE sticky_notes SET body = ?2, workspace_id = ?3, updated_at = ?4 WHERE id = ?1",
@@ -240,15 +270,12 @@ export function updateStickyNote(storage: Storage, id: StickyNoteId, edit: Stick
   }, "immediate");
 }
 
-/** Takes a posted note off the board: it is closed as dismissed, removed by the owner. */
+/** Takes an open note off the board, whether or not the lead has it: it is closed as
+ * dismissed, removed by the owner, with its question thread. */
 export function removeStickyNote(storage: Storage, id: StickyNoteId): StickyNote {
   return storage.transaction(() => {
-    const status = ownerChange(requireStickyNote(storage, id), "remove");
-    const now = storage.now();
-    storage.db.run(
-      "UPDATE sticky_notes SET status = ?2, close_note = ?3, closed_at = ?4, updated_at = ?4 WHERE id = ?1",
-      [id, status, REMOVED_BY_OWNER, now],
-    );
+    const note = requireStickyNote(storage, id);
+    closeNote(storage, note, ownerChange(note, "remove"), REMOVED_BY_OWNER, storage.now());
     return requireStickyNote(storage, id);
   }, "immediate");
 }

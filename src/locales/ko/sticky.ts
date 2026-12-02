@@ -31,6 +31,8 @@ export const sticky: Partial<Messages["sticky"]> = {
   remove: (name) => `${name} 삭제`,
   removeLabel: (name) => `${name}을 삭제할까요?`,
   removeQuestion: "이 메모를 삭제할까요?",
+  removeDeliveredQuestion: "리드가 이미 받은 메모입니다. 삭제해서 리드가 처리하지 않게 할까요?",
+  editDelivered: "리드가 이미 받은 메모입니다. 저장하면 이 메모는 회수되고 수정한 내용이 새 메모로 리드에게 전달됩니다.",
   removing: "삭제하는 중...",
   discardEditLabel: "이 메모의 변경 사항을 버릴까요?",
   discardEditQuestion: "변경 사항을 버릴까요?",

@@ -12,7 +12,7 @@ import {
   type StickyNoteStatus,
 } from "./sticky.ts";
 
-const CHANGES: readonly StickyNoteChange[] = ["edit", "remove", "take", "ask", "register", "dismiss"];
+const CHANGES: readonly StickyNoteChange[] = ["edit", "replace", "remove", "take", "ask", "register", "dismiss"];
 
 test("each change applies only to the statuses it leaves from", () => {
   const allowed = Object.fromEntries(CHANGES.map((change) => [
@@ -24,7 +24,8 @@ test("each change applies only to the statuses it leaves from", () => {
   ]));
   expect(allowed).toEqual({
     edit: { posted: "posted" },
-    remove: { posted: "dismissed" },
+    replace: { taken: "dismissed", asking: "dismissed" },
+    remove: { posted: "dismissed", taken: "dismissed", asking: "dismissed" },
     take: { posted: "taken" },
     ask: { taken: "asking" },
     register: { taken: "registered", asking: "registered" },

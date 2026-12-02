@@ -166,8 +166,11 @@ workspace or none. The lead turns each into tasks. The sticky note tools are for
 agents only; chat apps connected over OAuth neither see nor call them.
 
 1. `take_sticky_notes` returns the notes posted since the last take, oldest first, and
-   marks them taken: the board shows them as delivered and the owner can no longer edit
-   them. `peek_sticky_notes` returns the same notes without marking them.
+   marks them taken: the board shows them as delivered. `peek_sticky_notes` returns the
+   same notes without marking them. The owner may still remove a note you have (closed as
+   `removed by owner`) or edit it (closed as `replaced by sticky note #<id>`, the edit
+   arriving as that new note); `close_sticky_note` then refuses it, so drop it and work on
+   the new note.
 2. For a clear note, look for duplicates with `search_tasks`, create the tasks with
    `refs: ["sticky:<id>"]`, then close the note with the tasks it became:
 

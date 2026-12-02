@@ -30,6 +30,8 @@ export const sticky = {
   remove: (name: string) => `Remove ${name}`,
   removeLabel: (name: string) => `Remove ${name}?`,
   removeQuestion: "Remove this note?",
+  removeDeliveredQuestion: "The lead has this note already. Remove it so the lead drops it?",
+  editDelivered: "The lead has this note already: saving withdraws it and hands your edit to the lead as a new note.",
   removing: "Removing...",
   discardEditLabel: "Discard the changes to this note?",
   discardEditQuestion: "Discard your changes?",
