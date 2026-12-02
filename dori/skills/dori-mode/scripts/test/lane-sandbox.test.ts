@@ -1010,10 +1010,12 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   for (const n of [".zshrc", ".gitconfig", ".ssh", ".dori", ".bashrc"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: false });
   for (const n of [".omo", ".cache", ".npm", ".lane-tmp", "work"]) expect({ n, writable: topLevel.includes(n) }).toEqual({ n, writable: true });
   expect(writable.filter((r) => dirname(r.path) !== home).map((r) => r.path).sort()).toEqual([
-    "/tmp", ...(existsSync("/data") ? ["/data"] : []),
+    "/tmp",
     join(home, ".bun", "install", "cache"), join(home, ".cargo", "git"), join(home, ".cargo", "registry"),
     join(home, ".dori", "heavy"), join(home, ".dori", "research"), join(R, "briefs", "lane-a.out"), join(repos, "app", ".git"), runs, worktrees,
   ].sort());
+  // /data holds the compatibility links of the home move: read-only, so a lane cannot remove or repoint one.
+  if (existsSync("/data")) expect(verdict("/data")).toBe("ro");
 });
 
 test("the gh login file is hidden under the kept gh config bind, and --explain says so; config.yml is not", async () => {

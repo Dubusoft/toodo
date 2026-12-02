@@ -23,7 +23,7 @@
 #                        and an ssh agent socket under $HOME are hidden, GH_TOKEN/GITHUB_TOKEN (and the enterprise ones) are
 #                        unset, git ignores global and system config and never prompts. Nothing under the cwd is
 #                        writable, so omo cannot back up <cwd>/.omo/omo.jsonc there; omo tolerates that failure.
-# /data and each existing top-level entry of $HOME are bound read-write; $HOME itself stays read-only, so no new
+# Each existing top-level entry of $HOME is bound read-write; $HOME itself stays read-only, so no new
 # top-level entry (a missing shell startup file such as ~/.bash_profile) can be created there. What the host runs outside
 # the sandbox stays read-only: the shell startup files, ~/.gitconfig, ~/.dori itself and what dori runs or trusts in it
 # (DORI_HOST below; the rest of ~/.dori, ~/.dori/research and ~/.dori/heavy among it, is bound read-write), and
@@ -118,7 +118,8 @@ chmod 700 "$LT"
 
 # Root is a namespace-owned tmpfs (uid = us, 0755) instead of --ro-bind / /, so
 # / and the parent of $HOME do not show up as nobody-owned. Host top-level
-# entries are re-bound read-only (/data read-write) and top-level symlinks recreated.
+# entries are re-bound read-only (/data among them: a lane writes there only through the worktree root, a repo's .git or
+# a grant bound below, so it cannot remove or repoint a symlink /data holds) and top-level symlinks recreated.
 top=${H#/}
 top=/${top%%/*}
 # ~/.dori is bound read-only from the host, where bwrap cannot create a mount point: make the ones it needs there now,
@@ -142,8 +143,6 @@ for e in /*; do
   case "$e" in "$top" | /tmp | /proc | /dev) continue ;; esac
   if [ -L "$e" ]; then
     opts+=(--symlink "$(readlink "$e")" "$e")
-  elif [ "$e" = /data ] && [ "$review" = 0 ]; then
-    opts+=(--bind-try "$e" "$e")
   else
     opts+=(--ro-bind "$e" "$e")
   fi
@@ -306,8 +305,8 @@ esac
 opts+=(--chdir "$C")
 
 # A lane started without --cwd makes its worktree from a repo under the repos root into the worktree root: the worktree
-# root and each repo's .git (refs, objects, FETCH_HEAD, worktrees/<name>) are writable; outside /data the repos root
-# itself and each repo's working tree stay read-only.
+# root and each repo's .git (refs, objects, FETCH_HEAD, worktrees/<name>) are writable; the repos root itself and each
+# repo's working tree stay read-only.
 # A review lane gets both read-only (it may read neighbor code, never write another worktree or a repo refs).
 if [ -n "${LANE_SANDBOX_WORKTREES:-}" ]; then
   if [ "$review" = 1 ]; then

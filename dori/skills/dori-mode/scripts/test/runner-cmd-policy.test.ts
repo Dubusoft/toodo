@@ -302,6 +302,36 @@ describe("runner command policy", () => {
     expect(rejection(checkCommand(p, start({ cwd: outside }), realpathSync))).toBe("RUNNER_CMD_REJECTED cwd-outside-roots");
   });
 
+  test("reposRoot and the worktree root may not be /data, ~/work, ~/.dori or above one; below them is fine, and allowedRoots is not judged", () => {
+    const agents = { omo: ["omo", "run"] };
+    const refusal = (v: Record<string, unknown>): string => {
+      try { parsePolicy({ agents, ...v }, "/home/u", "/tmp", { platform: "linux" }); return "parsed"; } catch (e) { return (e as Error).message; }
+    };
+    expect(refusal({ worktreeRoot: "/data" })).toBe("runner-config: worktreeRoot /data covers /data");
+    expect(refusal({ reposRoot: "/data" })).toBe("runner-config: reposRoot /data covers /data");
+    expect(refusal({ worktreeRoot: "/" })).toBe("runner-config: worktreeRoot / covers /data");
+    expect(refusal({ worktreeRoot: "~/work" })).toBe("runner-config: worktreeRoot /home/u/work covers /home/u/work");
+    expect(refusal({ reposRoot: "~" })).toBe("runner-config: reposRoot /home/u covers /home/u/work");
+    expect(refusal({ worktreeRoot: "~/.dori" })).toBe("runner-config: worktreeRoot /home/u/.dori covers /home/u/.dori");
+    for (const v of [{ reposRoot: "/data/repos" }, { worktreeRoot: "/data/repos/worktrees" }, { reposRoot: "~/work/repos", worktreeRoot: "~/work/worktrees" }]) expect(refusal(v)).toBe("parsed");
+    // allowedRoots only admits a cwd (nothing is bound for it), so the installer's [home, temp] keeps loading.
+    expect(parsePolicy({ agents, allowedRoots: ["/home/u", "/data"] }, "/home/u", "/tmp", { platform: "linux" }).allowedRoots).toEqual(["/home/u", "/data"]);
+  });
+
+  test("a lane.start whose cwd or worktree root is /data or holds it, as written or through a symlink, is write-target", () => {
+    const fs: Record<string, string> = { "/data": "/data", "/data/repos/worktrees/k": "/data/repos/worktrees/k", "/data/repos/link": "/data", "/srv/wt": "/data" };
+    const real = (p: string): string => { const r = fs[p]; if (r === undefined) throw new Error(`ENOENT ${p}`); return r; };
+    const wide: RunnerPolicy = { ...policy, allowedRoots: ["/data"] };
+    const at = laneRoot("/home/u", () => undefined);
+    const check = (p: RunnerPolicy, cwd: string) => checkCommand(p, start({ cwd }), real, "/home/u/.dori/runner", at, "/home/u");
+    expect(check(wide, "/data")).toEqual({ ok: false, rule: "write-target", detail: "/data covers /data" });
+    expect(check(wide, "/data/repos/link")).toEqual({ ok: false, rule: "write-target", detail: "/data/repos/link covers /data" });
+    expect(check(wide, "/data/repos/worktrees/k").ok).toBe(true);
+    expect(check({ ...wide, worktreeRoot: "/srv/wt" }, "/data/repos/worktrees/k")).toEqual({ ok: false, rule: "write-target", detail: "/srv/wt covers /data" });
+    // A job runs on the host, outside the lane sandbox: nothing is bound for it.
+    expect(checkCommand(wide, job({ cwd: "/data" }), real, "/home/u/.dori/runner", at, "/home/u").ok).toBe(true);
+  });
+
   test("absent config file yields defaults", () => {
     const p = loadPolicy("/nonexistent-runner-dir-for-test");
     expect(p).toEqual({ agents: {}, allowedRoots: [], sandbox: "optional", jobs: "allow" });
@@ -326,6 +356,13 @@ describe("runner-config grants", () => {
       expect(refusal({ g: { write: [path] } }, "/xdg")).toMatch(/^runner-config: grants\.g\.write /);
       expect(refusal({ g: { read: [path] } }, "/xdg")).toMatch(/^runner-config: grants\.g\.read /);
     }
+  });
+
+  test("the table may not name /data or ~/work (compatibility link parents) or anything above them; below them is fine", () => {
+    expect(refusal({ g: { write: ["/data"] } })).toBe("runner-config: grants.g.write /data covers /data");
+    expect(refusal({ g: { read: ["/data/"] } })).toBe("runner-config: grants.g.read /data/ covers /data");
+    expect(refusal({ g: { write: ["~/work"] } })).toBe("runner-config: grants.g.write ~/work covers /home/u/work");
+    expect(parse({ g: { write: ["/data/dori/blog-writer/runs", "~/work/repos/x/out"] } }).grants).toEqual({ g: { write: ["/data/dori/blog-writer/runs", "/home/u/work/repos/x/out"], read: [] } });
   });
 
   test("a relative or colon path, an empty entry, an unknown key or a bad name is refused", () => {
@@ -354,6 +391,8 @@ describe("runner-config grants", () => {
     expect(resolveGrants(table(["/data/runs", "/data/missing"]), ["g", "h"], o)).toEqual({ write: ["/data/runs", "/data/missing"], read: [] });
     expect(() => resolveGrants(table(["/data/sneaky"]), ["g"], o)).toThrow("RUNNER_CMD_REJECTED grant-path g.write /data/sneaky overlaps /home/u/.dori");
     expect(() => resolveGrants(table(["/data/repo"]), ["g"], o)).toThrow("RUNNER_CMD_REJECTED grant-path g.write /data/repo is a git checkout");
+    real["/srv/up"] = "/data";
+    expect(() => resolveGrants(table(["/srv/up"]), ["g"], o)).toThrow("RUNNER_CMD_REJECTED grant-path g.write /srv/up covers /data");
     expect(resolveGrants(table([], ["/data/repo"]), ["g"], o).read).toEqual(["/data/repo"]);
     expect(() => resolveGrants(table([]), ["gone"], o)).toThrow("RUNNER_CMD_REJECTED grant-unknown gone");
   });
