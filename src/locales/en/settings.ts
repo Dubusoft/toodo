@@ -618,7 +618,7 @@ export const settings = {
     fiveHour: "5-hour limit",
     weekly: "Weekly limit",
     used: (percent: number) => `${percent}% used`,
-    resetsIn: (left: Duration) => (spanText(left) === null ? "Resets now" : `Resets in ${spanText(left)}`),
+    resetsIn: (left: Duration, at: string) => (spanText(left) === null ? `Resets now (${at})` : `Resets in ${spanText(left)} (${at})`),
     rateLimited: (left: Duration) => `Rate-limited; asked again in ${spanText(left) ?? "a moment"}`,
     staleRead: (age: string) => `Last good read ${age} ago`,
     readAgo: (age: string) => `Read ${age} ago`,
