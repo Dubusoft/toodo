@@ -37,7 +37,7 @@ type Terminal = {
   readonly address: string; readonly state?: string; readonly cwd?: string; readonly title?: string; readonly name?: string | null;
   readonly pid?: number; readonly created_ms?: number;
   readonly status?: { readonly app?: string; readonly state?: string } | null;
-  readonly foreground?: { readonly pid?: number; readonly name?: string; readonly argv?: readonly string[] } | null;
+  readonly foreground?: { readonly pid?: number; readonly name?: string; readonly argv?: readonly string[]; readonly cwd?: string } | null;
 };
 
 const address = (pane: string): string => pane.slice(HC_PANE_PREFIX.length);
@@ -148,6 +148,7 @@ const paneFromTerminal = (t: Terminal): Pane => ({
   ...(t.title ? { title: t.title, terminal_title: t.title } : {}),
   ...(t.name ? { label: t.name } : {}),
   ...(t.cwd ? { cwd: t.cwd } : {}),
+  ...(t.foreground?.pid && t.foreground.cwd ? { foregroundCwd: { pid: t.foreground.pid, path: t.foreground.cwd } } : {}),
 });
 
 /** hc's one foreground process as a process-info: the terminal's root process is the shell the lane was typed into. */

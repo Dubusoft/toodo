@@ -17,6 +17,8 @@ export type Pane = {
   /** The title the program in the pane set for its terminal. */
   readonly terminal_title?: string;
   readonly cwd?: string;
+  /** The foreground process's physical cwd, not the terminal's launch directory. */
+  readonly foregroundCwd?: { readonly pid: number; readonly path: string };
   /** Bumped by the runtime on prompt and command events; printed output alone does not bump it. */
   readonly revision?: number;
   /** How far the pane can scroll back: grows as output scrolls off the screen, until the scrollback is full. */

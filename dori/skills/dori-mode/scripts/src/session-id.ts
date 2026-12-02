@@ -19,6 +19,12 @@ export const procTable = async (run: Runner): Promise<Proc[]> =>
     return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), cmd: m[3] ?? "" }] : [];
   });
 
+/** The logical cwd inherited from the launching shell; ps prints its environment as space-separated assignments. */
+export const processPwd = async (run: Runner, pid: number): Promise<string | undefined> => {
+  const result = await run(["ps", "eww", "-o", "command=", "-p", String(pid)]);
+  return result.code === 0 ? /(?:^|\s)PWD=(\/[^\r\n]*?)(?=\s+[A-Za-z_][A-Za-z0-9_]*=|\r?$)/.exec(result.out.trimEnd())?.[1] : undefined;
+};
+
 // procTable results are never mutated, so one parent index per table serves every walk.
 const parentMaps = new WeakMap<readonly Proc[], Map<number, Proc[]>>();
 
