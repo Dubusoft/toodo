@@ -1,5 +1,6 @@
-// Files attached to chat messages, whose bytes the server keeps on disk under `file_key`.
-// Functions that write take the time they act at (`at`, Unix seconds) from the caller.
+// Files attached to chat messages or to tasks, whose bytes the server keeps on disk under
+// `file_key`. An upload is free until a message or a task takes it, and is then on that one
+// alone. Functions that write take the time they act at (`at`, Unix seconds) from the caller.
 
 import type { Database } from "bun:sqlite";
 
@@ -13,6 +14,7 @@ import {
   chatMessageId,
   parseChatAuthor,
 } from "../domain/chat.ts";
+import type { TaskId } from "../domain/model.ts";
 import { debugString } from "../domain/rust.ts";
 import { StorageError } from "./errors.ts";
 
@@ -68,22 +70,74 @@ export function attach(
   attachments: readonly ChatAttachmentId[],
 ): void {
   for (const attachment of attachments) {
-    const free = db.run(
-      `UPDATE chat_attachments SET message_id = ?2
-       WHERE id = ?1 AND message_id IS NULL AND uploader = ?3`,
-      [attachment, message, chatAuthorAsStr(author)],
-    ).changes;
-    if (free === 0) {
-      const exists = db
-        .query<{ 1: number }, [number]>("SELECT 1 FROM chat_attachments WHERE id = ?1")
-        .get(attachment);
-      throw new StorageError(
-        exists === null
-          ? { kind: "chat_attachment_not_found", attachment }
-          : { kind: "chat_attachment_not_free", attachment },
-      );
-    }
+    take(db, attachment, author, "message_id", message);
   }
+}
+
+/** Puts the free upload `attachment` of `author` on the message or task `id` names. */
+function take(
+  db: Database,
+  attachment: ChatAttachmentId,
+  author: ChatAuthor,
+  column: "message_id" | "task_id",
+  id: number,
+): void {
+  const free = db.run(
+    `UPDATE chat_attachments SET ${column} = ?2
+     WHERE id = ?1 AND message_id IS NULL AND task_id IS NULL AND uploader = ?3`,
+    [attachment, id, chatAuthorAsStr(author)],
+  ).changes;
+  if (free === 0) {
+    const exists = db
+      .query<{ 1: number }, [number]>("SELECT 1 FROM chat_attachments WHERE id = ?1")
+      .get(attachment);
+    throw new StorageError(
+      exists === null
+        ? { kind: "chat_attachment_not_found", attachment }
+        : { kind: "chat_attachment_not_free", attachment },
+    );
+  }
+}
+
+/**
+ * Attaches the uploads `attachments` of `author` to task `task`; each must be free, as for a
+ * message. Returns the task's files.
+ */
+export function attachToTask(
+  db: Database,
+  task: TaskId,
+  author: ChatAuthor,
+  attachments: readonly ChatAttachmentId[],
+): ChatAttachment[] {
+  return db.transaction(() => {
+    if (db.query<{ 1: number }, [number]>("SELECT 1 FROM tasks WHERE id = ?1").get(task) === null) {
+      throw new StorageError({ kind: "task_not_found", task });
+    }
+    for (const attachment of attachments) take(db, attachment, author, "task_id", task);
+    return taskAttachments(db, task);
+  })();
+}
+
+/** The files attached to task `task`, in the order they were uploaded. */
+export function taskAttachments(db: Database, task: TaskId): ChatAttachment[] {
+  return db
+    .query<AttachmentRow, [number]>(`SELECT ${ATTACHMENT_COLUMNS} FROM chat_attachments WHERE task_id = ?1 ORDER BY id`)
+    .all(task)
+    .map((row) => storedAttachment(row).attachment);
+}
+
+/**
+ * Removes file `attachment` from task `task` and forgets it; returns the key its bytes are
+ * stored under, for removing them.
+ */
+export function removeTaskAttachment(db: Database, task: TaskId, attachment: ChatAttachmentId): string {
+  const removed = db
+    .query<{ file_key: string }, [number, number]>(
+      "DELETE FROM chat_attachments WHERE id = ?1 AND task_id = ?2 RETURNING file_key",
+    )
+    .get(attachment, task);
+  if (removed === null) throw new StorageError({ kind: "task_attachment_not_found", task, attachment });
+  return removed.file_key;
 }
 
 /** An upload, before a message takes it. */
@@ -127,14 +181,14 @@ export function chatAttachment(db: Database, id: ChatAttachmentId): StoredChatAt
 }
 
 /**
- * Forgets the uploads no message took that were made before `before`, and returns the keys
+ * Forgets the uploads no message or task took that were made before `before`, and returns the keys
  * their bytes are stored under, for removing them.
  */
 export function removeStaleChatAttachments(db: Database, before: number): string[] {
   return db.transaction(() =>
     db
       .query<{ file_key: string }, [number]>(
-        `DELETE FROM chat_attachments WHERE message_id IS NULL AND created_at < ?1
+        `DELETE FROM chat_attachments WHERE message_id IS NULL AND task_id IS NULL AND created_at < ?1
          RETURNING file_key`,
       )
       .all(before)

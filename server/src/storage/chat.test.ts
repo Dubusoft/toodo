@@ -13,7 +13,14 @@ import {
   isOverdue,
 } from "../domain/chat.ts";
 import { taskId } from "../domain/model.ts";
-import { chatAttachment, createChatAttachment, removeStaleChatAttachments } from "./chat-attachments.ts";
+import {
+  attachToTask,
+  chatAttachment,
+  createChatAttachment,
+  removeStaleChatAttachments,
+  removeTaskAttachment,
+  taskAttachments,
+} from "./chat-attachments.ts";
 import {
   chatNotice,
   createChatChannel,
@@ -467,5 +474,32 @@ describe("chat actions and attachments", () => {
     expect(removeStaleChatAttachments(db, 101)).toEqual(["k-agent"]);
     expect(chatAttachment(db, agents.id)).toBeNull();
     expect(chatAttachment(db, mine.id)).not.toBeNull();
+  });
+
+  test("a task keeps the uploads it takes apart from the chat until they are removed", () => {
+    const db = openMemoryDatabase();
+    const task = taskId(insertTask(db, insertWorkspace(db, "Work"), "Ship"));
+    const upload = (fileKey: string, name: string) =>
+      createChatAttachment(db, { fileKey, uploader: "agent", name, contentType: "text/markdown", size: 3 }, 100);
+    const report = upload("k-report", "report.md");
+    const shot = upload("k-shot", "shot.png");
+    expect(attachToTask(db, task, "agent", [report.id, shot.id]).map((a) => a.name)).toEqual(["report.md", "shot.png"]);
+    // A task's file is no longer free: neither a message nor another task takes it.
+    expect(failure(() => reply(db, { body: "Here", attachments: [report.id] })).kind).toBe("chat_attachment_not_free");
+    const other = taskId(insertTask(db, insertWorkspace(db, "Other"), "Other"));
+    expect(failure(() => attachToTask(db, other, "agent", [report.id])).kind).toBe("chat_attachment_not_free");
+    expect(failure(() => attachToTask(db, taskId(999), "agent", [])).kind).toBe("task_not_found");
+    // The sweep of unsent uploads leaves a task's files alone.
+    expect(removeStaleChatAttachments(db, 1000)).toEqual([]);
+    expect(failure(() => removeTaskAttachment(db, other, shot.id))).toEqual({
+      kind: "task_attachment_not_found",
+      task: other,
+      attachment: shot.id,
+    });
+    expect(removeTaskAttachment(db, task, shot.id)).toBe("k-shot");
+    expect(taskAttachments(db, task).map((a) => a.name)).toEqual(["report.md"]);
+    // A purged task lets its files go to the sweep.
+    db.run("DELETE FROM tasks WHERE id = ?", [task]);
+    expect(removeStaleChatAttachments(db, 1000)).toEqual(["k-report"]);
   });
 });

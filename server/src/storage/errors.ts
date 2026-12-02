@@ -61,8 +61,9 @@ export type StorageFailure =
   /** A person chose an action on the message already, the one with `key`. */
   | { readonly kind: "chat_action_chosen"; readonly message: number; readonly key: string }
   | { readonly kind: "chat_attachment_not_found"; readonly attachment: number }
-  /** The upload is on a message already, or was uploaded by the other side of the chat. */
+  /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
+  | { readonly kind: "task_attachment_not_found"; readonly task: number; readonly attachment: number }
   | { readonly kind: "sticky_note_not_found"; readonly note: number }
   /** The owner edits or removes a note only while it is open, before the lead closed it. */
   | { readonly kind: "sticky_note_closed"; readonly note: number; readonly status: string }
@@ -167,7 +168,9 @@ function describe(failure: StorageFailure): string {
     case "chat_attachment_not_found":
       return `chat attachment ${failure.attachment} does not exist; upload the file first and pass the id it returns`;
     case "chat_attachment_not_free":
-      return `chat attachment ${failure.attachment} is attached to a message already or was uploaded by the other side of the chat; upload the file again`;
+      return `chat attachment ${failure.attachment} is attached to a message or a task already or was uploaded by the other side of the chat; upload the file again`;
+    case "task_attachment_not_found":
+      return `attachment ${failure.attachment} is not attached to task ${failure.task}; get_task lists the task's attachments`;
     case "sticky_note_not_found":
       return `sticky note ${failure.note} does not exist`;
     case "sticky_note_closed":
