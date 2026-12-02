@@ -12,6 +12,7 @@ import * as issues from "../commands/issues.ts";
 import * as review from "../commands/review.ts";
 import * as snapshots from "../commands/snapshots.ts";
 import * as sticky from "../commands/sticky.ts";
+import * as taskAttachments from "../commands/task-attachments.ts";
 import * as tasks from "../commands/tasks.ts";
 import type { Args, Reply } from "../commands/types.ts";
 import { appUpdateCheck } from "../commands/updates.ts";
@@ -90,6 +91,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "list_tasks",
   "list_task_relations",
   "get_task",
+  "list_task_attachments",
   "review_period",
   "list_archive",
   "list_guidelines",
@@ -187,6 +189,13 @@ const ENTRIES: readonly Entry[] = [
   def("removeTaskRelation", ["taskId:int", "relatedId:int"], (s, task, related) =>
     tasks.removeTaskRelation(s.storage, task, related)),
   def("getTask", ["id:int"], (s, id) => tasks.getTask(s.reader, id)),
+  def("listTaskAttachments", ["taskId:int"], (s, task) => taskAttachments.listTaskAttachments(s.reader, task)),
+  def("attachToTask", ["taskId:int", "attachments:ints"], (s, task, ids) =>
+    taskAttachments.attachToTask(s.storage, "user", task, ids)),
+  def("removeTaskAttachment", ["taskId:int", "attachmentId:int"], (s, task, id) => {
+    removeAttachmentFiles(s, [taskAttachments.removeTaskAttachment(s.storage, task, id)]);
+    return null;
+  }),
   def("createTask", ["task:object:NewTask"], (s, task) => tasks.createTask(s.storage, task)),
   def("checkCriterion", ["taskId:int", "criterionId:int", "met:bool", "evidence:string?"], (s, task, criterion, met, evidence) =>
     tasks.checkCriterion(s.storage, task, criterion, met, evidence)),

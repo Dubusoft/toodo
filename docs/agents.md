@@ -146,6 +146,14 @@ shared fragments the agents read:
   { "id": 42, "note": "Push sent on every new blocker note.", "refs": ["pr:17"] }
   ```
 
+- Files the work produced (a report, screenshots): upload each with
+  `POST /mcp/attachments?name=<file name>`, then attach the returned ids to the task; the
+  app shows them in the task's details and `get_task` lists them.
+
+  ```json
+  { "task_id": 42, "attachments": [7, 8] }
+  ```
+
 - Work that didn't ship (research not adopted, a duplicate, work no longer needed):
   `conclude_task` with the reason. Its dependents stay blocked.
 

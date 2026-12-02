@@ -767,6 +767,14 @@ and the MCP token, and the app with `GET /api/chat/attachments/{id}`. An upload 
 takes within a day is dropped. The files are kept in `attachments/` of the data directory,
 which backups of the database do not include.
 
+**Task attachments.** A task keeps files too, such as the outputs of the work done on it.
+They are uploaded the same way and a task takes them instead of a message: the agent's
+`attach_to_task` (`task_id`, `attachments`), or `attach_to_task` in the app, whose task
+details list, open, and remove them (`list_task_attachments`, `remove_task_attachment`).
+`get_task` lists a task's `attachments`, and each is read back like a message's file. A
+file is on a message or on a task, never both, and is not dropped as an unsent upload; a
+purged task's files are.
+
 **Search.** `search_chat` (and the search in the app's chat) finds earlier messages: every
 word of `query` must appear in a message, ignoring case; `channel_id` keeps to a channel and
 its threads, `thread_id` to a thread. Each hit carries the message, `channelName`, and

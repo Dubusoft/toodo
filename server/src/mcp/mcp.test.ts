@@ -3,6 +3,7 @@ import type * as B from "../../../src/lib/api.ts";
 import { FIRST_CHANNEL, chatMessageId } from "../domain/chat.ts";
 import type { Task } from "../domain/model.ts";
 import { POSTED_HOLD } from "../domain/sticky.ts";
+import { createChatAttachment } from "../storage/chat-attachments.ts";
 import { chooseChatAction, postUserMessage } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
@@ -109,9 +110,26 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(55);
+  expect(listed).toHaveLength(56);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
+});
+
+test("Files the agent uploaded go onto a task, and get_task lists them", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, changed } = endpoint(storage);
+  const file = createChatAttachment(
+    storage.db,
+    { fileKey: "k-report", uploader: "agent", name: "report.md", contentType: "text/markdown", size: 5 },
+    100,
+  );
+  const attached = await value(served, "attach_to_task", { task_id: task.id, attachments: [file.id] });
+  expect(attached.attachments).toEqual([{ id: file.id, name: "report.md", contentType: "text/markdown", size: 5 }]);
+  expect(changed).toEqual([task.workspaceId]);
+  expect((await value(served, "get_task", { id: task.id })).attachments).toEqual(attached.attachments);
+  const again = await call(served, "attach_to_task", { task_id: task.id, attachments: [file.id] });
+  expect(again.isError).toBe(true);
+  expect(again.content[0].text).toContain("attached to a message or a task already");
 });
 
 test("A ready start records reason and refs and announces the change", async () => {
