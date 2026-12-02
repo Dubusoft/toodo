@@ -164,6 +164,8 @@ export const migrateRunnerHome = async (rollback: boolean, adapter?: MigrationAd
   const plan = await artifacts.plan();
   const domain = domainOf(legacy);
   await service.preflight(domain);
+  const idle = await service.notRunning(domain);
+  if (idle.length) throw new MigrationRefused(`${idle.join("; ")}; fix the service before migrating`);
   const sandbox = renderLaneSandbox(service.platform === "darwin" ? macSandbox : linuxSandbox, "lane-sandbox");
   const ts = new Date((adapter?.now ?? Date.now)()).toISOString().replaceAll(":", "-");
   const backup = `pre-runner-migrate-${ts}`;

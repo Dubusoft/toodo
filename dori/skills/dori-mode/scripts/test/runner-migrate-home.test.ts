@@ -70,6 +70,7 @@ const fixture = (platform: ServicePlatform = "darwin", nonempty = true) => {
   const service: MigrationService = {
     platform,
     preflight: async () => {},
+    notRunning: async () => [],
     stop: async () => { online = false; },
     start: async () => { online = true; },
     probe: async (path) => {
@@ -247,6 +248,24 @@ test("--rollback recreates the original wrapper format if none was backed up", a
   await migrateRunnerHome(true, f.adapter);
   expect(text(wrapper)).toBe(original);
   expect(f.probes.at(-1)).toBe(wrapper);
+});
+
+test("refuses a loaded runner service that is not running before stopping it or moving anything", async () => {
+  const f = fixture();
+  let stops = 0;
+  const service: MigrationService = {
+    ...f.adapter.service,
+    notRunning: async () => ["com.dori.hc is not running under launchd (state = spawn scheduled)"],
+    stop: async (domain) => { stops += 1; await f.adapter.service.stop(domain); },
+  };
+  const before = treeHash(f.home);
+  await expect(migrateRunnerHome(false, { ...f.adapter, service }))
+    .rejects.toThrow(/^MIGRATE_REFUSED com\.dori\.hc is not running under launchd \(state = spawn scheduled\); fix the service before migrating$/);
+  expect(treeHash(f.home)).toBe(before);
+  expect(stops).toBe(0);
+  expect(f.online()).toBe(true);
+  expect(exists(f.next)).toBe(false);
+  expect(exists(join(f.legacy, journal))).toBe(false);
 });
 
 const treeHash = (root: string) => {

@@ -11,6 +11,8 @@ export type ServicePlatform = "darwin" | "linux";
 export type MigrationService = {
   readonly platform: ServicePlatform;
   preflight(domain: string): Promise<void>;
+  /** Loaded services that are not running, each as "<name> is not running under <manager> (<state>)". */
+  notRunning(domain: string): Promise<readonly string[]>;
   stop(domain: string): Promise<void>;
   start(domain: string): Promise<void>;
   probe(wrapper: string): Promise<void>;
@@ -22,6 +24,8 @@ const labels = [HC_LAUNCHD_LABEL, LAUNCHD_LABEL] as const;
 export const serviceFiles = (platform: ServicePlatform, home: string): readonly string[] =>
   platform === "darwin" ? labels.map((label) => join(home, "Library/LaunchAgents", `${label}.plist`))
     : [join(home, ".config/systemd/user", RUNNER_UNIT)];
+
+type ServiceState = { readonly description: string; readonly loaded: boolean };
 
 class MigrationServiceError extends Error {}
 
@@ -49,8 +53,28 @@ export const systemMigrationService = (platform: ServicePlatform, home: string, 
     if (/could not find service/i.test(result.err)) return false;
     throw new MigrationServiceError(`launchctl print ${target}: ${result.err || `exit ${result.code}`}`);
   };
+  const idleServices = async (domain: string): Promise<readonly ServiceState[]> => {
+    if (platform === "linux") {
+      const result = await invoke(systemctl("is-active"));
+      return result.code === 0 ? [] : [{
+        description: `${RUNNER_UNIT} is not running under systemd (${result.out.trim() || `exit ${result.code}`})`, loaded: true,
+      }];
+    }
+    const idle: ServiceState[] = [];
+    for (const label of labels) {
+      const result = await invoke(["launchctl", "print", `${domain}/${label}`]);
+      const state = /^\s*state = (.+?)\s*$/m.exec(result.out)?.[1];
+      if (result.code === 0 && state === "running") continue;
+      idle.push({
+        description: `${label} is not running under launchd (${result.code === 0 ? `state = ${state ?? "unknown"}` : "not loaded"})`,
+        loaded: result.code === 0,
+      });
+    }
+    return idle;
+  };
   return {
     platform,
+    notRunning: async (domain) => (await idleServices(domain)).filter((service) => service.loaded).map((service) => service.description),
     preflight: async (domain) => {
       if (platform !== "darwin") return;
       await checked(["launchctl", "print", domain]);
@@ -82,14 +106,7 @@ export const systemMigrationService = (platform: ServicePlatform, home: string, 
     },
     probe: (wrapper) => awaitReady(async () => (await invoke([wrapper, "runner", "probe"])).code === 0,
       `runner probe failed via ${wrapper}`),
-    verifyOnline: (domain) => awaitReady(async () => {
-      if (platform === "linux") return (await invoke(systemctl("is-active"))).code === 0;
-      for (const label of labels) {
-        const result = await invoke(["launchctl", "print", `${domain}/${label}`]);
-        if (result.code !== 0 || !/^\s*state = running\s*$/m.test(result.out)) return false;
-      }
-      return true;
-    }, "runner service did not come online"),
+    verifyOnline: (domain) => awaitReady(async () => (await idleServices(domain)).length === 0, "runner service did not come online"),
     readDefinition: async (path) => {
       const text = fs.read(path);
       return platform === "darwin" && text.startsWith("bplist")
