@@ -86,10 +86,13 @@ const rootBlock = (): string => [
 ].join("\n");
 
 /** The lane sandbox script installed from `template`: the template with its CREDENTIALS and ROOT blocks rendered. */
-export const laneSandboxScript = (template: string): string => {
-  const text = readFileSync(template, "utf8");
-  if (!CREDENTIALS_BLOCK.test(text)) throw new Error(`${template} has no "# BEGIN CREDENTIALS" ... "# END CREDENTIALS" block`);
-  if (!ROOT_BLOCK.test(text)) throw new Error(`${template} has no "# BEGIN ROOT" ... "# END ROOT" block`);
+export const laneSandboxScript = (template: string): string =>
+  renderLaneSandbox(readFileSync(template, "utf8"), template);
+
+/** Shares rendering with the standalone runner, where the template text is embedded in its bundle. */
+export const renderLaneSandbox = (text: string, name: string): string => {
+  if (!CREDENTIALS_BLOCK.test(text)) throw new Error(`${name} has no "# BEGIN CREDENTIALS" ... "# END CREDENTIALS" block`);
+  if (!ROOT_BLOCK.test(text)) throw new Error(`${name} has no "# BEGIN ROOT" ... "# END ROOT" block`);
   return text.replace(CREDENTIALS_BLOCK, credentialsBlock()).replace(ROOT_BLOCK, rootBlock());
 };
 

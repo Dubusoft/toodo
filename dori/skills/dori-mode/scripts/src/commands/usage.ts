@@ -71,6 +71,7 @@ export const USAGE = `dori <command> [options]
                                        ~/.dori/runner/sock/control; signed handshake, heartbeats, reports lane
                                        observations; commands are checked against ~/.dori/runner/runner-config.json;
                                        --enroll reads code= and fingerprint= lines on stdin first; --enroll-only enrolls and exits
+  runner migrate-home [--rollback]     move an idle remote runner from ~/.dori to ~/.toodo, or undo its journaled move
   runner install (TARGET [--label LABEL] | --machine LABEL) [--set KEY=VALUE ...] [--unset KEY ...] [--yes]
                                        install or upgrade the runner on a Linux worker over ssh (bundle, unit, linger, enrollment
                                        through ssh stdin/stdout); listens on the worker's private IP, port 7411.

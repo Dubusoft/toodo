@@ -51,9 +51,8 @@ if (process.argv[2] === "doctor") process.exit(await (await import("./doctor.ts"
 if (process.argv[2] === "status") process.exit(await statusMain(process.argv.slice(3)));
 
 if (process.argv[2] === "runner") {
-  // serve, probe and relay-link run on runner hosts and live in runner/main.ts, which the worker bundle (runner/bin.ts)
-  // also runs.
-  if (process.argv[3] === "serve" || process.argv[3] === "probe" || process.argv[3] === "relay-link") {
+  // These commands also run in the standalone worker bundle (runner/bin.ts).
+  if (["serve", "probe", "relay-link", "migrate-home"].includes(process.argv[3] ?? "")) {
     const { runnerHostMain } = await import("./runner/main.ts");
     process.exit(await runnerHostMain(process.argv.slice(3)));
   }
