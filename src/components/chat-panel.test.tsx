@@ -624,6 +624,29 @@ describe("Chat", () => {
     expect(await screen.findByText("Typing")).toBeInTheDocument();
   });
 
+  it("keeps the typing dots until the agent's reply loads, and shows the reply in their place", async () => {
+    let announce: (event: { payload: ChatTyping }) => void = () => {};
+    mockedEvents.chatTyping.listen.mockImplementation(async (handler) => {
+      announce = handler as typeof announce;
+      return () => {};
+    });
+    serve([message(1, "user", "Hello")]);
+    const queryClient = renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findByText("Hello")).toBeInTheDocument();
+
+    act(() => announce({ payload: { place: { channel: 1 }, until: Math.floor(Date.now() / 1000) + 30 } }));
+    expect(await screen.findByText("Typing")).toBeInTheDocument();
+    // Posting the reply stops the agent's typing before the reply loads.
+    act(() => announce({ payload: { place: { channel: 1 }, until: null } }));
+    expect(screen.getByText("Typing")).toBeInTheDocument();
+
+    serve([message(1, "user", "Hello"), message(2, "agent", "Hi there")]);
+    await act(() => queryClient.invalidateQueries());
+    expect(await screen.findByText("Hi there")).toBeInTheDocument();
+    expect(screen.queryByText("Typing")).not.toBeInTheDocument();
+  });
+
   it("starts a new line on Enter from a touch keyboard and leaves sending to the send button", async () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
       matches: query === "(pointer: coarse)",

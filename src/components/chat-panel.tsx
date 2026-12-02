@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
   type FormEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -382,10 +383,13 @@ function Bubbles({
   content,
   attachments,
   metadata,
+  firstRef,
 }: {
   content: ReactNode;
   attachments: readonly ChatAttachment[];
   metadata: ReactNode;
+  /** The first bubble's element. */
+  firstRef?: Ref<HTMLDivElement>;
 }) {
   const photos = attachments.filter(isImage);
   const files = attachments.filter((attachment) => !isImage(attachment));
@@ -395,12 +399,21 @@ function Bubbles({
       <Files files={files} />
     </>
   );
-  if (photos.length === 0) return <ChatMessageBubble metadata={metadata}>{text}</ChatMessageBubble>;
+  if (photos.length === 0)
+    return (
+      <ChatMessageBubble ref={firstRef} metadata={metadata}>
+        {text}
+      </ChatMessageBubble>
+    );
   const hasText = content !== null || files.length > 0;
   return (
     <>
-      {hasText && <ChatMessageBubble group="first">{text}</ChatMessageBubble>}
-      <ChatMessageBubble group={hasText ? "last" : undefined} metadata={metadata}>
+      {hasText && (
+        <ChatMessageBubble ref={firstRef} group="first">
+          {text}
+        </ChatMessageBubble>
+      )}
+      <ChatMessageBubble ref={hasText ? undefined : firstRef} group={hasText ? "last" : undefined} metadata={metadata}>
         <Photos photos={photos} />
       </ChatMessageBubble>
     </>
@@ -457,11 +470,11 @@ function AgentAvatar({ agent }: { agent: ChatAgent }) {
 /**
  * The agent writing a reply: bouncing dots in a bubble beside its avatar.
  */
-function TypingMessage({ agent }: { agent: ChatAgent }) {
+function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRef: Ref<HTMLDivElement> }) {
   const m = useMessages();
   return (
     <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
-      <ChatMessageBubble metadata={<ChatMessageMetadata footer={m.chat.typing} />}>
+      <ChatMessageBubble ref={bubbleRef} metadata={<ChatMessageMetadata footer={m.chat.typing} />}>
         <span role="status" aria-label={m.chat.agentWriting(agent.name)} className="flex h-5 items-center gap-1">
           <TypingDots className="size-1.5" />
         </span>
@@ -470,7 +483,20 @@ function TypingMessage({ agent }: { agent: ChatAgent }) {
   );
 }
 
-function Messages({ agent, messages }: { agent: ChatAgent; messages: readonly ChatMessage[] }) {
+/**
+ * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
+ */
+function Messages({
+  agent,
+  messages,
+  reply,
+  growReply,
+}: {
+  agent: ChatAgent;
+  messages: readonly ChatMessage[];
+  reply: number | null;
+  growReply: Ref<HTMLDivElement>;
+}) {
   const m = useMessages();
   return messages.map((message) => {
     switch (message.author) {
@@ -494,6 +520,7 @@ function Messages({ agent, messages }: { agent: ChatAgent; messages: readonly Ch
               }
               attachments={message.attachments}
               metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}
+              firstRef={message.id === reply ? growReply : undefined}
             />
           </Message>
         );
@@ -682,6 +709,77 @@ function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): boo
   return until !== null && until > Math.max(now, Date.now() / 1000);
 }
 
+type Size = { width: number; height: number };
+
+const size = (element: HTMLElement): Size => ({ width: element.offsetWidth, height: element.offsetHeight });
+
+/** How long the typing dots wait, once the agent stops writing, for its reply to load and take their place. */
+const REPLY_WAIT_MS = 4000;
+/** How long the dots' bubble takes to grow into the reply. */
+const GROW_MS = 260;
+
+/**
+ * The typing dots and the reply they turn into. The server stops the agent's typing as the agent posts, a
+ * moment before the reply loads, so the dots stay until the next agent message comes, or for REPLY_WAIT_MS
+ * when the agent stopped without writing. That message is the reply, shown in the dots' place. Typing still
+ * on when the reply came belongs to it, so the dots come back only once typing stops and starts again.
+ */
+function useTypingReply(typing: boolean, newestAgent: number | undefined) {
+  const [dots, setDots] = useState<{ before: number | undefined; stopped: boolean } | null>(null);
+  const [reply, setReply] = useState<{ id: number; typing: boolean } | null>(null);
+  if (dots !== null && newestAgent !== undefined && newestAgent !== dots.before) {
+    setDots(null);
+    setReply({ id: newestAgent, typing });
+  } else if (reply?.typing && !typing) {
+    setReply({ ...reply, typing: false });
+  } else if (dots === null ? typing && !reply?.typing : dots.stopped === typing) {
+    setDots({ before: dots?.before ?? newestAgent, stopped: !typing });
+  }
+  useEffect(() => {
+    if (!dots?.stopped) return;
+    const timer = setTimeout(() => setDots(null), REPLY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [dots?.stopped]);
+  return { dots: dots !== null, reply: reply?.id ?? null };
+}
+
+/**
+ * Grows `bubble` in place out of a bubble of `from`'s size, the typing dots' bubble it replaces. Its content
+ * keeps its full width all along, so its lines do not rewrap, and fades in as the bubble grows around it;
+ * `follow` keeps the conversation at the bottom meanwhile. Sizes are layout sizes, which the chat's opening
+ * zoom does not scale.
+ */
+function grow(bubble: HTMLElement, from: Size, follow: () => void) {
+  // jsdom has no Web Animations.
+  if (typeof bubble.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const to = size(bubble);
+  const content = [...bubble.children].filter((child) => child instanceof HTMLElement);
+  for (const child of content) child.style.width = `${child.offsetWidth}px`;
+  bubble.style.overflow = "hidden";
+  const growing = bubble.animate(
+    [
+      { width: `${from.width}px`, height: `${from.height}px` },
+      { width: `${to.width}px`, height: `${to.height}px` },
+    ],
+    { duration: GROW_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+  );
+  for (const child of content) {
+    child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], { duration: GROW_MS, easing: "ease-out" });
+  }
+  let frame = requestAnimationFrame(function step() {
+    follow();
+    frame = requestAnimationFrame(step);
+  });
+  const done = () => {
+    cancelAnimationFrame(frame);
+    bubble.style.overflow = "";
+    for (const child of content) child.style.width = "";
+    follow();
+  };
+  growing.onfinish = done;
+  growing.oncancel = done;
+}
+
 /**
  * The messages of one channel or thread with a composer, which a closed thread replaces
  * with a note. What it shows counts as read. Give it a `key` per place.
@@ -719,16 +817,29 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
   const latest = chat.data?.pages[0];
   const agent = latest?.agent ?? defaultAgent;
   const typing = useTyping(place, latest?.typingUntil);
+  const { dots, reply } = useTypingReply(typing, messages.filter((message) => message.author === "agent").at(-1)?.id);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const marked = useRef<number | null>(null);
   const newest = messages.at(-1)?.id;
-
-  // It follows new messages while it is scrolled to the bottom, as it opens.
-  useLayoutEffect(() => {
+  const followBottom = () => {
     const element = scroller.current;
     if (element !== null && atBottom.current) element.scrollTop = element.scrollHeight;
-  }, [newest, outgoing.length, typing]);
+  };
+  // The dots' bubble as last shown, which the reply grows out of.
+  const dotsBubble = useRef<Size | null>(null);
+  const measureDots = (bubble: HTMLDivElement | null) => {
+    if (bubble !== null) dotsBubble.current = size(bubble);
+  };
+  const growReply = useMemo(
+    () => (bubble: HTMLDivElement | null) => {
+      if (bubble !== null && dotsBubble.current !== null) grow(bubble, dotsBubble.current, followBottom);
+    },
+    [reply],
+  );
+
+  // It follows new messages while it is scrolled to the bottom, as it opens.
+  useLayoutEffect(followBottom, [newest, outgoing.length, dots]);
 
   // Opening it clears its unread count at once, before its messages load to mark them read.
   useEffect(() => void showChatRead(queryClient, [place]), []);
@@ -817,7 +928,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
           <p role="alert" className="text-sm text-destructive">
             {m.chat.loadFailed(chat.error.message)}
           </p>
-        ) : messages.length === 0 && outgoing.length === 0 && !typing ? (
+        ) : messages.length === 0 && outgoing.length === 0 && !dots ? (
           <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">
             {chat.isPending ? (
               m.chat.loading
@@ -832,7 +943,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
           // New messages start at the bottom, as in other chats.
           <div className="mt-auto">
             <ChatMessageList density="compact">
-              <Messages agent={agent} messages={messages} />
+              <Messages agent={agent} messages={messages} reply={reply} growReply={growReply} />
               {outgoing.map((item) => (
                 <Message key={item.clientId} sender="user">
                   <ChatMessageBubble
@@ -856,7 +967,7 @@ export function Conversation({ place, open = true, label }: { place: ChatPlace; 
                   </ChatMessageBubble>
                 </Message>
               ))}
-              {typing && <TypingMessage agent={agent} />}
+              {dots && <TypingMessage agent={agent} bubbleRef={measureDots} />}
             </ChatMessageList>
           </div>
         )}
