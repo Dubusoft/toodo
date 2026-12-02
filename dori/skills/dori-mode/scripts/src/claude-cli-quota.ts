@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type QuotaResult, quotaText, type UsageLookup } from "./claude-quota.ts";
 
 /**
- * Claude usage read through the Claude CLI for the accounts omo cannot read itself.
+ * Claude usage read through omo's Claude Agent SDK executable for the accounts omo cannot read itself.
  *
  * omo polls a Claude account's usage with the access token it finds in the account's `.credentials.json`. On macOS the
  * CLI keeps that token in the login keychain instead, and omo never refreshes a token (the CLI does, only right before
@@ -14,6 +14,9 @@ import { type QuotaResult, quotaText, type UsageLookup } from "./claude-quota.ts
  * For such an account `claude -p /usage` runs with the account's `CLAUDE_CONFIG_DIR`: a local command (no model turn,
  * no cost) that refreshes an expired token through the CLI's own lock and store, then prints the usage. Dori never
  * reads a token or calls the OAuth token endpoint, so the CLI and omo's lanes keep one refresh token between them.
+ *
+ * The `claude` that runs is the one omo downloads for its own Claude sessions (`omoSdkClaude`), never one on PATH, so
+ * dori needs no Claude CLI install of its own.
  */
 
 /** An omo read older than this means omo is not polling the account (omo polls Claude usage every 5 minutes). */
@@ -102,6 +105,29 @@ export const parseCliUsage = (stdout: string, now: number): NonNullable<QuotaRes
   return windows.length ? windows : undefined;
 };
 
+const SDK_PACKAGE = /^@anthropic-ai\/claude-agent-sdk-[a-z0-9-]+$/;
+const SDK_VERSION = /^\d+\.\d+\.\d+[0-9A-Za-z.-]*$/;
+
+/**
+ * The Claude Agent SDK executable omo downloaded under `runtimeRoot`:
+ * `<omo version>/claude-code/@anthropic-ai+claude-agent-sdk-<platform>/<sdk version>/claude`, the package and version
+ * being the ones `<omo version>/claude-code-pin.json` pins. The newest omo version that has it wins; undefined when
+ * none does (omo has not run a Claude session yet, or keeps it elsewhere).
+ */
+export const omoSdkClaude = (runtimeRoot = join(homedir(), ".omo", "binary-runtime")): string | undefined => {
+  let versions: string[];
+  try { versions = readdirSync(runtimeRoot); } catch { return undefined; }
+  for (const omo of versions.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))) {
+    try {
+      const pin = JSON.parse(readFileSync(join(runtimeRoot, omo, "claude-code-pin.json"), "utf8")) as { name?: unknown; version?: unknown };
+      if (typeof pin.name !== "string" || !SDK_PACKAGE.test(pin.name) || typeof pin.version !== "string" || !SDK_VERSION.test(pin.version)) continue;
+      const path = join(runtimeRoot, omo, "claude-code", pin.name.replace("/", "+"), pin.version, "claude");
+      if (statSync(path).isFile()) return path;
+    } catch { /* no pin or no executable in this omo version */ }
+  }
+  return undefined;
+};
+
 /** Variables that would make the CLI use another credential than the account's own login. */
 const FOREIGN_AUTH_ENV = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
@@ -110,20 +136,22 @@ export const CLI_READ_TIMEOUT_MS = 10_000;
 
 /**
  * One account's usage windows from `claude -p /usage` run in its config dir; undefined when unread, including when
- * no `claude` is on PATH, so the CLI is optional.
+ * omo has no SDK executable, so the read is optional.
  */
 export type CliUsageRead = (account: ClaudeCliAccount, signal: AbortSignal) => Promise<NonNullable<QuotaResult["windows"]> | undefined>;
 
-export const claudeCliUsageRead = (executable = "claude", timeoutMs = CLI_READ_TIMEOUT_MS): CliUsageRead => async (account, caller) => {
+export const claudeCliUsageRead = (executable: () => string | undefined = omoSdkClaude, timeoutMs = CLI_READ_TIMEOUT_MS): CliUsageRead => async (account, caller) => {
+  const path = executable();
+  if (path === undefined) return undefined;
   const signal = AbortSignal.any([caller, AbortSignal.timeout(timeoutMs)]);
   const env: Record<string, string | undefined> = { ...process.env, CLAUDE_CONFIG_DIR: account.configDir };
   for (const name of FOREIGN_AUTH_ENV) delete env[name];
   try {
-    const proc = Bun.spawn([executable, "-p", "/usage", "--output-format", "json", "--no-session-persistence"], { cwd: tmpdir(), env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal });
+    const proc = Bun.spawn([path, "-p", "/usage", "--output-format", "json", "--no-session-persistence"], { cwd: tmpdir(), env, stdin: "ignore", stdout: "pipe", stderr: "ignore", signal });
     const stdout = await new Response(proc.stdout).text();
     return (await proc.exited) === 0 ? parseCliUsage(stdout, Date.now()) : undefined;
   } catch {
-    return undefined; // no claude on PATH, or aborted
+    return undefined; // the executable went away, or aborted
   }
 };
 
