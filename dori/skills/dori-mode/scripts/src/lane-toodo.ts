@@ -6,7 +6,7 @@ import { laneOutputDir } from "./lane-files.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import type { Lane } from "./registry.ts";
 import { doneRepos } from "./signals.ts";
-import { type ToodoFile, ToodoMcp, ToodoWriter } from "./toodo-client.ts";
+import { type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import type { AppendOutcome } from "./task-finish.ts";
 
 /*
@@ -102,20 +102,65 @@ export const postLaneToodo = async (
 /** A review file the owner looks at in the task thread: an image (GIFs included) or a video, by its extension's MIME type. */
 const isReviewMedia = (contentType: string): boolean => contentType.startsWith("image/") || contentType.startsWith("video/");
 
+/** The reports a lane writes at the top of DORI_LANE_OUT, whose text its report post carries. */
+const REPORT_FILES = new Set(["report.md", "not-adopted.md"]);
+
 /**
- * The review files lane `key` left in DORI_LANE_OUT, as installed on the lead (lane-files.ts laneOutputDir), in path
- * order: its images, GIFs and videos, which the task thread shows as attachments. Nothing else is attached or named:
- * report.md and not-adopted.md are the report's text already, and any other file (a secret, data, a hand-off for the
- * lead) stays in the lane's research directory. Dot files and dot directories stay out too: dori's receipt
+ * The files lane `key` left in DORI_LANE_OUT, as installed on the lead (lane-files.ts laneOutputDir), in path order,
+ * that `keep` takes by their path there and media type. Dot files and dot directories never count: dori's receipt
  * (lane-file-contract.ts MARKER) and other hidden files are not outputs.
  */
-export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] => {
+const outputFiles = (stateDir: string, key: string, keep: (path: string, contentType: string) => boolean): ToodoFile[] => {
   const dir = laneOutputDir(stateDir, key);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { recursive: true, encoding: "utf8" }).sort()
-    .filter((path) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && isReviewMedia(Bun.file(join(dir, path)).type)
+    .filter((path) => !path.split(/[\\/]/).some((part) => part.startsWith(".")) && keep(path, Bun.file(join(dir, path)).type)
       && statSync(join(dir, path)).isFile())
     .map((path) => ({ name: basename(path), data: new Uint8Array(readFileSync(join(dir, path))), contentType: Bun.file(join(dir, path)).type }));
+};
+
+/**
+ * The review files of lane `key`'s output: its images, GIFs and videos, which the task thread shows as attachments.
+ * Nothing else is attached or named there: report.md and not-adopted.md are the report's text already, and any other
+ * file (a secret, data, a hand-off for the lead) stays in the lane's research directory.
+ */
+export const laneOutputFiles = (stateDir: string, key: string): ToodoFile[] =>
+  outputFiles(stateDir, key, (_, contentType) => isReviewMedia(contentType));
+
+/**
+ * The outputs of lane `key` its task keeps as attachments, which open from the task in the app: the review files and
+ * the report itself (report.md, not-adopted.md). Every other file stays in the lane's research directory, as for the
+ * thread.
+ */
+export const laneTaskFiles = (stateDir: string, key: string): ToodoFile[] =>
+  outputFiles(stateDir, key, (path, contentType) => REPORT_FILES.has(path) || isReviewMedia(contentType));
+
+/**
+ * Attaches lane `lane`'s outputs (laneTaskFiles) to its task. A file the task has already, by name and size, is not
+ * attached again, so a report posted again adds nothing twice. A file whose upload fails is logged as
+ * TOODO_TASK_UPLOAD_FAILED and left out; any other failure is logged as TOODO_TASK_ATTACH_FAILED. Never throws.
+ */
+export const attachLaneOutput = async (deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane): Promise<void> => {
+  if (lane.task === undefined) return;
+  const files = laneTaskFiles(deps.config.stateDir, lane.key);
+  if (files.length === 0) return;
+  try {
+    const mcp = new ToodoMcp(deps.tunables.toodoWriter);
+    const task = await mcp.call("get_task", { id: lane.task });
+    const listed = isRecord(task) && Array.isArray(task.attachments) ? task.attachments : [];
+    const kept = new Set(listed.flatMap((raw) => { const a = toAttachment(raw); return a ? [`${a.size} ${a.name}`] : []; }));
+    const ids: number[] = [];
+    for (const file of files.filter((f) => !kept.has(`${f.data.byteLength} ${f.name}`))) {
+      try { ids.push((await mcp.uploadAttachment(file)).id); } catch (e) {
+        console.error(`TOODO_TASK_UPLOAD_FAILED ${lane.key} ${file.name}: ${toodoErrorText(e)}`);
+      }
+    }
+    for (let i = 0; i < ids.length; i += TOODO_FILES_MAX) {
+      await mcp.call("attach_to_task", { task_id: lane.task, attachments: ids.slice(i, i + TOODO_FILES_MAX) });
+    }
+  } catch (e) {
+    console.error(`TOODO_TASK_ATTACH_FAILED ${lane.key}: ${toodoErrorText(e)}`);
+  }
 };
 
 /**
@@ -133,6 +178,15 @@ export const appendLaneToodo = async (
   return { appended: true, message: posted.message, target: posted.target };
 };
 
-/** A lane's outcome report (report-post.ts) into its task thread, with the review files of its output attached. */
-export const postLaneReportToodo = (deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane, text: string): Promise<ToodoPosted | undefined> =>
-  postLaneToodo(deps, lane, "report", text, lane.task !== undefined ? laneOutputFiles(deps.config.stateDir, lane.key) : []);
+/**
+ * A lane's outcome report (report-post.ts) into its task thread, with the review files of its output attached, and its
+ * outputs attached to the task itself (attachLaneOutput).
+ */
+export const postLaneReportToodo = async (
+  deps: Pick<FlowDeps, "config" | "tunables">, lane: Lane, text: string,
+): Promise<ToodoPosted | undefined> => {
+  if (lane.task === undefined) return undefined;
+  const posted = await postLaneToodo(deps, lane, "report", text, laneOutputFiles(deps.config.stateDir, lane.key));
+  await attachLaneOutput(deps, lane);
+  return posted;
+};
