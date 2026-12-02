@@ -5,7 +5,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Button, IconButton } from "@/components/button";
 import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
-import { Markdown } from "@/components/task-common";
+import { Markdown, toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
 import type { ChatThread, StickyNote, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
@@ -187,12 +187,13 @@ function Board({
   );
 }
 
+/** Tinted palette variants through `toneBadges`, like every other status chip. */
 const statusVariant: Record<StickyNote["status"], BadgeVariant> = {
-  posted: "neutral",
-  taken: "info",
-  asking: "warning",
-  registered: "success",
-  dismissed: "neutral",
+  posted: toneBadges.neutral,
+  taken: toneBadges.info,
+  asking: toneBadges.attention,
+  registered: toneBadges.success,
+  dismissed: toneBadges.neutral,
 };
 
 /** A note's status badge, workspace, and when it was posted, above its Markdown. */
@@ -205,7 +206,7 @@ function NoteBody({ note, workspaces }: { note: StickyNote; workspaces: Workspac
     <>
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <Badge
-          variant={note.overdue ? "error" : statusVariant[note.status]}
+          variant={note.overdue ? toneBadges.danger : statusVariant[note.status]}
           label={note.overdue ? t.status.overdue : t.status[note.status]}
         />
         {workspace && <Badge variant="purple" label={workspace.name} />}
