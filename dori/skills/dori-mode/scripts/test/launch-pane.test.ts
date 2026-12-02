@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { footer, footerDoneRules } from "../src/launch-footer.ts";
+import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
 import { LaunchError, launchLane, parseLaneTask, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
 import type { Lane } from "../src/registry.ts";
@@ -313,6 +313,10 @@ test("footer puts the shared done rules first and every lane value after '### Th
     expect(rules, name).toMatch(/decision logs or chat records/);
     expect(rules, name).toMatch(/Owner decisions go only through the dori report question command/);
     expect(rules, name).toMatch(/on-screen prompts/);
+    expect(rules, name).toContain(`When the deliverable is a review or gate review, run it through the omo gate reviewer subagent via the review-work skill`);
+    expect(rules, name).toContain(`do not review by yourself instead: send \`${laneCli(lane)} report <key> blocked`);
+    expect(rules, name).toContain(`do not copy or pull it here: send \`${laneCli(lane)} report <key> blocked`);
+    expect(rules, name).toContain("`machine:<label>` ref pins it");
     expect(text, name).not.toContain("[REPORT]");
     expect(text, name).not.toContain("sent to pane");
   }

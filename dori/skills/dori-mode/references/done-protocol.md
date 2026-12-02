@@ -34,6 +34,10 @@ To ask the owner for input only they can give (a one-time 2FA, login or device c
 
 A credential is never an owner question. Every stored secret is already in your environment from launch. A name you need that isn't there isn't stored: report it as `blocked` with the name and the command, and the Dori adds it with `dori secret add`.
 
+When the deliverable is a review or gate review, run it through the omo gate reviewer subagent via the review-work skill. Cross-check its findings against evidence, apply the fixes they call for, and report. If the gate reviewer cannot run, do not review by yourself instead: report `blocked` with the reason and let the lead decide.
+
+A lane runs on the machine it was placed on; a task's `machine:<label>` ref pins it there. When the work needs another machine's data, device, checkout or service, do not copy or pull it to your machine: report `blocked` naming that machine. The lead closes the lane and re-runs the work there (`dori launch --machine <label>`, or a `machine:` ref on the autopilot task).
+
 A lane on another machine (`dori launch --machine`) reports the same way with its runner's `~/.dori/runner/bin/dori report <key> ...`, so everything below applies unchanged (remote worktree checks are skipped and say so in the close receipt).
 
 ## What happens next
