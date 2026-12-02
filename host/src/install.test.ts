@@ -168,6 +168,27 @@ describe("init", () => {
     expect(lines.some((line) => line.includes(PLAIN_HTTP_WARNING))).toBe(true);
   });
 
+  const doriTokensWarning = (line: string) => line.startsWith("toodo: Dori talks to the server");
+
+  test("warns that Dori reads its tokens in the old default directory when the data directory is another one", async () => {
+    const lines: string[] = [];
+    const d = doriDeps(() => undefined, lines, []);
+    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47616", "--data-dir", join(home, "data")])).toBe(0);
+    expect(lines.find(doriTokensWarning)).toContain(`the tokens in ${join(home, ".local", "share", "toodo-server")};`);
+  });
+
+  test("does not warn when the data directory is the data/ of a root with the layout marker", async () => {
+    const lines: string[] = [];
+    const d = doriDeps(() => undefined, lines, []);
+    const data = join(home, ".toodo", "data");
+    mkdirSync(data, { recursive: true });
+    writeFileSync(join(home, ".toodo", ".layout"), "");
+    const fetch = d.fetch;
+    const unified: Deps = { ...d, fetch: async (input, init) => (existsSync(join(data, "server.pid")) ? new Response("", { status: String(input).includes("/api/") ? 401 : 200 }) : fetch(input, init)) };
+    expect(await init(unified, ["--no-service", "--no-mcp", "--port", "47616", "--data-dir", data])).toBe(0);
+    expect(lines.some(doriTokensWarning)).toBe(false);
+  });
+
   test("a fresh server's setup code heads the numbered next steps, and the MCP commands follow under their own heading", async () => {
     const lines: string[] = [];
     const d = doriDeps(() => undefined, lines, []);

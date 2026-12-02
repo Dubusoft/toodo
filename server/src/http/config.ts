@@ -4,6 +4,7 @@
 import { join } from "node:path";
 import type * as B from "../../../src/lib/api.ts";
 import { debugString } from "../domain/rust.ts";
+import { toodoDataDir } from "../home/root.ts";
 import { DEFAULT_SUBJECT } from "../push/push.ts";
 import { isLoopback } from "./auth.ts";
 
@@ -85,8 +86,8 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
   if (dataDir === undefined) {
     const data = variable("XDG_DATA_HOME");
     const home = variable("HOME");
-    if (data !== undefined && data !== "") dataDir = join(data, "toodo-server");
-    else if (home !== undefined) dataDir = join(home, ".local/share/toodo-server");
+    if (home !== undefined) dataDir = toodoDataDir(home, variable);
+    else if (data !== undefined && data !== "") dataDir = join(data, "toodo-server");
     else throw new Error("set TOODO_DATA_DIR or HOME");
   }
   const publicValue = variable("TOODO_PUBLIC_URL");

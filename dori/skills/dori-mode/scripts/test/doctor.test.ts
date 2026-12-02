@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { defaultConfig, loadConfig } from "../src/config.ts";
@@ -523,6 +523,20 @@ test("gatewayView ages with the injected clock", () => {
   const s = { pid: 1, at: 1000 };
   expect(gatewayView(s, 1000 + 59_000).state).toBe("live");
   expect(gatewayView(s, 1000 + 61_000).state).toBe("stale");
+});
+
+test("a leadCwd that is not its own realpath is a WARN naming the real path", async () => {
+  const f = fixture();
+  const real = realpathSync(f.deps.config.stateDir);
+  const link = join(f.deps.home, "lead-link");
+  symlinkSync(real, link);
+  const deps = { ...f.deps, exists: existsSync };
+  expect(find(await runDoctor({ ...deps, config: { ...deps.config, leadCwd: real } }), "leadCwd").level).toBe("OK");
+  const checks = await runDoctor({ ...deps, config: { ...deps.config, leadCwd: link } });
+  const check = find(checks, "leadCwd realpath");
+  expect(check.level).toBe("WARN");
+  expect(check.detail).toContain(real);
+  expect(check.fix).toContain(real);
 });
 
 test("memory check: omo's repo for leadCwd, WARN over humanMaxKb or when nothing is found", async () => {
