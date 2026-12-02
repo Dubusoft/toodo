@@ -25,8 +25,8 @@ export const serviceFiles = (platform: ServicePlatform, home: string): readonly 
 
 class MigrationServiceError extends Error {}
 
-const awaitReady = async (check: () => Promise<boolean>, reason: string): Promise<void> => {
-  const deadline = performance.now() + 30_000;
+const awaitReady = async (check: () => Promise<boolean>, reason: string, timeoutMs: number): Promise<void> => {
+  const deadline = performance.now() + timeoutMs;
   do {
     if (await check()) return;
     await realClock.sleep(250);
@@ -34,9 +34,16 @@ const awaitReady = async (check: () => Promise<boolean>, reason: string): Promis
   throw new MigrationServiceError(reason);
 };
 
-export const systemMigrationService = (platform: ServicePlatform, home: string, fs: MigrationFs): MigrationService => {
+/**
+ * launchd (macOS) or systemd (Linux) around a migration. The runner service must be running. hc's core is not a dori
+ * service on macOS: hc starts it as its own launchd job and `com.dori.hc` only asks for one at login, so hc is online when
+ * it answers `hc --json ls`, whatever the state of that agent. `invoke` and `timeoutMs` are for tests.
+ */
+export const systemMigrationService = (
+  platform: ServicePlatform, home: string, fs: MigrationFs,
+  invoke: Runner = (argv) => run(argv, { timeoutMs: 10_000 }), timeoutMs = 30_000,
+): MigrationService => {
   const files = serviceFiles(platform, home);
-  const invoke: Runner = (argv) => run(argv, { timeoutMs: 10_000 });
   const checked = async (argv: readonly string[]) => {
     const result = await invoke(argv);
     if (result.code !== 0) throw new MigrationServiceError(`${argv.join(" ")}: ${result.err || result.out || `exit ${result.code}`}`);
@@ -49,15 +56,26 @@ export const systemMigrationService = (platform: ServicePlatform, home: string, 
     if (/could not find service/i.test(result.err)) return false;
     throw new MigrationServiceError(`launchctl print ${target}: ${result.err || `exit ${result.code}`}`);
   };
+  const terminals = (out: string): unknown[] | undefined => {
+    try {
+      const inventory: unknown = JSON.parse(out);
+      return isRecord(inventory) && Array.isArray(inventory.terminals) ? inventory.terminals : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const hcAnswers = async () => {
+    const result = await invoke(["hc", "--json", "ls"]);
+    return result.code === 0 && terminals(result.out) !== undefined;
+  };
   return {
     platform,
     preflight: async (domain) => {
       if (platform !== "darwin") return;
       await checked(["launchctl", "print", domain]);
-      if (!await loaded(`${domain}/${HC_LAUNCHD_LABEL}`)) return;
-      const inventory: unknown = JSON.parse(await checked(["hc", "--json", "ls"]));
-      if (!isRecord(inventory) || !Array.isArray(inventory.terminals)) throw new MigrationRefused("cannot read hc terminals");
-      if (inventory.terminals.some((row: unknown) => !isRecord(row) || row.state === "live")) {
+      const rows = terminals(await checked(["hc", "--json", "ls"]));
+      if (!rows) throw new MigrationRefused("cannot read hc terminals");
+      if (rows.some((row: unknown) => !isRecord(row) || row.state === "live")) {
         throw new MigrationRefused("hc still has live terminals");
       }
     },
@@ -67,7 +85,7 @@ export const systemMigrationService = (platform: ServicePlatform, home: string, 
         const target = `${domain}/${label}`;
         if (!await loaded(target)) continue;
         await checked(["launchctl", "bootout", target]);
-        await awaitReady(async () => !await loaded(target), `${target} did not unload`);
+        await awaitReady(async () => !await loaded(target), `${target} did not unload`, timeoutMs);
       }
     },
     start: async (domain) => {
@@ -81,15 +99,18 @@ export const systemMigrationService = (platform: ServicePlatform, home: string, 
       }
     },
     probe: (wrapper) => awaitReady(async () => (await invoke([wrapper, "runner", "probe"])).code === 0,
-      `runner probe failed via ${wrapper}`),
-    verifyOnline: (domain) => awaitReady(async () => {
-      if (platform === "linux") return (await invoke(systemctl("is-active"))).code === 0;
-      for (const label of labels) {
-        const result = await invoke(["launchctl", "print", `${domain}/${label}`]);
-        if (result.code !== 0 || !/^\s*state = running\s*$/m.test(result.out)) return false;
+      `runner probe failed via ${wrapper}`, timeoutMs),
+    verifyOnline: async (domain) => {
+      if (platform === "linux") {
+        await awaitReady(async () => (await invoke(systemctl("is-active"))).code === 0, "runner service did not come online", timeoutMs);
+        return;
       }
-      return true;
-    }, "runner service did not come online"),
+      await awaitReady(async () => {
+        const result = await invoke(["launchctl", "print", `${domain}/${LAUNCHD_LABEL}`]);
+        return result.code === 0 && /^\s*state = running\s*$/m.test(result.out);
+      }, `${LAUNCHD_LABEL} did not come online`, timeoutMs);
+      await awaitReady(hcAnswers, "hc did not answer `hc --json ls`", timeoutMs);
+    },
     readDefinition: async (path) => {
       const text = fs.read(path);
       return platform === "darwin" && text.startsWith("bplist")
