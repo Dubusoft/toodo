@@ -130,6 +130,29 @@ export const MIGRATIONS: readonly string[] = [
    DROP TABLE workspace_guidelines;
    ALTER TABLE workspace_guidelines_new RENAME TO workspace_guidelines;
    CREATE INDEX workspace_guidelines_workspace_id ON workspace_guidelines (workspace_id);`,
+  // 66: sticky notes the owner posts for the lead to turn into tasks, open while posted, taken,
+  // or asked about in their chat thread, and kept once registered as tasks or dismissed.
+  `CREATE TABLE sticky_notes (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     workspace_id INTEGER REFERENCES workspaces (id) ON DELETE SET NULL,
+     body TEXT NOT NULL CHECK (trim(body) <> ''),
+     status TEXT NOT NULL DEFAULT 'posted'
+       CHECK (status IN ('posted', 'taken', 'asking', 'registered', 'dismissed')),
+     client_id TEXT UNIQUE,
+     thread_id INTEGER UNIQUE REFERENCES chat_threads (id) ON DELETE SET NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL,
+     taken_at INTEGER,
+     closed_at INTEGER CHECK ((closed_at IS NULL) = (status NOT IN ('registered', 'dismissed'))),
+     close_note TEXT CHECK (status <> 'dismissed' OR close_note IS NOT NULL)
+   );
+   CREATE INDEX sticky_notes_open ON sticky_notes (id) WHERE closed_at IS NULL;
+   CREATE TABLE sticky_note_tasks (
+     note_id INTEGER NOT NULL REFERENCES sticky_notes (id) ON DELETE CASCADE,
+     task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+     PRIMARY KEY (note_id, task_id)
+   ) WITHOUT ROWID;
+   CREATE INDEX sticky_note_tasks_task ON sticky_note_tasks (task_id);`,
 ];
 
 /** The schema version this server reads and writes. */

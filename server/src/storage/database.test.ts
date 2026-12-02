@@ -401,6 +401,47 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 66 adds sticky notes to a version 65 database, with their tasks and chat thread", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 9));
+    expect(schemaVersion(old)).toBe(65);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'toodo')");
+    old.run("INSERT INTO tasks (id, workspace_id, type, title, status) VALUES (4, 1, 'feat', 'Fix login', 'planned')");
+    old.run("INSERT INTO chat_threads (id, channel_id, title, created_at) VALUES (7, 1, 'Note #1', 0)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(66);
+      db.run(
+        `INSERT INTO sticky_notes (id, workspace_id, body, status, client_id, thread_id, created_at, updated_at, taken_at)
+         VALUES (1, 1, 'Fix login', 'asking', 'c1', 7, 10, 10, 20)`,
+      );
+      db.run("INSERT INTO sticky_note_tasks (note_id, task_id) VALUES (1, 4)");
+      const insert = (values: string) =>
+        () => db.run(`INSERT INTO sticky_notes (body, status, client_id, created_at, updated_at, closed_at, close_note) VALUES ${values}`);
+      expect(insert("(' ', 'posted', NULL, 0, 0, NULL, NULL)")).toThrow("CHECK constraint failed");
+      expect(insert("('x', 'archived', NULL, 0, 0, NULL, NULL)")).toThrow("CHECK constraint failed");
+      expect(insert("('x', 'registered', NULL, 0, 0, NULL, NULL)")).toThrow("CHECK constraint failed");
+      expect(insert("('x', 'posted', NULL, 0, 0, 5, NULL)")).toThrow("CHECK constraint failed");
+      expect(insert("('x', 'dismissed', NULL, 0, 0, 5, NULL)")).toThrow("CHECK constraint failed");
+      expect(insert("('x', 'posted', 'c1', 0, 0, NULL, NULL)")).toThrow("UNIQUE constraint failed: sticky_notes.client_id");
+      expect(() => db.run("INSERT INTO sticky_note_tasks (note_id, task_id) VALUES (1, 99)")).toThrow("FOREIGN KEY constraint failed");
+
+      // A note outlives its workspace and thread, and drops the tasks deleted for good.
+      db.run("DELETE FROM chat_threads WHERE id = 7");
+      db.run("DELETE FROM tasks WHERE id = 4");
+      db.run("DELETE FROM workspaces WHERE id = 1");
+      expect(db.query("SELECT id, workspace_id, thread_id, status FROM sticky_notes").all()).toEqual([
+        { id: 1, workspace_id: null, thread_id: null, status: "asking" },
+      ]);
+      expect(db.query("SELECT count(*) AS n FROM sticky_note_tasks").get()).toEqual({ n: 0 });
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

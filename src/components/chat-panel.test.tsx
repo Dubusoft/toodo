@@ -79,6 +79,7 @@ function thread(id: number, title: string, overrides: Partial<ChatThread> = {}):
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,
+    stickyNoteId: null,
     ...overrides,
   };
 }

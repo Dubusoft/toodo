@@ -143,6 +143,12 @@ export class Services implements Notifier {
     this.emit(EVENT_NAMES.chatChanged, null satisfies B.ChatChanged);
   }
 
+  /** A sticky note was posted, changed, or closed; the board and the lead's supervisor read
+   * them again. */
+  stickyNotesChanged(): void {
+    this.emit(EVENT_NAMES.stickyNotesChanged, null satisfies B.StickyNotesChanged);
+  }
+
   /** Tells every open app the App language now set, so its screens switch without a reload. */
   appLanguageChanged(language: B.AppLanguage | null): void {
     this.emit(EVENT_NAMES.appLanguageChanged, language satisfies B.AppLanguageChanged);

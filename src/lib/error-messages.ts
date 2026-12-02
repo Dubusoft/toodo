@@ -49,6 +49,7 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
     case "chatMessageNotFound":
     case "chatChannelNotFound":
     case "chatThreadNotFound":
+    case "stickyNoteNotFound":
       return copy.notFound;
     case "dependencyCycle":
       return copy.dependencyCycle;

@@ -242,6 +242,35 @@ storage and still appear in reviews of past periods, read-only. New work records
 commits or pull request snapshots, so reviews of new periods have no commit counts or
 changed lines.
 
+### Sticky Notes
+
+A sticky note is a piece of work the owner jots down for the lead to turn into tasks,
+optionally for a workspace. Notes live in `sticky_notes`, the tasks a note was registered
+as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain/sticky.ts`.
+
+| Status | Meaning |
+| --- | --- |
+| `posted` | On the board. The owner may still edit or remove it. |
+| `taken` | Handed to the lead, which does not mean the lead read it. The owner can no longer change it. |
+| `asking` | The lead asks the owner about it in its chat thread (`thread_id`). |
+| `registered` | Closed with the tasks the lead made for it. |
+| `dismissed` | Closed without tasks, with a note why; the owner's removal of a posted note ends here. |
+
+- A closed note is kept (`closed_at`, `close_note`) so the board can show what became of it.
+- `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
+  note first stored.
+- A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,
+  the lead's own reminders cover it.
+- A chat thread names the note asked about in it (`ChatThread.stickyNoteId`), so the
+  owner's answer in the thread leads back to its note.
+- The web app reads and changes notes with `list_sticky_notes`, `create_sticky_note`,
+  `update_sticky_note`, and `remove_sticky_note`; each change is announced as
+  `sticky-notes-changed`.
+- Removing a workspace, a thread, or a task keeps the note: its workspace or thread becomes
+  unset, and a purged task drops off its list.
+- A merge import leaves the other server's notes out; the tasks they became come over as
+  tasks.
+
 ## Timeline View
 
 The dependency graph is drawn on a time axis instead of as a free-form layered DAG, so
@@ -491,7 +520,8 @@ or guessed by an agent.
 - **Web Push** (`server/src/push/`): notifications to subscribed browsers.
 - **Storage**: SQLite database `toodo.sqlite3` in the server's data directory
   (`TOODO_DATA_DIR`) for workspaces, tasks, dependencies, related links, notes,
-  criteria, status history, reviews, and the historic records (`server/src/storage/`).
+  criteria, status history, reviews, sticky notes, and the historic records
+  (`server/src/storage/`).
   - The schema is versioned with `PRAGMA user_version` and migrated forward on startup;
     a database from a newer Toodo version is refused rather than modified. Migrations
     are only appended, never edited once released.

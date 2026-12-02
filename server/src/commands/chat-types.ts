@@ -248,5 +248,6 @@ export function thread(t: ChatThread): B.ChatThread {
     unread: t.unread,
     lastMessageAt: t.lastMessageAt,
     lastMessage: t.lastMessage,
+    stickyNoteId: t.stickyNoteId,
   };
 }

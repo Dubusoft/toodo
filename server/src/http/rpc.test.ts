@@ -28,6 +28,8 @@ describe("commands", () => {
     expect(changesData("list_tasks")).toBe(false);
     expect(changesData("list_effective_guidelines")).toBe(false);
     expect(changesData("add_global_guideline")).toBe(true);
+    expect(changesData("list_sticky_notes")).toBe(false);
+    expect(changesData("create_sticky_note")).toBe(true);
     expect(changesData("mcp_server_info")).toBe(false);
     expect(changesData("get_backup_status")).toBe(false);
     expect(changesData("create_task")).toBe(true);
@@ -76,6 +78,29 @@ describe("arguments", () => {
     expect((await rpc("delete_guideline", { id: global.id })).body).toEqual(updated);
     expect((await rpc("list_effective_guidelines", { workspaceId: null })).body).toEqual([]);
     expect(announced.mock.calls.slice(2)).toEqual([[null], [null]]);
+    announced.mockRestore();
+  });
+
+  test("sticky notes are posted once per client id, changed only while posted, and announced", async () => {
+    const announced = spyOn(server.services, "stickyNotesChanged");
+    const workspace = (await rpc("create_workspace", { workspace: { name: "notes", description: null, repository: null } })).body;
+    const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: " Fix login ", clientId: "n1" } })).body;
+    expect(note).toMatchObject({ workspaceId: null, body: "Fix login", status: "posted", threadId: null, taskIds: [], overdue: false });
+    expect((await rpc("create_sticky_note", { note: { body: "Posted again", clientId: "n1" } })).body).toEqual(note);
+    expect((await rpc("list_sticky_notes", { filter: { open: true } })).body).toEqual([note]);
+
+    const edited = (await rpc("update_sticky_note", { id: note.id, edit: { workspaceId: workspace.id, body: "Fix sign-in" } })).body;
+    expect(edited).toMatchObject({ id: note.id, workspaceId: workspace.id, body: "Fix sign-in", status: "posted" });
+    const removed = (await rpc("remove_sticky_note", { id: note.id })).body;
+    expect(removed).toMatchObject({ id: note.id, status: "dismissed", closeNote: "removed by owner" });
+    expect((await rpc("list_sticky_notes", { filter: { open: true } })).body).toEqual([]);
+    expect((await rpc("list_sticky_notes", { filter: { open: false, before: null } })).body).toEqual([removed]);
+
+    const refused = await rpc("update_sticky_note", { id: note.id, edit: { body: "Too late" } });
+    expect(refused.body).toMatchObject({ kind: "rejected", code: "stickyNoteTaken" });
+    expect((await rpc("remove_sticky_note", { id: 999 })).body).toMatchObject({ kind: "notFound", code: "stickyNoteNotFound" });
+    expect((await rpc("create_sticky_note", { note: { body: " ", clientId: "n2" } })).body).toMatchObject({ code: "invalidInput" });
+    expect(announced.mock.calls.length).toBe(4);
     announced.mockRestore();
   });
 
