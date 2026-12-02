@@ -23,6 +23,7 @@ function thread(id: number, taskId: number | null, overrides: Partial<ChatThread
     unread: 0,
     lastMessageAt: null,
     lastMessage: null,
+    stickyNoteId: null,
     ...overrides,
   };
 }

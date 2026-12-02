@@ -1077,9 +1077,16 @@ command without a toodo.dev account.
   (global guidelines, then its own) or, with no `workspaceId`, the global ones only.
   `add_global_guideline` (`{ "guideline": { "kind", "body" } }`) adds a global guideline;
   `update_guideline` and `delete_guideline` change either kind by id.
+  Sticky notes: `list_sticky_notes` (`{ "filter": { "open", "before"? } }`) returns the
+  open notes oldest first or, with `open` false, 50 closed ones before `before`, the latest
+  posted first. `create_sticky_note` (`{ "note": { "workspaceId", "body", "clientId" } }`)
+  posts one, once per `clientId`; `update_sticky_note` (`{ "id", "edit": { "workspaceId",
+  "body" } }`) and `remove_sticky_note` (`{ "id" }`) change a note only while it is
+  `posted`, and fail with `stickyNoteTaken` once the lead has taken it or it is closed.
 - `GET /api/events`: server-sent events `tasks-changed`, `workspaces-changed`,
   `guidelines-changed`, `task-status-changed`, `task-ready`, `chat-changed`,
-  `chat-typing`, `chat-action-chosen`, and `app-language-changed` with the payloads of the events in
+  `chat-typing`, `chat-action-chosen`, `app-language-changed`, and `sticky-notes-changed`
+  with the payloads of the events in
   `src/lib/bindings.ts` (see [Task Events for Other
   Clients](#task-events-for-other-clients)). Every event has an id `<epoch>-<sequence>`; `epoch`
   changes with each server start. A request without `Last-Event-ID` starts with a

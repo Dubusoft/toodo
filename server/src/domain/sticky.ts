@@ -1,0 +1,80 @@
+// Sticky notes: the owner jots down work to do, optionally for a workspace, and the lead
+// turns each into tasks. A note is open while the lead has not finished with it and closed
+// once it was registered as tasks or dismissed; closed notes are kept with their result.
+
+import type { ChatThreadId } from "./chat.ts";
+import type { TaskId, WorkspaceId } from "./model.ts";
+
+export type StickyNoteId = number & { readonly __brand: "StickyNoteId" };
+
+export function stickyNoteId(id: number): StickyNoteId {
+  return id as StickyNoteId;
+}
+
+/**
+ * Where a note stands:
+ * - `posted`: on the board; the owner may still edit or remove it.
+ * - `taken`: handed to the lead; the owner can no longer change it.
+ * - `asking`: the lead asks the owner about it in a chat thread.
+ * - `registered`: closed with the tasks the lead made for it.
+ * - `dismissed`: closed without tasks, with a note why.
+ */
+export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
+
+export const STICKY_NOTE_STATUSES: readonly StickyNoteStatus[] = ["posted", "taken", "asking", "registered", "dismissed"];
+
+export function parseStickyNoteStatus(stored: string): StickyNoteStatus | null {
+  return STICKY_NOTE_STATUSES.find((status) => status === stored) ?? null;
+}
+
+/** What happens to a note: the owner edits or removes it, the lead takes it, asks about it,
+ * or closes it as registered or dismissed. */
+export type StickyNoteChange = "edit" | "remove" | "take" | "ask" | "register" | "dismiss";
+
+/** The statuses each change applies to, and the status it leads to. */
+const CHANGES: Readonly<Record<StickyNoteChange, { readonly from: readonly StickyNoteStatus[]; readonly to: StickyNoteStatus }>> = {
+  edit: { from: ["posted"], to: "posted" },
+  remove: { from: ["posted"], to: "dismissed" },
+  take: { from: ["posted"], to: "taken" },
+  ask: { from: ["taken"], to: "asking" },
+  register: { from: ["taken", "asking"], to: "registered" },
+  dismiss: { from: ["taken", "asking"], to: "dismissed" },
+};
+
+/** The status `change` leads a note in `status` to, or `null` when it does not apply there. */
+export function nextStickyNoteStatus(status: StickyNoteStatus, change: StickyNoteChange): StickyNoteStatus | null {
+  const { from, to } = CHANGES[change];
+  return from.includes(status) ? to : null;
+}
+
+/** A sticky note with the tasks it was registered as. */
+export type StickyNote = {
+  readonly id: StickyNoteId;
+  readonly workspaceId: WorkspaceId | null;
+  /** Markdown. */
+  readonly body: string;
+  readonly status: StickyNoteStatus;
+  /** The ID the web app gave it, so posting it again stores it once. */
+  readonly clientId: string | null;
+  /** The chat thread the lead asks about it in. */
+  readonly threadId: ChatThreadId | null;
+  readonly taskIds: readonly TaskId[];
+  /** Unix seconds, as are the other times. */
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** When it was handed to the lead, which does not mean the lead read it. */
+  readonly takenAt: number | null;
+  /** Set once it is registered or dismissed. */
+  readonly closedAt: number | null;
+  /** Why it was dismissed, or what the lead noted on closing it. */
+  readonly closeNote: string | null;
+};
+
+/** How long a note may wait on the board before it is overdue, in seconds. */
+export const TAKE_WITHIN = 10 * 60;
+
+/** Whether a note waited on the board past `TAKE_WITHIN` without being handed to the lead.
+ * Only posted notes are overdue: once the lead has one, the lead's own reminders cover it. */
+export function isStickyNoteOverdue(note: StickyNote, now: number): boolean {
+  return note.status === "posted" && note.createdAt + TAKE_WITHIN <= now;
+}

@@ -1,4 +1,4 @@
-// Task, workspace, chat, and App language changes announced to connected clients: the name each event is
+// Task, workspace, chat, sticky note, and App language changes announced to connected clients: the name each event is
 // sent under, its payload from `src/lib/api.ts`, and what the server tells about them.
 
 import type * as B from "../../../src/lib/api.ts";
@@ -13,6 +13,7 @@ export type {
   ChatChanged,
   ChatTyping,
   GuidelinesChanged,
+  StickyNotesChanged,
   TaskReady,
   TaskStatusChanged,
   TasksChanged,
@@ -30,6 +31,7 @@ export const EVENT_NAMES = {
   chatTyping: "chat-typing",
   chatActionChosen: "chat-action-chosen",
   appLanguageChanged: "app-language-changed",
+  stickyNotesChanged: "sticky-notes-changed",
 } as const satisfies Record<keyof Events, string>;
 
 export interface Notifier {

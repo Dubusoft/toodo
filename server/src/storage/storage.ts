@@ -3,6 +3,7 @@ import * as commits from "./commits.ts";
 import * as criteria from "./criteria.ts";
 import * as guidelines from "./guidelines.ts";
 import * as search from "./search.ts";
+import * as stickyNotes from "./sticky-notes.ts";
 import * as archive from "./task-archive.ts";
 import * as dependencies from "./task-dependencies.ts";
 import * as events from "./task-events.ts";
@@ -52,6 +53,12 @@ export class Storage {
   readonly listEffectiveGuidelines = guidelines.listEffectiveGuidelines.bind(null, this);
   readonly updateGuideline = guidelines.updateGuideline.bind(null, this);
   readonly deleteGuideline = guidelines.deleteGuideline.bind(null, this);
+
+  readonly listStickyNotes = stickyNotes.listStickyNotes.bind(null, this);
+  readonly getStickyNote = stickyNotes.getStickyNote.bind(null, this);
+  readonly createStickyNote = stickyNotes.createStickyNote.bind(null, this);
+  readonly updateStickyNote = stickyNotes.updateStickyNote.bind(null, this);
+  readonly removeStickyNote = stickyNotes.removeStickyNote.bind(null, this);
 
   readonly criterionTask = criteria.criterionTask.bind(null, this);
   readonly setCriteria = criteria.setCriteria.bind(null, this);

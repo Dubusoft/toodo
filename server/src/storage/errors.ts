@@ -63,6 +63,9 @@ export type StorageFailure =
   | { readonly kind: "chat_attachment_not_found"; readonly attachment: number }
   /** The upload is on a message already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
+  | { readonly kind: "sticky_note_not_found"; readonly note: number }
+  /** The owner edits or removes a note only while it is posted, before the lead has it. */
+  | { readonly kind: "sticky_note_not_posted"; readonly note: number; readonly status: string }
   | { readonly kind: "device_not_found"; readonly device: number }
   /** The device has not subscribed to push notifications. */
   | { readonly kind: "push_subscription_not_found"; readonly device: number }
@@ -161,6 +164,10 @@ function describe(failure: StorageFailure): string {
       return `chat attachment ${failure.attachment} does not exist; upload the file first and pass the id it returns`;
     case "chat_attachment_not_free":
       return `chat attachment ${failure.attachment} is attached to a message already or was uploaded by the other side of the chat; upload the file again`;
+    case "sticky_note_not_found":
+      return `sticky note ${failure.note} does not exist`;
+    case "sticky_note_not_posted":
+      return `sticky note ${failure.note} is ${failure.status}; only a posted note, which the lead has not taken yet, can be edited or removed`;
     case "device_not_found":
       return `device ${failure.device} does not exist`;
     case "push_subscription_not_found":

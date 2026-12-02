@@ -13,6 +13,7 @@ import {
   chatThreadId,
 } from "../domain/chat.ts";
 import { type TaskId, taskId } from "../domain/model.ts";
+import { stickyNoteId } from "../domain/sticky.ts";
 import { channelExists, taskExists, threadPlace, threadStatus } from "./chat-places.ts";
 import { StorageError } from "./errors.ts";
 
@@ -22,7 +23,8 @@ const THREAD_SELECT = `SELECT t.id, t.channel_id, t.title, t.task_id, t.status,
           WHERE m.thread_id = t.id AND m.author <> 'user' AND m.id > t.read_id) AS unread,
          (SELECT max(m.at) FROM chat_messages m WHERE m.thread_id = t.id) AS last_at,
          (SELECT m.body FROM chat_messages m WHERE m.thread_id = t.id
-          ORDER BY m.id DESC LIMIT 1) AS last_body
+          ORDER BY m.id DESC LIMIT 1) AS last_body,
+         (SELECT s.id FROM sticky_notes s WHERE s.thread_id = t.id) AS sticky_note_id
      FROM chat_threads t`;
 
 /** How much of its latest message a thread carries, in characters, on one line. */
@@ -46,6 +48,7 @@ interface ThreadRow {
   unread: number;
   last_at: number | null;
   last_body: string | null;
+  sticky_note_id: number | null;
 }
 
 function thread(row: ThreadRow): ChatThread {
@@ -61,6 +64,7 @@ function thread(row: ThreadRow): ChatThread {
     unread: row.unread,
     lastMessageAt: row.last_at,
     lastMessage: row.last_body === null ? null : oneLine(row.last_body),
+    stickyNoteId: row.sticky_note_id === null ? null : stickyNoteId(row.sticky_note_id),
   };
 }
 

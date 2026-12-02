@@ -275,6 +275,20 @@ export function makeCommands(invoke: Invoke) {
 		createChatThread: (thread: NewChatThread) => typedError<ChatThread, CommandError>(invoke("create_chat_thread", { thread })),
 		/**  Retitles a thread, links or unlinks its task, or opens or closes it. */
 		updateChatThread: (id: ChatThreadId, edit: ChatThreadEdit) => typedError<ChatThread, CommandError>(invoke("update_chat_thread", { id, edit })),
+		/**
+		 *  The open sticky notes (posted, taken, or asked about), oldest first; or, with `open`
+		 *  false, a page of the closed ones before the note `before`, the latest posted first.
+		 */
+		listStickyNotes: (filter: StickyNoteFilter) => typedError<StickyNote[], CommandError>(invoke("list_sticky_notes", { filter })),
+		/**
+		 *  Posts a sticky note for the lead. `clientId` names it, so posting it again after a
+		 *  lost answer stores it once and returns the note first stored.
+		 */
+		createStickyNote: (note: NewStickyNote) => typedError<StickyNote, CommandError>(invoke("create_sticky_note", { note })),
+		/**  Replaces the body and workspace of a note that is still posted. */
+		updateStickyNote: (id: StickyNoteId, edit: StickyNoteEdit) => typedError<StickyNote, CommandError>(invoke("update_sticky_note", { id, edit })),
+		/**  Takes a note that is still posted off the board, closing it as dismissed. */
+		removeStickyNote: (id: StickyNoteId) => typedError<StickyNote, CommandError>(invoke("remove_sticky_note", { id })),
 	};
 }
 
@@ -297,6 +311,7 @@ export function makeEvents(listen: Listen) {
 		chatTyping: makeEvent<ChatTyping>("chat-typing"),
 		chatActionChosen: makeEvent<ChatActionChosen>("chat-action-chosen"),
 		appLanguageChanged: makeEvent<AppLanguageChanged>("app-language-changed"),
+		stickyNotesChanged: makeEvent<StickyNotesChanged>("sticky-notes-changed"),
 	};
 }
 
@@ -518,6 +533,8 @@ export type ChatThread = {
 	 *  it is listed first then, and its task needs an answer.
 	 */
 	awaitingAt: Timestamp | null,
+	/**  The sticky note the lead asks the people about in it. */
+	stickyNoteId: StickyNoteId | null,
 };
 
 /**
@@ -598,9 +615,11 @@ export type CommandErrorCode =
 /**  A referenced object does not exist. */
 "notFound" | 
 /**  No command or tool has this name. */
-"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | 
+"unknownCommand" | "workspaceNotFound" | "taskNotFound" | "criterionNotFound" | "dependencyNotFound" | "relationNotFound" | "runNotFound" | "guidelineNotFound" | "chatMessageNotFound" | "chatChannelNotFound" | "chatThreadNotFound" | "stickyNoteNotFound" | 
 /**  The request breaks a rule. */
 "rejected" | 
+/**  The sticky note reached the lead already, so it can no longer be edited or removed. */
+"stickyNoteTaken" | 
 /**  The dependency would make the task DAG cyclic or make a task depend on itself. */
 "dependencyCycle" | 
 /**  The task cannot move to the requested status from its current one. */
@@ -835,6 +854,16 @@ export type NewGuideline = {
 	body: string,
 };
 
+/**  A sticky note to post. */
+export type NewStickyNote = {
+	/**  The workspace it is for; `null` leaves the choice to the lead. */
+	workspaceId: WorkspaceId | null,
+	/**  Markdown, at most 4000 characters after trimming. */
+	body: string,
+	/**  Names the note, so posting it again stores it once. */
+	clientId: string,
+};
+
 export type NewTask = {
 	workspaceId: WorkspaceId,
 	taskType: TaskType,
@@ -1066,6 +1095,54 @@ export type SaveReviewSnapshotRequest = {
 	/**  A name for the snapshot; the period's, e.g. `Year review 2026`, when omitted. */
 	title?: string | null,
 };
+
+/**  A note the owner posts for the lead to turn into tasks. */
+export type StickyNote = {
+	id: StickyNoteId,
+	workspaceId: WorkspaceId | null,
+	/**  Markdown. */
+	body: string,
+	status: StickyNoteStatus,
+	/**  The chat thread the lead asks about it in. */
+	threadId: ChatThreadId | null,
+	/**  The tasks it was registered as. */
+	taskIds: TaskId[],
+	createdAt: Timestamp,
+	/**  When it was handed to the lead, which does not mean the lead read it. */
+	takenAt: Timestamp | null,
+	/**  Set once it is registered or dismissed. */
+	closedAt: Timestamp | null,
+	/**  Why it was dismissed, or what the lead noted on closing it. */
+	closeNote: string | null,
+	/**  Whether it waited on the board for more than 10 minutes without reaching the lead. */
+	overdue: boolean,
+};
+
+/**  What the owner changes on a posted note. */
+export type StickyNoteEdit = {
+	workspaceId: WorkspaceId | null,
+	/**  Markdown, at most 4000 characters after trimming. */
+	body: string,
+};
+
+/**  Which sticky notes to list: the open ones, or a page of the closed ones. */
+export type StickyNoteFilter = {
+	open: boolean,
+	/**  With `open` false, only notes posted before this one. */
+	before?: StickyNoteId | null,
+};
+
+export type StickyNoteId = number;
+
+/**
+ *  Where a sticky note stands: `posted` on the board, which the owner may still change;
+ *  `taken` by the lead; `asking`, while the lead asks about it in a chat thread; closed as
+ *  `registered` with its tasks or `dismissed` without.
+ */
+export type StickyNoteStatus = "posted" | "taken" | "asking" | "registered" | "dismissed";
+
+/**  A sticky note was posted, changed, or closed. */
+export type StickyNotesChanged = null;
 
 export type Task = {
 	id: TaskId,
