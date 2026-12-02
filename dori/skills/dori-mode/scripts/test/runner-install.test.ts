@@ -589,7 +589,7 @@ test("the runner unit only Wants= and is After= the hc core unit", () => {
   expect(runnerUnit).not.toContain("herdr");
 });
 
-test("the hc core templates: a oneshot `hc server start` user unit and a KeepAlive `hc serve` launchd agent", () => {
+test("the hc core templates: a oneshot `hc server start` user unit and a one-shot `hc server start` launchd agent", () => {
   const unit = readFileSync(join(import.meta.dir, "..", "templates", "hc-core.service"), "utf8");
   expect(unit).toContain("Type=oneshot\n");
   expect(unit).toContain("RemainAfterExit=yes\n");
@@ -597,11 +597,11 @@ test("the hc core templates: a oneshot `hc server start` user unit and a KeepAli
   expect(unit).toContain("Environment=PATH=@PATH@\n");
   expect(unit).toContain("WantedBy=default.target\n");
   const plist = readFileSync(join(import.meta.dir, "..", "templates", "dori-hc-launchd.plist"), "utf8");
-  expect(programArguments(plist)).toEqual(["@HC_BIN@", "serve"]);
+  expect(programArguments(plist)).toEqual(["@HC_BIN@", "server", "start"]);
   expect(plistKey(plist, "Label")).toBe("<string>com.dori.hc</string>");
   expect(plistKey(plist, "RunAtLoad")).toBe("<true/>");
-  expect(plistKey(plist, "KeepAlive")).toBe("<true/>");
-  expect(plistKey(plist, "ThrottleInterval")).toBe("<integer>30</integer>");
+  expect(plistKey(plist, "AbandonProcessGroup")).toBe("<true/>");
+  expect(plist).not.toContain("<key>KeepAlive</key>");
 });
 
 test("on Linux the script writes the hc core unit from the login shell, enables it with the runner and starts it before the runner restarts", async () => {
@@ -747,7 +747,7 @@ test("on Darwin the hc agent is bootstrapped into the runner's domain only when 
   expect(result).toEqual({ code: 0, err: "", out: "DORI_HC enabled\n" });
   const plist = readFileSync(hcPlistPath(host.home), "utf8");
   expect(plist).not.toMatch(/@[A-Z_]+@/);
-  expect(programArguments(plist)).toEqual([join(host.bin, "hc"), "serve"]);
+  expect(programArguments(plist)).toEqual([join(host.bin, "hc"), "server", "start"]);
   expect(plist).toContain(`<string>${join(host.home, ".dori/runner/hc.log")}</string>`);
   expect(statSync(join(host.home, ".dori/runner/hc.log")).mode & 0o777).toBe(0o600);
   const lines = logLines(host.log);

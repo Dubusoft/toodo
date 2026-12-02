@@ -7,7 +7,8 @@
   <key>ProgramArguments</key>
   <array>
     <string>@HC_BIN@</string>
-    <string>serve</string>
+    <string>server</string>
+    <string>start</string>
   </array>
   <key>WorkingDirectory</key>
   <string>@HOME@</string>
@@ -20,10 +21,8 @@
   </dict>
   <key>RunAtLoad</key>
   <true/>
-  <key>KeepAlive</key>
+  <key>AbandonProcessGroup</key>
   <true/>
-  <key>ThrottleInterval</key>
-  <integer>30</integer>
   <key>StandardOutPath</key>
   <string>@HOME@/.dori/runner/hc.log</string>
   <key>StandardErrorPath</key>

@@ -20,9 +20,10 @@ const INSTALL_TIMEOUT_MS = 180_000;
  * hc's core autostart on every dori host (hc is the only terminal runtime). On Linux the hc client starts its core in transient
  * `systemd-run --user` units that do not come back after a reboot until some hc command runs, so the systemd user unit
  * HC_CORE_UNIT (templates/hc-core.service: oneshot `hc server start`, idempotent while a core runs) starts it at boot.
- * macOS has no user systemd and a core ends with whatever started it, so the launchd agent HC_LAUNCHD_LABEL
- * (templates/dori-hc-launchd.plist) owns the foreground core `hc serve` (KeepAlive, ThrottleInterval 30 so a second core
- * on a taken socket retries spaced out). Both templates carry `@HC_BIN@`, `@PATH@` and (plist) `@HOME@` markers filled on
+ * On macOS hc starts its core as its own one-shot launchd job, which outlives the command that asked for it, so the
+ * launchd agent HC_LAUNCHD_LABEL (templates/dori-hc-launchd.plist) is the same one-shot `hc server start` at login: it
+ * exits once the core answers and stays loaded as not running. It must not keep `hc serve` alive: with hc's own core up
+ * that exits at once and launchd respawns it forever. Both templates carry `@HC_BIN@`, `@PATH@` and (plist) `@HOME@` markers filled on
  * the host; `dori runner install` and the lead host's setup write them.
  */
 export const HC_CORE_UNIT = "hc-core.service";

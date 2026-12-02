@@ -52,8 +52,9 @@ import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
  * written; an omo that could not be installed is printed (`RUNNER_OMO_MISSING`) and the install goes on. Its core gets an
  * autostart (runtime/hc.ts HC_CORE_UNIT, HC_LAUNCHD_LABEL): Linux writes `~/.config/systemd/user/hc-core.service`, which
  * the runner unit only Wants= and is After=, enables it and starts it (`hc server start` is a no-op while a core runs);
- * macOS writes `~/Library/LaunchAgents/com.dori.hc.plist` (`hc serve`) into the runner's launchd domain and bootstraps
- * it only when it is not loaded yet (a loaded agent is never booted out: that would end the core and its lanes). It
+ * macOS writes `~/Library/LaunchAgents/com.dori.hc.plist` (a one-shot `hc server start` at login) into the runner's
+ * launchd domain and bootstraps it only when it is not loaded yet (a loaded agent is never booted out: one written by an
+ * older install runs the core itself as `hc serve`, and booting it out would end the core and its lanes). It
  * prints `DORI_HC enabled` on success.
  *
  * Script exit codes: 0 installed; 3 no usable `bun`; 4 unsupported OS; 5 enrollment refused or failed; 6 service
@@ -484,8 +485,9 @@ const unitModeTail = (
     "}",
     'D="gui/$(id -u)"',
     `if ! { launchctl print "$D" >/dev/null 2>&1 && boot "$D"; }; then D="user/$(id -u)"; boot "$D" || exit ${INSTALL_EXIT.systemd}; fi`,
-    // hc's agent owns the foreground core (`hc serve`) in the runner's domain. Loaded already: only the plist file is
-    // rewritten, never booted out (that would end the core and every hc lane); launchd reads the file at the next load.
+    // hc's agent asks for the core at login (`hc server start`) in the runner's domain. Loaded already: only the plist
+    // file is rewritten, never booted out (an older agent's `hc serve` may be the core, and every hc lane would end with
+    // it); launchd reads the file at the next load.
     `CP="$HOME/Library/LaunchAgents/${HC_LAUNCHD_LABEL}.plist"`,
     `cat > "$R/${HC_LAUNCHD_LABEL}.plist.tmp" <<'${HEREDOC}' || exit 1`,
     `${body(hc.plist)}${HEREDOC}`,
