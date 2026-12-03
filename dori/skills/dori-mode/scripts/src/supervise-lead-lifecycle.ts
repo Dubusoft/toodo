@@ -655,7 +655,8 @@ export class LeadLifecycle {
     const agent = leadCommand(this.leadConfig(), `@${promptPath}`);
     const executable = agent[0];
     if (!executable) throw new SuperviseError("agentCommand must name an executable");
-    const env = ["DORI_SUPERVISED=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
+    // omo's first-run telemetry question would stop a lead nobody watches, as it would a lane (runner/lanes.ts).
+    const env = ["DORI_SUPERVISED=1", "DO_NOT_TRACK=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
     const argv = [
       executable,
       ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", submitted.session,

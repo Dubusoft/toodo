@@ -1724,7 +1724,7 @@ test.each([true, false])("leadDiet=%s: the lead launch carries the slim omo flag
   expect(command.includes("--no-skills")).toBe(leadDiet);
   expect(command.includes("--exclude-tools")).toBe(leadDiet);
   expect(command.includes(list)).toBe(leadDiet);
-  if (leadDiet) expect(command).toMatch(/DORI_SUPERVISED=1 '?SENPI_PROMPT_SURFACE=chat'? .*'?--approve'? '?--no-skills'? '?--exclude-tools'? \S+ '?--model'?/);
+  if (leadDiet) expect(command).toMatch(/DORI_SUPERVISED=1 DO_NOT_TRACK=1 '?SENPI_PROMPT_SURFACE=chat'? .*'?--approve'? '?--no-skills'? '?--exclude-tools'? \S+ '?--model'?/);
   const lane = defaultConfig().agentCommand.join(" ");
   expect(lane).not.toContain("--no-skills");
   expect(lane).not.toContain("--exclude-tools");
