@@ -24,7 +24,8 @@ The Android app (`mobile/android`) handles links on both origins: Android opens 
 the host from its `#host=<hostId>` and reconnects. Android verifies that claim with
 [`.well-known/assetlinks.json`](.well-known/assetlinks.json), which the `App` workflow copies into the built files
 before it deploys. The file lists the SHA-256 fingerprints of the certificates the app is signed with: the upload
-key's now, and Google Play's app signing key once the app is on Play.
+key's, for builds installed from the CI artifact, and Google Play's app signing key's, for builds installed from
+Play.
 
 ## Build, test, and run locally
 
