@@ -1,6 +1,6 @@
 import { useI18n, useMessages } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
-import { lazy, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import type { Task, TaskId, TaskType, WorkspaceId } from "@/lib/bindings";
 import { shownStatus, type ShownStatus } from "@/lib/task-filter";
@@ -10,7 +10,23 @@ import { formatRemaining } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
 
-export const Markdown = lazy(() => import("@/components/markdown"));
+let loadedMarkdown: typeof import("@/components/markdown").default | undefined;
+
+/** Starts loading the Markdown renderer, so `Markdown` shows at once when it first renders. */
+export const loadMarkdown = () =>
+  import("@/components/markdown").then((module) => {
+    loadedMarkdown = module.default;
+    return module;
+  });
+
+const LazyMarkdown = lazy(loadMarkdown);
+
+// `lazy` suspends on its first render even when the module has loaded, and React then holds the
+// reveal some 300 ms after the fallback, so once loaded the renderer is drawn directly.
+export function Markdown(props: ComponentProps<typeof LazyMarkdown>) {
+  const Loaded = loadedMarkdown;
+  return Loaded ? <Loaded {...props} /> : <LazyMarkdown {...props} />;
+}
 
 export const taskTypes: TaskType[] = ["feat", "fix", "modify", "refactor", "docs", "test", "chore", "rnd"];
 

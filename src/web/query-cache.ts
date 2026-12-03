@@ -57,8 +57,10 @@ export function pauseQueriesWhileUnreachable(): void {
 }
 
 /**
- * Puts the saved queries back into `client`. A snapshot of another build is ignored, since
- * the shape of the data may have changed; signed out, there is nothing to show.
+ * Puts the saved queries back into `client`, to be loaded again as they are shown: the changes
+ * made since they were saved came before this start's event stream, which does not report them.
+ * A snapshot of another build is ignored, since the shape of the data may have changed; signed
+ * out, there is nothing to show.
  */
 export async function restoreQueries(client: QueryClient, store: SnapshotStore): Promise<void> {
   for (const key of KEPT_QUERIES) {
@@ -69,6 +71,7 @@ export async function restoreQueries(client: QueryClient, store: SnapshotStore):
     const snapshot = await store.load();
     if (isSnapshot(snapshot)) {
       hydrate(client, snapshot.state);
+      await client.invalidateQueries({ refetchType: "none" });
     }
   } catch (error) {
     console.error("Toodo: could not restore the saved tasks", error);
