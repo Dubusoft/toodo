@@ -43,6 +43,17 @@ function note(id: number, body: string, overrides: Partial<StickyNote> = {}): St
   };
 }
 
+type CreateResult = Awaited<ReturnType<typeof commands.createStickyNote>>;
+
+/** A create answer the test hands over when it chooses. */
+function deferredCreate() {
+  let answer!: (result: CreateResult) => void;
+  const promise = new Promise<CreateResult>((resolve) => {
+    answer = resolve;
+  });
+  return { promise, answer };
+}
+
 const question: ChatThread = {
   id: 7,
   channelId: 2,
@@ -207,6 +218,59 @@ describe("StickyNotes", () => {
     const [posted] = mocked.createStickyNote.mock.calls[0];
     expect(posted).toEqual({ workspaceId: null, body: "Write release notes", clientId: expect.any(String), autopilot: true });
     await waitFor(() => expect(field).toHaveValue(""));
+  });
+
+  it("shows a posted note on the board and clears the form before the server answers", async () => {
+    const create = deferredCreate();
+    mocked.createStickyNote.mockReturnValue(create.promise);
+    const open: StickyNote[] = [];
+    renderBoard(open);
+
+    expect(await screen.findByText("No open notes.")).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "Post" });
+    const field = within(form).getByRole("textbox", { name: "Note" });
+    fireEvent.change(field, { target: { value: "Write release notes" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Post" }));
+
+    const posting = await screen.findByRole("listitem", { name: "Note being posted" });
+    expect(posting).toHaveTextContent("Write release notes");
+    expect(posting).toHaveTextContent("Posting...");
+    expect(within(posting).queryByRole("button")).not.toBeInTheDocument();
+    expect(field).toHaveValue("");
+
+    const created = note(5, "Write release notes");
+    open.push(created);
+    create.answer(ok(created));
+    expect(await screen.findByRole("listitem", { name: "Note #5" })).toHaveTextContent("Waiting");
+    expect(screen.queryByRole("listitem", { name: "Note being posted" })).not.toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "Open notes" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("takes a refused post off the board and puts its text back to post again under the same client id", async () => {
+    const create = deferredCreate();
+    mocked.createStickyNote.mockReturnValueOnce(create.promise).mockResolvedValueOnce(ok(note(5, "Write release notes")));
+    renderBoard([]);
+
+    expect(await screen.findByText("No open notes.")).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "Post" });
+    const field = within(form).getByRole("textbox", { name: "Note" });
+    fireEvent.change(field, { target: { value: "Write release notes" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Post" }));
+    expect(await screen.findByRole("listitem", { name: "Note being posted" })).toBeInTheDocument();
+
+    create.answer({
+      status: "error",
+      error: { code: "internal", kind: "internal", message: "database is locked" },
+    } as unknown as CreateResult);
+    expect(await within(form).findByRole("alert")).toHaveTextContent("The note was not posted");
+    expect(field).toHaveValue("Write release notes");
+    expect(screen.queryByRole("listitem", { name: "Note being posted" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(form).getByRole("button", { name: "Post" }));
+    await waitFor(() => expect(mocked.createStickyNote).toHaveBeenCalledTimes(2));
+    const [[first], [second]] = mocked.createStickyNote.mock.calls;
+    expect(second).toEqual(first);
+    expect(second.clientId).toEqual(expect.any(String));
   });
 
   it("lists the past notes below the open ones and loads earlier ones as the board scrolls near their end", async () => {

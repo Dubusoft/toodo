@@ -14,6 +14,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
 import {
+  isPostingStickyNote,
   useChatThreads,
   useClosedStickyNotes,
   useCreateStickyNote,
@@ -210,10 +211,14 @@ function NoteBody({
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-        <Badge
-          variant={note.overdue ? toneBadges.danger : statusVariant[note.status]}
-          label={note.overdue ? t.status.overdue : t.status[note.status]}
-        />
+        {isPostingStickyNote(note) ? (
+          <Badge variant={toneBadges.neutral} label={t.posting} />
+        ) : (
+          <Badge
+            variant={note.overdue ? toneBadges.danger : statusVariant[note.status]}
+            label={note.overdue ? t.status.overdue : t.status[note.status]}
+          />
+        )}
         {workspace && <Badge variant="purple" label={workspace.name} />}
         {!note.autopilot && <Badge variant={toneBadges.neutral} label={t.autopilotOff} />}
         <time dateTime={new Date(note.createdAt * 1000).toISOString()}>
@@ -231,7 +236,7 @@ function NoteBody({
  * An open note, with buttons that edit it and remove it once confirmed. A posted note is edited
  * in place; one the lead has already is replaced by a new note with the edit, and the form and
  * the confirmation say so. While the lead asks about it, a button opens the question's thread
- * in the chat.
+ * in the chat. A note still being posted shows as such, with neither button.
  */
 function OpenNote({
   note,
@@ -252,7 +257,8 @@ function OpenNote({
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [refocus, setRefocus] = useState<"edit" | "remove" | null>(null);
-  const name = t.item(note.id);
+  const posting = isPostingStickyNote(note);
+  const name = posting ? t.postingItem : t.item(note.id);
   const delivered = note.status !== "posted";
 
   function stopEditing() {
@@ -279,7 +285,7 @@ function OpenNote({
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
         </div>
-        {!confirming && (
+        {!confirming && !posting && (
           <div className="flex shrink-0 items-center gap-0.5 max-md:gap-2">
             <IconButton
               size="sm"
@@ -342,8 +348,9 @@ function OpenNote({
 /**
  * The workspace, Markdown, and autopilot choice of a new note, or of `note` while it is edited:
  * the lead creates the note's tasks with autopilot on when it is checked, as it is by default. Ctrl+Enter or
- * Cmd+Enter submits; a new note is posted under one client id until it lands, so a retry stores it
- * once. Closing an edit with typed changes asks first, and so does Escape. While a posted note is
+ * Cmd+Enter submits. A new note shows on the board and the form clears at once, so the next note
+ * can be written while it is posted; a refused post puts its text back, under the same client id,
+ * when nothing new was typed meanwhile, so a retry stores it once. Closing an edit with typed changes asks first, and so does Escape. While a posted note is
  * edited the server holds it from the lead, who takes the saved text once the edit closes.
  */
 function NoteForm({
@@ -363,21 +370,24 @@ function NoteForm({
   const updateNote = useUpdateStickyNote();
   const holdNote = useHoldStickyNote();
   const { mutate: hold } = holdNote;
-  const mutation = note ? updateNote : createNote;
   const heldId = note?.status === "posted" ? note.id : null;
   const initialWorkspace = note?.workspaceId ?? null;
   const initialBody = note?.body ?? "";
   const [workspaceId, setWorkspaceId] = useState<WorkspaceId | null>(initialWorkspace);
   const [body, setBody] = useState(initialBody);
+  // The body as typed, read where the rendered one may be stale: by a second press in the same
+  // tick, and by a refused post deciding whether to put its text back.
+  const typed = useRef(initialBody);
+  const [postError, setPostError] = useState<Error | null>(null);
   const initialAutopilot = note?.autopilot ?? true;
   const [autopilot, setAutopilot] = useState(initialAutopilot);
   const [clientId, setClientId] = useState(randomId);
   const hint = useId();
   const changed = workspaceId !== initialWorkspace || body !== initialBody || autopilot !== initialAutopilot;
-  const guard = useDiscardGuard(changed, onClose ?? (() => {}), mutation.isPending);
-  const pending = mutation.isPending;
+  const pending = updateNote.isPending;
+  const guard = useDiscardGuard(changed, onClose ?? (() => {}), pending);
   const empty = body.trim() === "";
-  const error = mutation.error ?? holdNote.error;
+  const error = updateNote.error ?? holdNote.error;
 
   useEffect(() => {
     if (heldId === null) return;
@@ -389,22 +399,31 @@ function NoteForm({
     };
   }, [heldId, hold]);
 
+  function edit(value: string) {
+    typed.current = value;
+    setBody(value);
+  }
+
   function save() {
-    if (pending || empty) return;
-    const trimmed = body.trim();
     if (note) {
-      updateNote.mutate({ id: note.id, edit: { workspaceId, body: trimmed, autopilot } }, { onSuccess: onClose });
+      if (pending || empty) return;
+      updateNote.mutate({ id: note.id, edit: { workspaceId, body: body.trim(), autopilot } }, { onSuccess: onClose });
       return;
     }
-    createNote.mutate(
-      { workspaceId, body: trimmed, clientId, autopilot },
-      {
-        onSuccess: () => {
-          setBody("");
-          setClientId(randomId());
-        },
-      },
-    );
+    const posted = { workspaceId, body: typed.current, clientId, autopilot };
+    if (posted.body.trim() === "") return;
+    edit("");
+    setClientId(randomId());
+    setPostError(null);
+    // Per post, not `mutate`'s callbacks, which only the latest of overlapping posts gets.
+    createNote.mutateAsync({ ...posted, body: posted.body.trim() }).catch((failure: Error) => {
+      setPostError(failure);
+      if (typed.current !== "") return;
+      edit(posted.body);
+      setClientId(posted.clientId);
+      setWorkspaceId(posted.workspaceId);
+      setAutopilot(posted.autopilot);
+    });
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -444,7 +463,7 @@ function NoteForm({
         value={body}
         htmlMaxLength={bodyLimit}
         hasAutoFocus
-        onChange={setBody}
+        onChange={edit}
       />
       <CheckboxInput size="sm" label={t.autopilot} aria-label={t.autopilotField} value={autopilot} onChange={setAutopilot} />
       {note && note.status !== "posted" && <p className="text-xs text-muted-foreground">{t.editDelivered}</p>}
@@ -475,6 +494,11 @@ function NoteForm({
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {errorMessage(error, m)}
+        </p>
+      )}
+      {postError && (
+        <p role="alert" className="text-xs text-destructive">
+          {t.postFailed(errorMessage(postError, m))}
         </p>
       )}
     </form>
