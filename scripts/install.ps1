@@ -118,17 +118,22 @@ try {
   if ($NoMcp) { $InitArgs += '--no-mcp' }
   if ($ServerOnly) { $InitArgs += '--no-dori' }
   & $Toodo init @InitArgs
-  if ($LASTEXITCODE -ne 0) { throw ('toodo init exited with ' + $LASTEXITCODE) }
+  $InitCode = $LASTEXITCODE
 } finally {
   Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # The release's bin\ on the user's PATH (HKCU\Environment), for new terminals and this one; toodo uninstall takes it off.
-$UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (-not (($UserPath -split ';') | Where-Object { $_.TrimEnd('\') -eq $Bin })) {
-  $Joined = (@(($UserPath -split ';') | Where-Object { $_ }) + $Bin) -join ';'
-  [Environment]::SetEnvironmentVariable('Path', $Joined, 'User')
-  Write-ToodoStep ('Added ' + $Bin + ' to your PATH; new terminals run toodo (toodo status, toodo stop, toodo update)')
+# It goes there whenever the release was installed, so toodo status and toodo uninstall are at hand even when the
+# server did not come up.
+if (Test-Path -LiteralPath $Installed) {
+  $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+  if (-not (($UserPath -split ';') | Where-Object { $_.TrimEnd('\') -eq $Bin })) {
+    $Joined = (@(($UserPath -split ';') | Where-Object { $_ }) + $Bin) -join ';'
+    [Environment]::SetEnvironmentVariable('Path', $Joined, 'User')
+    Write-ToodoStep ('Added ' + $Bin + ' to your PATH; new terminals run toodo (toodo status, toodo stop, toodo update)')
+  }
+  if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -eq $Bin })) { $env:Path = $env:Path.TrimEnd(';') + ';' + $Bin }
 }
-if (-not (($env:Path -split ';') | Where-Object { $_.TrimEnd('\') -eq $Bin })) { $env:Path = $env:Path.TrimEnd(';') + ';' + $Bin }
+if ($InitCode -ne 0) { throw ('toodo init exited with ' + $InitCode) }
 if ($Link) { Connect-ToodoLink $Installed $Link }
