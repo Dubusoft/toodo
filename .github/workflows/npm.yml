@@ -33,12 +33,17 @@ name: npm
 # otherwise it is skipped with a notice. On every run, desktop-linux builds the app for
 # linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm; the AppImage is signed for the
 # updater only when TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and
-# TAURI_UPDATER_PUBKEY are set, and is built unsigned otherwise. desktop-release uploads
-# toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and .app.tar.gz.sig (macOS), and
-# toodo-desktop-v<version>-linux-<arch>.AppImage, .deb, and .rpm, each with its .sha256, and
-# the .AppImage.sig when signed (Linux), to the release, then latest.json for the updater
-# (scripts/desktop-latest-json.mjs) with the signed macOS and Linux entries. npm publishing
-# never waits on them.
+# TAURI_UPDATER_PUBKEY are set, and is built unsigned otherwise. Also on every run, once the
+# server assets are on the release, desktop-windows builds the NSIS installer for
+# windows-x86_64 (which bundles the Windows server archive), signed for the updater under the
+# same condition as the AppImage, and smoke-tests a silent per-user install and uninstall.
+# desktop-release uploads toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and
+# .app.tar.gz.sig (macOS), toodo-desktop-v<version>-linux-<arch>.AppImage, .deb, and .rpm,
+# each with its .sha256, and the .AppImage.sig when signed (Linux), and
+# toodo-desktop-v<version>-windows-x86_64-setup.exe with its .sha256 and the -setup.exe.sig
+# when signed (Windows), to the release, then latest.json for the updater
+# (scripts/desktop-latest-json.mjs) with the signed macOS, Linux, and Windows entries. npm
+# publishing never waits on them.
 on:
   push:
     branches:
@@ -150,13 +155,13 @@ jobs:
           else
             echo "desktop=true" >>"$GITHUB_OUTPUT"
           fi
-          # The Linux packages are built either way; only their updater signature and
+          # The Linux and Windows packages are built either way; only their updater signature and
           # latest.json entries need the updater key pair.
           if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] &&
             [ -n "$TAURI_UPDATER_PUBKEY" ]; then
             echo "updater=true" >>"$GITHUB_OUTPUT"
           else
-            echo "::notice::The Linux desktop packages are built unsigned and get no latest.json entry; set the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY to sign the AppImage for the updater."
+            echo "::notice::The Linux and Windows desktop packages are built unsigned and get no latest.json entry; set the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY to sign the AppImage and the Windows installer for the updater."
             echo "updater=false" >>"$GITHUB_OUTPUT"
           fi
 
@@ -588,13 +593,146 @@ jobs:
           path: dist-desktop
           if-no-files-found: error
 
+  desktop-windows:
+    # After release, like the macOS build: the installer bundles the Windows server archive,
+    # which desktop/scripts/server-archives.mjs downloads from the published release. Built
+    # natively on Windows (tauri.windows.conf.json: NSIS only, per-user install).
+    # The installer and the app exe are not Authenticode-signed yet.
+    needs: [plan, release]
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: x86_64-pc-windows-msvc
+      UPDATER: ${{ needs.plan.outputs.updater }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: windows-x86_64
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      # With the updater key pair, Tauri signs the setup exe (the Windows updater artifact)
+      # into -setup.exe.sig; without it, no updater artifact is made, so the build needs no key.
+      - name: Build the NSIS installer
+        working-directory: desktop
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [ "$UPDATER" = true ]; then
+            config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
+              '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            config=$(jq -nc --arg version "$VERSION" \
+              '{version: $version, bundle: {createUpdaterArtifacts: false}}')
+          fi
+          npx tauri build --target "$TARGET" --bundles nsis --config "$config"
+
+      - name: Name the release assets
+        run: |
+          shopt -s nullglob
+          setups=("desktop/target/$TARGET/release/bundle/nsis/"*-setup.exe)
+          [ "${#setups[@]}" = 1 ] || { echo "::error::expected one -setup.exe, found ${#setups[@]}"; exit 1; }
+          name="toodo-desktop-v$VERSION-windows-x86_64-setup.exe"
+          mkdir -p dist-desktop
+          cp "${setups[0]}" "dist-desktop/$name"
+          if [ "$UPDATER" = true ]; then
+            [ -f "${setups[0]}.sig" ] || { echo "::error::the build left no ${setups[0]}.sig"; exit 1; }
+            cp "${setups[0]}.sig" "dist-desktop/$name.sig"
+          fi
+          # The same sha256sum line as the server assets (scripts/package-release.sh), written
+          # by hand because Git Bash's sha256sum marks the file name with * (binary mode).
+          (
+            cd dist-desktop
+            hash=$(sha256sum "$name" | cut -d' ' -f1)
+            printf '%s  %s\n' "$hash" "$name" >"$name.sha256"
+          )
+          ls -l dist-desktop
+
+      # Installs and uninstalls the built installer silently, per user, without starting the
+      # app. Tauri's NSIS installer puts <mainBinaryName>.exe (the Cargo package name,
+      # toodo-desktop) in $LOCALAPPDATA\<productName> and registers an uninstall entry under
+      # HKCU named after productName.
+      - name: Smoke-test the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "dist-desktop\toodo-desktop-v$env:VERSION-windows-x86_64-setup.exe"
+          $appExe = Join-Path $env:LOCALAPPDATA 'Toodo\toodo-desktop.exe'
+          $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          function Get-ToodoEntry {
+            @(Get-ChildItem $uninstallRoot -ErrorAction SilentlyContinue |
+              Get-ItemProperty | Where-Object { $_.DisplayName -eq 'Toodo' })
+          }
+
+          $install = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            Write-Output "::error::the installer exited with $($install.ExitCode)"; exit 1
+          }
+          if (-not (Test-Path -LiteralPath $appExe -PathType Leaf)) {
+            Write-Output "::error::the installer left no $appExe"; exit 1
+          }
+          $entries = Get-ToodoEntry
+          if ($entries.Count -ne 1) {
+            Write-Output "::error::expected one HKCU uninstall entry named Toodo, found $($entries.Count)"; exit 1
+          }
+          $uninstaller = $entries[0].UninstallString.Trim().Trim('"')
+          Write-Output "Installed $appExe; uninstalling with $uninstaller"
+
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) {
+            Write-Output "::error::the uninstaller exited with $($uninstall.ExitCode)"; exit 1
+          }
+          # The NSIS uninstaller relaunches itself from a temporary copy and exits at once, so
+          # the removal finishes after it returns.
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path -LiteralPath $appExe) -or (Get-ToodoEntry).Count -gt 0) {
+            if ((Get-Date) -gt $deadline) {
+              Write-Output "::error::60s after the uninstall, $appExe or the Toodo uninstall entry is still there"; exit 1
+            }
+            Start-Sleep -Seconds 1
+          }
+          Write-Output 'The silent install and uninstall left no app exe and no uninstall entry.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x86_64
+          path: dist-desktop
+          if-no-files-found: error
+
   desktop-release:
-    # Runs when the Linux packages are built, with the macOS ones too when desktop ran
-    # (it is skipped without the Apple secrets).
-    needs: [plan, release, desktop, desktop-linux]
+    # Runs when the Linux and Windows packages are built, with the macOS ones too when
+    # desktop ran (it is skipped without the Apple secrets).
+    needs: [plan, release, desktop, desktop-linux, desktop-windows]
     if: >-
       always() && needs.plan.result == 'success' && needs.release.result == 'success' &&
-      needs.desktop-linux.result == 'success' &&
+      needs.desktop-linux.result == 'success' && needs.desktop-windows.result == 'success' &&
       (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
@@ -647,6 +785,14 @@ jobs:
             # The AppImage is the Linux updater artifact; the deb and rpm are plain downloads.
             if [ "$UPDATER" = true ]; then artifacts+=("linux-$arch=dist-desktop/$name.AppImage"); fi
           done
+          # The setup exe is the Windows updater artifact.
+          setup="toodo-desktop-$tag-windows-x86_64-setup.exe"
+          files=("$setup" "$setup.sha256")
+          if [ "$UPDATER" = true ]; then files+=("$setup.sig"); fi
+          for file in "${files[@]}"; do
+            [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
+          done
+          if [ "$UPDATER" = true ]; then artifacts+=("windows-x86_64=dist-desktop/$setup"); fi
           if [ "${#artifacts[@]}" -gt 0 ]; then
             notes=()
             if [ "$DIST_TAG" = latest ] && [ -f "docs/releases/$tag.md" ]; then
@@ -664,7 +810,9 @@ jobs:
           shopt -s nullglob
           for file in dist-desktop/*.dmg dist-desktop/*.app.tar.gz dist-desktop/*.app.tar.gz.sig \
             dist-desktop/*.AppImage dist-desktop/*.AppImage.sig dist-desktop/*.deb dist-desktop/*.rpm \
-            dist-desktop/*.AppImage.sha256 dist-desktop/*.deb.sha256 dist-desktop/*.rpm.sha256; do
+            dist-desktop/*-setup.exe dist-desktop/*-setup.exe.sig \
+            dist-desktop/*.AppImage.sha256 dist-desktop/*.deb.sha256 dist-desktop/*.rpm.sha256 \
+            dist-desktop/*-setup.exe.sha256; do
             gh release upload "$tag" "$file" --clobber
           done
           # nullglob drops only unmatched patterns, so an unsigned build's missing latest.json is checked here.
