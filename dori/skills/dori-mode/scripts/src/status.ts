@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import { autopilotPausePath, readPause } from "./autopilot-cli.ts";
-import type { DoriConfig } from "./config.ts";
+import type { DoriConfig, LeadModel } from "./config.ts";
 import { displayTime } from "./display-time.ts";
 import { eventClass, eventKind, type EventClass, type EventPolicy } from "./event-policy.ts";
 import { readSourceStatus, SourceSpecs, type SourceView, sourceViews } from "./event-sources.ts";
@@ -57,7 +57,11 @@ export type Status = {
   /** The config's displayTimeZone: every time in the report is shown in it; absent (an older status) reads as UTC. */
   readonly timeZone?: string;
   readonly services: readonly UnitState[];
-  readonly lead: LeadState & { readonly cacheTtlMin: number; readonly capTokens: number; readonly pendingRestart?: LeadRestartRequest };
+  readonly lead: LeadState & {
+    readonly cacheTtlMin: number; readonly capTokens: number; readonly pendingRestart?: LeadRestartRequest;
+    /** The models an explicit `dori lead-restart` pinned in place of config.json's, until its lead model changes. */
+    readonly modelOverride?: readonly LeadModel[];
+  };
   /** Autopilot is always on; `paused` while `dori autopilot pause` is in force. Absent in an older status. */
   readonly autopilot?: { readonly paused: false } | { readonly paused: true; readonly since: string; readonly reason: string | null };
   readonly lanes: readonly StatusLane[];
@@ -351,6 +355,13 @@ const readWaits = (stateDir: string): Status["waits"] => {
   }
 };
 
+const readModelOverride = (stateDir: string): readonly LeadModel[] | undefined => readStoreView(stateDir, {
+  sqlite: (db) => {
+    const row = db.query("SELECT models FROM lead_state").get() as { models?: string | null } | null;
+    return row?.models ? JSON.parse(row.models) as LeadModel[] : undefined;
+  },
+});
+
 const readUnreported = (stateDir: string): NonNullable<Status["unreported"]> => {
   const owed = (outcomes: unknown) => (Array.isArray(outcomes) ? outcomes : [])
     .filter((entry: { lane?: unknown; since?: unknown; reportedAt?: unknown }) => typeof entry?.lane === "string" && typeof entry.since === "number" && entry.reportedAt === undefined)
@@ -390,6 +401,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
   const services = await Promise.all([...hostServices(await supervisorUnit(d.run)), LEGACY_PRESENCE].map((name) => unitState(d.run, name)));
   const gh = githubSummary(d.config.stateDir);
   const pendingRestart = pendingLeadRestart(d.config.stateDir);
+  const modelOverride = readModelOverride(d.config.stateDir);
   const pause = readPause(autopilotPausePath(d.config.stateDir));
   let repos: string[] = [];
   try { repos = new Repos(d.config.stateDir).list(); } catch { /* unreadable list: show none */ }
@@ -424,7 +436,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     at: new Date(now).toISOString(),
     timeZone: d.config.displayTimeZone,
     services,
-    lead: { ...lead, cacheTtlMin: d.tunables.cacheTtlMin, capTokens: d.tunables.leadContextCapTokens, ...(pendingRestart ? { pendingRestart } : {}) },
+    lead: { ...lead, cacheTtlMin: d.tunables.cacheTtlMin, capTokens: d.tunables.leadContextCapTokens, ...(pendingRestart ? { pendingRestart } : {}), ...(modelOverride?.length ? { modelOverride } : {}) },
     autopilot: pause ? { paused: true, ...pause } : { paused: false },
     lanes,
     otherLanes,
@@ -577,6 +589,8 @@ const LEAD_NOTES: Readonly<Record<string, string>> = {
   "cannot resolve the lead session": "리드 세션을 찾지 못함",
   "lead session file not found": "리드 세션 파일 없음",
 };
+const modelList = (models: readonly LeadModel[]): string => models.map((m) => m.thinking ? `${m.model} (thinking ${m.thinking})` : m.model).join(" -> ");
+
 const LEAD_WORDS: Readonly<Record<LeadState["state"], string>> = { warm: "활동 중", cold: "쉬는 중", missing: "없음", unknown: "알 수 없음" };
 
 type Problem = { readonly label: string; readonly line: string };
@@ -730,7 +744,8 @@ const build = (s: Status, lim: Limits, more: More = plainMore): string => {
     ...(s.autopilot ? [s.autopilot.paused
       ? clip(`- 오토파일럿: 일시정지 (${s.autopilot.since}부터${s.autopilot.reason ? `: ${s.autopilot.reason}` : ""}; dori autopilot resume)`, 200)
       : "- 오토파일럿: 켜짐 (autopilot 표시된 작업만 실행)"] : []),
-    ...(l.pendingRestart ? [clip(`- 재시작 ${l.pendingRestart.id} 대기 중: ${l.pendingRestart.models.map((m) => m.thinking ? `${m.model} (thinking ${m.thinking})` : m.model).join(" -> ")}, 다음 유휴 때`, 300)] : []),
+    ...(l.modelOverride ? [clip(`- 리드 모델 override: ${modelList(l.modelOverride)} - lead-restart로 지정됨, config 변경 시 해제`, 300)] : []),
+    ...(l.pendingRestart ? [clip(`- 재시작 ${l.pendingRestart.id} 대기 중: ${modelList(l.pendingRestart.models)}, 다음 유휴 때`, 300)] : []),
   ]);
 
   const groups = laneGroups(s.runners, s.lanes);

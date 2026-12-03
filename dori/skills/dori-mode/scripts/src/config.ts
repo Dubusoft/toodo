@@ -614,6 +614,9 @@ export const leadModels = (config: DoriConfig): LeadModel[] => {
   return chain.length ? chain.slice(0, 1) : [{ model: config.defaultModel, ...(shared ? { thinking: shared } : {}) }];
 };
 
+/** The model a lane runs on: its own model when given and not blank, else `defaultModel`. Every lane fallback goes through here. */
+export const laneModel = (config: Pick<DoriConfig, "defaultModel">, model?: string): string => model?.trim() || config.defaultModel;
+
 const modelEntries = (raw: readonly unknown[], shared: string | undefined): LeadModel[] =>
   raw.flatMap((entry): LeadModel[] => {
     if (typeof entry === "string") return entry.trim() ? [{ model: entry.trim(), ...(shared ? { thinking: shared } : {}) }] : [];

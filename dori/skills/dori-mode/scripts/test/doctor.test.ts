@@ -393,7 +393,7 @@ test("doctor warns when a lead restart is pending without consuming it or touchi
   expect(check.level).toBe("WARN");
   for (const value of [request.id, "qa/lead", "high", "qa/fallback"]) expect(check.detail).toContain(value);
   expect(doctorExit(checks)).toBe(0);
-  expect(pendingLeadRestart(f.deps.config.stateDir)).toEqual(request);
+  expect(pendingLeadRestart(f.deps.config.stateDir)).toEqual({ ...request, explicit: true });
   expect(f.calls).toEqual(expect.arrayContaining(["hc --json ls"]));
   expect(f.calls.filter((c) => c.startsWith("hc ") && !["hc --version", "hc --json ls", "hc --json get t1"].includes(c))).toEqual([]);
 });
@@ -509,6 +509,19 @@ test("a set but blank leadModel or leadThinking is WARN; set or absent says noth
   expect(blank.detail).toStartWith("leadModel set but blank");
   const set = await runDoctor(fixture({ deps: { config: { ...config, leadModel: "m/lead", leadThinking: "high" } } }).deps);
   expect(set.find((c) => c.id === "lead command")).toBeUndefined();
+});
+
+test("autopilot quota names the judged provider and its source; derived suggests pinning, no provider is WARN", async () => {
+  const config = fixture().deps.config;
+  const derived = find(await runDoctor(fixture({ deps: { config: { ...config, defaultModel: "anthropic-subscription/m" } } }).deps), "autopilot quota");
+  expect(derived).toMatchObject({ level: "OK" });
+  expect(derived.detail).toStartWith("judges claude-sdk-oauth (from defaultModel anthropic-subscription/m); set autopilot.quotaProvider");
+  const pinned = find(await runDoctor(fixture({ deps: { config: { ...config, autopilot: { ...config.autopilot, quotaProvider: "anthropic" } } } }).deps), "autopilot quota");
+  expect(pinned).toEqual({ id: "autopilot quota", level: "OK", detail: "judges anthropic (autopilot.quotaProvider)" });
+  const none = find(await runDoctor(fixture({ deps: { config: { ...config, defaultModel: "bare-model" } } }).deps), "autopilot quota");
+  expect(none).toMatchObject({ level: "WARN" });
+  expect(none.detail).toContain("cannot judge quota");
+  expect(none.fix).toContain("set autopilot.quotaProvider");
 });
 
 test("heartbeat: a fresh one is OK; no file or a stale one is FAIL with the restart fix", async () => {

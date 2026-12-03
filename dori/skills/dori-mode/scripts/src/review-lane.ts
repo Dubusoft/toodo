@@ -1,5 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 
+import { laneModel } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { LaunchError, type LaunchInput } from "./launch.ts";
 import { admitLaunch, placeLaunch, REVIEW_UNSUPPORTED } from "./launch-service.ts";
@@ -153,7 +154,7 @@ export const launchReviewLane = async (
 ): Promise<ReviewLaunchResult> => {
   const input: LaunchInput = {
     review: true, key: request.key, title: request.title, brief: request.brief, done: reviewDone(deps.config.stateDir, request.key),
-    model: deps.config.defaultModel, cwd: request.cwd, machine: LOCAL_MACHINE, shareThread: true,
+    model: laneModel(deps.config), cwd: request.cwd, machine: LOCAL_MACHINE, shareThread: true,
     ...(request.thread ? { thread: request.thread } : {}),
   };
   try {

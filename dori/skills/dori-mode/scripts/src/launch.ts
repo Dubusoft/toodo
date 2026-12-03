@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
+import { laneModel } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { LaneOpsError, machineRunner, type StartInput } from "./lane-ops.ts";
 import { linkLaneTask } from "./lane-toodo.ts";
@@ -317,7 +318,7 @@ export const adoptLane = async (deps: FlowDeps, input: LaunchInput & { readonly 
   let adopted;
   try {
     adopted = await deps.ops.adopt({
-      key: input.key, pane: input.pane, mode: input.mode ?? "ulw", model: input.model ?? deps.config.defaultModel,
+      key: input.key, pane: input.pane, mode: input.mode ?? "ulw", model: laneModel(deps.config, input.model),
       ...(input.machine ? { machine: input.machine } : {}), ...(input.cwd ? { cwd: input.cwd } : {}),
     });
   } catch (error) {
@@ -426,7 +427,7 @@ const commitLaunched = async (deps: FlowDeps, lane: Lane, existing: Lane | undef
  * A lane that cannot be sandboxed is refused with a SandboxRefusal (sandboxChoice, checkLocalSandbox, runnerSandboxRefusal).
  */
 export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: Lane): Promise<{ readonly lane: Lane; readonly startup: string; readonly notes: readonly string[] }> => {
-  const model = input.model ?? deps.config.defaultModel;
+  const model = laneModel(deps.config, input.model);
   const mode = input.mode ?? "ulw";
   if (!existing) await validateLaunch(deps, input);
   const os = input.machine ? (deps.runnerOs ?? ((label) => runnerOs(deps.config.stateDir, label)))(machineRunner(input.machine)) : undefined;

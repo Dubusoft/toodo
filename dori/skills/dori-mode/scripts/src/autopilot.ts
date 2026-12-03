@@ -1,5 +1,6 @@
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
+import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 
 /**
  * Autopilot core: the pure selection predicate over toodo tasks the owner marked for autopilot (toodo's
@@ -58,6 +59,8 @@ export type AutopilotConfig = {
   readonly tickSec: number;
   /** Seconds a quota read is reused by every caller (judge, `dori quota`, `/quota`) before the endpoints are read again. */
   readonly quotaCacheSec: number;
+  /** The quota provider whose accounts are judged (QUOTA_PROVIDER_IDS); absent: the one serving defaultModel (autopilotQuotaProviders). */
+  readonly quotaProvider?: string;
 };
 
 export const TICK_SEC_MIN = 30;
@@ -87,10 +90,17 @@ const REMOVED_KEYS: ReadonlySet<string> = new Set(["workspaces", "bundleExpiryDa
 export const parseAutopilotConfig = (raw: unknown, warn: (line: string) => void = () => {}): AutopilotConfig => {
   if (raw === undefined) return DEFAULT_AUTOPILOT;
   if (!isRecord(raw)) throw new TypeError("autopilot must be an object");
-  const known = new Set(Object.keys(DEFAULT_AUTOPILOT));
+  const known = new Set([...Object.keys(DEFAULT_AUTOPILOT), "quotaProvider"]);
   const removed = Object.keys(raw).filter((key) => REMOVED_KEYS.has(key));
   for (const key of Object.keys(raw)) if (!known.has(key) && !REMOVED_KEYS.has(key)) throw new TypeError(`autopilot.${key} is not a known key`);
-  if (removed.length) warn(`autopilot.${removed.join(", autopilot.")} no longer apply and are ignored`);
+  // An unknown provider is ignored rather than fatal: the judge falls back to defaultModel's provider, as before the key.
+  const quotaProvider = raw.quotaProvider;
+  const providerOk = typeof quotaProvider === "string" && QUOTA_PROVIDER_IDS.includes(quotaProvider);
+  const ignored = [
+    ...(removed.length ? [`autopilot.${removed.join(", autopilot.")} no longer apply and are ignored`] : []),
+    ...(quotaProvider === undefined || providerOk ? [] : [`autopilot.quotaProvider ${JSON.stringify(quotaProvider)} is not one of ${QUOTA_PROVIDER_IDS.join(", ")} and is ignored`]),
+  ];
+  if (ignored.length) warn(ignored.join("; "));
   const pick = <T>(key: keyof AutopilotConfig, ok: (v: unknown) => boolean, what: string): T => {
     const v = raw[key];
     if (v === undefined) return DEFAULT_AUTOPILOT[key] as T;
@@ -104,6 +114,7 @@ export const parseAutopilotConfig = (raw: unknown, warn: (line: string) => void 
       `an integer from ${TICK_SEC_MIN} to ${TICK_SEC_MAX}`),
     quotaCacheSec: pick<number>("quotaCacheSec", (v) => Number.isInteger(v) && (v as number) >= QUOTA_CACHE_SEC_MIN && (v as number) <= QUOTA_CACHE_SEC_MAX,
       `an integer from ${QUOTA_CACHE_SEC_MIN} to ${QUOTA_CACHE_SEC_MAX}`),
+    ...(providerOk ? { quotaProvider } : {}),
   };
 };
 

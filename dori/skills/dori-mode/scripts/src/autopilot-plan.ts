@@ -22,7 +22,7 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  *   it must be `autopilot.mergeBase`, since autopilot lanes merge there only.
  * - `branch:<name>` (optional, default `autopilot/<taskId>`): the lane's branch; Done is `pr <repo> <branch>`.
  * - `mode:<ulw|mass-ulw>` (optional; without it judgeMode picks the mode from the task's content) and `model:<id>`
- *   (optional, default the config's defaultModel).
+ *   (optional; absent, the lane runs on laneModel's fallback, the config's defaultModel).
  * - `machine:<label>` (optional): the machine the lane must run on (`local`: this host), placed as `dori launch
  *   --machine` places it; without it the task is placed like any launch with no repo flag.
  * - `approved:<version>`: the lead reviewed the task at that contract version. It binds only while the version holds;
@@ -106,7 +106,7 @@ export type AutopilotContract = {
   readonly mode: LaneMode;
   /** Why the lane runs in `mode`: its `mode:` ref, or the signals judgeMode found. Absent in executions planned before it. */
   readonly modeReason?: string;
-  /** Absent: the config's defaultModel. */
+  /** Absent: laneModel's fallback, the config's defaultModel. */
   readonly model?: string;
   /** The `machine:` ref: the machine the lane is pinned to. Absent: placed like a launch without --machine. */
   readonly machine?: string;

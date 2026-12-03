@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
+import { autopilotQuotaProviders, autopilotQuotaProviderText, QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 import { envFilePath } from "./credentials.ts";
 import { CONFIG_FILE_KEYS, configPath, defaultConfig, loadConfig, type DoriConfig } from "./config.ts";
 import { CONFIG_SCHEMA_KEY } from "./config-schema.ts";
@@ -429,10 +430,20 @@ const config = async (d: DoctorDeps): Promise<Check[]> => {
     return k in c && !(typeof value === "string" && value.trim()) && !(k === "leadModel" && typeof value === "object" && value !== null && "model" in value && typeof value.model === "string" && value.model.trim());
   });
   if (blank.length) checks.push(warn("lead command", `${blank.join(", ")} set but blank; the lead uses the lane default`, `set a value or remove ${blank.join(", ")} from ${d.configPath}`));
+  checks.push(autopilotQuotaCheck(c, d.configPath));
   const pending = pendingLeadRestart(c.stateDir);
   if (pending) checks.push(warn("lead restart", `request ${pending.id}: ${pending.models.map((m) => m.thinking ? `${m.model} (thinking ${m.thinking})` : m.model).join(" -> ")}; applies at the next idle boundary, even below the context cap`, "wait for the lead to become idle; the supervisor applies the queued restart"));
   checks.push(...await managedPanes(d));
   return checks;
+};
+
+/** Which provider's accounts autopilot judges and why; derived from defaultModel, a model change would switch them silently. */
+const autopilotQuotaCheck = (c: DoriConfig, configPath: string): Check => {
+  const judged = autopilotQuotaProviders(c);
+  const text = autopilotQuotaProviderText(judged, c.defaultModel);
+  const pin = `set autopilot.quotaProvider in ${configPath} to one of ${QUOTA_PROVIDER_IDS.join(", ")}`;
+  if (!judged.providers.size) return warn("autopilot quota", `judges ${text}: defaultModel names no known quota provider, so autopilot cannot judge quota and holds every task`, pin);
+  return ok("autopilot quota", judged.source === "defaultModel" ? `judges ${text}; ${pin} to pin it` : `judges ${text}`);
 };
 
 /** A value for one report line: objects show only their key names, so ids and argv stay short and secrets stay out. */

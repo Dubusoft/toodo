@@ -1077,6 +1077,7 @@ export const supervise = async (
         path: configFile, current: () => deps.config,
         apply: (patch) => {
           applyConfigPatch([deps.config, supervisor.config], patch);
+          supervisor.configChanged(Object.keys(patch));
           // Lanes read the language from their brief's footer, written at launch: tell the open ones about a change.
           if ("ownerLanguage" in patch) void tellLanesLanguage(patch.ownerLanguage);
         },

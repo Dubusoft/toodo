@@ -324,6 +324,20 @@ test("parseAutopilotConfig ignores the removed bundle keys, quotaMaxUsedPct, thr
   }
 });
 
+test("parseAutopilotConfig keeps a known quotaProvider and ignores any other value with a warning", () => {
+  expect(parseAutopilotConfig({ quotaProvider: "openai-codex" })).toEqual({ ...DEFAULT_AUTOPILOT, quotaProvider: "openai-codex" });
+  for (const quotaProvider of ["anthropic-subscription", "", 7]) {
+    const seen: string[] = [];
+    const parsed = parseAutopilotConfig({ quotaProvider }, (line) => seen.push(line));
+    expect("quotaProvider" in parsed).toBe(false);
+    expect(seen).toEqual([`autopilot.quotaProvider ${JSON.stringify(quotaProvider)} is not one of claude-sdk-oauth, anthropic, openai-codex and is ignored`]);
+  }
+  const both: string[] = [];
+  parseAutopilotConfig({ mode: "on", quotaProvider: "x" }, (line) => both.push(line));
+  expect(both).toHaveLength(1);
+  expect(both[0]).toStartWith("autopilot.mode no longer apply and are ignored; autopilot.quotaProvider \"x\"");
+});
+
 test("parseAutopilotConfig throws TypeError naming the key on an invalid value or an unknown key", () => {
   const cases: [unknown, RegExp][] = [
     [[], /^autopilot must be an object/],

@@ -11,7 +11,7 @@ import { paneRow, type Pane, quoteForPane, readScreen } from "./panes.ts";
 import type { Runner } from "./run.ts";
 import { readCarried, writeCarried } from "./inbox.ts";
 import { processPwd, procTable, resolveSession, sessionDirFor } from "./session-id.ts";
-import { completeLeadRestart } from "./lead-restart.ts";
+import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-restart.ts";
 import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
 import { sessionRuntime } from "./runtime/index.ts";
@@ -25,6 +25,9 @@ import type { AnnouncementOutbox, SupervisorHooks } from "./supervise-owner-trac
 /** The lead's hc terminal: its name, and the label that marks it as the lead's (never a lane's `dori.lane`). */
 export const LEAD_TERMINAL = "dori-lead";
 export const LEAD_TERMINAL_LABEL = "dori.lead=1";
+
+/** config.json keys that decide the lead's model and thinking (leadModels). */
+const LEAD_MODEL_KEYS: readonly string[] = ["leadModel", "leadThinking", "defaultModel"];
 
 export const LEAD_SKILL = fileURLToPath(new URL("../../SKILL.md", import.meta.url));
 
@@ -119,6 +122,29 @@ export class LeadLifecycle {
 
   private leadConfig(): FlowDeps["config"] {
     return this.journal.models ? { ...this.deps.config, leadModel: this.journal.models[0], leadThinking: undefined } : this.deps.config;
+  }
+
+  private clearModels(): void {
+    const { models: _, ...rest } = this.journal;
+    this.journal = rest;
+  }
+
+  /**
+   * An explicit request pins its models for later restarts; a bare one returns the lead to config. A request journaled
+   * in a restart by an older version has no `explicit` and pinned its models, so only `false` clears.
+   */
+  private applyRequestModels(request: StoredLeadRestartRequest): void {
+    if (request.explicit === false) this.clearModels();
+    else this.journal = { ...this.journal, models: request.models };
+  }
+
+  /** config.json changed `keys`: a lead model change ends the model a lead-restart pinned, so the config takes effect. */
+  configChanged(keys: readonly string[]): void {
+    const changed = keys.filter((key) => LEAD_MODEL_KEYS.includes(key));
+    if (!changed.length || !this.journal.models) return;
+    this.clearModels();
+    this.persist();
+    console.log(`LEAD_MODEL_OVERRIDE_CLEARED ${changed.join(", ")} changed in config.json; the next lead start uses the configured model`);
   }
 
   /** The lead's session id and file; either is empty/undefined when it cannot be resolved. */
@@ -475,7 +501,7 @@ export class LeadLifecycle {
       return { restart };
     }
     const old = (await this.sessionFile(pane.cwd ?? deps.config.leadCwd)).id || hit.id;
-    if (restart.request) this.journal = { ...this.journal, models: restart.request.models };
+    if (restart.request) this.applyRequestModels(restart.request);
     const startedAt = deps.clock.now();
     this.core.appendDelivered(restart.events);
     const next: Restart = { ...restart, offset: statSync(this.core.eventLog).size, phase: `soft:${old}` };
@@ -574,9 +600,7 @@ export class LeadLifecycle {
     // The restart cap counts forced restarts once the lead really stopped; an owner's request and a
     // demand-driven cold start never count.
     if (!restart.request && restart.force) this.core.noteForcedRestart("forced");
-    if (restart.request) {
-      this.journal = { ...this.journal, models: restart.request.models };
-    }
+    if (restart.request) this.applyRequestModels(restart.request);
     // Log the cold batch before launch. The old monitor is gone. The new lead
     // takes these lines with dori inbox take and tails strictly after this batch.
     if (!softFailed) {
