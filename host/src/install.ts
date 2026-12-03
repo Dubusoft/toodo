@@ -16,6 +16,7 @@ import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, DEFAULT_PORT, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
+import { localUrl, toodoConfigDir } from "../../server/src/home/install-record.ts";
 import { canonicalPath, legacyHome, resolveToodoHome } from "../../server/src/home/root.ts";
 import { serverAddresses } from "../../server/src/http/machines.ts";
 import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
@@ -31,7 +32,8 @@ import { remoteCommand } from "./remote-cli.ts";
 
 export type Env = Readonly<Record<string, string | undefined>>;
 export type Ran = { readonly code: number; readonly out: string };
-export type Run = (argv: readonly string[]) => Promise<Ran>;
+/** Runs `argv` to completion, with `env` over the environment; its exit code and output. */
+export type Run = (argv: readonly string[], env?: Env) => Promise<Ran>;
 export type Manager = "systemd" | "launchd" | "task" | "process";
 
 export const UNIT = "toodo.service";
@@ -66,7 +68,7 @@ export const paths = (env: Env, platform: string = process.platform): Paths => {
   const config = env.XDG_CONFIG_HOME || join(home, ".config");
   const windows = platform === "win32";
   return {
-    config: windows ? join(env.APPDATA || join(home, "AppData", "Roaming"), "toodo") : join(config, "toodo"),
+    config: toodoConfigDir(home, (name) => env[name], platform),
     lib: windows ? join(localAppData(env), "Programs", "toodo") : join(home, ".local", "lib", "toodo"),
     unit: join(config, "systemd", "user", UNIT),
     plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
@@ -103,13 +105,7 @@ const hostOf = (listen: string): string => listen.slice(0, listen.lastIndexOf(":
 
 const listenText = (listen: Listen): string => (listen.hostname.includes(":") ? `[${listen.hostname}]:${listen.port}` : `${listen.hostname}:${listen.port}`);
 
-/** The loopback URL the server answers on: a wildcard address is reached through loopback. */
-export const localUrl = (listen: string): string => {
-  const at = listen.lastIndexOf(":");
-  const host = hostOf(listen);
-  const local = host === "0.0.0.0" ? "127.0.0.1" : host === "[::]" ? "[::1]" : host;
-  return `http://${local}:${listen.slice(at + 1)}`;
-};
+export { localUrl };
 
 const environment = (install: Install): [string, string][] => [
   ["TOODO_DATA_DIR", install.dataDir],
@@ -705,14 +701,8 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     d.log(`toodo: the server did not come up: ${problem}; see ${logHint(install)}`);
     return 1;
   }
+  // Dori reaches the server at the address and with the tokens recorded in install.json (its tunables).
   const mcp = install.dori ? registerMcp(d, url, install.dataDir) : undefined;
-  // Dori reaches the server at the default address with the tokens of the root's data/ once migrated, else of the old
-  // default data directory (its tunables, dori/skills/dori-mode/scripts/src/tunables.ts).
-  const home = homeOf(d.env);
-  const doriTokens = resolveToodoHome(home, (name) => d.env[name]).data ?? join(home, ".local", "share", "toodo-server");
-  if (install.dori && (url !== `http://127.0.0.1:${DEFAULT_PORT}` || resolve(install.dataDir) !== resolve(doriTokens))) {
-    d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${doriTokens}; with another address or data directory its chat and task updates do not reach this one`);
-  }
   // The summary of what runs, then the numbered steps left to the person, then the MCP commands, each under its heading.
   const { bold, yellow } = styles(d.color === true);
   const field = (label: string, value: string): string => `  ${`${label}:`.padEnd(15)}${value}`;

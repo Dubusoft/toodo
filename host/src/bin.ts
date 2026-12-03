@@ -17,9 +17,9 @@ if (command === "serve") {
 } else if (command === "--version" || command === "-V") {
   console.log(`toodo ${VERSION}`);
 } else {
-  const run = async (argv: readonly string[]) => {
+  const run = async (argv: readonly string[], env?: Readonly<Record<string, string | undefined>>) => {
     try {
-      const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "pipe" });
+      const child = Bun.spawn([...argv], { stdout: "pipe", stderr: "pipe", ...(env ? { env: { ...process.env, ...env } } : {}) });
       const [out, err, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
       return { code, out: `${out}${err}` };
     } catch (e) {

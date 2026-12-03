@@ -5,11 +5,15 @@
 // - hc and omo with their own installers, at least the versions below; neither is shipped with Toodo
 // - Dori's dependencies in dori-src, the `dori` command in ~/.local/bin and the dori-mode skill in ~/.agents/skills
 // - this server's MCP endpoint in omo's mcp.json, so the lead and the lanes reach Toodo with no setup of their own
+// On Windows the home is %USERPROFILE%, hc and omo come from their install.ps1, `dori` is a dori.cmd (an unsigned
+// .ps1 is refused under an AllSigned policy), the links are junctions, and the local runner's host sampler goes to
+// <runner dir>\bin\runner-sample.ps1.
 // `toodo uninstall` takes these out again with removeDori and unregisterMcp, except hc and omo, which other programs use too.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
-import type { Deps } from "./install.ts";
+import { resolveToodoHome } from "../../server/src/home/root.ts";
+import { type Deps, homeOf } from "./install.ts";
 
 /** The directory of a release bundle that holds Dori's source, laid out as in the repository. */
 export const DORI_SRC = "dori-src";
@@ -18,6 +22,8 @@ export const HC_VERSION = "0.1.22";
 export const OMO_VERSION = "5.1.84";
 const HC_INSTALL_URL = "https://releases.herdr.dev/core/install.sh";
 const OMO_INSTALL_URL = "https://get.omo.dev/install.sh";
+const HC_WINDOWS_INSTALL_URL = "https://releases.herdr.dev/core/install.ps1";
+const OMO_WINDOWS_INSTALL_URL = "https://get.omo.dev/install.ps1";
 const BUN_RELEASES = "https://github.com/oven-sh/bun/releases/download";
 const MARKER = "# Written by toodo init; run toodo init again to change it.";
 
@@ -25,11 +31,29 @@ const MARKER = "# Written by toodo init; run toodo init again to change it.";
 export type DoriSetup = { readonly bun: string; readonly path: string };
 
 const skillDir = (lib: string): string => join(lib, DORI_SRC, "dori", "skills", "dori-mode");
+const windowsOf = (d: Deps): boolean => d.platform === "win32";
 /** Dori's CLI in the release in `lib`, run with the install's bun. */
 export const doriCli = (lib: string): string => join(skillDir(lib), "scripts", "src", "cli.ts");
 /** Where Dori's bun is installed: Toodo's own, so it never replaces a bun the user installed. */
 const bunDir = (home: string): string => join(home, ".local", "lib", "toodo-bun");
-const doriCommand = (home: string): string => join(home, ".local", "bin", "dori");
+const doriCommand = (home: string, windows = false): string => join(home, ".local", "bin", windows ? "dori.cmd" : "dori");
+const hcDir = (d: Deps, home: string): string => join(d.env.LOCALAPPDATA || join(home, "AppData", "Local"), "Programs", "herdr-core");
+/**
+ * Where a tool's installer puts it: ~/.local/bin, except hc on Windows, whose installer writes herdr-core.exe to hcDir
+ * with an hc.exe beside it only when no hc was on the PATH.
+ */
+const toolPath = (d: Deps, home: string, name: string): string => {
+  if (!windowsOf(d)) return join(home, ".local", "bin", name);
+  if (name !== "hc") return join(home, ".local", "bin", `${name}.exe`);
+  return ["hc.exe", "herdr-core.exe"].map((exe) => join(hcDir(d, home), exe)).find(existsSync) ?? join(hcDir(d, home), "hc.exe");
+};
+/** A directory link: a junction on Windows, which needs no developer mode or admin rights. */
+const linkDir = (d: Deps, target: string, path: string): void => symlinkSync(target, path, windowsOf(d) ? "junction" : "dir");
+/** Whether the link `link` points at `target`; a junction reads back with a `\\?\` prefix and a trailing separator. */
+const linksTo = (link: string, target: string): boolean => {
+  const plain = (path: string): string => resolve(path.replace(/^\\\\\?\\/, "")).replace(/[\\/]+$/, "");
+  return plain(readlinkSync(link)) === plain(target);
+};
 const skillLink = (home: string): string => join(home, ".agents", "skills", "dori-mode");
 const mcpFile = (home: string): string => join(home, ".omo", "agent", "mcp.json");
 
@@ -46,8 +70,12 @@ export const atLeast = (version: string, min: string): boolean => {
 
 /** bun's release asset for a machine; x64 takes the baseline build, as the toodo binary does (scripts/build-binary.sh). */
 export const bunAsset = (platform: string, arch: string, musl: boolean): string => {
+  if (platform === "win32") {
+    if (arch !== "x64") throw new Error(`Dori runs on Windows on x64 only (hc has no other build), not ${arch}`);
+    return "bun-windows-x64-baseline";
+  }
   const cpu = arch === "arm64" ? "aarch64" : arch === "x64" ? "x64" : undefined;
-  if ((platform !== "linux" && platform !== "darwin") || cpu === undefined) throw new Error(`Dori runs on Linux and macOS on x64 or arm64, not ${platform} ${arch}`);
+  if ((platform !== "linux" && platform !== "darwin") || cpu === undefined) throw new Error(`Dori runs on Linux, macOS and Windows on x64 (and arm64 outside Windows), not ${platform} ${arch}`);
   return `bun-${platform}-${cpu}${platform === "linux" && musl ? "-musl" : ""}${cpu === "x64" ? "-baseline" : ""}`;
 };
 
@@ -64,7 +92,8 @@ const shellWord = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
 /** Installs bun `version` into ~/.local/lib/toodo-bun unless it is there; returns its path. */
 export const installBun = async (d: Deps, home: string, version: string, asset: string): Promise<string> => {
   const dir = bunDir(home);
-  const bun = join(dir, "bin", "bun");
+  const exe = windowsOf(d) ? "bun.exe" : "bun";
+  const bun = join(dir, "bin", exe);
   if ((await d.run([bun, "--version"])).out.trim() === version) return bun;
   d.log(`Installing bun ${version} (${asset}) for Dori to ${dir}`);
   const work = `${dir}.download`;
@@ -80,10 +109,11 @@ export const installBun = async (d: Deps, home: string, version: string, asset: 
     if (expected === undefined) throw new Error(`the SHASUMS256.txt of bun ${version} lists no ${zip}`);
     const actual = new Bun.CryptoHasher("sha256").update(readFileSync(join(work, zip))).digest("hex");
     if (actual !== expected) throw new Error(`SHA-256 mismatch for ${zip} of bun ${version}; nothing was installed`);
-    await must(d, ["unzip", "-q", "-o", join(work, zip), "-d", work], `unpacking ${zip} (needs unzip)`);
+    // Windows has no unzip; its tar (bsdtar, in System32 since Windows 10 1803) reads a zip.
+    await must(d, windowsOf(d) ? ["tar", "-xf", join(work, zip), "-C", work] : ["unzip", "-q", "-o", join(work, zip), "-d", work], `unpacking ${zip}${windowsOf(d) ? "" : " (needs unzip)"}`);
     mkdirSync(dirname(bun), { recursive: true });
-    renameSync(join(work, asset, "bun"), bun);
-    chmodSync(bun, 0o755);
+    renameSync(join(work, asset, exe), bun);
+    if (!windowsOf(d)) chmodSync(bun, 0o755);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -92,23 +122,30 @@ export const installBun = async (d: Deps, home: string, version: string, asset: 
   return bun;
 };
 
-/** Installs `name` with its own installer (`script`) unless ~/.local/bin has `min` or newer; returns the version there. */
-export const installTool = async (d: Deps, home: string, name: string, min: string, script: string): Promise<string> => {
-  const bin = join(home, ".local", "bin", name);
-  const installed = async () => reportedVersion((await d.run([bin, "--version"])).out, name);
+/** Installs `name` with its own installer (`installer`) unless toolPath has `min` or newer; returns the version there. */
+export const installTool = async (d: Deps, home: string, name: string, min: string, installer: readonly string[]): Promise<string> => {
+  const installed = async () => reportedVersion((await d.run([toolPath(d, home, name), "--version"])).out, name);
   const found = await installed();
   if (found !== undefined && atLeast(found, min)) {
     d.log(`${name} ${found} is installed`);
     return found;
   }
   d.log(found === undefined ? `Installing ${name} ${min}` : `Updating ${name} ${found} to ${min}`);
-  await must(d, ["sh", "-c", script], `the ${name} installer`);
+  await must(d, installer, `the ${name} installer`);
   const reported = await installed();
   if (reported === undefined || !atLeast(reported, min)) {
-    throw new Error(`${bin} reports ${reported ?? "no version"} after its installer ran, expected ${min} or newer`);
+    throw new Error(`${toolPath(d, home, name)} reports ${reported ?? "no version"} after its installer ran, expected ${min} or newer`);
   }
   return reported;
 };
+
+/** The argv that runs a PowerShell `script` (Windows PowerShell 5.1, whatever the execution policy). */
+const powershell = (script: string): string[] => ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script];
+
+/** The `dori` command: a POSIX script, or on Windows a dori.cmd; both run Dori's CLI with the install's bun. */
+const doriCommandText = (windows: boolean, bun: string, cli: string): string => windows
+  ? `@echo off\r\nrem ${MARKER}\r\n"${bun}" "${cli}" %*\r\n`
+  : `#!/bin/sh\n${MARKER}\nexec ${shellWord(bun)} ${shellWord(cli)} "$@"\n`;
 
 /** Writes `path` unless something toodo init did not write is there; returns whether it did. */
 const writeOwned = (d: Deps, path: string, text: string, mode: number): boolean => {
@@ -145,22 +182,27 @@ const unlinkCheckoutDori = (d: Deps, home: string, command: string): void => {
  * Returns what the service runs Dori with.
  */
 export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
-  const home = d.env.HOME;
-  if (!home) throw new Error("HOME is not set");
+  const home = homeOf(d.env);
+  const windows = windowsOf(d);
   const scripts = join(skillDir(lib), "scripts");
   if (!existsSync(join(scripts, "package.json"))) throw new Error(`this release carries no Dori (${scripts} is missing)`);
   if ((await d.run(["git", "--version"])).code !== 0) throw new Error("Dori needs git on PATH; install it and run toodo init again");
   const bun = await installBun(d, home, Bun.version, bunAsset(d.platform, process.arch, isMusl()));
-  await installTool(d, home, "hc", HC_VERSION, `curl -fsSL ${HC_INSTALL_URL} | HC_VERSION=${HC_VERSION} sh`);
-  await installTool(d, home, "omo", OMO_VERSION, `curl -fsSL ${OMO_INSTALL_URL} | bash -s -- ${OMO_VERSION}`);
+  await installTool(d, home, "hc", HC_VERSION, windows
+    ? powershell(`irm ${HC_WINDOWS_INSTALL_URL} | iex`)
+    : ["sh", "-c", `curl -fsSL ${HC_INSTALL_URL} | HC_VERSION=${HC_VERSION} sh`]);
+  await installTool(d, home, "omo", OMO_VERSION, windows
+    ? powershell(`irm ${OMO_WINDOWS_INSTALL_URL} | iex`)
+    : ["sh", "-c", `curl -fsSL ${OMO_INSTALL_URL} | bash -s -- ${OMO_VERSION}`]);
   d.log("Installing Dori's dependencies");
   await must(d, [bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"], "bun install of Dori's dependencies");
   // The files from outside dori/ that Dori runs (the relay's src/lib/relay) import its dependencies too, from here.
   const modules = join(lib, DORI_SRC, "node_modules");
-  if (!lstatSync(modules, { throwIfNoEntry: false })) symlinkSync(join(scripts, "node_modules"), modules);
-  const command = doriCommand(home);
-  if (writeOwned(d, command, `#!/bin/sh\n${MARKER}\nexec ${shellWord(bun)} ${shellWord(join(scripts, "src", "cli.ts"))} "$@"\n`, 0o755)) d.log(`Linked ${command}`);
-  unlinkCheckoutDori(d, home, command);
+  if (!lstatSync(modules, { throwIfNoEntry: false })) linkDir(d, join(scripts, "node_modules"), modules);
+  const cli = join(scripts, "src", "cli.ts");
+  const command = doriCommand(home, windows);
+  if (writeOwned(d, command, doriCommandText(windows, bun, cli), 0o755)) d.log(`Linked ${command}`);
+  if (!windows) unlinkCheckoutDori(d, home, command);
   const skill = skillLink(home);
   const skills = dirname(skill);
   if (existsSync(skill) && !lstatSync(skill).isSymbolicLink()) {
@@ -168,14 +210,25 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   } else {
     mkdirSync(skills, { recursive: true });
     rmSync(skill, { force: true });
-    symlinkSync(skillDir(lib), skill);
+    linkDir(d, skillDir(lib), skill);
   }
-  const path = [dirname(bun), join(home, ".local", "bin"), ...(d.env.PATH ?? "/usr/local/bin:/usr/bin:/bin").split(":")]
-    .filter((dir, i, all) => dir !== "" && all.indexOf(dir) === i).join(":");
+  // The supervisor runs the local runner, whose host guard samples this machine on Windows with the runner's sampler
+  // (dori-mode host-guard.ts), which a runner install would otherwise place.
+  if (windows) {
+    const sampler = join(resolveToodoHome(home, (name) => d.env[name]).runner, "bin", "runner-sample.ps1");
+    mkdirSync(dirname(sampler), { recursive: true });
+    copyFileSync(join(scripts, "templates", "runner-sample.ps1"), sampler);
+  }
+  const separator = windows ? ";" : ":";
+  const inherited = d.env.PATH ?? (windows ? "" : "/usr/local/bin:/usr/bin:/bin");
+  const path = [dirname(bun), join(home, ".local", "bin"), ...(windows ? [hcDir(d, home)] : []), ...inherited.split(separator)]
+    .filter((dir, i, all) => dir !== "" && all.indexOf(dir) === i).join(separator);
   // `dori setup --yes` writes ~/.dori/config.json (kept stored values, defaults for the rest) and the lead's folder; the
   // web app shows Dori's settings once that file exists. It ends with `dori doctor`, whose summary line is passed on
   // with each failed check and its fix, so what fails shows without running dori doctor.
-  const setup = (await must(d, ["env", `PATH=${path}`, bun, join(scripts, "src", "cli.ts"), "setup", "--yes"], "dori setup --yes")).split("\n");
+  const ran = await d.run([bun, cli, "setup", "--yes"], { PATH: path });
+  if (ran.code !== 0) throw new Error(`dori setup --yes failed (exit ${ran.code}): ${ran.out.trim().split("\n").slice(-5).join("\n")}`);
+  const setup = ran.out.split("\n");
   const doctor = setup.find((line) => line.startsWith("DOCTOR ok="));
   if (doctor) {
     d.log(`Dori's checks: ${doctor.slice("DOCTOR ".length)} (run dori doctor for each one and its fix)`);
@@ -194,8 +247,7 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
  * server there. Returns the file, or undefined when the server has written no MCP token yet.
  */
 export const registerMcp = (d: Deps, base: string, dataDir: string): string | undefined => {
-  const home = d.env.HOME;
-  if (!home) throw new Error("HOME is not set");
+  const home = homeOf(d.env);
   const tokenFile = join(dataDir, "mcp-token");
   if (!existsSync(tokenFile)) return undefined;
   const file = mcpFile(home);
@@ -240,13 +292,14 @@ export const removeDori = (home: string, lib: string): string[] => {
     rmSync(bunDir(home), { recursive: true, force: true });
     removed.push(bunDir(home));
   }
-  const command = doriCommand(home);
-  if (existsSync(command) && readFileSync(command, "utf8").includes(MARKER)) {
-    rmSync(command);
-    removed.push(command);
+  for (const command of [doriCommand(home), doriCommand(home, true)]) {
+    if (existsSync(command) && readFileSync(command, "utf8").includes(MARKER)) {
+      rmSync(command);
+      removed.push(command);
+    }
   }
   const skill = skillLink(home);
-  if (lstatSync(skill, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(skill) === skillDir(lib)) {
+  if (lstatSync(skill, { throwIfNoEntry: false })?.isSymbolicLink() && linksTo(skill, skillDir(lib))) {
     rmSync(skill);
     removed.push(skill);
   }
