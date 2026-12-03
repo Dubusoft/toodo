@@ -5,7 +5,7 @@
 // Resolution order: TOODO_HOME, then DORI_HOME, then ~/.toodo when it holds the layout marker, then ~/.dori when it
 // is a directory (an install from before the move), then ~/.toodo. A root without the marker keeps the old names
 // under it (lead/, worktrees/) and has no repos/ or data/ yet; a root with the marker uses the new ones.
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ABSOLUTE_RW_PATHS, HOME_RW_PATHS } from "./sandbox-rw.ts";
 
@@ -139,6 +139,21 @@ export function resolveToodoHome(home: string, variable: Variable = processVaria
     repos: unified ? join(root, "repos") : null,
     data: unified ? join(root, "data") : null,
   };
+}
+
+/**
+ * What ~/.dori of `home` is beside `root`: `root` when it is the root as resolved, `link` when it is another name
+ * leading into the root (a link kept after the move to ~/.toodo), `own` when it is a directory of its own (not a link)
+ * whose real path is elsewhere (a root left from before the move). Null when it is missing, a file, or a link that
+ * leads anywhere but the root.
+ */
+export function legacyHome(home: string, root: ToodoRoot): { path: string; kind: "root" | "link" | "own" } | null {
+  const path = join(home, ".dori");
+  if (path === root.root) return { path, kind: "root" };
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return null;
+  if (canonicalPath(path) === root.real) return { path, kind: "link" };
+  return stat.isDirectory() ? { path, kind: "own" } : null;
 }
 
 /**

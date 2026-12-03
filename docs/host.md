@@ -1,13 +1,13 @@
 # Owner Host: One Service
 
 On the owner's host, Toodo and Dori run as one systemd user service, `toodo.service`, from
-one checkout of this repository: `~/.dori/src` on the `dev` branch, the checkout `dori`
+one checkout of this repository: `~/.toodo/src` on the `dev` branch, the checkout `dori`
 itself runs from. It replaces two services that ran from two places:
 
 | Before | Now |
 | --- | --- |
 | `toodo-server.service`: the Rust server from `scripts/install-server.sh` (`~/.local/bin/toodo-server`, web app in `~/.local/share/toodo-server-web`) | the core on the main thread of `toodo.service` (`server/`) |
-| `dori-supervisor.service`: `dori supervise` from `~/.dori/src`, with `~/.dori/env` as its `EnvironmentFile` | the supervisor in a Worker of `toodo.service` (`dori/`) |
+| `dori-supervisor.service`: `dori supervise` from `~/.toodo/src`, with `~/.toodo/env` as its `EnvironmentFile` | the supervisor in a Worker of `toodo.service` (`dori/`) |
 | `host-healthcheck.timer`: a script that pinged healthchecks.io every minute | pings sent by `toodo.service` itself |
 | the `toodo` CLI of the Rust release (npm or GitHub release) | `toodo` from the checkout (`host/src/cli.ts`) |
 
@@ -47,20 +47,20 @@ in a new data directory.
   back on, the relay uplink dials again at once.
 
 The journal (`journalctl --user -u toodo.service`) shows `HOST_LISTENING`, the core's
-`toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.dori/env`,
+`toodo-server ... listening on` line, `SUPERVISOR_ENV <n> entries from ~/.toodo/env`,
 `HOST_SUPERVISOR_READY`, and `HOST_HEALTHCHECK` lines.
 
 ## Secrets
 
 The unit has no `EnvironmentFile` and no secret in its environment. The supervisor Worker
-reads `~/.dori/env` (`GH_TOKEN` and the rest `dori setup` writes) into
+reads `~/.toodo/env` (`GH_TOKEN` and the rest `dori setup` writes) into
 its own `process.env` when it starts. That is a copy the main thread never sees, so the
 thread that serves HTTP holds no Dori secret. Commands the supervisor starts get the values
 because Dori spawns them with its environment.
 
-Edit `~/.dori/env` as before, then `systemctl --user reload toodo.service` so a new Worker
+Edit `~/.toodo/env` as before, then `systemctl --user reload toodo.service` so a new Worker
 reads it. `toodo doctor` fails when the unit's environment holds a name from
-`~/.dori/env` or loads the file.
+`~/.toodo/env` or loads the file.
 
 ## Health Checks
 
@@ -70,7 +70,7 @@ The host reads two ping URLs from `~/.config/host-healthcheck.env` (mode 600;
 | Variable | Healthy | Failing |
 | --- | --- | --- |
 | `HC_TOODO_URL` | the core answers on loopback with a status below 500 | no answer within 5 seconds, or a 5xx |
-| `HC_DORI_URL` | `~/.dori/state/gateway-status.json` was written at most `DORI_MAX_AGE_MS` (default 120000) ago | the file is missing or older |
+| `HC_DORI_URL` | `~/.toodo/state/gateway-status.json` was written at most `DORI_MAX_AGE_MS` (default 120000) ago | the file is missing or older |
 
 A healthy check pings its URL, a failing one pings `<URL>/fail` with the reason as the
 body. Each ping is tried four times with a 10 second timeout. The URLs never appear in the
@@ -91,7 +91,7 @@ the `HC_DORI_URL` check reads.
 
 The Discord server and bot this host once used are left in place; Dori no longer reads
 them. `dori update` runs `dori setup --migrate`, which drops the old Discord keys from
-`~/.dori/config.json`, and a `DORI_DISCORD_TOKEN` line left in `~/.dori/env` is unused.
+`~/.toodo/config.json`, and a `DORI_DISCORD_TOKEN` line left in `~/.toodo/env` is unused.
 
 ## The `toodo` Command
 
@@ -140,7 +140,7 @@ enabled beside it.
 ## Updates
 
 `toodo update` (`dori update --dev` on this host, and the supervisor's automatic update
-after a merge, which runs it outside the service) fast-forwards `~/.dori/src` and, while
+after a merge, which runs it outside the service) fast-forwards `~/.toodo/src` and, while
 `toodo.service` is active:
 
 1. runs `npm ci` when `package.json` or `package-lock.json` changed;
@@ -192,7 +192,7 @@ build, so no Rust toolchain is needed:
 2. Update the checkout and build the web app:
    ```sh
    dori update --dev
-   cd ~/.dori/src && npm ci && npx vite build && bun link
+   cd ~/.toodo/src && npm ci && npx vite build && bun link
    ```
 3. Take a backup of the database right before the switch (Settings, Backups in the web
    app, or a copy of the data directory while the server is stopped), and note its path.
@@ -232,7 +232,7 @@ backup from step 3 is the way back, not the old services. Keep the data director
 tokens, and backups that `toodo.service` serves.
 
 1. Check that nothing depends on the old pieces: `toodo doctor` shows `unit checkout` as
-   `~/.dori/src`, and `systemctl --user is-enabled toodo-server.service
+   `~/.toodo/src`, and `systemctl --user is-enabled toodo-server.service
    dori-supervisor.service host-healthcheck.timer` prints `disabled` for each.
 2. The Rust server installed by `scripts/install-server.sh`:
    ```sh
@@ -242,10 +242,10 @@ tokens, and backups that `toodo.service` serves.
    ```
 3. The Rust `toodo` CLI: `npm rm -g @dubusoft/toodo` for an npm install, or
    `rm -r ~/.local/lib/toodo ~/.local/bin/toodo` for a GitHub release install. Then
-   `command -v toodo` must print `~/.bun/bin/toodo`; run `bun link` in `~/.dori/src` again
+   `command -v toodo` must print `~/.bun/bin/toodo`; run `bun link` in `~/.toodo/src` again
    if it prints nothing.
 4. A checkout `install-server.sh` built from (a deployment checkout other than
-   `~/.dori/src`): make sure `git status` is clean and nothing is unpushed, then delete it.
+   `~/.toodo/src`): make sure `git status` is clean and nothing is unpushed, then delete it.
 5. The standalone supervisor unit: `rm ~/.config/systemd/user/dori-supervisor.service`.
    Do not run `dori setup --autostart` on this host afterwards: it installs that unit
    again.

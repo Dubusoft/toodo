@@ -6,7 +6,7 @@ A lane is one agent session doing one job in its own hc terminal. You launch it,
 
 ```sh
 dori launch fix-login --title "Fix the login redirect loop" \
-  --brief ~/.dori/state/briefs/fix-login.md --done "merged acme/app#412; closed acme/app#398" \
+  --brief ~/.toodo/state/briefs/fix-login.md --done "merged acme/app#412; closed acme/app#398" \
   --task 412 --mode ulw
 ```
 

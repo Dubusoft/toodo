@@ -27,7 +27,7 @@ import { type Clock, realClock, type Runner, run } from "./run.ts";
 import { LEGACY_PRESENCE, unitState } from "./status.ts";
 import { openOperations } from "./operations.ts";
 import { checkRunnerDir, defaultRunnerDir, RUNNER_PATHS } from "./runner/fs-safety.ts";
-import { canonicalPath, resolveToodoHome, ToodoHomeRefused } from "../../../../../server/src/home/root.ts";
+import { legacyHome, resolveToodoHome, ToodoHomeRefused, type ToodoRoot } from "../../../../../server/src/home/root.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
@@ -150,15 +150,15 @@ export const SENSITIVE: readonly string[] = CREDENTIAL_DENY;
  */
 const rootDirs = (d: Pick<DoctorDeps, "home" | "env">): string[] => {
   const env = d.env ?? process.env;
-  const legacy = join(d.home, ".dori");
-  let root = legacy;
+  let root: ToodoRoot;
   try {
-    root = resolveToodoHome(d.home, (name) => env[name]).root;
+    root = resolveToodoHome(d.home, (name) => env[name]);
   } catch (e) {
     if (!(e instanceof ToodoHomeRefused)) throw e;
+    return [join(d.home, ".dori")];
   }
-  const own = lstatSync(legacy, { throwIfNoEntry: false })?.isDirectory() === true && realpathSync(legacy) !== canonicalPath(root);
-  return own ? [root, legacy] : [root];
+  const legacy = legacyHome(d.home, root);
+  return legacy?.kind === "own" ? [root.root, legacy.path] : [root.root];
 };
 /** The existing paths a glob entry (* ? [...], as the lane sandbox templates expand it) matches, dotfiles included; a plain path as is. */
 const globMatches = (p: string): string[] => {

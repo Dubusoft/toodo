@@ -654,6 +654,50 @@ describe("uninstall", () => {
     }
   });
 
+  /** Runs `uninstall --purge` on `d`, answering yes, and returns the question asked. */
+  const purged = async (d: Deps): Promise<string> => {
+    let asked = "";
+    expect(await uninstall({ ...d, confirm: async (question) => { asked = question; return true; } }, ["--purge"])).toBe(0);
+    return asked;
+  };
+  /** Replaces the legacy ~/.dori that `installedDeps` leaves with a ~/.toodo root holding the layout marker. */
+  const unifiedRoot = (): string => {
+    rmSync(join(home, ".dori"), { recursive: true });
+    const root = join(home, ".toodo");
+    mkdirSync(root);
+    writeFileSync(join(root, ".layout"), "");
+    writeFileSync(join(root, "config.json"), "{}");
+    return root;
+  };
+
+  test("--purge deletes a ~/.toodo root and names it", async () => {
+    const d = installedDeps("systemd", [], []);
+    const root = unifiedRoot();
+    expect(await purged(d)).toContain(`  ${root}: Dori's settings, secrets, state, and the lead's folder, with the clones and worktrees`);
+    expect(existsSync(root)).toBe(false);
+    expect(tree()).toEqual([".local", ".local/bin", ".local/bin/hc", ".omo", ".omo/agent", ".omo/agent/mcp.json"]);
+  });
+
+  test("--purge deletes a ~/.toodo root and the ~/.dori link to it, naming both", async () => {
+    const d = installedDeps("systemd", [], []);
+    const root = unifiedRoot();
+    symlinkSync(root, join(home, ".dori"));
+    const asked = await purged(d);
+    expect(asked).toContain(`  ${root}: Dori's settings`);
+    expect(asked).toContain(`  ${join(home, ".dori")}: a link to `);
+    expect(lstatSync(root, { throwIfNoEntry: false })).toBeUndefined();
+    expect(lstatSync(join(home, ".dori"), { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  test("--purge deletes the root TOODO_HOME names", async () => {
+    const installed = installedDeps("systemd", [], []);
+    const root = join(home, "custom-root");
+    mkdirSync(root);
+    writeFileSync(join(root, "config.json"), "{}");
+    expect(await purged({ ...installed, env: { ...installed.env, TOODO_HOME: root } })).toContain(`  ${root}: Dori's settings`);
+    expect(existsSync(root)).toBe(false);
+  });
+
   test("removes the Dori runner installed here with its toodo.dev link and those on other machines, naming one it cannot reach and going on", async () => {
     const ran: string[][] = [];
     const lines: string[] = [];
