@@ -113,10 +113,13 @@ jobs:
         include:
           # Bun cross-compiles the Linux and Windows binaries; the macOS ones are built on
           # macOS, which signs them as Apple silicon requires.
+          # smoke is the platform whose binary runs on the runner (scripts/smoke-binary.sh).
           - runner: ubuntu-latest
             platforms: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl windows-x86_64
+            smoke: linux-x86_64
           - runner: macos-15
             platforms: darwin-x86_64 darwin-aarch64
+            smoke: darwin-aarch64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -143,11 +146,14 @@ jobs:
         env:
           TOODO_VERSION: ${{ needs.plan.outputs.version }}
           PLATFORMS: ${{ matrix.platforms }}
+          SMOKE: ${{ matrix.smoke }}
         run: |
           for platform in $PLATFORMS; do
             scripts/build-binary.sh "$platform" "dist-bin/$platform"
             binary=dist-bin/$platform/toodo
             [ "$platform" = windows-x86_64 ] && binary=$binary.exe
+            # A module the host loads by URL but the bundle left out fails here, before any upload.
+            [ "$platform" = "$SMOKE" ] && scripts/smoke-binary.sh "$binary"
             scripts/package-release.sh "$binary" dist-web dist-release "$platform"
           done
           ls -l dist-release
