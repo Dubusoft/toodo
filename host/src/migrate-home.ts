@@ -1,14 +1,17 @@
-// `toodo migrate-home`: moves this host from the old layout (~/.dori, /data/repos, /data/dori,
-// ~/.local/share/toodo-server) into the one Toodo root ~/.toodo (server/src/home/root.ts) in one stop window, leaving a
+// `toodo migrate-home`: moves this host from the old layout (~/.dori, /data/repos, /data/dori or a lead directory that
+// config leadCwd names elsewhere, ~/.local/share/toodo-server) into the one Toodo root ~/.toodo (server/src/home/root.ts) in one stop window, leaving a
 // compatibility link at each old path but the worktrees', and undoes it again from its journal: automatically when a
-// step fails after the first change, or with `toodo migrate-home --rollback` after an interrupted run.
+// step fails after the first change, or with `toodo migrate-home --rollback` after an interrupted run. A host whose
+// ~/.dori was already renamed to ~/.toodo by hand (no layout marker, no ~/.dori) starts from ~/.toodo: the root move is
+// skipped and no ~/.dori link is made.
 //
 // The order (plan 3.5″): refuse while non-allowed lanes are open or autopilot is not paused; check everything before changing
-// anything; snapshot what the run changes into ~/.dori/backup/pre-migrate-<ts>/ (the database through the server's
+// anything; snapshot what the run changes into <source root>/backup/pre-migrate-<ts>/ (the database through the server's
 // export, the unit files, crontab, and restic config as they are in prev/ and rewritten in next/); stop the services;
 // move each tree with its link; write the layout marker; copy the lead's omo memory repo and drop the config path keys;
 // switch the units, crontab, and restic config to next/; start and check. The journal is written before and after
-// every step at <live root>/migrate-journal.json, so it moves with ~/.dori into ~/.toodo at the first move.
+// every step at <live root>/migrate-journal.json, so it moves with ~/.dori into ~/.toodo at the first move. The journal
+// records the lead directory the run moves, so a rollback rebuilds the same moves without reading the restored config.
 //
 // Every side effect outside plain file reads and writes under the layout goes through `MigrateAdapter`, so tests run
 // the whole migration on a scratch HOME with fake services; the layout's paths are fixed by the CLI.
@@ -17,7 +20,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { parseEnvFile } from "../../dori/skills/dori-mode/scripts/src/credentials.ts";
@@ -114,6 +117,8 @@ type Journal = {
   startedAt: string;
   /** Lane keys explicitly allowed to stay open; absent in journals that predate --allow-lane. */
   allowedLaneKeys?: readonly string[];
+  /** The lead directory config leadCwd named outside the layout, moved to <root>/dori; absent: <dataRoot>/dori. */
+  lead?: string;
   /** The snapshot dir, relative to the live root (~/.dori or ~/.toodo). */
   snapshot: string;
   /** Files restored from the snapshot on rollback: config.json, runner-config.json, install.json, data-dir. */
@@ -158,35 +163,45 @@ const copyInto = (from: string, to: string): void => {
 type Paths = {
   readonly legacy: string;
   readonly root: string;
+  /** The lead directory the move-dori step moves to <root>/dori. */
+  readonly lead: string;
   readonly moves: readonly (Moved & { readonly name: string })[];
 };
 
-const pathsOf = (l: MigrateLayout): Paths => {
+const pathsOf = (l: MigrateLayout, outsideLead?: string): Paths => {
   const legacy = join(l.home, ".dori");
   const root = join(l.home, ".toodo");
+  const lead = outsideLead ?? join(l.dataRoot, "dori");
   return {
     legacy,
     root,
+    lead,
     // Plan 3.5 [R5]: the old root first (the rest moves into it), the worktrees out of repos/ before repos/ itself,
     // which is why the worktrees keep no link (it would sit under the repos link and point into the wrong tree).
     moves: [
       { name: "move-root", from: legacy, to: root, link: ".toodo" },
       { name: "move-worktree", from: join(l.dataRoot, "repos", "worktrees"), to: join(root, "worktree"), link: null },
       { name: "move-repos", from: join(l.dataRoot, "repos"), to: join(root, "repos"), link: join(root, "repos") },
-      { name: "move-dori", from: join(l.dataRoot, "dori"), to: join(root, "dori"), link: join(root, "dori") },
+      { name: "move-dori", from: lead, to: join(root, "dori"), link: join(root, "dori") },
       { name: "move-data", from: l.serverData, to: join(root, "data"), link: join(root, "data") },
     ],
   };
 };
 
-/** The root directory as it is now: ~/.toodo once the first move happened, else ~/.dori. */
+/**
+ * The root directory as it is now: ~/.toodo once the first move happened (or when ~/.dori was renamed to it by hand), else
+ * ~/.dori. Before the moves it is the source root the run reads its configs from.
+ */
 const liveRoot = (p: Paths): string => (isRealDir(p.root) ? p.root : p.legacy);
 
 const expandHome = (path: string, home: string): string => (path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path);
 
-/** The values plan 3.5″ [RC3] accepts for each lead config path key; the migration drops the key. */
+/**
+ * The values plan 3.5″ [RC3] accepts for each lead config path key; the migration drops the key. A leadCwd off the table
+ * may still name a real lead directory outside the layout (`outsideLead`), which then moves to <root>/dori.
+ */
 const configTable = (l: MigrateLayout): Record<string, readonly string[]> => ({
-  stateDir: [join(l.home, ".dori", "state")],
+  stateDir: [join(l.home, ".dori", "state"), join(l.home, ".toodo", "state")],
   leadCwd: [join(l.home, ".dori", "lead"), join(l.dataRoot, "dori")],
   worktreeRoot: ["", join(l.dataRoot, "repos", "worktrees")],
 });
@@ -214,9 +229,9 @@ const leadCwds = (l: MigrateLayout, config: Record<string, unknown> | undefined)
 /**
  * The old paths in unit files, crontab, and restic config, each replaced with its place under the root. One pass with
  * the longest spelling first, so `/data/repos/worktrees` is never read as `/data/repos`; a match must end the path
- * component (`/data/dori` but not `/data/dorix`).
+ * component (`/data/dori` but not `/data/dorix`). `lead` is a lead directory outside the layout, mapped to <root>/dori.
  */
-export const rewritePaths = (text: string, l: MigrateLayout): string => {
+export const rewritePaths = (text: string, l: MigrateLayout, lead?: string): string => {
   const root = join(l.home, ".toodo");
   const pairs: [string, string][] = [
     [join(l.dataRoot, "repos", "worktrees"), join(root, "worktree")],
@@ -232,6 +247,13 @@ export const rewritePaths = (text: string, l: MigrateLayout): string => {
     ["$HOME/.dori", "$HOME/.toodo"],
     ["~/.dori", "~/.toodo"],
   ];
+  if (lead !== undefined) {
+    pairs.push([lead, join(root, "dori")]);
+    if (lead.startsWith(`${l.home}/`)) {
+      const rel = relative(l.home, lead);
+      pairs.push([`%h/${rel}`, "%h/.toodo/dori"], ["${HOME}/" + rel, "${HOME}/.toodo/dori"], [`$HOME/${rel}`, "$HOME/.toodo/dori"], [`~/${rel}`, "~/.toodo/dori"]);
+    }
+  }
   pairs.sort((a, b) => b[0].length - a[0].length);
   const map = new Map(pairs);
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -311,26 +333,50 @@ const touched = (j: Journal, name: string): boolean => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Preflight
 
-type Preflight = { readonly config: Record<string, unknown> | undefined };
+type Preflight = { readonly config: Record<string, unknown> | undefined; readonly lead?: string };
+
+const within = (path: string, dir: string): boolean => path === dir || path.startsWith(`${dir}/`);
+
+/**
+ * The lead directory a leadCwd off the table names: a real directory (not a symlink) outside the old root, ~/.toodo, the
+ * data root, and the server's data, not holding the home directory, while <dataRoot>/dori does not exist.
+ */
+const outsideLead = (l: MigrateLayout, p: Paths, value: string): string => {
+  const expanded = expandHome(value, l.home);
+  if (!isAbsolute(expanded) || !isRealDir(expanded)) throw new MigrateRefused(`config leadCwd=${value}`);
+  const lead = resolve(expanded);
+  const real = canonicalPath(lead);
+  const overlaps = [p.legacy, p.root, l.dataRoot, l.serverData].some((dir) => within(lead, dir) || within(real, canonicalPath(dir)))
+    || within(l.home, lead) || within(canonicalPath(l.home), real);
+  if (overlaps) throw new MigrateRefused(`config leadCwd=${value}`);
+  const old = join(l.dataRoot, "dori");
+  if (lexists(old)) throw new MigrateRefused(`two lead directories: ${lead} (config leadCwd) and ${old}`);
+  return lead;
+};
 
 const preflight = (l: MigrateLayout, p: Paths): Preflight => {
-  if (lexists(p.root)) throw new MigrateRefused(`~/.toodo exists: ${p.root}`);
+  // ~/.toodo may exist only as ~/.dori renamed by hand: a real directory without the marker, with no ~/.dori beside it.
+  if (lexists(p.root) && (lexists(p.legacy) || !isRealDir(p.root) || lexists(join(p.root, LAYOUT_MARKER)))) {
+    throw new MigrateRefused(`~/.toodo exists: ${p.root}`);
+  }
   const refusal = rootRefusal(p.root, l.home, l.tmpdir);
   if (refusal !== null) throw new MigrateRefused(`destination root ${p.root} ${refusal}`);
   const journal = findJournal(p);
   if (journal !== null) throw new MigrateRefused(`journal ${journal} exists: run toodo migrate-home --rollback first`);
-  if (!isRealDir(p.legacy)) throw new MigrateRefused(`no ~/.dori directory to move: ${p.legacy}`);
-  const config = readJson(join(p.legacy, "config.json"));
+  const source = liveRoot(p);
+  if (!isRealDir(source)) throw new MigrateRefused(`no ~/.dori directory to move: ${p.legacy}`);
+  const config = readJson(join(source, "config.json"));
+  let lead: string | undefined;
   for (const [key, allowed] of Object.entries(configTable(l))) {
     if (config === undefined || !(key in config)) continue;
     const value = config[key];
-    if (typeof value !== "string" || !allowed.includes(expandHome(value, l.home))) {
-      throw new MigrateRefused(`config ${key}=${typeof value === "string" ? value : JSON.stringify(value)}`);
-    }
+    if (typeof value === "string" && allowed.includes(expandHome(value, l.home))) continue;
+    if (key === "leadCwd" && typeof value === "string") { lead = outsideLead(l, p, value); continue; }
+    throw new MigrateRefused(`config ${key}=${typeof value === "string" ? value : JSON.stringify(value)}`);
   }
   const memory = memoryAgentDir(l.home, leadCwds(l, config).fresh);
   if (lexists(memory)) throw new MigrateRefused(`omo memory repo ${memory} exists`);
-  return { config };
+  return lead === undefined ? { config } : { config, lead };
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -365,9 +411,11 @@ const snapshot = async (l: MigrateLayout, p: Paths, j: Journal, a: MigrateAdapte
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   record({ dir });
+  // Before the moves the live root is the source root: ~/.dori, or ~/.toodo when it was renamed by hand.
+  const source = liveRoot(p);
   const configs: [string, string][] = [
-    [join(p.legacy, "config.json"), "config.json"],
-    [join(p.legacy, "runner", "runner-config.json"), "runner-config.json"],
+    [join(source, "config.json"), "config.json"],
+    [join(source, "runner", "runner-config.json"), "runner-config.json"],
     [join(l.toodoConfig, "install.json"), "install.json"],
     [join(l.toodoConfig, "data-dir"), "data-dir"],
   ];
@@ -375,18 +423,18 @@ const snapshot = async (l: MigrateLayout, p: Paths, j: Journal, a: MigrateAdapte
     if (!existsSync(path)) continue;
     copyInto(path, join(dir, copy));
     // Paths under the old root are recorded relative to it: rollback writes them wherever the root is then.
-    j.configs.push({ path: path.startsWith(p.legacy + "/") ? relative(p.legacy, path) : path, copy });
+    j.configs.push({ path: path.startsWith(source + "/") ? relative(source, path) : path, copy });
   }
-  for (const [path, copy] of [[join(p.legacy, "lane-sandbox-hide"), "lane-sandbox-hide"], [join(p.legacy, "runner", "bin", "dori"), "runner-bin-dori"]] as const) {
+  for (const [path, copy] of [[join(source, "lane-sandbox-hide"), "lane-sandbox-hide"], [join(source, "runner", "bin", "dori"), "runner-bin-dori"]] as const) {
     if (existsSync(path)) copyInto(path, join(dir, copy));
   }
-  const env = readText(join(p.legacy, "env"));
-  // Names only: the values are secrets and stay in ~/.dori/env, which moves with the root.
+  const env = readText(join(source, "env"));
+  // Names only: the values are secrets and stay in the root's env, which moves with the root.
   if (env !== undefined) writeAtomic(join(dir, "env-keys"), `${parseEnvFile(env).map(([name]) => name).join("\n")}\n`, 0o600);
 
   for (const file of filesUnder(l.unitDir)) {
     const text = readFileSync(join(l.unitDir, file), "utf8");
-    const next = rewritePaths(text, l);
+    const next = rewritePaths(text, l, j.lead);
     if (next === text) continue;
     copyInto(join(l.unitDir, file), join(dir, "prev", "units", file));
     writeAtomic(join(dir, "next", "units", file), next, 0o644);
@@ -395,12 +443,12 @@ const snapshot = async (l: MigrateLayout, p: Paths, j: Journal, a: MigrateAdapte
   const crontab = await a.crontab.read();
   if (crontab !== null) {
     writeAtomic(join(dir, "prev", "crontab"), crontab, 0o600);
-    writeAtomic(join(dir, "next", "crontab"), rewritePaths(crontab, l), 0o600);
+    writeAtomic(join(dir, "next", "crontab"), rewritePaths(crontab, l, j.lead), 0o600);
     j.crontab = true;
   }
   for (const [i, path] of a.resticConfigPaths().entries()) {
     copyInto(path, join(dir, "prev", "restic", String(i)));
-    writeAtomic(join(dir, "next", "restic", String(i)), rewritePaths(readFileSync(path, "utf8"), l), 0o600);
+    writeAtomic(join(dir, "next", "restic", String(i)), rewritePaths(readFileSync(path, "utf8"), l, j.lead), 0o600);
     j.restic.push(path);
   }
   record({ configs: j.configs.length, units: j.units, crontab: j.crontab, restic: j.restic });
@@ -474,7 +522,7 @@ const rewriteRunnerConfig = (l: MigrateLayout, p: Paths, record: (d: Record<stri
   const changes: string[] = [];
   if (config.reposRoot === join(l.dataRoot, "repos")) { delete config.reposRoot; changes.push("reposRoot"); }
   if (config.worktreeRoot === join(l.dataRoot, "repos", "worktrees")) { delete config.worktreeRoot; changes.push("worktreeRoot"); }
-  const oldDori = join(l.dataRoot, "dori");
+  const oldDori = p.lead;
   const newDori = join(p.root, "dori");
   const moved = (path: unknown): unknown =>
     typeof path === "string" && (path === oldDori || path.startsWith(`${oldDori}/`)) ? newDori + path.slice(oldDori.length) : path;
@@ -540,17 +588,18 @@ export type MigrateOptions = { readonly allowedLaneKeys?: readonly string[] };
 
 /** Runs the migration; throws `MigrateRefused` with nothing changed, or `MigrateFailed` after rolling back. */
 export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter, options: MigrateOptions = {}): Promise<MigrateResult> => {
-  const p = pathsOf(l);
   const allowed = new Set(options.allowedLaneKeys);
   const open = (await a.openLanes()).filter((key) => !allowed.has(key));
   if (open.length) throw new MigrateRefused(`open lanes: ${open.join(", ")}`);
   if (!(await a.autopilotPaused())) throw new MigrateRefused("autopilot is not paused: run dori autopilot pause");
-  const { config } = preflight(l, p);
+  const { config, lead } = preflight(l, pathsOf(l));
+  const p = pathsOf(l, lead);
 
   const ts = stamp(a.now());
   const j: Journal = {
     version: 1, status: "running", startedAt: a.now().toISOString(), snapshot: join("backup", `pre-migrate-${ts}`),
     allowedLaneKeys: [...allowed],
+    ...(lead === undefined ? {} : { lead }),
     configs: [], units: [], crontab: false, restic: [], stopped: [], tasks: null, steps: [],
   };
   writeJournal(p, j);
@@ -668,7 +717,7 @@ export const rollbackHome = async (l: MigrateLayout, a: MigrateAdapter): Promise
   if (path === null) throw new MigrateRefused(`no journal in ${p.root} or ${p.legacy}`);
   const j = JSON.parse(readFileSync(path, "utf8")) as Journal;
   if (j.version !== 1) throw new MigrateRefused(`journal ${path} has version ${String(j.version)}`);
-  return { problems: await rollback(l, p, j, a) };
+  return { problems: await rollback(l, pathsOf(l, j.lead), j, a) };
 };
 
 /** Both CLIs supply the service configuration from their own installation. */
@@ -731,10 +780,12 @@ const SERVER_WAIT_TRIES = 30;
 
 /** The adapter on this host: node:fs, `systemctl --user`, `crontab`, and the local server's HTTP API. */
 export const systemAdapter = (d: SystemDeps): MigrateAdapter => {
-  const legacyConfig = readJson(join(d.home, ".dori", "config.json"));
+  // The root the run starts from: a real ~/.dori, else ~/.toodo (renamed by hand, or moved there by the run).
+  const sourceRoot = (): string => (isRealDir(join(d.home, ".dori")) ? join(d.home, ".dori") : join(d.home, ".toodo"));
+  const legacyConfig = readJson(join(sourceRoot(), "config.json"));
   const stateDir = typeof legacyConfig?.stateDir === "string" && legacyConfig.stateDir !== ""
     ? expandHome(legacyConfig.stateDir, d.home)
-    : join(d.home, ".dori", "state");
+    : join(sourceRoot(), "state");
   const must = async (argv: readonly string[]): Promise<void> => {
     const ran = await d.run(argv);
     if (ran.code !== 0) throw new Error(`${argv.join(" ")} failed: ${ran.out}`);
@@ -764,7 +815,7 @@ export const systemAdapter = (d: SystemDeps): MigrateAdapter => {
           if (ran.code !== 0 && !/no crontab/i.test(ran.out)) throw new Error(`crontab -r failed: ${ran.out}`);
           return;
         }
-        const file = join(d.home, ".dori", "backup", `crontab-${process.pid}.tmp`);
+        const file = join(sourceRoot(), "backup", `crontab-${process.pid}.tmp`);
         writeAtomic(file, text, 0o600);
         try { await must(["crontab", file]); } finally { rmSync(file, { force: true }); }
       },
