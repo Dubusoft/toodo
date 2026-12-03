@@ -1,4 +1,5 @@
 App/build
+/build
 App/Pods
 App/output
 App/App/public
