@@ -16,7 +16,10 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | `desktop/Cargo.toml` | crate `toodo-desktop`, lib `toodo_desktop`; its `version` is never read |
 | `desktop/tauri.conf.json` | product `Toodo`, identifier `dev.toodo.app`, `"version": "../package.json"`, window, CSP, bundle, deep-link and updater config |
 | `desktop/capabilities/default.json` | what the `main` window may call: `core:default`, `notification:default`, `deep-link:default`, and `opener:allow-open-url` for `http://*` and `https://*` |
+| `desktop/tauri.macos.conf.json` | macOS override: stages the server archives before the build and bundles `server/` as a resource |
 | `desktop/scripts/web.mjs` | runs the root web scripts for `beforeDevCommand` and `beforeBuildCommand` |
+| `desktop/scripts/server-archives.mjs` | fetches and checks the server release archives a macOS build bundles |
+| `desktop/server/` | the staged archives; its `.gitignore` keeps them out of git |
 | `desktop/src/lib.rs` | plugins, window close to tray, deep links, command registration |
 | `desktop/src/tray.rs` | the tray icon and menu |
 | `desktop/src/updater.rs` | update checks and installs |
@@ -43,6 +46,13 @@ npm run tauri build   # or: npm run build
   loads Vite at `http://localhost:5173`.
 - Build runs `node scripts/web.mjs build`, which runs `npm run build:shell` at the root with
   `VITE_TOODO_RELAY=wss://relay.toodo.dev`, then bundles `../dist-web` (`frontendDist`).
+- On macOS, `tauri.macos.conf.json` also runs `node scripts/server-archives.mjs`. It downloads
+  `toodo-v<version>-<platform>.tar.gz` from the GitHub release, checks it against the
+  release's `.sha256`, and writes it to `desktop/server/`, replacing any archive staged
+  before. The version is `TOODO_VERSION`, else the root `package.json` one; the architecture
+  follows `TAURI_ENV_TARGET_TRIPLE`, else the host's, and a universal build stages both
+  `darwin-aarch64` and `darwin-x86_64`. The build needs network and a published release of
+  that version, and fails without them.
 - Lint: `cargo clippy --all-targets -- -D warnings` in `desktop/`. It needs a built
   `../dist-web`.
 - Test: `cargo test` in `desktop/` covers `ensure_server`, archive extraction, and version
@@ -141,6 +151,11 @@ it installs move together.
   registers the per-user service (`host/src/install.ts`). The staging directory is removed
   however it ends. Only one install or update runs at a time.
 
+At startup the app looks for a bundled archive and, without blocking the window, installs
+its server when nothing is installed and updates it when the bundled version is newer than
+the installed one. A notification reports the installed version or the failure. A build
+with no bundled archive, or an install that is current or newer, is left alone.
+
 `server_status` reads `install.json` under `$XDG_CONFIG_HOME/toodo` (default
 `~/.config/toodo`), runs the installed `toodo --version`, and treats `toodo status` exiting 0
 as running. Its `service` is `systemd`, `launchd`, or `process`, or `null` when the server
@@ -162,8 +177,7 @@ one-shot `toodo` commands, and quitting the app leaves the server running.
 
 This crate is the shared core. Each platform's packaging comes later:
 
-- **macOS**: the bundled server archive (the `server/` resource `bundled_archive` looks for),
-  the DMG, signing, and notarization.
+- **macOS**: the DMG, signing, and notarization.
 - **Windows**: the NSIS installer, Authenticode signing, and the Scheduled Task that runs the
   server.
 - **Linux**: AppImage, deb, and rpm packaging and their CI.
