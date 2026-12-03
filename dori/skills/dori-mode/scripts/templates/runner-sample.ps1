@@ -13,10 +13,13 @@ function Get-DoriHome {
   return $HOME
 }
 
-# CIM first; Get-WmiObject only when Get-CimInstance is unavailable (very old hosts).
+# CIM first; Get-WmiObject only when Get-CimInstance is unavailable (very old hosts). A CIM server that refuses this
+# user (a standard user signed in over ssh) takes seconds to say so, so after the first refusal no class is asked again.
+$script:CimRefused = $false
 function Get-DoriCim([string]$Class) {
+  if ($script:CimRefused) { throw "CIM refused" }
   if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
-    return Get-CimInstance -ClassName $Class -ErrorAction Stop
+    try { return Get-CimInstance -ClassName $Class -ErrorAction Stop } catch { $script:CimRefused = $true; throw }
   }
   if (Get-Command Get-WmiObject -ErrorAction SilentlyContinue) {
     return Get-WmiObject -Class $Class -ErrorAction Stop
@@ -106,7 +109,21 @@ function Get-DoriProcs {
         created = Get-DoriEpochMs $p.CreationDate
       })
     }
-  } catch { }
+  } catch {
+    # Without CIM: Get-Process has no parent id or command line (ppid 0, cmd the executable's path).
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+      $created = 0
+      try { $created = Get-DoriEpochMs $p.StartTime } catch { }
+      [void]$out.Add([ordered]@{
+        pid = [int64]$p.Id
+        ppid = [int64]0
+        rss = [int64][math]::Floor([double]$p.WorkingSet64 / 1024.0)
+        name = [string]$p.ProcessName
+        cmd = [string]$p.Path
+        created = $created
+      })
+    }
+  }
   return ,$out.ToArray()
 }
 
