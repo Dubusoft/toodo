@@ -51,6 +51,16 @@ export const replaceFileAtomic = (path: string, data: string, mode: number): voi
   });
 };
 
+/**
+ * fsyncs the directory `path`, so a rename or a new entry in it survives a crash. Windows refuses an fsync of a directory
+ * handle (EPERM) and journals NTFS metadata itself, so there it does nothing.
+ */
+export const syncDir = (path: string): void => {
+  if (process.platform === "win32") return;
+  const fd = openSync(path, "r");
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+};
+
 /** Replaces `path` durably: tmp file (unique unless the caller names one), fsync, rename, then fsync of the directory so the rename survives a crash. */
 export const replaceFileDurable = (path: string, data: string, mode: number, tmp = `${path}.${randomUUID()}.tmp`): void => {
   throughTmp(tmp, () => {
@@ -61,8 +71,7 @@ export const replaceFileDurable = (path: string, data: string, mode: number, tmp
     } finally { closeSync(fd); }
     renameSync(tmp, path);
   });
-  const dir = openSync(dirname(path), "r");
-  try { fsyncSync(dir); } finally { closeSync(dir); }
+  syncDir(dirname(path));
 };
 
 /** Appends `data` to `path` (created with `mode`, even when `data` is empty) and fsyncs it before returning. */

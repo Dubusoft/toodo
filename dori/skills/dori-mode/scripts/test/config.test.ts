@@ -52,6 +52,26 @@ test("path defaults and toodo-server token files follow the Toodo root: a root w
   expect(builtInTunables(home).toodoWriter.tokenFile).toBe(join(root, "data", "mcp-token"));
 });
 
+test("Dori reaches the server its release install records: install.json's address and data directory win over the defaults", () => {
+  const home = join(state.dir, "recorded-home");
+  const config = join(home, ".config");
+  const saved = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = config;
+  try {
+    const record = { manager: "task", listen: "0.0.0.0:47716", dataDir: join(home, "qa-data"), lib: join(home, "lib") };
+    mkdirSync(join(config, "toodo"), { recursive: true });
+    writeFileSync(join(config, "toodo", "install.json"), JSON.stringify(record));
+    const tunables = builtInTunables(home);
+    expect(tunables.toodoEvents).toMatchObject({ url: "http://127.0.0.1:47716", tokenFile: join(home, "qa-data", "web-token") });
+    expect(tunables.toodoWriter).toEqual({ url: "http://127.0.0.1:47716", tokenFile: join(home, "qa-data", "mcp-token") });
+    writeFileSync(join(config, "toodo", "install.json"), "{ not json");
+    expect(builtInTunables(home).toodoWriter.url).toBe("http://127.0.0.1:47616");
+  } finally {
+    if (saved === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = saved;
+  }
+});
+
 test("leadDiet is built in: a leadDiet key in the file is ignored", async () => {
   const path = join(state.dir, "diet.json");
   await Bun.write(path, JSON.stringify({ leadDiet: false }));

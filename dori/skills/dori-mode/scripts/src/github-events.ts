@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 
 import type { FlowDeps } from "./done-flow.ts";
+import { syncDir } from "./durable-write.ts";
 import type { LaneOps } from "./lane-ops.ts";
 import type { Lane } from "./registry.ts";
 import { Repos } from "./repos.ts";
@@ -581,8 +582,7 @@ export const retireGithubFile = (stateDir: string): void => {
   const pre = join(stateDir, PRE_SQLITE_GITHUB_FILE);
   renameSync(path, pre);
   chmodSync(pre, 0o400);
-  const dir = openSync(stateDir, "r");
-  try { fsyncSync(dir); } finally { closeSync(dir); }
+  syncDir(stateDir);
 };
 
 const runsIdentity = (cache: Readonly<Record<string, Cached>>, sha: string): readonly string[] =>

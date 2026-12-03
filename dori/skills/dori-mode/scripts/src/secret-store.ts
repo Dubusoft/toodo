@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { resolveToodoHome } from "../../../../../server/src/home/root.ts";
 import { replaceFileDurable } from "./durable-write.ts";
+import { currentUserSid, evaluateSddl, readSddl } from "./runner/win-acl.ts";
 import { run, type Runner } from "./run.ts";
 import { SECRET_NAME } from "./secret-name.ts";
 
@@ -135,7 +136,13 @@ export class SecretStore {
     if (value === "") throw new SecretStoreError("SECRET_VALUE_EMPTY", `SECRET_VALUE_EMPTY: secret ${name} has an empty value`);
   }
 
+  /** POSIX: mode 0700. Windows, where the mode bits say nothing: owned by the user, reachable only by the user, SYSTEM and Administrators. */
   private checkDirMode(): void {
+    if (process.platform === "win32") {
+      const verdict = evaluateSddl(readSddl(this.dir).sddl, currentUserSid());
+      if (verdict) throw new SecretStoreError("SECRET_DIR_UNSAFE", `SECRET_DIR_UNSAFE: ${this.dir} is reachable by others (${verdict.detail}); allow only your user, SYSTEM and Administrators`);
+      return;
+    }
     if ((statSync(this.dir).mode & 0o077) !== 0) throw new SecretStoreError("SECRET_DIR_UNSAFE", `SECRET_DIR_UNSAFE: ${this.dir} is accessible to group or others; fix it with chmod 700`);
   }
 

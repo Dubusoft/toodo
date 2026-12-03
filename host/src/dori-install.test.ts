@@ -10,7 +10,8 @@ describe("bun's release asset", () => {
     expect(bunAsset("linux", "x64", false)).toBe("bun-linux-x64-baseline");
     expect(bunAsset("linux", "arm64", true)).toBe("bun-linux-aarch64-musl");
     expect(bunAsset("linux", "x64", true)).toBe("bun-linux-x64-musl-baseline");
-    expect(() => bunAsset("win32", "x64", false)).toThrow("Dori runs on Linux and macOS");
+    expect(bunAsset("win32", "x64", false)).toBe("bun-windows-x64-baseline");
+    expect(() => bunAsset("win32", "arm64", false)).toThrow("Dori runs on Windows on x64 only");
   });
 });
 

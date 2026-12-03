@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { bytes, checkLaneFilesBody, compare, FILE_LIMITS, hash, invalidFiles, LaneFileError, limit, MARKER, portableComponent, portablePath, treeDigest, validateFileKey, validateLaneTree } from "./lane-file-contract.ts";
 import type { Lane } from "./registry.ts";
 import { acquireStateLock, StateLockError } from "./state-lock.ts";
+import { syncDir } from "./durable-write.ts";
 import { saveJsonFile } from "./store.ts";
 import type { LaneBriefFiles, LaneFile, LaneFileReceipt, LaneFileRun, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { currentUserSid, evaluateSddl, readSddl } from "./runner/win-acl.ts";
@@ -383,11 +384,6 @@ const privateDirectory = (path: string, key: string): void => {
   safeDirectory(path, key, true);
   if (!existed) protectLaneCollectionDirectory(path);
   if (!ownerSafe(path, lstatSync(path))) throw unsafeDestination(key, path);
-};
-const syncDir = (path: string): void => {
-  if (process.platform === "win32") return;
-  const fd = openSync(path, "r");
-  try { fsyncSync(fd); } finally { closeSync(fd); }
 };
 const receiptAt = (path: string, key: string): Receipt | undefined => {
   const st = absent(path);

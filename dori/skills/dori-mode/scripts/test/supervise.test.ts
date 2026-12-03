@@ -10,7 +10,7 @@ import { leadPermissionArgs, plainShell, UNCONFIRMED_LIMIT } from "../src/lead-p
 import { SOFT_RELEASE_GRACE_MS, SOFT_SESSION_SETTLE_MS } from "../src/lead-soft-restart.ts";
 import { acquireSupervisor } from "../src/supervise-loop.ts";
 import { applyConfigPatch, configReloader } from "../src/config-watch.ts";
-import { childWork } from "../src/supervise-lead-lifecycle.ts";
+import { childWork, leadLaunchLine } from "../src/supervise-lead-lifecycle.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 import { Waits } from "../src/waits.ts";
 import { pendingLeadRestart, requestLeadRestart } from "../src/lead-restart.ts";
@@ -1724,7 +1724,7 @@ test.each([true, false])("leadDiet=%s: the lead launch carries the slim omo flag
   expect(command.includes("--no-skills")).toBe(leadDiet);
   expect(command.includes("--exclude-tools")).toBe(leadDiet);
   expect(command.includes(list)).toBe(leadDiet);
-  if (leadDiet) expect(command).toMatch(/DORI_SUPERVISED=1 '?SENPI_PROMPT_SURFACE=chat'? .*'?--approve'? '?--no-skills'? '?--exclude-tools'? \S+ '?--model'?/);
+  if (leadDiet) expect(command).toMatch(/DORI_SUPERVISED=1 DO_NOT_TRACK=1 '?SENPI_PROMPT_SURFACE=chat'? .*'?--approve'? '?--no-skills'? '?--exclude-tools'? \S+ '?--model'?/);
   const lane = defaultConfig().agentCommand.join(" ");
   expect(lane).not.toContain("--no-skills");
   expect(lane).not.toContain("--exclude-tools");
@@ -2168,4 +2168,23 @@ test("an owner-only event is no longer posted: it is journaled for the lead, and
   expect(journal(f).outbox ?? []).toEqual([]);
   expect(logged.filter((line) => line.includes("owner-only:x"))).toEqual(["OWNER_ANNOUNCE_DROPPED owner-only:x: owner-only events are no longer posted"]);
   expect(journal(f).events.map((event: { id: string }) => event.id)).toEqual(["custom"]);
+});
+
+test("the lead launch line keeps cwd, variables and argument boundaries: cd && env in a POSIX shell, an encoded PowerShell script on Windows", () => {
+  const argv = ["omo", "--session-id", "s-1", "--exclude-tools", "a,b", "@C:\\Users\\qa\\prompt one.md"];
+  expect(leadLaunchLine("linux", "/home/ana/lead dir", ["DORI_SUPERVISED=1"], argv.slice(0, 3)))
+    .toBe("cd '/home/ana/lead dir' && env DORI_SUPERVISED=1 omo --session-id s-1");
+  const line = leadLaunchLine("win32", "C:\\Users\\qa\\lead", ["DORI_SUPERVISED=1", "SENPI_PROMPT_SURFACE=chat"], argv);
+  const [command, encoded] = line.split(" -EncodedCommand ");
+  expect(command).toBe("powershell -NoLogo");
+  expect(Buffer.from(encoded ?? "", "base64").toString("utf16le")).toBe([
+    "$env:DORI_SUPERVISED='1'", "$env:SENPI_PROMPT_SURFACE='chat'", "$env:PSExecutionPolicyPreference='Bypass'",
+    "Set-Location -LiteralPath 'C:\\Users\\qa\\lead'",
+    "& 'omo' '--session-id' 's-1' '--exclude-tools' 'a,b' '@C:\\Users\\qa\\prompt one.md'", "exit $LASTEXITCODE",
+  ].join("; "));
+});
+
+test("omo names a session directory after the cwd with each separator and drive colon a dash, on POSIX and Windows alike", () => {
+  expect(sessionDirFor("/s", "/home/ana/lead")).toBe(join("/s", "--home-ana-lead--"));
+  expect(sessionDirFor("/s", "C:\\Users\\qa\\.toodo\\lead")).toBe(join("/s", "--C--Users-qa-.toodo-lead--"));
 });

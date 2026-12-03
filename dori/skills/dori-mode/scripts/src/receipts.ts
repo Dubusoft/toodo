@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 
-import { replaceFileDurable } from "./durable-write.ts";
+import { replaceFileDurable, syncDir } from "./durable-write.ts";
 
 /** Receipt files written by `publishReceipt`: `<prefix>-<uuid>.json`, the prefix a time or an id. */
 const RECEIPT_FILE = /^\d+-[\w-]+\.json$/;
@@ -22,8 +22,7 @@ export const publishReceipt = (stateDir: string, subdir: string, prefix: string 
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${prefix}-${randomUUID()}.json`);
   writeDurable(path, JSON.stringify(payload));
-  const parent = openSync(stateDir, "r");
-  try { fsyncSync(parent); } finally { closeSync(parent); }
+  syncDir(stateDir);
   return path;
 };
 

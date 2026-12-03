@@ -70,7 +70,19 @@ const warn = (id: string, detail: string, fix: string): Check => ({ id, level: "
 const fail = (id: string, detail: string, fix: string): Check => ({ id, level: "FAIL", detail, fix });
 
 const T = { timeoutMs: 5_000 };
-const restart = (d: DoctorDeps): string => `systemctl --user restart ${d.unit ?? SUPERVISOR_UNIT}`;
+/** A Windows lead host runs the supervisor in the release's logon task \toodo\toodo-server, not in a systemd unit. */
+const windowsHost = (d: Pick<DoctorDeps, "platform">): boolean => (d.platform ?? process.platform) === "win32";
+const restart = (d: DoctorDeps): string => (windowsHost(d) ? "toodo restart" : `systemctl --user restart ${d.unit ?? SUPERVISOR_UNIT}`);
+const startHc = (d: DoctorDeps): string => (windowsHost(d) ? "hc server start" : `systemctl --user start ${HC_CORE_UNIT} (or hc server start)`);
+const WINDOWS_TASK = "\\toodo\\toodo-server";
+
+/** The logon task that runs Toodo, and with it the supervisor, on a Windows lead host. */
+const windowsTask = async (d: DoctorDeps): Promise<Check[]> => {
+  const r = await d.run(["schtasks.exe", "/Query", "/TN", WINDOWS_TASK, "/FO", "CSV", "/NH"], T);
+  const status = r.code === 0 ? r.out.trim().split("\n")[0]?.split(",")[2]?.replace(/"/g, "") : undefined;
+  if (!status) return [fail("logon task toodo-server", `${WINDOWS_TASK} is not registered`, "toodo init")];
+  return [ok("logon task toodo-server", `${WINDOWS_TASK} ${status} (it runs at each sign-in to Windows)`)];
+};
 const LEAD_WAKE_WARNING_THRESHOLD = 20;
 
 /**
@@ -78,6 +90,7 @@ const LEAD_WAKE_WARNING_THRESHOLD = 20;
  * core to hc's own transient units, so enabled is OK whatever its active state.
  */
 const units = async (d: DoctorDeps): Promise<Check[]> => {
+  if (windowsHost(d)) return windowsTask(d);
   const checks: Check[] = [];
   const states = await Promise.all(hostServices(d.unit).map((name) => unitState(d.run, name)));
   const [legacy, procs] = await Promise.all([unitState(d.run, LEGACY_PRESENCE), d.run(["pgrep", "-f", "(dori|cli\\.ts) presence"], T)]);
@@ -369,16 +382,16 @@ const hc = async (d: DoctorDeps): Promise<Check[]> => {
     const terminals = await listPanes(d.run);
     return [ok("hc", `hc ${version}`), ok("hc core", `reachable, ${terminals.length} terminal${terminals.length === 1 ? "" : "s"}`)];
   } catch (e) {
-    return [ok("hc", `hc ${version}`), fail("hc core", `not reachable: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`, `systemctl --user start ${HC_CORE_UNIT} (or hc server start)`)];
+    return [ok("hc", `hc ${version}`), fail("hc core", `not reachable: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`, startHc(d))];
   }
 };
 
 const paths = async (d: DoctorDeps): Promise<Check[]> => {
-  const wd = await d.run(["systemctl", "--user", "show", d.unit ?? SUPERVISOR_UNIT, "--property=WorkingDirectory", "--value"], T);
+  const wd = windowsHost(d) ? { code: 0, out: "" } : await d.run(["systemctl", "--user", "show", d.unit ?? SUPERVISOR_UNIT, "--property=WorkingDirectory", "--value"], T);
   const dir = wd.out.trim();
   const checks: Check[] = [];
-  // The release's toodo.service uses systemd's default directory, unlike the standalone supervisor.
-  if (dir || d.unit !== HOST_UNIT) {
+  // The release's toodo.service uses systemd's default directory, unlike the standalone supervisor; a Windows host has no unit.
+  if (!windowsHost(d) && (dir || d.unit !== HOST_UNIT)) {
     if (wd.code !== 0 || !dir) checks.push(fail("supervisor WorkingDirectory", "unit has no WorkingDirectory (status 200/CHDIR)", "dori setup --autostart"));
     else checks.push(d.exists(dir) ? ok("supervisor WorkingDirectory", dir) : fail("supervisor WorkingDirectory", `${dir} does not exist`, `mkdir -p ${dir}`));
   }
@@ -411,7 +424,7 @@ const managedPanes = async (d: DoctorDeps): Promise<Check[]> => {
   try {
     checks.push((await paneRow(d.run, c.leadPane)) !== undefined ? ok("leadPane", `${c.leadPane} exists in hc`) : fail("leadPane", `${c.leadPane} is not an hc terminal any more`, "dori lead-restart"));
   } catch {
-    checks.push(fail("leadPane", "cannot list hc terminals", `systemctl --user start ${HC_CORE_UNIT} (or hc server start)`));
+    checks.push(fail("leadPane", "cannot list hc terminals", startHc(d)));
   }
   return checks;
 };
@@ -758,7 +771,7 @@ export const renderDoctor = (checks: readonly Check[]): string => {
 
 /** A release owns the supervisor even before init starts its service, or when that service is stopped. */
 export const doctorSupervisorUnit = async (run: Runner, sourceRoot: string, exists = existsSync): Promise<string> =>
-  basename(sourceRoot) === "dori-src" && exists(join(sourceRoot, "..", "bin", "toodo")) ? HOST_UNIT : supervisorUnit(run);
+  basename(sourceRoot) === "dori-src" && ["toodo", "toodo.exe"].some((exe) => exists(join(sourceRoot, "..", "bin", exe))) ? HOST_UNIT : supervisorUnit(run);
 
 export const realDoctorDeps = async (): Promise<DoctorDeps> => {
   const path = configPath();

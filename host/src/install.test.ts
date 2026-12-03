@@ -56,14 +56,15 @@ const doriDeps = (answer: (argv: readonly string[]) => { code: number; out: stri
   return {
     ...d,
     env: { HOME: home, PATH: "/usr/bin:/bin" },
-    run: async (argv) => {
+    run: async (argv, env) => {
       ran.push([...argv]);
+      if (env?.PATH !== undefined) ran.push([`PATH=${env.PATH}`]);
       const answered = answer(argv);
       if (answered) return answered;
       if (argv[0] === "git") return { code: 0, out: "git version 2.50.0" };
       if (argv[0] === bun && argv[1] === "--version") return { code: 0, out: `${Bun.version}\n` };
       if (argv[0] === bun && argv[1] === "install") return { code: 0, out: "" };
-      if (argv[0] === "env" && argv[2] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nFAIL hc-session: no hc server answers\n     fix: hc server start\nWARN memory: 1 stale entry\n     fix: dori memory prune\nDOCTOR ok=40 warn=2 fail=1\n" };
+      if (argv[0] === bun && argv.at(-2) === "setup") return { code: 0, out: "OK   bun: 1.4.4\nFAIL hc-session: no hc server answers\n     fix: hc server start\nWARN memory: 1 stale entry\n     fix: dori memory prune\nDOCTOR ok=40 warn=2 fail=1\n" };
       if (argv[0] === join(home, ".local", "bin", "hc")) return { code: 0, out: `hc ${HC_VERSION}\n` };
       if (argv[0] === join(home, ".local", "bin", "omo")) return { code: 0, out: `omo ${OMO_VERSION} (engine: senpi)\n` };
       return { code: 1, out: `unexpected ${argv.join(" ")}` };
@@ -169,27 +170,6 @@ describe("init", () => {
     expect(lines.some((line) => line.includes(PLAIN_HTTP_WARNING))).toBe(true);
   });
 
-  const doriTokensWarning = (line: string) => line.startsWith("toodo: Dori talks to the server");
-
-  test("warns that Dori reads its tokens in the old default directory when the data directory is another one", async () => {
-    const lines: string[] = [];
-    const d = doriDeps(() => undefined, lines, []);
-    expect(await init(d, ["--no-service", "--no-mcp", "--port", "47616", "--data-dir", join(home, "data")])).toBe(0);
-    expect(lines.find(doriTokensWarning)).toContain(`the tokens in ${join(home, ".local", "share", "toodo-server")};`);
-  });
-
-  test("does not warn when the data directory is the data/ of a root with the layout marker", async () => {
-    const lines: string[] = [];
-    const d = doriDeps(() => undefined, lines, []);
-    const data = join(home, ".toodo", "data");
-    mkdirSync(data, { recursive: true });
-    writeFileSync(join(home, ".toodo", ".layout"), "");
-    const fetch = d.fetch;
-    const unified: Deps = { ...d, fetch: async (input, init) => (existsSync(join(data, "server.pid")) ? new Response("", { status: String(input).includes("/api/") ? 401 : 200 }) : fetch(input, init)) };
-    expect(await init(unified, ["--no-service", "--no-mcp", "--port", "47616", "--data-dir", data])).toBe(0);
-    expect(lines.some(doriTokensWarning)).toBe(false);
-  });
-
   test("a fresh server's setup code heads the numbered next steps, and the MCP commands follow under their own heading", async () => {
     const lines: string[] = [];
     const d = doriDeps(() => undefined, lines, []);
@@ -217,7 +197,8 @@ describe("init with Dori", () => {
     expect(readInstall(p)?.dori).toEqual({ bun, path: `${join(home, ".local", "lib", "toodo-bun", "bin")}:${join(home, ".local", "bin")}:/usr/bin:/bin` });
     expect(ran).toContainEqual([bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"]);
     expect(ran.some((argv) => argv[0] === "sh")).toBe(false);
-    expect(ran).toContainEqual(["env", `PATH=${readInstall(p)?.dori?.path}`, bun, join(scripts, "src", "cli.ts"), "setup", "--yes"]);
+    const setup = ran.findIndex((argv) => argv.join(" ") === [bun, join(scripts, "src", "cli.ts"), "setup", "--yes"].join(" "));
+    expect(ran[setup + 1]).toEqual([`PATH=${readInstall(p)?.dori?.path}`]);
     expect(lines).toContain("Dori's checks: ok=40 warn=2 fail=1 (run dori doctor for each one and its fix)");
     const checks = lines.indexOf("Dori's checks: ok=40 warn=2 fail=1 (run dori doctor for each one and its fix)");
     expect(lines.slice(checks + 1, checks + 3)).toEqual(["  FAIL hc-session: no hc server answers", "       fix: hc server start"]);
