@@ -184,7 +184,7 @@ export class RunnerLanes {
   private outsideRules(cwd: string): string {
     const paths = runnerPaths();
     const { policy } = this.deps;
-    const dirs = [cwd, this.deps.runnerDir, policy.reposRoot, effectiveWorktreeRoot(policy), tmpdir(), paths.join(homedir(), ".omo")];
+    const dirs = [cwd, this.deps.runnerDir, policy.reposRoot ?? policy.sandboxReposRoot, effectiveWorktreeRoot(policy), tmpdir(), paths.join(homedir(), ".omo")];
     return outsideDenyRules(dirs.filter((dir): dir is string => dir !== undefined), paths.join);
   }
 
@@ -468,7 +468,9 @@ export class RunnerLanes {
         sandboxPrefix: undefined,
       };
     }
-    const worktreeRoot = effectiveWorktreeRoot(this.deps.policy);
+    const { policy } = this.deps;
+    const reposRoot = policy.reposRoot ?? policy.sandboxReposRoot;
+    const worktreeRoot = effectiveWorktreeRoot(policy);
     const env = [
       // omo 5.1.84+ asks a first-run telemetry consent question on screen; a lane cannot answer it (and a sandboxed
       // lane may not keep the answer), so every lane starts opted out and never stops at that dialog.
@@ -480,7 +482,7 @@ export class RunnerLanes {
       // A review lane writes no worktree, repo or grant: it gets the review profile and none of the rw roots below.
       ...(review ? [`LANE_SANDBOX_PROFILE=${REVIEW_PROFILE}`] : []),
       // Where a lane started without --cwd makes its worktree; the macOS lane-sandbox makes them writable.
-      ...(!review && this.deps.policy.reposRoot !== undefined ? [`LANE_SANDBOX_REPOS=${quote(this.deps.policy.reposRoot)}`] : []),
+      ...(!review && reposRoot !== undefined ? [`LANE_SANDBOX_REPOS=${quote(reposRoot)}`] : []),
       ...(!review && worktreeRoot !== undefined ? [`LANE_SANDBOX_WORKTREES=${quote(worktreeRoot)}`] : []),
       // The lane's runner-config grants: the wrapper binds these on top of its own, under its hide list.
       ...(!review && granted?.write.length ? [`LANE_SANDBOX_RW=${quote(granted.write.join(":"))}`] : []),

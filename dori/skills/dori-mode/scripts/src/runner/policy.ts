@@ -43,6 +43,8 @@ export type RunnerPolicy = {
   readonly detectWorkspaces?: boolean;
   /** Every checkout directly under it is a declared repo, keyed by its origin (absolute, `~` expanded; workspaces.ts). Added to allowedRoots automatically. */
   readonly reposRoot?: string;
+  /** The derived local policy's sandbox-only repos root; it does not declare placement ownership. */
+  readonly sandboxReposRoot?: string;
   /** Where this host's lane worktrees live (absolute, `~` expanded); absent: `<reposRoot>/worktrees` (effectiveWorktreeRoot). Added to allowedRoots automatically. */
   readonly worktreeRoot?: string;
   /**

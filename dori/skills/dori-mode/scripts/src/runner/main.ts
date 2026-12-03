@@ -49,7 +49,7 @@ import { defaultRunnerDir, ENROLL_DIR_UNSAFE_EXIT, holdServeLock, runStartupChec
 import { probe, startHealth } from "./health.ts";
 import { observeHost } from "./observe.ts";
 import { Outbox, OUTBOX_MAINTENANCE_MS, outboxMaintenance } from "./outbox.ts";
-import { POLICY_FILE } from "./policy.ts";
+import { effectiveWorktreeRoot, POLICY_FILE } from "./policy.ts";
 import { commandDispatcher, type DispatchDeps, LOCAL_RUNNER, loadIdentity, parseEnrollInput, realEvery, serveRunner, trackedConnector } from "./serve.ts";
 import { RunnerState } from "./state.ts";
 import { connectUnix, controlSocketPath } from "./unix-transport.ts";
@@ -91,6 +91,7 @@ const probeMain = async (json: boolean): Promise<number> => {
  */
 export const runnerEffects = (deps: {
   readonly lanes: RunnerLanes; readonly guard: Pick<RunnerGuard, "killLanes">; readonly run: Runner;
+  readonly worktreeRoot?: () => string | undefined;
   /** Where wait.result and job.result go; a caller that never receives those commands may omit it. */
   readonly publish?: ConstructorParameters<typeof RunnerLanes>[0]["publish"];
   /** Runs tool.job, tool.answer and tool.cancel; a caller that never receives those commands may omit it. */
@@ -119,7 +120,7 @@ export const runnerEffects = (deps: {
   "lane.resume": async (command) => deps.lanes.resume(command.body.key),
   "lane.notify": async (command) => deps.lanes.notify(command.body),
   "lane.attach": async (command) => deps.lanes.attach(command.body),
-  "lane.git": async (command) => laneGitEffect(deps.run, command.body),
+  "lane.git": async (command) => laneGitEffect(deps.run, command.body, deps.worktreeRoot?.()),
   "lane.recover": async (command) => {
     if (command.body.files) checkLaneFilesBody(command.body.key, command.body);
     return deps.lanes.recover(command.body.key, command.body.session, command.body.briefText, command.body.files);
@@ -285,7 +286,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       state, policy, realpath: realpathSync, runnerDir, log,
       publish: (body) => { client?.publish("cmd.result", body); },
       effects: runnerEffects({
-        lanes: runnerLanes, guard, run, publish, toolJobs,
+        lanes: runnerLanes, guard, run, publish, toolJobs, worktreeRoot: () => effectiveWorktreeRoot(policy),
         // A worker's service starts bin/dori.js again once this process exits, so the new bundle runs after the last part.
         ...(remote ? {
           upgrade: (part: Omit<SupervisorCommandBodies["runner.upgrade"], "cmdId">) => {

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
 import { laneOps } from "../src/lane-ops.ts";
+import { prepareLeadLaneBrief } from "../src/launch.ts";
+import type { Lane } from "../src/registry.ts";
 import type { Ran } from "../src/run.ts";
 import { RunnerCalls, type RunnerCall } from "../src/runner/call.ts";
 import { manualAgentArgv } from "../src/runner/lane-launch.ts";
@@ -13,7 +15,7 @@ import { checkCommand, POLICY_FILE } from "../src/runner/policy.ts";
 import { queryWebTerminal } from "../src/runner/queries.ts";
 import { workspaceReport } from "../src/runner/workspaces.ts";
 import { hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
-import { fakeClock } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
 
@@ -51,6 +53,38 @@ test("the local runner's hello reports config.worktreeRoot as its worktree root"
   expect(report.worktreeRoot).toBe(join(home, "wt"));
   expect(workspaceReport(localPolicy({ ...defaultConfig(home), leadCwd: join(home, "dori"), worktreeRoot: "" }, { home, tmp: home }), { realpath: realpathSync, log: () => {}, os: "linux" }))
     .not.toHaveProperty("worktreeRoot");
+});
+
+test("a sandboxed local autopilot launch gets a worktree path and can write repo Git metadata before the runner reports a root", async () => {
+  const home = scratch(), root = join(home, ".toodo");
+  mkdirSync(root);
+  writeFileSync(join(root, ".layout"), "");
+  const cfg = defaultConfig(home), clock = fakeClock(0);
+  const key = "ap-1", cwd = join(cfg.worktreeRoot, `app-${key}`);
+  const runnerDir = join(root, "runner"), repos = join(root, "repos"), brief = join(cfg.stateDir, "brief.md");
+  for (const dir of [cfg.stateDir, cwd, runnerDir, join(repos, "app", ".git")]) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(brief, "Work on acme/app.");
+  const lane: Lane = { key, cwd, brief, done: 'command ["true"]', thread: "none", title: "app", openedAt: new Date(0).toISOString(), sandbox: true };
+  const deps = { ...depsFor(newWorld(), clock, cfg.stateDir, cfg), runnerWorktreeRoot: () => undefined };
+  const prepared = await prepareLeadLaneBrief(deps, lane, FILES.run.id);
+  expect(prepared.briefText).toContain(`Create every git worktree this lane needs under ${cfg.worktreeRoot}, as ${cfg.worktreeRoot}/<repo name>-${key}`);
+  expect((await prepareLeadLaneBrief(deps, { ...lane, machine: "worker" }, FILES.run.id)).briefText).not.toContain("Create every git worktree");
+
+  const policy = localPolicy(cfg, { home, tmp: home });
+  expect(policy.reposRoot).toBeUndefined();
+  const calls: string[][] = [], world = newHcWorld();
+  const lanes = new RunnerLanes({
+    runnerDir, clock, policy, token: () => "tok", publish: () => {}, startup: async () => ({ verdict: "ok", detail: "ready" }),
+    run: async (argv) => {
+      calls.push([...argv]);
+      return hcAnswer(world, argv) ?? { code: 0, out: "DORI_LANE_FILES=1\n", err: "" };
+    },
+  });
+  await lanes.start({
+    cmdId: `lane-start:${key}:1`, key, cwd, done: lane.done, thread: lane.thread, ...prepared, agentProfile: "sandboxed",
+    mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0,
+  });
+  expect(launchLines(calls)[0]).toContain(` LANE_SANDBOX_REPOS=${repos} LANE_SANDBOX_WORKTREES=${cfg.worktreeRoot};`);
 });
 
 test("acceptance: a local RunnerLanes over localPolicy(cfg) starts a lane with the sandboxed profile; the policy admits the cwd and refuses one outside the roots", async () => {

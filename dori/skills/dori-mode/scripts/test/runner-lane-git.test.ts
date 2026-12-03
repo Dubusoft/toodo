@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { closedWorktreeSweep } from "../src/closed-cleanup.ts";
+import type { Lane } from "../src/registry.ts";
 import { type Ran, run as realRun, type Runner } from "../src/run.ts";
 import {
-  branchPresence, capOutput, discoverWorktrees, GIT_OUTPUT_CAP, gitFacts, gitOpArgv, LaneGitError, laneGit, laneGitEffect, listWorktrees, worktreeState,
+  branchPresence, capOutput, discoverWorktrees, GIT_OUTPUT_CAP, gitFacts, gitOpArgv, LANE_GIT_REFUSED, LaneGitError, laneGit, laneGitEffect, listWorktrees, worktreeState,
 } from "../src/runner/lane-git.ts";
+import { SQLITE_FILE, SqliteStore } from "../src/store.ts";
+import { depsFor, fakeClock, newWorld } from "./fakes.ts";
 
 test("leftover-remove deletes a directory holding only omo's files (or nothing) and refuses, deleting nothing, one holding anything else", async () => {
   const base = mkdtempSync(join(tmpdir(), "leftover-"));
@@ -177,6 +181,106 @@ const realGit = async (...args: string[]): Promise<string> => {
   return r.out.trim();
 };
 
+const withLaneClone = async (fn: (fixture: { dir: string; root: string; path: string; origin: string }) => Promise<void>) => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "lane-git-clone-"));
+  try {
+    const root = join(dir, "worktrees");
+    const origin = join(dir, "origin");
+    const path = join(root, "app-k");
+    await realGit("init", "-q", "-b", "main", origin);
+    writeFileSync(join(origin, "a"), "pushed");
+    await realGit("-C", origin, "add", "a");
+    await realGit("-C", origin, "commit", "-qm", "initial");
+    mkdirSync(root);
+    await realGit("clone", "-q", origin, path);
+    await fn({ dir, root, path, origin });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+const removeOwn = (path: string) => ({ key: "k", op: "worktree-remove" as const, root: path, path });
+
+test("the closed sweep removes a clean standalone lane clone and emits only WORKTREE_CLEANED", async () => {
+  await withLaneClone(async ({ dir, root, path, origin }) => {
+    // Containment, not an exact tip or an upstream, is enough.
+    await realGit("-C", origin, "commit", "-qm", "remote advance", "--allow-empty");
+    await realGit("-C", path, "fetch", "-q");
+    await realGit("-C", path, "checkout", "-q", "--detach", "HEAD");
+    new SqliteStore(join(dir, SQLITE_FILE), { create: true }).close();
+    const now = new Date().toISOString();
+    const lane: Lane = { key: "k", title: "clone", thread: "none", pane: "w:p1", brief: "/b.md", done: "", openedAt: now, closedAt: now, cwd: path };
+    const base = depsFor(newWorld(), fakeClock(Date.parse(now)), dir, { leadCwd: origin, worktreeRoot: root });
+    const removals: Ran[] = [];
+    const deps = {
+      ...base, runnerWorktreeRoot: () => root,
+      ops: {
+        ...base.ops,
+        exists: async (_machine, paths) => paths.map(existsSync),
+        inspect: async (lane, input) => ({
+          status: "missing",
+          cwd: path,
+          cwdExists: existsSync(path),
+          git: await gitFacts(realRun, { key: lane.key, cwd: input.cwd }),
+        }),
+        git: async (_lane, body) => {
+          expect(body).toEqual({ op: "worktree-remove", root: path, path });
+          const { result } = await laneGitEffect(realRun, { key: lane.key, ...body }, root);
+          removals.push(result);
+          return result;
+        },
+      } satisfies typeof base.ops,
+    };
+    expect(await closedWorktreeSweep(deps, lane)).toEqual([`WORKTREE_CLEANED k ${path}`]);
+    expect(removals).toEqual([{ code: 0, out: "", err: "" }]);
+    expect(existsSync(path)).toBe(false);
+    expect(await closedWorktreeSweep(deps, lane)).toEqual([]);
+  });
+}, 30_000);
+
+for (const [why, prepare] of [
+  ["dirty", async (path: string) => { writeFileSync(join(path, "a"), "local changes"); }],
+  ["untracked", async (path: string) => {
+    await realGit("-C", path, "config", "status.showUntrackedFiles", "no");
+    writeFileSync(join(path, "new"), "local work");
+  }],
+  ["unpushed", async (path: string) => { await realGit("-C", path, "commit", "-qm", "local only", "--allow-empty"); }],
+  ["linked worktree registered", async (path: string, dir: string) => {
+    await realGit("-C", path, "worktree", "add", "-q", "--detach", join(dir, "linked"));
+  }],
+] as const) {
+  test(`worktree-remove keeps a lane clone with ${why} state`, async () => {
+    await withLaneClone(async ({ dir, root, path }) => {
+      await prepare(path, dir);
+      const result = await laneGit(realRun, removeOwn(path), root);
+      expect(result.code).toBe(1);
+      expect(result.err).toStartWith(LANE_GIT_REFUSED);
+      expect(existsSync(join(path, ".git"))).toBe(true);
+    });
+  }, 30_000);
+}
+
+test("worktree-remove keeps a clone outside or equal to the worktree root, through a symlink, or with no configured root", async () => {
+  await withLaneClone(async ({ dir, root, path, origin }) => {
+    const outside = join(dir, "worktrees-sibling");
+    await realGit("clone", "-q", origin, outside);
+    const link = join(root, "link");
+    symlinkSync(path, link, "dir");
+    const escape = join(root, "escape");
+    symlinkSync(dir, escape, "dir");
+    for (const [target, allowed] of [[outside, root], [path, path], [link, root], [join(escape, "worktrees-sibling"), root]] as const) {
+      const result = await laneGit(realRun, removeOwn(target), allowed);
+      expect(result.code).toBe(1);
+      expect(result.err).toStartWith(LANE_GIT_REFUSED);
+      expect(existsSync(join(target, ".git"))).toBe(true);
+    }
+    const noRoot = await laneGit(realRun, removeOwn(path));
+    expect(noRoot.code).not.toBe(0);
+    expect(noRoot.err).toContain("main working tree");
+    expect(existsSync(join(path, ".git"))).toBe(true);
+  });
+}, 30_000);
+
 /** A bare origin holding main and feat-x, and a seed clone that pushed them; `holder` makes `repo` (a checkout with feat-x checked out somewhere). */
 const heldBranch = async (holder: (dir: string, origin: string, repo: string) => Promise<string>) => {
   const dir = mkdtempSync(join(tmpdir(), "lane-git-held-"));
@@ -241,7 +345,7 @@ test("omo's config migration and its backups alone leave a worktree clean and re
       return wt;
     };
     const dirty = async (wt: string) => (await worktreeState(realRun, { path: wt }, existsSync)).dirty;
-    const remove = (wt: string) => laneGit(realRun, { key: "k", op: "worktree-remove", root: repo, path: wt });
+    const remove = (wt: string) => laneGit(realRun, { key: "k", op: "worktree-remove", root: repo, path: wt }, dir);
 
     const noise = await worktree("noise");
     expect(await dirty(noise)).toBe(false);
