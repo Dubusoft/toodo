@@ -564,6 +564,18 @@ service worker and the install offer. The page's origin is the bundle, not a Too
 the shell must build with `VITE_TOODO_RELAY` or otherwise provide the server
 (`src/web/server.ts`); `src/platform/server-compat.ts` checks the server's version.
 
+#### Mobile shell (Capacitor)
+
+`mobile/` is the Capacitor 8.6 project (`appId` `com.dubusoft.toodo`) with its `ios/` (Swift
+Package Manager) and `android/` platforms and the official App, Network, Browser, and Push
+Notifications plugins. Its `webDir` is `../dist-web` and it has no `server.url`: the UI is
+always the bundled build. In `mobile/`, `npm run build:web+sync` runs `build:shell` and
+`cap sync`; `npx cap open ios` and `npx cap open android` open Xcode and Android Studio.
+`ToodoSecureStorage` and `BarcodeScanner` are not installed yet, so the adapter reports them
+unsupported. Push needs APNs signing (the iOS target's `App.entitlements` sets
+`aps-environment`) and `android/app/google-services.json`, both supplied later; without that
+file the Android build skips the google-services plugin.
+
 ## Decisions
 
 - Toodo tracks; it doesn't execute. Worktrees, branches, agents, pull requests, CI, and

@@ -99,4 +99,15 @@ describe("capacitor platform", () => {
     expect(network.mock.calls).toEqual([[false], [true]]);
     await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
   });
+
+  it("takes the listener handle the injected plugins return without a promise", async () => {
+    const remove = vi.fn(async () => {});
+    const App = { addListener: vi.fn(() => ({ remove })) };
+
+    const stop = createCapacitorPlatform({ Plugins: { App } }).onResume(() => {});
+    stop();
+
+    expect(App.addListener).toHaveBeenCalledWith("appStateChange", expect.any(Function));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
 });

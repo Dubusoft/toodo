@@ -1,0 +1,10 @@
+{
+  "appId": "com.dubusoft.toodo",
+  "appName": "Toodo",
+  "webDir": "../dist-web",
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}
