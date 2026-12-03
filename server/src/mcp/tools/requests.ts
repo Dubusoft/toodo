@@ -9,6 +9,7 @@ import {
   defaulted,
   f64,
   i64,
+  ignored,
   optional,
   present,
   required,
@@ -111,7 +112,8 @@ export const createTask = struct("CreateTask", {
   refs: list(string),
   autopilot: flag,
   criteria: list(criterionInput),
-  request_id: optional(string),
+  // What the Rust server's lead sent with a create; nothing reads it.
+  request_id: ignored,
 });
 
 export type CreateTask = ReturnType<typeof createTask>;
@@ -205,7 +207,8 @@ export const startTask = struct("StartTask", {
   id: required(i64),
   reason: optional(string),
   refs: list(string),
-  request_id: optional(string),
+  // What the Rust server's lead sent with a start; nothing reads it.
+  request_id: ignored,
 });
 
 export const completeTask = struct("CompleteTask", { id: required(i64), note: optional(string), refs: list(string) });

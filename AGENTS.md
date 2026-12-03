@@ -138,7 +138,7 @@ Layout:
     the reader opens only `SCHEMA_VERSION` (see **Schema Changes** below).
   - `server/src/storage/storage.ts`: `Storage`, the storage operations on one connection
     (workspaces, guidelines, tasks and their dependencies, status history, waits, notes,
-    criteria, search, related links, and commit records), each module beside its tests.
+    criteria, search, and related links), each module beside its tests.
     Failures are a `StorageError` (`errors.ts`).
   - `server/src/storage/` chat, device, push, OAuth, review, backup, and import modules:
     functions over a connection that take the time they act at. Staging a backup migrates

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { commit, expectFailure, memoryStorage, newTask, seedCommits, stored, workspace } from "./storage-fixtures.ts";
+import { expectFailure, memoryStorage, newTask, stored, workspace } from "./storage-fixtures.ts";
 
 test("Workspaces update, archive, restore, and purge with their tasks", () => {
   const storage = memoryStorage();
@@ -9,8 +9,6 @@ test("Workspaces update, archive, restore, and purge with their tasks", () => {
   const b = storage.createTask(newTask(ws, "B"));
   const keptTask = storage.createTask(newTask(kept, "Kept"));
   storage.addDependency(b.id, a.id);
-  const record = commit(a.id, "aaa", 1);
-  seedCommits(storage, [record]);
   const renamed = { ...ws, name: "Renamed", description: "Workspace notes", repository: "discord:work" };
   storage.updateWorkspace(renamed);
   expect(storage.getWorkspace(ws.id)).toEqual(renamed);
@@ -24,7 +22,6 @@ test("Workspaces update, archive, restore, and purge with their tasks", () => {
   expect(storage.archivedTasks()).toEqual([]);
   expect(storage.reviewTasks().map(({ id }) => id)).toEqual([a.id, b.id, keptTask.id]);
   expect(storage.reviewTasks()[1].dependsOn).toEqual(new Set([a.id]));
-  expect(storage.listCommitRecords(a.id)).toEqual([record]);
   expectFailure(() => storage.restoreTask(a.id), { kind: "workspace_archived", workspace: ws.id, task: a.id });
   const missing = { kind: "workspace_not_found", workspace: ws.id } as const;
   expectFailure(() => storage.archiveWorkspace(ws.id), missing);
@@ -36,7 +33,6 @@ test("Workspaces update, archive, restore, and purge with their tasks", () => {
   storage.purgeWorkspace(ws.id);
   expect(storage.reviewTasks()).toEqual([keptTask]);
   expect(storage.db.query("SELECT task_id FROM task_dependencies").all()).toEqual([]);
-  expect(storage.listCommitRecords(a.id)).toEqual([]);
   expect(storage.listTasks(kept.id)).toEqual([keptTask]);
   expectFailure(() => storage.purgeWorkspace(ws.id), missing);
 });

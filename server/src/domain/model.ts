@@ -132,30 +132,4 @@ export type LinkedIssue = {
   readonly url: string;
 };
 
-/** A merged pull request as GitHub reported it when it completed its task, kept so reviews
- * do not depend on GitHub later. */
-export type PullRequestSnapshot = {
-  readonly number: number;
-  readonly title: string;
-  readonly additions: number;
-  readonly deletions: number;
-  readonly changedFiles: number;
-  /** The commit the merge put on the base branch; with a squash merge the branch commits
-   * never reach it. */
-  readonly mergeCommitSha: string | null;
-  /** Submitted reviews by anyone but the author of the pull request. */
-  readonly reviewCount: number;
-  /** Distinct reviewers other than the author of the pull request. */
-  readonly reviewerCount: number;
-  /** Submission time of the first of those reviews, in seconds since the Unix epoch. */
-  readonly firstReviewedAt: number | null;
-};
 
-export type CommitRecord = {
-  readonly taskId: TaskId;
-  readonly sha: string;
-  readonly message: string;
-  readonly author: string;
-  /** Commit timestamp in seconds since the Unix epoch. */
-  readonly committedAt: number;
-};

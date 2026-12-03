@@ -182,6 +182,150 @@ export const MIGRATIONS: readonly string[] = [
      started INTEGER NOT NULL DEFAULT 0 CHECK (started IN (0, 1)),
      finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1))
    );`,
+  // 71: the tables and columns only the Rust server wrote go: commit records, pull request
+  // snapshots, task activity, and task results, with a chat message's result. Searching tasks
+  // no longer reads pull request titles, so the search index is rebuilt with that column empty.
+  // The status history keeps only the statuses a task has: a move to ready was a planned task
+  // becoming ready, and a cancellation a conclusion, which becomes done with the task's
+  // resolution when it is still done and not adopted otherwise. A move to done records the
+  // resolution it ended with, which each task's latest one gets from the task. The lead's
+  // marks on the history (for_lead, taken_at, request_id, report_id) go. The chat messages and
+  // the status history are rebuilt keeping every row, its id, and the next id to hand out.
+  `DROP TRIGGER task_search_pull_request_inserted;
+  DROP TRIGGER task_search_pull_request_updated;
+  DROP TRIGGER task_search_pull_request_deleted;
+  DROP VIEW task_search_source;
+  CREATE VIEW task_search_source (id, title, description, notes, branch, pull_request) AS
+    SELECT t.id, t.title, t.description,
+        trim(coalesce(t.completion_note, '') || char(10) || coalesce(
+            (SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id),
+            ''), char(10)),
+        trim(coalesce(
+            (SELECT group_concat(r.value, ' ') FROM json_each(t.refs) r), '')),
+        ''
+    FROM tasks t;
+  DELETE FROM task_search;
+  INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+   SELECT * FROM task_search_source;
+  DROP TABLE commit_records;
+  DROP TABLE pull_request_snapshots;
+  DROP TABLE task_activity;
+  CREATE TABLE chat_messages_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author TEXT NOT NULL CHECK (author IN ('user', 'lead', 'system')),
+        body TEXT NOT NULL CHECK (trim(body) <> ''),
+        client_id TEXT UNIQUE CHECK (client_id IS NULL OR author = 'user'),
+        at INTEGER NOT NULL,
+        delivered_at INTEGER CHECK (delivered_at IS NULL OR author = 'user'),
+        seen_at INTEGER CHECK (seen_at IS NULL OR delivered_at IS NOT NULL),
+        taken_at INTEGER CHECK (taken_at IS NULL OR author = 'user'),
+        due_at INTEGER CHECK (due_at IS NULL OR author = 'user'),
+        acked_at INTEGER CHECK (acked_at IS NULL OR author = 'user'),
+        handled_at INTEGER CHECK (handled_at IS NULL OR acked_at IS NOT NULL),
+        handled_reply_id INTEGER REFERENCES chat_messages (id)
+            CHECK (handled_reply_id IS NULL OR handled_at IS NOT NULL),
+        handled_task_id INTEGER REFERENCES tasks (id) ON DELETE SET NULL
+            CHECK (handled_task_id IS NULL OR handled_at IS NOT NULL),
+        origin TEXT CHECK (origin IS NULL OR author IN ('user', 'lead')),
+        origin_id TEXT CHECK ((origin IS NULL) = (origin_id IS NULL)),
+        channel_id INTEGER NOT NULL DEFAULT 1 REFERENCES chat_channels (id),
+        thread_id INTEGER REFERENCES chat_threads (id)
+    );
+  INSERT INTO chat_messages_new (id, author, body, client_id, at, delivered_at, seen_at, taken_at, due_at,
+       acked_at, handled_at, handled_reply_id, handled_task_id, origin, origin_id, channel_id, thread_id)
+   SELECT id, author, body, client_id, at, delivered_at, seen_at, taken_at, due_at,
+          acked_at, handled_at, handled_reply_id, handled_task_id, origin, origin_id, channel_id, thread_id
+   FROM chat_messages;
+  DELETE FROM sqlite_sequence WHERE name = 'chat_messages_new';
+  INSERT INTO sqlite_sequence (name, seq) SELECT 'chat_messages_new', seq FROM sqlite_sequence WHERE name = 'chat_messages';
+  DROP TABLE chat_messages;
+  ALTER TABLE chat_messages_new RENAME TO chat_messages;
+  CREATE INDEX chat_messages_open ON chat_messages (id) WHERE handled_at IS NULL AND due_at IS NOT NULL;
+  CREATE UNIQUE INDEX chat_messages_origin ON chat_messages (origin, origin_id) WHERE origin IS NOT NULL;
+  CREATE INDEX chat_messages_place ON chat_messages (channel_id, thread_id, id);
+  CREATE TRIGGER chat_search_inserted AFTER INSERT ON chat_messages BEGIN
+        INSERT INTO chat_search (rowid, body) VALUES (NEW.id, NEW.body);
+    END;
+  CREATE TRIGGER chat_search_updated AFTER UPDATE OF body ON chat_messages BEGIN
+        INSERT INTO chat_search (chat_search, rowid, body) VALUES ('delete', OLD.id, OLD.body);
+        INSERT INTO chat_search (rowid, body) VALUES (NEW.id, NEW.body);
+    END;
+  CREATE TRIGGER chat_search_deleted AFTER DELETE ON chat_messages BEGIN
+        INSERT INTO chat_search (chat_search, rowid, body) VALUES ('delete', OLD.id, OLD.body);
+    END;
+  DROP TABLE task_results;
+  CREATE TABLE task_events_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('planned', 'in_progress', 'in_review', 'done')),
+        resolution TEXT CHECK (resolution IN ('merged', 'completed', 'not_adopted'))
+            CHECK (resolution IS NULL OR status = 'done'),
+        at INTEGER NOT NULL,
+        reason TEXT
+    );
+  INSERT INTO task_events_new (id, task_id, status, resolution, at, reason)
+   SELECT e.id, e.task_id,
+          CASE e.status WHEN 'ready' THEN 'planned' WHEN 'cancelled' THEN 'done' ELSE e.status END,
+          CASE
+            WHEN e.status = 'cancelled' THEN coalesce(t.resolution, 'not_adopted')
+            WHEN e.status = 'done' AND e.id = (SELECT max(d.id) FROM task_events d
+                WHERE d.task_id = e.task_id AND d.status IN ('done', 'cancelled')) THEN t.resolution
+          END,
+          e.at, e.reason
+   FROM task_events e LEFT JOIN tasks t ON t.id = e.task_id;
+  DELETE FROM sqlite_sequence WHERE name = 'task_events_new';
+  INSERT INTO sqlite_sequence (name, seq) SELECT 'task_events_new', seq FROM sqlite_sequence WHERE name = 'task_events';
+  DROP TABLE task_events;
+  ALTER TABLE task_events_new RENAME TO task_events;
+  CREATE INDEX task_events_task_id ON task_events (task_id);`,
+  // 72: a task's references move from the JSON array in tasks.refs to rows of their own, one
+  // per reference at its place in the list, so a reference finds its tasks through an index.
+  // A task may name a reference twice and several tasks may name the same one, as before.
+  // Searching tasks reads the references from the new rows, which keep the index in step as
+  // they change, and tasks.refs goes.
+  `DROP TRIGGER task_search_task_updated;
+  DROP VIEW task_search_source;
+  CREATE TABLE task_refs (
+     task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+     position INTEGER NOT NULL,
+     ref TEXT NOT NULL,
+     PRIMARY KEY (task_id, position)
+   ) WITHOUT ROWID;
+  CREATE INDEX task_refs_ref ON task_refs (ref, task_id);
+  INSERT INTO task_refs (task_id, position, ref) SELECT t.id, j.key, j.value FROM tasks t, json_each(t.refs) j;
+  CREATE VIEW task_search_source (id, title, description, notes, branch, pull_request) AS
+    SELECT t.id, t.title, t.description,
+        trim(coalesce(t.completion_note, '') || char(10) || coalesce(
+            (SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id),
+            ''), char(10)),
+        trim(coalesce((SELECT group_concat(r.ref, ' ') FROM
+            (SELECT ref FROM task_refs WHERE task_id = t.id ORDER BY position) r), '')),
+        ''
+    FROM tasks t;
+  ALTER TABLE tasks DROP COLUMN refs;
+  CREATE TRIGGER task_search_task_updated AFTER UPDATE OF title, description, completion_note ON tasks BEGIN
+        DELETE FROM task_search WHERE rowid = OLD.id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = NEW.id;
+    END;
+  CREATE TRIGGER task_search_ref_inserted AFTER INSERT ON task_refs BEGIN
+        DELETE FROM task_search WHERE rowid = NEW.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = NEW.task_id;
+    END;
+  CREATE TRIGGER task_search_ref_updated AFTER UPDATE ON task_refs BEGIN
+        DELETE FROM task_search WHERE rowid = OLD.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = OLD.task_id;
+        DELETE FROM task_search WHERE rowid = NEW.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = NEW.task_id;
+    END;
+  CREATE TRIGGER task_search_ref_deleted AFTER DELETE ON task_refs BEGIN
+        DELETE FROM task_search WHERE rowid = OLD.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = OLD.task_id;
+    END;`,
 ];
 
 /** The schema version this server reads and writes. */

@@ -144,47 +144,17 @@ test("into an empty database tasks keep their numbers", () => {
   ]);
 });
 
-test("imported history keeps records and remaps task ids", () => {
-  const server = openMemoryDatabase();
-  const existing = insertTask(server, insertWorkspace(server, "Existing"), "Existing work");
+function refsOf(db: Database, task: number): string[] {
+  return db
+    .query<{ ref: string }, [number]>("SELECT ref FROM task_refs WHERE task_id = ? ORDER BY position")
+    .all(task)
+    .map((row) => row.ref);
+}
 
-  const summary = importBackup(
-    server,
-    staged((other) => {
-      const task = insertTask(other, insertWorkspace(other, "History"), "Recorded work");
-      other.run(
-        `INSERT INTO commit_records (task_id, position, sha, message, author, committed_at)
-         VALUES (?1, 0, 'recorded', 'Recorded commit', 'Ada', 120)`,
-        [task],
-      );
-      other.run(
-        `INSERT INTO pull_request_snapshots (task_id, number, title, additions, deletions,
-         changed_files, review_count, reviewer_count)
-         VALUES (?1, 7, 'Historical PR', 10, 2, 3, 1, 1)`,
-        [task],
-      );
-      other.run(
-        `INSERT INTO task_activity (task_id, dedup_key, kind, source, external_ref, title,
-         author, occurred_at, received_at, confirmed_at)
-         VALUES (?1, 'historical', 'commit', 'git_poll', 'polled', 'Polled commit',
-         'Grace', 150, 160, 160)`,
-        [task],
-      );
-    }),
-  );
-
-  expect(summary.taskIdOffset).toBe(existing);
-  const imported = summary.taskIdOffset + 1;
-  expect(server.query("SELECT task_id, sha FROM commit_records").all()).toEqual([
-    { task_id: imported, sha: "recorded" },
-  ]);
-  expect(server.query("SELECT task_id, title FROM pull_request_snapshots").all()).toEqual([
-    { task_id: imported, title: "Historical PR" },
-  ]);
-  expect(server.query("SELECT task_id, external_ref FROM task_activity").all()).toEqual([
-    { task_id: imported, external_ref: "polled" },
-  ]);
-});
+function setRefs(db: Database, task: number, refs: readonly string[]): void {
+  refs.forEach((ref, position) =>
+    db.run("INSERT INTO task_refs (task_id, position, ref) VALUES (?, ?, ?)", [task, position, ref]));
+}
 
 test("shipped-with refs point at the imported task", () => {
   const server = openMemoryDatabase();
@@ -199,15 +169,13 @@ test("shipped-with refs point at the imported task", () => {
       const id = insertWorkspace(other, "site");
       insertTask(other, id, "Shipped");
       const concluded = insertTask(other, id, "Concluded");
-      other.run("UPDATE tasks SET refs = '[\"task:1\"]' WHERE id = ?", [concluded]);
+      setRefs(other, concluded, ["task:1"]);
     }),
   );
 
   expect(summary.taskIdOffset).toBe(2);
-  expect(server.query("SELECT title, refs FROM tasks WHERE id IN (3, 4) ORDER BY id").all()).toEqual([
-    { title: "Shipped", refs: "[]" },
-    { title: "Concluded", refs: '["task:3"]' },
-  ]);
+  expect(refsOf(server, 3)).toEqual([]);
+  expect(refsOf(server, 4)).toEqual(["task:3"]);
 });
 
 test("task refs to tasks missing from the import are dropped and others kept", () => {
@@ -222,15 +190,12 @@ test("task refs to tasks missing from the import are dropped and others kept", (
       const kept = insertTask(other, workspace, "Kept");
       const refers = insertTask(other, workspace, "Refers");
       const refs = ["lane:refers", "pr:https://example.com/pull/1", "task:draft", `task:${kept}`, `task:${gone}`];
-      other.run("UPDATE tasks SET refs = ? WHERE id = ?", [JSON.stringify(refs), refers]);
+      setRefs(other, refers, refs);
       other.run("DELETE FROM tasks WHERE id = ?", [gone]);
     }),
   );
 
-  expect(server.query("SELECT title, refs FROM tasks WHERE id = 4").get()).toEqual({
-    title: "Refers",
-    refs: '["lane:refers","pr:https://example.com/pull/1","task:draft","task:3"]',
-  });
+  expect(refsOf(server, 4)).toEqual(["lane:refers", "pr:https://example.com/pull/1", "task:draft", "task:3"]);
 });
 
 test("connected OAuth apps, settings, and saved reviews stay with the issuing server", () => {

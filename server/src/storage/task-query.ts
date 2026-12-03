@@ -15,6 +15,7 @@ type Edge = { readonly task_id: number; readonly depends_on_id: number };
 type Event = { readonly task_id: number; readonly status: string; readonly at: number; readonly reason: string | null };
 type Note = { readonly task_id: number; readonly kind: string; readonly body: string; readonly at: number };
 type Label = { readonly task_id: number; readonly label: string };
+type Ref = { readonly task_id: number; readonly ref: string };
 const EVERY_TASK = { condition: "1 = 1", parameters: [] } as const;
 
 function groupRows<Row extends { readonly task_id: number }, Value>(
@@ -52,12 +53,17 @@ export function loadTasks(db: Database, filter: TaskFilter, scope: "live" | "all
     SELECT l.task_id, l.label FROM task_labels l JOIN tasks t ON t.id = l.task_id
     WHERE ${condition} ORDER BY l.label
   `).all(...p), ({ label }) => label);
+  const refs = groupRows(db.query<Ref, number[]>(`
+    SELECT r.task_id, r.ref FROM task_refs r JOIN tasks t ON t.id = r.task_id
+    WHERE ${condition} ORDER BY r.task_id, r.position
+  `).all(...p), ({ ref }) => ref);
   return rows.map((row) => taskFromRow(row, {
     dependsOn: dependencies.get(row.id) ?? [],
     timeline: timelines.get(row.id) ?? [],
     notes: notes.get(row.id) ?? [],
     criteria: criteria.get(row.id) ?? [],
     labels: labels.get(row.id) ?? [],
+    refs: refs.get(row.id) ?? [],
   }));
 }
 
@@ -85,6 +91,16 @@ export function allTasks(db: Database): Task[] {
 
 export function listAllTasks(storage: Storage): Task[] {
   return allTasks(storage.db);
+}
+
+/** The tasks `listAllTasks` lists that name `ref` among their refs, found through the
+ * task_refs_ref index. */
+export function tasksWithRef(storage: Storage, ref: string): Task[] {
+  const ids = storage.db.query<{ readonly task_id: number }, [string]>(
+    "SELECT DISTINCT task_id FROM task_refs WHERE ref = ?",
+  ).all(ref).map((row) => row.task_id);
+  if (ids.length === 0) return [];
+  return loadTasks(storage.db, { condition: `t.id IN (${ids.map(() => "?").join(", ")})`, parameters: ids });
 }
 
 export type TaskQuery = {

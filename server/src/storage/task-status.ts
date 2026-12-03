@@ -43,7 +43,7 @@ export function completeTask(storage: Storage, id: TaskId, note: string | null, 
     db.run(`UPDATE tasks SET status = 'done', resolution = 'completed',
       completion_note = COALESCE(?2, completion_note) WHERE id = ?1`, [id, note]);
     writeRefs(db, id, refs);
-    recordEvent(db, { task: id, status: "done", at, reason: note });
+    recordEvent(db, { task: id, status: "done", resolution: "completed", at, reason: note });
     return requireTask(db, id);
   }, "deferred");
 }
@@ -61,13 +61,14 @@ export function concludeTask(storage: Storage, id: TaskId, note: string, shipped
         throw invalidData(`task ${shippedWith} has not shipped this work; call complete_task for that task first, then conclude_task with shipped_with ${shippedWith}`);
       }
     }
+    const resolution = shippedWith === null ? "not_adopted" : "completed";
     db.run(`UPDATE tasks SET status = 'done', resolution = ?2, completion_note = ?3 WHERE id = ?1`,
-      [id, shippedWith === null ? "not_adopted" : "completed", note]);
+      [id, resolution, note]);
     if (shippedWith !== null) {
       const reference = `task:${shippedWith}`;
       writeRefs(db, id, task.refs.includes(reference) ? task.refs : [...task.refs, reference]);
     }
-    if (changesStatus) recordEvent(db, { task: id, status: "done", at, reason: note });
+    if (changesStatus) recordEvent(db, { task: id, status: "done", resolution, at, reason: note });
     else recordAdoption(db, id, at);
     return requireTask(db, id);
   }, "deferred");
@@ -116,9 +117,9 @@ function changeTaskStatus(storage: Storage, id: TaskId, status: TaskStatus, reas
   return storage.transaction(() => {
     changeStatus(requireTask(db, id).status, status);
     if (status === "in_progress") ensureTaskReady(db, id);
-    db.run("UPDATE tasks SET status = ?2, resolution = ?3 WHERE id = ?1",
-      [id, status, status === "done" ? "merged" : null]);
-    recordEvent(db, { task: id, status, at, reason });
+    const resolution = status === "done" ? "merged" : undefined;
+    db.run("UPDATE tasks SET status = ?2, resolution = ?3 WHERE id = ?1", [id, status, resolution ?? null]);
+    recordEvent(db, { task: id, status, resolution, at, reason });
     return requireTask(db, id);
   }, "deferred");
 }

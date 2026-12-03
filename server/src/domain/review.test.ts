@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { type CommitRecord, type Task, taskId, workspaceId } from "./model.ts";
+import { type Task, taskId, workspaceId } from "./model.ts";
 import { EmptyPeriod, type Outcome, Period, type TaskReview, review } from "./review.ts";
 import type { TaskStatus } from "./status.ts";
 
@@ -27,16 +27,6 @@ function task(id: number, history: readonly (readonly [TaskStatus, number])[]): 
     criteria: [],
     wait: null,
     autopilotAt: null,
-  };
-}
-
-function commit(task: number, sha: string, committedAt: number): CommitRecord {
-  return {
-    taskId: taskId(task),
-    sha,
-    message: `Commit ${sha}`,
-    author: "Dev <dev@example.com>",
-    committedAt,
   };
 }
 
@@ -83,7 +73,7 @@ describe("review", () => {
         ["done", 1050],
       ]),
     ];
-    expect(outcomes(review(WEEK, tasks, []))).toEqual([
+    expect(outcomes(review(WEEK, tasks))).toEqual([
       [6, "completed", 1050],
       [1, "completed", 1400],
       [2, "opened_for_review", 1500],
@@ -108,41 +98,10 @@ describe("review", () => {
         ["in_progress", 1999],
       ]),
     ];
-    const commits = [commit(2, "end", 2000), commit(2, "before", 999)];
-    expect(outcomes(review(WEEK, tasks, commits))).toEqual([
+    expect(outcomes(review(WEEK, tasks))).toEqual([
       [1, "started", 1000],
       [3, "started", 1999],
     ]);
-  });
-
-  test("commits alone make a task worked on and keep only the period", () => {
-    const tasks = [
-      task(1, [
-        ["planned", 100],
-        ["in_progress", 200],
-      ]),
-      task(2, [
-        ["planned", 100],
-        ["in_progress", 1100],
-      ]),
-      task(3, []),
-    ];
-    const commits = [
-      commit(1, "late", 1800),
-      commit(1, "early", 1200),
-      commit(1, "old", 500),
-      commit(2, "start", 1150),
-      commit(3, "legacy", 1300),
-      commit(9, "unknown task", 1300),
-    ];
-    const reviews = review(WEEK, tasks, commits);
-    expect(outcomes(reviews)).toEqual([
-      [2, "started", 1100],
-      [3, "worked_on", 1300],
-      [1, "worked_on", 1800],
-    ]);
-    expect(reviews[2]?.commits.map((each) => each.sha)).toEqual(["early", "late"]);
-    expect(reviews[0]?.commits).toHaveLength(1);
   });
 
   test("tasks without activity in the period are left out", () => {
@@ -156,7 +115,6 @@ describe("review", () => {
       task(2, [["planned", 2500]]),
       task(3, []),
     ];
-    const commits = [commit(1, "old", 300), commit(3, "later", 2100)];
-    expect(review(WEEK, tasks, commits)).toEqual([]);
+    expect(review(WEEK, tasks)).toEqual([]);
   });
 });

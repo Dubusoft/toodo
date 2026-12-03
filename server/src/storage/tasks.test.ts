@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { taskId } from "../domain/model.ts";
 import { SCHEMA_VERSION, openWriter, schemaVersion } from "./database.ts";
 import { Storage } from "./storage.ts";
-import { commit, expectFailure, finish, memoryStorage, newTask, seedCommits, stored, workspace } from "./storage-fixtures.ts";
+import { expectFailure, finish, memoryStorage, newTask, stored, workspace } from "./storage-fixtures.ts";
 import { createDatabase } from "./testing.ts";
 
 test("Entities survive reopening the database file", () => {
@@ -25,9 +25,7 @@ test("Entities survive reopening the database file", () => {
       finish(storage, base.id);
       storage.setTaskStatus(started.id, "in_progress");
       storage.updateTask({ ...started, taskType: "fix", description: "Updated task" });
-      const commits = [commit(started.id, "bbb", 20), commit(started.id, "aaa", 10)];
-      seedCommits(storage, commits);
-      return { local, remote, base, started, remoteTask, commits,
+      return { local, remote, base, started, remoteTask,
         localTasks: storage.listTasks(local.id), remoteTasks: storage.listTasks(remote.id) };
     })();
     using db = openWriter(path);
@@ -44,7 +42,6 @@ test("Entities survive reopening the database file", () => {
     });
     expect(started.timeline.map(({ status }) => status)).toEqual(["planned", "in_progress"]);
     expect(stored(storage, expected.base.id).status).toBe("done");
-    expect(storage.listCommitRecords(expected.started.id)).toEqual(expected.commits);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -57,15 +54,6 @@ test("Task IDs are not reused after deletion", () => {
   storage.deleteTask(first.id);
   const second = storage.createTask(newTask(ws, "Second"));
   expect(second.id).toBeGreaterThan(first.id);
-});
-
-test("Corrupt stored values are reported as errors", () => {
-  const storage = memoryStorage();
-  const { id } = storage.createTask(newTask(workspace(storage), "A"));
-  storage.db.run("UPDATE tasks SET refs = '[123]' WHERE id = ?1", [id]);
-  expectFailure(() => storage.getTask(id), {
-    kind: "invalid_data", reason: `task ${id} has refs that are not a JSON array of strings: [123]`,
-  });
 });
 
 test("A linked issue is stored with the task until it is unlinked", () => {

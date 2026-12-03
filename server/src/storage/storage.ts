@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite";
-import * as commits from "./commits.ts";
 import * as criteria from "./criteria.ts";
 import * as guidelines from "./guidelines.ts";
 import * as search from "./search.ts";
@@ -77,15 +76,12 @@ export class Storage {
   readonly removeRelated = search.removeRelated.bind(null, this);
   readonly listRelations = search.listRelations.bind(null, this);
 
-  readonly historicalPullRequest = commits.historicalPullRequest.bind(null, this);
-  readonly listCommitRecords = commits.listCommitRecords.bind(null, this);
-  readonly listCommitRecordsIn = commits.listCommitRecordsIn.bind(null, this);
-
   readonly createTask = tasks.createTask.bind(null, this);
   readonly createTasks = tasks.createTasks.bind(null, this);
   readonly getTask = query.getTask.bind(null, this);
   readonly listTasks = query.listTasks.bind(null, this);
   readonly listAllTasks = query.listAllTasks.bind(null, this);
+  readonly tasksWithRef = query.tasksWithRef.bind(null, this);
   readonly queryTasks = query.queryTasks.bind(null, this);
   readonly updateTask = tasks.updateTask.bind(null, this);
   readonly setTaskLabels = tasks.setTaskLabels.bind(null, this);
