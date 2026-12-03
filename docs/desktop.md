@@ -144,9 +144,10 @@ it installs move together.
   the app's code signature and needs no checksum. Extraction refuses entries and links that
   would land outside the staging directory, and the staged `toodo --version` must report the
   expected version.
-- **Downgrade guard**: a staged version older than the installed one is refused, in both
-  modes. `server_update` leaves the same version alone; `server_install` runs it again to
-  repair the install.
+- **Downgrade guard**: `server_install` refuses a staged version older than the installed one
+  and runs the same version again to repair the install. `server_update` leaves an installed
+  server of the same or a newer version alone, since the server also updates itself on its
+  channel.
 - **Install**: the staged release's own `toodo init` copies it to `~/.local/lib/toodo` and
   registers the per-user service (`host/src/install.ts`). The staging directory is removed
   however it ends. Only one install or update runs at a time.

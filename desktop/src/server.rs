@@ -102,7 +102,7 @@ pub enum ServerSource {
 pub enum Mode {
     /// Installs even the version already installed, so `toodo init` repairs the install.
     Install,
-    /// Leaves an install of the same version alone.
+    /// Leaves an install of the same or a newer version alone: the server updates itself too.
     Update,
 }
 
@@ -169,9 +169,9 @@ impl Host for System {
     }
 }
 
-/// Installs the release of `source` with its own `toodo init`, unless that would downgrade the
-/// installed server or, in `Mode::Update`, the same version is installed already. Blocks; the
-/// staging directory is removed however it ends.
+/// Installs the release of `source` with its own `toodo init`, unless the same or a newer version
+/// is installed already: `Mode::Update` leaves it alone, and `Mode::Install` refuses to downgrade
+/// it. Blocks; the staging directory is removed however it ends.
 pub fn ensure_server(
     source: &ServerSource,
     mode: Mode,
@@ -180,14 +180,14 @@ pub fn ensure_server(
     let staged = stage(source, host)?;
     if let Some(installed) = host.installed_version() {
         match staged.version.cmp(&installed) {
+            Ordering::Less | Ordering::Equal if mode == Mode::Update => {
+                return Ok(Outcome::AlreadyCurrent(installed));
+            }
             Ordering::Less => {
                 return Err(ServerError::Downgrade {
                     staged: staged.version,
                     installed,
                 });
-            }
-            Ordering::Equal if mode == Mode::Update => {
-                return Ok(Outcome::AlreadyCurrent(installed));
             }
             _ => {}
         }
@@ -876,20 +876,31 @@ mod tests {
     }
 
     #[test]
-    fn downgrade_is_refused() {
+    fn install_refuses_a_downgrade() {
         let dir = tempfile::tempdir().unwrap();
         let archive = fake_release(dir.path(), "toodo.tar.gz", "2.0.1-dev.389");
         let host = Fake {
             installed: Some("2.0.1-dev.391"),
             ..Fake::default()
         };
-        for mode in [Mode::Install, Mode::Update] {
-            let err = ensure_server(&archive_source(&archive, None), mode, &host).unwrap_err();
-            assert_eq!(
-                err.to_string(),
-                "refusing to replace the installed server 2.0.1-dev.391 with the older 2.0.1-dev.389"
-            );
-        }
+        let err = ensure_server(&archive_source(&archive, None), Mode::Install, &host).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "refusing to replace the installed server 2.0.1-dev.391 with the older 2.0.1-dev.389"
+        );
+        assert!(host.inits.borrow().is_empty());
+    }
+
+    #[test]
+    fn update_leaves_a_newer_installed_server_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.0.1-dev.389");
+        let host = Fake {
+            installed: Some("2.0.1-dev.391"),
+            ..Fake::default()
+        };
+        let outcome = ensure_server(&archive_source(&archive, None), Mode::Update, &host).unwrap();
+        assert_eq!(outcome, Outcome::AlreadyCurrent(Version::parse("2.0.1-dev.391").unwrap()));
         assert!(host.inits.borrow().is_empty());
     }
 
