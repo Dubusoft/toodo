@@ -100,6 +100,14 @@ export interface Platform {
    * notification tray (see `readChatNotification`). Best effort: never rejects, and a failure leaves them shown.
    */
   clearChatNotifications(place: ChatPlace, upTo: ChatMessageId): Promise<void>;
+  /**
+   * Calls `cb` on each press of the Android back button or gesture, with whether the web view has an entry to go
+   * back to. While anything listens the shell no longer goes back by itself, so `cb` has to. Never calls outside the
+   * mobile app, whose back is the browser's own.
+   */
+  onBackButton(cb: (canGoBack: boolean) => void): Unsubscribe;
+  /** Closes the mobile app; rejects with a `PlatformError` where the runtime cannot. */
+  exitApp(): Promise<void>;
   /** Storage for secrets such as tokens. */
   readonly secureStore: SecureStore;
   /** Registers for push notifications; rejects with a `PlatformError` when the runtime cannot. */

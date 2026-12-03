@@ -27,6 +27,7 @@ import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/componen
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { DoriConnectGuide } from "@/components/dori-connect-guide";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
 import { LoneLane } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
@@ -561,6 +562,7 @@ export default function App() {
         )}
         {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
+        <ExitOnBack />
       </div>
     </MentionInChannel>
   );

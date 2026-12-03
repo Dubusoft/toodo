@@ -50,8 +50,14 @@ type Listen<Events> = {
   ): CapacitorListenerHandle | Promise<CapacitorListenerHandle>;
 };
 
-type AppPlugin = Listen<{ appStateChange: { isActive: boolean }; appUrlOpen: { url: string } }> & {
+type AppPlugin = Listen<{
+  appStateChange: { isActive: boolean };
+  appUrlOpen: { url: string };
+  backButton: { canGoBack: boolean };
+}> & {
   getLaunchUrl(): Promise<{ url: string } | undefined>;
+  /** Finishes the Android activity; iOS has no such call. */
+  exitApp(): Promise<void>;
 };
 type NetworkPlugin = Listen<{ networkStatusChange: { connected: boolean } }>;
 type BrowserPlugin = { open(options: { url: string }): Promise<void>; close(): Promise<void> };
@@ -201,6 +207,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
         ),
       ),
     clearChatNotifications,
+    onBackButton: (cb) => listen(plugin("App").addListener("backButton", ({ canGoBack }) => cb(canGoBack))),
+    exitApp: () => plugin("App").exitApp(),
     secureStore: {
       get: async (key) => (await plugin(SECURE_STORAGE_PLUGIN).get({ key })).value,
       set: (key, value) => plugin(SECURE_STORAGE_PLUGIN).set({ key, value }),

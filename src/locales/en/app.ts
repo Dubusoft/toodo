@@ -38,6 +38,12 @@ export const app = {
       "You delete the account on toodo.dev, in your browser. Deleting it signs out every machine linked to the account and releases its name. The Toodo data on your own machines stays.",
     deleteAccountAction: "Open toodo.dev",
   },
+  exit: {
+    title: "Exit Toodo?",
+    body: "Toodo closes on this device. Your tasks stay on the server.",
+    confirm: "Exit",
+    cancel: "Cancel",
+  },
   palette: {
     title: "Command palette",
     noMatches: "No actions or tasks match.",
