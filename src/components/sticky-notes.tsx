@@ -9,8 +9,10 @@ import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
 import { Markdown, toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
 import type { ChatThread, StickyNote, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
+import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
 import { useI18n, useMessages } from "@/lib/i18n";
+import { useNarrow } from "@/lib/narrow";
 import {
   useChatThreads,
   useClosedStickyNotes,
@@ -117,6 +119,9 @@ function Board({
   onShowThread: (thread: ChatThread) => void;
   onShowTask: (id: TaskId) => void;
 }) {
+  const narrow = useNarrow();
+  // On a phone, where the board fills the screen, back closes it as it does the chat.
+  useCloseOnBack(narrow, onClose);
   const m = useMessages();
   const t = m.sticky;
   const notes = useStickyNotes();
