@@ -6,6 +6,7 @@ import { account, deleteAccount, disconnect, logout, renew, session, signedIn } 
 import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
+import { downloads, downloadTarget } from "./downloads.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
 import { begin, finish, providers, revokeApple } from "./oauth.ts";
@@ -105,6 +106,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
         const store = new Store(env.DB, now);
         const handles = new Handles(store);
         const revoke: RevokeApple = token => revokeApple(env, token, send, now());
+        const target = /^\/download\/([^/]+)$/.exec(path)?.[1];
+        if (target !== undefined && request.method === "GET") return await downloadTarget(target);
         if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
         const route = path.slice("/api/v1".length);
         const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
@@ -123,6 +126,8 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             }
             return json(started);
           }
+          case "GET /downloads":
+            return await downloads(env.SERVICE_ORIGIN);
           case "POST /connect/token":
             return json(await poll(store, text(await body(request), "deviceCode", 64)));
           case "GET /account/session":
