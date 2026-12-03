@@ -217,3 +217,76 @@ test("back closes the details and returns to the timeline they opened on", async
   await expect(app).toHaveURL(before);
   await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+]) {
+  test(`details opened from a bar stay open and show done when the task is completed externally at ${width}px`, async ({ app, server }) => {
+    const task = await createTask(server, { workspaceId: 1, title: "Completed by an agent" });
+    // An open task keeps the timeline itself on screen once the finished one leaves it.
+    await createTask(server, { workspaceId: 1, title: "Still open" });
+    await app.setViewportSize({ width, height });
+    await app.reload();
+    await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+
+    await bar(app, task.id).click();
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await expect(details).toBeVisible();
+
+    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
+    await expect(details.getByRole("button", { name: `Complete #${task.id}` })).toBeVisible();
+    await server.mcp("complete_task", { id: task.id, note: "Shipped" });
+
+    // The default filter leaves finished tasks off the timeline, yet the details remain.
+    await expect(bar(app, task.id)).toHaveCount(0);
+    await expect(details).toContainText(new RegExp(`Completed\\s*#${task.id}`));
+    await expect(details.getByRole("button", { name: `Complete #${task.id}` })).toHaveCount(0);
+  });
+
+  test(`details opened from a bar stay open and show done when the task is completed from them at ${width}px`, async ({ app, server }) => {
+    const task = await createTask(server, { workspaceId: 1, title: "Completed from the details" });
+    // An open task keeps the timeline itself on screen once the finished one leaves it.
+    await createTask(server, { workspaceId: 1, title: "Still open" });
+    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
+    await app.setViewportSize({ width, height });
+    await app.reload();
+    await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+
+    await bar(app, task.id).click();
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await details.getByRole("button", { name: `Complete #${task.id}` }).click();
+
+    await expect(bar(app, task.id)).toHaveCount(0);
+    await expect(details).toContainText(new RegExp(`Completed\\s*#${task.id}`));
+    await expect(details.getByRole("button", { name: `Complete #${task.id}` })).toHaveCount(0);
+  });
+}
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+]) {
+  test(`details stay open when completing the only open task leaves no timeline task at ${width}px`, async ({ app, server }) => {
+    const task = await createTask(server, { workspaceId: 1, title: "The only open task" });
+    await app.setViewportSize({ width, height });
+    await app.reload();
+    await expect(app.getByRole("region", { name: "Task timeline" })).toBeVisible();
+
+    await bar(app, task.id).click();
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await expect(details).toBeVisible();
+
+    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
+    await server.mcp("complete_task", { id: task.id, note: "Shipped" });
+
+    // No task matches the default filter now, yet the details are still shown.
+    await expect(bar(app, task.id)).toHaveCount(0);
+    await expect(details).toContainText(new RegExp(`Completed\\s*#${task.id}`));
+    await expect(app.getByText("No tasks match the search and filters.")).toHaveCount(0);
+
+    await details.getByRole("button", { name: "Close details" }).click();
+    await expect(details).toBeHidden();
+    await expect(app.getByText("No tasks match the search and filters.")).toBeVisible();
+  });
+}

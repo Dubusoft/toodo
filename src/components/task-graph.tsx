@@ -191,10 +191,11 @@ export function TaskGraph({
   const placed = new Set(layout.bars.map((bar) => bar.task.id));
   const byId = new Map(allTasks.map((task) => [task.id, task]));
   const dependencies = dependencyEdges(tasks).filter((edge) => placed.has(edge.source) && placed.has(edge.target));
-  // A task that left the timeline, through a filter or a deletion, is no longer selected.
-  const selectedTask = placed.has(selectedTaskId ?? -1) ? tasks.find((task) => task.id === selectedTaskId) : undefined;
-  // While a task is selected, everything outside its dependency chain fades.
-  const chain = selectedTask === undefined ? null : relatedTasks(tasks, selectedTask.id);
+  // A deleted task is no longer selected. One that left the timeline through a filter, such as
+  // a completed task, stays selected, so its details stay open.
+  const selectedTask = byId.get(selectedTaskId ?? -1);
+  // While a task on the timeline is selected, everything outside its dependency chain fades.
+  const chain = selectedTask === undefined || !placed.has(selectedTask.id) ? null : relatedTasks(tasks, selectedTask.id);
   const inChain = (id: TaskId) => chain === null || chain.has(id);
   const chart = `${scale}-${year ?? "all"}`;
   const searchBarId = searchMatchId !== undefined && placed.has(searchMatchId) ? searchMatchId : undefined;
