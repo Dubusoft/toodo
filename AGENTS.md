@@ -58,9 +58,10 @@ See [`docs/architecture.md`](docs/architecture.md) for the domain model and
 
 - **Target**: `toodo-server` on Linux, used through the web app (PWA) it serves to
   browsers on any device; see `docs/server.md`. Native shells (Tauri 2 desktop, Capacitor
-  mobile) load the same bundled build (`npm run build:shell`) through `src/platform/`; they
-  are not part of this repository. The server already registers the mobile apps' devices and
-  sends them notifications through the push gateway (`docs/push-gateway.md`).
+  mobile) load the same bundled build (`npm run build:shell`) through `src/platform/`. The
+  Capacitor 8.6 mobile shell lives in `mobile/` (see below); the Tauri shell is not part of
+  this repository. The server already registers the mobile apps' devices and sends them
+  notifications through the push gateway (`docs/push-gateway.md`).
 - **Prerequisite**: none beyond the server itself, which calls no other program. Dori is
   part of every install: `toodo init` sets it up with the server (`host/src/dori-install.ts`).
 - **Backend**: TypeScript on Bun (`server/`): commands over HTTP, events over server-sent
@@ -301,6 +302,12 @@ Run from the repository root unless noted. Package manager is npm.
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
 - Build (web app for the native shells): `npm run build:shell` (the same, with relative
   asset URLs)
+- Mobile shell (Capacitor 8.6, iOS and Android, in `mobile/`): `npm --prefix mobile run
+  build:web+sync` (`build:shell`, then `cap sync`); open with `npx cap open ios` or
+  `npx cap open android` in `mobile/`. The UI is always the bundled `dist-web` (no
+  `server.url`). `ToodoSecureStorage` and `BarcodeScanner` are not installed yet (the adapter
+  reports them unsupported); push needs APNs signing and `google-services.json`, supplied
+  later. See `docs/architecture.md`, Native shells.
 - Test (frontend): `npm test`
 - Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`
