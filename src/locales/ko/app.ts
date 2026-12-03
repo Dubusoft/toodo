@@ -249,7 +249,7 @@ export const app: Partial<Messages["app"]> = {
     setUpTitle: "도리가 아직 설정되지 않았습니다",
     setUpHint: "에이전트는 도리를 통해 일합니다. 설정을 마치면 누가 무엇을 하는지 여기서 볼 수 있습니다.",
     setUp: "도리 설정하기",
-    needsAnswerButton: (count) => `답변이 필요한 스레드 ${count}개`,
+    needsAnswerButton: (count) => `답변 필요: 스레드 ${count}개`,
   },
   machines: {
     title: "머신",

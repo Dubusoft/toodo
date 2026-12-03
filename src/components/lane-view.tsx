@@ -291,6 +291,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
           <TabList
             role="tablist"
             size="sm"
+            className="max-md:[&_[role=tab]]:min-h-11"
             hasDivider
             value={laneTab ? "lane" : "task"}
             onChange={(value) => setLaneTab(value === "lane")}

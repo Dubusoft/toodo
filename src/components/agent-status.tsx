@@ -113,13 +113,10 @@ function LaneCard({
       <button
         type="button"
         onClick={onOpen}
-        className={cn(
-          "flex w-full min-w-0 cursor-pointer flex-col gap-1 px-4 py-3 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
-          muted && "opacity-70",
-        )}
+        className="flex w-full min-w-0 cursor-pointer flex-col gap-1 px-4 py-3 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
       >
         <span className="flex min-w-0 items-start gap-2">
-          <span className="line-clamp-2 min-w-0 flex-1 font-medium break-words-keep">{title}</span>
+          <span className={cn("line-clamp-2 min-w-0 flex-1 font-medium break-words-keep", muted && "text-foreground/80")}>{title}</span>
           <span className="shrink-0">{chip}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
@@ -193,11 +190,11 @@ export function AgentStatus({
       />
     );
   };
-  const viewTimeline = <Button variant="ghost" label={t.viewTimeline} icon={<ChartGantt />} onClick={onShowTimeline} />;
+  const viewTimeline = <Button variant="ghost" className="max-md:min-h-11" label={t.viewTimeline} icon={<ChartGantt />} onClick={onShowTimeline} />;
   const empty = lanes !== null && lanes.open.length === 0;
 
   return (
-    <section aria-labelledby="agent-status-title" className="flex flex-col gap-4">
+    <section aria-labelledby="agent-status-title" className="flex flex-col gap-4 max-md:pb-20">
       <h2 id="agent-status-title" className="text-xl font-semibold tracking-tight">
         {m.app.agentStatus}
       </h2>
@@ -206,7 +203,7 @@ export function AgentStatus({
           icon={<Plug />}
           title={t.setUpTitle}
           hint={t.setUpHint}
-          action={<Button variant="primary" label={t.setUp} onClick={onSetUpDori} />}
+          action={<Button variant="primary" className="max-md:min-h-11" label={t.setUp} onClick={onSetUpDori} />}
         />
       ) : (
         <>
@@ -228,7 +225,7 @@ export function AgentStatus({
               hint={t.emptyHint}
               action={
                 <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="primary" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
+                  <Button variant="primary" className="max-md:min-h-11" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
                   {viewTimeline}
                 </div>
               }

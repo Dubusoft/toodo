@@ -114,7 +114,7 @@ export const app = {
     setUpHint: "Agents work for Dori. Finish setting it up to see who is working on what.",
     setUp: "Set up Dori",
     /** The phone header's button that opens the chat threads waiting on an answer. */
-    needsAnswerButton: (count: number) => `${count} ${count === 1 ? "thread needs" : "threads need"} your answer`,
+    needsAnswerButton: (count: number) => `Needs answer: ${count} ${count === 1 ? "thread" : "threads"}`,
   },
   attention: {
     title: "Needs attention",
