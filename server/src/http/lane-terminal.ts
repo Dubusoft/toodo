@@ -2,13 +2,17 @@
 // starts the task in it, and the owner-only web terminal of such a lane: `POST /api/lanes/:key/terminal` reserves the
 // lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
 // streams the terminal's output as server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input,
-// resizes, credits rendered output, or closes. The core runs no lane and no terminal itself: the host hands each
-// request to the supervisor Worker (`LaneBridge`), which checks the lane is a web-manual one before anything attaches.
+// resizes, credits rendered output, or closes. `POST /api/lanes/:key/terminal/watch` reserves a watch-only viewer of
+// any open lane's hc terminal instead (autopilot or manual): its ticket opens the same stream, which then carries the
+// lane terminal's `size` too, and its actions only credit or close; it never types, resizes, or blocks the writer. The
+// core runs no lane and no terminal itself: the host hands each request to the supervisor Worker (`LaneBridge`), which
+// checks the lane is a web-manual one before a writer attaches, and that it has an hc pane before a watcher does.
 //
-// Only the owner gets through: the shared web token or an active full device, from this machine, or over the relay
-// for a full device the host allows (`laneControlDevices`). Read-only devices are refused on every route, the stream
-// included. Nothing here logs a body, terminal bytes, a ticket, or the environment; an audit line holds the caller,
-// lease, lane, time, decision and byte counts.
+// Only the owner writes: the shared web token or an active full device, from this machine, or over the relay for a
+// full device the host allows (`laneControlDevices`); read-only devices are refused on every writer route, the stream
+// included. Anyone who may read lane screens may watch: the shared web token or any active device, read-only or
+// relayed included, with no linked task required. Nothing here logs a body, terminal bytes, a ticket, or the
+// environment; an audit line holds the caller, lease, lane, mode, time, decision and byte counts.
 
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -17,6 +21,7 @@ import {
   LANE_TERMINAL_MIN_SIZE,
   LANE_TERMINAL_TICKET_HEADER,
   LANE_TERMINAL_WINDOW_BYTES,
+  LANE_WATCH_MAX,
   type LaneTerminalAction,
   type LaneTerminalCloseReason,
   type LaneTerminalEvent,
@@ -61,7 +66,10 @@ export const LANE_OPEN_BODY_LIMIT = 1024;
 /** The largest body of a terminal action: base64 of `LANE_TERMINAL_INPUT_MAX_BYTES` and its fields. */
 export const LANE_ACTION_BODY_LIMIT = 8 * 1024;
 
-/** How long a reserved writer's ticket opens its stream. */
+/** A writer controls a manual lane's terminal; a watcher only views any lane's. */
+type Mode = "writer" | "watch";
+
+/** How long a reserved lease's ticket opens its stream. */
 const TICKET_MS = 30_000;
 /** How often an open stream checks again that its caller may control the lane and the task still names it. */
 const RECHECK_MS = 30_000;
@@ -176,7 +184,9 @@ type Ticket = {
   readonly lease: string;
   readonly laneKey: string;
   readonly caller: string;
-  readonly gen: number;
+  readonly mode: Mode;
+  /** The lane generation a writer attaches at; a watcher has none. */
+  readonly gen: number | null;
   readonly cols: number;
   readonly rows: number;
   readonly expiresAt: number;
@@ -185,6 +195,7 @@ type Ticket = {
 type Lease = {
   readonly id: string;
   readonly laneKey: string;
+  readonly mode: Mode;
   readonly caller: Caller;
   readonly reach: Reach;
   attached: boolean;
@@ -225,14 +236,11 @@ export class LaneRoutes {
 
   /** Why `caller` may not start or control manual lanes over this connection, or `null` when it may. */
   #refusal(caller: Caller, reach: Reach): { status: 401 | 403; reason: LaneTerminalCloseReason; message: string } | null {
+    const invalid = this.#watchRefusal(caller);
+    if (invalid !== null) return invalid;
     if (caller.kind === "device") {
-      const { reader } = this.#services;
-      const device = listDevices(reader.db).find((found) => found.id === caller.id);
-      if (device === undefined || device.revokedAt !== null) {
-        return { status: 401, reason: "revoked", message: "this device's token was revoked; sign in again" };
-      }
-      if (isExpiredAt(device, reader.now())) return { status: 401, reason: "expired", message: "this device's token has expired; sign in again" };
-      if (device.scope !== "full") {
+      const device = listDevices(this.#services.reader.db).find((found) => found.id === caller.id);
+      if (device?.scope !== "full") {
         return { status: 403, reason: "revoked", message: "this device signed in read-only, so it cannot start or control lanes" };
       }
     }
@@ -245,8 +253,21 @@ export class LaneRoutes {
     };
   }
 
-  #refuse(caller: Caller, reach: Reach): Response | null {
-    const refusal = this.#refusal(caller, reach);
+  /** Why `caller` may not watch lanes: only a device that is revoked or expired; `null` when it may. */
+  #watchRefusal(caller: Caller): { status: 401; reason: LaneTerminalCloseReason; message: string } | null {
+    if (caller.kind !== "device") return null;
+    const { reader } = this.#services;
+    const device = listDevices(reader.db).find((found) => found.id === caller.id);
+    if (device === undefined || device.revokedAt !== null) {
+      return { status: 401, reason: "revoked", message: "this device's token was revoked; sign in again" };
+    }
+    if (isExpiredAt(device, reader.now())) return { status: 401, reason: "expired", message: "this device's token has expired; sign in again" };
+    return null;
+  }
+
+  /** The refusal response for `mode`, or `null` when `caller` may go on. */
+  #refuse(caller: Caller, reach: Reach, mode: Mode = "writer"): Response | null {
+    const refusal = mode === "watch" ? this.#watchRefusal(caller) : this.#refusal(caller, reach);
     return refusal === null ? null : text(refusal.status, `Toodo API: ${refusal.message}.`);
   }
 
@@ -371,9 +392,46 @@ export class LaneRoutes {
     for (const [ticket, held] of this.#tickets) if (held.expiresAt <= now) this.#tickets.delete(ticket);
   }
 
+  /** The writer attached to lane `key`; watchers never count. */
   #attachedLease(key: string): Lease | undefined {
-    for (const lease of this.#leases.values()) if (lease.laneKey === key) return lease;
+    for (const lease of this.#leases.values()) if (lease.laneKey === key && lease.mode === "writer") return lease;
     return undefined;
+  }
+
+  /** Sends a new lease and records its ticket. */
+  #reserve(caller: string, mode: Mode, key: string, gen: number | null, cols: number, rows: number): Response {
+    const lease: LaneTerminalLease = {
+      id: randomBytes(16).toString("hex"),
+      ticket: randomBytes(32).toString("base64url"),
+      expiresAt: this.#now() + TICKET_MS,
+    };
+    this.#tickets.set(lease.ticket, { ticket: lease.ticket, lease: lease.id, laneKey: key, caller, mode, gen, cols, rows, expiresAt: lease.expiresAt });
+    audit("reserved", { caller, lane: key, lease: lease.id, mode });
+    return json(200, lease);
+  }
+
+  /** The size of a terminal open body, or `null` for one that is not. */
+  #openSize(body: string): { cols: number; rows: number } | null {
+    const size = parseJson(body);
+    return isObject(size) && isSize(size.cols) && isSize(size.rows) ? { cols: size.cols, rows: size.rows } : null;
+  }
+
+  /** `POST /api/lanes/:key/terminal/watch`: reserves a watch-only viewer of the lane's terminal. */
+  watch(caller: Caller, reach: Reach, key: string, body: string | null): Response {
+    const refusal = this.#refuse(caller, reach, "watch");
+    if (refusal !== null) return refusal;
+    if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    const size = this.#openSize(body);
+    if (size === null) {
+      return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.`);
+    }
+    if (this.#bridge === null) return UNAVAILABLE();
+    this.#dropExpiredTickets();
+    let watching = 0;
+    for (const lease of this.#leases.values()) if (lease.mode === "watch") watching++;
+    for (const held of this.#tickets.values()) if (held.mode === "watch") watching++;
+    if (watching >= LANE_WATCH_MAX) return text(409, "Toodo API: too many lane terminals are watched now; close one and retry.");
+    return this.#reserve(callerName(caller), "watch", key, null, size.cols, size.rows);
   }
 
   /** `POST /api/lanes/:key/terminal`: reserves the lane's writer without attaching it. */
@@ -381,8 +439,8 @@ export class LaneRoutes {
     const refusal = this.#refuse(caller, reach);
     if (refusal !== null) return refusal;
     if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
-    const size = parseJson(body);
-    if (!isObject(size) || !isSize(size.cols) || !isSize(size.rows)) {
+    const size = this.#openSize(body);
+    if (size === null) {
       return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.`);
     }
     const bridge = this.#bridge;
@@ -392,7 +450,7 @@ export class LaneRoutes {
     const name = callerName(caller);
     if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
     for (const [ticket, held] of this.#tickets) {
-      if (held.laneKey !== key) continue;
+      if (held.laneKey !== key || held.mode !== "writer") continue;
       if (held.caller !== name) return text(409, "Toodo API: someone is taking control of this lane's terminal.");
       this.#tickets.delete(ticket);
     }
@@ -407,23 +465,15 @@ export class LaneRoutes {
       return refused(checked);
     }
     if (checked.gen === undefined) return UNAVAILABLE();
-    const lease: LaneTerminalLease = {
-      id: randomBytes(16).toString("hex"),
-      ticket: randomBytes(32).toString("base64url"),
-      expiresAt: this.#now() + TICKET_MS,
-    };
-    this.#tickets.set(lease.ticket, {
-      ticket: lease.ticket, lease: lease.id, laneKey: key, caller: name, gen: checked.gen, cols: size.cols, rows: size.rows, expiresAt: lease.expiresAt,
-    });
-    audit("reserved", { caller: name, lane: key, lease: lease.id });
-    return json(200, lease);
+    return this.#reserve(name, "writer", key, checked.gen, size.cols, size.rows);
   }
 
-  /** `GET /api/lanes/:key/terminal`: attaches the ticket's lease and streams the terminal. */
+  /** `GET /api/lanes/:key/terminal`: attaches the ticket's lease (a writer or a watcher) and streams the terminal. */
   async stream(request: Request, caller: Caller, reach: Reach & { readonly keepOpen: () => void }, key: string): Promise<Response> {
-    const refusal = this.#refuse(caller, reach);
-    if (refusal !== null) return refusal;
     const presented = request.headers.get(LANE_TERMINAL_TICKET_HEADER);
+    // A watch ticket asks only that its caller may watch; any other request is held to the writer's rule.
+    const refusal = this.#refuse(caller, reach, presented === null ? "writer" : this.#tickets.get(presented)?.mode ?? "writer");
+    if (refusal !== null) return refusal;
     if (presented === null) return text(400, `Toodo API: send the lease's ticket in ${LANE_TERMINAL_TICKET_HEADER}.`);
     const bridge = this.#bridge;
     if (bridge === null) return UNAVAILABLE();
@@ -434,11 +484,13 @@ export class LaneRoutes {
       return text(409, "Toodo API: the ticket is unknown, used, expired, or not this lane's; take control again.");
     }
     this.#tickets.delete(presented);
-    if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.");
-    if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
+    if (held.mode === "writer") {
+      if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.");
+      if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
+    }
 
     const lease: Lease = {
-      id: held.lease, laneKey: key, caller, reach: { local: reach.local, relayed: reach.relayed },
+      id: held.lease, laneKey: key, mode: held.mode, caller, reach: { local: reach.local, relayed: reach.relayed },
       attached: false, closed: false, sent: 0, credited: 0, bytesIn: 0, early: [], controller: null, stops: [],
     };
     this.#leases.set(lease.id, lease);
@@ -454,14 +506,16 @@ export class LaneRoutes {
     }));
     let attached: LaneTerminalReply;
     try {
-      attached = await bridge.terminal({ op: "attach", lease: lease.id, laneKey: key, gen: held.gen, cols: held.cols, rows: held.rows });
+      attached = await bridge.terminal(held.gen === null
+        ? { op: "watch", lease: lease.id, laneKey: key, cols: held.cols, rows: held.rows }
+        : { op: "attach", lease: lease.id, laneKey: key, gen: held.gen, cols: held.cols, rows: held.rows });
     } catch {
       this.#forget(lease);
       return UNAVAILABLE();
     }
     if (!attached.ok) {
       this.#forget(lease);
-      audit(`attach refused ${attached.code}`, { caller: name, lane: key, lease: lease.id });
+      audit(`attach refused ${attached.code}`, { caller: name, lane: key, lease: lease.id, mode: lease.mode });
       return refused(attached);
     }
     if (lease.closed) return UNAVAILABLE();
@@ -472,13 +526,15 @@ export class LaneRoutes {
     const keepAlive = setInterval(() => lease.controller?.enqueue(encoder.encode(":\n\n")), KEEP_ALIVE_MS);
     const recheck = setInterval(() => this.#recheck(lease), RECHECK_MS);
     lease.stops.push(() => clearInterval(keepAlive), () => clearInterval(recheck));
-    audit("attached", { caller: name, lane: key, lease: lease.id });
+    audit("attached", { caller: name, lane: key, lease: lease.id, mode: lease.mode });
     return new Response(body, { headers: { "content-type": "text/event-stream", ...NO_STORE } });
   }
 
   /** `POST /api/lanes/:key/terminal/:id/actions`. */
   async action(caller: Caller, reach: Reach, key: string, id: string, body: string | null): Promise<Response> {
-    const refusal = this.#refuse(caller, reach);
+    const own = this.#leases.get(id);
+    const watch = own !== undefined && own.mode === "watch" && callerName(own.caller) === callerName(caller);
+    const refusal = this.#refuse(caller, reach, watch ? "watch" : "writer");
     if (refusal !== null) return refusal;
     if (body === null) return text(413, `Toodo API: a terminal action is at most ${LANE_ACTION_BODY_LIMIT} bytes.`);
     const parsed = parseAction(body);
@@ -490,11 +546,13 @@ export class LaneRoutes {
     if (lease === undefined || !lease.attached || lease.closed || lease.laneKey !== key || callerName(lease.caller) !== callerName(caller)) {
       return text(404, "Toodo API: no such terminal lease of yours on this lane.");
     }
-    if (this.#linkedTask(key) === null) {
+    const { action, bytes } = parsed;
+    if (lease.mode === "watch") {
+      if (action.type === "input" || action.type === "resize") return text(403, "Toodo API: a watch-only terminal takes no input.");
+    } else if (this.#linkedTask(key) === null) {
       this.#end(lease, "lane", true);
       return text(404, "Toodo API: the task no longer runs in this lane.");
     }
-    const { action, bytes } = parsed;
     let request: LaneTerminalRequest;
     switch (action.type) {
       case "input":
@@ -532,6 +590,10 @@ export class LaneRoutes {
       this.#end(lease, output.reason, false);
       return;
     }
+    if (output.type === "size") {
+      lease.controller?.enqueue(event({ type: "size", cols: output.cols, rows: output.rows }));
+      return;
+    }
     lease.sent = output.offset + output.bytes.length;
     if (lease.sent - lease.credited > LANE_TERMINAL_WINDOW_BYTES) {
       this.#end(lease, "overflow", true);
@@ -540,12 +602,12 @@ export class LaneRoutes {
     lease.controller?.enqueue(event({ type: "data", offset: output.offset, bytesB64: Buffer.from(output.bytes).toString("base64") }));
   }
 
-  /** Ends an attached lease whose caller lost access or whose task no longer names its lane. */
+  /** Ends an attached lease whose caller lost access or, for a writer, whose task no longer names its lane. */
   #recheck(lease: Lease): void {
     if (lease.closed) return;
-    const refusal = this.#refusal(lease.caller, lease.reach);
+    const refusal = lease.mode === "watch" ? this.#watchRefusal(lease.caller) : this.#refusal(lease.caller, lease.reach);
     if (refusal !== null) this.#end(lease, refusal.reason, true);
-    else if (this.#linkedTask(lease.laneKey) === null) this.#end(lease, "lane", true);
+    else if (lease.mode === "writer" && this.#linkedTask(lease.laneKey) === null) this.#end(lease, "lane", true);
   }
 
   /** Drops a lease that never attached. */
@@ -573,6 +635,6 @@ export class LaneRoutes {
       // The browser went away first.
     }
     if (tellBridge && lease.attached) this.#bridge?.terminal({ op: "close", lease: lease.id }).catch(() => {});
-    audit(`closed ${reason}`, { caller: callerName(lease.caller), lane: lease.laneKey, lease: lease.id, bytesIn: lease.bytesIn, bytesOut: lease.sent });
+    audit(`closed ${reason}`, { caller: callerName(lease.caller), lane: lease.laneKey, lease: lease.id, mode: lease.mode, bytesIn: lease.bytesIn, bytesOut: lease.sent });
   }
 }

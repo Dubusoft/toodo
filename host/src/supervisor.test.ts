@@ -164,19 +164,28 @@ describe("SupervisorHost", () => {
     const refused = host.terminal({ op: "attach", lease: "l3", laneKey: "wm-7-abc", gen: 1, cols: 80, rows: 24 });
     latest().events.message({ type: "lane-terminal", id: 3, reply: { ok: false, code: "busy", detail: "another lease writes" } });
     await refused;
+    // A watch-only viewer the Worker accepted is a lease too.
+    const watched = host.terminal({ op: "watch", lease: "w1", laneKey: "ap-7-1", cols: 80, rows: 24 });
+    latest().events.message({ type: "lane-terminal", id: 4, reply: { ok: true } });
+    await watched;
     const data: LaneTerminalOutput = { type: "data", lease: "l1", offset: 0, bytes: new Uint8Array([104, 105]) };
     latest().events.message({ type: "lane-terminal-output", output: data });
     latest().events.message({ type: "lane-terminal-output", output: { type: "end", lease: "l2", reason: "closed" } });
     latest().events.exit(1);
-    expect(seen).toEqual([data, { type: "end", lease: "l2", reason: "closed" }, { type: "end", lease: "l1", reason: "lost" }]);
+    expect(seen).toEqual([
+      data,
+      { type: "end", lease: "l2", reason: "closed" },
+      { type: "end", lease: "l1", reason: "lost" },
+      { type: "end", lease: "w1", reason: "lost" },
+    ]);
     // A replacement Worker owes nothing for leases the old one held.
     timers.advance(1_000);
     latest().events.message({ type: "ready" });
     latest().events.exit(1);
-    expect(seen).toHaveLength(3);
+    expect(seen).toHaveLength(4);
     stop();
     latest().events.message({ type: "lane-terminal-output", output: data });
-    expect(seen).toHaveLength(3);
+    expect(seen).toHaveLength(4);
   });
 
   test("treats a Worker with no heartbeat for the timeout as hung and replaces it", () => {

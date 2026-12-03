@@ -855,11 +855,13 @@ export type LaneTerminalCloseReason = "closed" | "expired" | "revoked" | "lane" 
  *  An event of a web terminal stream (`GET /api/lanes/:key/terminal`, server-sent events
  *  whose event name is `type` and whose data is the JSON of the whole event). `ready`
  *  comes once, when the terminal is attached; `data` carries output bytes in order, `offset`
- *  counting from 0 on this lease, the first ones repainting the screen; `closed` comes
- *  last.
+ *  counting from 0 on this lease, the first ones repainting the screen; `size` reports
+ *  the lane terminal's size before the first data when known and on every resize; `closed`
+ *  comes last.
  */
 export type LaneTerminalEvent =
 	| { type: "ready" }
+	| { type: "size", cols: number, rows: number }
 	| { type: "data", offset: number, bytesB64: string }
 	| { type: "closed", reason: LaneTerminalCloseReason };
 
@@ -1557,21 +1559,24 @@ export type ManualLaneDiscardReply = { outcome: "closed" } | { outcome: "unconfi
 /**
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc
  * terminal verified now) without attaching, and names its generation; `attach` makes lease `lease` the lane's one
- * writer at generation `gen`, after which its output comes as `LaneTerminalOutput`; `input`, `resize`, `credit` and
- * `close` act on an attached lease as `LaneTerminalAction` says, `bytes` decoded.
+ * writer at generation `gen`; `watch` opens a watch-only viewer of lane `laneKey`'s hc terminal as lease `lease`,
+ * without a generation or runner attestation. After either opens, output comes as `LaneTerminalOutput`; only `credit`
+ * and `close` act on a watch lease (`input` and `resize` are refused as `stale`).
  */
 export type LaneTerminalRequest =
 	| { op: "check", laneKey: string }
 	| { op: "attach", lease: string, laneKey: string, gen: number, cols: number, rows: number }
+	| { op: "watch", lease: string, laneKey: string, cols: number, rows: number }
 	| { op: "input", lease: string, seq: number, bytes: Uint8Array }
 	| { op: "resize", lease: string, seq: number, cols: number, rows: number }
 	| { op: "credit", lease: string, through: number }
 	| { op: "close", lease: string };
 
 /**
- * Why a terminal operation was refused: `not-eligible` (no such lane, or not a web-manual one), `busy` (another lease
- * writes), `stale` (the lane's generation or terminal changed, or the lease is gone), `sequence` (a `seq` out of order;
- * the lease is closed), `unavailable` (the runner or hc cannot be reached or verified).
+ * Why a terminal operation was refused: `not-eligible` (no such lane, or, for a watch, no hc pane), `busy` (another
+ * writer, or a watch cap reached), `stale` (the lane's generation or terminal changed, or the lease is gone; watch
+ * leases also refuse `input` and `resize` as stale), `sequence` (a `seq` out of order; the lease is closed),
+ * `unavailable` (the runner or hc cannot be reached or verified).
  */
 export type LaneTerminalRefusal = "not-eligible" | "busy" | "stale" | "sequence" | "unavailable";
 
@@ -1581,15 +1586,21 @@ export type LaneTerminalReply =
 	| { ok: false, code: LaneTerminalRefusal, detail: string };
 
 /**
- * An attached lease's output, unasked: `data` at most LANE_TERMINAL_DATA_MAX_BYTES, `offset` counting from 0 per
- * lease; `end` once, last (`closed`, `lane`, `lost` or `overflow`).
+ * An attached lease's output, unasked: `size` when the lane terminal's size is known and on every core resize; `data`
+ * at most LANE_TERMINAL_DATA_MAX_BYTES, `offset` counting from 0 per lease; `end` once, last (`closed`, `lane`, `lost`
+ * or `overflow`).
  */
 export type LaneTerminalOutput =
+	| { type: "size", lease: string, cols: number, rows: number }
 	| { type: "data", lease: string, offset: number, bytes: Uint8Array }
 	| { type: "end", lease: string, reason: LaneTerminalCloseReason };
 
 /** The most output bytes one `LaneTerminalOutput` `data` carries. */
 export const LANE_TERMINAL_DATA_MAX_BYTES = 16 * 1024;
+
+/** The most open watch leases on one lane and across the supervisor, respectively. */
+export const LANE_WATCH_MAX_PER_LANE = 4;
+export const LANE_WATCH_MAX = 16;
 
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
     try {

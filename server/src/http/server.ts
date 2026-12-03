@@ -257,6 +257,8 @@ export function createHandler(options: RouterOptions): Handler {
       int(id!, async (value) => lanes.manualStart(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>
       laneKey(key!, async (decoded) => lanes.open(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["POST", /^\/api\/lanes\/([^/]+)\/terminal\/watch$/, (request, caller, [key], connection) =>
+      laneKey(key!, async (decoded) => lanes.watch(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
     ["GET", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>
       laneKey(key!, (decoded) => lanes.stream(request, caller, connection, decoded))],
     ["POST", /^\/api\/lanes\/([^/]+)\/terminal\/([^/]+)\/actions$/, (request, caller, [key, id], connection) =>

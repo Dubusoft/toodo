@@ -5,6 +5,9 @@ import type { TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import type { SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
+vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
+
 function streamOf(snapshot: SupervisorStatusSnapshot): Response {
   return new Response(
     new ReadableStream<Uint8Array>({
@@ -38,16 +41,25 @@ const snapshot = (screen: SupervisorScreen = { text: "$ npm test" }): Supervisor
   machines: [{ label: "mac-mini", state: "connected", version: null, sample: null }],
 });
 
-function followStatusRecordingPaths(screen?: SupervisorScreen): string[] {
+/**
+ * Serves the status stream with `snapshot(screen)`, and refuses to let a lane be watched live, as a server that cannot
+ * do so answers; returns the paths of the status requests and of the watches asked for.
+ */
+function followStatusRecordingPaths(screen?: SupervisorScreen): { paths: string[]; watches: string[] } {
   const paths: string[] = [];
+  const watches: string[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string) => {
+      if (path.startsWith("/api/lanes/")) {
+        watches.push(path);
+        return new Response("Toodo API: not found.\n", { status: 404 });
+      }
       paths.push(path);
       return streamOf(snapshot(screen));
     }),
   );
-  return paths;
+  return { paths, watches };
 }
 
 function Details({ task }: { task: number }) {
@@ -77,7 +89,7 @@ afterEach(() => {
 describe("TaskWithLane", () => {
   it("shows nothing beside a task no lane works on, following the status without watching", async () => {
     localStorage.setItem("toodo-server-token", "secret");
-    const paths = followStatusRecordingPaths();
+    const { paths } = followStatusRecordingPaths();
     render(<Details task={8} />);
     expect(screen.getByText("task details")).toBeInTheDocument();
     await vi.waitFor(() => expect(paths).toEqual(["/api/supervisor/status?watch=0"]));
@@ -109,7 +121,7 @@ describe("TaskWithLane", () => {
 
   it("floats the working lane beside the task, watching the status until it is closed", async () => {
     localStorage.setItem("toodo-server-token", "secret");
-    const paths = followStatusRecordingPaths();
+    const { paths, watches } = followStatusRecordingPaths();
     render(<Details task={7} />);
     const panel = await screen.findByRole("complementary", { name: "Lane ap-7-1" });
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
@@ -122,6 +134,12 @@ describe("TaskWithLane", () => {
     expect(within(lane).getByText("writing the view")).toBeInTheDocument();
     expect(within(lane).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/o/r/pull/9");
     expect(await within(lane).findByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
+    // The lane may not be watched live here, so its recent screen stays, with how old it is.
+    await vi.waitFor(() => expect(watches).toEqual(["/api/lanes/ap-7-1/terminal/watch"]));
+    await vi.waitFor(() => expect(within(lane).queryByRole("group", { name: "Live screen of ap-7-1" })).toBeNull());
+    expect(within(lane).getByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
+    expect(within(lane).getByText(/^Updated/)).toBeInTheDocument();
+    expect(within(lane).queryByText("Live")).toBeNull();
 
     fireEvent.click(within(panel).getByRole("button", { name: "Close lane" }));
     expect(screen.queryByRole("complementary", { name: "Lane ap-7-1" })).not.toBeInTheDocument();
@@ -132,7 +150,7 @@ describe("TaskWithLane", () => {
   it("below lg opens on the Task tab and shows the working lane in a Lane tab, watching only while it shows", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     narrowWindow();
-    const paths = followStatusRecordingPaths();
+    const { paths } = followStatusRecordingPaths();
     render(<Details task={7} />);
     const laneTab = await screen.findByRole("tab", { name: "Lane" });
     const taskTab = screen.getByRole("tab", { name: "Task" });
@@ -200,7 +218,7 @@ describe("LaneView screen", () => {
 describe("LoneLane", () => {
   it("watches the status and says a lane that is not working has no screen read", async () => {
     localStorage.setItem("toodo-server-token", "secret");
-    const paths = followStatusRecordingPaths();
+    const { paths } = followStatusRecordingPaths();
     render(
       <ul>
         <LoneLane laneKey="solo" />

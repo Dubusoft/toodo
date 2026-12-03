@@ -250,12 +250,16 @@ export function tokenHash(token: string): string {
 }
 
 /** Whether a read-only device `id` may make this request: it may read, keep its own
- * notifications, and revoke itself. */
+ * notifications, revoke itself, and watch lane terminals (open a watch, credit or close
+ * it; the lane routes refuse it any writer lease). */
 export function readOnlyAllows(method: string, path: string, id: DeviceId, readCommands: ReadonlySet<string>): boolean {
   if (method === "GET" || method === "HEAD") return true;
   if (path.startsWith("/api/rpc/")) return readCommands.has(path.slice("/api/rpc/".length));
-  return path.startsWith("/api/push/") || path === `/api/devices/${id}/revoke`;
+  return path.startsWith("/api/push/") || path === `/api/devices/${id}/revoke` || LANE_WATCH_PATH.test(path);
 }
+
+/** A lane terminal's watch open or lease action. */
+const LANE_WATCH_PATH = /^\/api\/lanes\/[^/]+\/terminal\/(?:watch|[^/]+\/actions)$/;
 
 export function readOnlyRefused(): Response {
   return json(

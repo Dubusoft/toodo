@@ -13,13 +13,21 @@ type Frame = { readonly channel: number; readonly kind: number; readonly bytes: 
 type Size = { readonly cols: number; readonly rows: number };
 type Identity = { readonly terminalId: string; readonly laneKey: string };
 
-export type HcAttachment = {
-  write(bytes: Uint8Array): void;
-  resize(cols: number, rows: number): void;
+type HcViewer = {
   credit(bytes: number): void;
   detach(): void;
   onData(fn: (bytes: Uint8Array) => void): void;
   onClose(fn: () => void): void;
+};
+
+export type HcAttachment = HcViewer & {
+  write(bytes: Uint8Array): void;
+  resize(cols: number, rows: number): void;
+};
+
+export type HcObserver = HcViewer & {
+  readonly size?: Size;
+  onResize(fn: (size: Size) => void): void;
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -49,7 +57,7 @@ export class HcTerminalConnection {
   private closed = false;
   private nextId = 1;
   private pending?: { readonly id: number; readonly reply: PromiseWithResolvers<unknown> };
-  private verified?: { readonly target: string; readonly identity: Identity };
+  private verified?: { readonly target: string; readonly laneKey: string; readonly terminalId?: string };
   private attaching = false;
   private channel?: number;
   private early: Frame[] = [];
@@ -141,7 +149,7 @@ export class HcTerminalConnection {
       }
     } else if (this.channel === frame.channel && this.onFrame) {
       this.onFrame(frame);
-    } else if (this.attaching && (frame.kind === Kind.DATA || frame.kind === Kind.CLOSE)) {
+    } else if (this.attaching && (frame.kind === Kind.DATA || frame.kind === Kind.CLOSE || frame.kind === Kind.RESIZE)) {
       // The reply and paint can share a read, or paint may appear first.
       this.earlyBytes += HEADER_BYTES + frame.bytes.length;
       if (this.earlyBytes > MAX_EARLY_BYTES) throw new HcTerminalError("Oversize hc opening paint");
@@ -162,38 +170,55 @@ export class HcTerminalConnection {
     }
   }
 
-  private matches(value: unknown, target: string, identity: Identity): boolean {
+  private matches(value: unknown, target: string, laneKey: string, terminalId?: string): boolean {
     const terminal = record(value);
     if (!terminal || terminal.address !== target || terminal.state !== "live" ||
-        typeof terminal.created_ms !== "number" || !Number.isSafeInteger(terminal.created_ms) || terminal.created_ms <= 0) return false;
+        record(terminal.labels)?.["dori.lane"] !== laneKey) return false;
+    if (terminalId === undefined) return true;
+    if (typeof terminal.created_ms !== "number" || !Number.isSafeInteger(terminal.created_ms) || terminal.created_ms <= 0)
+      return false;
     const pane = target.slice(target.lastIndexOf("/") + 1);
-    return `hc:${pane}@${terminal.created_ms}` === identity.terminalId && record(terminal.labels)?.["dori.lane"] === identity.laneKey;
+    return `hc:${pane}@${terminal.created_ms}` === terminalId;
   }
 
-  async verify(target: string, identity: Identity): Promise<boolean> {
+  private async verifyTarget(target: string, laneKey: string, terminalId?: string): Promise<boolean> {
     this.verified = undefined;
-    if (!this.matches(await this.call("terminal.get", { terminal: target }), target, identity)) return false;
-    this.verified = { target, identity };
+    if (!this.matches(await this.call("terminal.get", { terminal: target }), target, laneKey, terminalId)) return false;
+    this.verified = { target, laneKey, terminalId };
     return true;
   }
 
-  async attach(target: string, size: Size): Promise<HcAttachment> {
-    if (this.attaching || this.channel !== undefined || this.verified?.target !== target)
+  verify(target: string, identity: Identity): Promise<boolean> {
+    return this.verifyTarget(target, identity.laneKey, identity.terminalId);
+  }
+
+  verifyLabel(target: string, laneKey: string): Promise<boolean> {
+    return this.verifyTarget(target, laneKey);
+  }
+
+  attach(target: string, size: Size): Promise<HcAttachment>;
+  attach(target: string, size: Size, opts: { readonly observe: true }): Promise<HcObserver>;
+  async attach(target: string, size: Size, opts?: { readonly observe: true }): Promise<HcAttachment | HcObserver> {
+    const observe = opts?.observe === true;
+    if (this.attaching || this.channel !== undefined || this.verified?.target !== target ||
+        observe !== (this.verified.terminalId === undefined))
       throw new HcTerminalError("hc attach needs a verified target");
-    const { identity } = this.verified;
+    const { laneKey, terminalId } = this.verified;
     this.attaching = true;
-    // Do not activate the viewer's size until the returned terminal is also verified.
-    const result = record(await this.call("terminal.attach", { terminal: target, ...size, observe: false, resumed: true }));
+    const result = record(await this.call("terminal.attach", {
+      terminal: target, ...size, observe, resumed: true, ...(observe ? { resize_notifications: true } : {}),
+    }));
     const channel = result?.channel;
     if (typeof channel !== "number" || !Number.isInteger(channel) || channel <= 0 || channel > 0xffffffff)
       throw new HcTerminalError("Invalid hc attach channel");
     this.channel = channel;
     const send = (kind: number, bytes = new Uint8Array()): void => this.send(encode(channel, kind, bytes));
-    if (!this.matches(result?.terminal, target, identity)) {
+    if (!this.matches(result?.terminal, target, laneKey, terminalId)) {
       send(Kind.CLOSE);
       throw new HcTerminalError("hc terminal changed during attach");
     }
     let data: ((bytes: Uint8Array) => void) | undefined;
+    let resize: ((size: Size) => void) | undefined;
     let end: (() => void) | undefined;
     let channelClosed = false;
     const onFrame = (frame: Frame): void => {
@@ -201,16 +226,13 @@ export class HcTerminalConnection {
         channelClosed = true;
         end?.();
       } else if (frame.kind === Kind.DATA && !channelClosed) data?.(frame.bytes);
+      else if (observe && frame.kind === Kind.RESIZE && !channelClosed && frame.bytes.length === 4) {
+        const view = new DataView(frame.bytes.buffer, frame.bytes.byteOffset, frame.bytes.byteLength);
+        const cols = view.getUint16(0, true), rows = view.getUint16(2, true);
+        if (cols && rows) resize?.({ cols, rows });
+      }
     };
-    return {
-      write: (bytes) => send(Kind.DATA, Uint8Array.from(bytes)),
-      resize: (cols, rows) => {
-        const bytes = new Uint8Array(4);
-        const view = new DataView(bytes.buffer);
-        view.setUint16(0, cols, true);
-        view.setUint16(2, rows, true);
-        send(Kind.RESIZE, bytes);
-      },
+    const viewer: HcViewer = {
       credit: (count) => {
         const bytes = new Uint8Array(4);
         new DataView(bytes.buffer).setUint32(0, count, true);
@@ -225,6 +247,26 @@ export class HcTerminalConnection {
         const early = this.early;
         this.early = [];
         for (const frame of early) if (!this.closed && frame.channel === channel) onFrame(frame);
+      },
+    };
+    if (observe) {
+      const terminalSize = record(record(result?.terminal)?.size);
+      const cols = terminalSize?.cols, rows = terminalSize?.rows;
+      const dimension = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 0xffff;
+      return {
+        ...viewer, size: dimension(cols) && dimension(rows) ? { cols, rows } : undefined,
+        onResize: (fn) => { resize = fn; },
+      };
+    }
+    return {
+      ...viewer,
+      write: (bytes) => send(Kind.DATA, Uint8Array.from(bytes)),
+      resize: (cols, rows) => {
+        const bytes = new Uint8Array(4);
+        const view = new DataView(bytes.buffer);
+        view.setUint16(0, cols, true);
+        view.setUint16(2, rows, true);
+        send(Kind.RESIZE, bytes);
       },
     };
   }

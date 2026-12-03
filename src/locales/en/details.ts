@@ -168,6 +168,8 @@ export const details = {
     links: "Links",
     pullRequest: "Pull request",
     screen: "Live screen",
+    live: "Live",
+    liveScreenOf: (key: string) => `Live screen of ${key}`,
     noScreen: "Dori reads the screens of working lanes only.",
     gone: "This lane is no longer open.",
     takeControl: "Take control",

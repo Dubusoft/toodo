@@ -1,11 +1,12 @@
 /**
- * The web app's client of manual lanes: the lanes the owner starts from the web app, whose agent waits for them, and
- * the owner's control of such a lane's terminal. Start asks the server to open one for a planned task
- * (`POST /api/tasks/:id/manual-start`). Taking control reserves the terminal's one writer
- * (`POST /api/lanes/:key/terminal`), whose single-use ticket opens the terminal's output as server-sent events
- * (`GET`, the ticket in a header, never in the address); input, resizes, credit for rendered output and the close go to
- * the lease's action route (`POST /api/lanes/:key/terminal/:lease/actions`). Every request is signed in
- * (`apiRequest`), and a refused one throws with the server's reason.
+ * The web app's client of lanes' terminals: the manual lanes the owner starts from the web app, whose agent waits for
+ * them, the owner's control of such a lane's terminal, and the watch-only view of any working lane's terminal. Start
+ * asks the server to open a manual lane for a planned task (`POST /api/tasks/:id/manual-start`). Taking control
+ * reserves the terminal's one writer (`POST /api/lanes/:key/terminal`), and watching opens a viewer that never types or
+ * resizes (`POST /api/lanes/:key/terminal/watch`); either lease's single-use ticket opens the terminal's output as
+ * server-sent events (`GET`, the ticket in a header, never in the address); input, resizes, credit for rendered output
+ * and the close go to the lease's action route (`POST /api/lanes/:key/terminal/:lease/actions`), a watch taking only
+ * credit and the close. Every request is signed in (`apiRequest`), and a refused one throws with the server's reason.
  */
 import {
   LANE_TERMINAL_INPUT_MAX_BYTES,
@@ -28,7 +29,7 @@ const INPUT_BATCH_MS = 20;
 const CREDIT_BATCH_MS = 100;
 const CREDIT_STEP = LANE_TERMINAL_WINDOW_BYTES / 4;
 
-const STREAM_EVENTS: ReadonlySet<string> = new Set<LaneTerminalEvent["type"]>(["ready", "data", "closed"]);
+const STREAM_EVENTS: ReadonlySet<string> = new Set<LaneTerminalEvent["type"]>(["ready", "size", "data", "closed"]);
 
 const terminalPath = (key: string) => `/api/lanes/${encodeURIComponent(key)}/terminal`;
 
@@ -45,6 +46,14 @@ export async function startManualLane(task: TaskId, requestId: string): Promise<
 /** Reserves the one writer of lane `key`'s terminal at `size`; the lease's ticket opens its stream, once and soon. */
 export async function openLaneTerminal(key: string, size: LaneTerminalOpen): Promise<LaneTerminalLease> {
   return (await (await post(terminalPath(key), size)).json()) as LaneTerminalLease;
+}
+
+/**
+ * Opens a watch-only viewer of lane `key`'s terminal for a view of `size`, which the terminal keeps its own size
+ * against: the stream reports that size instead. The lease's ticket opens its stream as a writer's does.
+ */
+export async function openLaneWatch(key: string, size: LaneTerminalOpen): Promise<LaneTerminalLease> {
+  return (await (await post(`${terminalPath(key)}/watch`, size)).json()) as LaneTerminalLease;
 }
 
 /**
@@ -108,7 +117,7 @@ type Queued = { type: "input"; bytes: Uint8Array } | { type: "resize"; cols: num
  * `INPUT_BATCH_MS` (or while a request is out) goes in one `input` of at most `LANE_TERMINAL_INPUT_MAX_BYTES`, and a
  * resize replaces one not sent yet. Credit for rendered output goes on its own, one request at a time with the newest
  * offset. A send that fails is not retried, since the server may have applied it: the session stops and `onFailure`
- * is told, once, and control has to be taken afresh.
+ * is told, once, and control has to be taken afresh. A watch lease uses only `rendered` and `close`.
  */
 export class LaneTerminalSession {
   readonly #queue: Queued[] = [];
