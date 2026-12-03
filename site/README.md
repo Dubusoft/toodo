@@ -6,7 +6,10 @@ Apple (`src/oauth.ts`), and a sign-in lands on `https://app.toodo.dev/#host=<hos
 handle's primary machine while remote access is on there and that machine has uplinked to
 the relay, else on the account page. The landing page `/` shows to everyone; its header
 shows Sign in and Sign up, or Sign out and Open Toodo once signed in, and Open Toodo
-lands where a sign-in does. Requests under `/api/*` go to `src/worker.ts`. The `DB`
+lands where a sign-in does: a desktop browser tries the app's `toodo://` link (`account/open` with
+`native=1`) and falls back to the web app when the page keeps focus, and a phone uses the https
+link, which Android App Links and iOS universal links open in the app when it is installed.
+Requests under `/api/*` go to `src/worker.ts`. The `DB`
 binding uses the `toodo-remote` D1 database, with migrations in `migrations/`.
 
 ## Preview locally

@@ -18,14 +18,18 @@ A link `https://<app>/#host=<hostId>` names the host, at the app of its channel 
 shows it and its QR code while remote access is on, `toodo remote status` prints it, and a sign-in on toodo.dev opens
 the one of the account's primary machine: the host names its app to toodo.dev when it turns remote access on.
 
-## Android App Links
+## Android App Links and iOS Universal Links
 
-The Android app (`mobile/android`) handles links on both origins: Android opens such a link in the app, which takes
-the host from its `#host=<hostId>` and reconnects. Android verifies that claim with
+The Android and iOS apps (`mobile/android` and `mobile/ios`) handle links on both origins: the app takes the host
+from its `#host=<hostId>` and reconnects. Android verifies that claim with
 [`.well-known/assetlinks.json`](.well-known/assetlinks.json), which the `App` workflow copies into the built files
 before it deploys. The file lists the SHA-256 fingerprints of the certificates the app is signed with: the upload
 key's, for builds installed from the CI artifact, and Google Play's app signing key's, for builds installed from
 Play.
+
+iOS verifies the claim with `/.well-known/apple-app-site-association`, generated during deployment from the
+`APPLE_TEAM_ID` repository secret and served as `application/json`. Its app ID is
+`<APPLE_TEAM_ID>.com.dubusoft.toodo`, and its component claims every path for the app.
 
 ## Build, test, and run locally
 
