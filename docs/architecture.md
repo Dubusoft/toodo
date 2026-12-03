@@ -562,7 +562,8 @@ detects the runtime (`window.__TAURI_INTERNALS__`, then `window.Capacitor.isNati
 else web) and reaches the shell through those injected globals. Only the web registers the
 service worker and the install offer. The page's origin is the bundle, not a Toodo server, so
 the shell must build with `VITE_TOODO_RELAY` or otherwise provide the server
-(`src/web/server.ts`); `src/platform/server-compat.ts` checks the server's version.
+(`src/web/server.ts`); `src/platform/server-compat.ts` checks the server's version. The
+desktop shell lives in `desktop/`; see [desktop.md](desktop.md).
 
 #### Mobile shell (Capacitor)
 
