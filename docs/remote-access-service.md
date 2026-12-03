@@ -71,7 +71,10 @@ The site's `/` is the landing page for everyone, signed in or not. Its header as
 Sign in and Sign up. Open Toodo follows `GET /account/open` without `host`, which lands
 where a sign-in does: `https://app.toodo.dev/#host=<hostId>&grant=<grant>` of the primary
 machine while its handle has remote access on and that machine has uplinked to the relay,
-else the account page.
+else the account page. A desktop browser first tries the app's `toodo://` link
+(`GET /account/open?native=1`) and falls back to the web app when the page keeps focus;
+a phone follows the https link, which Android App Links and iOS universal links open in
+the app when it is installed.
 
 The account page (`/account/`) lists the account's machines and sign-in methods and ends with
 a Delete account section (`/account/#delete`, the link the privacy page and the app's account

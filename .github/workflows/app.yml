@@ -55,9 +55,20 @@ jobs:
           VITE_TOODO_RELAY: wss://relay.toodo.dev
         run: npx vite build
 
-      # The Android app's App Links on this origin are verified by its assetlinks.json (app/README.md).
+      # The mobile apps' links on this origin are verified by these files: assetlinks.json for Android App Links, and
+      # apple-app-site-association, made from the team id and served as JSON (app/_headers), for iOS universal links
+      # (app/README.md).
       - name: Add the app's .well-known files
-        run: cp -R app/.well-known dist-web/
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cp -R app/.well-known dist-web/
+          cp app/_headers dist-web/_headers
+          if [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::warning::APPLE_TEAM_ID is empty; skipping apple-app-site-association"
+          else
+            node -e 'require("fs").writeFileSync("dist-web/.well-known/apple-app-site-association", JSON.stringify({ applinks: { details: [{ appIDs: [`${process.env.APPLE_TEAM_ID}.com.dubusoft.toodo`], components: [{ "/": "*" }] }] } }) + "\n")'
+          fi
 
       - name: Deploy to Cloudflare Workers
         working-directory: app
