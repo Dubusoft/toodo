@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { generateKeyPair } from "./noise";
-import { ClientSession, HostSession, hostIdentity, type Link, SessionClosed, type SessionHandler } from "./session";
-import { CloseCode, hostIdOf, SESSION_WINDOW_BYTES } from "./wire";
+import { ClientSession, connectSession, HostSession, hostIdentity, type Link, SessionClosed, type SessionHandler, type WebSocketConstructor } from "./session";
+import { ackText, CloseCode, hostIdOf, readAckText, SESSION_WINDOW_BYTES } from "./wire";
 
 /**
  * A client and a host session joined the way the relay joins them: each DATA message and ack is delivered on a later
@@ -166,5 +166,116 @@ describe("relay sessions", () => {
     const pending = client.fetch({ path: "/never" });
     host.close(CloseCode.HostOffline, "host offline");
     await expect(pending).rejects.toBeInstanceOf(SessionClosed);
+  });
+});
+
+/**
+ * Client sockets joined to a host through a relay that answers `ping` with `pong` while `answers` holds. A socket that
+ * stops answering is one whose path died silently: its close never comes, as when the relay's close is lost.
+ */
+async function relay(handler: SessionHandler) {
+  const signSecret = ed25519.utils.randomSecretKey();
+  const hostId = await hostIdOf(ed25519.getPublicKey(signSecret));
+  const identity = hostIdentity(hostId, signSecret, generateKeyPair());
+  const sockets: RelaySocket[] = [];
+  const later = (task: () => void) => void Promise.resolve().then(task);
+  class RelaySocket extends EventTarget {
+    readonly OPEN = 1;
+    readyState = 0;
+    binaryType = "blob";
+    answers = true;
+    pings = 0;
+    readonly #host = new HostSession(
+      {
+        sendData: (message) => later(() => this.#deliver(message.slice().buffer)),
+        sendAck: (total) => later(() => this.#deliver(ackText(total))),
+        close: () => undefined,
+      },
+      identity,
+      handler,
+    );
+
+    constructor() {
+      super();
+      sockets.push(this);
+      later(() => {
+        this.readyState = this.OPEN;
+        this.dispatchEvent(new Event("open"));
+      });
+    }
+
+    #deliver(data: ArrayBuffer | string): void {
+      if (this.answers) this.dispatchEvent(new MessageEvent("message", { data }));
+    }
+
+    send(data: string | Uint8Array): void {
+      if (data === "ping") {
+        this.pings += 1;
+        later(() => this.#deliver("pong"));
+      } else if (typeof data === "string") {
+        const total = readAckText(data);
+        if (total !== undefined) later(() => this.#host.receiveAck(total));
+      } else {
+        const message = data.slice();
+        later(() => this.#host.receiveData(message));
+      }
+    }
+
+    close(): void {
+      this.readyState = 3;
+    }
+  }
+  const connect = (keepaliveMs?: number) =>
+    connectSession({
+      relay: "wss://relay.test",
+      hostId,
+      WebSocket: RelaySocket as unknown as WebSocketConstructor,
+      ...(keepaliveMs === undefined ? {} : { keepaliveMs }),
+    });
+  return { connect, sockets };
+}
+
+describe("relay session liveness", () => {
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("closes a session that hears nothing for a whole keepalive interval, and keeps one that hears the pong", async () => {
+    vi.useFakeTimers();
+    const { connect, sockets } = await relay(() => new Promise<Response>(() => undefined));
+    const live = await connect(1000);
+    const dead = await connect(1000);
+    const pending = dead.fetch({ path: "/never" });
+    const failed = expect(pending).rejects.toBeInstanceOf(SessionClosed);
+    sockets[1]!.answers = false;
+
+    // The first ping goes out after an interval; the close comes when the next tick finds it unanswered.
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(dead.closed).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(dead.closed?.code).toBe(CloseCode.Timeout);
+    await failed;
+
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(live.closed).toBeUndefined();
+    expect(sockets[0]!.pings).toBe(5);
+  });
+
+  it("verifies a session that answers, and closes one that does not answer in time", async () => {
+    vi.useFakeTimers();
+    const { connect, sockets } = await relay(() => new Promise<Response>(() => undefined));
+    const session = await connect();
+    expect(await session.verify(5000)).toBe(true);
+    expect(session.closed).toBeUndefined();
+
+    sockets[0]!.answers = false;
+    const verified = session.verify(5000);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(session.closed).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await verified).toBe(false);
+    expect(session.closed?.code).toBe(CloseCode.Timeout);
+    expect(await session.verify(5000)).toBe(false);
   });
 });

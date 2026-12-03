@@ -4,15 +4,25 @@ import { followOpenedLinks, hostIn, hostLinkHash, relayedServer } from "@/web/se
 
 const HOST = "abcdefghijklmnopqrstuvwxya";
 
-/** A session that answers each request with its method and path, until `close` ends it. */
+type FakeSession = ClientSession & { close: () => void; answers: boolean };
+
+/**
+ * A session that answers each request with its method and path, until `close` ends it. Its `verify` closes it once it
+ * stops `answers`, as a socket that died silently fails the check.
+ */
 function fakeSession(seen: SessionRequest[]) {
   let closed: SessionClosed | undefined;
   const session = {
+    answers: true,
     get closed() {
       return closed;
     },
     close: () => {
       closed = new SessionClosed(1000, "");
+    },
+    verify: async () => {
+      if (!session.answers) closed = new SessionClosed(4408, "");
+      return closed === undefined;
     },
     fetch: async (request: SessionRequest) => {
       seen.push(request);
@@ -20,13 +30,13 @@ function fakeSession(seen: SessionRequest[]) {
       return new Response(`${request.method ?? "GET"} ${request.path}`);
     },
   };
-  return session as unknown as ClientSession & { close: () => void };
+  return session as unknown as FakeSession;
 }
 
 describe("relayedServer", () => {
   it("sends requests through one session and opens a new one after it closed", async () => {
     const seen: SessionRequest[] = [];
-    const sessions: (ClientSession & { close: () => void })[] = [];
+    const sessions: FakeSession[] = [];
     const server = relayedServer("wss://relay.test", HOST, async () => {
       const session = fakeSession(seen);
       sessions.push(session);
@@ -62,7 +72,7 @@ describe("relayedServer", () => {
   });
 
   it("closes its session when the app goes to the background and opens a new one for the next request", async () => {
-    const sessions: (ClientSession & { close: () => void })[] = [];
+    const sessions: FakeSession[] = [];
     let pause = () => {};
     const server = relayedServer(
       "wss://relay.test",
@@ -83,6 +93,39 @@ describe("relayedServer", () => {
     await vi.waitFor(() => expect(sessions[0]!.closed).toBeDefined());
     expect((await server.fetch("/api")).ok).toBe(true);
 
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1]!.closed).toBeUndefined();
+  });
+
+  it("checks its session when the app returns, keeping one that answers and replacing one that does not", async () => {
+    const sessions: FakeSession[] = [];
+    let resume = () => {};
+    const server = relayedServer(
+      "wss://relay.test",
+      HOST,
+      async () => {
+        const session = fakeSession([]);
+        sessions.push(session);
+        return session;
+      },
+      () => () => {},
+      (cb) => {
+        resume = cb;
+        return () => {};
+      },
+    );
+    expect((await server.fetch("/api")).ok).toBe(true);
+    const verify = vi.spyOn(sessions[0]!, "verify");
+
+    resume();
+    await vi.waitFor(() => expect(verify).toHaveBeenCalledOnce());
+    expect((await server.fetch("/api")).ok).toBe(true);
+    expect(sessions).toHaveLength(1);
+
+    sessions[0]!.answers = false;
+    resume();
+    await vi.waitFor(() => expect(sessions[0]!.closed?.code).toBe(4408));
+    expect((await server.fetch("/api")).ok).toBe(true);
     expect(sessions).toHaveLength(2);
     expect(sessions[1]!.closed).toBeUndefined();
   });
