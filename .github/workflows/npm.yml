@@ -677,8 +677,8 @@ jobs:
 
       # Installs and uninstalls the built installer silently, per user, without starting the
       # app. Tauri's NSIS installer puts <mainBinaryName>.exe (the Cargo package name,
-      # toodo-desktop) in $LOCALAPPDATA\<productName> and registers an uninstall entry under
-      # HKCU named after productName.
+      # toodo-desktop) in $LOCALAPPDATA\<productName>, registers the toodo:// URL protocol,
+      # and registers an uninstall entry under HKCU named after productName.
       - name: Smoke-test the installer
         shell: pwsh
         run: |
@@ -702,6 +702,14 @@ jobs:
           if ($entries.Count -ne 1) {
             Write-Output "::error::expected one HKCU uninstall entry named Toodo, found $($entries.Count)"; exit 1
           }
+          $protocolCommand = 'HKCU:\Software\Classes\toodo\shell\open\command'
+          if (-not (Test-Path -LiteralPath $protocolCommand)) {
+            Write-Output "::error::the installer did not register the toodo:// URL protocol"; exit 1
+          }
+          $protocolValue = (Get-Item -LiteralPath $protocolCommand).GetValue('')
+          if ($protocolValue -notlike '*toodo-desktop.exe*') {
+            Write-Output "::error::the toodo:// URL protocol command does not point to toodo-desktop.exe"; exit 1
+          }
           $uninstaller = $entries[0].UninstallString.Trim().Trim('"')
           Write-Output "Installed $appExe; uninstalling with $uninstaller"
 
@@ -712,13 +720,14 @@ jobs:
           # The NSIS uninstaller relaunches itself from a temporary copy and exits at once, so
           # the removal finishes after it returns.
           $deadline = (Get-Date).AddSeconds(60)
-          while ((Test-Path -LiteralPath $appExe) -or (Get-ToodoEntry).Count -gt 0) {
+          while ((Test-Path -LiteralPath $appExe) -or (Get-ToodoEntry).Count -gt 0 -or
+            (Test-Path -LiteralPath 'HKCU:\Software\Classes\toodo')) {
             if ((Get-Date) -gt $deadline) {
-              Write-Output "::error::60s after the uninstall, $appExe or the Toodo uninstall entry is still there"; exit 1
+              Write-Output "::error::60s after the uninstall, $appExe, the Toodo uninstall entry, or the toodo:// URL protocol is still there"; exit 1
             }
             Start-Sleep -Seconds 1
           }
-          Write-Output 'The silent install and uninstall left no app exe and no uninstall entry.'
+          Write-Output 'The silent install and uninstall left no app exe, uninstall entry, or toodo:// URL protocol.'
 
       - uses: actions/upload-artifact@v4
         with:
