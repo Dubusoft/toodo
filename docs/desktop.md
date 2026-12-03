@@ -214,9 +214,15 @@ release as done only once `latest.json` is on it, along with the Linux and Windo
 files.
 
 Until all nine values are set, `plan` sets `desktop=false` and prints one `::notice::` that
-lists the missing ones. The macOS `desktop` job is skipped, the server release, npm publish,
-Linux packages, and Windows installer go ahead, and `release.yml` doesn't wait for a macOS
-`latest.json`.
+lists the missing ones. The macOS `desktop` job still runs on every push: `tauri build --target
+<target> --bundles app,dmg` with no `APPLE_*` variable and `bundle.createUpdaterArtifacts` set
+to `false`, so the app is neither signed with a Developer ID nor notarized and no updater
+tarball is made. The job checks that it made one `.app` and one DMG, then uploads
+`toodo-desktop-v<version>-<platform>.dmg` and its `.sha256` only as the CI artifact
+`macos-unsigned-<platform>`, with a `::notice::` naming the missing values. That name doesn't
+match the `desktop-*` pattern `desktop-release` downloads, so an unnotarized DMG never reaches
+the release or `latest.json`. The server release, npm publish, Linux packages, and Windows
+installer go ahead, and `release.yml` doesn't wait for a macOS `latest.json`.
 
 Secrets go under Settings > Secrets and variables > Actions > Secrets; the variable goes under
 the Variables tab.
@@ -254,10 +260,11 @@ join the one `latest.json` that `desktop-release` uploads last, beside any darwi
 Without them, `plan` prints a `::notice::`, the packages are built unsigned, and they get no
 `latest.json` entry. When neither OS has a signed artifact, no `latest.json` is uploaded.
 
-`desktop-release` waits for `desktop-linux` and `desktop-windows` and runs whether `desktop`
-succeeded or was skipped. `release.yml` counts a release as done only once all six Linux
-`.sha256` files and `toodo-desktop-v<version>-windows-x86_64-setup.exe.sha256` are on it, and
-also `latest.json` when the macOS secrets or the three updater values are set.
+`desktop-release` waits for `desktop-linux`, `desktop-windows`, and `desktop`, signed or
+unsigned, and also runs when `desktop` was skipped. `release.yml` counts a release as done
+only once `toodo-desktop-v<version>-windows-x86_64-setup.exe.sha256` and all six Linux
+`.sha256` files are on it, and also `latest.json` when the macOS secrets or the three updater
+values are set.
 
 ## Windows Release
 
