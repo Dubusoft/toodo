@@ -17,7 +17,8 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | `desktop/tauri.conf.json` | product `Toodo`, identifier `dev.toodo.app`, `"version": "../package.json"`, window, CSP, bundle, deep-link and updater config |
 | `desktop/capabilities/default.json` | what the `main` window may call: `core:default`, `notification:default`, `deep-link:default`, and `opener:allow-open-url` for `http://*` and `https://*` |
 | `desktop/tauri.macos.conf.json` | macOS override: stages the server archives before the build and bundles `server/` as a resource |
-| `desktop/tauri.windows.conf.json` | Windows override: stages the server archive before the build and bundles `server/` as a resource |
+| `desktop/tauri.windows.conf.json` | Windows override: stages the server archive before the build, bundles `server/` as a resource, and builds the per-user NSIS installer |
+| `desktop/windows/installer-hooks.nsh` | the NSIS uninstall hook that offers to remove the local server (see [Windows Installer](#windows-installer)) |
 | `desktop/scripts/web.mjs` | runs the root web scripts for `beforeDevCommand` and `beforeBuildCommand` |
 | `desktop/scripts/server-archives.mjs` | fetches and checks the server release archives a macOS or Windows build bundles |
 | `desktop/server/` | the staged archives; its `.gitignore` keeps them out of git |
@@ -242,6 +243,37 @@ Without them, `plan` prints a `::notice::`, the packages are built unsigned, and
 skipped. `release.yml` counts a release as done only once all six Linux `.sha256` files are
 on it, and also `latest.json` when the macOS secrets or the three updater values are set.
 
+## Windows Installer
+
+`tauri.windows.conf.json` builds only the NSIS installer (`bundle.targets` `["nsis"]`); MSI
+needs WiX, which runs only on Windows. `installMode` is `currentUser`, so the
+`-setup.exe` asks for no administrator rights: it installs the app to
+`%LOCALAPPDATA%\Toodo` (Tauri's default, `$LOCALAPPDATA\${PRODUCTNAME}`), or to the folder
+of a previous install, and records it under `HKCU`.
+
+Uninstalling the app leaves the local server alone by default, as quitting it does. The
+`NSIS_HOOK_PREUNINSTALL` hook in `desktop/windows/installer-hooks.nsh` asks **Also remove the
+local Toodo server?** (default **No**) when `%LOCALAPPDATA%\Programs\toodo\bin\toodo.exe`
+exists and a person runs the uninstall: not silent (`/S`), not passive (`/P`), and not the
+updater replacing the app (`/UPDATE`). **Yes** runs that `toodo.exe uninstall` and waits:
+the service, logon task, and release go, and the data directory stays, as with
+`server_uninstall`. A failure is written to the uninstall log and the app's uninstall goes
+on.
+
+The Windows app is cross-built on macOS with `cargo-xwin`:
+
+```sh
+brew install nsis llvm
+cargo install --locked cargo-xwin
+rustup target add x86_64-pc-windows-msvc
+cd desktop
+npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc
+```
+
+The installer lands in
+`desktop/target/x86_64-pc-windows-msvc/release/bundle/nsis/Toodo_<version>_x64-setup.exe`.
+It isn't Authenticode-signed yet.
+
 ## Local Server
 
 `server_install` and `server_update` call `ensure_server(source, mode, host)`. The source is
@@ -303,8 +335,9 @@ This crate is the shared core. Each platform's packaging comes later:
 
 - **macOS**: CI builds the signed, notarized DMG and the updater artifacts (see
   [macOS Release](#macos-release)). A universal build isn't released.
-- **Windows**: the shell installs and updates the server and its logon task. The NSIS
-  installer, Authenticode signing, and Windows CI remain.
+- **Windows**: the shell installs and updates the server and its logon task, and a macOS
+  cross-build makes the per-user NSIS installer (see [Windows Installer](#windows-installer)).
+  Authenticode signing, updater artifacts, and Windows CI remain.
 - **Linux**: CI builds the AppImage, deb, and rpm (see [Linux Release](#linux-release)).
   Repository hosting for deb and rpm isn't set up.
 - CI builds the macOS and Linux apps. Windows CI, store releases, and a push gateway are
