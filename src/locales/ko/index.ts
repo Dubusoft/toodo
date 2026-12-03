@@ -11,6 +11,3 @@ import { alerts } from "@/locales/ko/alerts";
 import { sticky } from "@/locales/ko/sticky";
 
 export const ko: Catalog = { common, app, tasks, details, chat, settings, review, alerts, sticky };
-
-/** How the language setting may name Korean in Korean. */
-export const nativeNames = ["한국어", "한국말"];

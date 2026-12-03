@@ -106,8 +106,17 @@ describe("AccountMenu", () => {
     expect(localStorage.getItem("toodo-theme")).toBe("dark");
   });
 
-  it("shows the screens in Dori's language while no app language is set", async () => {
+  it("shows English while no app language is set, whatever Dori's language is", async () => {
+    localStorage.setItem("toodo-locale", "ko");
     vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Korean"));
+    renderMenu();
+    expect(document.documentElement.lang).toBe("ko");
+    await waitFor(() => expect(document.documentElement.lang).toBe("en"));
+  });
+
+  it("shows the app language set, Korean, over Dori's", async () => {
+    mocked.getAppLanguage.mockResolvedValue("ko");
+    vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("English"));
     renderMenu();
     await waitFor(() => expect(document.documentElement.lang).toBe("ko"));
   });

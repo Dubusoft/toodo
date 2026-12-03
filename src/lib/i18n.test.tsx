@@ -1,16 +1,24 @@
 import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { fill, localeOf, messagesFor } from "@/lib/i18n";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { currentMessages, fill, messagesFor } from "@/lib/i18n";
 import { en } from "@/locales/en";
-import { ko, nativeNames } from "@/locales/ko";
+import { ko } from "@/locales/ko";
 
-describe("localeOf", () => {
-  it("reads Korean by its English name, code, or native name", () => {
-    for (const name of ["Korean", " korean ", "ko", "ko-KR", ...nativeNames]) expect(localeOf(name)).toBe("ko");
+describe("currentMessages", () => {
+  afterEach(() => {
+    localStorage.removeItem("toodo-locale");
+    vi.restoreAllMocks();
   });
 
-  it("falls back to English for other languages and an unset language", () => {
-    for (const name of ["English", "Japanese", "Chinese", "", null, undefined]) expect(localeOf(name)).toBe("en");
+  it("starts in English for a browser that has shown no language, whatever its own language is", () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("ko-KR");
+    localStorage.removeItem("toodo-locale");
+    expect(currentMessages()).toBe(en);
+  });
+
+  it("keeps the language this browser last showed", () => {
+    localStorage.setItem("toodo-locale", "ko");
+    expect(currentMessages().settings.title).toBe(ko.settings?.title);
   });
 });
 
