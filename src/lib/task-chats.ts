@@ -1,13 +1,13 @@
-import type { ChatThread, Task, TaskId } from "@/lib/bindings";
+import type { ChatThread, Task, TaskId, Timestamp } from "@/lib/bindings";
 
 /** A task the chat lists, with its thread once it has one. */
 export type TaskChat = { task: Task; thread: ChatThread | null };
 
 /** The tasks the chat lists under its default room. */
 export type TaskChats = {
-  /** Tasks waiting for a person: in review, or with their thread waiting on an answer (a decision or request). */
+  /** Tasks waiting for a person: in review (unless only the supervisor's merge is awaited), or with their thread waiting on an answer (a decision or request). */
   needsAnswer: TaskChat[];
-  /** In-progress tasks a lane works on, that wait for nobody. */
+  /** Tasks that wait for nobody: in progress with a lane, or in review awaiting the supervisor's automatic merge. */
   inProgress: TaskChat[];
 };
 
@@ -27,6 +27,22 @@ export function laneOf(task: Task): string | null {
   return ref === undefined ? null : ref.slice("lane:".length);
 }
 
+/** Seconds after a task's move to review that the supervisor's merge may take before it counts as stalled. */
+export const mergeStalledAfterSeconds = 30 * 60;
+
+/**
+ * Whether `task` only waits for the supervisor to merge it: it is in review, a lane worked on it,
+ * and it has the lane's PR (a `pr:` ref), which the supervisor follows through CI and merges, so
+ * nothing is left for a person to do. Once the merge has taken longer than
+ * `mergeStalledAfterSeconds` since the task moved to review, it counts as stalled and the task
+ * needs a person again.
+ */
+export function awaitsMerge(task: Task, now: Timestamp): boolean {
+  if (task.status !== "in_review" || laneOf(task) === null) return false;
+  if (!task.refs.some((ref) => ref.startsWith("pr:") && ref.length > "pr:".length)) return false;
+  return now - (task.milestones.lastReviewAt ?? task.milestones.reviewAt ?? 0) <= mergeStalledAfterSeconds;
+}
+
 /** When `task` last changed: its latest status change or note. */
 function lastUpdateOf(task: Task): number {
   return Math.max(0, ...task.timeline.map((event) => event.at), ...task.notes.map((note) => note.at));
@@ -44,10 +60,11 @@ function byActivity(a: TaskChat, b: TaskChat): number {
 
 /**
  * The tasks the chat lists with their threads: those that need an answer, and the
- * in-progress ones a lane works on. Finished tasks, and the others (planned, paused,
- * waiting, or in progress without a lane), are left to their details.
+ * in-progress ones a lane works on, plus in-review ones only awaiting the supervisor's merge.
+ * Finished tasks, and the others (planned, paused, waiting, or in progress without a lane),
+ * are left to their details.
  */
-export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[]): TaskChats {
+export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[], now: Timestamp): TaskChats {
   const threadOf = new Map<TaskId, ChatThread>();
   for (const thread of threads) {
     if (thread.taskId !== null) threadOf.set(thread.taskId, thread);
@@ -56,8 +73,10 @@ export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[]
   for (const task of tasks) {
     if (task.status === "done") continue;
     const chat = { task, thread: threadOf.get(task.id) ?? null };
-    if (task.status === "in_review" || (chat.thread !== null && awaitsAnswer(chat.thread))) {
+    if (chat.thread !== null && awaitsAnswer(chat.thread)) {
       chats.needsAnswer.push(chat);
+    } else if (task.status === "in_review") {
+      (awaitsMerge(task, now) ? chats.inProgress : chats.needsAnswer).push(chat);
     } else if (task.status === "in_progress" && laneOf(task) !== null) {
       chats.inProgress.push(chat);
     }
