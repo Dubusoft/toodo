@@ -38,6 +38,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          # With every desktop signing secret and the updater key set, npm.yml also uploads
+          # the desktop assets, latest.json last, so the release is done only once it is there.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
         run: |
           version=$(jq -r .version package.json)
           tag="v$version"
@@ -52,6 +63,15 @@ jobs:
             grep -qxF "toodo-$tag-$platform.$ext.sha256" <<<"$assets" || done=false
           done
           grep -qxF install.sh <<<"$assets" || done=false
+          desktop=true
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBKEY; do
+            [ -n "${!name}" ] || desktop=false
+          done
+          if [ "$desktop" = true ]; then
+            grep -qxF latest.json <<<"$assets" || done=false
+          fi
           [ "$(npm view "@dubusoft/toodo@$version" version 2>/dev/null)" = "$version" ] || done=false
           echo "done=$done" >>"$GITHUB_OUTPUT"
           echo "$tag (draft: $draft, complete: $done) assets: ${assets:-none}"

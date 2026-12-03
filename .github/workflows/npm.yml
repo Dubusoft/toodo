@@ -23,6 +23,16 @@ name: npm
 # when it is set, otherwise with npm trusted publishing (OIDC) when it is configured on
 # npmjs.com for @dubusoft/toodo (repository Dubusoft/toodo, workflow npm.yml). With neither,
 # the release assets are still uploaded and the npm publish is skipped with a notice.
+#
+# Once the server assets are on the release, the desktop job builds the Tauri app (desktop/)
+# for darwin-aarch64 and darwin-x86_64, which bundles those assets, has Tauri sign, notarize,
+# and staple the .app, then signs, notarizes, and staples the DMG. desktop-release uploads
+# toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and .app.tar.gz.sig to the release,
+# then latest.json for the updater (scripts/desktop-latest-json.mjs). It runs only when the
+# secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+# APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY, and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY are all set;
+# otherwise it is skipped with a notice. npm publishing never waits on it.
 on:
   push:
     branches:
@@ -56,6 +66,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       dist-tag: ${{ steps.plan.outputs.dist-tag }}
       mode: ${{ steps.plan.outputs.mode }}
+      desktop: ${{ steps.desktop.outputs.desktop }}
     steps:
       - uses: actions/checkout@v4
 
@@ -105,6 +116,33 @@ jobs:
           echo "dist-tag=$tag" >>"$GITHUB_OUTPUT"
           echo "mode=$mode" >>"$GITHUB_OUTPUT"
           echo "version=$version dist-tag=$tag mode=$mode"
+
+      - name: Check the desktop signing secrets
+        id: desktop
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          missing=
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing="$missing secret $name,"
+          done
+          [ -n "$TAURI_UPDATER_PUBKEY" ] || missing="$missing variable TAURI_UPDATER_PUBKEY,"
+          if [ -n "$missing" ]; then
+            echo "::notice::The macOS desktop build is skipped; missing:${missing%,}."
+            echo "desktop=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "desktop=true" >>"$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: plan
@@ -281,3 +319,201 @@ jobs:
             exit 0
           fi
           npm publish "$dir" --access public --provenance --tag "$DIST_TAG"
+
+  desktop:
+    # After release: the build bundles the server archives it downloads from the public
+    # release (desktop/scripts/server-archives.mjs), which release has published by then
+    # (a draft serves no downloads).
+    needs: [plan, release]
+    if: needs.plan.outputs.desktop == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            platform: darwin-aarch64
+          - target: x86_64-apple-darwin
+            platform: darwin-x86_64
+    runs-on: macos-15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ matrix.target }}
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      - name: Write the App Store Connect API key
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" >"$key"
+          chmod 600 "$key"
+          echo "APPLE_API_KEY_PATH=$key" >>"$GITHUB_ENV"
+
+      # Tauri imports APPLE_CERTIFICATE into a keychain of its own, signs, notarizes, and
+      # staples the .app (the DMG then holds the stapled app), and signs the updater
+      # artifact with TAURI_SIGNING_PRIVATE_KEY.
+      - name: Build, sign, and notarize the app
+        working-directory: desktop
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
+            '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
+          npx tauri build --target "$TARGET" --bundles app,dmg --config "$config"
+
+      # Tauri deletes its keychain when the build ends, so the DMG is signed from a
+      # keychain made here, after the build: made earlier, the same identity would sit in
+      # two keychains while Tauri signs. codesign --keychain picks it without relying on
+      # the search list.
+      - name: Sign, notarize, and staple the DMG
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          shopt -s nullglob
+          dmgs=("desktop/target/$TARGET/release/bundle/dmg/"*.dmg)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
+          dmg=${dmgs[0]}
+          keychain="$RUNNER_TEMP/dmg-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 16)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" >/dev/null
+          # codesign also needs the keychain in the search list to build the certificate chain.
+          read -ra existing < <(security list-keychains -d user | tr -d '"' | xargs)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          codesign --force --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+            --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+
+      - name: Check the signatures and notarization
+        run: |
+          bundle="desktop/target/$TARGET/release/bundle"
+          shopt -s nullglob
+          apps=("$bundle/macos/"*.app)
+          dmgs=("$bundle/dmg/"*.dmg)
+          [ "${#apps[@]}" = 1 ] || { echo "::error::expected one .app, found ${#apps[@]}"; exit 1; }
+          spctl --assess --type execute -vvv "${apps[0]}"
+          xcrun stapler validate "${dmgs[0]}"
+          spctl -a -t open --context context:primary-signature -v "${dmgs[0]}"
+
+      - name: Name the release assets
+        run: |
+          bundle="desktop/target/$TARGET/release/bundle"
+          shopt -s nullglob
+          dmgs=("$bundle/dmg/"*.dmg)
+          updaters=("$bundle/macos/"*.app.tar.gz)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
+          [ "${#updaters[@]}" = 1 ] || { echo "::error::expected one .app.tar.gz, found ${#updaters[@]}"; exit 1; }
+          [ -f "${updaters[0]}.sig" ] || { echo "::error::the build left no ${updaters[0]}.sig"; exit 1; }
+          name="toodo-desktop-v$VERSION-$PLATFORM"
+          mkdir -p dist-desktop
+          cp "${dmgs[0]}" "dist-desktop/$name.dmg"
+          cp "${updaters[0]}" "dist-desktop/$name.app.tar.gz"
+          cp "${updaters[0]}.sig" "dist-desktop/$name.app.tar.gz.sig"
+          ls -l dist-desktop
+
+      - name: Delete the signing keychain and key
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/dmg-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist-desktop
+          if-no-files-found: error
+
+  desktop-release:
+    needs: [plan, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: dist-desktop
+          merge-multiple: true
+
+      - name: Upload the desktop assets and latest.json to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+          PLATFORMS: darwin-aarch64 darwin-x86_64
+        run: |
+          tag="v$VERSION"
+          artifacts=()
+          for platform in $PLATFORMS; do
+            name="toodo-desktop-$tag-$platform"
+            for file in "$name.dmg" "$name.app.tar.gz" "$name.app.tar.gz.sig"; do
+              [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
+            done
+            artifacts+=("$platform=dist-desktop/$name.app.tar.gz")
+          done
+          notes=()
+          if [ "$DIST_TAG" = latest ] && [ -f "docs/releases/$tag.md" ]; then
+            notes=(--notes-file "docs/releases/$tag.md")
+          fi
+          node scripts/desktop-latest-json.mjs --version "$VERSION" "${notes[@]}" \
+            --out dist-desktop/latest.json "${artifacts[@]}"
+          # Unlike the server assets, these are replaced on a re-run: a rebuild signs the
+          # updater artifacts anew, and latest.json must carry the signatures of the files
+          # on the release. latest.json goes last, so the updater only sees a complete set.
+          for file in dist-desktop/*.dmg dist-desktop/*.app.tar.gz dist-desktop/*.app.tar.gz.sig dist-desktop/latest.json; do
+            gh release upload "$tag" "$file" --clobber
+          done
