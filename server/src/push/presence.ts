@@ -5,8 +5,12 @@
 // reporting counts as gone once its last report is older than that window, so a closed or
 // crashed page holds nothing for long. Kept in memory: after a restart no device counts as
 // active, and every device gets its notifications until the apps report again.
+//
+// An active client also tells which chat channel or thread it shows, if any: its device gets
+// no notification of a message there, which the owner is reading already.
 
 import type { DeviceId } from "../domain/device.ts";
+import type { ChatTarget } from "./alerts.ts";
 
 /** How long a client's report of being active lasts, in milliseconds; the web app reports
  * more often than this while it stays active. */
@@ -16,18 +20,19 @@ export const ACTIVE_WINDOW_MS = 75_000;
 export const MAX_CLIENTS = 64;
 
 /** The latest report of an active client: its device (`null` for a browser signed in
- * without one) and when it came, in milliseconds. */
-type Report = { readonly device: DeviceId | null; readonly at: number };
+ * without one), the chat it shows (`null`: none), and when it came, in milliseconds. */
+type Report = { readonly device: DeviceId | null; readonly chat: ChatTarget | null; readonly at: number };
 
 export class Presence {
   /** Active clients by id, the one that reported longest ago first. */
   readonly #active = new Map<string, Report>();
 
-  /** Records that `client`, on `device`, is active or not at `at` (milliseconds). */
-  report(client: string, device: DeviceId | null, active: boolean, at: number): void {
+  /** Records that `client`, on `device`, is active or not at `at` (milliseconds), showing
+   * `chat` (`null`: no chat). */
+  report(client: string, device: DeviceId | null, active: boolean, at: number, chat: ChatTarget | null = null): void {
     this.#active.delete(client);
     if (active) {
-      this.#active.set(client, { device, at });
+      this.#active.set(client, { device, chat, at });
       for (const oldest of this.#active.keys()) {
         if (this.#active.size <= MAX_CLIENTS) break;
         this.#active.delete(oldest);
@@ -39,6 +44,23 @@ export class Presence {
    * in without a device counts as another device for every device. */
   activeElsewhere(device: DeviceId, at: number): boolean {
     return this.quietAt(device, at) !== null;
+  }
+
+  /** Whether a client on `device` was active at `at` showing exactly `chat`: the same channel
+   * and the same thread, or the channel itself when `chat` has no thread. A browser signed in
+   * without a device shows nothing to any device. */
+  viewing(device: DeviceId, chat: ChatTarget, at: number): boolean {
+    for (const report of this.#active.values()) {
+      if (
+        report.device === device &&
+        report.at + ACTIVE_WINDOW_MS > at &&
+        report.chat?.channelId === chat.channelId &&
+        report.chat.threadId === chat.threadId
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** When the clients active elsewhere at `at` will have gone quiet unless they report

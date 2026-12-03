@@ -13,9 +13,11 @@
 // - `PUT /api/push/settings` with `{ completion, messages?, important?, started?, finished? }`
 //   chooses what it is told about.
 // - `POST /api/push/test` sends it a test notification.
-// - `PUT /api/push/activity` with `{ client, active }`: whether the web app `client` (an id
-//   it picks itself) is in use, so the other devices' chat notifications wait meanwhile.
-//   Any signed-in browser may report, with or without a device of its own.
+// - `PUT /api/push/activity` with `{ client, active, place? }`: whether the web app `client`
+//   (an id it picks itself) is in use, so the other devices' chat notifications wait
+//   meanwhile, and the chat it shows, `place: { channel, thread }` (`thread` `null` for the
+//   channel itself; left out or `null` when it shows none), whose notifications its own device
+//   then does not get. Any signed-in browser may report, with or without a device of its own.
 //
 // Notifications are per device: a browser signed in with the shared token gets `403` for the
 // routes that need a device. It must sign in by command before subscribing.
@@ -33,6 +35,7 @@ import {
   type PushTarget,
 } from "../domain/push.ts";
 import { type Gateway, GatewayRefusal } from "../push/gateway.ts";
+import type { ChatTarget } from "../push/alerts.ts";
 import { parseSubscription, PushInputError, PushTestError, sendTest, type SubscriptionInput } from "../push/push.ts";
 import {
   deleteNativePushDevice,
@@ -338,8 +341,13 @@ export function saveSettings(services: Services, caller: Caller, body: string): 
 /** An id a web app picks for itself: 1 to 64 letters, digits, `-`, or `_`. */
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** `{ client, active }`, or the message of its rejection. */
-function activityInput(body: string): { client: string; active: boolean } | string {
+/** A positive integer id, as the database hands them out. */
+function isId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+/** `{ client, active, place? }`, or the message of its rejection. */
+function activityInput(body: string): { client: string; active: boolean; place: ChatTarget | null } | string {
   let value: unknown;
   try {
     value = JSON.parse(body);
@@ -347,20 +355,25 @@ function activityInput(body: string): { client: string; active: boolean } | stri
     return error instanceof Error ? error.message : String(error);
   }
   if (value === null || typeof value !== "object" || Array.isArray(value)) return "invalid type, expected struct ActivityInput";
-  const { client, active } = value as Record<string, unknown>;
+  const { client, active, place } = value as Record<string, unknown>;
   if (client === undefined) return "missing field `client`";
   if (typeof client !== "string" || !CLIENT_ID.test(client)) {
     return "field `client` must be 1 to 64 letters, digits, `-`, or `_`";
   }
   if (active === undefined) return "missing field `active`";
   if (typeof active !== "boolean") return "invalid type, expected a boolean";
-  return { client, active };
+  if (place === undefined || place === null) return { client, active, place: null };
+  if (typeof place !== "object" || Array.isArray(place)) return "invalid type, expected struct PlaceInput";
+  const { channel, thread } = place as Record<string, unknown>;
+  if (!isId(channel)) return "field `place.channel` must be a chat channel id";
+  if (thread !== null && !isId(thread)) return "field `place.thread` must be a chat thread id or null";
+  return { client, active, place: { channelId: channel, threadId: thread } };
 }
 
 export function activity(services: Services, caller: Caller, body: string): Response {
   const input = activityInput(body);
   if (typeof input === "string") return badArguments(input);
-  services.pushWorker?.activity(input.client, caller.kind === "device" ? caller.id : null, input.active);
+  services.pushWorker?.activity(input.client, caller.kind === "device" ? caller.id : null, input.active, input.place);
   return json(200, null);
 }
 

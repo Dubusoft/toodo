@@ -23,6 +23,7 @@ import {
   parseSubscription,
   sendTest,
 } from "./push.ts";
+import { ACTIVE_WINDOW_MS } from "./presence.ts";
 import { Browser, FakeGateway, FakeTransport, registered, subscribed, testGateway, testPush } from "./testing.ts";
 
 function failures(db: Database): (string | null)[] {
@@ -426,6 +427,38 @@ describe("push worker while the owner uses a device", () => {
     markChatRead(db, { kind: "channel", id: chatChannelId(1) }, chatMessageId(9));
     worker.activity("pc-tab", PC, false);
     expect(await received()).toEqual({ pc: ["chat-9", "chat-10"], phone: ["chat-10"] });
+  });
+
+  test("a device showing the chat gets no notification of it, while the other device still waits for it", async () => {
+    const { worker, received, finishTask } = await setup();
+    worker.activity("pc-tab", PC, true, { channelId: general.channelId, threadId: null });
+    worker.alert(agentMessageAlert("Helper", general, 9, "Done", false));
+    finishTask();
+    expect(await received()).toEqual({ pc: ["task-1-completion"], phone: ["task-1-completion"] });
+
+    worker.activity("pc-tab", PC, false);
+    expect(await received()).toEqual({ pc: ["task-1-completion"], phone: ["task-1-completion", "chat-9"] });
+  });
+
+  test("a device showing another channel or thread gets the notification", async () => {
+    const { worker, received } = await setup();
+    worker.activity("pc-tab", PC, true, { channelId: general.channelId, threadId: chatThreadId(3) });
+    worker.alert(agentMessageAlert("Helper", general, 9, "In the channel", false));
+    worker.alert(agentMessageAlert("Helper", { ...general, channelId: chatChannelId(2), threadId: chatThreadId(3), thread: "Deploy" }, 10, "Elsewhere", false));
+    expect(await received()).toEqual({ pc: ["chat-9", "chat-10"], phone: [] });
+  });
+
+  test("a device that showed the chat gets the notification once its client goes quiet or idle", async () => {
+    const { worker, clock, received } = await setup();
+    const shown = { channelId: general.channelId, threadId: null };
+    worker.activity("pc-tab", PC, true, shown);
+    clock.now += ACTIVE_WINDOW_MS;
+    worker.alert(agentMessageAlert("Helper", general, 9, "Done", false));
+    expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
+
+    worker.activity("pc-tab", PC, false, shown);
+    worker.alert(agentMessageAlert("Helper", general, 10, "Again", false));
+    expect(await received()).toEqual({ pc: ["chat-9", "chat-10"], phone: ["chat-9", "chat-10"] });
   });
 
   test("a browser without a device holds notifications for every device, and closing sends them", async () => {

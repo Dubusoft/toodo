@@ -888,7 +888,20 @@ test("devices subscribe to push notifications and get a test one", async () => {
   // Any signed-in web app reports whether it is in use, under an id of its own.
   expect((await server.send("PUT", "/api/push/activity", token, { client: "tab-1", active: true })).status).toBe(200);
   expect((await server.send("PUT", "/api/push/activity", WEB, { client: "tab_2", active: false })).status).toBe(200);
-  for (const body of [{ active: true }, { client: "", active: true }, { client: "a b", active: true }, { client: "tab-1", active: "yes" }]) {
+  // It also tells the chat it shows, if any.
+  for (const place of [{ channel: 1, thread: null }, { channel: 1, thread: 3 }, null]) {
+    expect((await server.send("PUT", "/api/push/activity", token, { client: "tab-1", active: true, place })).status).toBe(200);
+  }
+  for (const body of [
+    { active: true },
+    { client: "", active: true },
+    { client: "a b", active: true },
+    { client: "tab-1", active: "yes" },
+    { client: "tab-1", active: true, place: [1] },
+    { client: "tab-1", active: true, place: { channel: "1", thread: null } },
+    { client: "tab-1", active: true, place: { channel: 1 } },
+    { client: "tab-1", active: true, place: { channel: 1, thread: 1.5 } },
+  ]) {
     expect((await server.send("PUT", "/api/push/activity", token, body)).status).toBe(400);
   }
 });
