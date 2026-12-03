@@ -59,7 +59,8 @@ See [`docs/architecture.md`](docs/architecture.md) for the domain model and
 - **Target**: `toodo-server` on Linux, used through the web app (PWA) it serves to
   browsers on any device; see `docs/server.md`. Native shells (Tauri 2 desktop, Capacitor
   mobile) load the same bundled build (`npm run build:shell`) through `src/platform/`; they
-  are not part of this repository.
+  are not part of this repository. The server already registers the mobile apps' devices and
+  sends them notifications through the push gateway (`docs/push-gateway.md`).
 - **Prerequisite**: none beyond the server itself, which calls no other program. Dori is
   part of every install: `toodo init` sets it up with the server (`host/src/dori-install.ts`).
 - **Backend**: TypeScript on Bun (`server/`): commands over HTTP, events over server-sent
@@ -157,12 +158,15 @@ Layout:
     `types.ts` converts between those shapes and the domain model and validates inputs,
     and `chat-types.ts` does so for the chat. `events.ts` names the events the server
     sends, with their payloads from `Events`.
-  - `server/src/push/`: Web Push delivery: `aes128gcm` encryption and the VAPID key
+  - `server/src/push/`: Web Push delivery, and native delivery to the iOS and Android app
+    through the push gateway (`gateway.ts`, signed with the data directory's
+    `push-gateway-key`; `TOODO_PUSH_GATEWAY`, `docs/push-gateway.md`): `aes128gcm` encryption and the VAPID key
     (`crypto.ts`, the data directory's `push-key` file), what deserves a notification
     (`alerts.ts`), which devices the owner is using (`presence.ts`, reported by the web
     app's `src/web/activity.ts`), and sending with retries, the per-device deadline, the
     change worker that holds chat notifications for the other devices meanwhile, and the
-    test notification (`push.ts`). Its HTTP routes are in `server/src/http/push.ts`.
+    test notification (`push.ts`), the same for both kinds of device. Its HTTP routes are
+    in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among them.
   - `server/src/http/`: the HTTP surface on one `Bun.serve` port (`server.ts`): every
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against
     `src/lib/api.ts` by `rpc.test.ts`), events over SSE with
@@ -265,6 +269,12 @@ Layout:
 - `relay/`: the relay at `relay.toodo.dev`, a Cloudflare Worker with one Durable Object
   per host that carries end-to-end encrypted sessions between clients and a host's uplink
   under Toodo's relay protocol (`docs/relay.md`); see `relay/README.md`.
+- `push/`: the push gateway at `push.toodo.dev`, a Cloudflare Worker with one Durable Object
+  per signing server that holds the APNs key and the Firebase service account for every
+  Toodo server and forwards sealed notifications to APNs and FCM (`docs/push-gateway.md`);
+  see `push/README.md`. `src/lib/push-gateway/` is the contract it and the server share:
+  the routes, bodies, and request signature (`wire.ts`) and the sealed envelope the apps
+  open (`envelope.ts`).
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
 - `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
   `scripts/build-binary.sh`: `serve` runs the host (with the supervisor from the bundle's

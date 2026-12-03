@@ -238,6 +238,7 @@ bun host/src/main.ts     # a checkout
 | `TOODO_WEB_DIR` | none | Web build to serve; without it only the API and MCP are served |
 | `TOODO_PUBLIC_URL` | none | Public HTTPS origin, e.g. `https://toodo.example.com`; turns on OAuth for chat apps (see [Chat Apps over OAuth](#chat-apps-over-oauth)) |
 | `TOODO_PUSH_SUBJECT` | `https://github.com/Dubusoft/toodo` | Contact sent to push services with every notification, a `mailto:` or `https:` URL (see [Notifications](#notifications)) |
+| `TOODO_PUSH_GATEWAY` | `https://push.toodo.dev` | Push gateway origin for notifications to the iOS and Android app, or `off`; HTTP only for `localhost`, `127.0.0.1`, or `[::1]` (see [Push Gateway and Native Push](push-gateway.md)) |
 | `TOODO_CHAT_AGENT_NAME` | `Dori` | Name the chat shows for the agent connected over MCP (see [Chat](#chat)) |
 | `TOODO_CHAT_AGENT_AVATAR` | none | Avatar of that agent: an `https:` URL, or a path on the server such as `/avatar.png` |
 | `TOODO_PASSWORD_OVER_HTTP` | `private` | Whether the server password is taken over plain HTTP from a private network: `private`, or `off` for HTTPS and this machine only (see [Devices](#devices)) |

@@ -1,0 +1,211 @@
+# Push Gateway and Native Push
+
+The iOS and Android apps of Toodo are planned; the server already registers their devices and sends them
+notifications. Apple and Google deliver only to apps whose publisher holds the APNs auth key or the Firebase service
+account, and those keys can't ship inside a self-hosted server. So every Toodo server sends native notifications
+through one gateway that Dubusoft runs, `push.toodo.dev`. Servers never hold an APNs or FCM key, need no account, and
+pay nothing. The gateway, in turn, never sees what a notification says.
+
+Web Push needs none of this: browsers subscribe to the server directly (see
+[Notifications](server.md#notifications)).
+
+## Topology
+
+```
+toodo-server --signed HTTPS--> push.toodo.dev (Cloudflare Worker) --HTTP/2--> APNs --> iOS app (NSE opens it)
+     ^                                     |
+     | PUT /api/push/native                +-----HTTP v1--> FCM --> Android app (FirebaseMessagingService opens it)
+     |
+  the app (token + X25519 public key)
+```
+
+- The app gets a device token from APNs or FCM, makes an X25519 key pair, and registers the token and the public key
+  with its own Toodo server (`PUT /api/push/native`).
+- The server registers the token at the gateway (`POST /v1/devices`) and keeps the opaque handle it gets back, with
+  the device's public key. The token itself stays only at the gateway.
+- For each notification the server seals the alert to the device's key and posts the envelope for the handle
+  (`POST /v1/push`). The gateway forwards the sealed bytes to APNs or FCM as they are.
+- The app opens the envelope with its secret key and shows the alert.
+
+The code:
+
+- [`src/lib/push-gateway/wire.ts`](../src/lib/push-gateway/wire.ts): the wire contract both ends import (routes,
+  bodies, signature, error codes).
+- [`src/lib/push-gateway/envelope.ts`](../src/lib/push-gateway/envelope.ts): the sealed envelope format.
+- [`push/`](../push/README.md): the gateway, the `toodo-push` Cloudflare Worker.
+- [`server/src/push/gateway.ts`](../server/src/push/gateway.ts): the server's signed client of the gateway.
+- [`server/src/http/push.ts`](../server/src/http/push.ts): the app's registration routes on the server.
+
+## Server Identity and Request Signing
+
+A server proves itself with its own Ed25519 key. There's no signup: the gateway derives the server's id from the key
+on every request (`serverIdOf`, the same derivation as a relay host id), and a server can address only the handles it
+registered itself.
+
+The server creates the key on first use in the data directory's `push-gateway-key` file (mode `0600`, JSON
+`{ "signSecret": "<base64url>" }`). A file that holds anything else is refused rather than replaced. Losing the file
+orphans every handle the server registered, and the apps have to register again.
+
+Every request carries four headers (`SignatureHeader`):
+
+| Header | Value |
+| --- | --- |
+| `x-toodo-push-key` | The server's Ed25519 public key, base64url (32 bytes) |
+| `x-toodo-push-time` | Unix seconds when the server signed |
+| `x-toodo-push-nonce` | 16 random bytes, base64url, never reused within the allowed clock skew |
+| `x-toodo-push-signature` | Ed25519 signature over `signedRequest(...)`, base64url (64 bytes) |
+
+The signed message (`signedRequest`) is the UTF-8 string
+`toodo-push/1\0<METHOD>\0<path>\0<time>\0<nonce>\0` followed by the SHA-256 of the body. A request whose time is more
+than 120 seconds (`MAX_CLOCK_SKEW_SECONDS`) from the gateway's clock is refused, and so is a nonce the gateway has
+seen in the last 240 seconds. The server follows no redirects from the gateway and gives each request 30 seconds.
+
+## Routes
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /healthz` | none, unsigned | `{ ok, protocol, version, apns, fcm }`: whether each platform is configured |
+| `POST /v1/devices` | `RegisterDevice`: `{ platform: "apns" \| "fcm", token, environment? }` | `RegisteredDevice`: `{ handle }` |
+| `DELETE /v1/devices/<handle>` | none | `204` |
+| `POST /v1/push` | `PushMessage`: `{ handle, id, urgency, ttl, collapse?, envelope }` | `200` `{}` |
+
+- `token` is the APNs device token (hex) or the FCM registration token. `environment` is `production` (the default)
+  or `sandbox`, for APNs only.
+- Registering the same token again returns the same handle. Handles are 22 base64url characters (`HANDLE_PATTERN`),
+  random and opaque. A server keeps at most 50 devices.
+- In a push, `id` is unique per notification, and the gateway answers a repeat of an id it delivered in the last 10
+  minutes with `200` without sending it again. `urgency` is `high` or `normal`, `ttl` is the seconds the provider may
+  hold the message for an offline device, and `collapse` replaces an earlier notification with the same value on the
+  device. `envelope` is the sealed alert, base64url, at most 2900 bytes (`MAX_ENVELOPE_BYTES`) before encoding, so the APNs payload stays within its 4096 bytes.
+- Bodies over 8192 bytes are refused. Each server gets 300 requests a minute across all routes (`SERVER_LIMIT` in
+  [`push/wrangler.jsonc`](../push/wrangler.jsonc)).
+
+Any answer other than 2xx carries a `GatewayError` body, `{ error, message? }`:
+
+| `error` | Status | Meaning |
+| --- | --- | --- |
+| `invalid` | 400 | A malformed body |
+| `unauthorized` | 401 | Bad signature, time, or nonce |
+| `not_found` | 404 | No such handle for this server, or no such route |
+| `gone` | 410 | The provider no longer knows the token; the gateway deletes the device and the server forgets it |
+| `rate_limited` | 429 | Too many requests from this server, or the provider answered 429 |
+| `provider` | 502 | APNs or FCM failed, with the provider's reason |
+| `unavailable` | 503 | The platform isn't configured at this gateway, for registration and push alike |
+
+APNs `410`, or `400` with `BadDeviceToken`, `DeviceTokenNotForTopic`, or `Unregistered`, becomes `410 gone`. So does
+FCM `404 UNREGISTERED`, or `400 INVALID_ARGUMENT` about the token.
+
+## The Envelope
+
+The envelope is fixed byte for byte as `toodo-push/1`, and the iOS Notification Service Extension and the Android
+`FirebaseMessagingService` must open exactly this:
+
+```
+envelope = ephemeralPublic (32 bytes) || ciphertext || tag (16 bytes)
+```
+
+Sealing (on the server):
+
+1. Make a fresh X25519 key pair for this envelope. Its public key is `ephemeralPublic`.
+2. `shared = X25519(ephemeralSecret, devicePublic)`, the 32-byte RFC 7748 output. An all-zero result (a low-order
+   device key) is refused.
+3. `key (32 bytes) || iv (12 bytes) = HKDF-SHA256(ikm = shared, salt = ephemeralPublic || devicePublic,
+   info = UTF-8 "toodo-push/1 envelope", length = 44)`.
+4. `ciphertext || tag = AES-256-GCM(key, iv, plaintext)`, with no additional data and a 128-bit tag.
+
+Opening (on the device), with the device's X25519 secret key:
+
+1. Split off the first 32 bytes as `ephemeralPublic`. An envelope shorter than 48 bytes is invalid.
+2. `shared = X25519(deviceSecret, ephemeralPublic)`, then the same HKDF, with `devicePublic` computed from the secret.
+3. AES-256-GCM decryption, which fails on any changed byte.
+
+The plaintext is the UTF-8 JSON of the notification, the same object the web app's service worker gets through Web
+Push. Each envelope has its own ephemeral key, so a key and iv are never reused.
+
+How the envelope reaches the app:
+
+- **APNs**: an alert push (`apns-push-type: alert`) whose payload is
+  `{ "aps": { "alert": { "title": "Toodo", "body": "New notification" }, "mutable-content": 1, "sound": "default" }, "e": "<envelope>" }`.
+  The Notification Service Extension decrypts `e` and replaces the alert's text. If the extension fails, the generic
+  alert stays. `apns-priority` is `10` for `high` urgency and `5` otherwise, `apns-expiration` is now plus `ttl`, and
+  `collapse` becomes `apns-collapse-id`.
+- **FCM**: a data-only message with `data: { "e": "<envelope>" }`, which the app decrypts and shows itself.
+  `android.priority` is `HIGH` or `NORMAL`, `android.ttl` is `ttl`, and `collapse` becomes `android.collapse_key`.
+
+The collapse id tells the gateway nothing either: the server sends an HMAC of the notification's tag under a secret
+derived from its gateway key, cut to 32 characters.
+
+## Device Registration from the App
+
+The app talks only to its own Toodo server, signed in as a device (a browser on the shared token gets `403`).
+
+- `PUT /api/push/native` with `{ "platform": "apns" | "fcm", "token": "...", "environment"?: "production" | "sandbox", "publicKey": "<base64url>" }`
+  registers the token at the gateway and answers as `GET /api/push` does. `publicKey` is the device's 32-byte X25519
+  public key; a low-order point is refused. `environment` applies to `apns` only. Tokens are 1 to 4096 characters
+  without spaces.
+- `DELETE /api/push/native` deletes the handle at the gateway and forgets the registration.
+- `GET /api/push` shows the device's registration under `native`: its platform, creation time, settings, and last
+  failure, never its token or handle.
+
+A device has either a Web Push subscription or an app registration. Saving one replaces the other, and a replaced
+handle is deleted at the gateway. Both native routes answer `404` while native notifications are off
+(`TOODO_PUSH_GATEWAY=off`). A gateway refusal of the body becomes an invalid-input error; anything else from the
+gateway is an external error.
+
+## Delivery
+
+A native device gets exactly what a browser would: the same settings (`PUT /api/push/settings`), the same chat holds
+while another device is in use, the same retries after 1, 2, and 4 seconds when the gateway can't be reached or
+answers 429 or 5xx, the same 30 second deadline per device and change, and the same last-failure record in the
+settings. The `POST /api/push/test` test notification works for it too. Providers keep a message for an offline
+device for a day (`TIME_TO_LIVE`).
+
+When the gateway answers `404` or `410`, the server drops the registration, as it drops a Web Push subscription its
+push service reports gone. The app then has to register again.
+
+## Gateway Configuration
+
+The gateway's credentials are Worker secrets, set from `push/`:
+
+```sh
+npx wrangler secret put APNS_KEY_P8        # the .p8 file's PEM as is
+npx wrangler secret put APNS_KEY_ID        # the key's id
+npx wrangler secret put APNS_TEAM_ID       # the Apple developer team id
+npx wrangler secret put APNS_TOPIC         # the iOS app's bundle id
+npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON  # project_id, client_email, private_key; FCM API enabled
+```
+
+A platform with any of its secrets missing answers `503 unavailable`. `GET https://push.toodo.dev/healthz` reports
+`apns` and `fcm` as `true` once each is configured. Neither the APNs key nor a Firebase project for Toodo exists yet,
+so both platforms are unavailable until those secrets are set.
+
+## Server Configuration
+
+`TOODO_PUSH_GATEWAY` picks the gateway (`DEFAULT_PUSH_GATEWAY`, `https://push.toodo.dev`, by default). It must be an
+HTTPS origin, or HTTP to `localhost`, `127.0.0.1`, or `[::1]` for local runs, with no credentials, path, query, or
+fragment. `off` turns native notifications off: the native routes answer `404` and native devices get nothing. Web
+Push is unaffected either way.
+
+## Deployment
+
+The `Push gateway` workflow ([`.github/workflows/push-gateway.yml`](../.github/workflows/push-gateway.yml)) deploys
+on a push to `dev` that touches `push/`, `src/lib/push-gateway/`, `src/lib/relay/wire.ts`, or the workflow itself,
+and when dispatched by hand. It runs `npx wrangler deploy` with the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` repository secrets, which attaches the `push.toodo.dev` custom domain and creates the
+`PushServer` Durable Object class (migration `v1`). Run locally and test as [`push/README.md`](../push/README.md)
+describes.
+
+## Cloudflare Workers and APNs HTTP/2
+
+APNs speaks only HTTP/2, so whether a Worker can reach it decided whether the gateway could be a Worker at all. It
+was measured on 2026-12-03 with a throwaway Worker deployed to workers.dev. An unauthenticated `POST /3/device/...`
+to both `api.sandbox.push.apple.com` and `api.push.apple.com` came back `403` with
+`{"reason":"MissingProviderToken"}` and an `apns-id` header. That means the HTTP/2 exchange completed and APNs got as
+far as its auth check: **a deployed Worker reaches APNs over HTTP/2**, and no VM is needed.
+
+The same run minted an FCM OAuth 2.0 token inside the Worker (RS256 through WebCrypto) and reached FCM HTTP v1; the
+send was refused only because that project had the FCM API disabled.
+
+Local `wrangler dev` doesn't negotiate HTTP/2 upstream (cloudflare/workerd#4841), so APNs delivery works only when
+deployed. FCM HTTP v1 also takes HTTP/1.1, so it isn't affected (not measured locally). A push actually arriving on a device hasn't been measured: that needs the APNs key, a
+Toodo Firebase project, and the apps.

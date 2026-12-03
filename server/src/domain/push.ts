@@ -1,6 +1,7 @@
 // Web Push subscriptions of `toodo-server` devices: where a device's browser receives
 // notifications while Toodo is closed, and which kinds of notification it wants.
 
+import type { NativePlatform } from "../../../src/lib/push-gateway/wire.ts";
 import type { DeviceId } from "./device.ts";
 import { byteLength, isControl, isWhitespace } from "./rust.ts";
 
@@ -78,6 +79,7 @@ export const MAX_ENDPOINT_LEN = 2048;
 /** Where and how to reach one device's browser: the push service URL it subscribed at and
  * the keys that encrypt messages for it (RFC 8291). */
 export type PushSubscription = {
+  readonly kind: "web";
   readonly device: DeviceId;
   readonly endpoint: PushEndpoint;
   readonly keys: SubscriptionKeys;
@@ -87,6 +89,30 @@ export type PushSubscription = {
   /** The last notification that did not reach the device, until one reaches it again. */
   readonly lastFailure: PushFailure | null;
 };
+
+/** A device of the iOS or Android app, registered with APNs or FCM through the push gateway
+ * (`src/lib/push-gateway/wire.ts`). The server sends to its gateway handle, never the token, and seals
+ * every notification to its X25519 key, so the gateway cannot read them. */
+export type NativePushDevice = {
+  readonly kind: "native";
+  readonly device: DeviceId;
+  readonly platform: NativePlatform;
+  /** The gateway's handle of the device's token for this server. */
+  readonly handle: string;
+  /** The device's X25519 public key, `NATIVE_KEY_LEN` bytes. */
+  readonly publicKey: Uint8Array;
+  readonly settings: PushSettings;
+  /** Unix seconds. */
+  readonly createdAt: number;
+  readonly lastFailure: PushFailure | null;
+};
+
+/** The length of a native device's X25519 public key. */
+export const NATIVE_KEY_LEN = 32;
+
+/** Where a device receives notifications: its browser's Web Push subscription or its app's
+ * registration at the push gateway. A device has one or the other. */
+export type PushTarget = PushSubscription | NativePushDevice;
 
 /** Why a notification did not reach a device, and when. */
 export type PushFailure = {

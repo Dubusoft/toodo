@@ -7,8 +7,8 @@ import { DEFAULT_PUSH_SETTINGS } from "../domain/push.ts";
 import { taskId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import { StorageError } from "../storage/errors.ts";
-import { markChatRead } from "../storage/chat-channels.ts";
-import { activePushSubscriptions, pushSubscription } from "../storage/push.ts";
+import { type ChatNotice, markChatRead } from "../storage/chat-channels.ts";
+import { activePushSubscriptions, activePushTargets, nativePushDevice, pushSubscription } from "../storage/push.ts";
 import { openMemoryDatabase } from "../storage/testing.ts";
 import { type WatchedTask, Watch, agentMessageAlert, awaitingAlert, testAlert } from "./alerts.ts";
 import {
@@ -17,12 +17,13 @@ import {
   PushTestError,
   PushWorker,
   RETRY_DELAYS_MS,
+  TIME_TO_LIVE,
   deliver,
   holdFor,
   parseSubscription,
   sendTest,
 } from "./push.ts";
-import { Browser, FakeTransport, subscribed, testPush } from "./testing.ts";
+import { Browser, FakeGateway, FakeTransport, registered, subscribed, testGateway, testPush } from "./testing.ts";
 
 function failures(db: Database): (string | null)[] {
   return activePushSubscriptions(db, 100).map((subscription) => subscription.lastFailure?.message ?? null);
@@ -435,5 +436,111 @@ describe("push worker while the owner uses a device", () => {
 
     await worker.close();
     expect(await received()).toEqual({ pc: ["chat-9"], phone: ["chat-9"] });
+  });
+});
+
+describe("native push delivery", () => {
+  const HANDLE = "phone".padEnd(22, "0");
+
+  async function nativeSetup(settings = DEFAULT_PUSH_SETTINGS) {
+    const fake = new FakeGateway();
+    const transport = new FakeTransport();
+    const gateway = await testGateway(fake);
+    const push = await testPush(transport, undefined, gateway);
+    const db = openMemoryDatabase();
+    const app = registered(db, "Phone", HANDLE, settings);
+    return { fake, transport, gateway, push, db, app };
+  }
+
+  const NOTICE: ChatNotice = { channel: "general", thread: null, channelId: chatChannelId(1), threadId: null, awaiting: false };
+  const calm = { ...testAlert(), kind: "completion" as const, urgent: false, tag: "task-1-completion" };
+
+  const nativeFailures = (db: Database) =>
+    activePushTargets(db, 100).map((target) => target.lastFailure?.message ?? null);
+
+  test("alerts reach the app sealed to its key, beside Web Push subscriptions", async () => {
+    const { fake, transport, gateway, push, db, app } = await nativeSetup();
+    await subscribed(db, "Laptop", "https://push.example/laptop");
+    const urgent = agentMessageAlert("Agent", NOTICE, 7, "Please choose", true);
+    expect(await deliver(db, push, [calm, urgent])).toBe(4);
+    expect(transport.requests.length).toBe(2);
+    const [task, message] = fake.messages;
+    expect(task).toMatchObject({
+      handle: HANDLE,
+      urgency: "normal",
+      ttl: TIME_TO_LIVE,
+      collapse: await gateway.key.collapse("task-1-completion"),
+    });
+    expect(message!.urgency).toBe("high");
+    expect(task!.id).not.toBe(message!.id);
+    expect(task!.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(await app.open(task!)).toMatchObject({ tag: "task-1-completion", taskId: null });
+    expect(await app.open(message!)).toMatchObject({ tag: urgent.tag, body: "Please choose", chat: true });
+    // The gateway sees neither the alert nor its tag.
+    expect(JSON.stringify(fake.messages)).not.toContain("Please choose");
+    expect(JSON.stringify(fake.messages)).not.toContain("completion");
+  });
+
+  test("settings choose, transient failures are retried, refusals are kept, and gone devices are dropped", async () => {
+    const { fake, push, db } = await nativeSetup({ ...DEFAULT_PUSH_SETTINGS, messages: false, important: false });
+    expect(await deliver(db, push, [agentMessageAlert("Agent", NOTICE, 7, "hi", false)])).toBe(0);
+    expect(fake.messages).toEqual([]);
+
+    fake.statuses.push(503, 0, 429);
+    expect(await deliver(db, push, [testAlert()])).toBe(1);
+    expect(fake.messages.length).toBe(4);
+    expect(nativeFailures(db)).toEqual([null]);
+
+    fake.statuses.push(400);
+    expect(await deliver(db, push, [testAlert()])).toBe(0);
+    expect(fake.messages.length).toBe(5);
+    expect(nativeFailures(db)).toEqual(['the push service refused the notification (400): {"error":"provider"}']);
+    fake.statuses.push(...new Array<number>(RETRY_DELAYS_MS.length + 1).fill(502));
+    expect(await deliver(db, push, [testAlert()])).toBe(0);
+    expect(nativeFailures(db)).toEqual(['the push service refused the notification (502): {"error":"provider"}']);
+    expect(await deliver(db, push, [testAlert()])).toBe(1);
+    expect(nativeFailures(db)).toEqual([null]);
+
+    fake.statuses.push(410);
+    expect(await deliver(db, push, [testAlert(), testAlert()])).toBe(0);
+    expect(activePushTargets(db, 100)).toEqual([]);
+    fake.statuses.push(404);
+    registered(db, "Tablet", "tablet".padEnd(22, "0"));
+    expect(await deliver(db, push, [testAlert()])).toBe(0);
+    expect(activePushTargets(db, 100)).toEqual([]);
+  });
+
+  test("the worker holds chat alerts for the app while another device is in use", async () => {
+    const { fake, push, db } = await nativeSetup();
+    let now = 0;
+    const worker = new PushWorker(db, push, () => [], { now: () => now });
+    worker.activity("laptop-tab", deviceId(99), true);
+    worker.alert(agentMessageAlert("Agent", NOTICE, 7, "hi", false));
+    await worker.idle();
+    expect(fake.messages).toEqual([]);
+    now = holdFor("agent_message")!;
+    worker.release();
+    await worker.idle();
+    expect(fake.messages.length).toBe(1);
+    await worker.close();
+  });
+
+  test("the test notification reaches the app, and nothing is sent while native push is off", async () => {
+    const { fake, push, db } = await nativeSetup();
+    const device = activePushTargets(db, 100)[0]!.device;
+    await sendTest(db, push, device);
+    expect(fake.messages.length).toBe(1);
+    fake.statuses.push(410);
+    const gone = await errorOf(sendTest(db, push, device));
+    expect(gone).toBeInstanceOf(PushTestError);
+    expect((gone as PushTestError).kind).toBe("not_found");
+    expect(nativePushDevice(db, device)).toBeNull();
+
+    const off = await testPush(new FakeTransport());
+    registered(db, "Tablet", "tablet".padEnd(22, "0"));
+    expect(await deliver(db, off, [testAlert()])).toBe(0);
+    expect(nativeFailures(db)).toEqual([null]);
+    const tablet = activePushTargets(db, 100)[0]!.device;
+    expect(await errorOf(sendTest(db, off, tablet))).toBeInstanceOf(StorageError);
   });
 });

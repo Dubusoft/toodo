@@ -167,7 +167,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   const passwordPath = join(config.dataDir, WEB_PASSWORD_FILE);
   const setupCodePath = join(config.dataDir, SETUP_CODE_FILE);
   const setupCode = loadSetupCode(setupCodePath);
-  const push = await Push.load(config.dataDir, config.pushSubject);
+  const push = await Push.load(config.dataDir, config.pushSubject, config.pushGateway);
   const pushWorker = new PushWorker(storage.db, push, () => storage.listAllTasks());
   const instance = newInstance();
   const services = new Services({

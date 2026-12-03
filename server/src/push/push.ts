@@ -15,6 +15,12 @@
 // with credentials, a fragment, or a host that is not a public address is refused when a
 // device subscribes and before every message, and redirects are not followed.
 //
+// A device of the iOS or Android app gets the same notifications through the push gateway
+// (`gateway.ts`) instead: the alert's JSON is sealed to the device's X25519 key
+// (`src/lib/push-gateway/envelope.ts`) and posted for the gateway's handle of its token. It
+// goes through the same settings, holds, retries, deadline, and failure records as a Web Push
+// subscription; the gateway's 404 and 410 drop it as a push service's do.
+//
 // While the owner uses Toodo on one device (see `presence.ts`), a chat notification waits
 // on their other devices: it is sent there once no other device is active or its
 // `holdFor` time has passed, unless people read the message in the meantime.
@@ -24,11 +30,14 @@ import { join } from "node:path";
 
 import { type ChatPlace, chatChannelId, chatMessageId, chatThreadId } from "../domain/chat.ts";
 import type { DeviceId } from "../domain/device.ts";
+import { sealEnvelope } from "../../../src/lib/push-gateway/envelope.ts";
+import { MAX_ENVELOPE_BYTES, type PushMessage, toBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import {
+  type NativePushDevice,
   PushEndpoint,
   type PushKind,
-  type PushSubscription,
   PushSubscriptionError,
+  type PushTarget,
   allows,
   subscriptionKeys,
 } from "../domain/push.ts";
@@ -37,14 +46,18 @@ import { isPublic, literalIp, publicAddresses } from "../net.ts";
 import { StorageError } from "../storage/errors.ts";
 import {
   type NewPushSubscription,
-  activePushSubscriptions,
+  activePushTargets,
+  clearNativePushFailure,
   clearPushFailure,
+  deleteNativeHandle,
   deletePushEndpoint,
-  pushSubscription,
+  pushTarget,
+  recordNativePushFailure,
   recordPushFailure,
 } from "../storage/push.ts";
 import { type Alert, type WatchedTask, Watch, alertPayload, testAlert } from "./alerts.ts";
 import { VapidKey, base64url, encrypt, fromBase64url, isValidPublicKey } from "./crypto.ts";
+import { GATEWAY_KEY_FILE, Gateway, GatewayKey } from "./gateway.ts";
 import { Presence } from "./presence.ts";
 
 /** The file in the data directory that holds the VAPID key. */
@@ -54,7 +67,7 @@ export const KEY_FILE = "push-key";
 export const DEFAULT_SUBJECT = "https://github.com/Dubusoft/toodo";
 
 /** How long a push service keeps a message for a device that is offline, in seconds. */
-const TIME_TO_LIVE = 24 * 60 * 60;
+export const TIME_TO_LIVE = 24 * 60 * 60;
 
 /** How long a VAPID token is valid, in seconds; push services accept at most 24 hours. */
 const TOKEN_LIFETIME = 12 * 60 * 60;
@@ -193,7 +206,9 @@ async function failureBody(response: Response): Promise<string> {
   return Buffer.concat(chunks).subarray(0, MAX_FAILURE_BODY).toString("utf8");
 }
 
-/** Why a message did not reach a device. */
+/** Why a message did not reach a device. A native device's gateway answers like a push
+ * service: 404 and 410 are `gone`, 429 and 5xx `refused` but transient, any other
+ * refusal (400, 401) final. */
 export type SendError =
   /** The push service no longer knows the subscription (404 or 410); it is dropped. */
   | { readonly kind: "gone" }
@@ -231,6 +246,8 @@ export function describeSendError(error: SendError): string {
 }
 
 export type PushOptions = {
+  /** The push gateway of native devices; none turns native notifications off. */
+  readonly gateway?: Gateway | null;
   readonly retryDelaysMs?: readonly number[];
   readonly deliveryDeadlineMs?: number;
   /** The current time in Unix seconds. */
@@ -250,11 +267,13 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 
 const NEVER = new AbortController().signal;
 
-/** The server's push identity: its key, contact, and the way it posts. */
+/** The server's push identity: its key, contact, and the way it posts, and the push gateway
+ * of native devices unless native notifications are off. */
 export class Push {
   readonly #key: VapidKey;
   readonly #subject: string;
   readonly #transport: Transport;
+  readonly gateway: Gateway | null;
   readonly retryDelaysMs: readonly number[];
   readonly deliveryDeadlineMs: number;
   readonly now: () => number;
@@ -263,14 +282,20 @@ export class Push {
     this.#key = key;
     this.#subject = subject;
     this.#transport = transport;
+    this.gateway = options.gateway ?? null;
     this.retryDelaysMs = options.retryDelaysMs ?? RETRY_DELAYS_MS;
     this.deliveryDeadlineMs = options.deliveryDeadlineMs ?? DELIVERY_DEADLINE_MS;
     this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
   }
 
-  /** Loads (or creates) the key in `dataDir` and posts over HTTP. */
-  static async load(dataDir: string, subject: string): Promise<Push> {
-    return new Push(await VapidKey.loadOrCreate(join(dataDir, KEY_FILE)), subject, new Http());
+  /** Loads (or creates) the key in `dataDir` and posts over HTTP; native devices get their
+   * notifications through `gateway` (an origin) with the gateway key in `dataDir`, unless it is
+   * `null`. */
+  static async load(dataDir: string, subject: string, gateway: string | null): Promise<Push> {
+    return new Push(await VapidKey.loadOrCreate(join(dataDir, KEY_FILE)), subject, new Http(), {
+      gateway:
+        gateway === null ? null : new Gateway(gateway, await GatewayKey.loadOrCreate(join(dataDir, GATEWAY_KEY_FILE))),
+    });
   }
 
   /** The `applicationServerKey` browsers subscribe with, as base64url. */
@@ -292,9 +317,12 @@ export class Push {
     }
   }
 
-  /** Encrypts `alert` for `subscription` and posts it, unless its endpoint is not one the
-   * server posts to. `null` when the push service took it. */
-  async send(subscription: PushSubscription, alert: Alert, signal: AbortSignal = NEVER): Promise<SendError | null> {
+  /** Encrypts `alert` for `target` and posts it: to its push service, unless its endpoint is
+   * not one the server posts to, or to the gateway for a native device. `null` when the push
+   * service or gateway took it. */
+  async send(target: PushTarget, alert: Alert, signal: AbortSignal = NEVER): Promise<SendError | null> {
+    if (target.kind === "native") return this.#sendNative(target, alert, signal);
+    const subscription = target;
     const url = publicUrl(subscription.endpoint);
     if (typeof url === "string") return { kind: "failed", message: url };
     let body: Uint8Array;
@@ -326,14 +354,45 @@ export class Push {
     return { kind: "refused", response };
   }
 
+  /** Seals `alert` to the native device's key and posts it to the gateway for its handle. */
+  async #sendNative(device: NativePushDevice, alert: Alert, signal: AbortSignal): Promise<SendError | null> {
+    if (this.gateway === null) return { kind: "failed", message: "native notifications are off on this server" };
+    let envelope: Uint8Array;
+    try {
+      envelope = await sealEnvelope(device.publicKey, new TextEncoder().encode(JSON.stringify(alertPayload(alert))));
+    } catch {
+      return { kind: "failed", message: "cannot seal for this device's key" };
+    }
+    if (envelope.byteLength > MAX_ENVELOPE_BYTES) {
+      return { kind: "failed", message: `the sealed notification is longer than ${MAX_ENVELOPE_BYTES} bytes` };
+    }
+    const message: PushMessage = {
+      handle: device.handle,
+      id: toBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+      urgency: alert.urgent ? "high" : "normal",
+      ttl: TIME_TO_LIVE,
+      collapse: await this.gateway.key.collapse(alert.tag),
+      envelope: toBase64Url(envelope),
+    };
+    let response: PushResponse;
+    try {
+      response = await this.gateway.push(message, signal);
+    } catch (error) {
+      return { kind: "unreachable", message: errorMessage(error) };
+    }
+    if (response.status >= 200 && response.status <= 299) return null;
+    if (response.status === 404 || response.status === 410) return { kind: "gone" };
+    return { kind: "refused", response };
+  }
+
   /** Sends like `send`, trying a transient failure again after each retry delay. */
   async sendWithRetry(
-    subscription: PushSubscription,
+    target: PushTarget,
     alert: Alert,
     signal: AbortSignal = NEVER,
   ): Promise<SendError | null> {
     for (let attempt = 0; ; attempt += 1) {
-      const error = await this.send(subscription, alert, signal);
+      const error = await this.send(target, alert, signal);
       const delay = this.retryDelaysMs[attempt];
       if (error === null || !isTransient(error) || delay === undefined || signal.aborted) return error;
       await sleep(delay, signal);
@@ -342,23 +401,33 @@ export class Push {
   }
 }
 
-/** Keeps the outcome of the latest message to `subscription`: a failure is shown to the
- * device until a message reaches it again. */
-function recordOutcome(db: Database, subscription: PushSubscription, error: SendError | null, at: number): void {
+/** Keeps the outcome of the latest message to `target`: a failure is shown to the device
+ * until a message reaches it again. */
+function recordOutcome(db: Database, target: PushTarget, error: SendError | null, at: number): void {
   try {
     if (error === null) {
-      if (subscription.lastFailure !== null) clearPushFailure(db, subscription.endpoint);
+      if (target.lastFailure === null) return;
+      if (target.kind === "web") clearPushFailure(db, target.endpoint);
+      else clearNativePushFailure(db, target.handle);
+    } else if (target.kind === "web") {
+      recordPushFailure(db, { endpoint: target.endpoint, message: describeSendError(error) }, at);
     } else {
-      recordPushFailure(db, { endpoint: subscription.endpoint, message: describeSendError(error) }, at);
+      recordNativePushFailure(db, target.handle, describeSendError(error), at);
     }
   } catch (failure) {
     console.error(`toodo-server: cannot record a push delivery outcome: ${errorMessage(failure)}`);
   }
 }
 
-/** What one subscription's messages of a change came to. */
+/** Forgets `target`, which its push service or the gateway reported gone. */
+function dropGone(db: Database, target: PushTarget): void {
+  if (target.kind === "web") deletePushEndpoint(db, target.endpoint);
+  else deleteNativeHandle(db, target.handle);
+}
+
+/** What one target's messages of a change came to. */
 type Delivery = {
-  readonly subscription: PushSubscription;
+  readonly target: PushTarget;
   sent: number;
   /** The outcome of its latest message (`null`: delivered); `undefined` when none was
    * sent or it is gone. */
@@ -366,29 +435,29 @@ type Delivery = {
   gone: boolean;
 };
 
-/** Which subscriptions get alerts, and which of them wait. */
+/** Which targets get alerts, and which of them wait. */
 export type DeliverOptions = {
-  /** Only this device's subscription gets them. */
+  /** Only this device's target gets them. */
   readonly device?: DeviceId;
-  /** Takes an alert `subscription` would get now, to send it later; `true` when it did. */
-  readonly hold?: (subscription: PushSubscription, alert: Alert) => boolean;
+  /** Takes an alert `target` would get now, to send it later; `true` when it did. */
+  readonly hold?: (target: PushTarget, alert: Alert) => boolean;
 };
 
-/** Sends the alerts `subscription` allows and `hold` does not take, one after another,
- * within the deadline. */
+/** Sends the alerts `target` allows and `hold` does not take, one after another, within
+ * the deadline. */
 async function deliverTo(
   push: Push,
-  subscription: PushSubscription,
+  target: PushTarget,
   alerts: readonly Alert[],
   hold: DeliverOptions["hold"],
 ): Promise<Delivery> {
-  const delivery: Delivery = { subscription, sent: 0, latest: undefined, gone: false };
+  const delivery: Delivery = { target, sent: 0, latest: undefined, gone: false };
   const deadline = new AbortController();
   const sending = (async () => {
     for (const alert of alerts) {
-      if (alert.kind !== null && !allows(subscription.settings, alert.kind)) continue;
-      if (hold?.(subscription, alert) === true) continue;
-      const error = await push.sendWithRetry(subscription, alert, deadline.signal);
+      if (alert.kind !== null && !allows(target.settings, alert.kind)) continue;
+      if (hold?.(target, alert) === true) continue;
+      const error = await push.sendWithRetry(target, alert, deadline.signal);
       if (deadline.signal.aborted) return;
       if (error === null) {
         delivery.sent += 1;
@@ -398,7 +467,7 @@ async function deliverTo(
         delivery.latest = undefined;
         return;
       } else {
-        console.error(`toodo-server: push to device ${subscription.device} failed: ${describeSendError(error)}`);
+        console.error(`toodo-server: push to device ${target.device} failed: ${describeSendError(error)}`);
         delivery.latest = error;
         if (isTransient(error)) return;
       }
@@ -418,7 +487,7 @@ async function deliverTo(
       kind: "unreachable",
       message: `no answer within ${push.deliveryDeadlineMs / 1000} seconds`,
     };
-    console.error(`toodo-server: push to device ${subscription.device} failed: ${describeSendError(error)}`);
+    console.error(`toodo-server: push to device ${target.device} failed: ${describeSendError(error)}`);
     delivery.latest = error;
   }
   return delivery;
@@ -439,12 +508,12 @@ async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item
 }
 
 /**
- * Sends every alert to every subscription (or the one of `options.device`) whose settings
- * allow it, unless `options.hold` takes it, records the outcome of each subscription's
- * latest message, and drops the subscriptions their push service reports gone.
- * Subscriptions get their alerts side by side, `CONCURRENT_DELIVERIES` at a time; a
- * subscription whose push service stays unreachable or misses the deadline gets no
- * further alerts this time. Returns how many messages were sent.
+ * Sends every alert to every target (or the one of `options.device`) whose settings allow
+ * it, unless `options.hold` takes it, records the outcome of each target's latest message,
+ * and drops the targets their push service or the gateway reports gone. Native devices get
+ * nothing while native notifications are off. Targets get their alerts side by side,
+ * `CONCURRENT_DELIVERIES` at a time; a target whose push service stays unreachable or
+ * misses the deadline gets no further alerts this time. Returns how many messages were sent.
  */
 export async function deliver(
   db: Database,
@@ -453,30 +522,32 @@ export async function deliver(
   options: DeliverOptions = {},
 ): Promise<number> {
   if (alerts.length === 0) return 0;
-  let subscriptions: PushSubscription[];
+  let targets: PushTarget[];
   try {
-    subscriptions = activePushSubscriptions(db, push.now());
+    targets = activePushTargets(db, push.now());
   } catch (error) {
     console.error(`toodo-server: cannot read push subscriptions: ${errorMessage(error)}`);
     return 0;
   }
-  if (options.device !== undefined) {
-    subscriptions = subscriptions.filter((subscription) => subscription.device === options.device);
-  }
-  const deliveries = await eachLimited(subscriptions, CONCURRENT_DELIVERIES, (subscription) =>
-    deliverTo(push, subscription, alerts, options.hold),
+  targets = targets.filter(
+    (target) =>
+      (target.kind === "web" || push.gateway !== null) &&
+      (options.device === undefined || target.device === options.device),
+  );
+  const deliveries = await eachLimited(targets, CONCURRENT_DELIVERIES, (target) =>
+    deliverTo(push, target, alerts, options.hold),
   );
   let sent = 0;
   for (const delivery of deliveries) {
     sent += delivery.sent;
     if (delivery.gone) {
       try {
-        deletePushEndpoint(db, delivery.subscription.endpoint);
+        dropGone(db, delivery.target);
       } catch (error) {
         console.error(`toodo-server: cannot drop a gone push subscription: ${errorMessage(error)}`);
       }
     } else if (delivery.latest !== undefined) {
-      recordOutcome(db, delivery.subscription, delivery.latest, push.now());
+      recordOutcome(db, delivery.target, delivery.latest, push.now());
     }
   }
   return sent;
@@ -590,7 +661,7 @@ export class PushWorker {
       }
       const alerts = this.#watchTasks();
       await deliver(this.#db, this.#push, [...(notify ? alerts : []), ...sent], {
-        hold: (subscription, alert) => this.#hold(subscription, alert),
+        hold: (target, alert) => this.#hold(target, alert),
       });
       // Each device's released notifications go out beside the others', so one slow push
       // service holds up no other device.
@@ -600,16 +671,16 @@ export class PushWorker {
     }
   }
 
-  /** Holds `alert` for `subscription` while a client on another device is active. A held
+  /** Holds `alert` for `target` while a client on another device is active. A held
    * notification with the same tag is replaced, as the device would replace it. */
-  #hold(subscription: PushSubscription, alert: Alert): boolean {
+  #hold(target: PushTarget, alert: Alert): boolean {
     const wait = holdFor(alert.kind);
     if (wait === null) return false;
     const now = this.#now();
-    if (!this.presence.activeElsewhere(subscription.device, now)) return false;
-    const held = (this.#held.get(subscription.device) ?? []).filter((waiting) => waiting.alert.tag !== alert.tag);
+    if (!this.presence.activeElsewhere(target.device, now)) return false;
+    const held = (this.#held.get(target.device) ?? []).filter((waiting) => waiting.alert.tag !== alert.tag);
     held.push({ alert, until: now + wait });
-    this.#held.set(subscription.device, held);
+    this.#held.set(target.device, held);
     this.#schedule();
     return true;
   }
@@ -686,23 +757,28 @@ export class PushTestError extends Error {
 }
 
 /** Sends the test notification to `device` and records the outcome as a delivery would.
- * Throws a `StorageError` when the device has no subscription. */
+ * Throws a `StorageError` when the device has no subscription or app registration, or only
+ * an app registration while native notifications are off. */
 export async function sendTest(db: Database, push: Push, device: DeviceId): Promise<void> {
-  const subscription = pushSubscription(db, device);
-  if (subscription === null) throw new StorageError({ kind: "push_subscription_not_found", device });
-  const error = await push.sendWithRetry(subscription, testAlert());
+  const target = pushTarget(db, device);
+  if (target === null || (target.kind === "native" && push.gateway === null)) {
+    throw new StorageError({ kind: "push_subscription_not_found", device });
+  }
+  const error = await push.sendWithRetry(target, testAlert());
   if (error === null) {
-    recordOutcome(db, subscription, null, push.now());
+    recordOutcome(db, target, null, push.now());
     return;
   }
   if (error.kind === "gone") {
-    deletePushEndpoint(db, subscription.endpoint);
+    dropGone(db, target);
     throw new PushTestError(
       "not_found",
-      "the push service no longer knows this device's subscription; turn notifications on again",
+      target.kind === "web"
+        ? "the push service no longer knows this device's subscription; turn notifications on again"
+        : "the push gateway no longer knows this device; turn notifications on again in the app",
     );
   }
-  recordOutcome(db, subscription, error, push.now());
+  recordOutcome(db, target, error, push.now());
   throw new PushTestError(
     "external",
     `${describeSendError(error)}; send a test notification again later, or disable and enable notifications on this device to subscribe it anew`,

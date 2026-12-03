@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type * as B from "../../../src/lib/api.ts";
 import { debugString } from "../domain/rust.ts";
 import { toodoDataDir } from "../home/root.ts";
+import { parseGatewayUrl } from "../push/gateway.ts";
 import { DEFAULT_SUBJECT } from "../push/push.ts";
 import { isLoopback } from "./auth.ts";
 
@@ -24,6 +25,9 @@ export type Config = {
   readonly publicUrl: string | null;
   /** The contact push services see in the VAPID token of every notification. */
   readonly pushSubject: string;
+  /** The push gateway origin that carries notifications to the iOS and Android app
+   * (`TOODO_PUSH_GATEWAY`, default `DEFAULT_PUSH_GATEWAY`); `null` when it is `off`. */
+  readonly pushGateway: string | null;
   /** How the chat shows the agent connected over MCP. */
   readonly chatAgent: B.ChatAgent;
   /** Whether the server password is taken over plain HTTP from a client on a private network
@@ -118,6 +122,7 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
     webDir: variable("TOODO_WEB_DIR") ?? null,
     publicUrl: publicValue === undefined ? null : parsePublicUrl(publicValue),
     pushSubject: subject ?? DEFAULT_SUBJECT,
+    pushGateway: parseGatewayUrl(variable("TOODO_PUSH_GATEWAY")),
     chatAgent: { name: name === undefined || name === "" ? DEFAULT_AGENT_NAME : name, avatarUrl: avatar ?? null },
     passwordOverPrivateHttp: passwordOverHttp === "private",
   };

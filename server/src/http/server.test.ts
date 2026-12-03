@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { chatAttachmentId, FIRST_CHANNEL } from "../domain/chat.ts";
 import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
-import { Browser } from "../push/testing.ts";
+import { AppDevice, Browser } from "../push/testing.ts";
+import { toBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import { MAX_FAILURES } from "./auth.ts";
 import { PASSWORD_ATTEMPTS_IN_ALL, PASSWORD_ATTEMPTS_PER_PEER } from "./devices.ts";
 import { hashPassword, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
@@ -748,6 +749,84 @@ describe("password sign-in", () => {
 
     expect((await signInDevice(server, { label: "Laptop" })).status).toBe(201);
   });
+});
+
+test("the app registers a device at the push gateway in place of its web subscription", async () => {
+  const server = await start();
+  const token = (await signInDevice(server, { label: "Phone" })).body.token as string;
+  const app = new AppDevice();
+  const registration = { platform: "apns", token: "ab".repeat(32), environment: "sandbox", publicKey: toBase64Url(app.publicKey) };
+
+  expect((await server.send("PUT", "/api/push/native", WEB, registration)).status).toBe(403);
+  for (const body of [
+    { ...registration, platform: "wns" },
+    { ...registration, token: "" },
+    { ...registration, token: "a b" },
+    { ...registration, platform: "fcm" },
+    { ...registration, environment: "staging" },
+    { ...registration, publicKey: toBase64Url(new Uint8Array(31)) },
+    { platform: "apns", token: "x" },
+  ]) {
+    expect((await server.send("PUT", "/api/push/native", token, body)).status).toBe(400);
+  }
+  // A low-order point would let anyone read what is sealed to it.
+  expect((await server.send("PUT", "/api/push/native", token, { ...registration, publicKey: toBase64Url(new Uint8Array(32)) })).status).toBe(422);
+  server.gateway.registerStatus = 400;
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(422);
+  server.gateway.registerStatus = 503;
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(502);
+  server.gateway.registerStatus = null;
+
+  // The device moves from the web app to the app: its web subscription and settings go over.
+  const browser = await Browser.create();
+  expect((await server.send("PUT", "/api/push/subscription", token, browser.json("https://push.example/send/1"))).status).toBe(200);
+  await server.send("PUT", "/api/push/settings", token, { completion: false, messages: true, started: true });
+  const saved = await server.send("PUT", "/api/push/native", token, registration);
+  expect(saved.status).toBe(200);
+  expect(saved.body.subscription).toBeNull();
+  expect(saved.body.device).toBe(true);
+  expect(saved.body.native).toEqual({
+    platform: "apns",
+    createdAt: expect.any(Number),
+    settings: { completion: false, messages: true, important: true, started: true, finished: false },
+    lastFailure: null,
+  });
+  expect(JSON.stringify(saved.body)).not.toContain(registration.token);
+  expect(JSON.stringify(saved.body)).not.toContain([...server.gateway.handles.values()][0]!);
+  expect((await server.send("GET", "/api/push", token, undefined)).body).toEqual(saved.body);
+
+  const chosen = await server.send("PUT", "/api/push/settings", token, { completion: true, messages: false });
+  expect(chosen.body.platform).toBe("apns");
+  expect(chosen.body.settings).toMatchObject({ completion: true, messages: false });
+
+  expect((await server.send("POST", "/api/push/test", token, {})).status).toBe(200);
+  expect(server.transport.requests).toEqual([]);
+  expect(((await app.open(server.gateway.messages[0]!)) as { tag: string }).tag).toBe("test");
+  server.gateway.statuses.push(400);
+  expect((await server.send("POST", "/api/push/test", token, {})).status).toBe(502);
+  expect((await server.send("GET", "/api/push", token, undefined)).body.native.lastFailure.message).toBe(
+    'the push service refused the notification (400): {"error":"provider"}',
+  );
+
+  // Back to the web app: the gateway forgets the handle.
+  expect((await server.send("PUT", "/api/push/subscription", token, browser.json("https://push.example/send/1"))).status).toBe(200);
+  expect(server.gateway.handles.size).toBe(0);
+  expect((await server.send("GET", "/api/push", token, undefined)).body.native).toBeNull();
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(200);
+  expect((await server.send("DELETE", "/api/push/native", token, {})).status).toBe(200);
+  expect(server.gateway.handles.size).toBe(0);
+  const after = (await server.send("GET", "/api/push", token, undefined)).body;
+  expect([after.native, after.subscription]).toEqual([null, null]);
+  expect((await server.send("POST", "/api/push/test", token, {})).status).toBe(404);
+});
+
+test("the native push routes are gone while TOODO_PUSH_GATEWAY is off", async () => {
+  const server = await start({ nativePush: false });
+  const token = (await signInDevice(server, { label: "Phone" })).body.token as string;
+  const registration = { platform: "fcm", token: "t", publicKey: toBase64Url(new AppDevice().publicKey) };
+  expect((await server.send("PUT", "/api/push/native", token, registration)).status).toBe(404);
+  expect((await server.send("DELETE", "/api/push/native", token, {})).status).toBe(404);
+  expect(server.gateway.requests).toEqual([]);
 });
 
 test("devices subscribe to push notifications and get a test one", async () => {

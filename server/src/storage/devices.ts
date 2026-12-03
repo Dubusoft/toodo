@@ -131,6 +131,7 @@ export function createDevice(db: Database, created: NewDevice, at: number): Devi
       }
       for (const namesake of namesakes) {
         db.run("DELETE FROM push_subscriptions WHERE device_id = ?", [namesake]);
+        db.run("DELETE FROM native_push_devices WHERE device_id = ?", [namesake]);
       }
       id = kept;
     }
@@ -198,6 +199,7 @@ export function revokeDevice(db: Database, id: DeviceId, at: number): Device {
   return db.transaction(() => {
     db.run("UPDATE devices SET revoked_at = coalesce(revoked_at, ?2) WHERE id = ?1", [id, at]);
     db.run("DELETE FROM push_subscriptions WHERE device_id = ?", [id]);
+    db.run("DELETE FROM native_push_devices WHERE device_id = ?", [id]);
     return find(db, id);
   })();
 }
