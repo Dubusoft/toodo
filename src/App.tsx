@@ -25,7 +25,7 @@ import { useDoriConnected } from "@/components/dori-config-panel";
 import { DoriConnectGuide } from "@/components/dori-connect-guide";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { InstallBanner } from "@/components/install-banner";
-import { LoneLane, type DetailLane } from "@/components/lane-view";
+import { LoneLane } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { EmptyState, TaskList, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { useServerDown } from "@/components/task-common";
@@ -129,16 +129,14 @@ export default function App() {
   const [timelineScale, setTimelineScale] = useState<TimelineScale>("week");
   const [drafts, setDrafts] = useState<ReadonlyMap<WorkspaceId, TaskDraft>>(new Map());
   const setDraft = (id: WorkspaceId, draft: TaskDraft) => setDrafts((current) => new Map(current).set(id, draft));
-  // The tab chosen in a task's details; they open on the Task tab, so opening a task drops it.
-  const [detailLane, setDetailLane] = useState<DetailLane | null>(null);
   const showTask = (id: TaskId) => {
     openPage({ page: "all", view: "timeline", task: id });
     setShownTask({ id });
-    setDetailLane(null);
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane from the navigation opens its task's details, or the lane alone without a task.
+  // A lane from the navigation opens its task's details, beside which a working lane shows itself,
+  // or the lane alone without a task.
   const [loneLane, setLoneLane] = useState<string | null>(null);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
   const showLane = (lane: SupervisorLane) => {
@@ -152,9 +150,8 @@ export default function App() {
     }
   };
   const routeTask = route.page === "review" ? null : route.task;
-  // Another task, or none, drops the lane shown in the details; a task shown closes a lone lane.
+  // A task shown closes a lone lane.
   useEffect(() => {
-    setDetailLane((current) => (current !== null && current.task !== routeTask ? null : current));
     if (routeTask !== null) setLoneLane(null);
   }, [routeTask]);
   // The chat opens from its button, from a clicked chat notification, from a decision under Needs
@@ -305,7 +302,7 @@ export default function App() {
           aria-label={menuOpen ? m.app.menu : undefined}
           className={cn(
             // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
-            "flex min-h-0 w-64 shrink-0 flex-col gap-4 overflow-hidden border-r bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
+            "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
             "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
             !menuOpen && "max-md:hidden",
             // The offline banner floats over the drawer's foot, so the account row sits above it.
@@ -404,8 +401,6 @@ export default function App() {
                   onTimelineScaleChange={setTimelineScale}
                   shownTask={shownTask}
                   onTaskShown={() => setShownTask(null)}
-                  detailLane={detailLane}
-                  onDetailLaneChange={setDetailLane}
                 />
               ) : selected ? (
                 <TaskList
@@ -417,8 +412,6 @@ export default function App() {
                   onTimelineScaleChange={setTimelineScale}
                   draft={drafts.get(selected.id)}
                   onDraftChange={(draft) => setDraft(selected.id, draft)}
-                  detailLane={detailLane}
-                  onDetailLaneChange={setDetailLane}
                 />
               ) : (
                 // A failed load is explained, with a retry, in the sidebar's workspace list.

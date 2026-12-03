@@ -21,6 +21,8 @@ export const detailsSheet = "[data-details-sheet]";
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
+ * A lane working on the task floats in a panel of its own left of the sheet, layered with it
+ * (`TaskLaneDialog` in `lane-view.tsx`); on a phone a button in the sheet opens it over the sheet.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.
