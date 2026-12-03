@@ -5,7 +5,7 @@ import { worker } from "./worker.ts";
 
 export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql",
   "0004_relay_only.sql", "0005_unsuffixed_handles.sql", "0006_account_links.sql",
-  "0007_machine_app.sql"]
+  "0007_machine_app.sql", "0008_drop_machines.sql"]
   .map(name => Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text()));
 
 function binding(value: unknown): SQLQueryBindings {

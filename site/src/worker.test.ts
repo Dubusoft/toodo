@@ -330,6 +330,23 @@ test("the unsuffixed-handles migration renames a suffixed handle to its free bas
   db.close();
 });
 
+test("the drop-machines migration removes machines and leaves machine_links intact", () => {
+  const db = new Database(":memory:");
+  db.run("PRAGMA foreign_keys = ON");
+  for (const migration of migrations.slice(0, 7)) db.exec(migration);
+  db.run("INSERT INTO users (id) VALUES (1)");
+  db.run("INSERT INTO handles (handle, hostname, user_id, status, enabled) VALUES ('ada', 'ada.toodo.dev', 1, 'active', 1)");
+  db.run("INSERT INTO machine_links (handle, name, token_hash, request_id, host_id, is_primary) VALUES ('ada', 'Workshop', 'digest', 'r1', 'host', 1)");
+  db.run("INSERT INTO machines (handle, name, token_hash, request_id) VALUES ('ada', 'Workshop', 'digest', 'r1')");
+  db.transaction(() => db.exec(migrations[7] ?? ""))();
+  expect(db.query("SELECT name FROM sqlite_master WHERE name = 'machines'").all()).toEqual([]);
+  expect(db.query("SELECT handle, name, token_hash, host_id, is_primary FROM machine_links").all()).toEqual([
+    { handle: "ada", name: "Workshop", token_hash: "digest", host_id: "host", is_primary: 1 },
+  ]);
+  expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
+  db.close();
+});
+
 test("Open Toodo lands where a sign-in does, and a browser without a session signs in first", async () => {
   using f = fixture();
   const signIn = `${origin}/account/?mode=signin`;

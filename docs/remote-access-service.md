@@ -110,7 +110,7 @@ tokens outside the host's credential store.
   claims it, its relay host id once it has uplinked, and whether it is the primary one
   (at most one per handle, by a partial unique index). Migration `0003` copied the rows of
   `machines`, which held one machine per handle, as primaries; `machines` is no longer
-  read and can be dropped by a later migration.
+  read, and migration `0008` drops it.
   `connect_requests`: pending and terminal device requests, keyed by device-code hash.
 - `rate_limits`: D1 fixed windows keyed by `CF-Connecting-IP`. 20 sign-in starts per
   15 minutes, 30 connect starts per 10 minutes, and ten admin failures per 15 minutes.
@@ -126,7 +126,10 @@ create or configure anything.
    `REPLACE_WITH_D1_ID` in `wrangler.jsonc` with the returned database ID.
 2. Apply migrations with `npx --yes wrangler@4 d1 migrations apply toodo-remote --remote`
    before deploying code that requires the new schema. The Site workflow applies
-   pending migrations before it deploys.
+   pending migrations before it deploys. Before migration `0008` reaches the remote
+   database, export the dropped `machines` table with
+   `npx --yes wrangler@4 d1 export toodo-remote --remote --table machines --output machines-backup.sql`
+   and keep the file outside the repository.
 3. Set the secret using `npx --yes wrangler@4 secret put ADMIN_TOKEN`. Use a
    random admin token (at least 32 random bytes) and keep it in the
    operators' secret store. Do not store secrets in `wrangler.jsonc`.
