@@ -14,10 +14,14 @@ export const TAURI_SHELL_COMMANDS = [
   "secure_store_remove",
   /** `()` -> `()`: installs `toodo-server` on this machine. */
   "server_install",
-  /** `()` -> `{ installed: bool, running: bool, version: Option<String> }`. */
+  /** `()` -> `{ installed: bool, running: bool, version: Option<String>, service: Option<String>, linger: Option<bool> }`. */
   "server_status",
   /** `()` -> `()`: updates the installed server. */
   "server_update",
+  /** `()` -> `()`: removes the installed server; its data stays. */
+  "server_uninstall",
+  /** `()` -> `()`: keeps the systemd user service running after logout. */
+  "server_enable_linger",
 ] as const;
 
 /** The plugin command `openUrl` uses: the shell must enable `tauri-plugin-opener`. */
@@ -64,6 +68,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
       install: () => invoke("server_install"),
       status: () => invoke<DesktopServerStatus>("server_status"),
       update: () => invoke("server_update"),
+      uninstall: () => invoke("server_uninstall"),
+      enableLinger: () => invoke("server_enable_linger"),
     },
   };
 }

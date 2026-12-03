@@ -59,8 +59,10 @@ npm run tauri build   # or: npm run build
 | `secure_store_set` | `key`, `value` | nothing | `secure_store.rs` |
 | `secure_store_remove` | `key` | nothing; a missing key is fine | `secure_store.rs` |
 | `server_install` | none | nothing | `server.rs` |
-| `server_status` | none | `{ installed, running, version }` | `server.rs` |
+| `server_status` | none | `{ installed, running, version, service, linger }` | `server.rs` |
 | `server_update` | none | nothing | `server.rs` |
+| `server_uninstall` | none | nothing | `server.rs` |
+| `server_enable_linger` | none | nothing | `server.rs` |
 
 Secrets live in the OS keychain (Keychain, Credential Manager, Secret Service) under the
 service `dev.toodo.app`. Links open through `plugin:opener|open_url`, limited to `http` and
@@ -141,7 +143,17 @@ it installs move together.
 
 `server_status` reads `install.json` under `$XDG_CONFIG_HOME/toodo` (default
 `~/.config/toodo`), runs the installed `toodo --version`, and treats `toodo status` exiting 0
-as running.
+as running. Its `service` is `systemd`, `launchd`, or `process`, or `null` when the server
+isn't installed or its manager isn't recorded; `linger` is `true` or `false` for a Linux
+systemd user service, and `null` otherwise.
+
+On Linux, `toodo init` registers the `toodo.service` systemd user unit when the host selects
+systemd; otherwise it runs a background process when there is no user systemd. `server_status`
+reports whether the systemd user service has linger enabled, and `server_enable_linger`
+enables it. `server_uninstall` runs `toodo uninstall` without purging data. When the shell
+runs any `toodo` command, it removes the AppImage variables `APPDIR`, `APPIMAGE`, `ARGV0`,
+and `OWD`, and drops entries under `APPDIR` from PATH-like variables, so the service unit
+does not point into the AppImage mount.
 
 The server is an independent service. The app never runs it as its child; it only runs
 one-shot `toodo` commands, and quitting the app leaves the server running.
@@ -154,4 +166,5 @@ This crate is the shared core. Each platform's packaging comes later:
   the DMG, signing, and notarization.
 - **Windows**: the NSIS installer, Authenticode signing, and the Scheduled Task that runs the
   server.
+- **Linux**: AppImage, deb, and rpm packaging and their CI.
 - CI workflows, store releases, and a push gateway are not part of the shell yet.

@@ -43,6 +43,10 @@ export interface DesktopServerStatus {
   readonly running: boolean;
   /** The installed server's version, or null when none is installed. */
   readonly version: string | null;
+  /** The service manager that runs the installed server, null when none is installed. */
+  readonly service: "systemd" | "launchd" | "process" | null;
+  /** On Linux with the systemd user service, whether it keeps running after logout; null elsewhere. */
+  readonly linger: boolean | null;
 }
 
 /** The local `toodo-server` the desktop shell installs and runs on this machine. */
@@ -50,6 +54,10 @@ export interface DesktopServer {
   install(): Promise<void>;
   status(): Promise<DesktopServerStatus>;
   update(): Promise<void>;
+  /** Removes the installed server; its data stays. */
+  uninstall(): Promise<void>;
+  /** Keeps the systemd user service running after logout. */
+  enableLinger(): Promise<void>;
 }
 
 export interface Platform {
