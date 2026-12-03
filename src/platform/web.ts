@@ -1,5 +1,5 @@
 /** The browser: the PWA as it always behaved. */
-import type { Platform, Unsubscribe } from "@/platform/types";
+import { PlatformError, type Platform, type Unsubscribe } from "@/platform/types";
 import { closeReadChatNotifications } from "@/web/chat-notifications";
 
 /** Prefix of the `localStorage` keys `secureStore` writes, apart from the app's other keys. */
@@ -37,6 +37,11 @@ export function createWebPlatform(): Platform {
     // A browser's notification clicks come through the service worker (`listenForOpenChat`).
     onNotificationOpen: () => () => {},
     clearChatNotifications: closeReadChatNotifications,
+    // The browser's back button is its own, and a page cannot close the browser.
+    onBackButton: () => () => {},
+    exitApp: async () => {
+      throw new PlatformError("unsupported", "A browser tab cannot close the app.");
+    },
     // A browser has no keychain: this keeps secrets where the rest of the app keeps its state.
     secureStore: {
       get: async (key) => localStorage.getItem(SECURE_KEY_PREFIX + key),

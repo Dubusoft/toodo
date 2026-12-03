@@ -39,6 +39,12 @@ export const app: Partial<Messages["app"]> = {
       "계정 삭제는 브라우저에서 toodo.dev로 이동해 진행합니다. 계정을 삭제하면 이 계정에 연결된 모든 머신이 로그아웃되고 계정 이름이 반납됩니다. 내 머신에 있는 Toodo 데이터는 그대로 남습니다.",
     deleteAccountAction: "toodo.dev 열기",
   },
+  exit: {
+    title: "Toodo를 종료할까요?",
+    body: "이 기기에서 Toodo를 닫습니다. 태스크는 서버에 그대로 남습니다.",
+    confirm: "종료",
+    cancel: "취소",
+  },
   palette: {
     title: "명령 팔레트",
     noMatches: "일치하는 작업이나 태스크가 없습니다.",

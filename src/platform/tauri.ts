@@ -91,6 +91,11 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     // The desktop app gets Web Push, whose clicks come through the service worker.
     onNotificationOpen: () => () => {},
     clearChatNotifications: closeReadChatNotifications,
+    // A desktop window has no back button; it closes from its title bar or tray.
+    onBackButton: () => () => {},
+    exitApp: async () => {
+      throw new PlatformError("unsupported", "The desktop app closes from its window or tray.");
+    },
     secureStore: {
       get: (key) => invoke<string | null>("secure_store_get", { key }),
       set: (key, value) => invoke("secure_store_set", { key, value }),
