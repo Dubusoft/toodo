@@ -572,8 +572,16 @@ Package Manager) and `android/` platforms and the official App, Network, Browser
 Notifications plugins. Its `webDir` is `../dist-web` and it has no `server.url`: the UI is
 always the bundled build. In `mobile/`, `npm run build:web+sync` runs `build:shell` and
 `cap sync`; `npx cap open ios` and `npx cap open android` open Xcode and Android Studio.
-`ToodoSecureStorage` and `BarcodeScanner` are not installed yet, so the adapter reports them
-unsupported. Push needs APNs signing (the iOS target's `App.entitlements` sets
+The Android app is the App Link handler of `https://app.toodo.dev` and `https://dev.toodo.dev`
+(`RELAY_APPS`), verified by `app/.well-known/assetlinks.json`, and of the `toodo:` scheme; such a
+link reaches `platform.onOpenUrl` and `followOpenedLinks` (`src/web/server.ts`). Its local
+plugins are `ToodoSecureStorage` (`SecureStoragePlugin.java`: values encrypted with an AES-GCM
+key in the Android Keystore, kept out of backups) and `BarcodeScanner`
+(`BarcodeScannerPlugin.java`: Google Play services' code scanner, which needs no camera
+permission; unsupported on a device without Play services). A release build is signed when
+`TOODO_ANDROID_KEYSTORE_FILE`, `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and
+`TOODO_ANDROID_KEY_PASSWORD` name the upload key, whose certificate fingerprint
+`assetlinks.json` lists. Push needs APNs signing (the iOS target's `App.entitlements` sets
 `aps-environment`) and `android/app/google-services.json`, both supplied later; without that
 file the Android build skips the google-services plugin.
 

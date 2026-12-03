@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.dubusoft.toodo",
+      "sha256_cert_fingerprints": [
+        "78:9C:43:ED:26:0D:1D:5A:C4:19:12:BE:5B:F7:C9:56:99:37:6C:4C:65:C0:F3:C0:99:36:39:BA:52:B2:B8:21"
+      ]
+    }
+  }
+]

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keeps the Keystore-encrypted secure storage out of cloud backup and device transfer on Android 12+: its key never leaves the device. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="toodo_secure_storage.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="toodo_secure_storage.xml" />
+    </device-transfer>
+</data-extraction-rules>
