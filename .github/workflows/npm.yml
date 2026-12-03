@@ -664,7 +664,10 @@ jobs:
           shopt -s nullglob
           for file in dist-desktop/*.dmg dist-desktop/*.app.tar.gz dist-desktop/*.app.tar.gz.sig \
             dist-desktop/*.AppImage dist-desktop/*.AppImage.sig dist-desktop/*.deb dist-desktop/*.rpm \
-            dist-desktop/*.AppImage.sha256 dist-desktop/*.deb.sha256 dist-desktop/*.rpm.sha256 \
-            dist-desktop/latest.json; do
+            dist-desktop/*.AppImage.sha256 dist-desktop/*.deb.sha256 dist-desktop/*.rpm.sha256; do
             gh release upload "$tag" "$file" --clobber
           done
+          # nullglob drops only unmatched patterns, so an unsigned build's missing latest.json is checked here.
+          if [ -f dist-desktop/latest.json ]; then
+            gh release upload "$tag" dist-desktop/latest.json --clobber
+          fi
