@@ -335,21 +335,23 @@ const removeFromUserPath = async (d: Deps, dir: string): Promise<boolean> => {
 };
 
 /**
- * Ends the task (only its conhost), then the wrapper and the server tree it started, each by its recorded pid and only
- * while that pid still runs the expected program (powershell for the wrapper, cmd for the server's shell).
+ * Ends the task (only its conhost), then the wrapper and the shell it started the server in, each by its recorded pid and
+ * only while that pid still runs the expected program, and then the server: every process of the installed toodo.exe.
+ * Stop-Process rather than taskkill, which a standard user signed in over ssh is refused ("Access denied").
  */
 const stopTaskScript = (install: Install): string => [
   "$ErrorActionPreference = 'Continue'",
   `& schtasks.exe /End /TN ${TASK_TN} 2>&1 | Out-Null`,
-  "function Stop-Tree([string]$File, [string]$Name) {",
+  "function Stop-Recorded([string]$File, [string]$Name) {",
   "  if (-not (Test-Path -LiteralPath $File)) { return }",
   "  $Id = ([IO.File]::ReadAllText($File)).Trim()",
   "  if ($Id -notmatch '^\\d+$') { return }",
   "  $Proc = Get-Process -Id ([int]$Id) -ErrorAction SilentlyContinue",
-  "  if ($Proc -and $Proc.ProcessName -eq $Name) { & taskkill.exe /PID $Id /T /F 2>&1 | Out-Null }",
+  "  if ($Proc -and $Proc.ProcessName -eq $Name) { Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue }",
   "}",
-  `Stop-Tree ${psq(wrapperPidFile(install))} 'powershell'`,
-  `Stop-Tree ${psq(pidFile(install))} 'cmd'`,
+  `Stop-Recorded ${psq(wrapperPidFile(install))} 'powershell'`,
+  `Stop-Recorded ${psq(pidFile(install))} 'cmd'`,
+  `Get-Process toodo -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${psq(binaryOf(install.lib, "win32"))} } | Stop-Process -Force -ErrorAction SilentlyContinue`,
   `foreach ($File in ${psq(wrapperPidFile(install))}, ${psq(pidFile(install))}) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue }`,
 ].join("\n");
 
