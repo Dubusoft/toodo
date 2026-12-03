@@ -45,6 +45,14 @@ test("only an external_directory prompt with Allow once selected is one the sand
   expect(denySelected && sandboxOutsidePrompt(denySelected)).toBe(false);
 });
 
+test("a workflow node's external_directory prompt, relayed under its label, is one the sandbox can answer too", () => {
+  const relayed = screenQuestion(OUTSIDE_PERMISSION.replace(" Permission required: external_directory", " omo-child: Permission required: external_directory"));
+  expect(relayed?.question.startsWith("omo-child: Permission required: external_directory Directory:")).toBe(true);
+  expect(relayed && sandboxOutsidePrompt(relayed)).toBe(true);
+  const relayedEval = screenQuestion(PERMISSION.replace(" Permission required: eval", " omo-child: Permission required: eval"));
+  expect(relayedEval && sandboxOutsidePrompt(relayedEval)).toBe(false);
+});
+
 test("a subagent's confirm is read as a Yes/No selection list, its scroll rows left out", () => {
   const confirm = `${RULE}\n\n edit src/lib/shortcuts.ts overlayOpen?\n\n   … 1 more above\n → Yes\n   No\n\n ↑↓ navigate  enter select  esc cancel\n\n${RULE}\n~/repo`;
   expect(screenQuestion(confirm)).toEqual({ question: "edit src/lib/shortcuts.ts overlayOpen?", options: ["Yes", "No"], pending: 1, selected: 0 });
