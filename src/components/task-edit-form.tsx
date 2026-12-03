@@ -121,7 +121,7 @@ export function TaskEditForm({
       <PlanFields suffix={m.details.edit.taskSuffix(task.id)} plan={plan} onChange={setPlan} autoFocus={focusPlan} />
       <AutopilotField suffix={m.details.edit.taskSuffix(task.id)} checked={autopilot} onChange={setAutopilot} />
       {task.status !== "done" && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 border-t pt-2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span className="font-medium text-muted-foreground">{m.details.edit.criteria}</span>
           </div>

@@ -30,7 +30,7 @@ export function PrerequisiteConfirmation({
       onKeyDown={escapeCloses(onCancel, pending)}
     >
       {/* The buttons move below the hint before it gets too narrow to read. */}
-      <span className="min-w-0 flex-1 basis-56">
+      <span className="min-w-0 flex-1 basis-56 break-words-keep">
         {m.tasks.confirmPrerequisiteHint(taskId, prerequisite)}
       </span>
       <Button
