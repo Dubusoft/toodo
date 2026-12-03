@@ -328,6 +328,11 @@ export const MIGRATIONS: readonly string[] = [
     END;`,
   // 73: the chat thread list counts unread messages and finds each thread's latest message by thread.
   "CREATE INDEX chat_messages_thread ON chat_messages (thread_id, id)",
+  // 74: the thread list's unread count and latest time read the index alone, and peek_pending finds
+  // untaken messages without scanning the table; both ran on every list_threads and inbox poll.
+  `CREATE INDEX chat_messages_thread_cover ON chat_messages (thread_id, id, author, at);
+  DROP INDEX chat_messages_thread;
+  CREATE INDEX chat_messages_untaken ON chat_messages (id) WHERE author = 'user' AND taken_at IS NULL;`,
 ];
 
 /** The schema version this server reads and writes. */

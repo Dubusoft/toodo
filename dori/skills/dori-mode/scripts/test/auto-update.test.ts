@@ -6,7 +6,7 @@ import { eventClass } from "../src/event-policy.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import {
   AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
-  readAutoUpdateState, RELEASE_CHECK_MS, writeUpdateResult,
+  readAutoUpdateState, RELEASE_CHECK_MS, RELEASE_UPDATE_INTERVAL_MS, writeUpdateResult,
 } from "../src/auto-update.ts";
 
 let dir = "";
@@ -241,7 +241,8 @@ test("a release install starts dori update --dev once npm's dev channel has a ne
   await release().tick(emit);
   expect(starts()).toHaveLength(1);
   latest = "2.0.1-dev.293";
-  now += RELEASE_CHECK_MS;
+  now += RELEASE_UPDATE_INTERVAL_MS;
+  const second = now;
   await release().tick(emit);
   expect(starts()).toHaveLength(2);
   finish(0, ["UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.293", "UPDATE_SUMMARY changed: release v2.0.1-dev.290..v2.0.1-dev.293; failed: none"]);
@@ -249,7 +250,25 @@ test("a release install starts dori update --dev once npm's dev channel has a ne
   await release().tick(emit);
   expect(events[1]![1]).toBe("AUTO_UPDATE_DONE after @dubusoft/toodo@2.0.1-dev.293: UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.293; UPDATE_SUMMARY changed: release v2.0.1-dev.290..v2.0.1-dev.293; failed: none");
   expect(eventClass(events[1]![1])).toBe("lead-digest");
-  expect(readAutoUpdateState(dir)).toEqual({ pending: [], tried: "2.0.1-dev.293" });
+  expect(readAutoUpdateState(dir)).toEqual({ pending: [], tried: "2.0.1-dev.293", lastRelease: second });
+});
+
+test("versions published within RELEASE_UPDATE_INTERVAL_MS of the last release update wait and then install as one update", async () => {
+  latest = "2.0.1-dev.291";
+  await release().tick(emit);
+  expect(starts()).toHaveLength(1);
+  finish(0, ["UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.291"]);
+  installed = "2.0.1-dev.291";
+  for (const version of ["2.0.1-dev.292", "2.0.1-dev.293", "2.0.1-dev.294"]) {
+    latest = version;
+    now += RELEASE_CHECK_MS;
+    await release().tick(emit);
+  }
+  expect(starts()).toHaveLength(1);
+  now = 1_000 + RELEASE_UPDATE_INTERVAL_MS;
+  await release().tick(emit);
+  expect(starts()).toHaveLength(2);
+  expect(readAutoUpdateState(dir).running?.merges).toEqual(["@dubusoft/toodo@2.0.1-dev.292", "@dubusoft/toodo@2.0.1-dev.293", "@dubusoft/toodo@2.0.1-dev.294"]);
 });
 
 test("a stable release follows the latest channel: its update runs without --dev", async () => {

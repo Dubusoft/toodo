@@ -257,7 +257,10 @@ it asks npm for the newest version of the release's channel (`dev` for a `-dev` 
 else `latest`), and when it is newer runs that `dori update` outside the service (the
 systemd user unit `dori-auto-update` on Linux, the launchd job of that label on macOS,
 the one-shot task `\toodo\toodo-update` on Windows, which deletes itself once it ran; the
-last two log to `~/.toodo/state/auto-update.log`), whatever lanes are open. On Windows the
+last two log to `~/.toodo/state/auto-update.log`), whatever lanes are open. It starts at most
+one such update an hour: a version published sooner after the last update waits,
+and the next update installs the newest one, so merges landing minutes apart restart the
+server once instead of once each. On Windows the
 new release's `toodo init` runs from the copy install.ps1 unpacks in the temp directory: it
 ends the logon task and the old `toodo.exe`, replaces the release, and starts the task again
 with the address and data directory it had. The lead gets
