@@ -59,9 +59,9 @@ See [`docs/architecture.md`](docs/architecture.md) for the domain model and
 - **Target**: `toodo-server` on Linux, used through the web app (PWA) it serves to
   browsers on any device; see `docs/server.md`. Native shells (Tauri 2 desktop, Capacitor
   mobile) load the same bundled build (`npm run build:shell`) through `src/platform/`. The
-  Capacitor 8.6 mobile shell lives in `mobile/` (see below); the Tauri shell is not part of
-  this repository. The server already registers the mobile apps' devices and sends them
-  notifications through the push gateway (`docs/push-gateway.md`).
+  Capacitor 8.6 mobile shell lives in `mobile/` and the Tauri 2 desktop shell in `desktop/`
+  (`docs/desktop.md`; see below). The server already registers the mobile apps' devices and
+  sends them notifications through the push gateway (`docs/push-gateway.md`).
 - **Prerequisite**: none beyond the server itself, which calls no other program. Dori is
   part of every install: `toodo init` sets it up with the server (`host/src/dori-install.ts`).
 - **Backend**: TypeScript on Bun (`server/`): commands over HTTP, events over server-sent
@@ -276,6 +276,9 @@ Layout:
   see `push/README.md`. `src/lib/push-gateway/` is the contract it and the server share:
   the routes, bodies, and request signature (`wire.ts`) and the sealed envelope the apps
   open (`envelope.ts`).
+- `desktop/`: the Tauri 2 desktop shell for Windows, macOS, and Linux (crate `toodo-desktop`):
+  the bundled `dist-web`, tray, updater, notifications, `toodo:` deep links, keychain, and
+  the server install commands `src/platform/tauri.ts` calls; see `docs/desktop.md`.
 - `npm/toodo/`: the `@dubusoft/toodo` npm package (launcher `bin/toodo.js`, README).
 - `host/src/bin.ts`: the `toodo` binary of a release, compiled with Bun by
   `scripts/build-binary.sh`: `serve` runs the host (with the supervisor from the bundle's
@@ -308,6 +311,7 @@ Run from the repository root unless noted. Package manager is npm.
   `server.url`). `ToodoSecureStorage` and `BarcodeScanner` are not installed yet (the adapter
   reports them unsupported); push needs APNs signing and `google-services.json`, supplied
   later. See `docs/architecture.md`, Native shells.
+- Dev / build (desktop shell, in `desktop/`): `npm run tauri dev`, `npm run tauri build`
 - Test (frontend): `npm test`
 - Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`

@@ -1,0 +1,772 @@
+//! The local Toodo server the shell installs and updates. A release archive, bundled with the
+//! app or downloaded from GitHub, is verified and unpacked in a temporary directory, and its
+//! own `toodo init` copies it to ~/.local/lib/toodo and registers the per-user service
+//! (host/src/install.ts). The app never runs the server as its child: it only runs one-shot
+//! `toodo` commands.
+
+mod archive;
+mod version;
+
+use std::cmp::Ordering;
+use std::env;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tauri::async_runtime::Mutex;
+use tauri::{AppHandle, Manager, State};
+use tempfile::TempDir;
+
+pub use version::Version;
+
+const RELEASES: &str = "https://github.com/Dubusoft/toodo/releases/download";
+const EXE: &str = if cfg!(windows) { "toodo.exe" } else { "toodo" };
+const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
+/// `toodo status` waits on the server's HTTP answer, which has no timeout of its own.
+const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+const INIT_TAIL_LINES: usize = 20;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error("a server install or update is already running")]
+    Busy,
+    #[error("Toodo has no server release for {0}")]
+    UnsupportedPlatform(String),
+    #[error("{0:?} is not a published Toodo version")]
+    BadVersion(String),
+    #[error("could not download {url}: {source}")]
+    Download {
+        url: String,
+        source: Box<ureq::Error>,
+    },
+    #[error("{0} holds no SHA-256")]
+    BadChecksum(String),
+    #[error("SHA-256 mismatch for {asset}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        asset: String,
+        expected: String,
+        actual: String,
+    },
+    #[error("{0} is not a .tar.gz or .zip release archive")]
+    UnknownArchive(String),
+    #[error("refusing the archive entry {0}: it would land outside the staging directory")]
+    UnsafeEntry(String),
+    #[error("could not read the zip archive: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("{context}: {source}")]
+    Io { context: String, source: io::Error },
+    #[error("the staged toodo --version printed {0:?}, not a toodo version")]
+    UnreadableVersion(String),
+    #[error("the release archive holds toodo {found}, expected {expected}")]
+    WrongVersion { expected: Version, found: Version },
+    #[error("refusing to replace the installed server {installed} with the older {staged}")]
+    Downgrade { staged: Version, installed: Version },
+    #[error("toodo init failed ({status}):\n{tail}")]
+    InitFailed { status: String, tail: String },
+}
+
+pub(crate) fn io_error(context: impl Into<String>, source: io::Error) -> ServerError {
+    ServerError::Io {
+        context: context.into(),
+        source,
+    }
+}
+
+/// Where the server release comes from.
+#[derive(Clone, Debug)]
+pub enum ServerSource {
+    /// A release archive already on disk, checked against `sha256` when it is given.
+    Archive {
+        path: PathBuf,
+        sha256: Option<String>,
+    },
+    /// The release asset of this version, downloaded with its `.sha256` and checked against it.
+    Release { version: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Installs even the version already installed, so `toodo init` repairs the install.
+    Install,
+    /// Leaves an install of the same version alone.
+    Update,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Installed(Version),
+    AlreadyCurrent(Version),
+}
+
+/// What `ensure_server` needs from the machine, so tests run without network or an install.
+pub trait Host {
+    /// Saves the body of an HTTPS GET of `url` to `to`.
+    fn download(&self, url: &str, to: &Path) -> Result<(), ServerError>;
+    /// The installed server's version; None when none is installed or it does not run.
+    fn installed_version(&self) -> Option<Version>;
+    /// Runs `toodo init` of the staged release.
+    fn init(&self, toodo: &Path) -> Result<(), ServerError>;
+}
+
+/// The real machine: GitHub over HTTPS and the per-user install of host/src/install.ts.
+pub struct System {
+    agent: ureq::Agent,
+}
+
+impl System {
+    pub fn new(app_version: &str) -> Self {
+        let agent = ureq::Agent::config_builder()
+            .user_agent(format!("toodo-desktop/{app_version}"))
+            .timeout_connect(Some(Duration::from_secs(30)))
+            .timeout_recv_response(Some(Duration::from_secs(60)))
+            .build()
+            .into();
+        Self { agent }
+    }
+}
+
+impl Host for System {
+    fn download(&self, url: &str, to: &Path) -> Result<(), ServerError> {
+        let mut response = self
+            .agent
+            .get(url)
+            .call()
+            .map_err(|source| ServerError::Download {
+                url: url.to_owned(),
+                source: Box::new(source),
+            })?;
+        let context = || format!("could not download {url} to {}", to.display());
+        let mut file = File::create(to).map_err(|err| io_error(context(), err))?;
+        // A release archive is far above ureq's default 10 MB body limit.
+        let mut body = response.body_mut().with_config().limit(u64::MAX).reader();
+        io::copy(&mut body, &mut file).map_err(|err| io_error(context(), err))?;
+        Ok(())
+    }
+
+    fn installed_version(&self) -> Option<Version> {
+        let toodo = installed_toodo()?;
+        read_version(&toodo)
+            .inspect_err(|err| log::warn!("server: installed version unknown: {err}"))
+            .ok()
+    }
+
+    fn init(&self, toodo: &Path) -> Result<(), ServerError> {
+        run_init(toodo)
+    }
+}
+
+/// Installs the release of `source` with its own `toodo init`, unless that would downgrade the
+/// installed server or, in `Mode::Update`, the same version is installed already. Blocks; the
+/// staging directory is removed however it ends.
+pub fn ensure_server(
+    source: &ServerSource,
+    mode: Mode,
+    host: &dyn Host,
+) -> Result<Outcome, ServerError> {
+    let staged = stage(source, host)?;
+    if let Some(installed) = host.installed_version() {
+        match staged.version.cmp(&installed) {
+            Ordering::Less => {
+                return Err(ServerError::Downgrade {
+                    staged: staged.version,
+                    installed,
+                });
+            }
+            Ordering::Equal if mode == Mode::Update => {
+                return Ok(Outcome::AlreadyCurrent(installed));
+            }
+            _ => {}
+        }
+    }
+    host.init(&staged.toodo)?;
+    Ok(Outcome::Installed(staged.version))
+}
+
+/// A release unpacked in a temporary directory, which is removed when this is dropped.
+struct Staged {
+    _dir: TempDir,
+    toodo: PathBuf,
+    version: Version,
+}
+
+fn stage(source: &ServerSource, host: &dyn Host) -> Result<Staged, ServerError> {
+    let dir = tempfile::Builder::new()
+        .prefix("toodo-server-")
+        .tempdir()
+        .map_err(|err| io_error("could not create a staging directory", err))?;
+    let (archive, sha256, expected) = match source {
+        ServerSource::Archive { path, sha256 } => {
+            let sha256 = sha256
+                .as_deref()
+                .map(|text| {
+                    archive::parse_sha256(text)
+                        .ok_or_else(|| ServerError::BadChecksum(format!("{text:?}")))
+                })
+                .transpose()?;
+            (path.clone(), sha256, None)
+        }
+        ServerSource::Release { version } => {
+            let parsed = Version::parse(version)
+                .filter(Version::is_published)
+                .ok_or_else(|| ServerError::BadVersion(version.clone()))?;
+            let platform = platform()?;
+            let asset = format!("toodo-v{parsed}-{platform}.{}", archive_ext(platform));
+            let url = format!("{RELEASES}/v{parsed}/{asset}");
+            let archive = dir.path().join(&asset);
+            host.download(&url, &archive)?;
+            let sums = dir.path().join(format!("{asset}.sha256"));
+            host.download(&format!("{url}.sha256"), &sums)?;
+            let text = fs::read_to_string(&sums)
+                .map_err(|err| io_error(format!("could not read {asset}.sha256"), err))?;
+            let sha256 = archive::parse_sha256(&text)
+                .ok_or_else(|| ServerError::BadChecksum(format!("{asset}.sha256")))?;
+            (archive, Some(sha256), Some(parsed))
+        }
+    };
+    if let Some(expected) = sha256 {
+        let actual = archive::sha256_file(&archive)?;
+        if actual != expected {
+            return Err(ServerError::ChecksumMismatch {
+                asset: archive.display().to_string(),
+                expected,
+                actual,
+            });
+        }
+    }
+    let unpacked = dir.path().join("unpacked");
+    fs::create_dir(&unpacked).map_err(|err| io_error("could not create a staging directory", err))?;
+    archive::extract(&archive, &unpacked)?;
+    let toodo = unpacked.join("bin").join(EXE);
+    let version = read_version(&toodo)?;
+    if let Some(expected) = expected
+        && version != expected
+    {
+        return Err(ServerError::WrongVersion {
+            expected,
+            found: version,
+        });
+    }
+    Ok(Staged {
+        _dir: dir,
+        toodo,
+        version,
+    })
+}
+
+/// The platform part of a release asset name (scripts/package-release.sh).
+fn platform() -> Result<&'static str, ServerError> {
+    Ok(match (env::consts::OS, env::consts::ARCH) {
+        ("linux", "x86_64") if musl() => "linux-x86_64-musl",
+        ("linux", "x86_64") => "linux-x86_64",
+        ("linux", "aarch64") if musl() => "linux-aarch64-musl",
+        ("linux", "aarch64") => "linux-aarch64",
+        ("macos", "x86_64") => "darwin-x86_64",
+        ("macos", "aarch64") => "darwin-aarch64",
+        ("windows", "x86_64") => "windows-x86_64",
+        (os, arch) => return Err(ServerError::UnsupportedPlatform(format!("{os}-{arch}"))),
+    })
+}
+
+/// Musl as scripts/install.sh detects it: a musl loader in /lib, or `ldd --version` naming musl.
+fn musl() -> bool {
+    let loader = fs::read_dir("/lib").is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("ld-musl-"))
+    });
+    loader
+        || Command::new("ldd")
+            .arg("--version")
+            .output()
+            .is_ok_and(|out| {
+                let text = [out.stdout, out.stderr].concat();
+                String::from_utf8_lossy(&text).to_lowercase().contains("musl")
+            })
+}
+
+fn archive_ext(platform: &str) -> &'static str {
+    if platform.starts_with("windows") {
+        "zip"
+    } else {
+        "tar.gz"
+    }
+}
+
+/// The release archive bundled with the app for this platform,
+/// `<resource_dir>/server/toodo-v<version>-<platform>.<ext>`, if there is one.
+pub fn bundled_archive(resource_dir: &Path) -> Option<PathBuf> {
+    let platform = platform().ok()?;
+    let suffix = format!("-{platform}.{}", archive_ext(platform));
+    fs::read_dir(resource_dir.join("server"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("toodo-v") && name.ends_with(&suffix))
+        })
+}
+
+/// The bundled archive, else the release of the app's own version: the app and the server it
+/// installs move together.
+fn source_for(app: &AppHandle) -> ServerSource {
+    match app
+        .path()
+        .resource_dir()
+        .ok()
+        .and_then(|dir| bundled_archive(&dir))
+    {
+        // The app's code signature covers its resources, so the bundled archive needs no checksum.
+        Some(path) => ServerSource::Archive { path, sha256: None },
+        None => ServerSource::Release {
+            version: app.package_info().version.to_string(),
+        },
+    }
+}
+
+/// `$HOME`, as host/src/install.ts reads it, else the OS's home directory.
+fn home() -> Option<PathBuf> {
+    env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(env::home_dir)
+}
+
+/// `<config>/toodo/install.json`, which `toodo init` writes (`paths()` of host/src/install.ts).
+fn install_record() -> Option<PathBuf> {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .filter(|config| !config.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| home().map(|home| home.join(".config")))?;
+    Some(config.join("toodo").join("install.json"))
+}
+
+/// The installed `toodo`, in the `lib` that install.json names; None when it is not installed.
+fn installed_toodo() -> Option<PathBuf> {
+    let text = fs::read_to_string(install_record()?).ok()?;
+    let lib = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|install| install.get("lib")?.as_str().map(PathBuf::from))
+        .or_else(|| home().map(|home| home.join(".local").join("lib").join("toodo")))?;
+    Some(lib.join("bin").join(EXE))
+}
+
+fn command(program: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(program);
+    // Keeps a console window from flashing up for each command.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.stdin(Stdio::null());
+    command
+}
+
+/// Runs `command` with its output captured, killing it after `timeout`. Only for commands
+/// that print a few lines: output beyond the pipe buffer would stall the command until then.
+fn output_within(command: &mut Command, timeout: Duration) -> io::Result<Output> {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + timeout;
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("no exit within {} s", timeout.as_secs()),
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output()
+}
+
+/// The version `toodo --version` reports (`toodo <version>`).
+fn read_version(toodo: &Path) -> Result<Version, ServerError> {
+    let out = output_within(command(toodo).arg("--version"), VERSION_TIMEOUT)
+        .map_err(|err| io_error(format!("could not run {} --version", toodo.display()), err))?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    text.strip_prefix("toodo ")
+        .and_then(Version::parse)
+        .filter(|_| out.status.success())
+        .ok_or(ServerError::UnreadableVersion(text))
+}
+
+fn run_init(toodo: &Path) -> Result<(), ServerError> {
+    let out = command(toodo)
+        .arg("init")
+        .output()
+        .map_err(|err| io_error(format!("could not run {} init", toodo.display()), err))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    Err(ServerError::InitFailed {
+        status: out.status.to_string(),
+        tail: lines[lines.len().saturating_sub(INIT_TAIL_LINES)..].join("\n"),
+    })
+}
+
+/// State shared by the server commands, managed by the app.
+#[derive(Default)]
+pub struct ServerState {
+    /// Held while an install or update runs, so only one runs at a time.
+    running: Mutex<()>,
+}
+
+#[derive(serde::Serialize)]
+pub struct ServerStatus {
+    pub installed: bool,
+    pub running: bool,
+    pub version: Option<String>,
+}
+
+async fn install_or_update(
+    app: AppHandle,
+    state: State<'_, ServerState>,
+    mode: Mode,
+) -> Result<(), String> {
+    let Ok(_running) = state.running.try_lock() else {
+        return Err(ServerError::Busy.to_string());
+    };
+    let source = source_for(&app);
+    let host = System::new(&app.package_info().version.to_string());
+    log::info!("server: {mode:?} from {source:?}");
+    let outcome =
+        tauri::async_runtime::spawn_blocking(move || ensure_server(&source, mode, &host))
+            .await
+            .map_err(|err| err.to_string())?;
+    match outcome {
+        Ok(Outcome::Installed(version)) => log::info!("server: installed {version}"),
+        Ok(Outcome::AlreadyCurrent(version)) => log::info!("server: {version} is current"),
+        Err(err) => {
+            log::warn!("server: {mode:?} failed: {err}");
+            return Err(err.to_string());
+        }
+    }
+    Ok(())
+}
+
+fn status() -> ServerStatus {
+    let installed = install_record().is_some_and(|record| record.is_file());
+    let toodo = installed.then(installed_toodo).flatten();
+    let version = toodo
+        .as_deref()
+        .and_then(|toodo| read_version(toodo).ok())
+        .map(|version| version.to_string());
+    // `toodo status` exits 0 when the server answers and 3 when it does not.
+    let running = toodo.is_some_and(|toodo| {
+        output_within(command(&toodo).arg("status"), STATUS_TIMEOUT)
+            .is_ok_and(|out| out.status.success())
+    });
+    ServerStatus {
+        installed,
+        running,
+        version,
+    }
+}
+
+#[tauri::command]
+pub async fn server_install(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ServerState>,
+) -> Result<(), String> {
+    install_or_update(app, state, Mode::Install).await
+}
+
+#[tauri::command]
+pub async fn server_status(_app: tauri::AppHandle) -> Result<ServerStatus, String> {
+    tauri::async_runtime::spawn_blocking(status)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub async fn server_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, ServerState>,
+) -> Result<(), String> {
+    install_or_update(app, state, Mode::Update).await
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use super::archive::testing::{Entry, write_tar_gz};
+    use super::*;
+
+    /// A release archive whose bin/toodo is a shell script reporting `version`.
+    fn fake_release(dir: &Path, name: &str, version: &str) -> PathBuf {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'toodo {version}'; exit 0; fi\nexit 9\n"
+        );
+        let path = dir.join(name);
+        write_tar_gz(
+            &path,
+            &[
+                Entry::File {
+                    name: "bin/toodo",
+                    data: script.as_bytes(),
+                    mode: 0o755,
+                },
+                Entry::File {
+                    name: "web/index.html",
+                    data: b"<!doctype html>",
+                    mode: 0o644,
+                },
+            ],
+        );
+        path
+    }
+
+    #[derive(Default)]
+    struct Fake {
+        installed: Option<&'static str>,
+        /// The local file served for each URL.
+        assets: HashMap<String, PathBuf>,
+        inits: RefCell<Vec<PathBuf>>,
+    }
+
+    impl Host for Fake {
+        fn download(&self, url: &str, to: &Path) -> Result<(), ServerError> {
+            let from = self.assets.get(url).unwrap_or_else(|| panic!("unexpected {url}"));
+            fs::copy(from, to).unwrap();
+            Ok(())
+        }
+
+        fn installed_version(&self) -> Option<Version> {
+            self.installed.and_then(Version::parse)
+        }
+
+        fn init(&self, toodo: &Path) -> Result<(), ServerError> {
+            assert!(toodo.is_file(), "init runs the staged toodo");
+            self.inits.borrow_mut().push(toodo.to_owned());
+            Ok(())
+        }
+    }
+
+    fn archive_source(path: &Path, sha256: Option<String>) -> ServerSource {
+        ServerSource::Archive {
+            path: path.to_owned(),
+            sha256,
+        }
+    }
+
+    fn sha256_line(path: &Path) -> String {
+        format!(
+            "{}  {}\n",
+            archive::sha256_file(path).unwrap(),
+            path.file_name().unwrap().to_string_lossy()
+        )
+    }
+
+    /// A Fake serving `archive` as the release asset of `version`, with `sums` as its .sha256.
+    fn release_host(dir: &Path, version: &str, archive: &Path, sums: &str) -> Fake {
+        let platform = platform().unwrap();
+        let asset = format!("toodo-v{version}-{platform}.tar.gz");
+        let url = format!("{RELEASES}/v{version}/{asset}");
+        let sums_path = dir.join(format!("{asset}.sha256"));
+        fs::write(&sums_path, sums).unwrap();
+        Fake {
+            assets: HashMap::from([
+                (url.clone(), archive.to_owned()),
+                (format!("{url}.sha256"), sums_path),
+            ]),
+            ..Fake::default()
+        }
+    }
+
+    #[test]
+    fn archive_with_matching_sha256_is_installed_and_staging_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.1.0");
+        let host = Fake::default();
+        let source = archive_source(&archive, Some(sha256_line(&archive)));
+        let outcome = ensure_server(&source, Mode::Install, &host).unwrap();
+        assert_eq!(outcome, Outcome::Installed(Version::parse("2.1.0").unwrap()));
+        let inits = host.inits.borrow();
+        assert_eq!(inits.len(), 1);
+        assert!(!inits[0].exists(), "the staging directory is removed");
+    }
+
+    #[test]
+    fn archive_with_mismatched_sha256_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.1.0");
+        let host = Fake::default();
+        let source = archive_source(&archive, Some("0".repeat(64)));
+        let err = ensure_server(&source, Mode::Install, &host).unwrap_err();
+        assert!(matches!(err, ServerError::ChecksumMismatch { .. }), "{err}");
+        assert!(host.inits.borrow().is_empty());
+    }
+
+    #[test]
+    fn release_is_downloaded_and_verified() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "built.tar.gz", "2.0.1-dev.391");
+        let host = release_host(dir.path(), "2.0.1-dev.391", &archive, &sha256_line(&archive));
+        let source = ServerSource::Release {
+            version: "2.0.1-dev.391".into(),
+        };
+        let outcome = ensure_server(&source, Mode::Install, &host).unwrap();
+        assert_eq!(outcome, Outcome::Installed(Version::parse("2.0.1-dev.391").unwrap()));
+        assert_eq!(host.inits.borrow().len(), 1);
+    }
+
+    #[test]
+    fn release_with_mismatched_sha256_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "built.tar.gz", "2.1.0");
+        let other = fake_release(dir.path(), "other.tar.gz", "2.1.1");
+        let host = release_host(dir.path(), "2.1.0", &archive, &sha256_line(&other));
+        let source = ServerSource::Release {
+            version: "2.1.0".into(),
+        };
+        let err = ensure_server(&source, Mode::Install, &host).unwrap_err();
+        assert!(matches!(err, ServerError::ChecksumMismatch { .. }), "{err}");
+        assert!(host.inits.borrow().is_empty());
+    }
+
+    #[test]
+    fn release_holding_another_version_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "built.tar.gz", "2.0.9");
+        let host = release_host(dir.path(), "2.1.0", &archive, &sha256_line(&archive));
+        let source = ServerSource::Release {
+            version: "2.1.0".into(),
+        };
+        let err = ensure_server(&source, Mode::Install, &host).unwrap_err();
+        assert!(matches!(err, ServerError::WrongVersion { .. }), "{err}");
+        assert!(host.inits.borrow().is_empty());
+    }
+
+    #[test]
+    fn unpublished_release_version_is_refused_before_downloading() {
+        let host = Fake::default();
+        let source = ServerSource::Release {
+            version: "2.1.0-rc.1".into(),
+        };
+        let err = ensure_server(&source, Mode::Install, &host).unwrap_err();
+        assert!(matches!(err, ServerError::BadVersion(_)), "{err}");
+    }
+
+    #[test]
+    fn downgrade_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.0.1-dev.389");
+        let host = Fake {
+            installed: Some("2.0.1-dev.391"),
+            ..Fake::default()
+        };
+        for mode in [Mode::Install, Mode::Update] {
+            let err = ensure_server(&archive_source(&archive, None), mode, &host).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "refusing to replace the installed server 2.0.1-dev.391 with the older 2.0.1-dev.389"
+            );
+        }
+        assert!(host.inits.borrow().is_empty());
+    }
+
+    #[test]
+    fn update_to_the_installed_version_is_already_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.1.0");
+        let host = Fake {
+            installed: Some("2.1.0"),
+            ..Fake::default()
+        };
+        let outcome = ensure_server(&archive_source(&archive, None), Mode::Update, &host).unwrap();
+        assert_eq!(outcome, Outcome::AlreadyCurrent(Version::parse("2.1.0").unwrap()));
+        assert!(host.inits.borrow().is_empty());
+    }
+
+    #[test]
+    fn install_of_the_installed_version_runs_init_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.1.0");
+        let host = Fake {
+            installed: Some("2.1.0"),
+            ..Fake::default()
+        };
+        let outcome = ensure_server(&archive_source(&archive, None), Mode::Install, &host).unwrap();
+        assert_eq!(outcome, Outcome::Installed(Version::parse("2.1.0").unwrap()));
+        assert_eq!(host.inits.borrow().len(), 1);
+    }
+
+    #[test]
+    fn update_to_a_newer_version_runs_init() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = fake_release(dir.path(), "toodo.tar.gz", "2.0.1");
+        let host = Fake {
+            installed: Some("2.0.1-dev.391"),
+            ..Fake::default()
+        };
+        let outcome = ensure_server(&archive_source(&archive, None), Mode::Update, &host).unwrap();
+        assert_eq!(outcome, Outcome::Installed(Version::parse("2.0.1").unwrap()));
+        assert_eq!(host.inits.borrow().len(), 1);
+    }
+
+    #[test]
+    fn failed_init_reports_the_tail_of_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let toodo = dir.path().join("toodo");
+        let lines: String = (1..=30).map(|n| format!("echo line {n}\n")).collect();
+        fs::write(&toodo, format!("#!/bin/sh\n{lines}echo broken >&2\nexit 1\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&toodo, fs::Permissions::from_mode(0o755)).unwrap();
+        let err = run_init(&toodo).unwrap_err();
+        let ServerError::InitFailed { status, tail } = &err else {
+            panic!("{err}");
+        };
+        assert!(status.contains('1'), "{status}");
+        assert!(tail.ends_with("line 30\nbroken"), "{tail}");
+        assert!(!tail.contains("line 11\n"), "{tail}");
+        assert_eq!(tail.lines().count(), INIT_TAIL_LINES);
+    }
+
+    #[test]
+    fn bundled_archive_of_this_platform_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(bundled_archive(dir.path()), None);
+        let server = dir.path().join("server");
+        fs::create_dir(&server).unwrap();
+        let platform = platform().unwrap();
+        fs::write(server.join("toodo-v2.1.0-windows-arm64.zip"), "").unwrap();
+        let ours = server.join(format!("toodo-v2.1.0-{platform}.{}", archive_ext(platform)));
+        fs::write(&ours, "").unwrap();
+        assert_eq!(bundled_archive(dir.path()), Some(ours));
+    }
+
+    /// Stages a real release asset from GitHub, with no install:
+    /// `TOODO_PROBE_VERSION=<version> cargo test -- --ignored --nocapture real_release`.
+    #[test]
+    #[ignore = "downloads a real release asset from GitHub"]
+    fn real_release_asset_is_staged() {
+        let version = env::var("TOODO_PROBE_VERSION").expect("TOODO_PROBE_VERSION");
+        let staged = stage(&ServerSource::Release { version }, &System::new("probe")).unwrap();
+        let out = command(&staged.toodo).arg("--version").output().unwrap();
+        println!(
+            "staged {} --version: {}",
+            staged.toodo.display(),
+            String::from_utf8_lossy(&out.stdout).trim()
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            format!("toodo {}", staged.version)
+        );
+    }
+}
