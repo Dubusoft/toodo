@@ -57,7 +57,8 @@ const sessionFlag = (argv: readonly string[]): string | undefined => {
   return at >= 0 ? argv[at + 1] : undefined;
 };
 
-export const sessionDirFor = (sessionsDir: string, cwd: string): string => join(sessionsDir, `--${cwd.replace(/^\//, "").replace(/\//g, "-")}--`);
+/** omo's session directory for `cwd` (its sessionDirectoryName): a leading separator dropped, each `/`, `\` and `:` a `-`. */
+export const sessionDirFor = (sessionsDir: string, cwd: string): string => join(sessionsDir, `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
 
 export type SessionDeps = { readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[] };
 

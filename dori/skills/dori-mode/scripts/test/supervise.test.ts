@@ -2183,3 +2183,8 @@ test("the lead launch line keeps cwd, variables and argument boundaries: cd && e
     "& 'omo' '--session-id' 's-1' '--exclude-tools' 'a,b' '@C:\\Users\\qa\\prompt one.md'", "exit $LASTEXITCODE",
   ].join("; "));
 });
+
+test("omo names a session directory after the cwd with each separator and drive colon a dash, on POSIX and Windows alike", () => {
+  expect(sessionDirFor("/s", "/home/ana/lead")).toBe(join("/s", "--home-ana-lead--"));
+  expect(sessionDirFor("/s", "C:\\Users\\qa\\.toodo\\lead")).toBe(join("/s", "--C--Users-qa-.toodo-lead--"));
+});
