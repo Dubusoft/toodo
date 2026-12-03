@@ -1,6 +1,6 @@
 # Quickstart
 
-From installing Toodo to a first completed task, on one Linux or macOS machine. Plan
+From installing Toodo to a first completed task, on one Linux, macOS, or Windows machine. Plan
 on about ten minutes.
 
 Toodo tracks work; it doesn't run it. You or your agents do the work wherever you like,
@@ -9,8 +9,9 @@ and record its start, progress, and completion in Toodo.
 ## 1. Check the Prerequisites
 
 A machine to run the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
-arm64, with `curl` and `tar`. Nothing else: the release is one binary with the web app.
-Node.js is needed only to install through npm instead.
+arm64, with `curl` and `tar`, or Windows 10 1809 or later or Windows 11 on x64, with
+Windows PowerShell or PowerShell 7. Nothing else: the release is one binary with the web
+app. Node.js is needed only to install through npm instead.
 
 ## 2. Install and Start the Server
 
@@ -34,9 +35,25 @@ uninstall` removes it, signs the machine out of toodo.dev, and removes a Dori ru
 installed on it and the runners its Dori installed on other machines, but keeps the data; `toodo uninstall --purge` deletes the data too
 ([docs/server.md](server.md#install-and-update)).
 
+On Windows, run this in Windows PowerShell or PowerShell 7 instead:
+
+```powershell
+irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
+```
+
+It installs Toodo to `%LOCALAPPDATA%\Programs\toodo`, keeps the data in
+`%LOCALAPPDATA%\toodo-server`, puts `toodo` on your `PATH`, and starts the server on
+`127.0.0.1:47616` (this machine only) as the scheduled task `\toodo\toodo-server`, which
+starts each time you sign in to Windows and opens no console window. To pass options such
+as `-Listen` or `-DataDir`, run it as a script block:
+`& ([scriptblock]::Create((irm <same URL>))) -Listen 0.0.0.0:47616`. The release is not
+code-signed, so antivirus or SmartScreen may ask about `toodo.exe`. See
+[Windows](server.md#windows) in `docs/server.md`; `toodo uninstall` removes it here too.
+
 The script also sets up Dori, the agent that runs coding agents for you and part of every
 Toodo install. It installs omo and hc (and the bun Dori runs on), connects omo to this
-server over MCP, and starts Dori with the server. It needs git. If Dori's setup stops,
+server over MCP, and starts Dori with the server. It needs git (on Windows, Git for
+Windows). If Dori's setup stops,
 `toodo init` prints why and running it again finishes it. See
 [docs/server.md](server.md#dori) and [dori/README.md](../dori/README.md).
 

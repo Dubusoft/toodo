@@ -46,12 +46,22 @@
       <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
         <h2 id="setup-title">Connect your machine</h2>
         <p id="setup-intro"></p>
-        <p>On the Linux or macOS machine that runs Toodo (x86_64 or arm64), run:</p>
-        <div class="install-panel">
-          <pre><code id="install-link"><span class="p" aria-hidden="true">$ </span><span id="install-command">Preparing your command…</span></code></pre>
-          <button class="copy" type="button" data-copy-target="install-link" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+        <p>On the machine that runs Toodo, run the command for its system:</p>
+        <div data-tabs>
+          <div class="install-tabs" role="tablist" aria-label="System">
+            <button type="button" role="tab" id="tab-posix" aria-controls="panel-posix" aria-selected="true">Linux or macOS</button>
+            <button type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows</button>
+          </div>
+          <div class="install-panel" role="tabpanel" id="panel-posix" aria-labelledby="tab-posix">
+            <pre><code id="install-link"><span class="p" aria-hidden="true">$ </span><span id="install-command">Preparing your command…</span></code></pre>
+            <button class="copy" type="button" data-copy-target="install-link" aria-label="Copy the Linux or macOS install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          </div>
+          <div class="install-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" hidden>
+            <pre><code id="install-link-windows"><span class="p" aria-hidden="true">PS> </span><span id="install-command-windows">Preparing your command…</span></code></pre>
+            <button class="copy" type="button" data-copy-target="install-link-windows" aria-label="Copy the Windows install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          </div>
         </div>
-        <p>It installs Toodo with Dori and links the machine to this account. Where Toodo is already installed it only links it, so running it again is safe. Once the machine is online, signing in to this account opens it on any device, with nothing to approve there. Toodo does not run on Windows.</p>
+        <p>Linux or macOS on x86_64 or arm64, or Windows 10 1809 or later or Windows 11 on x64, in Windows PowerShell or PowerShell 7. It installs Toodo with Dori and links the machine to this account. Where Toodo is already installed it only links it, so running it again is safe. Once the machine is online, signing in to this account opens it on any device, with nothing to approve there.</p>
         <p class="setup-expiry"><span id="install-expiry"></span> <button class="btn btn--ghost" id="new-link" type="button">Show a new command</button></p>
       </section>
       <div class="card access-card" hidden id="account">

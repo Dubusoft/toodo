@@ -105,8 +105,8 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 
 ## Requirements
 
-- A machine for the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
-  arm64
+- A machine for the server: Linux x86_64 or aarch64 (glibc or musl), macOS x86_64 or
+  arm64, or Windows 10 1809 or later or Windows 11 on x64
 - A current browser to use the web app
 - git, for Dori: the install script sets Dori up with Toodo, with omo and hc (see
   [dori/README.md](dori/README.md))
@@ -115,6 +115,12 @@ Install the latest release:
 
 ```sh
 curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
+```
+
+On Windows, in Windows PowerShell or PowerShell 7:
+
+```powershell
+irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
 ```
 
 To read the script before it runs: `curl -fsSLO <same URL>`, read `install.sh`, then
