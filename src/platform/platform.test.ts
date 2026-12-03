@@ -237,6 +237,19 @@ describe("capacitor platform", () => {
     expect(registration).toStrictEqual({ kind: "native", platform: "fcm", token: "fcm-token", publicKey: "key" });
   });
 
+  it.each([
+    { receive: "prompt", permission: "prompt" },
+    { receive: "prompt-with-rationale", permission: "denied" },
+    { receive: "granted", permission: "granted" },
+    { receive: "denied", permission: "denied" },
+  ])("reads the push permission $receive as $permission without asking", async ({ receive, permission }) => {
+    const PushNotifications = { checkPermissions: vi.fn(async () => ({ receive })), requestPermissions: vi.fn() };
+
+    await expect(createCapacitorPlatform({ Plugins: { PushNotifications } }).pushPermission()).resolves.toBe(permission);
+
+    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+  });
+
   it("takes the listener handle the injected plugins return without a promise", async () => {
     const remove = vi.fn(async () => {});
     const App = { addListener: vi.fn(() => ({ remove })) };

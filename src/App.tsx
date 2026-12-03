@@ -30,6 +30,7 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { InstallBanner } from "@/components/install-banner";
 import { LoneLane } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
+import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
 import { EmptyState, TaskList, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
@@ -71,6 +72,7 @@ export default function App() {
   const workspaces = useWorkspaces();
   useServerEvents();
   useLocaleFromSettings();
+  usePushPromptAfterSignIn();
   // A task to select on the All workspaces timeline, until the timeline shows it.
   const [shownTask, setShownTask] = useState<ShownTask | null>(null);
   const narrow = useNarrow();

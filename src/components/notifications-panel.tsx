@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -10,6 +10,7 @@ import {
   disablePush,
   enablePush,
   getPushState,
+  promptPushAfterSignIn,
   pushSupport,
   saveSettings,
   sendTest,
@@ -18,6 +19,7 @@ import {
   type DeviceSubscription,
   type PushState,
 } from "@/web/push";
+import { isSignedIn, subscribeToken } from "@/web/session";
 
 const pushKey = ["push"];
 
@@ -148,6 +150,29 @@ function PushControls({ state }: { state: PushState }) {
       )}
     </>
   );
+}
+
+/**
+ * In the mobile app, asks for notification permission once the session is signed in: on mount, which covers people
+ * signed in before the app asked, and on each sign-in after. Only an undecided permission is asked about (see
+ * `promptPushAfterSignIn`), and the Notifications settings then show the outcome.
+ */
+export function usePushPromptAfterSignIn() {
+  const queryClient = useQueryClient();
+  const t = useMessages().settings.pushPanel;
+  // A change of language is no reason to ask again.
+  const messages = useRef(t);
+  useEffect(() => {
+    messages.current = t;
+  }, [t]);
+  useEffect(() => {
+    const prompt = () => {
+      if (!isSignedIn()) return;
+      void promptPushAfterSignIn(messages.current).then(() => queryClient.invalidateQueries({ queryKey: pushKey }));
+    };
+    prompt();
+    return subscribeToken(prompt);
+  }, [queryClient]);
 }
 
 function usePushState() {

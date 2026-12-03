@@ -49,6 +49,9 @@ export type PushRegistration =
       readonly environment?: "sandbox" | "production";
     };
 
+/** Whether the person allowed notifications, refused them, or has not been asked yet. */
+export type PushPermission = "prompt" | "granted" | "denied";
+
 export interface DesktopServerStatus {
   readonly installed: boolean;
   readonly running: boolean;
@@ -89,6 +92,8 @@ export interface Platform {
   readonly secureStore: SecureStore;
   /** Registers for push notifications; rejects with a `PlatformError` when the runtime cannot. */
   pushRegister(): Promise<PushRegistration>;
+  /** The notification permission as it stands, read without asking; `prompt` while the person has not decided. */
+  pushPermission(): Promise<PushPermission>;
   /** Opens `url` outside the app: a new browser tab, or the system browser. */
   openUrl(url: string): Promise<void>;
   /** Scans a QR code with the camera; null when cancelled or unsupported. */

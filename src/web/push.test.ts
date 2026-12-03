@@ -331,6 +331,18 @@ describe("push on this device", () => {
     }
   });
 
+  it("asks nothing after sign-in: browsers ask only from a click", async () => {
+    const requestPermission = vi.fn(async () => "granted");
+    vi.stubGlobal("Notification", { permission: "default", requestPermission });
+    const fetch = serve({});
+    const push = await freshPush();
+
+    await push.promptPushAfterSignIn();
+
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(requests(fetch)).toEqual([]);
+  });
+
   it("reports why the test push failed", async () => {
     serve({ "POST /api/push/test": () => new Response("the push service refused the notification", { status: 502 }) });
     const push = await freshPush();
@@ -343,11 +355,15 @@ describe("push in the mobile app", () => {
   const devicePublicKey = "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08";
   const native = { platform: "apns", createdAt: 1_760_000_000, settings, lastFailure: null };
 
-  /** The Capacitor shell on `os`, whose push plugin hands out `apns-token` once registered; only iOS names an environment. */
-  function installApp(os: "ios" | "android" = "ios") {
+  /**
+   * The Capacitor shell on `os`, whose push plugin hands out `apns-token` once registered; only iOS names an environment.
+   * The OS permission stands at `permission` until asked, and the person then answers `answer`.
+   */
+  function installApp(os: "ios" | "android" = "ios", permission = "granted", answer = "granted") {
     const listeners: Record<string, (data: { value: string }) => void> = {};
     const PushNotifications = {
-      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      checkPermissions: vi.fn(async () => ({ receive: permission })),
+      requestPermissions: vi.fn(async () => ({ receive: answer })),
       addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
         listeners[event] = cb;
         return { remove: async () => {} };
@@ -451,6 +467,63 @@ describe("push in the mobile app", () => {
 
     expect(requests(fetch)).toEqual(["GET /api/push", "DELETE /api/push/native"]);
     expect(push.pushActive()).toBe(false);
+  });
+
+  describe("after sign-in", () => {
+    it("asks once and registers a device that has not decided yet", async () => {
+      const { PushNotifications } = installApp("android", "prompt");
+      const fetch = serve({
+        "GET /api/push": () => json({ publicKey, device: true, subscription: null, native: null }),
+        "PUT /api/push/native": () => json({ publicKey, device: true, subscription: null, native }),
+      });
+      const push = await freshPush();
+
+      // A second sign-in or mount while the first asks waits for it.
+      await Promise.all([push.promptPushAfterSignIn(), push.promptPushAfterSignIn()]);
+
+      expect(PushNotifications.requestPermissions).toHaveBeenCalledOnce();
+      expect(requests(fetch)).toEqual(["GET /api/push", "PUT /api/push/native"]);
+      expect(push.pushActive()).toBe(true);
+    });
+
+    it.each(["granted", "denied"])("does not ask when the permission is %s", async (permission) => {
+      const { PushNotifications } = installApp("ios", permission);
+      const fetch = serve({});
+      const push = await freshPush();
+
+      await push.promptPushAfterSignIn();
+
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(requests(fetch)).toEqual([]);
+    });
+
+    it.each([
+      { reason: "not a device", server: { publicKey, device: false, subscription: null, native: null } },
+      { reason: "registered already", server: { publicKey, device: true, subscription: null, native } },
+    ])("does not ask when the app is $reason", async ({ server }) => {
+      const { PushNotifications } = installApp("ios", "prompt");
+      const fetch = serve({ "GET /api/push": () => json(server) });
+      const push = await freshPush();
+
+      await push.promptPushAfterSignIn();
+
+      expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+      expect(requests(fetch)).toEqual(["GET /api/push"]);
+    });
+
+    it("reports a refusal without rejecting", async () => {
+      installApp("ios", "prompt", "denied");
+      const fetch = serve({ "GET /api/push": () => json({ publicKey, device: true, subscription: null, native: null }) });
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const push = await freshPush();
+
+      await expect(push.promptPushAfterSignIn()).resolves.toBeUndefined();
+
+      expect(warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ code: "denied" }));
+      expect(requests(fetch)).toEqual(["GET /api/push"]);
+      expect(push.pushActive()).toBe(false);
+      warn.mockRestore();
+    });
   });
 
   it("saves the settings of the app's registration", async () => {
