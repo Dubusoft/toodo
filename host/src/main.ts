@@ -11,7 +11,7 @@ import { mainPortClient } from "../../server/src/http/auth.ts";
 import { ADMIN_TOKEN_FILE, loadToken } from "../../server/src/http/tokens.ts";
 import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
 import { channelOf } from "../../server/src/commands/updates.ts";
-import { VERSION } from "../../server/src/http/version.ts";
+import { inCompiledBinary, VERSION } from "../../server/src/http/version.ts";
 import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
@@ -21,7 +21,7 @@ import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, st
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
 
 /** Whether this runs as the binary `bun build --compile` made rather than from a checkout. */
-export const COMPILED = import.meta.url.startsWith("file:///$bunfs/");
+export const COMPILED = inCompiledBinary(import.meta.url);
 
 /** A file of the repository by its path from the root. `bun build --compile` puts the bundle at the binary's root
  * and the extra entry points under it by their path from the repository root (scripts/build-binary.sh). */

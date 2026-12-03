@@ -52,8 +52,14 @@ export function checkoutVersion(base: string, head: CheckoutHead | undefined): s
   return `${major}.${minor}.${Number(patch) + 1}-dev+${head.commit.slice(0, 7)}`;
 }
 
+/**
+ * Whether a module at `url` runs inside a binary `bun build --compile` made: its modules live in Bun's embedded file
+ * system, `/$bunfs/root/` on Linux and macOS and `B:\~BUN\root\` on Windows (`file:///B:/%7EBUN/root/` as a URL).
+ */
+export const inCompiledBinary = (url: string): boolean => /^file:\/\/\/(\$bunfs\/|B:\/(~|%7E)BUN\/)/i.test(url);
+
 /** The repository root this file runs from, or undefined in the binary `bun build --compile` made, which has none. */
-const ROOT = import.meta.url.startsWith("file:///$bunfs/") ? undefined : fileURLToPath(new URL("../../../", import.meta.url));
+const ROOT = inCompiledBinary(import.meta.url) ? undefined : fileURLToPath(new URL("../../../", import.meta.url));
 
 export const VERSION: string = process.env.TOODO_VERSION
   || (ROOT === undefined ? pkg.version : checkoutVersion(pkg.version, checkoutHead(ROOT)));
