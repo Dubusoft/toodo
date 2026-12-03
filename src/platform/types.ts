@@ -88,6 +88,12 @@ export interface Platform {
    * custom scheme (`toodo://...`), including the one a cold start was launched with.
    */
   onOpenUrl(cb: (url: string) => void): Unsubscribe;
+  /**
+   * Calls `cb` with the data of each notification the person taps in the mobile app, including the one that
+   * launched it: the keys the server sent (`taskId`, `chat`, `channelId`, `threadId`), whose ids arrive as numeric
+   * strings on Android and possibly as numbers on iOS. Never calls in a browser, which hears the service worker.
+   */
+  onNotificationOpen(cb: (data: Readonly<Record<string, unknown>>) => void): Unsubscribe;
   /** Storage for secrets such as tokens. */
   readonly secureStore: SecureStore;
   /** Registers for push notifications; rejects with a `PlatformError` when the runtime cannot. */

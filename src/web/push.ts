@@ -438,6 +438,31 @@ export function listenForOpenChat(open: (target: ChatTarget | null) => void): ()
   return () => container.removeEventListener("message", onMessage);
 }
 
+/** An id as the native shells carry it: a number on iOS, a numeric string in an Android intent extra. */
+function nativeId(value: unknown): unknown {
+  return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+}
+
+/**
+ * Calls `openChat` or `openTask` for each tap on a notification of the mobile app, from the data the
+ * notification carried: a chat one (`chat` set, or a `channelId`) opens its place, null when the ids are
+ * unusable; a task one (`taskId`) opens that task. Anything else is ignored. Returns the function that
+ * stops listening.
+ */
+export function listenForNativeOpen(handlers: {
+  openChat: (target: ChatTarget | null) => void;
+  openTask: (id: TaskId) => void;
+}): () => void {
+  return platform.onNotificationOpen((data) => {
+    if (data.chat === true || data.chat === "true" || data.channelId !== undefined) {
+      handlers.openChat(chatTarget(nativeId(data.channelId), nativeId(data.threadId)));
+      return;
+    }
+    const task = nativeId(data.taskId);
+    if (isId(task)) handlers.openTask(task as TaskId);
+  });
+}
+
 /**
  * Calls `open` for each task a clicked notification asks for in the service worker's messages
  * to a page that was open already. A page the service worker opens gets the task in its

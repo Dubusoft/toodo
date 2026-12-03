@@ -539,6 +539,82 @@ describe("push in the mobile app", () => {
   });
 });
 
+describe("listenForNativeOpen", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** The Capacitor shell, whose push plugin lets the test tap a notification carrying `data`. */
+  async function installApp() {
+    let tap: (event: { notification: { data?: Record<string, unknown> } }) => void = () => {};
+    const remove = vi.fn(async () => {});
+    const PushNotifications = {
+      addListener: vi.fn((_event: string, cb: typeof tap) => {
+        tap = cb;
+        return { remove };
+      }),
+    };
+    vi.stubGlobal("Capacitor", { isNativePlatform: () => true, getPlatform: () => "android", Plugins: { PushNotifications } });
+    const { listenForNativeOpen } = await freshPush();
+    const openChat = vi.fn();
+    const openTask = vi.fn();
+    const stop = listenForNativeOpen({ openChat, openTask });
+    return { openChat, openTask, stop, remove, tap: (data?: Record<string, unknown>) => tap({ notification: { data } }) };
+  }
+
+  it.each([
+    { name: "numeric strings", data: { chat: "true", channelId: "2", threadId: "5" }, target: { channel: 2, thread: 5 } },
+    { name: "numbers", data: { chat: true, channelId: 3, threadId: 6 }, target: { channel: 3, thread: 6 } },
+    { name: "a channel without a thread", data: { chat: true, channelId: 4 }, target: { channel: 4, thread: null } },
+    { name: "a channel id alone", data: { channelId: "7", threadId: "x" }, target: { channel: 7, thread: null } },
+    { name: "a chat without a usable place", data: { chat: true, channelId: "0" }, target: null },
+  ])("opens the chat a tap names with $name", async ({ data, target }) => {
+    const app = await installApp();
+
+    app.tap(data);
+
+    expect(app.openChat.mock.calls).toEqual([[target]]);
+    expect(app.openTask).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it.each(["7", 7])("opens the task a tap names as %j", async (taskId) => {
+    const app = await installApp();
+
+    app.tap({ taskId });
+
+    expect(app.openTask.mock.calls).toEqual([[7]]);
+    expect(app.openChat).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it.each([
+    { name: "no data", data: undefined },
+    { name: "no ids", data: { tag: "chat-1" } },
+    { name: "junk task ids", data: { taskId: "abc" } },
+    { name: "a zero task id", data: { taskId: 0 } },
+    { name: "a negative task id", data: { taskId: -3 } },
+    { name: "a fractional task id", data: { taskId: 1.5 } },
+    { name: "an unsafe task id", data: { taskId: "9007199254740993" } },
+  ])("ignores a tap with $name", async ({ data }) => {
+    const app = await installApp();
+
+    app.tap(data);
+
+    expect(app.openChat).not.toHaveBeenCalled();
+    expect(app.openTask).not.toHaveBeenCalled();
+    app.stop();
+  });
+
+  it("stops listening when asked", async () => {
+    const app = await installApp();
+
+    app.stop();
+
+    await vi.waitFor(() => expect(app.remove).toHaveBeenCalledOnce());
+  });
+});
+
 describe("listenForOpenTask", () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, "serviceWorker");

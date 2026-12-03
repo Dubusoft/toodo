@@ -33,6 +33,8 @@ export function createWebPlatform(): Platform {
     onNetwork: onNetworkEvents,
     // Nothing opens a browser tab with a URL after it loaded: a link opens a page of its own.
     onOpenUrl: () => () => {},
+    // A browser's notification clicks come through the service worker (`listenForOpenChat`).
+    onNotificationOpen: () => () => {},
     // A browser has no keychain: this keeps secrets where the rest of the app keeps its state.
     secureStore: {
       get: async (key) => localStorage.getItem(SECURE_KEY_PREFIX + key),
