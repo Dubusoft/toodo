@@ -1,6 +1,7 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { ChartGantt, MessageCircle, Plug } from "lucide-react";
 import { Button } from "@/components/button";
+import { DecisionFlag, decisionFill } from "@/components/chat-panel";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
@@ -94,7 +95,14 @@ function LaneCard({
   const report = lane.report?.text ?? lane.progress;
   const chip =
     standing === "answer" ? (
-      <Badge data-lane-standing="answer" variant={toneBadges.attention} label={t.needsAnswer} />
+      // Filled with a flag as the chat marks a decision, apart from the paler paused chip.
+      <span
+        data-lane-standing="answer"
+        className={cn("flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-semibold", decisionFill)}
+      >
+        <DecisionFlag />
+        {t.needsAnswer}
+      </span>
     ) : standing === "blocked" && laneStatus(lane) === "working" ? (
       <Badge data-lane-standing="blocked" variant={toneBadges.danger} label={t.blocked} />
     ) : (
@@ -119,7 +127,7 @@ function LaneCard({
           {unreachable(machine) && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} />}
         </span>
         <span className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground">
-          <span className="min-w-0 flex-1 truncate">{report ?? t.noReport}</span>
+          <span className="line-clamp-2 min-w-0 flex-1 break-words-keep">{report ?? t.noReport}</span>
           {lane.report !== undefined && (
             <time
               className="shrink-0 text-xs"

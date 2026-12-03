@@ -47,6 +47,7 @@ import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
 import { waitingThreads } from "@/lib/task-chats";
+import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import { cn } from "@/lib/utils";
@@ -416,7 +417,7 @@ export default function App() {
                 onClick={showWaiting}
               >
                 {m.app.agents.needsAnswer}
-                <span className="tabular-nums">{waiting.length}</span>
+                <span className={cn("ml-1.5 rounded-full px-1.5 text-xs tabular-nums", toneChip.attention)}>{waiting.length}</span>
               </Button>
             )}
           </header>
