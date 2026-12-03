@@ -52,6 +52,11 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.google.android.gms:play-services-code-scanner:$playServicesCodeScannerVersion"
+    implementation "androidx.core:core:$androidxCoreVersion"
+    // ToodoMessagingService extends the plugin's service, whose Firebase dependency is not on this module's classpath.
+    implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    // X25519 and HKDF for push envelopes: the platform has no XDH below API 31.
+    implementation "com.google.crypto.tink:tink-android:$tinkVersion"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
