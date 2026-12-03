@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Host, type HostOptions, type HostStatus, parseRelay, parseSupervisorSwitch, startHost } from "./main.ts";
+import { type Host, type HostOptions, type HostStatus, loadDoriSecretStore, parseRelay, parseSupervisorSwitch, startHost } from "./main.ts";
 
 const fixture = (name: string) => new URL(`./fixtures/${name}.ts`, import.meta.url);
 
@@ -139,6 +139,13 @@ describe("secrets", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("loadDoriSecretStore", () => {
+  test("loads Dori's secrets-edit.ts and hands the core its store without reading a value", async () => {
+    const store = await loadDoriSecretStore();
+    for (const method of [store.view, store.add, store.replace, store.remove]) expect(typeof method).toBe("function");
   });
 });
 

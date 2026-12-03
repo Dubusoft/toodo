@@ -3,7 +3,7 @@ import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { laneCliMain } from "./lane-cli.ts";
 import { type LaneSighting, pruneCommandRecords, resolveInterrupted } from "./durability.ts";
-import { RunnerLanes } from "./lanes.ts";
+import { REVIEW_PROFILE, RunnerLanes, type LaneRecord } from "./lanes.ts";
 import { browserWindowCheck } from "./browser-window.ts";
 import { connectLaneSocket, LANE_SOCKET_DIR, laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "./lane-socket.ts";
 import { laneRepoOf, maskStoreSecrets, ruleMatches, secretGranter } from "./secret-grant.ts";
@@ -66,6 +66,9 @@ import { DEFAULT_REMOTE_SERVICE } from "../../../../../../src/lib/remote-access.
  */
 
 export const RUNNER_HOST_USAGE = "usage: runner serve [--label LABEL] [--enroll | --enroll-only] [--listen HOST:PORT] [--relay WSS_ORIGIN] | runner relay-link [--label LABEL] [--service URL] [--relay WSS_ORIGIN] [--link-code-stdin] | runner probe [--json] | runner migrate-home [--rollback] | runner omo-profile | runner normalize-config";
+
+export const laneSecretIdentity = (record: LaneRecord | undefined): ReturnType<NonNullable<LaneSocketLanes["secretLane"]>> =>
+  record && { tokenHash: record.tokenHash, execAllowed: !record.adopted && record.profile !== REVIEW_PROFILE && record.mode !== "review" };
 
 /** How long a runner that replaced its bundle keeps running, so the upgrade's result reaches the supervisor first. */
 const SELF_UPGRADE_EXIT_DELAY_MS = 1_000;
@@ -420,6 +423,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         tokenFor: (key, token) => runnerLanes.tokenFor(key, token),
         notice: (key) => runnerLanes.notice(key),
         reportFiles: (key) => runnerLanes.reportFiles(key),
+        secretLane: (key) => laneSecretIdentity(runnerLanes.records()[key]),
         secrets: remoteSecretGranter({
           client: linked, laneRepo, log, onGranted: addKnownSecrets,
         }),
@@ -449,6 +453,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
         tokenFor: (key, token) => runnerLanes.tokenFor(key, token),
         notice: (key) => runnerLanes.notice(key),
         reportFiles: (key) => runnerLanes.reportFiles(key),
+        secretLane: (key) => laneSecretIdentity(runnerLanes.records()[key]),
         secretRun: (key, op) => runOp(key, op),
         secrets: secretGranter({ store: secretStore, onGranted: addKnownSecrets }),
         // The local runner is on the supervisor host: it reads Toodo itself with the supervisor's token.

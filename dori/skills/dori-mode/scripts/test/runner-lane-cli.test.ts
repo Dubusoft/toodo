@@ -129,11 +129,12 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
     [["lane", "status", "--help"], "usage: dori lane status"],
     [["heavy", "--help"], "usage: dori heavy <label>"],
     [["secret", "env", "--help"], "usage: dori secret run <op>"],
+    [["secret", "exec", "--help"], "usage: dori secret exec -- <command>"],
   ] as const) {
     const r = io();
     expect(await laneCliMain([...args], { env, connect: sock.connect, ...r.deps })).toBe(0);
     expect(r.err).toEqual([]);
-    expect(r.out[0]).toStartWith(first);
+    expect(r.out.join("\n").split("\n").some((line) => line.startsWith(first))).toBe(true);
   }
   const report = io();
   await laneCliMain(["report", "--help"], { env, connect: sock.connect, ...report.deps });
@@ -147,6 +148,35 @@ test("--help prints each lane command's usage with exit 0 and sends nothing; aft
     env, connect: sock.connect, ...heavy.deps, heavyDir: heavyDirOf(home), spawn: async (argv) => { ran = argv; return 0; },
   })).toBe(0);
   expect(ran).toEqual(["gradle", "--help"]);
+});
+
+test("secret exec requires -- and a command, and never spawns on a refused or legacy grant", async () => {
+  const requests: object[] = [];
+  const dir = mkdtempSync(join(tmpdir(), "runner-lane-exec-"));
+  dirs.push(dir);
+  const marker = join(dir, "ran");
+  const command = ["/bin/sh", "-c", 'touch "$1"', "sh", marker];
+  const denied = scripted({ ok: false, code: "PRIVATE_DETAIL", detail: "do not print this" }, requests);
+  for (const args of [["secret", "exec", ...command], ["secret", "exec", "--"]]) {
+    const output = io();
+    expect(await laneCliMain(args, { env, connect: denied, ...output.deps })).toBe(2);
+    expect(output.err[0]).toStartWith("usage: dori secret exec -- <command>");
+  }
+  expect(requests).toEqual([]);
+  for (const [connect, code] of [
+    [denied, "RUNNER_SECRET_EXEC_REFUSED"],
+    [scripted({ ok: true, values: {} }, requests), "RUNNER_SECRET_EXEC_FAILED"],
+  ] as const) {
+    const output = io();
+    expect(await laneCliMain(["secret", "exec", "--", ...command], { env, connect, ...output.deps })).toBe(1);
+    expect(output.err).toEqual([code]);
+    expect(output.out).toEqual([]);
+    expect(existsSync(marker)).toBe(false);
+  }
+  const output = io();
+  expect(await laneCliMain(["secret", "exec", "--", "/usr/bin/true"], {
+    env, connect: scripted({ ok: true, values: {}, revoked: [] }, requests), stdoutIsTTY: true, ...output.deps,
+  })).toBe(0);
 });
 
 /** A connector over a scripted reply: records each request body the lane CLI sends. */

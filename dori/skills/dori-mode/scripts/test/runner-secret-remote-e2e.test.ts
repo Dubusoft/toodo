@@ -6,7 +6,8 @@ import { enrollRunner, RunnerAuth, SupervisorAuth } from "../src/runner/auth.ts"
 import { RunnerClient } from "../src/runner/client.ts";
 import { RunnerHub } from "../src/runner/hub.ts";
 import { laneCliMain } from "../src/runner/lane-cli.ts";
-import { LANE_SOCKET, serveLaneSocket } from "../src/runner/lane-socket.ts";
+import { LANE_SOCKET_DIR, laneSocketPath, serveLaneSocket } from "../src/runner/lane-socket.ts";
+import { laneSecretIdentity } from "../src/runner/main.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { remoteSecretGranter } from "../src/runner/remote-secrets.ts";
 import { supervisorGranter, supervisorSecretHandler } from "../src/runner/secret-serve.ts";
@@ -20,7 +21,7 @@ import { withState } from "./fakes.ts";
 /**
  * The whole remote secret path with real parts: enrollment and the signed handshake (SupervisorAuth/RunnerAuth) over
  * a real unix socket into `acceptRunners` with `supervisorSecretHandler`, a real `RunnerClient` with real state and
- * outbox files, the real lane socket with `remoteSecretGranter`, and `laneCliMain secret env` exporting into a real shell.
+ * outbox files, the real lane socket with `remoteSecretGranter`, and `dori secret env` / `dori secret exec` with real child processes.
  * Only the registry, the store are fakes. Every line on the runner<->supervisor link, every log
  * line and every file under both state directories is checked for the throwaway value.
  */
@@ -28,14 +29,13 @@ import { withState } from "./fakes.ts";
 const LABEL = "r1";
 const HOST = "host-1";
 const VALUE = "dori-test-throwaway-123";
-const STORE: Record<string, string> = { API_TOKEN: VALUE, OTHER_TOKEN: VALUE };
 /** The supervisor's registry: lane-b exists but belongs to another runner. */
 const OWNERS: Record<string, string> = { "lane-a": LABEL, "lane-b": "r2" };
 const TOKENS: Record<string, string> = { "lane-a": "token-a-0123456789", "lane-b": "token-b-0123456789" };
 
 let tmp: ReturnType<typeof withState>;
 const cleanups: (() => void)[] = [];
-beforeEach(() => { tmp = withState(); });
+beforeEach(() => { tmp = withState("/tmp"); });
 afterEach(() => { for (const done of cleanups.splice(0).reverse()) done(); tmp.done(); });
 
 /** Records every line sent and received on `t`: the exact text the socket carries (one frame per line). */
@@ -51,10 +51,11 @@ const filesUnder = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? filesUnder(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []));
 
 /** Supervisor and enrolled remote-style runner over the control socket, plus the runner's lane socket. */
-const system = async () => {
+const system = async (store: Record<string, string> = { API_TOKEN: VALUE, OTHER_TOKEN: VALUE }) => {
   const supDir = join(tmp.dir, "sup");
-  const runnerDir = join(tmp.dir, "runner");
-  for (const d of [supDir, runnerDir, join(runnerDir, "sock"), join(tmp.dir, "lane")]) mkdirSync(d, { recursive: true, mode: 0o700 });
+  const toodoHome = join(tmp.dir, "t");
+  const runnerDir = join(toodoHome, "runner");
+  for (const d of [supDir, runnerDir, join(runnerDir, "sock", LANE_SOCKET_DIR), join(tmp.dir, "lane")]) mkdirSync(d, { recursive: true, mode: 0o700 });
   const logs: string[] = [];
   const log = (line: string): void => { logs.push(line); };
   const wire: string[] = [];
@@ -68,7 +69,7 @@ const system = async () => {
     laneOwner: (key) => OWNERS[key],
     runnerUnsandboxed: () => false,
     granter: supervisorGranter({
-      store: { readAll: async () => new Map(Object.entries(STORE)), read: async (name) => { if (!Object.hasOwn(STORE, name)) throw new SecretStoreError("SECRET_MISSING", `SECRET_MISSING ${name}`); return STORE[name] as string; } },
+      store: { readAll: async () => new Map(Object.entries(store)), read: async (name) => { if (!Object.hasOwn(store, name)) throw new SecretStoreError("SECRET_MISSING", `SECRET_MISSING ${name}`); return store[name] as string; } },
     }),
     log,
   });
@@ -87,11 +88,13 @@ const system = async () => {
   expect(await client.connectOnce()).toMatchObject({ ok: true });
   cleanups.push(() => { client.rehello(); outbox.close(); state.close(); });
 
-  const lanePath = join(runnerDir, "sock", LANE_SOCKET);
+  const lanePath = laneSocketPath(runnerDir);
   const laneListener = listenUnix(lanePath);
   const masked: string[] = [];
+  let profile = "default";
   const stopLane = serveLaneSocket(laneListener, {
     tokenFor: (key, token) => TOKENS[key] === token,
+    secretLane: (key) => laneSecretIdentity({ key, tokenHash: key, profile, mode: "task", pane: "1", tab: "", cwd: tmp.dir, startedAt: 0, model: "", hcInstance: "test" }),
     secrets: remoteSecretGranter({ client, laneRepo: async () => undefined, log, onGranted: (v) => { masked.push(...v); } }),
   }, () => { throw new Error("nothing is published in this test"); }, log);
   cleanups.push(() => { stopLane(); laneListener.close(); });
@@ -110,17 +113,33 @@ const system = async () => {
     return { code, out, err };
   };
 
+  const exec = async (command: string, env: Record<string, string> = {}) => {
+    const cli = join(import.meta.dir, "../src/runner/bin.ts");
+    const child = Bun.spawn([process.execPath, cli, "secret", "exec", "--", "/bin/sh", "-c", command], {
+      cwd: tmp.dir, env: { HOME: tmp.dir, TOODO_HOME: toodoHome, DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN: TOKENS["lane-a"], ...env },
+      stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { code, out, err };
+  };
+
   /** Nothing anywhere carries the value: the wire, every log line, every file of both sides (sqlite, WAL, keys). */
-  const leakCheck = async (): Promise<void> => {
+  const leakCheck = async (...canaries: string[]): Promise<void> => {
     await Promise.all(handled);
     expect(wire.length).toBeGreaterThan(0);
-    for (const line of wire) expect(line).not.toContain(VALUE);
-    for (const line of logs) expect(line).not.toContain(VALUE);
-    for (const file of [...filesUnder(runnerDir), ...filesUnder(supDir)]) {
-      if (statSync(file).isFile()) expect(readFileSync(file).includes(VALUE)).toBe(false);
+    for (const value of [VALUE, ...canaries]) {
+      const escaped = JSON.stringify(value).slice(1, -1);
+      for (const text of [wire.join("\n"), logs.join("\n")]) {
+        expect(text.includes(value) || text.includes(escaped)).toBe(false);
+      }
+      for (const file of [...filesUnder(runnerDir), ...filesUnder(supDir)]) {
+        if (!statSync(file).isFile()) continue;
+        const bytes = readFileSync(file);
+        expect(bytes.includes(value) || bytes.includes(escaped)).toBe(false);
+      }
     }
   };
-  return { lane, leakCheck, wire, logs, masked, handled, runnerDir, supDir };
+  return { lane, exec, review: () => { profile = "review"; }, leakCheck, wire, logs, masked, handled, runnerDir, supDir };
 };
 
 const secretFrames = (wire: readonly string[], type: string) => wire.map((l) => JSON.parse(l) as { type: string; body: Record<string, unknown> }).filter((f) => f.type === type);
@@ -131,13 +150,38 @@ describe("remote secrets end to end", () => {
     const result = await s.lane("lane-a", TOKENS["lane-a"]!);
     expect(result.code).toBe(0);
     expect(result.err).toEqual([]);
-    expect(result.out).toEqual([`export API_TOKEN='${VALUE}'`, `export OTHER_TOKEN='${VALUE}'`]);
+    expect(result.out).toEqual([`export API_TOKEN='${VALUE}'`, `export OTHER_TOKEN='${VALUE}'`, "export DORI_SECRET_NAMES='API_TOKEN,OTHER_TOKEN'"]);
     const child = Bun.spawn(["sh", "-c", result.out.join("\n") + `; sh -c 'test "$API_TOKEN" = "$EXPECTED" && test "$OTHER_TOKEN" = "$EXPECTED"'`], { env: { ...process.env, EXPECTED: VALUE }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     expect(await child.exited).toBe(0);
     expect(secretFrames(s.wire, "secret.get")[0]?.body).toMatchObject({ key: "lane-a", names: [] });
     expect(secretFrames(s.wire, "secret.value")[0]?.body).toMatchObject({ ok: true, sealed: { n: expect.any(String), c: expect.any(String) } });
     expect(s.masked).toEqual([VALUE, VALUE]);
     await s.leakCheck();
+  });
+
+  test("secret exec refreshes and revokes through sealed grants without leaking wire, logs or state", async () => {
+    const store: Record<string, string> = {};
+    const replacement = "remote throwaway 'quote'\nreplacement";
+    const s = await system(store);
+    store.API_TOKEN = VALUE;
+    expect(await s.exec('test "$API_TOKEN" = "$EXPECTED" || exit 99; printf "%s" "$API_TOKEN"; printf "%s" "$API_TOKEN" >&2; exit 17', { EXPECTED: VALUE }))
+      .toEqual({ code: 17, out: "***", err: "***" });
+
+    store.API_TOKEN = replacement;
+    expect(await s.exec('test "$API_TOKEN" = "$EXPECTED" || exit 99; printf "%s|%s" "$API_TOKEN" "$OLD"',
+      { API_TOKEN: VALUE, OLD: VALUE, EXPECTED: replacement })).toEqual({ code: 0, out: "***|***", err: "" });
+
+    delete store.API_TOKEN;
+    expect(await s.exec('test "${API_TOKEN+x}" = "" || exit 99; printf "%s" "$OLD" >&2',
+      { API_TOKEN: replacement, OLD: replacement })).toEqual({ code: 0, out: "", err: "***" });
+
+    s.review();
+    expect(await s.exec('printf "ran"; exit 99')).toEqual({ code: 1, out: "", err: "RUNNER_SECRET_EXEC_REFUSED\n" });
+    expect(secretFrames(s.wire, "secret.get")).toHaveLength(3);
+    expect(secretFrames(s.wire, "secret.value").map((frame) => frame.body.sealed)).toEqual([
+      expect.objectContaining({ c: expect.any(String) }), expect.objectContaining({ c: expect.any(String) }), expect.objectContaining({ c: expect.any(String) }),
+    ]);
+    await s.leakCheck(replacement);
   });
 
   test("another lane's token is RUNNER_LANE_AUTH_FAILED and nothing reaches the supervisor", async () => {

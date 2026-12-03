@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { ArchivePanel } from "@/components/archive-panel";
@@ -9,6 +9,7 @@ import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
 import { TimeZoneSettingField, useDoriConnected } from "@/components/dori-config-panel";
 import { DoriPanel } from "@/components/dori-panel";
+import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
 import { MachinesPanel } from "@/components/machines-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
@@ -34,6 +35,7 @@ export type SettingsSection =
   | "dori-setup"
   | "dori"
   | "machines"
+  | "secrets"
   | "guidelines"
   | "backups"
   | "trash"
@@ -57,6 +59,7 @@ const SECTIONS = {
   doriSetup: { id: "dori-setup", icon: <Activity /> },
   dori: { id: "dori", icon: <Activity /> },
   machines: { id: "machines", icon: <Server /> },
+  secrets: { id: "secrets", icon: <KeyRound /> },
   guidelines: { id: "guidelines", icon: <ScrollText /> },
   backups: { id: "backups", icon: <DatabaseBackup />, status: <BackupStatusLabel /> },
   trash: { id: "trash", icon: <Trash2 /> },
@@ -72,7 +75,7 @@ function groupsFor(doriConnected: boolean | null): Group[] {
   return [
     { id: "mine", sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices] },
     { id: "connections", sections: doriConnected === false ? [SECTIONS.connections, SECTIONS.doriSetup] : [SECTIONS.connections] },
-    ...(doriConnected ? [{ id: "dori" as const, sections: [SECTIONS.dori, SECTIONS.machines] }] : []),
+    ...(doriConnected ? [{ id: "dori" as const, sections: [SECTIONS.dori, SECTIONS.machines, SECTIONS.secrets] }] : []),
     { id: "data", sections: [SECTIONS.guidelines, SECTIONS.backups, SECTIONS.trash] },
     { id: null, sections: [SECTIONS.about, SECTIONS.advanced] },
   ];
@@ -367,6 +370,8 @@ export function SettingsDialog({
                     <DoriPanel active={open && shown === "dori"} />
                   ) : item.id === "machines" ? (
                     <MachinesPanel active={open && shown === "machines"} />
+                  ) : item.id === "secrets" ? (
+                    <DoriSecretsPanel active={open && shown === "secrets"} />
                   ) : item.id === "guidelines" ? (
                     <Guidelines scope="global" />
                   ) : item.id === "backups" ? (

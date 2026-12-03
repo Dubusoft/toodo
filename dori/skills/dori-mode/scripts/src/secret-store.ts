@@ -11,7 +11,12 @@ import { SECRET_NAME } from "./secret-name.ts";
 export const secretsDir = (home: string = homedir()): string => join(resolveToodoHome(home).root, "secrets");
 
 export type SecretBackend = "cred" | "plain";
-export type SecretEntry = { readonly name: string; readonly backend: SecretBackend };
+export type SecretEntry = {
+  readonly name: string;
+  readonly backend: SecretBackend;
+  /** The mtime of the file read() uses, ms since the epoch; null when it cannot be read. */
+  readonly updatedAt: number | null;
+};
 export type SecretStoreErrorCode =
   | "SECRET_NAME_INVALID" | "SECRET_EXISTS" | "SECRET_MISSING" | "SECRET_VALUE_EMPTY"
   | "SECRET_DECRYPT_FAILED" | "SECRET_DIR_UNSAFE";
@@ -71,7 +76,7 @@ export class SecretStore {
       }
     }
     return [...backends]
-      .map(([name, backend]) => ({ name, backend }))
+      .map(([name, backend]) => ({ name, backend, updatedAt: this.mtime(join(this.dir, `${name}.${backend}`)) }))
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
@@ -140,13 +145,18 @@ export class SecretStore {
     chmodSync(this.dir, 0o700);
   }
 
+  private mtime(file: string): number | null {
+    try { return statSync(file).mtimeMs; } catch { return null; }
+  }
+
   private files(name: string): string[] {
     return EXTENSIONS.map(({ ext }) => join(this.dir, `${name}${ext}`)).filter((file) => existsSync(file));
   }
 
   private async write(name: string, value: string): Promise<SecretEntry> {
-    replaceFileDurable(join(this.dir, `${name}.plain`), value, 0o600);
+    const file = join(this.dir, `${name}.plain`);
+    replaceFileDurable(file, value, 0o600);
     rmSync(join(this.dir, `${name}.cred`), { force: true });
-    return { name, backend: "plain" };
+    return { name, backend: "plain", updatedAt: this.mtime(file) };
   }
 }
