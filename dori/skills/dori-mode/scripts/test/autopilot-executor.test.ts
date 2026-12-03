@@ -625,6 +625,32 @@ test("a failed execution never runs again by itself; once the owner re-arms it, 
   expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])).toEqual([["1", "failed"], ["2", "verified"]]);
 });
 
+test("a review before any reservation does not use up the attempt; the next tick launches attempt 2", async () => {
+  const prerequisite = (status: ToodoTask["status"], resolution: ToodoTask["resolution"]) => [task({ id: 3, status, resolution })];
+  const first = harness(task({ dependsOn: [3] }));
+  first.dependencies(prerequisite("done", "merged"));
+  const noRoom = (): ExecutorDeps => ({ ...first.fresh(), hosts: async () => ({ defaultMachine: "local", machines: new Map([["local", { ok: true, slots: 0 }]]), targets: new Map() }) });
+  expect((await runExecutor(noRoom(), [12]))[0]?.kind).toBe("refused");
+  expect(store.get("toodo:12/autopilot-execute/1")?.state).toBe("planned");
+  first.dependencies(prerequisite("in_progress", null));
+  expect((await reconcileExecutions(first.fresh()))[0]).toMatchObject({ kind: "review", reasons: ["prerequisite-open:3"] });
+  expect(store.get("toodo:12/autopilot-execute/1")?.state).toBe("failed");
+  expect(ledgerRows(store)).toEqual([]);
+  const again = harness(task({ dependsOn: [3] }), 2);
+  again.dependencies(prerequisite("done", "merged"));
+  expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
+  expect(ledgerRows(store).map((op) => [op.target, op.state])).toEqual([["2", "verified"]]);
+  expect(await runExecutor(again.fresh(freshStore()), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
+  expect(again.calls.admit).toBe(1);
+});
+
+test("a review after the reservation still uses up the attempt and is not run again", async () => {
+  const h = harness(); h.changeOnStart();
+  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
+  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
+  expect([h.calls.start, h.calls.launch]).toEqual([1, 0]);
+});
+
 test("a failed execution the owner paused stays done; once a wait set after the pause ends, the next tick runs attempt 2 without a re-arm", async () => {
   const first = harness(); first.failValidation();
   expect((await runExecutor(first.fresh(), [12]))[0]?.kind).toBe("failed");
