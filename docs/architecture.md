@@ -596,8 +596,8 @@ upload key. It runs on a push to `dev` or a manual dispatch, and builds without 
 `toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
 upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
 owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
-release status. CI never publishes to production. Once the app is on Play, its app signing key's fingerprint is
-added to `assetlinks.json` next to the upload key's.
+release status. CI never publishes to production. Play re-signs what it delivers with the app signing key, so
+`assetlinks.json` lists that key's fingerprint (Play Console > App integrity > App signing) next to the upload key's.
 
 ##### iOS release (TestFlight internal testing)
 
