@@ -236,6 +236,25 @@ const expectMigrated = (f: Fixture) => {
   expect(taskCount(dataDir)).toBe(TASKS);
 };
 
+/**
+ * Turns the fixture into a host whose lead lives at ~/work/dori (config leadCwd "~/work/dori", no <data>/dori) with its
+ * omo memory repo and a crontab line naming it; `preMoved` also renames ~/.dori to ~/.toodo, as done by hand.
+ */
+const outsideLeadFixture = (preMoved = false): Fixture & { lead: string } => {
+  const f = fixture({ stateDir: preMoved ? "~/.toodo/state" : "~/.dori/state", leadCwd: "~/work/dori", worktreeRoot: "", ownerLanguage: "ko" });
+  const lead = join(f.home, "work", "dori");
+  mkdirSync(dirname(lead), { recursive: true });
+  renameSync(join(f.dataRoot, "dori"), lead);
+  const memory = memoryAgentDir(f.home, lead);
+  mkdirSync(dirname(memory), { recursive: true });
+  renameSync(f.memory, memory);
+  f.crontab = f.texts.crontab = `${f.texts.crontab}0 4 * * * tar cf /backup/lead.tar ~/work/dori\n`;
+  if (preMoved) renameSync(f.legacy, f.root);
+  return Object.assign(f, { lead });
+};
+
+const freshMemory = (f: Fixture): string => memoryAgentDir(f.home, join(canonicalPath(f.home), ".toodo", "dori"));
+
 describe("toodo migrate-home", () => {
   test("① moves every tree under ~/.toodo with its links, marker, configs, units, and memory repo", async () => {
     const f = fixture();
@@ -409,6 +428,113 @@ describe("toodo migrate-home", () => {
     f.paused = false;
     expect(await migrateHome(f.layout, adapter(f)).catch((e: unknown) => e)).toBeInstanceOf(MigrateRefused);
     expect(listing(f.base)).toEqual(before);
+  });
+
+  test("moves a lead directory config leadCwd names outside the layout and links its old path", async () => {
+    const f = outsideLeadFixture();
+    await migrateHome(f.layout, adapter(f));
+
+    expect(linkOf(f.legacy)).toBe(".toodo");
+    expect(readFileSync(join(f.root, "dori", "notes.md"), "utf8")).toBe("lead notes\n");
+    expect(linkOf(f.lead)).toBe(join(f.root, "dori"));
+    expect(statSync(join(f.root, LAYOUT_MARKER)).isFile()).toBe(true);
+    expect(JSON.parse(readFileSync(join(f.root, "config.json"), "utf8"))).toEqual({ ownerLanguage: "ko" });
+    expect(readFileSync(join(freshMemory(f), "repo", "MEMORY.md"), "utf8")).toBe("# Memory\n- the owner prefers Korean\n");
+    expect(f.crontab).toContain("tar cf /backup/lead.tar ~/.toodo/dori\n");
+    expect(toodoDataDir(f.home, noEnv)).toBe(join(f.root, "data"));
+    const journal = JSON.parse(readFileSync(join(f.root, JOURNAL_FILE), "utf8"));
+    expect(journal).toMatchObject({ status: "done", lead: f.lead });
+    expect(journal.steps.find((s: { name: string }) => s.name === "move-dori")).toMatchObject({ state: "done", detail: { from: f.lead } });
+  });
+
+  test("a failure after moving an outside lead directory rolls it back to its old path", async () => {
+    const f = outsideLeadFixture();
+    const before = listing(f.base);
+    let failed = false;
+    const units = adapter(f).units;
+    const start = async (list: readonly string[]) => {
+      if (!failed) { failed = true; throw new Error("start failed"); }
+      await units.start(list);
+    };
+
+    const error = await migrateHome(f.layout, adapter(f, { start })).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(MigrateFailed);
+    expect((error as MigrateFailed).step).toBe("start");
+    expect((error as MigrateFailed).rollback).toEqual([]);
+    expect(isRealDir(f.lead)).toBe(true);
+    expect(readFileSync(join(f.lead, "notes.md"), "utf8")).toBe("lead notes\n");
+    expect(existsSync(f.root)).toBe(false);
+    expect(existsSync(join(f.legacy, LAYOUT_MARKER))).toBe(false);
+    expect(existsSync(freshMemory(f))).toBe(false);
+    expect(listing(f.base, ROLLBACK_LEFTOVERS)).toEqual(before.filter((line) => !ROLLBACK_LEFTOVERS.test(line.split(" ")[0]!)));
+    expect(f.crontab).toBe(f.texts.crontab!);
+    expectLegacyResolution(f);
+  });
+
+  test("migrates a root already renamed to ~/.toodo without the marker, never making ~/.dori", async () => {
+    const f = outsideLeadFixture(true);
+    await migrateHome(f.layout, adapter(f));
+
+    expect(lstatSync(f.legacy, { throwIfNoEntry: false })).toBeUndefined();
+    expect(linkOf(f.lead)).toBe(join(f.root, "dori"));
+    expect(readFileSync(join(f.root, "dori", "notes.md"), "utf8")).toBe("lead notes\n");
+    expect(linkOf(f.layout.serverData)).toBe(join(f.root, "data"));
+    const root = resolveToodoHome(f.home, noEnv);
+    expect(root).toMatchObject({ source: "marker", unified: true, root: f.root, lead: join(f.root, "dori") });
+    const dataDir = toodoDataDir(f.home, noEnv);
+    expect(dataDir).toBe(join(f.root, "data"));
+    expect(taskCount(dataDir)).toBe(TASKS);
+    expect(JSON.parse(readFileSync(join(f.root, "config.json"), "utf8"))).toEqual({ ownerLanguage: "ko" });
+    expect(existsSync(join(freshMemory(f), "repo", "MEMORY.md"))).toBe(true);
+    const journal = JSON.parse(readFileSync(join(f.root, JOURNAL_FILE), "utf8"));
+    expect(journal.steps.find((s: { name: string }) => s.name === "move-root").state).toBe("skipped");
+  });
+
+  test("--rollback of a pre-moved root keeps ~/.toodo unmarked and makes no ~/.dori", async () => {
+    const f = outsideLeadFixture(true);
+    const before = listing(f.base);
+    await migrateHome(f.layout, adapter(f));
+
+    expect((await rollbackHome(f.layout, adapter(f))).problems).toEqual([]);
+
+    const leftovers = /^home\/\.toodo\/backup(\/|$)|-(wal|shm)$/;
+    expect(listing(f.base, leftovers)).toEqual(before.filter((line) => !leftovers.test(line.split(" ")[0]!)));
+    expect(lstatSync(f.legacy, { throwIfNoEntry: false })).toBeUndefined();
+    expect(isRealDir(f.root)).toBe(true);
+    expect(existsSync(join(f.root, LAYOUT_MARKER))).toBe(false);
+    expect(isRealDir(f.lead)).toBe(true);
+    expect(f.crontab).toBe(f.texts.crontab!);
+    expect(toodoDataDir(f.home, noEnv)).toBe(f.layout.serverData);
+    // The rolled-back host migrates again.
+    await migrateHome(f.layout, adapter(f));
+    expect(resolveToodoHome(f.home, noEnv).unified).toBe(true);
+  });
+
+  test("refuses an outside lead directory while <data>/dori exists and changes nothing", async () => {
+    const f = outsideLeadFixture();
+    put(join(f.dataRoot, "dori", "notes.md"), "second lead\n");
+    const before = listing(f.base);
+    const error = await migrateHome(f.layout, adapter(f)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MigrateRefused);
+    expect((error as Error).message).toBe(`MIGRATE_REFUSED two lead directories: ${f.lead} (config leadCwd) and ${join(f.dataRoot, "dori")}`);
+    expect(listing(f.base)).toEqual(before);
+    expect(f.calls).toEqual([]);
+  });
+
+  test("refuses a leadCwd that is a symlink or names the layout", async () => {
+    for (const make of [
+      (f: Fixture & { lead: string }) => { renameSync(f.lead, `${f.lead}-real`); symlinkSync(`${f.lead}-real`, f.lead); },
+      (f: Fixture & { lead: string }) => writeFileSync(join(f.legacy, "config.json"), JSON.stringify({ leadCwd: "~/.dori/elsewhere" })),
+    ]) {
+      const f = outsideLeadFixture();
+      make(f);
+      const before = listing(f.base);
+      const error = await migrateHome(f.layout, adapter(f)).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MigrateRefused);
+      expect((error as Error).message).toStartWith("MIGRATE_REFUSED config leadCwd=");
+      expect(listing(f.base)).toEqual(before);
+    }
   });
 
   test("migrates with only the allowed lane open and records its key", async () => {
