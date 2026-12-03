@@ -15,8 +15,10 @@ import { clearWorkspaceMachine } from "../storage/workspaces.ts";
 import * as attachments from "./attachments.ts";
 import { type Caller, FailedAttempts, failed, text } from "./auth.ts";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
+import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import * as devices from "./devices.ts";
 import { DoriConfigRoutes } from "./dori-config.ts";
+import { DORI_SECRETS_BODY_LIMIT, DoriSecretsRoutes } from "./dori-secrets.ts";
 import { serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
 import * as machines from "./machines.ts";
@@ -44,6 +46,8 @@ export type RouterOptions = {
   readonly schedules?: schedules.ScheduleBridge;
   /** Dori's config file, which the Settings page edits (the host); without it `/api/dori/config` is 404. */
   readonly doriConfig?: DoriConfigStore;
+  /** Dori's secret store, which the Settings page lists and changes (the host); without it `/api/dori/secrets` is 404. */
+  readonly doriSecrets?: DoriSecretStore;
   /** Settings > Machines & accounts, when the supervisor runs beside the core (the host). */
   readonly machines?: machines.MachineBridge;
   /** The machines jobs the supervisor sends; without it the job stream stays empty. */
@@ -179,6 +183,12 @@ export function createHandler(options: RouterOptions): Handler {
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
   const doriConfig = options.doriConfig ? new DoriConfigRoutes(options.doriConfig) : null;
+  const doriSecrets = options.doriSecrets ? new DoriSecretsRoutes(options.doriSecrets, password, gate) : null;
+  const secretsBody = (request: Request) => smallBody(request, DORI_SECRETS_BODY_LIMIT);
+  const secretName = (raw: string, run: (name: string) => Promise<Response>) => {
+    const name = segment(raw);
+    return name === null ? NOT_FOUND() : run(name);
+  };
   const machineBridge = options.machines ?? null;
   const machineJobs = options.machineJobs ?? new machines.MachineJobFeed();
   const remoteBridge = options.remote ?? null;
@@ -226,6 +236,13 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/dori\/config$/, () => doriConfig?.get() ?? NOT_FOUND()],
     ["PUT", /^\/api\/dori\/config$/, async (request) => doriConfig ? doriConfig.put(await request.text()) : NOT_FOUND()],
     ["GET", /^\/api\/dori\/models$/, () => doriConfig?.models() ?? NOT_FOUND()],
+    ["GET", /^\/api\/dori\/secrets$/, (_request, caller, _params, connection) => doriSecrets?.get(caller, connection) ?? NOT_FOUND()],
+    ["POST", /^\/api\/dori\/secrets$/, async (request, caller, _params, connection) =>
+      doriSecrets ? doriSecrets.add(caller, connection, await secretsBody(request)) : NOT_FOUND()],
+    ["PUT", /^\/api\/dori\/secrets\/([^/]+)$/, (request, caller, [name], connection) =>
+      doriSecrets ? secretName(name!, async (decoded) => doriSecrets.replace(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
+    ["DELETE", /^\/api\/dori\/secrets\/([^/]+)$/, (request, caller, [name], connection) =>
+      doriSecrets ? secretName(name!, async (decoded) => doriSecrets.remove(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
     ["GET", /^\/api\/backups\/export$/, () => files.exportDatabase(services)],
     ["POST", /^\/api\/backups\/restore$/, (request) => files.restore(services, request)],
     ["GET", /^\/api\/backups\/([^/]+)$/, (_request, _caller, [name]) => {

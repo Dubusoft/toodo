@@ -121,6 +121,9 @@ export function useMessages(): Messages {
 /** The query of the Dori config, shared with the Settings page that edits it. */
 export const doriConfigKey = ["dori-config"];
 
+/** The query of Dori's secrets, which the Settings page lists and changes. */
+export const doriSecretsKey = ["dori-secrets"];
+
 /** The query of the App language setting, shared with the Settings page that edits it. */
 export const appLanguageKey = ["app-language"];
 

@@ -6,6 +6,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DoriConfigStore } from "../../../src/lib/dori-config.ts";
+import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import { Backups } from "../commands/backup.ts";
 import { ChatState } from "../commands/chat.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
@@ -50,6 +51,7 @@ export type TestServerOptions = {
   /** The supervisor's scheduled jobs, as the host hands them over. */
   schedules?: ScheduleBridge;
   doriConfig?: DoriConfigStore;
+  doriSecrets?: DoriSecretStore;
   /** Settings > Machines & accounts, as the host hands it over, and the jobs the supervisor sends. */
   machines?: MachineBridge;
   machineJobs?: MachineJobFeed;
@@ -118,6 +120,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     clientMetadata: options.clientMetadata ?? noClientMetadata,
     ...(options.schedules ? { schedules: options.schedules } : {}),
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
+    ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.machineJobs ? { machineJobs: options.machineJobs } : {}),
     ...(options.serverAddresses ? { serverAddresses: options.serverAddresses } : {}),

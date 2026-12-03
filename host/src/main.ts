@@ -14,6 +14,7 @@ import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
+import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
 import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
 
@@ -39,6 +40,15 @@ export const DORI_CONFIG_EDIT = repositoryFile("dori/skills/dori-mode/scripts/sr
 export const loadDoriConfigStore = async (entry: URL = DORI_CONFIG_EDIT): Promise<DoriConfigStore> => {
   const module = (await import(entry.href)) as { readonly doriConfigStore: () => DoriConfigStore };
   return module.doriConfigStore();
+};
+
+/** Dori's secret store for the Settings page, loaded by URL like the config file. */
+export const DORI_SECRETS_EDIT = repositoryFile("dori/skills/dori-mode/scripts/src/secrets-edit.ts");
+
+/** The secrets Dori hands to lanes, as the core lists and changes them; the core never sees a value. */
+export const loadDoriSecretStore = async (entry: URL = DORI_SECRETS_EDIT): Promise<DoriSecretStore> => {
+  const module = (await import(entry.href)) as { readonly doriSecretStore: () => DoriSecretStore };
+  return module.doriSecretStore();
 };
 
 export type CoreFetch = (request: Request, server: Server<undefined>) => Response | Promise<Response>;
@@ -187,6 +197,7 @@ export const runHost = async (): Promise<void> => {
         machines: (request) => supervisor?.machines(request) ?? Promise.reject(new Error("the supervisor has not started")),
       }),
       doriConfig: await loadDoriConfigStore(),
+      doriSecrets: await loadDoriSecretStore(),
       // The relay reaches only the core, so the core serves the host's status there behind its gate.
       hostStatus: () => host.status(),
     });

@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
+import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
 import type { MachineJob } from "../../src/lib/machines.ts";
 import type { Server } from "bun";
 import { join } from "node:path";
@@ -141,12 +142,13 @@ export async function stopServing(server: Server<undefined>, name: string): Prom
 
 /**
  * What the host adds to the core it serves: the supervisor's scheduled jobs and its Machines & accounts requests,
- * Dori's config file for the Settings page, and remote access through toodo.dev.
+ * Dori's config file and secret store for the Settings page, and remote access through toodo.dev.
  */
 export type CoreOptions = {
   readonly schedules?: ScheduleBridge;
   readonly machines?: MachineBridge;
   readonly doriConfig?: DoriConfigStore;
+  readonly doriSecrets?: DoriSecretStore;
   readonly remote?: RemoteBridge;
   /** The host's status, served on `/api/host` to relayed requests. */
   readonly hostStatus?: () => unknown;
@@ -206,6 +208,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     clientMetadata: httpClientMetadataFetcher(),
     ...(options.schedules ? { schedules: options.schedules } : {}),
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
+    ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),

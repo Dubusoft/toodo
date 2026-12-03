@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ran, Runner } from "../src/run.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretStoreErrorCode } from "../src/secret-store.ts";
 
 const VALUE = "dori-test-throwaway-123";
+const AT = expect.any(Number);
 type Call = { readonly argv: readonly string[]; readonly stdin?: string };
 
 /** Only legacy decrypts may invoke systemd-creds. */
@@ -36,8 +37,8 @@ describe("secretsDir", () => {
 test("writes always use plain with tight modes, without probing or encrypting", async () => {
   const fake = fakeCreds();
   const store = new SecretStore({ dir, run: fake.run });
-  expect(await store.add("API_KEY", VALUE)).toEqual({ name: "API_KEY", backend: "plain" });
-  expect(store.list()).toEqual([{ name: "API_KEY", backend: "plain" }]);
+  expect(await store.add("API_KEY", VALUE)).toEqual({ name: "API_KEY", backend: "plain", updatedAt: AT });
+  expect(store.list()).toEqual([{ name: "API_KEY", backend: "plain", updatedAt: AT }]);
   expect(await store.read("API_KEY")).toBe(VALUE);
   expect(fake.calls).toEqual([]);
   expect(mode(dir)).toBe(0o700);
@@ -56,7 +57,7 @@ test("legacy cred reads decrypt --user; updating replaces it with plain", async 
   writeFileSync(join(dir, "API_KEY.cred"), Buffer.from(VALUE).toString("base64"), { mode: 0o600 });
   const fake = fakeCreds();
   const store = new SecretStore({ dir, run: fake.run });
-  expect(store.list()).toEqual([{ name: "API_KEY", backend: "cred" }]);
+  expect(store.list()).toEqual([{ name: "API_KEY", backend: "cred", updatedAt: AT }]);
   expect(await store.read("API_KEY")).toBe(VALUE);
   expect(fake.calls).toEqual([{ argv: ["systemd-creds", "decrypt", "--user", "--name=API_KEY", join(dir, "API_KEY.cred"), "-"] }]);
   await store.update("API_KEY", "replacement");
@@ -71,9 +72,21 @@ test("an update interrupted before removing the legacy cred still reads the new 
   const fake = fakeCreds();
   const store = new SecretStore({ dir, run: fake.run });
   expect(await store.read("API_KEY")).toBe("new");
-  expect(store.list()).toEqual([{ name: "API_KEY", backend: "plain" }]);
+  expect(store.list()).toEqual([{ name: "API_KEY", backend: "plain", updatedAt: AT }]);
   expect([...(await store.readAll(true))]).toEqual([["API_KEY", "new"]]);
   expect(fake.calls).toEqual([]);
+});
+
+test("updatedAt is the mtime of the file read() uses and moves with an update", async () => {
+  const store = new SecretStore({ dir, run: fakeCreds().run });
+  await store.add("API_KEY", VALUE);
+  const past = new Date("2020-01-01T00:00:00Z");
+  utimesSync(join(dir, "API_KEY.plain"), past, past);
+  expect(store.list()[0]?.updatedAt).toBe(past.getTime());
+  const updated = await store.update("API_KEY", "replacement");
+  expect(updated.updatedAt).toBe(statSync(join(dir, "API_KEY.plain")).mtimeMs);
+  expect(store.list()[0]?.updatedAt).toBe(updated.updatedAt);
+  expect(updated.updatedAt).toBeGreaterThan(past.getTime());
 });
 
 test("a failed legacy decrypt remains SECRET_DECRYPT_FAILED", async () => {

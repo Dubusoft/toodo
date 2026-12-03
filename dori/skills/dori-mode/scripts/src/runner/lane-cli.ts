@@ -8,13 +8,14 @@ import { watchSimulators } from "../heavy-simulators.ts";
 import { sampleLoad1 } from "../host-guard.ts";
 import { decisionChoicesProblem, inputRequestProblem, serializeDecisionText, serializeRequestText } from "./decision-text.ts";
 import { isReportKind } from "./report-kinds.ts";
+import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import type { Connector, Transport } from "./transport.ts";
 
 /**
  * The `dori` a lane runs on a worker machine (design 3.4): the runner bundle in lane mode, set by `DORI_LANE_KEY`. It
- * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret env`, `secret run` (alias `host <op>`) and the read-only
+ * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret env|exec|run` (run alias `host <op>`) and the read-only
  * `toodo get|search|guidelines`, and only for the lane's own
  * key; any other subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`. A report goes to the runner's lane socket with the lane's token, read from
  * the file `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the
@@ -119,7 +120,39 @@ const request = async (connect: Connector, body: object, clock: Clock = realCloc
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret run (alias host <op>) and toodo get|search|guidelines";
+type CheckedGrant = { readonly ok: true; readonly grant: ExecGrant } | { readonly ok: false; readonly message: string };
+
+const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean): Promise<CheckedGrant> => {
+  const failed = (message: string): CheckedGrant => ({ ok: false, message: exec ? "RUNNER_SECRET_EXEC_FAILED" : message });
+  const refused = (message: string): CheckedGrant => ({ ok: false, message: exec ? "RUNNER_SECRET_EXEC_REFUSED" : message });
+  const token = laneToken(deps, key);
+  if (!token) return refused("RUNNER_LANE_AUTH_FAILED no lane token: DORI_LANE_TOKEN_FILE unreadable or empty, no DORI_LANE_TOKEN, and no briefs/<key>.token");
+  try {
+    const reply = await request(deps.connect, { kind: "secret", key, token, ...(exec ? { exec: true } : {}) }, deps.clock);
+    if (reply?.ok === false) {
+      const message = `${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim();
+      return reply.code === "RUNNER_SECRET_EXEC_FAILED" ? failed(message) : refused(message);
+    }
+    const malformed = "RUNNER_SECRET_FAILED the runner's grant is not a map of secret names to values";
+    if (reply?.ok !== true || typeof reply.values !== "object" || reply.values === null || Array.isArray(reply.values)) return failed(malformed);
+    const values: Record<string, string> = {};
+    for (const [name, value] of Object.entries(reply.values)) {
+      if (!SECRET_NAME.test(name) || typeof value !== "string" || value.includes("\0")) return failed(malformed);
+      values[name] = value;
+    }
+    if (!exec) return { ok: true, grant: { values, revoked: [] } };
+    // An older runner ignores `exec`; do not run without the new revocation metadata.
+    if (!Array.isArray(reply.revoked) || !reply.revoked.every((name: unknown): name is string => typeof name === "string" && SECRET_NAME.test(name))) {
+      return failed(malformed);
+    }
+    return { ok: true, grant: { values, revoked: reply.revoked } };
+  } catch {
+    return failed("RUNNER_SECRET_FAILED the runner's grant could not be read");
+  }
+};
+
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret env|exec|run (run alias host <op>) and toodo get|search|guidelines";
+const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
 
@@ -142,6 +175,8 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
   heavy: "usage: dori heavy <label> -- <command ...>",
   secret: [
     "usage: dori secret run <op>",
+    SECRET_EXEC_USAGE,
+    "  secret exec runs the command in the lane with fresh store values and redacts its output",
     "  every stored secret is already in this lane's environment under its own name (the launch line loaded it): use $NAME",
     "  in commands and never print it; GH_TOKEN supplies GitHub access directly",
     "  dori secret env lists the stored names on stderr and prints no value (values go only to the launch line)",
@@ -172,7 +207,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     deps.err(`DORI_CLI_LANE_ONLY ${sub === "lane" ? `lane ${rest[0] ?? ""}`.trim() : sub || "(none)"}: ${LANE_ONLY_TEXT}`);
     return 2;
   }
-  // `--help` before a `--` (after it, the arguments belong to the command heavy runs) prints the usage.
+  // `--help` before a `--` prints usage; after it the arguments belong to the child command.
   const sep = rest.indexOf("--");
   if ((sep >= 0 ? rest.slice(0, sep) : rest).some((arg) => arg === "--help" || arg === "-h")) {
     deps.out(LANE_HELP[sub as (typeof LANE_CLI_COMMANDS)[number]]);
@@ -188,7 +223,7 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     let reply: Reply;
     try { reply = await request(deps.connect, { ...verb, key: own, token }, clock); } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
-      deps.err(sub === "secret" && rest[0] === "env" && !/^RUNNER_[A-Z_]+ /.test(detail) ? `RUNNER_SECRET_FAILED ${detail}` : detail);
+      deps.err(detail);
       return 1;
     }
     if (!reply.ok) { deps.err(`${reply.code ?? "RUNNER_LANE_REFUSED"} ${reply.detail ?? ""}`.trim()); return 1; }
@@ -225,23 +260,29 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     return 0;
   }
   if (sub === "secret") {
-    if (rest.length !== 1 || rest[0] !== "env") { deps.err("usage: dori secret env | dori secret run <op>"); return 2; }
+    if (rest[0] === "exec") {
+      const [, delimiter, file, ...argv] = rest;
+      if (delimiter !== "--" || !file) { deps.err(SECRET_EXEC_USAGE); return 2; }
+      const result = await checkedGrant(deps, own, true);
+      if (!result.ok) { deps.err(result.message); return 1; }
+      try { return await laneSecretExec([file, ...argv], deps.env, result.grant); }
+      catch { deps.err("RUNNER_SECRET_EXEC_FAILED"); return 1; }
+    }
+    if (rest.length !== 1 || rest[0] !== "env") { deps.err("usage: dori secret env | dori secret exec -- <command> | dori secret run <op>"); return 2; }
     if (deps.stdoutIsTTY === true) {
       deps.err("SECRET_ENV_TTY_REFUSED dori secret env prints every secret in plain text, so it refuses a terminal: use eval \"$(dori secret env)\" (the values are already in the lane environment)");
       return 2;
     }
-    let values: unknown;
-    const code = await send({ kind: "secret" }, (reply) => { values = reply.values; });
-    if (code !== 0) return code;
-    if (typeof values !== "object" || values === null || Array.isArray(values) || !Object.entries(values).every(([name, value]) => SECRET_NAME.test(name) && typeof value === "string")) {
-      deps.err("RUNNER_SECRET_FAILED the runner's grant is not a map of secret names to values"); return 1;
-    }
+    const result = await checkedGrant(deps, own, false);
+    if (!result.ok) { deps.err(result.message); return 1; }
+    const { values } = result.grant;
+    const names = Object.keys(values);
     if (deps.env[SECRET_ENV_LOAD] !== "1") {
-      const names = Object.keys(values);
       deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; every stored secret is already in this environment under its own name, so use $NAME and never print it. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
       return 2;
     }
-    for (const [name, value] of Object.entries(values)) deps.out(`export ${name}=${shellQuote(value as string)}`);
+    for (const [name, value] of Object.entries(values)) deps.out(`export ${name}=${shellQuote(value)}`);
+    deps.out(`export ${SECRET_NAMES_ENV}=${shellQuote(names.join(","))}`);
     return 0;
   }
   if (sub === "heavy") {

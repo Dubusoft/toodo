@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { SecretStore } from "../src/secret-store.ts";
 import { secretGranter } from "../src/runner/secret-grant.ts";
 import { withState } from "./fakes.ts";
 import { laneCliMain } from "../src/runner/lane-cli.ts";
-import { type LaneSocketLanes, serveLaneSocket } from "../src/runner/lane-socket.ts";
+import { laneSocketPath, type LaneSocketLanes, serveLaneSocket } from "../src/runner/lane-socket.ts";
+import { laneSecretIdentity } from "../src/runner/main.ts";
+import { REVIEW_PROFILE, type LaneRecord } from "../src/runner/lanes.ts";
+import { listenUnix } from "../src/runner/unix-transport.ts";
 import type { RunnerEventType } from "../src/runner/protocol.ts";
 import type { Connector, Transport } from "../src/runner/transport.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
@@ -45,7 +50,7 @@ test("env exports every value with POSIX quoting and no names in the request", a
   const r = io();
   expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
   expect(calls).toEqual(["lane-a"]);
-  expect(r.out).toEqual([`export API_TOKEN='${VALUE}'`, "export QUOTED='it'\\''s $safe;\nsecond line'"]);
+  expect(r.out).toEqual([`export API_TOKEN='${VALUE}'`, "export QUOTED='it'\\''s $safe;\nsecond line'", "export DORI_SECRET_NAMES='API_TOKEN,QUOTED'"]);
   expect(r.err).toEqual([]);
   expect(sock.published).toEqual([]);
   expect(sock.logs).toEqual([]);
@@ -198,9 +203,54 @@ test("env pulls a local store through the granter without publishing values", as
     const sock = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); } }));
     const r = io();
     expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
-    expect(r.out).toEqual(["export LOCAL_TOKEN='local throwaway'"]);
+    expect(r.out).toEqual(["export LOCAL_TOKEN='local throwaway'", "export DORI_SECRET_NAMES='LOCAL_TOKEN'"]);
     expect(masked).toEqual(["local throwaway"]);
     expect(sock.published).toEqual([]);
     expect(sock.logs).toEqual([]);
   } finally { state.done(); }
+});
+
+test("local secret exec refreshes the child only, redacts both streams, and passes through exit and signal", async () => {
+  const state = withState("/tmp");
+  const toodoHome = join(state.dir, "t");
+  const path = laneSocketPath(join(toodoHome, "runner"));
+  mkdirSync(dirname(path), { recursive: true });
+  const listener = listenUnix(path);
+  const store = new SecretStore({ dir: join(state.dir, "secrets") });
+  let record: LaneRecord = { key: "lane-a", tokenHash: "generation-a", profile: "default", mode: "task", pane: "1", tab: "", cwd: state.dir, startedAt: 0, model: "", hcInstance: "test" };
+  const stop = serveLaneSocket(listener, {
+    tokenFor: (key, token) => key === record.key && token === env.DORI_LANE_TOKEN,
+    secretLane: () => laneSecretIdentity(record),
+    secrets: secretGranter({ store }),
+  }, () => { throw new Error("secret grants must not publish"); }, () => {});
+  const cli = join(import.meta.dir, "../src/runner/bin.ts");
+  const replacement = "replacement 'quoted'\n🟢canary";
+  const exec = async (command: string, vars: Record<string, string> = {}) => {
+    const child = Bun.spawn([process.execPath, cli, "secret", "exec", "--", "/bin/sh", "-c", command, "sh", "--help"], {
+      cwd: state.dir, env: { ...env, HOME: state.dir, TOODO_HOME: toodoHome, ...vars }, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    return { code, out, err, signal: child.signalCode };
+  };
+  try {
+    await store.add("LOCAL_TOKEN", VALUE);
+    expect(await exec('test . -ef "$HOME" && test "$1" = --help || exit 99; printf "out:%s\\n" "$LOCAL_TOKEN"; printf "err:%s\\n" "$LOCAL_TOKEN" >&2; exit 23'))
+      .toEqual({ code: 23, out: "out:***\n", err: "err:***\n", signal: null });
+    await store.update("LOCAL_TOKEN", replacement);
+    expect(await exec('test "$LOCAL_TOKEN" = "$EXPECTED" || exit 99; printf "%s|%s" "$LOCAL_TOKEN" "$OLD"',
+      { LOCAL_TOKEN: VALUE, OLD: VALUE, EXPECTED: replacement })).toMatchObject({ code: 0, out: "***|***", err: "" });
+    await store.delete("LOCAL_TOKEN");
+    expect(await exec('test "${LOCAL_TOKEN+x}" = "" || exit 99; printf "%s" "$OLD"',
+      { LOCAL_TOKEN: replacement, OLD: replacement })).toMatchObject({ code: 0, out: "***", err: "" });
+    expect(await exec('test "${LAUNCH_ONLY+x}" = "";', { DORI_SECRET_NAMES: "LAUNCH_ONLY", LAUNCH_ONLY: VALUE })).toMatchObject({ code: 0 });
+    expect(await exec('kill -TERM "$$"')).toMatchObject({ signal: "SIGTERM" });
+
+    for (const next of [{ ...record, profile: REVIEW_PROFILE }, { ...record, adopted: true as const }]) {
+      record = next;
+      expect(await exec('printf "ran"; exit 99', { LANE_SANDBOX_PROFILE: "default" }))
+        .toMatchObject({ code: 1, out: "", err: "RUNNER_SECRET_EXEC_REFUSED\n" });
+    }
+    record = { ...record, adopted: undefined, profile: "default", tokenHash: "generation-b" };
+    expect(await exec('test "$LOCAL_TOKEN" = unrelated', { LOCAL_TOKEN: "unrelated" })).toMatchObject({ code: 0 });
+  } finally { stop(); listener.close(); state.done(); }
 });

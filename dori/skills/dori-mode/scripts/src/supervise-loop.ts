@@ -1,6 +1,7 @@
-import { existsSync, type FSWatcher, mkdirSync, watch } from "node:fs";
-import { replaceKnownSecrets } from "./redact.ts";
-import { SecretStore } from "./secret-store.ts";
+import { chmodSync, existsSync, mkdirSync, watch } from "node:fs";
+import { addKnownSecrets } from "./redact.ts";
+import { SecretStore, SecretStoreError } from "./secret-store.ts";
+import { diffSecrets, type SecretChange, secretNoticeText } from "./secret-notice.ts";
 import { homedir } from "node:os";
 import { deliveryConfigError, laneLanguageChange, TOODO_DEFAULT_ROOM_REF } from "./config.ts";
 import { applyConfigPatch, configReloader, watchConfigFiles } from "./config-watch.ts";
@@ -49,7 +50,7 @@ import { RetryingDelivery, SuperviseError, Supervisor } from "./supervise.ts";
 import { Waits } from "./waits.ts";
 import { GitHubEvents, type OpenPull } from "./github-events.ts";
 import { driftTick, pullOwners } from "./drift.ts";
-import { CiFollowUp, defaultCiIo } from "./ci-follow.ts";
+import { CiFollowUp, defaultCiIo, queueSteering } from "./ci-follow.ts";
 import { ReviewGate } from "./review-gate.ts";
 import { reviewStatusTick } from "./review-status.ts";
 import { mergePauseHolds } from "./merge-pause.ts";
@@ -461,35 +462,121 @@ const settle = async (tasks: Promise<unknown> | undefined): Promise<void> => {
   if (pending) console.error(`SUPERVISOR_STOP_TASKS_PENDING a task pass still running ${STOP_TASKS_GRACE_MS} ms after the stop; stopping without it`);
 };
 
+/** How long the store must stay quiet before a rescan: every change in that window makes one notice per lane. */
+export const SECRET_NOTICE_DEBOUNCE_MS = 2_000;
+
+export type SecretWatchDeps = {
+  readonly registry: Pick<FlowDeps["registry"], "open">;
+  readonly messages: () => LaneMessageStore;
+  readonly store?: Pick<SecretStore, "dir" | "list" | "read">;
+  readonly now?: () => number;
+  readonly log?: (line: string) => void;
+  readonly debounceMs?: number;
+  /** Calls `changed` on every change in `dir` until the returned function is called (default: fs.watch). */
+  readonly subscribe?: (dir: string, changed: () => void) => () => void;
+  /** Runs `rescan` once after `ms` unless the returned function is called first (default: setTimeout). */
+  readonly schedule?: (rescan: () => Promise<void>, ms: number) => () => void;
+};
+
+/** A lane the notice reaches: open, not paused, with a pane, started by a launch (an adopted pane has no `dori report` footer), not a review. */
+const takesSecretNotice = (lane: Lane): boolean =>
+  !lane.review && lane.reportVia === "cli" && lane.pane !== undefined && statusOf(lane) !== "closed" && statusOf(lane) !== "paused";
+
+const storeErrorCode = (e: unknown): string => (e instanceof SecretStoreError ? e.code : "SECRET_STORE_FAILED");
+
 /**
- * Registers every secret store value with the masking registry and re-registers on changes to the store directory
- * (debounced). Failures are logged as SECRET_STORE_WATCH_FAILED and never thrown; a missing directory is not watched.
- * Returns the function that stops the watch.
+ * Registers every secret store value with the masking registry, then rescans after each change to the store directory
+ * (created 0700 when missing, subscribed to before the first scan). Values stay registered for the process lifetime, so
+ * a replaced or deleted value is still masked. A name added, replaced or deleted since the last scan queues one
+ * names-only lane message per lane that takes it (takesSecretNotice), local or remote, which the lane message delivery
+ * types through `lane.send`; masks are registered first. A name that cannot be read is no change. Failures are logged
+ * with error codes only and never thrown. Returns the function that stops the watch.
  */
-export const watchSecretStore = async (
-  store: Pick<SecretStore, "dir" | "readAll"> = new SecretStore(),
-  log: (line: string) => void = (line) => { console.error(line); },
-  debounceMs = 500,
-): Promise<() => void> => {
-  const load = async (): Promise<void> => {
-    try { replaceKnownSecrets((await store.readAll()).values()); }
-    catch (e) { log(`SECRET_STORE_WATCH_FAILED ${e instanceof Error ? e.message : String(e)}`); }
-  };
-  await load();
-  if (!existsSync(store.dir)) return () => {};
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let watcher: FSWatcher;
-  try {
-    watcher = watch(store.dir, () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => { void load(); }, debounceMs);
-    });
+export const watchSecretStore = async (deps: SecretWatchDeps): Promise<() => void> => {
+  const store = deps.store ?? new SecretStore();
+  const now = deps.now ?? Date.now;
+  const log = deps.log ?? ((line: string) => { console.error(line); });
+  const subscribe = deps.subscribe ?? ((dir: string, changed: () => void) => {
+    const watcher = watch(dir, changed);
     watcher.on("error", (e) => { log(`SECRET_STORE_WATCH_FAILED ${e.message}`); });
+    return () => { watcher.close(); };
+  });
+  const schedule = deps.schedule ?? ((rescan: () => Promise<void>, ms: number) => {
+    const timer = setTimeout(() => { void rescan(); }, ms);
+    return () => { clearTimeout(timer); };
+  });
+  let known = new Map<string, string>();
+  let stopped = false;
+  let revision = 0;
+
+  const notify = async (changes: readonly SecretChange[]): Promise<void> => {
+    let lanes: Lane[];
+    try { lanes = (await deps.registry.open()).filter(takesSecretNotice); } catch (e) {
+      log(`SECRET_NOTICE_FAILED lanes unreadable: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    if (stopped) return;
+    const at = now();
+    const names = changes.map((c) => c.name).join(",");
+    revision += 1;
+    for (const lane of lanes) {
+      try {
+        const message = queueSteering(deps.messages(), at, lane, {
+          id: `secrets-${lane.key}-${at}-${revision}`, subject: `${lane.key} secrets ${at}-${revision}`, text: secretNoticeText(changes, lane),
+        });
+        log(`SECRET_NOTICE_QUEUED ${lane.key} ${message.id} ${names}`);
+      } catch (e) {
+        log(`SECRET_NOTICE_FAILED ${lane.key}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  };
+
+  const scan = async (first: boolean): Promise<void> => {
+    let listed;
+    try { listed = store.list(); } catch (e) {
+      log(`SECRET_STORE_WATCH_FAILED ${storeErrorCode(e)}`);
+      return;
+    }
+    const next = new Map<string, string | null>();
+    for (const { name } of listed) {
+      try { next.set(name, await store.read(name)); } catch (e) {
+        next.set(name, null);
+        log(`SECRET_STORE_READ_SKIPPED ${name} ${storeErrorCode(e)}`);
+      }
+    }
+    const values = [...next.values()].filter((value) => value !== null);
+    addKnownSecrets(values);
+    const changes = diffSecrets(known, next);
+    known = new Map([...next].flatMap(([name, value]) => {
+      const kept = value ?? known.get(name);
+      return kept === undefined ? [] : [[name, kept] as const];
+    }));
+    if (!first && changes.length > 0 && !stopped) await notify(changes);
+  };
+  let scanning = Promise.resolve();
+  const rescan = (first = false): Promise<void> => (scanning = scanning.then(() => scan(first)));
+
+  try {
+    if (!existsSync(store.dir)) {
+      mkdirSync(store.dir, { recursive: true, mode: 0o700 });
+      chmodSync(store.dir, 0o700);
+    }
   } catch (e) {
     log(`SECRET_STORE_WATCH_FAILED ${e instanceof Error ? e.message : String(e)}`);
-    return () => {};
   }
-  return () => { clearTimeout(timer); watcher.close(); };
+  let cancel: (() => void) | undefined;
+  let unsubscribe = (): void => {};
+  try {
+    unsubscribe = subscribe(store.dir, () => {
+      if (stopped) return;
+      cancel?.();
+      cancel = schedule(() => rescan(), deps.debounceMs ?? SECRET_NOTICE_DEBOUNCE_MS);
+    });
+  } catch (e) {
+    log(`SECRET_STORE_WATCH_FAILED ${e instanceof Error ? e.message : String(e)}`);
+  }
+  await rescan(true);
+  return () => { stopped = true; cancel?.(); unsubscribe(); };
 };
 
 /** Refuses to start on a tunable or config value out of its bounds, or on an invalid delivery config. */
@@ -889,6 +976,7 @@ export const supervise = async (
   let runners: SupervisorRunners | undefined;
   let laneMessages: LaneMessageStore | undefined;
   let stopConfigWatch: (() => void) | undefined;
+  let stopSecretWatch: (() => void) | undefined;
   const hubCall = runnerCallsOf(() => runners?.handle);
   // The caller's ops (cli.ts: the CLI relay, which this process serves) are replaced by the hub's own.
   deps = { ...deps, ops: laneOps(hubCall, { now: deps.clock.now, log: (line) => { console.error(line); } }) };
@@ -917,6 +1005,7 @@ export const supervise = async (
     const enqueueSweep = registry.enqueueFor("sweeps");
     const enqueueWait = registry.enqueueFor("waits");
     const laneMessageStore = (): LaneMessageStore => (laneMessages ??= openLaneMessages(deps.config));
+    stopSecretWatch = await watchSecretStore({ registry: deps.registry, messages: laneMessageStore, now: deps.clock.now });
     const enqueueToodo = registry.enqueueFor("toodo");
     // An owner's answer to a decision card goes the decision's way (decision-toodo-cards.ts).
     const toodoRouting: DirectRouting = {
@@ -1050,6 +1139,7 @@ export const supervise = async (
     }
     if (petting !== undefined) clearInterval(petting);
     stopConfigWatch?.();
+    stopSecretWatch?.();
     stop.abort();
     await settle(tasks);
     reports?.close();

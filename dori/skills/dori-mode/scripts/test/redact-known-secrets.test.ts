@@ -9,6 +9,12 @@ describe("known secret-store values", () => {
     expect(redactSecrets("x dori-test-throwaway-123 y")).toBe("x [REDACTED] y");
   });
 
+  test("a superseded value stays masked once its replacement is registered", () => {
+    addKnownSecrets(["dori-test-old-value-1"]);
+    addKnownSecrets(["dori-test-new-value-2"]);
+    expect(redactSecrets("a dori-test-old-value-1 b dori-test-new-value-2 c")).toBe("a [REDACTED] b [REDACTED] c");
+  });
+
   test("does not register values shorter than eight characters", () => {
     addKnownSecrets(["short"]);
     expect(redactSecrets("x short y")).toBe("x short y");

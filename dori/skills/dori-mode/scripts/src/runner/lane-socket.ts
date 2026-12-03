@@ -17,7 +17,7 @@ import { laneToodoRequest, type LaneToodoReader } from "../toodo-lane-read.ts";
  * - `{kind: "status", key, token}`: the lane's status as the supervisor last pushed it with `lane.notify`
  *   (`{ok, status, objection, claim}`; before any notify `working` with no objection and no claim).
  * - `{kind: "ack", key, token, id}`: publishes `lane.ack {key, id}`; `{ok}`.
- * - `{kind: "secret", key, token}`: every store value as `{ok, values}`, or `{ok:false, code, detail}`.
+ * - `{kind: "secret", key, token, exec?: true}`: `{ok, values, revoked}`; exec is restricted to runner-started non-review lanes.
  * - `{kind: "secret-run", key, token, op}`: has the host run config `secretCommands.<op>` for the lane (secret-run.ts);
  *   `{ok, exitCode, stdout, stderr, truncated}` or a refusal. The token is checked before `op`; the output is never logged.
  * - `{kind: "toodo", key, token, op, id?, query?}`: a read-only Toodo read for the lane (toodo-lane-read.ts: op `get`
@@ -59,6 +59,8 @@ export type LaneSocketLanes = {
   readonly notice?: (key: string) => LaneNotice | undefined;
   /** Hands out secret values to a lane; absent on a runner that does not support them. */
   readonly secrets?: (key: string) => Promise<SecretGrant>;
+  /** Runner-owned authorization and generation (a fresh token hash on each launch). */
+  readonly secretLane?: (key: string) => { readonly tokenHash: string; readonly execAllowed: boolean } | undefined;
   /** Runs a configured secret command for a lane; absent on a runner that does not support them. */
   readonly secretRun?: (key: string, op: string) => Promise<SecretRunResult>;
   /** Reads Toodo for a lane, read-only; absent on a runner that does not support it. */
@@ -72,12 +74,13 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const str = (v: unknown): v is string => typeof v === "string";
 
 /** Serves the lane socket on `listener`; returns the unsubscribe function (the caller closes the listener). */
-export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publish: Publish, log: (line: string) => void): (() => void) =>
-  listener.onConnection((link: Transport) => {
+export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publish: Publish, log: (line: string) => void): (() => void) => {
+  const granted = new Map<string, { readonly tokenHash: string; readonly names: Set<string> }>();
+  return listener.onConnection((link: Transport) => {
     link.onLine((line) => {
       const reply = (body: object): void => {
         try { link.send(`${JSON.stringify(body)}\n`); }
-        catch (e) { log(`RUNNER_LANE_REPLY_FAILED ${e instanceof Error ? e.message : String(e)}`); }
+        catch { log("RUNNER_LANE_REPLY_FAILED"); }
       };
       const bad = (detail: string): void => { reply({ ok: false, code: "RUNNER_LANE_BAD_REQUEST", detail }); };
       let req: unknown;
@@ -130,14 +133,40 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
           reply({ ok: false, code: "RUNNER_LANE_AUTH_FAILED", detail: `not ${req.key}'s lane token` });
           return;
         }
+        if (req.exec !== undefined && req.exec !== true) { bad("secret exec must be true when supplied"); return; }
+        const exec = req.exec === true;
+        const key = req.key;
+        const record = lanes.secretLane?.(key);
+        const refuse = (): void => { reply({ ok: false, code: "RUNNER_SECRET_EXEC_REFUSED" }); };
+        if (exec && !record?.execAllowed) { refuse(); return; }
         if (!lanes.secrets) { reply({ ok: false, code: "RUNNER_SECRET_UNSUPPORTED", detail: "this runner does not hand out secrets" }); return; }
         const grant = lanes.secrets;
-        const key = req.key;
         // The values stay out of the log and the outbox; only the reply line carries them.
-        void Promise.resolve().then(() => grant(key)).then(
-          (result) => { reply(result.ok ? { ok: true, values: result.values } : { ok: false, code: result.code, detail: result.detail }); },
-          (error: unknown) => { reply({ ok: false, code: "RUNNER_SECRET_FAILED", detail: error instanceof Error ? error.message : String(error) }); },
-        );
+        void Promise.resolve().then(() => grant(key)).then((result) => {
+          const current = lanes.secretLane?.(key);
+          if (record?.tokenHash !== current?.tokenHash || (exec && !current?.execAllowed)) {
+            if (exec) refuse();
+            else reply({ ok: false, code: "RUNNER_LANE_AUTH_FAILED", detail: "the lane generation changed" });
+            return;
+          }
+          if (!result.ok) {
+            if (!exec) reply({ ok: false, code: result.code, detail: result.detail });
+            else if (result.code === "RUNNER_SECRET_FAILED") reply({ ok: false, code: "RUNNER_SECRET_EXEC_FAILED" });
+            else refuse();
+            return;
+          }
+          let history = granted.get(key);
+          if (current && history?.tokenHash !== current.tokenHash) {
+            history = { tokenHash: current.tokenHash, names: new Set() };
+            granted.set(key, history);
+          }
+          for (const name of Object.keys(result.values)) history?.names.add(name);
+          const revoked = [...(history?.names ?? [])].filter((name) => !Object.hasOwn(result.values, name));
+          reply({ ok: true, values: result.values, revoked });
+        }).catch(() => {
+          reply(exec ? { ok: false, code: "RUNNER_SECRET_EXEC_FAILED" }
+            : { ok: false, code: "RUNNER_SECRET_FAILED", detail: "the runner could not read the grant" });
+        });
         return;
       }
       if (isReportKind(req.kind) && !str(req.text)) { bad("needs key, token, a report kind and text"); return; }
@@ -168,3 +197,4 @@ export const serveLaneSocket = (listener: Listener, lanes: LaneSocketLanes, publ
       }
     });
   });
+};

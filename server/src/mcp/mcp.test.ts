@@ -736,3 +736,7 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
   expect(revoked.status).toBe(401);
   expect(revoked.headers.get("www-authenticate")).toContain('error="invalid_token"');
 });
+
+test("no MCP tool reads or changes Dori secrets: they stay on the web app's /api/dori/secrets", () => {
+  for (const tool of TOOL_LIST) expect(`${tool.name} ${tool.description}`).not.toMatch(/secret/i);
+});
