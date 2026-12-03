@@ -52,8 +52,8 @@ export interface DesktopServerStatus {
   readonly running: boolean;
   /** The installed server's version, or null when none is installed. */
   readonly version: string | null;
-  /** The service manager that runs the installed server, null when none is installed. */
-  readonly service: "systemd" | "launchd" | "process" | null;
+  /** The service manager that runs the installed server (`task`: the Windows logon task), null when none is installed. */
+  readonly service: "systemd" | "launchd" | "task" | "process" | null;
   /** On Linux with the systemd user service, whether it keeps running after logout; null elsewhere. */
   readonly linger: boolean | null;
 }

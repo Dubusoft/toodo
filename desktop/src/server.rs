@@ -1,8 +1,10 @@
 //! The local Toodo server the shell installs and updates. A release archive, bundled with the
 //! app or downloaded from GitHub, is verified and unpacked in a temporary directory, and its
-//! own `toodo init` copies it to ~/.local/lib/toodo and registers the per-user service
-//! (host/src/install.ts). The app never runs the server as its child: it only runs one-shot
-//! `toodo` commands.
+//! own `toodo init` copies it to the lib directory and registers the per-user service
+//! (host/src/install.ts): ~/.local/lib/toodo with a systemd or launchd service on Linux and
+//! macOS, %LOCALAPPDATA%\Programs\toodo with the logon task \toodo\toodo-server on Windows. Its
+//! install.json lies in toodo's config directory, ~/.config/toodo or %APPDATA%\toodo. The app
+//! never runs the server as its child: it only runs one-shot `toodo` commands.
 
 mod archive;
 mod linux_env;
@@ -10,6 +12,7 @@ mod version;
 
 use std::cmp::Ordering;
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -124,7 +127,8 @@ pub trait Host {
     fn init(&self, toodo: &Path) -> Result<(), ServerError>;
 }
 
-/// The real machine: GitHub over HTTPS and the per-user install of host/src/install.ts.
+/// The real machine: GitHub over HTTPS and the per-user install of host/src/install.ts (a
+/// systemd or launchd service, or the Windows logon task).
 pub struct System {
     agent: ureq::Agent,
 }
@@ -367,30 +371,81 @@ fn source_for(app: &AppHandle) -> ServerSource {
     }
 }
 
-/// `$HOME`, as host/src/install.ts reads it, else the OS's home directory.
-fn home() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .filter(|home| !home.is_empty())
+/// The non-empty value of the variable `name` from `var`, as a path.
+fn var_path(var: &impl Fn(&str) -> Option<OsString>, name: &str) -> Option<PathBuf> {
+    var(name)
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(env::home_dir)
+}
+
+/// HOME, else USERPROFILE (Windows sets no HOME), else `os_home` (`homeOf` of
+/// host/src/install.ts).
+fn home_from(
+    var: impl Fn(&str) -> Option<OsString>,
+    os_home: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    var_path(&var, "HOME")
+        .or_else(|| var_path(&var, "USERPROFILE"))
+        .or_else(os_home)
+}
+
+/// toodo's config directory, which holds install.json (`toodoConfigDir` of
+/// server/src/home/install-record.ts): %APPDATA%\toodo on Windows, else
+/// $XDG_CONFIG_HOME/toodo, each from `home` when the variable is missing.
+fn config_dir_from(
+    var: impl Fn(&str) -> Option<OsString>,
+    home: Option<&Path>,
+    windows: bool,
+) -> Option<PathBuf> {
+    let config = if windows {
+        var_path(&var, "APPDATA").or_else(|| home.map(|home| home.join("AppData").join("Roaming")))
+    } else {
+        var_path(&var, "XDG_CONFIG_HOME").or_else(|| home.map(|home| home.join(".config")))
+    }?;
+    Some(config.join("toodo"))
+}
+
+/// The lib directory `toodo init` copies the release to when install.json names none:
+/// %LOCALAPPDATA%\Programs\toodo on Windows (%LOCALAPPDATA% from `home` when it is missing),
+/// else ~/.local/lib/toodo.
+fn default_lib_from(
+    var: impl Fn(&str) -> Option<OsString>,
+    home: Option<&Path>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if windows {
+        let local = var_path(&var, "LOCALAPPDATA")
+            .or_else(|| home.map(|home| home.join("AppData").join("Local")))?;
+        Some(local.join("Programs").join("toodo"))
+    } else {
+        home.map(|home| home.join(".local").join("lib").join("toodo"))
+    }
+}
+
+/// The process environment as a variable lookup.
+fn process_var(name: &str) -> Option<OsString> {
+    env::var_os(name)
+}
+
+/// The user's home directory, as host/src/install.ts reads it.
+fn home() -> Option<PathBuf> {
+    home_from(process_var, env::home_dir)
 }
 
 /// `<config>/toodo/install.json`, which `toodo init` writes (`paths()` of host/src/install.ts).
 fn install_record() -> Option<PathBuf> {
-    let config = env::var_os("XDG_CONFIG_HOME")
-        .filter(|config| !config.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| home().map(|home| home.join(".config")))?;
-    Some(config.join("toodo").join("install.json"))
+    let config = config_dir_from(process_var, home().as_deref(), cfg!(windows))?;
+    Some(config.join("install.json"))
 }
 
-/// The installed `toodo`, in the `lib` that install.json names; None when it is not installed.
+/// The installed `toodo`, in the `lib` that install.json names, else in the default lib
+/// directory of this platform; None when it is not installed.
 fn installed_toodo() -> Option<PathBuf> {
     let text = fs::read_to_string(install_record()?).ok()?;
     let lib = serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .and_then(|install| install.get("lib")?.as_str().map(PathBuf::from))
-        .or_else(|| home().map(|home| home.join(".local").join("lib").join("toodo")))?;
+        .or_else(|| default_lib_from(process_var, home().as_deref(), cfg!(windows)))?;
     Some(lib.join("bin").join(EXE))
 }
 
@@ -401,18 +456,28 @@ fn installed_toodo() -> Option<PathBuf> {
 pub enum Service {
     Systemd,
     Launchd,
+    /// The Windows logon task \toodo\toodo-server.
+    Task,
     Process,
+}
+
+impl Service {
+    /// The service of an install.json `manager`; None for one this app does not know.
+    fn from_manager(manager: &str) -> Option<Self> {
+        match manager {
+            "systemd" => Some(Self::Systemd),
+            "launchd" => Some(Self::Launchd),
+            "task" => Some(Self::Task),
+            "process" => Some(Self::Process),
+            _ => None,
+        }
+    }
 }
 
 fn installed_service() -> Option<Service> {
     let text = fs::read_to_string(install_record()?).ok()?;
     let install = serde_json::from_str::<serde_json::Value>(&text).ok()?;
-    match install.get("manager")?.as_str()? {
-        "systemd" => Some(Service::Systemd),
-        "launchd" => Some(Service::Launchd),
-        "process" => Some(Service::Process),
-        _ => None,
-    }
+    Service::from_manager(install.get("manager")?.as_str()?)
 }
 
 fn command(program: &Path) -> Command {
@@ -1055,6 +1120,74 @@ mod tests {
         assert!(linger_enabled("Linger=yes\n"));
         assert!(!linger_enabled("Linger=no\n"));
         assert!(!linger_enabled(""));
+    }
+
+    /// A variable lookup over `vars`, standing in for the process environment.
+    fn vars(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let vars: HashMap<String, OsString> = vars
+            .iter()
+            .map(|(name, value)| (name.to_string(), OsString::from(value)))
+            .collect();
+        move |name| vars.get(name).cloned()
+    }
+
+    #[test]
+    fn home_is_home_else_userprofile_else_the_os_home() {
+        let os_home = || Some(PathBuf::from("/os"));
+        let both = vars(&[("HOME", "/h"), ("USERPROFILE", "C:\\Users\\a")]);
+        assert_eq!(home_from(both, os_home), Some(PathBuf::from("/h")));
+        let profile = vars(&[("HOME", ""), ("USERPROFILE", "C:\\Users\\a")]);
+        assert_eq!(home_from(profile, os_home), Some(PathBuf::from("C:\\Users\\a")));
+        assert_eq!(home_from(vars(&[]), os_home), Some(PathBuf::from("/os")));
+    }
+
+    #[test]
+    fn config_dir_is_appdata_on_windows_and_xdg_elsewhere() {
+        let home = Path::new("/h");
+        let set = vars(&[("APPDATA", "/roaming"), ("XDG_CONFIG_HOME", "/xdg")]);
+        let windows = config_dir_from(&set, Some(home), true);
+        assert_eq!(windows, Some(Path::new("/roaming").join("toodo")));
+        let unix = config_dir_from(&set, Some(home), false);
+        assert_eq!(unix, Some(Path::new("/xdg").join("toodo")));
+        let unset = vars(&[("APPDATA", "")]);
+        assert_eq!(
+            config_dir_from(&unset, Some(home), true),
+            Some(home.join("AppData").join("Roaming").join("toodo"))
+        );
+        assert_eq!(
+            config_dir_from(&unset, Some(home), false),
+            Some(home.join(".config").join("toodo"))
+        );
+        assert_eq!(config_dir_from(&unset, None, true), None);
+    }
+
+    #[test]
+    fn default_lib_is_local_programs_on_windows_and_local_lib_elsewhere() {
+        let home = Path::new("/h");
+        let set = vars(&[("LOCALAPPDATA", "/local")]);
+        assert_eq!(
+            default_lib_from(&set, Some(home), true),
+            Some(Path::new("/local").join("Programs").join("toodo"))
+        );
+        assert_eq!(
+            default_lib_from(vars(&[]), Some(home), true),
+            Some(home.join("AppData").join("Local").join("Programs").join("toodo"))
+        );
+        assert_eq!(
+            default_lib_from(&set, Some(home), false),
+            Some(home.join(".local").join("lib").join("toodo"))
+        );
+        assert_eq!(default_lib_from(vars(&[]), None, false), None);
+    }
+
+    #[test]
+    fn manager_names_its_service() {
+        assert_eq!(Service::from_manager("task"), Some(Service::Task));
+        assert_eq!(Service::from_manager("systemd"), Some(Service::Systemd));
+        assert_eq!(Service::from_manager("launchd"), Some(Service::Launchd));
+        assert_eq!(Service::from_manager("process"), Some(Service::Process));
+        assert_eq!(Service::from_manager("cron"), None);
+        assert_eq!(serde_json::to_value(Service::Task).unwrap(), "task");
     }
 
     #[test]
