@@ -1,0 +1,102 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createCapacitorPlatform } from "@/platform/capacitor";
+import { detectPlatformKind } from "@/platform/index";
+import { createTauriPlatform } from "@/platform/tauri";
+import { createWebPlatform, SECURE_KEY_PREFIX } from "@/platform/web";
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function fakeTauri() {
+  return { invoke: vi.fn(async () => undefined as never), transformCallback: vi.fn(() => 1) };
+}
+
+describe("detectPlatformKind", () => {
+  it("tells Tauri, a native Capacitor app, and a browser apart", () => {
+    expect(detectPlatformKind({ __TAURI_INTERNALS__: fakeTauri() } as unknown as Window)).toBe("tauri");
+    const native = { Capacitor: { isNativePlatform: () => true, Plugins: {} } } as unknown as Window;
+    expect(detectPlatformKind(native)).toBe("capacitor");
+    // Capacitor's web build defines the global in a browser too.
+    const browser = { Capacitor: { isNativePlatform: () => false, Plugins: {} } } as unknown as Window;
+    expect(detectPlatformKind(browser)).toBe("web");
+    expect(detectPlatformKind({} as Window)).toBe("web");
+  });
+});
+
+describe("web platform", () => {
+  afterEach(() => {
+    setVisibility("visible");
+    localStorage.clear();
+  });
+
+  it("resumes when the page is shown, until unsubscribed", () => {
+    const resumed = vi.fn();
+    const stop = createWebPlatform().onResume(resumed);
+
+    setVisibility("hidden");
+    setVisibility("visible");
+    stop();
+    setVisibility("hidden");
+    setVisibility("visible");
+
+    expect(resumed).toHaveBeenCalledOnce();
+  });
+
+  it("reports going offline and online, until unsubscribed", () => {
+    const network = vi.fn();
+    const stop = createWebPlatform().onNetwork(network);
+
+    dispatchEvent(new Event("offline"));
+    dispatchEvent(new Event("online"));
+    stop();
+    dispatchEvent(new Event("offline"));
+
+    expect(network.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it("keeps secrets under its own prefix", async () => {
+    const { secureStore } = createWebPlatform();
+
+    await secureStore.set("token", "secret");
+    expect(await secureStore.get("token")).toBe("secret");
+    expect(localStorage.getItem(`${SECURE_KEY_PREFIX}token`)).toBe("secret");
+
+    await secureStore.remove("token");
+    expect(await secureStore.get("token")).toBeNull();
+  });
+});
+
+describe("tauri platform", () => {
+  it("opens links through the opener plugin", async () => {
+    const internals = fakeTauri();
+
+    await createTauriPlatform(internals).openUrl("https://toodo.dev");
+
+    expect(internals.invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://toodo.dev" });
+  });
+});
+
+describe("capacitor platform", () => {
+  it("maps network status changes and removes its listener", async () => {
+    let listener: (status: { connected: boolean }) => void = () => {};
+    const remove = vi.fn(async () => {});
+    const Network = {
+      addListener: vi.fn(async (_event: string, cb: typeof listener) => {
+        listener = cb;
+        return { remove };
+      }),
+    };
+    const network = vi.fn();
+
+    const stop = createCapacitorPlatform({ Plugins: { Network } }).onNetwork(network);
+    listener({ connected: false });
+    listener({ connected: true });
+    stop();
+
+    expect(Network.addListener).toHaveBeenCalledWith("networkStatusChange", expect.any(Function));
+    expect(network.mock.calls).toEqual([[false], [true]]);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+});

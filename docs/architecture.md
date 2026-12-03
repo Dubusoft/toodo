@@ -553,6 +553,17 @@ or guessed by an agent.
   - Deleting a workspace or task archives it; only purging an archived one deletes its
     tasks, dependency edges, and status history.
 
+### Native shells
+
+The Tauri 2 desktop and Capacitor mobile apps load the same web build, bundled in the app and
+never fetched from a remote address. `npm run build:shell` builds it into `dist-web/` with
+relative asset URLs (`tauri://` and `capacitor://` origins have no server root). `src/platform/`
+detects the runtime (`window.__TAURI_INTERNALS__`, then `window.Capacitor.isNativePlatform()`,
+else web) and reaches the shell through those injected globals. Only the web registers the
+service worker and the install offer. The page's origin is the bundle, not a Toodo server, so
+the shell must build with `VITE_TOODO_RELAY` or otherwise provide the server
+(`src/web/server.ts`); `src/platform/server-compat.ts` checks the server's version.
+
 ## Decisions
 
 - Toodo tracks; it doesn't execute. Worktrees, branches, agents, pull requests, CI, and

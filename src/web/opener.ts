@@ -1,5 +1,6 @@
-/** Opens links in a new tab. */
+/** Opens links outside the app: a new tab in a browser, the system browser in a native shell. */
+import { platform } from "@/platform";
 
-export async function openUrl(url: string): Promise<void> {
-  window.open(url, "_blank", "noopener,noreferrer");
+export function openUrl(url: string): Promise<void> {
+  return platform.openUrl(url);
 }

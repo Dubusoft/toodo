@@ -1,0 +1,48 @@
+/** The browser: the PWA as it always behaved. */
+import type { Platform, Unsubscribe } from "@/platform/types";
+
+/** Prefix of the `localStorage` keys `secureStore` writes, apart from the app's other keys. */
+export const SECURE_KEY_PREFIX = "toodo-secure:";
+
+/** Calls `cb` when the page becomes visible (`visible`) or hidden. */
+export function onVisibility(visible: boolean, cb: () => void): Unsubscribe {
+  const listener = () => {
+    if ((document.visibilityState === "visible") === visible) cb();
+  };
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
+/** Calls `cb` on the browser's `online` and `offline` events. */
+export function onNetworkEvents(cb: (online: boolean) => void): Unsubscribe {
+  const online = () => cb(true);
+  const offline = () => cb(false);
+  addEventListener("online", online);
+  addEventListener("offline", offline);
+  return () => {
+    removeEventListener("online", online);
+    removeEventListener("offline", offline);
+  };
+}
+
+export function createWebPlatform(): Platform {
+  return {
+    kind: "web",
+    onResume: (cb) => onVisibility(true, cb),
+    onPause: (cb) => onVisibility(false, cb),
+    onNetwork: onNetworkEvents,
+    // A browser has no keychain: this keeps secrets where the rest of the app keeps its state.
+    secureStore: {
+      get: async (key) => localStorage.getItem(SECURE_KEY_PREFIX + key),
+      set: async (key, value) => localStorage.setItem(SECURE_KEY_PREFIX + key, value),
+      remove: async (key) => localStorage.removeItem(SECURE_KEY_PREFIX + key),
+    },
+    pushRegister: async () => ({ kind: "webpush" }),
+    openUrl: async (url) => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    },
+    // Scanning in a browser needs a camera view of its own; the web app offers none yet.
+    scanQr: async () => null,
+    server: null,
+  };
+}

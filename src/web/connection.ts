@@ -9,6 +9,7 @@
  * app reloads itself for it: the service worker loads pages from the network, so the reload
  * follows the proxy to its sign-in page, which returns to the app (see `signInAgain`).
  */
+import { platform } from "@/platform";
 import { activeServer } from "@/web/server";
 import type { Messages } from "@/locales/en";
 
@@ -207,14 +208,9 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   return response;
 }
 
-/** Checks the server when the browser goes offline, and probes again when it comes back or the page is shown. */
+/** Checks the server when the device goes offline, and probes again when it comes back or the app resumes. */
 export function watchConnection(): void {
-  addEventListener("offline", unreachable);
-  addEventListener("online", retryNow);
+  platform.onNetwork((online) => (online ? retryNow() : unreachable()));
   setInterval(() => void heartbeat(), HEARTBEAT_MS);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      retryNow();
-    }
-  });
+  platform.onResume(retryNow);
 }

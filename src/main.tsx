@@ -14,6 +14,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
 import { initPanelSizes } from "@/lib/panel-sizes";
 import { initTheme, useColorMode } from "@/lib/theme";
+import { platform } from "@/platform";
 import { watchActivity } from "@/web/activity";
 import { checkForNewBuild, watchBuild } from "@/web/build";
 import { watchConnection } from "@/web/connection";
@@ -61,7 +62,8 @@ function render(app: ReactNode) {
 function start() {
   // The app signs in to the server that serves it and follows it.
   // The browser may announce that it can install the app before the app has loaded.
-  watchInstallOffer();
+  // A native shell serves the app from its bundle and is not installed from the browser.
+  if (platform.kind === "web") watchInstallOffer();
   watchConnection();
   watchActivity();
   pauseQueriesWhileUnreachable();
@@ -84,8 +86,9 @@ function start() {
       onReconnect(sendChatOutbox);
       sendChatOutbox();
       saveQueries(queryClient, savedQueries);
-      // The service worker comes with the built app (see vite-pwa.ts), not the dev server.
-      if (import.meta.env.PROD && "serviceWorker" in navigator) {
+      // The service worker comes with the built app (see vite-pwa.ts), not the dev server,
+      // and not a native shell, which serves the files of its bundle.
+      if (platform.kind === "web" && import.meta.env.PROD && "serviceWorker" in navigator) {
         navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
           console.error("Toodo: could not register the service worker", error);
         });
