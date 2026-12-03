@@ -44,6 +44,15 @@ describe("redactSecrets patterns", () => {
     expect(out).not.toContain(token);
     expect(out).not.toContain("abc123");
   });
+  test("connect user codes pass while other code values and URL tokens are masked", () => {
+    const userCode = ["WDJB", "MJHT"].join("-");
+    const link = `Open https://toodo.dev/connect/?code=${userCode} to approve`;
+    expect(redactSecrets(link)).toBe(link);
+    expect(redactSecrets(`enroll-code=${userCode}`)).not.toContain(userCode);
+    for (const other of [body(5), `${userCode}${body(1)}`]) expect(redactSecrets(`code=${other}`)).not.toContain(other);
+    const token = "ghp_" + body(12);
+    expect(redactSecrets(`https://example.com/?token=${token}`)).not.toContain(token);
+  });
   test("ordinary text is untouched", () => {
     for (const text of ["token=5", "MAX_TOKENS=100", "sort_key list", "see src/token.ts", "state: key=value"]) expect(redactSecrets(text)).toBe(text);
   });
