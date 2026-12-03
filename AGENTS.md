@@ -233,7 +233,7 @@ Layout:
   see `docs/host.md`). `host/src/main.ts` serves the core of `server/src/main.ts`
   (`openCore`, on the same `TOODO_*` environment) on the main thread at `TOODO_LISTEN`
   (default `127.0.0.1:47616`) and runs the supervisor in a Worker
-  (`dori/skills/dori-mode/scripts/src/supervise-worker.ts`), which reads `~/.dori/env`
+  (`dori/skills/dori-mode/scripts/src/supervise-worker.ts`), which reads `~/.toodo/env`
   itself so the unit holds no secret; `host/src/supervisor.ts` keeps that Worker alive with
   a 30 second heartbeat watchdog, a restart backoff, and a breaker that stops restarting a
   Worker that keeps failing. `TOODO_SUPERVISOR=off` is safe mode (the core alone); `SIGHUP`
@@ -287,7 +287,7 @@ Layout:
   install it as a systemd user service, a launchd agent, or a background process; `uninstall` removes it again with
   the machine's toodo.dev sign-in, a Dori runner installed on it, and the runners its Dori installed on other machines
   (`host/src/machine-uninstall.ts`, over `dori runner remove`; with `--purge`,
-  the data and `~/.dori` too).
+  the data and the Toodo root too, plus a legacy or linked `~/.dori`).
   `scripts/package-release.sh` packages it with the web app as the release asset of a
   platform, and `scripts/install.sh` installs that asset (the `install.sh` of a release).
 - `scripts/package-npm.mjs`: stages `@dubusoft/toodo`, which fetches the release asset of

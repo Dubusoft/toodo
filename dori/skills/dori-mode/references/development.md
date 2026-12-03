@@ -49,4 +49,4 @@ Every module takes its HTTP, clock and timers as arguments. That's how the tests
 
 ## SKILL.md is a release artifact
 
-Every Dori loads SKILL.md, so treat each change to it as a release. Batch wording edits into one commit rather than a trickle of small ones. Keep deployment-specific values (hostnames, pane ids, tokens, owner names) out of it; they belong in `~/.dori/config.json` or memory.
+Every Dori loads SKILL.md, so treat each change to it as a release. Batch wording edits into one commit rather than a trickle of small ones. Keep deployment-specific values (hostnames, pane ids, tokens, owner names) out of it; they belong in `~/.toodo/config.json` or memory.

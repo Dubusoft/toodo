@@ -1,14 +1,14 @@
 # Secrets
 
-The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.dori/secrets`, and every lane gets every stored value in its environment when it starts. There's no allowlist and nobody is asked.
+The secret store is a plain sharing channel from the supervisor host to every lane. It lives on the supervisor host at `~/.toodo/secrets`, and every lane gets every stored value in its environment when it starts. There's no allowlist and nobody is asked.
 
 ## Storage
 
-Each secret is one file in `~/.dori/secrets` (mode 0700). Writes always produce `<NAME>.plain`, the raw value with mode 0600.
+Each secret is one file in `~/.toodo/secrets` (mode 0700). Writes always produce `<NAME>.plain`, the raw value with mode 0600.
 
 A legacy `<NAME>.cred` (ciphertext from `systemd-creds --user encrypt`, written by older versions) is still read, decrypted with `systemd-creds --user`, so existing entries keep working without a migration. Updating a `.cred` name writes `<NAME>.plain` and removes the `.cred`; when both files exist (an update stopped before the removal), the `.plain` value is the one read and listed.
 
-If the directory has any group or other permission bit set, every store command refuses with `SECRET_DIR_UNSAFE` and changes nothing. Fix it with `chmod 700 ~/.dori/secrets`.
+If the directory has any group or other permission bit set, every store command refuses with `SECRET_DIR_UNSAFE` and changes nothing. Fix it with `chmod 700 ~/.toodo/secrets`.
 
 A name matches `^[A-Z][A-Z0-9_]{0,63}$` (uppercase, digits, underscore, starting with a letter); anything else is `SECRET_NAME_INVALID`.
 
@@ -85,11 +85,11 @@ An op with no `secrets` is a host command: work the sandbox blocks, such as a sa
 
 ```json
 "secretCommands": {
-  "probe-sandbox": { "argv": ["/home/me/.dori/ops/probe-sandbox.sh"], "lanes": ["*"], "timeoutSec": 120 }
+  "probe-sandbox": { "argv": ["/home/me/.toodo/ops/probe-sandbox.sh"], "lanes": ["*"], "timeoutSec": 120 }
 }
 ```
 
-It still runs unsandboxed as the host user. Never register one that runs a file a lane can write; keep scripts under a path like `~/.dori/ops`.
+It still runs unsandboxed as the host user. Never register one that runs a file a lane can write; keep scripts under a path like `~/.toodo/ops`.
 
 ### Worker host commands
 
@@ -97,7 +97,7 @@ Work that has to happen on the worker a lane runs on (a Mac's keychain, a TestFl
 
 ```json
 "hostCommands": {
-  "probe-sandbox": { "argv": ["/Users/me/.dori/ops/probe-sandbox.sh"], "lanes": ["*"], "timeoutSec": 120 }
+  "probe-sandbox": { "argv": ["/Users/me/.toodo/ops/probe-sandbox.sh"], "lanes": ["*"], "timeoutSec": 120 }
 }
 ```
 
@@ -105,7 +105,7 @@ The shape is `secretCommands` without `secrets`: a worker op gets no store value
 
 ## Masking
 
-Stored values are registered with dori's output masking. The supervisor loads all of them at start and reloads when `~/.dori/secrets` changes (`SECRET_STORE_WATCH_FAILED` if that fails); runners load them at start and add each value they hand out. Values shorter than 8 characters aren't masked. Masking is a safety net: a transformed value (encoded, split) won't match.
+Stored values are registered with dori's output masking. The supervisor loads all of them at start and reloads when `~/.toodo/secrets` changes (`SECRET_STORE_WATCH_FAILED` if that fails); runners load them at start and add each value they hand out. Values shorter than 8 characters aren't masked. Masking is a safety net: a transformed value (encoded, split) won't match.
 
 ## Lane sandbox hiding
 
@@ -120,7 +120,7 @@ Both lane sandbox scripts hide the Toodo root's `secrets` (and its `env`, `state
 | `SECRET_MISSING` | `update`, `delete` or a read of a name that isn't stored. |
 | `SECRET_VALUE_EMPTY` | Empty value on `add` or `update`. |
 | `SECRET_DECRYPT_FAILED` | `systemd-creds --user` couldn't decrypt a legacy `.cred`. |
-| `SECRET_DIR_UNSAFE` | `~/.dori/secrets` has group or other permission bits. |
+| `SECRET_DIR_UNSAFE` | `~/.toodo/secrets` has group or other permission bits. |
 | `RUNNER_SECRET_UNSUPPORTED` | The runner doesn't hand out secrets, or the link to the supervisor isn't authenticated. |
 | `RUNNER_SECRET_OUTDATED` | The runner or the supervisor speaks a protocol older than 6. |
 | `RUNNER_SECRET_TIMEOUT` | No answer from the supervisor within 30 seconds (3660 for `dori secret run`). |

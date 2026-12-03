@@ -6,6 +6,7 @@ import {
   canonicalPath,
   laneSubtrees,
   LAYOUT_MARKER,
+  legacyHome,
   resolveToodoHome,
   RUNNER_DIR_SH,
   ToodoHomeRefused,
@@ -159,6 +160,27 @@ describe("toodoDataDir", () => {
     touch(join(home, ".toodo", LAYOUT_MARKER));
     expect(toodoDataDir(home, env({ XDG_DATA_HOME: join(home, "xdg") }))).toBe(join(home, ".toodo", "data"));
     expect(toodoDataDir(home, env({ TOODO_DATA_DIR: "/srv/toodo" }))).toBe("/srv/toodo");
+  });
+});
+
+describe("legacyHome", () => {
+  test("tells the root, a link into it, a directory of its own, and anything else apart", () => {
+    const legacy = join(home, ".dori");
+    mkdirSync(legacy);
+    expect(legacyHome(home, resolveToodoHome(home, env({})))).toEqual({ path: legacy, kind: "root" });
+    touch(join(home, ".toodo", LAYOUT_MARKER));
+    const root = resolveToodoHome(home, env({}));
+    expect(legacyHome(home, root)).toEqual({ path: legacy, kind: "own" });
+    rmSync(legacy, { recursive: true });
+    expect(legacyHome(home, root)).toBeNull();
+    symlinkSync(join(home, ".toodo"), legacy);
+    expect(legacyHome(home, root)).toEqual({ path: legacy, kind: "link" });
+    rmSync(legacy);
+    symlinkSync(join(home, "gone"), legacy);
+    expect(legacyHome(home, root)).toBeNull();
+    rmSync(legacy);
+    writeFileSync(legacy, "");
+    expect(legacyHome(home, root)).toBeNull();
   });
 });
 

@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve as resolvePath, sep, win32 } from "node:path";
-import { canonicalPath, laneSubtrees, resolveToodoHome, type ToodoRoot, type Variable } from "../../../../../../server/src/home/root.ts";
+import { laneSubtrees, legacyHome, resolveToodoHome, type ToodoRoot, type Variable } from "../../../../../../server/src/home/root.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { hostCommands as parseHostCommands, type SecretCommand } from "../config.ts";
 import { validateFileKey } from "../lane-file-contract.ts";
@@ -381,8 +381,8 @@ export type LaneRoot = { readonly root: ToodoRoot; readonly names: readonly stri
 /** The Toodo root of the user whose home directory is `home` (resolveToodoHome, which throws TOODO_HOME_REFUSED). */
 export const laneRoot = (home: string = homedir(), variable?: Variable): LaneRoot => {
   const root = resolveToodoHome(home, variable);
-  const legacy = join(home, ".dori");
-  const names = [root.root, root.real, ...(legacy !== root.root && canonicalPath(legacy) === root.real ? [legacy] : [])];
+  const legacy = legacyHome(home, root);
+  const names = [root.root, root.real, ...(legacy?.kind === "link" ? [legacy.path] : [])];
   return { root, names: [...new Set(names)] };
 };
 

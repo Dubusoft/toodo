@@ -1,15 +1,15 @@
 // What `toodo uninstall` takes off this machine beyond the files of the install (host/src/install.ts uninstall): its
 // toodo.dev registrations, the Dori runner another supervisor installed here, and any process of either still running.
 // - This machine's toodo.dev sign-in (remote-access.json in the data directory) and the toodo.dev link of a runner here
-//   (~/.dori/runner/relay/link.json, from `dori runner relay-link`) are each a machine on the owner's account page; each
+//   (runner/relay/link.json in the Toodo root, from `dori runner relay-link`) are each a machine on the owner's account page; each
 //   is signed out with its own machine token, so no server needs to run for it.
 // - A runner installed here as a worker of a supervisor (`dori runner install`, or a pasted enrollment from Settings >
 //   Machines & accounts > Add a computer) runs as the systemd user unit dori-runner.service, the launchd agent
 //   com.dori.runner, or in an hc terminal (`.dori/runner/bin/dori.js runner serve` from the home directory); it is stopped
-//   and removed with ~/.dori/runner, as `dori runner remove` does over ssh (dori/skills/dori-mode/scripts/src/runner/
+//   and removed with the Toodo root's runner/, as `dori runner remove` does over ssh (dori/skills/dori-mode/scripts/src/runner/
 //   remove.ts). hc's core and its autostart stay: hc stays, and stopping its core ends every terminal in it.
 // - The local runner of a Toodo install is the supervisor's child in Toodo's service and stops with it; its keys in
-//   ~/.dori/runner belong with Dori's state in ~/.dori, which only --purge deletes.
+//   the Toodo root's runner/ belong with Dori's state in that root, which only --purge deletes.
 // - Runners this machine's supervisor installed on other machines (their labels in Dori's state) are removed there with
 //   `dori runner remove --force` of the release, before it goes: over ssh as its service, or over this host's hc from
 //   its kept terminal (dori/skills/dori-mode/scripts/src/runner/remove.ts). One that cannot be reached is named with
@@ -17,7 +17,7 @@
 import { existsSync, readFileSync, readlinkSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { resolveToodoHome } from "../../server/src/home/root.ts";
+import { resolveToodoHome, RUNNER_DIR_PS1, RUNNER_DIR_SH, type Variable } from "../../server/src/home/root.ts";
 import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
 import type { Deps } from "./install.ts";
 
@@ -36,7 +36,7 @@ const LOCAL_RUNNER = "local";
 const STOP_TRIES = 50;
 
 /** `runner/` in the Toodo root of `home` (resolveToodoHome: ~/.dori/runner on an install from before the move). */
-export const runnerDir = (home: string): string => resolveToodoHome(home).runner;
+export const runnerDir = (home: string, variable?: Variable): string => resolveToodoHome(home, variable).runner;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -115,7 +115,7 @@ export const leftovers = async (d: Deps, home: string, lib: string): Promise<{ r
   for (const proc of await processes(d)) {
     if (proc.pid === process.pid) continue;
     if (proc.args.includes(`${lib}/`)) found.push(proc);
-    else if (proc.args.includes(`${join(runnerDir(home), WORKER_RUNNER)} runner serve`)) found.push(proc);
+    else if (proc.args.includes(`${join(runnerDir(home, (name) => d.env[name]), WORKER_RUNNER)} runner serve`)) found.push(proc);
     else if (WORKER_RUNNER_RELATIVE.test(proc.args) && homes.includes((await cwdOf(d, proc.pid)) ?? "")) found.push(proc);
   }
   return found;
@@ -145,13 +145,13 @@ export const stopLeftovers = async (d: Deps, home: string, lib: string): Promise
 
 /**
  * Stops and removes the worker runner of this machine, when one is installed: its unit or agent, its toodo.dev link,
- * and ~/.dori/runner. `unitDir` is the systemd user unit directory, `agentDir` ~/Library/LaunchAgents. Returns the
+ * and the Toodo root's runner/. `unitDir` is the systemd user unit directory, `agentDir` ~/Library/LaunchAgents. Returns the
  * paths removed and the lines to print for what could not be done.
  */
 export const removeWorkerRunner = async (d: Deps, home: string, unitDir: string, agentDir: string): Promise<{ removed: string[]; problems: string[] }> => {
   const removed: string[] = [];
   const problems: string[] = [];
-  const dir = runnerDir(home);
+  const dir = runnerDir(home, (name) => d.env[name]);
   const unit = join(unitDir, RUNNER_UNIT);
   const plist = join(agentDir, `${RUNNER_LAUNCHD_LABEL}.plist`);
   if (![unit, plist, join(dir, WORKER_RUNNER)].some((path) => existsSync(path))) return { removed, problems };
@@ -220,11 +220,11 @@ export type DoriCommand = { readonly bun: string; readonly path: string; readonl
 
 /** What is left of the runner `label` that could not be removed, why, and the commands that take it off on its machine. */
 const leftBehind = (label: string, why: string): string => [
-  `toodo: the Dori runner on ${label} was not removed (${why}). Left there: its service (dori-runner.service, the launchd agent com.dori.runner, or the scheduled task \\dori\\dori-runner) or its hc terminal ${label}/dori-runner, ~/.dori/runner with its keys, and its toodo.dev link. To take it off on ${label}:`,
-  "  Linux:   systemctl --user disable --now dori-runner.service; rm -f ~/.config/systemd/user/dori-runner.service; rm -rf ~/.dori/runner",
-  "  macOS:   launchctl bootout gui/$(id -u)/com.dori.runner; rm -f ~/Library/LaunchAgents/com.dori.runner.plist; rm -rf ~/.dori/runner",
-  "  Windows: Unregister-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Confirm:$false; Remove-Item -Recurse -Force \"$env:USERPROFILE\\.dori\\runner\"",
-  `  hc:      hc kill ${label}/dori-runner on this machine (or stop its .dori/runner/bin/dori.js runner serve there), then rm -rf ~/.dori/runner there`,
+  `toodo: the Dori runner on ${label} was not removed (${why}). Left there: its service (dori-runner.service, the launchd agent com.dori.runner, or the scheduled task \\dori\\dori-runner) or its hc terminal ${label}/dori-runner, the Toodo root's runner/ with its keys, and its toodo.dev link. To take it off on ${label}:`,
+  `  Linux:   systemctl --user disable --now dori-runner.service; rm -f ~/.config/systemd/user/dori-runner.service; ${RUNNER_DIR_SH}; rm -rf "$R"`,
+  `  macOS:   launchctl bootout gui/$(id -u)/com.dori.runner; rm -f ~/Library/LaunchAgents/com.dori.runner.plist; ${RUNNER_DIR_SH}; rm -rf "$R"`,
+  `  Windows: Unregister-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Confirm:$false; ${RUNNER_DIR_PS1}; Remove-Item -Recurse -Force $R`,
+  `  hc:      hc kill ${label}/dori-runner on this machine (or stop its runner/bin/dori.js runner serve there), then there: ${RUNNER_DIR_SH}; rm -rf "$R"`,
   "  A runner linked to toodo.dev stays on the account page until it is removed there.",
 ].join("\n");
 

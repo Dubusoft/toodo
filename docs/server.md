@@ -120,7 +120,7 @@ machine's registrations off with it:
   with Settings > Machines & accounts or `dori runner install`. It runs as the systemd user
   unit `dori-runner.service`, the launchd agent `com.dori.runner`, or a process in an hc
   terminal. The command stops it and removes the unit or agent, signs the runner's link out
-  of toodo.dev, and deletes `~/.dori/runner`. The supervisor that added this machine still
+  of toodo.dev, and deletes the runner dir (`~/.toodo/runner`). The supervisor that added this machine still
   lists it until it is removed there.
 - **Dori's runners on other machines.** Each is removed there too, as
   [Runners on other machines](#runners-on-other-machines) describes.
@@ -130,13 +130,14 @@ machine's registrations off with it:
 
 The local runner of a Toodo install runs inside its service and stops with it. The data
 directory, its record in `~/.config/toodo/data-dir`, and Dori's settings and state in
-`~/.dori` (with the local runner's keys and the records of runners on other machines) stay,
+the Toodo root `~/.toodo` (with the local runner's keys and the records of runners on other machines) stay,
 so a later `toodo init` picks them up again. hc, its autostart, and omo stay too, as other
 programs may use them. Installed with npm, the `toodo` command itself stays: `npm uninstall
 -g @dubusoft/toodo` removes it.
 
 `toodo uninstall --purge` also deletes the data directory (only when it holds a Toodo
-database), its record, `~/.dori`, and Dori's `dori-failure-notify@.service`. It asks first, or takes `--yes` instead (without a
+database), its record, the Toodo root (its real directory when the root is a link) plus `~/.dori` when it
+is a link into the root or a legacy directory left beside it, and Dori's `dori-failure-notify@.service`. It asks first, or takes `--yes` instead (without a
 terminal it refuses unless given `--yes`), and saves a copy of the database in the
 temporary directory before it deletes anything, printing its path; move the copy to keep
 it. When no copy can be written, the data stays and it exits `1`.
@@ -148,7 +149,8 @@ before Dori itself goes. For each one it runs `dori runner remove --force <label
 for a runner installed over ssh (the systemd unit, the launchd agent, or the Windows logon
 task), or over this machine's hc for one installed over hc (it closes the hc terminal
 `<label>/dori-runner`). Either way it stops any runner process left there, signs the
-runner's toodo.dev link out, and deletes `~/.dori/runner` there. Lanes still open on that
+runner's toodo.dev link out, and deletes the runner dir resolved there (`~/.toodo/runner`, or `~/.toodo/runner` on a runner still
+on the legacy root). Lanes still open on that
 runner do not stop it.
 
 A machine that cannot be reached (offline, or a runner added with a pasted command or over
@@ -161,10 +163,10 @@ off later, run the following on that machine:
 - **macOS:** `launchctl bootout gui/$(id -u)/com.dori.runner && rm
   ~/Library/LaunchAgents/com.dori.runner.plist`
 - **Windows (PowerShell):** `Unregister-ScheduledTask -TaskPath '\dori\' -TaskName
-  'dori-runner' -Confirm:$false; Remove-Item -Recurse -Force "$env:USERPROFILE\.dori\runner"`
+  'dori-runner' -Confirm:$false; Remove-Item -Recurse -Force "$env:USERPROFILE\.toodo\runner"`
 - **Added over hc:** `hc kill <label>/dori-runner` on this machine (hc stays installed), or
-  stop its `.dori/runner/bin/dori.js runner serve` process there, then `rm -rf ~/.dori/runner`
-  there.
+  stop its `.toodo/runner/bin/dori.js runner serve` process there, then `rm -rf ~/.toodo/runner`
+  there (`~/.dori/runner` on a runner still on the legacy root).
 
 On this machine, `hc machine rm <label>` forgets a machine that was added over hc. A runner
 linked to toodo.dev stays on the account page until it is removed there.
@@ -225,7 +227,7 @@ out. Setting Dori up needs git and:
   `host/src/dori-install.ts` pins, unless that version or a newer one is there;
 - installs Dori's dependencies in `~/.local/lib/toodo/dori-src`, writes the `dori`
   command into `~/.local/bin`, links the skill into `~/.agents/skills/dori-mode`, and runs
-  `dori setup --yes` (`~/.dori/config.json`);
+  `dori setup --yes` (`~/.toodo/config.json`);
 - adds this server's `/mcp` with its MCP token to omo's `~/.omo/agent/mcp.json` as
   `toodo`, so the Dori lead and its lanes reach Toodo with no setup of their own;
 - runs the service with `DORI_BUN` and a `PATH` that has those tools, and the host starts
@@ -244,7 +246,7 @@ moves to an older version. The supervisor updates a release by itself: every 5 m
 it asks npm for the newest version of the release's channel (`dev` for a `-dev` version,
 else `latest`), and when it is newer runs that `dori update` outside the service (the
 systemd user unit `dori-auto-update` on Linux, the launchd job of that label on macOS,
-logging to `~/.dori/state/auto-update.log`), whatever lanes are open. The lead gets
+logging to `~/.toodo/state/auto-update.log`), whatever lanes are open. The lead gets
 `AUTO_UPDATE_DONE` or `AUTO_UPDATE_FAILED`; a version that failed is not tried again
 until a newer one is published.
 

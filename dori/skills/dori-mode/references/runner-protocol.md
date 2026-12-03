@@ -250,7 +250,7 @@ or validate keeps the last good policy: `RUNNER_CONFIG_INVALID <why>` (state `in
 | `grants` | named path grants a sandboxed lane gets only when its launch asks for them by name (`dori launch --grant NAME`, `lane.start.grants`): `{"<name>": {"write": [dirs], "read": [dirs]}}`, absolute or `~/...`; see [Path grants](#path-grants) | none |
 
 A `lane.start` without `cwd` (`dori launch --machine M` with no `--cwd`) starts in its own directory `<runnerDir>/lanes/<key>`
-(`~/.toodo/runner/lanes/<key>`, `%USERPROFILE%\.dori\runner\lanes\<key>` on Windows). The runner fills it before the
+(`~/.toodo/runner/lanes/<key>`, `%USERPROFILE%\.toodo\runner\lanes\<key>` on Windows). The runner fills it before the
 `allowedRoots` check, creates it (0700) when the start runs, and the `lane.start` result reports it as `cwd`. The
 runner creates `<runnerDir>/lanes` at start and always admits it as an allowed root (unless a listed root already holds
 it); the runner-directory safety check audits each `lanes/<key>` directory itself but not what the lane puts in it.
@@ -275,11 +275,11 @@ The owner keeps a named table of narrow paths in runner-config.json `grants`; th
 (`dori launch --grant NAME`, repeatable) and never edits the table. A grant's `write` directories reach the lane
 sandbox as `LANE_SANDBOX_RW` (read-write) and its `read` directories as `LANE_SANDBOX_RO` (read-only, bound before every
 read-write path, so a cwd under one stays writable); the wrapper takes only these two lists. Both wrappers apply
-`~/.dori/lane-sandbox-hide` after every grant, so a hidden path stays hidden whatever a grant names. A lane without
+`~/.toodo/lane-sandbox-hide` after every grant, so a hidden path stays hidden whatever a grant names. A lane without
 `--grant` gets neither list, as before.
 
 The table may not name, and parsing refuses (`RUNNER_CONFIG_INVALID`): a relative path or one holding `:`; `/`, the home
-directory or anything above it; anything that holds or lies under `~/.dori`, `~/.config` or the user runtime directory
+directory or anything above it; anything that holds or lies under `~/.toodo`, a legacy `~/.dori`, `~/.config` or the user runtime directory
 (`/run/user`, `XDG_RUNTIME_DIR`: the D-Bus session bus and the systemd user manager); `/data` or `~/work`, which hold
 the compatibility symlinks of the Toodo root move, or anything above them (a path below them is fine). At each start and relaunch the
 runner resolves every granted path (`realpath`) and checks the real form again, and refuses a write grant that is a git
@@ -309,7 +309,7 @@ A refusal is `RUNNER_CMD_REJECTED <rule>` with one of these rules: a schema rule
 `unknown-field` or `unknown-type`), `agent-profile`, `cwd-missing` (the path does not resolve), `cwd-outside-roots`
 (compared by path segment after resolving symlinks on both sides, so `/data/repos-evil` is not under `/data/repos`),
 `sandbox-required`, `sandbox-unavailable` (the `sandboxCheck` failed; it arrives inside a `RUNNER_CMD_FAILED` detail), `command-not-argv` (a `job.run` command that is not an array of strings), `jobs-denied`,
-`grant-unknown` (a `grants` name the table lacks), `grant-unsandboxed` (grants on a start with `sandbox: false`), `grant-path` (a granted path refused at start, see [Path grants](#path-grants)) or `write-target` (a `lane.start` whose cwd or effective worktree root, both bound read-write for the lane, is or holds `/data`, `~/work` or `~/.dori`, as written or resolved).
+`grant-unknown` (a `grants` name the table lacks), `grant-unsandboxed` (grants on a start with `sandbox: false`), `grant-path` (a granted path refused at start, see [Path grants](#path-grants)) or `write-target` (a `lane.start` whose cwd or effective worktree root, both bound read-write for the lane, is or holds `/data`, `~/work`, `~/.toodo` or a legacy `~/.dori`, as written or resolved).
 Parsing refuses (`RUNNER_CONFIG_INVALID`) a `reposRoot` or effective worktree root that is or holds one of them too; `allowedRoots` binds nothing and is not judged.
 `guard.kill` accepts only lane keys. Every `cwd` (`lane.start`, `lane.adopt`, `job.run`, `wait.check`) and
 `lane.git.root` is checked the same way: absolute, resolving, under `allowedRoots`.
@@ -510,7 +510,7 @@ There's no peer credential check on the socket. Bun's unix sockets don't expose 
 The 0700 `sock/` directory keeps other users out, and the signed handshake keeps another process of the same user
 from posing as the supervisor or the runner.
 
-On Windows the runner dir is `%USERPROFILE%\.dori\runner` and the same walk checks DACLs instead of modes. Each
+On Windows the runner dir is `%USERPROFILE%\.toodo\runner` and the same walk checks DACLs instead of modes. Each
 entry's owner must be the runner user's SID. Allow ACEs may name only that user, SYSTEM, Administrators, and
 CREATOR OWNER when it's inherit-only; anything else gives `RUNNER_DIR_UNSAFE <path> acl allow=<sid>`. A wrong owner
 gives `owner owner=<sid>`. The runner dir itself must be protected (inheritance off), or it fails with
@@ -619,12 +619,12 @@ Prerequisites:
 
 Each pass uploads the script with scp to `%USERPROFILE%\.dori-runner-install-<hex>.ps1`, then runs a short
 `powershell -EncodedCommand` over ssh with empty stdin that reads the file, deletes it (it holds the one-time
-enrollment code) and runs it as a scriptblock. Progress goes to `%USERPROFILE%\.dori\runner-install.log`. An ssh
+enrollment code) and runs it as a scriptblock. Progress goes to `%USERPROFILE%\.toodo\runner-install.log`. An ssh
 step times out after 600 s, and its `RUNNER_INSTALL_UNREACHABLE` detail points at that log. A failed scp is
 `RUNNER_INSTALL_UNREACHABLE` (ssh-style failure or timeout) or `RUNNER_INSTALL_FAILED` (`scp: ...`). The enrollment
 code and fingerprint reach `runner serve --enroll-only` through stdin, never an argv. The script then:
 
-1. Locks `%USERPROFILE%\.dori\runner` with `icacls` (inheritance removed, full control for the user, SYSTEM and
+1. Locks `%USERPROFILE%\.toodo\runner` with `icacls` (inheritance removed, full control for the user, SYSTEM and
    Administrators, owner set to the user) and creates `bin`, `bun`, `logs` and `evidence`.
 2. Installs a pinned Bun (1.4.4) into `bun\<version>\bun.exe`, checked by SHA-256, trying the x64 build first and
    the baseline build second. `bin\bun.txt` names the one in use. If neither runs, it exits 3.
@@ -749,7 +749,7 @@ a day.
 
 Age is the newest of mtime, ctime and atime, as systemd-tmpfiles counts it. The sweep never removes: an open lane's
 sandbox dir, cwd, session dir or memory agent; the lead's memory agent; any git checkout (a directory holding `.git`);
-`~/.dori/secrets` and `~/.secrets`; anything a process holds open or runs in (Linux `/proc`, macOS `lsof`; Windows
+`~/.toodo/secrets`, the legacy `~/.dori/secrets` and `~/.secrets`; anything a process holds open or runs in (Linux `/proc`, macOS `lsof`; Windows
 refuses to delete an open file); sockets, FIFOs, symlinks, lock files and other users' files; temp entries of live
 sessions (`tmux-*`, `senpi-*`, `.X11-unix`, `*.sock`, `*.lock` and the rest of `TEMP_EXCLUDES`); and any root
 that is the home dir, above it, or a secret store. When the in-use listing fails, that day's sweep skips the deleting
@@ -1027,7 +1027,7 @@ other command exits 2 with `DORI_CLI_UNSUPPORTED_ON_RUNNER <cmd>`. A report goes
 with the lane's token. The socket has a directory of its own so the Linux lane sandbox can bind the directory rather
 than the socket file: a restarted runner binds a new socket at the same path, and a lane started before the restart
 reaches it. The runner refuses a token that is not that key's own (`RUNNER_LANE_AUTH_FAILED`) and puts an
-accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.dori/heavy/slot.N`, the same slots
+accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.toodo/heavy/slot.N`, the same slots
 the supervisor's scheduled heavy jobs use, so there's one heavy count per machine.
 
 **Secrets.** The lane socket also takes `secret`: `{"kind": "secret", "key": "<key>", "token": "<token>"}`,
