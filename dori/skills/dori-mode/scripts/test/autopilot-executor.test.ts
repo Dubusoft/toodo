@@ -644,11 +644,16 @@ test("a review before any reservation does not use up the attempt; the next tick
   expect(again.calls.admit).toBe(1);
 });
 
-test("a review after the reservation still uses up the attempt and is not run again", async () => {
+test("a review after the reservation uses up the attempt; the changed task runs again as attempt 2 only once it reads planned", async () => {
   const h = harness(); h.changeOnStart();
   expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
-  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
+  // The contract change releases attempt 1, but the started task is still in progress: the reservation refuses it.
+  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "refused", laneKey: "ap-12-2" });
   expect([h.calls.start, h.calls.launch]).toEqual([1, 0]);
+  const again = harness(task({ description: "Changed scope" }), 2);
+  expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
+  expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])).toEqual([["1", "failed"], ["2", "verified"]]);
+  expect(ledgerRows(store).some((op) => op.action === "autopilot-rearm")).toBe(false);
 });
 
 test("a failed execution the owner paused stays done; once a wait set after the pause ends, the next tick runs attempt 2 without a re-arm", async () => {

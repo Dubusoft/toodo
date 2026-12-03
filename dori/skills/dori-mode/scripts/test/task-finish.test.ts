@@ -55,6 +55,11 @@ const fakeToodo = (task: Task, refuseFollowUp = false) => {
         task.notes.push({ kind: "blocker", body: String(a.note) });
         return ok(rpc.id, task);
       }
+      if (name === "pause_task") {
+        if (task.status !== "in_progress" && task.status !== "in_review") return refuse(rpc.id, "invalidTransition");
+        task.status = "planned";
+        return ok(rpc.id, task);
+      }
       // The task's chat thread, for a fact line posted there on close.
       if (name === "list_threads") return ok(rpc.id, [{ id: 7, taskId: task.id, status: "open" }]);
       if (name === "reply_in_chat") return refuseFollowUp ? refuse(rpc.id, "chatUnavailable")
@@ -440,7 +445,7 @@ test("an autopilot lane that claims with no PR and no not-adopted conclusion is 
   expect(task.status).toBe("in_progress");
 });
 
-test("a cancelled autopilot lane gets its blocker recorded once and its failure line says so", async () => {
+test("a cancelled autopilot lane gets its blocker recorded and its task paused once, and its failure line says so", async () => {
   reserveAutopilot();
   const task = inProgress([manual(1)]);
   const toodo = fakeToodo(task);
@@ -449,9 +454,11 @@ test("a cancelled autopilot lane gets its blocker recorded once and its failure 
   await at(T0).registry.write({ ...apLane, pane: undefined, runner: "local" });
   const r = await closeLane({ ...at(T0), blockTask }, { ...apLane, pane: undefined, runner: "local" }, "cancelled", { cancelled: { reason: "start failed" } });
   const failed = r.lines.filter((l) => l.startsWith("AUTOPILOT_"));
-  expect(failed).toEqual(["AUTOPILOT_LANE_FAILED #951 lane=ap-951-1 attempt=1 cancelled: start failed toodo=blocked: blocker recorded on toodo task #951; tell the owner; autopilot does not launch it again"]);
+  expect(failed).toEqual(["AUTOPILOT_LANE_FAILED #951 lane=ap-951-1 attempt=1 cancelled: start failed toodo=blocked: blocker recorded on toodo task #951; task paused; tell the owner; autopilot retries it once the task's description, refs or criteria change (up to 3 attempts since the last re-arm)"]);
   expect(eventClass(failed[0] ?? "")).toBe("lead-urgent");
-  expect(task.notes).toEqual([{ kind: "blocker", body: "Autopilot lane ap-951-1 ended without finishing this task: #951 lane=ap-951-1 attempt=1 cancelled: start failed. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it." }]);
+  expect(task.notes).toEqual([{ kind: "blocker", body: "Autopilot lane ap-951-1 ended without finishing this task: #951 lane=ap-951-1 attempt=1 cancelled: start failed. Autopilot retries it by itself once this task's description, refs or criteria change (up to 3 attempts since the last re-arm); otherwise the owner decides whether to fix, drop or retry it." }]);
+  expect(task.status).toBe("planned");
+  expect(toodo.calls.filter((c) => c.name === "pause_task").map((c) => c.args)).toEqual([{ id: 951, reason: "autopilot lane ap-951-1 was cancelled" }]);
   expect(attemptData()).toMatchObject({ outcome: "failed", toodo: "blocked" });
   const calls = toodo.calls.length;
   expect((await closeLane({ ...at(T0 + MIN), blockTask }, apLane, "again")).lines).toEqual(["CLOSED ap-951-1 already closed"]);

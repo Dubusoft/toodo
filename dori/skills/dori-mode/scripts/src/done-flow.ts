@@ -403,7 +403,7 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
 
 /**
  * A close that settled an autopilot attempt failed (AUTOPILOT_LANE_FAILED): the attempt's task gets a blocker note
- * (deps.blockTask, read back) and the line says what was recorded. Marked on the attempt once, so a resumed close never
+ * (deps.blockTask, read back) and is paused back to planned, and the line says what was recorded. Marked on the attempt once, so a resumed close never
  * writes it again. The Toodo write runs outside the operation store.
  */
 const blockFailedAttempt = async (deps: FlowDeps, lane: Lane, result: { readonly closed: boolean; readonly lines: string[] }): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
@@ -419,7 +419,7 @@ const blockFailedAttempt = async (deps: FlowDeps, lane: Lane, result: { readonly
     unmarked = await withOperations(deps, async (store) => { const op = laneAttempt(store, lane.key); return op !== undefined && toodoMarkOf(op) === undefined; });
   } catch (e) { return told(`blocker not recorded: ${failure(e)}`); }
   if (!unmarked) return result;
-  const said = await deps.blockTask(lane, task, line.slice(LANE_FAILED_EVENT.length + 1).replace(/: tell the owner;.*$/, ""));
+  const said = await deps.blockTask(lane, task, line.slice(LANE_FAILED_EVENT.length + 1).replace(/: tell the owner;.*$/, ""), true);
   try {
     await withOperations(deps, async (store) => markLaneToodo(store, deps.clock.now(), lane.key, said.startsWith("blocker recorded") ? "blocked" : "failed"));
   } catch (e) { return told(`${said}; attempt not marked: ${failure(e)}`); }

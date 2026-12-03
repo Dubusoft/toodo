@@ -353,8 +353,9 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
     const release = await deps.lock();
     let row: Operation | undefined;
     try {
-      // Sequences and attempts the owner covered (a re-arm, or a pause and a wait that ended since) are the owner's to
-      // forget; the next one is attempt through + 1. The task is read only when an attempt is left to cover.
+      // Sequences and attempts that are covered (a re-arm, a pause and a wait that ended since, or a failed attempt whose
+      // task's contract changed since; autopilot.ts ledgerState) are forgotten; the next one is attempt through + 1. The
+      // task is read only when an attempt is left to cover.
       const ledger = ledgerRows(deps.store);
       const executions = deps.store.list({ lane: `toodo:${taskId}` }).filter((op) => op.action === EXECUTE);
       const running = executions.find((op) => ["planned", "attempted"].includes(op.state) && Number(op.target) > rearmedThrough(ledger, taskId));

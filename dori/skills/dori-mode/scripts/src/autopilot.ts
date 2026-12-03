@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
 import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
@@ -11,7 +13,8 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  *
  * Rows:
  * - launch attempt (written by `dori autopilot launch`): lane `toodo:<taskId>`, action `autopilot-launch`, target
- *   `<attempt number>`, data `{ laneKey }`; planned while reserved, then verified, failed or ambiguous. When its lane
+ *   `<attempt number>`, data `{ laneKey, machine?, fingerprint }` (fingerprint: taskFingerprint of the task as reserved;
+ *   absent on rows written before it was recorded); planned while reserved, then verified, failed or ambiguous. When its lane
  *   closes, settleLaneOutcome adds `outcome` to the data: `done` (state verified) or `failed` (state failed). After the
  *   close the supervisor's Toodo follow-up adds `toodo` (markLaneToodo): what it recorded on the task, written once.
  * - re-arm (written by `dori autopilot rearm` on the owner's word): lane `toodo:<taskId>`, action `autopilot-rearm`,
@@ -19,6 +22,9 @@ import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
  *   the task, so its next launch is attempt n+1.
  * The owner's word also reaches the predicate through the Toodo task itself (ownerSignal): a task paused after its latest
  * attempt holds, and once a wait set after that pause ends, the attempt counts as covered without a re-arm row.
+ * A failed attempt is also covered once the task's contract changed since its reservation (its description, refs other
+ * than `lane:` or criteria no longer match the row's fingerprint), up to AUTO_RETRY_LIMIT attempts since the owner's last
+ * re-arm: the cause of the failure was fixed, so autopilot retries it by itself.
  */
 
 export { LAUNCH_ACTION, REARM_ACTION };
@@ -122,6 +128,21 @@ export const parseAutopilotConfig = (raw: unknown, warn: (line: string) => void 
 // Ledger
 
 /**
+ * The task's contract as a short stable hash: its trimmed description, its refs sorted without the `lane:` refs
+ * start_task adds, and its criteria in order as [kind, text, target]. A failed attempt whose task no longer matches the
+ * fingerprint recorded at its reservation is retried (ledgerState).
+ */
+export const taskFingerprint = (task: ToodoTask): string =>
+  createHash("sha256").update(JSON.stringify([
+    task.description.trim(),
+    [...task.refs].filter((ref) => !ref.startsWith("lane:")).sort(),
+    task.criteria.map((c) => [c.kind, c.text, c.target ?? null]),
+  ])).digest("hex").slice(0, 16);
+
+/** Attempts since the owner's last re-arm after which a changed contract no longer releases a failed attempt by itself. */
+export const AUTO_RETRY_LIMIT = 3;
+
+/**
  * What the owner did to a task after its latest attempt (`attemptAt`, ms), as Toodo shows it: `paused` when the task was
  * paused (or reopened) back to planned since then and no wait was set after that pause, `waiting` while a wait set after
  * the pause runs, `released` once that wait has ended (its next launch runs again); undefined when it was not paused since.
@@ -138,11 +159,14 @@ export const ownerSignal = (task: ToodoTask, attemptAt: number): OwnerSignal | u
  * `through` is the highest attempt number the owner covered: by a re-arm, or the latest attempt once ownerSignal
  * released it. `attempts` and `ambiguous` count only the attempts above it; `live` counts every attempt; `last` is the
  * highest attempt number taken or covered (0: none), so the next attempt is `last + 1`. `signal` is ownerSignal against
- * the latest attempt above the re-arm, present only when the task was given and it has one.
+ * the latest attempt above the re-arm, present only when the task was given and it has one. `changed` is set when that
+ * latest attempt failed and the task's contract changed since its reservation, so it counts as covered (`through` is
+ * its number); `retryLimit` when the contract changed but AUTO_RETRY_LIMIT attempts were taken since the last re-arm,
+ * so it stays uncovered.
  */
 export type LedgerState = {
   readonly attempts: number; readonly last: number; readonly through: number; readonly ambiguous: boolean; readonly live: boolean;
-  readonly signal?: OwnerSignal;
+  readonly signal?: OwnerSignal; readonly changed?: true; readonly retryLimit?: true;
 };
 
 /** Every ledger row in the store: launch attempts and re-arms. */
@@ -179,6 +203,14 @@ const rowLive = (op: Operation, openLanes: ReadonlySet<string>): boolean => {
   if (op.state !== "verified") return false;
   const key = laneKeyOf(op);
   return key !== undefined && openLanes.has(key);
+};
+
+/** The task fingerprint recorded at a launch attempt's reservation (`data.fingerprint`), else undefined (a row written before it was recorded). */
+export const fingerprintOf = (op: Operation): string | undefined => {
+  try {
+    const data = JSON.parse(op.data ?? "") as unknown;
+    return isRecord(data) && typeof data.fingerprint === "string" ? data.fingerprint : undefined;
+  } catch { return undefined; }
 };
 
 /** The machine a launch attempt was reserved on (`data.machine`), else undefined (a row written before it was recorded). */
@@ -245,9 +277,9 @@ export const settledDoneOutcome = (store: OperationStore, laneKey: string): stri
  * Settles the launch attempt whose lane `laneKey` just closed, once. A close with `failed` set (cancelled: the lane did
  * not start, was given up, or its Done can never hold) settles the row `failed`; any other close (every Done signal held,
  * its PR merged) marks it done. Returns the line for the lead, or undefined when no launch attempt names the lane (not an
- * autopilot lane), the row already has an outcome, or the launch itself was settled failed or ambiguous. Nothing is
- * relaunched: the predicate refuses the task `already-attempted` from now on, until the owner covers the attempt (a re-arm,
- * or a pause and then a wait that ends).
+ * autopilot lane), the row already has an outcome, or the launch itself was settled failed or ambiguous. A failed task
+ * is not relaunched as it is: the predicate holds or refuses it until the owner covers the attempt (a re-arm, or a pause
+ * and then a wait that ends) or its contract changes (ledgerState `changed`, up to AUTO_RETRY_LIMIT attempts).
  */
 export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string): string | undefined => {
   const op = ledgerRows(store).find((row) => laneKeyOf(row) === laneKey);
@@ -261,7 +293,7 @@ export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: s
   const why = redactSecrets(failed.replace(/\s+/g, " ").trim()).slice(0, 200);
   const head = `#${taskId} lane=${laneKey} attempt=${op.target}`;
   store.put({ ...op, state: "failed", detail: `lane ${laneKey} closed without finishing${why ? `: ${why}` : ""}`, data, updatedAt: now });
-  return `${LANE_FAILED_EVENT} ${head}${why ? ` ${why}` : ""}: tell the owner; autopilot does not launch it again`;
+  return `${LANE_FAILED_EVENT} ${head}${why ? ` ${why}` : ""}: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to ${AUTO_RETRY_LIMIT} attempts since the last re-arm)`;
 };
 
 /** The launch attempt whose lane is `laneKey`, else undefined (not an autopilot lane). */
@@ -290,18 +322,26 @@ export const markLaneToodo = (store: OperationStore, now: number, laneKey: strin
   return true;
 };
 
-/** The ledger of `taskId`; with its Toodo `task`, a pause and an ended wait since the latest attempt cover it (ownerSignal). */
+/**
+ * The ledger of `taskId`. With its Toodo `task`, the latest attempt is covered when it failed and the task's contract
+ * changed since its reservation (below AUTO_RETRY_LIMIT attempts since the re-arm; this wins over the supervisor's own
+ * pause of a cancelled lane's task), or when a pause and an ended wait followed it (ownerSignal).
+ */
 export const ledgerState = (rows: readonly Operation[], taskId: number, openLanes: ReadonlySet<string>, task?: ToodoTask): LedgerState => {
   const mine = rowsOf(rows, taskId);
   const rearmed = rearmedThrough(rows, taskId);
   const latest = mine.filter((op) => Number(op.target) > rearmed).sort((a, b) => Number(b.target) - Number(a.target))[0];
-  const signal = task && latest ? ownerSignal(task, latest.at) : undefined;
-  const through = signal === "released" ? Number(latest!.target) : rearmed;
+  const fingerprint = task && latest?.state === "failed" ? fingerprintOf(latest) : undefined;
+  const changed = fingerprint !== undefined && taskFingerprint(task!) !== fingerprint;
+  const retryLimit = changed && Number(latest!.target) - rearmed >= AUTO_RETRY_LIMIT;
+  const released = changed && !retryLimit;
+  const signal = task && latest && !released ? ownerSignal(task, latest.at) : undefined;
+  const through = released || signal === "released" ? Number(latest!.target) : rearmed;
   const counted = mine.filter((op) => Number(op.target) > through);
   return {
     attempts: counted.length, last: Math.max(through, ...mine.map((op) => Number(op.target))), through,
     ambiguous: counted.some((op) => op.state === "ambiguous"), live: mine.some((op) => rowLive(op, openLanes)),
-    ...(signal ? { signal } : {}),
+    ...(signal ? { signal } : {}), ...(released ? { changed: true } : {}), ...(retryLimit ? { retryLimit: true } : {}),
   };
 };
 
@@ -313,6 +353,7 @@ export type VerdictKind = "LAUNCH" | "HOLD" | "REFUSE";
 export const REFUSE_REASONS = [
   "not-flagged", "owner-ref-missing", "criteria-missing", "task-missing", "not-planned", "prerequisite-missing",
   "prerequisite-open", "prerequisite-not-adopted", "cross-workspace-prerequisite", "already-attempted", "ledger-ambiguous",
+  "retry-limit",
 ] as const;
 export const HOLD_REASONS = ["waiting", "paused", "lane-live", "quota-unreadable", "quota-over-threshold", "host-hold", "no-slot"] as const;
 export type Reason = (typeof REFUSE_REASONS)[number] | (typeof HOLD_REASONS)[number];
@@ -417,9 +458,12 @@ const verdictOf = (taskId: number, found: ReadonlySet<Reason>): Verdict => {
 /**
  * Judges one task on its own (no slot assignment; judgeAll adds that). Every failing reason is collected; the verdict
  * is REFUSE if any reason is a refusal, else HOLD if any reason holds, else LAUNCH. Reasons come in REFUSE_REASONS then
- * HOLD_REASONS order. Any earlier launch attempt the owner did not cover refuses: autopilot never retries by itself. The
- * owner covers it with a re-arm, or by pausing the task and then setting a wait: paused without a wait it holds `paused`,
- * while that wait runs it holds `waiting`, and once the wait ends it judges afresh as attempt n+1.
+ * HOLD_REASONS order. Any earlier launch attempt that is not covered refuses. The owner covers it with a re-arm, or by
+ * pausing the task and then setting a wait: paused without a wait it holds `paused`, while that wait runs it holds
+ * `waiting`, and once the wait ends it judges afresh as attempt n+1. A failed attempt is also covered by itself once the
+ * task's description, refs or criteria change (the cancelled close paused the task, so it reads planned), and the task
+ * judges afresh as attempt n+1; after AUTO_RETRY_LIMIT attempts since the last re-arm such a change refuses
+ * `retry-limit` instead, until the owner re-arms it.
  */
 export const judge = (input: JudgeInput): Verdict => {
   const { taskId, tasks, config } = input;
@@ -449,6 +493,7 @@ export const judge = (input: JudgeInput): Verdict => {
   // `waiting` (the task's wait, above) holds it until the wait ends and releases the attempt.
   else if (ledger.attempts > 0 && ledger.signal !== "waiting") found.add("already-attempted");
   if (ledger.ambiguous) found.add("ledger-ambiguous");
+  if (ledger.retryLimit) found.add("retry-limit");
 
   if (!input.quota.readable) found.add("quota-unreadable");
   else if (quotaSplit(input.quota).room.length === 0) found.add("quota-over-threshold");

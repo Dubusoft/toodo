@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
-  parseAutopilotConfig, reservedTaskOf, singleHost, type ToodoTask,
+  AUTO_RETRY_LIMIT, autopilotLocalStateKey, candidatesJson, DEFAULT_AUTOPILOT, formatCandidates, type JudgeContext, judge, judgeAll, ledgerRows, ledgerState,
+  parseAutopilotConfig, reservedTaskOf, singleHost, taskFingerprint, type ToodoTask,
 } from "../src/autopilot.ts";
 import { SqliteOperations, type Operation, type OperationState } from "../src/operations.ts";
 import { storePath } from "./fakes.ts";
@@ -183,6 +183,66 @@ test("without a pause after the attempt, a failed attempt still refuses already-
   expect(outcome(ctx([task(12, { waitSetAt: SEC + 3600 })], { ledger }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
   // A live attempt holds lane-live whatever the task shows.
   expect(outcome(ctx([task(12, { pausedAt: SEC + 3600 })], { ledger: [attempt(12, 1, "attempted")] }), 12)).toEqual(["HOLD", ["lane-live"]]);
+});
+
+// A cancelled lane's attempt settles failed and the supervisor pauses its task (pausedAt after the attempt); the row keeps
+// the task's fingerprint as reserved.
+const reservedAs = (of: ToodoTask, n: number, state: OperationState): Operation => ({
+  ...attempt(of.id, n, state), data: JSON.stringify({ laneKey: `ap-${of.id}-${n}`, fingerprint: taskFingerprint(of) }),
+});
+const supervisorPaused = { pausedAt: SEC + 3600 };
+
+test("the fingerprint covers description, refs other than lane: and criteria, and nothing else", () => {
+  const base = task(12);
+  expect(taskFingerprint(task(12, { refs: ["lane:ap-12-1", ...base.refs], status: "in_progress", title: "renamed", pausedAt: SEC }))).toBe(taskFingerprint(base));
+  expect(taskFingerprint(task(12, { description: `  ${base.description}\n` }))).toBe(taskFingerprint(base));
+  expect(taskFingerprint(task(12, { refs: ["z:1", "owner:discord:c/m"] }))).toBe(taskFingerprint(task(12, { refs: ["owner:discord:c/m", "z:1"] })));
+  for (const over of [{ description: "do it elsewhere" }, { refs: [...base.refs, "machine:mac-mini"] }, { criteria: [{ text: "tests pass", kind: "url", target: "http://x" }] }]) {
+    expect(taskFingerprint(task(12, over))).not.toBe(taskFingerprint(base));
+  }
+});
+
+test("a failed attempt whose task's contract changed launches as attempt n+1 without a re-arm, over the supervisor's pause", () => {
+  const ledger = [reservedAs(task(12), 1, "failed")];
+  const fixed = task(12, { ...supervisorPaused, refs: [...task(12).refs, "machine:mac-mini"] });
+  expect(outcome(ctx([fixed], { ledger }), 12)).toEqual(["LAUNCH", []]);
+  expect(ledgerState(ledger, 12, new Set(), fixed)).toEqual({ attempts: 0, last: 1, through: 1, ambiguous: false, live: false, changed: true });
+  // Still in progress (the pause did not land): not-planned refuses it as before.
+  expect(outcome(ctx([{ ...fixed, status: "in_progress", pausedAt: null }], { ledger }), 12)).toEqual(["REFUSE", ["not-planned"]]);
+});
+
+test("a failed attempt whose task's contract did not change stays paused or already-attempted", () => {
+  const ledger = [reservedAs(task(12), 1, "failed")];
+  const same = task(12, { ...supervisorPaused, refs: [...task(12).refs, "lane:ap-12-1"] });
+  expect(outcome(ctx([same], { ledger }), 12)).toEqual(["HOLD", ["paused"]]);
+  expect(ledgerState(ledger, 12, new Set(), same)).toEqual({ attempts: 1, last: 1, through: 0, ambiguous: false, live: false, signal: "paused" });
+  expect(outcome(ctx([task(12)], { ledger }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
+});
+
+test("ambiguous, verified and fingerprint-less attempts are never released by a contract change", () => {
+  const changed = task(12, { description: "do it elsewhere" });
+  expect(outcome(ctx([changed], { ledger: [reservedAs(task(12), 1, "ambiguous")] }), 12)).toEqual(["REFUSE", ["already-attempted", "ledger-ambiguous"]]);
+  expect(outcome(ctx([changed], { ledger: [reservedAs(task(12), 1, "verified")] }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
+  expect(outcome(ctx([changed], { ledger: [attempt(12, 1, "failed")] }), 12)).toEqual(["REFUSE", ["already-attempted"]]);
+  expect(ledgerState([attempt(12, 1, "failed")], 12, new Set(), changed).changed).toBeUndefined();
+});
+
+test("a contract change after AUTO_RETRY_LIMIT attempts since the last re-arm refuses retry-limit; a re-arm resets the count", () => {
+  expect(AUTO_RETRY_LIMIT).toBe(3);
+  const t = task(12);
+  const fixed = task(12, { ...supervisorPaused, description: "do it elsewhere" });
+  const below = [reservedAs(t, 1, "failed"), reservedAs(t, 2, "failed")];
+  expect(outcome(ctx([fixed], { ledger: below }), 12)).toEqual(["LAUNCH", []]);
+  const at = [...below, reservedAs(t, 3, "failed")];
+  expect(outcome(ctx([fixed], { ledger: at }), 12)).toEqual(["REFUSE", ["retry-limit", "paused"]]);
+  expect(outcome(ctx([{ ...fixed, pausedAt: null }], { ledger: at }), 12)).toEqual(["REFUSE", ["already-attempted", "retry-limit"]]);
+  expect(ledgerState(at, 12, new Set(), fixed)).toEqual({ attempts: 3, last: 3, through: 0, ambiguous: false, live: false, signal: "paused", retryLimit: true });
+  // Unchanged at the limit: no retry-limit, the task holds paused as before.
+  expect(outcome(ctx([task(12, supervisorPaused)], { ledger: at }), 12)).toEqual(["HOLD", ["paused"]]);
+  // After the owner's re-arm of 1-3, attempt 4 failed: a contract change releases it again.
+  const rearmedLedger = [...at, rearmed(12, 3), reservedAs(t, 4, "failed")];
+  expect(outcome(ctx([fixed], { ledger: rearmedLedger }), 12)).toEqual(["LAUNCH", []]);
+  expect(ledgerState(rearmedLedger, 12, new Set(), fixed)).toMatchObject({ attempts: 0, last: 4, through: 4, changed: true });
 });
 
 test("another task's live lane never holds this one: no autopilot WIP cap", () => {
