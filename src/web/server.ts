@@ -35,13 +35,23 @@ export function hostIn(hash: string): string | null {
 }
 
 /**
- * The hash of a link the OS opened the app with (`https://app.toodo.dev/#host=<id>`, or `toodo://<anything>#host=<id>`)
- * when it names a host, else null.
+ * Why a toodo.dev sign-in in the system browser opened no machine, as the deep link that brought the app back says:
+ * `machine`, the account has no machine online to open (`toodo://open#error=machine`).
  */
-export function hostLinkHash(url: string): string | null {
+export type AccountSignInError = "machine";
+
+function signInErrorIn(hash: string): AccountSignInError | null {
+  return new URLSearchParams(hash.replace(/^#/, "")).get("error") === "machine" ? "machine" : null;
+}
+
+/**
+ * The hash of a link the OS opened the app with (`https://app.toodo.dev/#host=<id>`, or `toodo://<anything>#host=<id>`)
+ * when it names a host or says why a sign-in opened none (`#error=machine`), else null.
+ */
+export function openedLinkHash(url: string): string | null {
   if (!URL.canParse(url)) return null;
   const { hash } = new URL(url);
-  return hostIn(hash) === null ? null : hash;
+  return hostIn(hash) === null && signInErrorIn(hash) === null ? null : hash;
 }
 
 /** The session storage key of the last link the app followed, kept across the reload that follows it. */
@@ -49,12 +59,12 @@ const FOLLOWED_LINK_KEY = "toodo-followed-link";
 
 /**
  * Follows each link naming a host that the OS opens the app with as if the page had been opened with it: the page
- * reloads with the link's hash, so the host, its grant, and its pairing code are taken as on any start. The shell's
- * launch link outlives that reload, so the same link is followed once.
+ * reloads with the link's hash, so the host, its grant, and its pairing code are taken as on any start, and so is a
+ * sign-in's error (`accountSignInError`). The shell's launch link outlives that reload, so the same link is followed once.
  */
 export function followOpenedLinks(onOpenUrl: Platform["onOpenUrl"]): void {
   onOpenUrl((url) => {
-    const hash = hostLinkHash(url);
+    const hash = openedLinkHash(url);
     if (hash === null || sessionStorage.getItem(FOLLOWED_LINK_KEY) === url) return;
     sessionStorage.setItem(FOLLOWED_LINK_KEY, url);
     history.replaceState(history.state, "", `${location.pathname}${location.search}${hash}`);
@@ -207,6 +217,19 @@ function takeGrant(): string | null {
 
 /** The grant this page was opened with, which signs this browser in to the host it names; null for any other page. */
 export const accountGrant: string | null = relayHost === null ? null : takeGrant();
+
+/** The sign-in error this page was opened with (`#error=machine`), taken out of the address at once; else null. */
+function takeSignInError(): AccountSignInError | null {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const error = signInErrorIn(location.hash);
+  if (error === null) return null;
+  params.delete("error");
+  history.replaceState(history.state, "", `${location.pathname}${location.search}${params.size > 0 ? `#${params}` : ""}`);
+  return error;
+}
+
+/** Why the toodo.dev sign-in that reopened the app built for the relay opened no machine, if it did not. */
+export const accountSignInError: AccountSignInError | null = relay === null || demoMode ? null : takeSignInError();
 
 /** The server this app talks to. A relay build without a host has none: it shows only `RelayHostForm`. */
 export const activeServer: Server = demoMode

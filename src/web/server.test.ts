@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionClosed, type ClientSession, type SessionRequest } from "@/lib/relay/session";
-import { followOpenedLinks, hostIn, hostLinkHash, relayedServer } from "@/web/server";
+import { followOpenedLinks, hostIn, openedLinkHash, relayedServer } from "@/web/server";
 
 const HOST = "abcdefghijklmnopqrstuvwxya";
 
@@ -184,14 +184,16 @@ describe("hostIn", () => {
   });
 });
 
-describe("hostLinkHash", () => {
+describe("openedLinkHash", () => {
   it("takes the hash of a universal link or the custom scheme when it names a host", () => {
-    expect(hostLinkHash(`https://app.toodo.dev/#host=${HOST}`)).toBe(`#host=${HOST}`);
-    expect(hostLinkHash(`https://dev.toodo.dev/#pair=7K2M-9QXD-4TRB&host=${HOST}`)).toBe(`#pair=7K2M-9QXD-4TRB&host=${HOST}`);
-    expect(hostLinkHash(`toodo://open#host=${HOST}&grant=${"a".repeat(64)}`)).toBe(`#host=${HOST}&grant=${"a".repeat(64)}`);
-    expect(hostLinkHash("https://app.toodo.dev/")).toBeNull();
-    expect(hostLinkHash("toodo://open#host=not-a-host")).toBeNull();
-    expect(hostLinkHash("not a url")).toBeNull();
+    expect(openedLinkHash(`https://app.toodo.dev/#host=${HOST}`)).toBe(`#host=${HOST}`);
+    expect(openedLinkHash(`https://dev.toodo.dev/#pair=7K2M-9QXD-4TRB&host=${HOST}`)).toBe(`#pair=7K2M-9QXD-4TRB&host=${HOST}`);
+    expect(openedLinkHash(`toodo://open#host=${HOST}&grant=${"a".repeat(64)}`)).toBe(`#host=${HOST}&grant=${"a".repeat(64)}`);
+    expect(openedLinkHash("toodo://open#error=machine")).toBe("#error=machine");
+    expect(openedLinkHash("toodo://open#error=other")).toBeNull();
+    expect(openedLinkHash("https://app.toodo.dev/")).toBeNull();
+    expect(openedLinkHash("toodo://open#host=not-a-host")).toBeNull();
+    expect(openedLinkHash("not a url")).toBeNull();
   });
 });
 

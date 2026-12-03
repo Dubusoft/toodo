@@ -405,6 +405,8 @@ export const settings = {
     accountSigningIn: "Signing in with your toodo.dev account...",
     accountInBrowser: "Finish signing in to your toodo.dev account in your browser. Toodo opens here again once you have.",
     accountFailed: (error: string) => `Signing in with your toodo.dev account did not work: ${error}`,
+    accountNoMachine: "You are signed in to toodo.dev, but no computer of that account is online. Start Toodo with remote access on your computer, then sign in again.",
+    accountNoMachineHere: "You are signed in to toodo.dev, but no computer of that account is online. Link this computer to sign in here, or start Toodo with remote access on your other computer and sign in again.",
     passwordIntro: "Enter the server password, set with toodo password on the server's machine. This browser gets a sign-in of its own that you can revoke under Devices.",
     password: "Server password",
     passwordSignIn: "Sign in with password",

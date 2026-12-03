@@ -13,6 +13,8 @@ const linkAge = 3600;
 const grantAge = 120;
 /** The scheme and authority the desktop app's deep links open it at; the hash is the relay link's. */
 const nativeApp = "toodo://open";
+/** The deep link that brings the app back from a native open when the account has no such machine online. */
+export const nativeNoMachine = `${nativeApp}#error=machine`;
 /** `GET /api/v1/account/open`, the only path a sign-in's `next` may name. */
 const openPath = "/api/v1/account/open";
 
