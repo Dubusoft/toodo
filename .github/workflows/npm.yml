@@ -24,6 +24,10 @@ name: npm
 # npmjs.com for @dubusoft/toodo (repository Dubusoft/toodo, workflow npm.yml). With neither,
 # the release assets are still uploaded and the npm publish is skipped with a notice.
 #
+# With those secrets (listed below), the build job signs the darwin binaries with the Developer ID,
+# a secure timestamp, and the hardened runtime (scripts/macos-entitlements.plist) before it
+# packages them, since notarizing the desktop app checks the binaries in the archives it bundles.
+#
 # Once the server assets are on the release, the desktop job builds the Tauri app (desktop/)
 # for darwin-aarch64 and darwin-x86_64, which bundles those assets. When the secrets
 # APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
@@ -206,21 +210,61 @@ jobs:
       - name: Build the web app
         run: npm run build
 
+      # The desktop app bundles the macOS server archives, and notarization checks every
+      # binary inside them, so with the Apple secrets the macOS binaries are signed with the
+      # Developer ID, a secure timestamp, and the hardened runtime before they are packaged.
+      - name: Import the Developer ID certificate
+        if: runner.os == 'macOS' && needs.plan.outputs.desktop == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/binary-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 16)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" >/dev/null
+          # codesign also needs the keychain in the search list to build the certificate chain.
+          read -ra existing < <(security list-keychains -d user | tr -d '"' | xargs)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          echo "CODESIGN_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+
       - name: Build and package the binaries
         env:
           TOODO_VERSION: ${{ needs.plan.outputs.version }}
           PLATFORMS: ${{ matrix.platforms }}
           SMOKE: ${{ matrix.smoke }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
         run: |
           for platform in $PLATFORMS; do
             scripts/build-binary.sh "$platform" "dist-bin/$platform"
             binary=dist-bin/$platform/toodo
             [ "$platform" = windows-x86_64 ] && binary=$binary.exe
+            # Signed before the smoke test, so it also checks the binary runs under the
+            # hardened runtime with the JIT entitlements Bun needs.
+            if [ -n "${CODESIGN_KEYCHAIN:-}" ] && [[ $platform == darwin-* ]]; then
+              codesign --force --timestamp --options runtime \
+                --entitlements scripts/macos-entitlements.plist \
+                --keychain "$CODESIGN_KEYCHAIN" --sign "$APPLE_SIGNING_IDENTITY" "$binary"
+              codesign --verify --strict --verbose=2 "$binary"
+            fi
             # A module the host loads by URL but the bundle left out fails here, before any upload.
             [ "$platform" = "$SMOKE" ] && scripts/smoke-binary.sh "$binary"
             scripts/package-release.sh "$binary" dist-web dist-release "$platform"
           done
           ls -l dist-release
+
+      - name: Delete the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: |
+          keychain="$RUNNER_TEMP/binary-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
 
       - uses: actions/upload-artifact@v4
         with:
