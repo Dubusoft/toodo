@@ -29,6 +29,8 @@ const EXE: &str = if cfg!(windows) { "toodo.exe" } else { "toodo" };
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// `toodo status` waits on the server's HTTP answer, which has no timeout of its own.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+/// `toodo start` waits up to 30 s for the server to answer (HEALTH_SECONDS of host/src/install.ts).
+const START_TIMEOUT: Duration = Duration::from_secs(60);
 const LOGINCTL_TIMEOUT: Duration = Duration::from_secs(10);
 /// `loginctl enable-linger` may wait on a polkit prompt the person answers.
 const ENABLE_LINGER_TIMEOUT: Duration = Duration::from_secs(120);
@@ -476,6 +478,57 @@ fn check(out: Output, command: &'static str) -> Result<(), ServerError> {
     })
 }
 
+/// `toodo start` of the installed server: boots it out and back in, then waits until it answers.
+fn run_start(toodo: &Path) -> Result<(), ServerError> {
+    let out = output_within(command(toodo).arg("start"), START_TIMEOUT)
+        .map_err(|err| io_error(format!("could not run {} start", toodo.display()), err))?;
+    check(out, "toodo start")
+}
+
+/// Whether the server answers: `toodo status` exits 0 when it does and 3 when it does not.
+fn is_running(toodo: &Path) -> bool {
+    output_within(command(toodo).arg("status"), STATUS_TIMEOUT)
+        .is_ok_and(|out| out.status.success())
+}
+
+/// Runs `start` unless `running` says the server answers; None when it does.
+fn start_unless_running(
+    running: impl FnOnce() -> bool,
+    start: impl FnOnce() -> Result<(), ServerError>,
+) -> Option<Result<(), ServerError>> {
+    (!running()).then(start)
+}
+
+/// Starts the installed server when it is not running, unless an install or update holds
+/// `ServerState.running`, which then leaves the server to it.
+async fn start_if_down(app: &AppHandle) {
+    let state = app.state::<ServerState>();
+    let Ok(_running) = state.running.try_lock() else {
+        log::info!("server: an install or update is running, not starting the server");
+        return;
+    };
+    let started = tauri::async_runtime::spawn_blocking(|| {
+        let toodo = installed_toodo()?;
+        start_unless_running(
+            || is_running(&toodo),
+            || {
+                log::info!("server: the installed server is not running, starting it");
+                run_start(&toodo)
+            },
+        )
+    })
+    .await;
+    match started {
+        Ok(Some(Ok(()))) => log::info!("server: started the installed server"),
+        Ok(Some(Err(err))) => {
+            log::warn!("server: start failed: {err}");
+            notify(app, format!("Toodo server start failed: {err}"));
+        }
+        Ok(None) => {}
+        Err(err) => log::warn!("server: the server start task failed: {err}"),
+    }
+}
+
 fn run_init(toodo: &Path) -> Result<(), ServerError> {
     let out = command(toodo)
         .arg("init")
@@ -595,9 +648,12 @@ pub fn ensure_on_startup(app: AppHandle) {
         };
         let Some(mode) = startup_mode(&bundled, installed.as_ref(), has_record) else {
             match &installed {
-                Some(installed) => log::info!(
-                    "server: installed {installed} needs no change for the bundled {bundled}"
-                ),
+                Some(installed) => {
+                    log::info!(
+                        "server: installed {installed} needs no change for the bundled {bundled}"
+                    );
+                    start_if_down(&app).await;
+                }
                 None => log::warn!("server: install.json exists but its toodo reports no version; leaving it alone"),
             }
             return;
@@ -636,11 +692,7 @@ fn status() -> ServerStatus {
         .as_deref()
         .and_then(|toodo| read_version(toodo).ok())
         .map(|version| version.to_string());
-    // `toodo status` exits 0 when the server answers and 3 when it does not.
-    let running = toodo.is_some_and(|toodo| {
-        output_within(command(&toodo).arg("status"), STATUS_TIMEOUT)
-            .is_ok_and(|out| out.status.success())
-    });
+    let running = toodo.is_some_and(|toodo| is_running(&toodo));
     let service = installed.then(installed_service).flatten();
     let linger = (cfg!(target_os = "linux") && service == Some(Service::Systemd))
         .then(linger)
@@ -714,7 +766,7 @@ pub async fn server_uninstall(state: tauri::State<'_, ServerState>) -> Result<()
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
     use super::archive::testing::{Entry, write_tar_gz};
@@ -960,6 +1012,42 @@ mod tests {
         assert!(tail.ends_with("line 30\nbroken"), "{tail}");
         assert!(!tail.contains("line 11\n"), "{tail}");
         assert_eq!(tail.lines().count(), TAIL_LINES);
+    }
+
+    fn start_failure() -> ServerError {
+        ServerError::Failed {
+            command: "toodo start",
+            status: "exit status: 1".into(),
+            tail: "no answer".into(),
+        }
+    }
+
+    #[test]
+    fn running_server_is_not_started() {
+        let outcome = start_unless_running(|| true, || panic!("start must not run"));
+        assert!(outcome.is_none());
+    }
+
+    #[test]
+    fn server_that_is_down_is_started() {
+        let starts = Cell::new(0);
+        let outcome = start_unless_running(
+            || false,
+            || {
+                starts.set(starts.get() + 1);
+                Ok(())
+            },
+        );
+        assert!(matches!(outcome, Some(Ok(()))));
+        assert_eq!(starts.get(), 1);
+    }
+
+    #[test]
+    fn failed_start_is_surfaced() {
+        let err = start_unless_running(|| false, || Err(start_failure()))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.to_string(), "toodo start failed (exit status: 1):\nno answer");
     }
 
     #[test]
