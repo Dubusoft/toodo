@@ -10,6 +10,7 @@ import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { gatewayView, writeGatewayStatus } from "../src/gateway-status.ts";
 import { pendingLeadRestart } from "../src/lead-restart.ts";
 import { Registry } from "../src/registry.ts";
+import { readDataUsage } from "../src/data-usage.ts";
 import type { Ran } from "../src/run.ts";
 import { fakeClock, withSqliteStore, withState, writeWakes } from "./fakes.ts";
 
@@ -612,4 +613,34 @@ test("doctor names each config value's source: file, default, env or derived, an
   expect(find(checks, "config.stateDir").detail).toStartWith("env DORI_STATE_DIR: ");
   expect(find(checks, "config.leadThinking").detail).toBe("unset: (none)");
   expect(find(checks, "config ignored keys")).toMatchObject({ level: "WARN", detail: expect.stringMatching(/^discordChannels, laneThinking in /) });
+});
+
+test("worktree records: a moved record gets the repair fix, a gone one prune; data usage is measured and cached for status", async () => {
+  const f = fixture();
+  const home = f.deps.home;
+  const root = join(home, "srv", "toodo");
+  const repo = join(root, "repos", "toodo");
+  mkdirSync(join(repo, ".git", "worktrees", "moved"), { recursive: true });
+  writeFileSync(join(repo, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/toodo.git\n');
+  writeFileSync(join(repo, ".git", "worktrees", "moved", "gitdir"), "/old/wt/moved/.git\n");
+  mkdirSync(join(root, "worktree", "moved"), { recursive: true });
+  writeFileSync(join(root, "worktree", "moved", ".git"), `gitdir: ${join(repo, ".git", "worktrees", "moved")}\n`);
+  const porcelain = `worktree ${repo}\nHEAD 1\n\nworktree /old/wt/moved\nHEAD 2\nprunable gitdir file points to non-existent location\n\nworktree /old/wt/gone\nHEAD 3\nprunable gitdir file points to non-existent location\n`;
+  const calls: string[] = [];
+  const run = async (argv: readonly string[]): Promise<Ran> => {
+    calls.push(argv.join(" "));
+    if (argv.join(" ") === `git -C ${repo} worktree list --porcelain`) return ok(porcelain);
+    if (argv[0] === "du") return ok(`${argv[2]?.endsWith("/worktree") ? 2048 : 1024}\t${argv[2]}\n`);
+    return f.deps.run(argv, {});
+  };
+  const checks = await runDoctor({ ...f.deps, env: { ...f.deps.env, TOODO_HOME: root }, run });
+  expect(find(checks, "worktree records")).toEqual({
+    id: "worktree records", level: "WARN",
+    detail: `${repo}: moved without repair /old/wt/moved -> ${join(root, "worktree", "moved")}; ${repo}: gone /old/wt/gone`,
+    fix: `git -C ${repo} worktree repair ${join(root, "worktree", "moved")}; git -C ${repo} worktree prune (repair before prune)`,
+  });
+  expect(find(checks, "unregistered worktrees")).toMatchObject({ level: "OK", detail: "none (0 standalone clone(s), 0 without git)" });
+  expect(find(checks, "data usage")).toMatchObject({ level: "OK", detail: "~/srv/toodo 3M: worktree 2M, repos 1M; 0 config backup(s)" });
+  expect(readDataUsage(f.deps.config.stateDir)).toMatchObject({ root, totalKb: 3072 });
+  expect(calls.filter((c) => / worktree (repair|prune|remove)/.test(c))).toEqual([]);
 });

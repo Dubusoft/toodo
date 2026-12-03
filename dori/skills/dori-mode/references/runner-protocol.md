@@ -79,7 +79,7 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.recover` | `session` (resume that agent session when relaunching) |
 | `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking` |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
-| `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root` |
+| `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns) |
 
 Protocol 7 adds the command `lane.attach {key, tree}` (`dori attach`): the runner validates `tree` like a `lane.start`
 input tree, writes it into the running lane's existing `briefs/<key>.files` directory under the next free `a<NNNN>`

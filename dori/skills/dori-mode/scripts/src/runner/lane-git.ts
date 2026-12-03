@@ -7,7 +7,7 @@ import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies
 /**
  * Runner-side git facts and git cleanup steps of a lane (design C7/C8, rows A17-A19): worktree discovery with each
  * worktree's dirty/ahead state, the checkout's toplevel/origin/branch, local and remote branch presence, and the
- * `lane.git` ops (`worktree-remove`, `branch-delete`, `remote-branch-delete`) with their output capped at 4 KiB.
+ * `lane.git` ops (`worktree-remove`, `worktree-prune`, `branch-delete`, `remote-branch-delete`) with their output capped at 4 KiB.
  * Discovery and the unpushed-work reads are copied from done-flow.ts (`discoverWorktrees`, `unpushedWorkIn`).
  * None of these reach GitHub: `gh` stays on the lead.
  */
@@ -223,6 +223,7 @@ export const gitOpArgv = (body: GitArgvBody): string[] => {
       return ["git", "-C", body.root, "fetch", "--end-of-options", remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`];
     }
     case "worktree-add": return ["git", "-C", body.root, "worktree", "add", "--detach", need("path"), need("ref")];
+    case "worktree-prune": return ["git", "-C", body.root, "worktree", "prune"];
     case "worktree-remove": return ["git", "-C", body.root, "worktree", "remove", need("path")];
     case "branch-delete": {
       const branch = need("branch");

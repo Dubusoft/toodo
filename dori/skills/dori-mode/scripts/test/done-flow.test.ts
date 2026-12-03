@@ -30,6 +30,7 @@ const livePane = () => { world.panes = [{ pane_id: "w:p1", workspace_id: "w", ag
 /** The lanes whose runner was asked to close them (`lane.close`). */
 const closedVia = () => world.ops.filter((e) => e.op === "close").map((e) => e.key);
 /** The lane.git worktree removals the close asked the lane's runner for. */
+const prunes = () => world.ops.filter((e) => e.op === "git" && (e.args as { op: string }).op === "worktree-prune").map((e) => (e.args as { root: string }).root);
 const removals = () => world.ops.filter((e) => e.op === "git" && (e.args as { op: string }).op === "worktree-remove").map((e) => e.args as { op: string; root: string; path: string; opts?: { cmdId?: string } });
 
 beforeEach(async () => {
@@ -201,7 +202,10 @@ test("five quiet minutes after a claim is handed over the lane is closed, and th
   expect(after?.receipt).toMatchObject({ queue: { worktrees: [{ path: WT, root: "/repo" }], branches: [] } });
   expect(await watchTick(at(T0 + 9 * MIN))).toEqual([`WORKTREE_CLEANED demo-lane ${WT}`]);
   expect(removals()).toEqual([{ op: "worktree-remove", root: "/repo", path: WT, opts: { cmdId: `op:demo-lane/worktree-remove/${WT}:1` } }]);
+  // One prune of the repo after the removal; the pass that removes nothing prunes nothing.
+  expect(prunes()).toEqual(["/repo"]);
   expect(await watchTick(at(T0 + 10 * MIN))).toEqual([]);
+  expect(prunes()).toEqual(["/repo"]);
 });
 
 test("a second done with the same evidence keeps the first claim: one LANE_DONE_CLAIMED, one notice, the window unmoved", async () => {
@@ -754,6 +758,23 @@ test("a closed lane's worktree its close had to keep is removed once clean, unde
   facts([KEPT_WT], false);
   expect(await watchTick(at(T0))).toEqual([`WORKTREE_CLEANED demo-lane ${KEPT_WT}`]);
   expect(removals()).toEqual([{ op: "worktree-remove", root: "/repo", path: KEPT_WT, opts: { cmdId: `op:demo-lane/worktree-remove/${KEPT_WT}:1` } }]);
+  expect(prunes()).toEqual(["/repo"]);
+});
+
+test("a failed worktree prune is one LANE_WATCH_WARN line and does not undo the removal; nothing removed, nothing pruned", async () => {
+  await at(T0).registry.write(closedKept());
+  facts([KEPT_WT], true);
+  expect(await watchTick(at(T0))).toEqual([]);
+  expect(prunes()).toEqual([]);
+  facts([KEPT_WT], false);
+  const base = at(T0);
+  const failing: FlowDeps = { ...base, ops: { ...base.ops, git: async (l, op, o) => (op.op === "worktree-prune" ? { code: 128, out: "", err: "fatal: not a git repository" } : base.ops.git(l, op, o)) } };
+  expect(await watchTick(failing)).toEqual([`WORKTREE_CLEANED demo-lane ${KEPT_WT}`, "LANE_WATCH_WARN demo-lane worktree prune in /repo failed: fatal: not a git repository"]);
+  const throwing: FlowDeps = { ...base, ops: { ...base.ops, git: async (l, op, o) => { if (op.op === "worktree-prune") throw new Error("RUNNER_OUTDATED unknown op"); return base.ops.git(l, op, o); } } };
+  const second = "/data/repos/worktrees/demo/feat-y";
+  await at(T0).registry.write(closedKept([second], { key: "demo-lane-2" }));
+  facts([second], false);
+  expect((await watchTick(throwing)).filter((l) => l.startsWith("LANE_WATCH_WARN"))).toEqual(["LANE_WATCH_WARN demo-lane-2 worktree prune in /repo failed: RUNNER_OUTDATED unknown op"]);
 });
 
 test("a local lane's kept worktree with commits no remote has stays, and one whose unpushed commits are unreadable stays with a warning", async () => {
@@ -792,6 +813,8 @@ test("a queued path git lists no worktree at goes under the root only while omo'
   expect(await watchTick(at(T0))).toEqual([`WORKTREE_CLEANED demo-lane ${LEFT}`]);
   expect(leftovers()).toEqual([LEFT]);
   expect(removals()).toEqual([]);
+  // The leftover went without `git worktree remove`: its repo is pruned once, and not by the passes that removed nothing.
+  expect(prunes()).toEqual(["/repo"]);
   const closed = (await at(T0).registry.read("demo-lane")) as Lane;
   expect(closed.receipt).toMatchObject({ queue: { worktrees: [{ path: LEFT, removed: true }, { path: OUT }], held: { [OUT]: "git lists no worktree there, outside the worktree root" } } });
   expect(await watchTick(at(T0))).toEqual([]);

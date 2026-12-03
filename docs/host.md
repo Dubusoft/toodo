@@ -130,6 +130,8 @@ so the two never drift:
 
 The data directory is `--data-dir`, else `TOODO_DATA_DIR`, else the one `toodo.service`
 sets, else the one `toodo init` recorded in `~/.config/toodo/data-dir`.
+[`data-directory.md`](data-directory.md) maps every entry of the Toodo root, what writes
+it, and what removes it.
 
 `dori doctor` and `dori status` check `toodo.service` in place of `dori-supervisor.service`
 while it is active, and `dori doctor` fails when `dori-supervisor.service` still runs or is
