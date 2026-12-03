@@ -107,6 +107,18 @@ grant as a page opened with the link would. Other links are ignored.
 
 ### Account Sign-in
 
+If this is your first Toodo machine, wait for the app to install and start its local server.
+On Windows, macOS, and Linux, the first screen then shows **Use this computer**:
+
+1. Choose **Link this computer and sign in**. The app opens toodo.dev in your system browser.
+2. Sign in there, check that the approval code matches the one in the app, and approve this
+   computer.
+3. When this computer is reachable through the relay, the app opens the browser sign-in for
+   this computer. Let the browser open Toodo again to finish signing in.
+
+If the local server is already linked and online, the app skips approval. You do not need a
+terminal or another machine.
+
 The window never shows toodo.dev, so signing in with a toodo.dev account happens in the system
 browser. The sign-in screen's **Sign in with your toodo.dev account**, and the same button on the
 first screen of an app that knows no host yet, open

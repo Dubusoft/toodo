@@ -8,6 +8,7 @@
 
 mod archive;
 mod linux_env;
+pub mod remote;
 mod version;
 
 use std::cmp::Ordering;
@@ -438,13 +439,21 @@ fn install_record() -> Option<PathBuf> {
     Some(config.join("install.json"))
 }
 
+fn read_install_record() -> Result<serde_json::Value, String> {
+    let path = install_record().ok_or_else(|| ServerError::NotInstalled.to_string())?;
+    let text = fs::read_to_string(&path)
+        .map_err(|err| format!("could not read {}: {err}", path.display()))?;
+    serde_json::from_str(&text)
+        .map_err(|err| format!("could not parse {}: {err}", path.display()))
+}
+
 /// The installed `toodo`, in the `lib` that install.json names, else in the default lib
 /// directory of this platform; None when it is not installed.
 fn installed_toodo() -> Option<PathBuf> {
-    let text = fs::read_to_string(install_record()?).ok()?;
-    let lib = serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
-        .and_then(|install| install.get("lib")?.as_str().map(PathBuf::from))
+    let install = read_install_record().ok()?;
+    let lib = install["lib"]
+        .as_str()
+        .map(PathBuf::from)
         .or_else(|| default_lib_from(process_var, home().as_deref(), cfg!(windows)))?;
     Some(lib.join("bin").join(EXE))
 }
@@ -475,9 +484,8 @@ impl Service {
 }
 
 fn installed_service() -> Option<Service> {
-    let text = fs::read_to_string(install_record()?).ok()?;
-    let install = serde_json::from_str::<serde_json::Value>(&text).ok()?;
-    Service::from_manager(install.get("manager")?.as_str()?)
+    let install = read_install_record().ok()?;
+    Service::from_manager(install["manager"].as_str()?)
 }
 
 fn command(program: &Path) -> Command {

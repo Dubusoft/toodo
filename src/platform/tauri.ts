@@ -1,4 +1,5 @@
 /** The Tauri 2 desktop shell, reached through the `__TAURI_INTERNALS__` it injects. */
+import type { RemoteAccessView } from "@/lib/remote-access";
 import { deferUnsubscribe, PlatformError, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
 import { onNetworkEvents } from "@/platform/web";
 
@@ -16,6 +17,8 @@ export const TAURI_SHELL_COMMANDS = [
   "server_install",
   /** `()` -> `{ installed: bool, running: bool, version: Option<String>, service: Option<String>, linger: Option<bool> }`. */
   "server_status",
+  /** `{ op? }` -> the local host's remote-access view. */
+  "server_remote",
   /** `()` -> `()`: updates the installed server. */
   "server_update",
   /** `()` -> `()`: removes the installed server; its data stays. */
@@ -97,6 +100,7 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     server: {
       install: () => invoke("server_install"),
       status: () => invoke<DesktopServerStatus>("server_status"),
+      remote: (op) => invoke<RemoteAccessView>("server_remote", op === undefined ? undefined : { op }),
       update: () => invoke("server_update"),
       uninstall: () => invoke("server_uninstall"),
       enableLinger: () => invoke("server_enable_linger"),

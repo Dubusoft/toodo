@@ -64,6 +64,7 @@ pub fn run() {
             secure_store::secure_store_remove,
             server::server_enable_linger,
             server::server_install,
+            server::remote::server_remote,
             server::server_status,
             server::server_uninstall,
             server::server_update,

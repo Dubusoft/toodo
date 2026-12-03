@@ -4,6 +4,8 @@
  * web build; only the implementation of `Platform` differs (see `src/platform/index.ts`).
  */
 
+import type { RemoteAccessView, RemoteOp } from "@/lib/remote-access";
+
 export type PlatformKind = "web" | "tauri" | "capacitor";
 
 /** Stops a subscription. Safe to call before a native listener finished registering. */
@@ -62,6 +64,7 @@ export interface DesktopServerStatus {
 export interface DesktopServer {
   install(): Promise<void>;
   status(): Promise<DesktopServerStatus>;
+  remote(op?: RemoteOp): Promise<RemoteAccessView>;
   update(): Promise<void>;
   /** Removes the installed server; its data stays. */
   uninstall(): Promise<void>;

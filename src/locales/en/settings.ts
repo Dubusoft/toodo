@@ -440,6 +440,13 @@ export const settings = {
     relayHost: "Relay link or host ID",
     relayHostInvalid: "This is not a relay link or a host ID. Copy the link again from the server's Settings.",
     relayHostOpen: "Open",
+    localServerTitle: "Use this computer",
+    localServerConnect: "Link this computer and sign in",
+    localServerStarting: "Connecting this computer to the relay…",
+    localServerApproval: (code: string) => `Sign in to toodo.dev in your browser. Check that it shows ${code}, then approve this computer.`,
+    localServerFailed: (error: string) => `Could not link this computer: ${error}`,
+    localServerStopped: "Remote access is off. Try linking this computer again.",
+    localServerRelayUnavailable: "This computer could not reach the relay. Check your internet connection and try again.",
     manageAccount: "Manage or delete your toodo.dev account",
   },
   setup: {

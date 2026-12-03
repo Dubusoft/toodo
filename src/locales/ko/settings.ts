@@ -436,6 +436,13 @@ export const settings: Partial<Messages["settings"]> = {
     relayHost: "릴레이 링크 또는 호스트 ID",
     relayHostInvalid: "릴레이 링크나 호스트 ID가 아닙니다. 서버 설정에서 링크를 다시 복사하세요.",
     relayHostOpen: "열기",
+    localServerTitle: "이 컴퓨터 사용",
+    localServerConnect: "이 컴퓨터를 연결하고 로그인",
+    localServerStarting: "이 컴퓨터를 릴레이에 연결하는 중…",
+    localServerApproval: (code: string) => `브라우저에서 toodo.dev에 로그인하세요. 화면에 ${code} 코드가 표시되는지 확인한 뒤 이 컴퓨터를 승인하세요.`,
+    localServerFailed: (error: string) => `이 컴퓨터를 연결하지 못했습니다: ${error}`,
+    localServerStopped: "원격 접속이 꺼져 있습니다. 이 컴퓨터를 다시 연결해 보세요.",
+    localServerRelayUnavailable: "이 컴퓨터가 릴레이에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
     manageAccount: "toodo.dev 계정 관리 또는 삭제",
   },
   setup: {

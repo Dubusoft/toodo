@@ -1,12 +1,19 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RelayHostForm } from "@/components/relay-host-form";
+import type { RemoteAccessView, RemoteOp } from "@/lib/remote-access";
+import type { DesktopServerStatus } from "@/platform";
 
 const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("@/web/opener", () => ({ openUrl }));
 
 /** The runtime `@/platform` reports: the web, unless a test puts the app in a native shell, whose links open here. */
-const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri" | "capacitor", openUrl: vi.fn(async (_url: string) => {}) }));
+const shell = vi.hoisted(() => ({
+  kind: "web" as "web" | "tauri" | "capacitor",
+  openUrl: vi.fn(async (_url: string) => {}),
+  status: vi.fn<() => Promise<DesktopServerStatus>>(),
+  remote: vi.fn<(op?: RemoteOp) => Promise<RemoteAccessView>>(),
+}));
 
 vi.mock("@/platform", async (original) => {
   const actual = await original<typeof import("@/platform")>();
@@ -14,7 +21,11 @@ vi.mock("@/platform", async (original) => {
     ...actual,
     platform: new Proxy(actual.platform, {
       get: (target, key) => {
-        const native = { kind: shell.kind, openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
+        const native = {
+          kind: shell.kind,
+          openUrl: shell.openUrl,
+          server: shell.kind === "tauri" ? { status: shell.status, remote: shell.remote } : null,
+        } as Record<PropertyKey, unknown>;
         return shell.kind !== "web" && key in native ? native[key] : Reflect.get(target, key);
       },
     }),
@@ -28,6 +39,10 @@ describe("RelayHostForm", () => {
     localStorage.clear();
     shell.kind = "web";
     shell.openUrl.mockReset();
+    shell.status.mockReset();
+    shell.remote.mockReset();
+    openUrl.mockClear();
+    vi.useRealTimers();
   });
 
   it("opens the toodo.dev account deletion page before any host is set", () => {
@@ -51,6 +66,7 @@ describe("RelayHostForm", () => {
 
   it("offers the toodo.dev sign-in of the account's primary machine in the desktop shell, beside the relay link", async () => {
     shell.kind = "tauri";
+    shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: null, linger: null });
     render(<RelayHostForm />);
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in with your toodo.dev account" }));
@@ -69,6 +85,44 @@ describe("RelayHostForm", () => {
 
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
     expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
+  });
+
+  it("offers local linking as soon as the first-start server is running", async () => {
+    vi.useFakeTimers();
+    shell.kind = "tauri";
+    const status = { installed: true, running: true, version: null, service: "task", linger: null } as const;
+    shell.status.mockResolvedValueOnce({ ...status, installed: false, running: false }).mockResolvedValue(status);
+    render(<RelayHostForm />);
+
+    expect(screen.queryByRole("region", { name: "Use this computer" })).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+
+    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
+  });
+
+  it("shows the approval code, then signs in to the linked host instead of the primary machine", async () => {
+    vi.useFakeTimers();
+    shell.kind = "tauri";
+    shell.status.mockResolvedValue({ installed: true, running: true, version: null, service: "task", linger: null });
+    const service = "https://toodo.dev";
+    const verificationUrl = `${service}/connect/?code=ABCD-EFGH`;
+    const relayHost = "abcdefghijklmnopqrstuvwxya";
+    shell.remote
+      .mockResolvedValueOnce({ state: "connecting", service, userCode: "ABCD-EFGH", verificationUrl, expiresAt: 2_000_000_000 })
+      .mockResolvedValueOnce({ state: "starting", service, handle: "alice" })
+      .mockResolvedValue({ state: "online", service, handle: "alice", relayHost });
+    await act(async () => { render(<RelayHostForm />); });
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Link this computer and sign in" })); });
+    expect(screen.getByText(/ABCD-EFGH/)).toHaveAttribute("role", "status");
+    expect(openUrl).toHaveBeenCalledWith(verificationUrl);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(shell.openUrl).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    expect(shell.remote.mock.calls).toEqual([["connect"], [], []]);
+    expect(shell.openUrl).toHaveBeenCalledWith(`${service}/api/v1/account/open?host=${relayHost}&native=1`);
+    expect(localStorage.getItem("toodo-relay-host")).toBe(relayHost);
   });
 
   it("asks only for the relay link on the web", () => {
