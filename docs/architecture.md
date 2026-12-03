@@ -584,6 +584,20 @@ permission; unsupported on a device without Play services). A release build is s
 `aps-environment`) and `android/app/google-services.json`, both supplied later; without that
 file the Android build skips the google-services plugin.
 
+##### Android release (Play internal testing)
+
+The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
+upload key. It runs on a push to `dev` or a manual dispatch, and builds without uploading on a pull request to
+`dev`. Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+`ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, and `PLAY_SERVICE_ACCOUNT_JSON`. The `versionCode`
+(`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName`
+(`TOODO_ANDROID_VERSION_NAME`) is the root `package.json` version. The signed AAB is always kept as the
+`toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
+upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
+owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
+release status. CI never publishes to production. Once the app is on Play, its app signing key's fingerprint is
+added to `assetlinks.json` next to the upload key's.
+
 ## Decisions
 
 - Toodo tracks; it doesn't execute. Worktrees, branches, agents, pull requests, CI, and

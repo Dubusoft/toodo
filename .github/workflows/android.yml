@@ -1,0 +1,136 @@
+name: Android
+
+# Builds the Capacitor Android app (mobile/) as an AAB signed with the upload key (docs/architecture.md, Android
+# release). Pull requests to dev only build: the AAB is signed when the secrets reach the run, and never goes to Play.
+# A push to dev or a manual dispatch also uploads the AAB to the Google Play internal testing track, once the repository
+# variable PLAY_UPLOAD is 'true' (the owner sets it after the first AAB was uploaded by hand in Play Console). The
+# signed AAB is always kept as a workflow artifact. Nothing here reaches production.
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "mobile/**"
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "vite.config.ts"
+      - "vite-pwa.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android.yml"
+  pull_request:
+    branches:
+      - dev
+    paths:
+      - "mobile/**"
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "vite.config.ts"
+      - "vite-pwa.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and upload the AAB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: mobile
+
+      # build:shell typechecks, then builds dist-web for the shell (VITE_TOODO_RELAY defaults to wss://relay.toodo.dev).
+      - name: Build the web app for the shell
+        run: npm --prefix mobile run build:web
+
+      - run: npx cap sync android
+        working-directory: mobile
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - uses: android-actions/setup-android@v3
+
+      # Play requires a versionCode above every one it has seen, so it is the run number plus a fixed offset of 100
+      # (room for builds made before this workflow existed). The versionName is the root package.json version.
+      - name: Compute the version
+        id: version
+        run: |
+          echo "code=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_OUTPUT"
+          echo "name=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Decode the upload keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.p12"
+            echo "TOODO_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/upload.p12" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "::error::ANDROID_UPLOAD_KEYSTORE_B64 is not set: an unsigned AAB cannot go to Google Play."
+            exit 1
+          else
+            echo "::warning::ANDROID_UPLOAD_KEYSTORE_B64 is not available to this run: the AAB is built unsigned."
+          fi
+
+      - name: Build the release AAB
+        working-directory: mobile/android
+        env:
+          TOODO_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          TOODO_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          TOODO_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          TOODO_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          TOODO_ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: ./gradlew bundleRelease
+
+      - name: Verify the AAB is signed
+        if: env.TOODO_ANDROID_KEYSTORE_FILE != ''
+        run: |
+          jarsigner -verify mobile/android/app/build/outputs/bundle/release/app-release.aab
+          keytool -printcert -jarfile mobile/android/app/build/outputs/bundle/release/app-release.aab | grep -q 'SHA256:'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: toodo-android-aab-${{ steps.version.outputs.code }}
+          path: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload to Google Play internal testing
+        if: github.event_name != 'pull_request' && vars.PLAY_UPLOAD == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.dubusoft.toodo
+          releaseFiles: mobile/android/app/build/outputs/bundle/release/app-release.aab
+          track: internal
+          status: ${{ vars.PLAY_RELEASE_STATUS || 'completed' }}
+
+      - name: Note the skipped Play upload
+        if: github.event_name != 'pull_request' && vars.PLAY_UPLOAD != 'true'
+        run: |
+          echo "::notice::Play upload skipped: the repository variable PLAY_UPLOAD is not 'true'. Upload the toodo-android-aab artifact by hand in Play Console first, then set PLAY_UPLOAD to true."
