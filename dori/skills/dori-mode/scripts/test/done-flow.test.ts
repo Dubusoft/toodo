@@ -375,7 +375,7 @@ test("a cancelled close of an autopilot lane settles its attempt failed once and
   const r = await closeLane(at(T0), apLane, "cancelled", { cancelled: { reason: "lane start failed on the runner" } });
   expect(r.closed).toBe(true);
   expect(r.lines.filter((l) => l.startsWith("AUTOPILOT_"))).toEqual([
-    "AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: lane start failed on the runner: tell the owner; autopilot does not launch it again",
+    "AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: lane start failed on the runner: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to 3 attempts since the last re-arm)",
   ]);
   const row = autopilotRow()!;
   expect([row.state, JSON.parse(row.data!)]).toEqual(["failed", { laneKey: "ap-12-1", outcome: "failed" }]);
@@ -407,7 +407,7 @@ test("a supervisor-resumed cancelled close of an autopilot lane hands the lead i
   await watchTick(at(T0), async (line, id) => { emitted.push([line, id]); });
   expect(emitted.filter(([line]) => line.startsWith("LANE_CLOSED") || line.startsWith("AUTOPILOT_"))).toEqual([
     ["LANE_CLOSED ap-12-1 closed", undefined],
-    ["AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: start failed: tell the owner; autopilot does not launch it again", "autopilot-outcome:ap-12-1"],
+    ["AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: start failed: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to 3 attempts since the last re-arm)", "autopilot-outcome:ap-12-1"],
   ]);
 });
 
@@ -416,7 +416,7 @@ test("an autopilot close that recorded the lane closed before settling its attem
   const at0 = new Date(T0).toISOString();
   await at(T0).registry.write(withStatus(apLane, "closed", "cancelled", at0, { closedAt: at0, receipt: { cancelled: { reason: "owner dropped it" } } }));
   const r = await closeLane(at(T0), apLane, "again");
-  expect(r.lines).toEqual(["CLOSED ap-12-1 already closed", "AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: owner dropped it: tell the owner; autopilot does not launch it again"]);
+  expect(r.lines).toEqual(["CLOSED ap-12-1 already closed", "AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1 cancelled: owner dropped it: tell the owner; autopilot retries it once the task's description, refs or criteria change (up to 3 attempts since the last re-arm)"]);
   expect(eventClass("AUTOPILOT_LANE_FAILED #12 lane=ap-12-1 attempt=1", resolveEventPolicy(undefined))).toBe("lead-urgent");
   expect(eventClass("AUTOPILOT_LANE_DONE #12 lane=ap-12-1 attempt=1", resolveEventPolicy(undefined))).toBe("lead-urgent");
 });

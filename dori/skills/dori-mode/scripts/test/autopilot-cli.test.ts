@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type AutopilotConfig, DEFAULT_AUTOPILOT, type HostSummary, ledgerRows, type QuotaSummary, type ToodoTask } from "../src/autopilot.ts";
+import { type AutopilotConfig, DEFAULT_AUTOPILOT, type HostSummary, ledgerRows, type QuotaSummary, taskFingerprint, type ToodoTask } from "../src/autopilot.ts";
 import { type AutopilotDeps, autopilotMain, EXECUTE_ACTION, type HostTask, judgeCandidates, liveJudgeDeps, quotaSummary, type TaskHosts } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
 import type { HostSample } from "../src/host-guard.ts";
@@ -317,10 +317,10 @@ test("candidates subtract another task's pending reservation from host slots", a
 
 const rows = () => ledgerRows(store).map((op) => [op.id, op.state, op.data, op.detail]);
 
-test("launch reserves attempt 1 as a planned row with a deterministic lane key; a second reserve holds lane-live", async () => {
+test("launch reserves attempt 1 as a planned row with a deterministic lane key and the task's fingerprint; a second reserve holds lane-live", async () => {
   const h = harness([task(12)]);
   expect(await h.run("launch", "12")).toEqual({ code: 0, out: ["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1"], err: [] });
-  expect(rows()).toEqual([["toodo:12/autopilot-launch/1", "planned", JSON.stringify({ laneKey: "ap-12-1" }), "planned"]]);
+  expect(rows()).toEqual([["toodo:12/autopilot-launch/1", "planned", JSON.stringify({ laneKey: "ap-12-1", fingerprint: taskFingerprint(task(12)) }), "planned"]]);
   expect(await h.run("launch", "12")).toEqual({ code: 1, out: [], err: ["AUTOPILOT_LAUNCH_REFUSED #12 HOLD lane-live"] });
   expect(rows().length).toBe(1);
 });
@@ -339,7 +339,7 @@ test("--launched verifies the reservation; the running lane holds, the closed on
   expect(rows()[0]![1]).toBe("planned");
   const done = await harness([task(12)]).run("launch", "12", "--launched", "ap-12-1");
   expect(done).toEqual({ code: 0, out: ["AUTOPILOT_SETTLED #12 attempt=1 verified lane=ap-12-1"], err: [] });
-  expect(rows()[0]!.slice(1)).toEqual(["verified", JSON.stringify({ laneKey: "ap-12-1" }), "launched ap-12-1"]);
+  expect(rows()[0]!.slice(1)).toEqual(["verified", JSON.stringify({ laneKey: "ap-12-1", fingerprint: taskFingerprint(task(12)) }), "launched ap-12-1"]);
   expect((await harness([task(12)], { ok: true }, T0, new Set(["ap-12-1"])).run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 HOLD lane-live"]);
   expect((await harness([task(12)]).run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 REFUSE already-attempted"]);
 });
@@ -358,6 +358,20 @@ test("--failed and --ambiguous settle with the note and are never retried by its
   expect((await h.run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 REFUSE already-attempted"]);
   expect((await h.run("launch", "13")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #13 REFUSE already-attempted, ledger-ambiguous"]);
   expect(await h.run("launch", "12", "--failed")).toEqual({ code: 1, out: [], err: ["AUTOPILOT_NO_RESERVATION #12"] });
+});
+
+test("a failed attempt is reserved again as attempt n+1 once the task's contract changed, with no re-arm row", async () => {
+  await harness([task(12)]).run("launch", "12");
+  await harness([task(12)]).run("launch", "12", "--failed");
+  // Only a lane: ref added (start_task's): the contract is the same.
+  expect((await harness([task(12, { refs: ["owner:discord:c/m", "lane:ap-12-1"] })]).run("launch", "12")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #12 REFUSE already-attempted"]);
+  const fixed = task(12, { refs: ["owner:discord:c/m", "machine:mac-mini"] });
+  expect((await harness([fixed]).run("candidates")).out).toEqual(["AUTOPILOT slots=unlimited candidates=1", "AUTOPILOT_CANDIDATE #12 LAUNCH would-launch"]);
+  expect(await harness([fixed]).run("launch", "12")).toEqual({ code: 0, out: ["AUTOPILOT_RESERVED #12 lane=ap-12-2 attempt=2"], err: [] });
+  expect(rows().map((r) => [r[0], r[1], JSON.parse(r[2]!).fingerprint])).toEqual([
+    ["toodo:12/autopilot-launch/1", "failed", taskFingerprint(task(12))],
+    ["toodo:12/autopilot-launch/2", "planned", taskFingerprint(fixed)],
+  ]);
 });
 
 test("rearm on the owner's word lets a settled task reserve attempt n+1; refused while live, nothing to re-arm without an attempt", async () => {
@@ -533,7 +547,7 @@ test("a full local machine does not hold a task whose fallback mac-mini has room
   ]);
   expect(JSON.parse((await h.run("candidates", "--json")).out.join("\n")).candidates[0]).toEqual({ taskId: 12, verdict: "LAUNCH", reasons: [], machine: "mac-mini" });
   expect(await h.run("launch", "12")).toEqual({ code: 0, out: ["AUTOPILOT_RESERVED #12 lane=ap-12-1 attempt=1 machine=mac-mini"], err: [] });
-  expect(rows()).toEqual([["toodo:12/autopilot-launch/1", "planned", JSON.stringify({ laneKey: "ap-12-1", machine: "mac-mini" }), "planned"]]);
+  expect(rows()).toEqual([["toodo:12/autopilot-launch/1", "planned", JSON.stringify({ laneKey: "ap-12-1", machine: "mac-mini", fingerprint: taskFingerprint(task(12)) }), "planned"]]);
   // 12's reservation has no pane yet: it takes mac-mini's one slot, and local is still full.
   expect((await h.run("launch", "13")).err).toEqual(["AUTOPILOT_LAUNCH_REFUSED #13 HOLD no-slot"]);
   // Every target held: host-hold.

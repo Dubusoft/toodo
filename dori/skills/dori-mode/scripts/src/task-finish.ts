@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
+import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
 import type { Lane } from "./registry.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
 import { errLine, oneLine } from "./line-text.ts";
@@ -22,8 +22,9 @@ import { errLine, oneLine } from "./line-text.ts";
  * with no PR completes that task on its report, or on its close note when it has none (closedFinish). An autopilot lane that closed not adopted (no PR, its `not-adopted.md`
  * installed; done-flow.ts) has its task concluded `not_adopted` with that conclusion as the note (notAdoptedFinish), and
  * its AUTOPILOT_LANE_DONE is rewritten `toodo=not-adopted` (digest). An autopilot task the supervisor did not finish, or whose lane closed
- * cancelled, gets a blocker note (taskBlocker, read back) and its one failure line says so; done-flow.ts marks the
- * launch attempt (autopilot.ts markLaneToodo) so the task is written to and told about once, and never relaunched.
+ * cancelled, gets a blocker note (taskBlocker, read back) and its one failure line says so; a cancelled lane's task is
+ * then paused back to planned, so autopilot relaunches it once its contract changes. done-flow.ts marks the launch
+ * attempt (autopilot.ts markLaneToodo) so the task is written to and told about once.
  * A supervisor close stays pending through task follow-up and outcome handoff, so the watcher resumes both even if
  * the lane is already closed. A settled launch attempt supplies the outcome again without another ledger write.
  */
@@ -111,20 +112,36 @@ const appendMergeFact = async (deps: TaskFinisherDeps, lane: Lane, merges: reado
   }
 };
 
-/** Records why an autopilot lane's task was not finished, as a blocker note; returns what to say about it (never throws). */
-export type TaskBlocker = (lane: Lane, task: number, why: string) => Promise<string>;
+/**
+ * Records why an autopilot lane's task was not finished, as a blocker note; with `pause` (a cancelled lane, its attempt
+ * settled failed) it then pauses the task back to planned. Returns what to say about it (never throws).
+ */
+export type TaskBlocker = (lane: Lane, task: number, why: string, pause?: boolean) => Promise<string>;
 
 /**
  * The blocker note is the same text for the same lane and reason, so a repeated write finds it and sends nothing
- * (ToodoWriter.reportBlocker). The task's status stays: the lead decides whether to fix, drop or retry it.
+ * (ToodoWriter.reportBlocker). With `pause` the task is paused after the note (ToodoWriter.pause: already written when it
+ * reads planned), so autopilot retries it by itself once its description, refs or criteria change (autopilot.ts
+ * ledgerState, up to AUTO_RETRY_LIMIT attempts); otherwise the owner decides. Without `pause` the task's status stays.
  */
-export const taskBlocker = (writer: Pick<ToodoWriter, "reportBlocker">): TaskBlocker => async (lane, task, why) => {
-  const note = `Autopilot lane ${lane.key} ended without finishing this task: ${oneLine(why, 500)}. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it.`;
+export const taskBlocker = (writer: Pick<ToodoWriter, "reportBlocker" | "pause">): TaskBlocker => async (lane, task, why, pause) => {
+  const next = pause
+    ? `Autopilot retries it by itself once this task's description, refs or criteria change (up to ${AUTO_RETRY_LIMIT} attempts since the last re-arm); otherwise the owner decides whether to fix, drop or retry it.`
+    : "Autopilot does not launch it again; the lead decides whether to fix, drop or retry it.";
+  const note = `Autopilot lane ${lane.key} ended without finishing this task: ${oneLine(why, 500)}. ${next}`;
+  let said: string;
   try {
     await writer.reportBlocker(task, note);
-    return `blocker recorded on toodo task #${task}`;
+    said = `blocker recorded on toodo task #${task}`;
   } catch (e) {
     return `blocker not recorded on toodo task #${task}: ${errLine(e)}`;
+  }
+  if (!pause) return said;
+  try {
+    await writer.pause(task, `autopilot lane ${lane.key} was cancelled`);
+    return `${said}; task paused`;
+  } catch (e) {
+    return `${said}; task not paused: ${errLine(e)}`;
   }
 };
 

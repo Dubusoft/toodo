@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import {
   type AutopilotConfig, autopilotLaneKey, candidatesJson, type CandidatesReport, formatCandidates, type HostSummary, type Hosts, judgeAll,
   LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, pendingReservations, type QuotaAccount, quotaAccountText, quotaSplit,
-  type QuotaSummary, REARM_ACTION, rearmedThrough, type ToodoTask,
+  type QuotaSummary, REARM_ACTION, rearmedThrough, taskFingerprint, type ToodoTask,
 } from "./autopilot.ts";
 import { autopilotQuotaProviders, type ClaudeSkip, type ClaudeUsage, readUsage } from "./claude-quota.ts";
 import { sharedQuotaLookup } from "./quota-cache.ts";
@@ -296,7 +296,7 @@ const candidates = async (deps: AutopilotDeps, json: boolean, extraIds: readonly
 /**
  * Reserves the next launch attempt of `taskId`; the caller must hold the launch lock. Re-reads toodo, the ledger, open lanes, quota and
  * the host, judges the task among every marked one (other tasks' reservations not running yet take a host slot each),
- * and only on LAUNCH writes the planned row with its lane key. Exit 1 with the verdict when it is not LAUNCH, and when a
+ * and only on LAUNCH writes the planned row with its lane key and the task's fingerprint (autopilot.ts taskFingerprint). Exit 1 with the verdict when it is not LAUNCH, and when a
  * pause is in force: before reading anything, and again right before the row (a pause may land during the reads).
  * `attempt` fixes the number when an execution already holds it (its earlier attempt ended before any reservation); else the ledger's last + 1.
  */
@@ -323,7 +323,7 @@ export const reserveAutopilot = async (deps: AutopilotDeps, taskId: number, atte
   // A reservation on the default machine names none, as rows written before machines were recorded.
   const machine = verdict.machine !== undefined && verdict.machine !== found.defaultMachine ? verdict.machine : undefined;
   if (refusePaused()) return 1;
-  plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: LAUNCH_ACTION, target: String(number), data: JSON.stringify({ laneKey, ...(machine ? { machine } : {}) }) });
+  plan(deps.store, deps.now(), { lane: `toodo:${taskId}`, action: LAUNCH_ACTION, target: String(number), data: JSON.stringify({ laneKey, ...(machine ? { machine } : {}), fingerprint: taskFingerprint(read.tasks.get(taskId)!) }) });
   deps.out(`AUTOPILOT_RESERVED #${taskId} lane=${laneKey} attempt=${number}${machine ? ` machine=${machine}` : ""}`);
   return 0;
 };
