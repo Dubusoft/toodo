@@ -62,6 +62,8 @@ export interface DesktopServerStatus {
   readonly service: "systemd" | "launchd" | "task" | "process" | null;
   /** On Linux with the systemd user service, whether it keeps running after logout; null elsewhere. */
   readonly linger: boolean | null;
+  /** The last install, update, or start that failed, with the tail of the `toodo` output; null when none failed. `install` retries it. */
+  readonly error: string | null;
 }
 
 /** The local `toodo-server` the desktop shell installs and runs on this machine. */

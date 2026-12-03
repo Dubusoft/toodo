@@ -43,7 +43,7 @@ irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
 
 It installs Toodo to `%LOCALAPPDATA%\Programs\toodo`, keeps the data in
 `%LOCALAPPDATA%\toodo-server`, puts `toodo` on your `PATH`, and starts the server on
-`127.0.0.1:47616` (this machine only) as the scheduled task `\toodo\toodo-server`, which
+`127.0.0.1:47616` (this machine only) as the scheduled task `\toodo\toodo-server-<your Windows user name>`, which
 starts each time you sign in to Windows and opens no console window. To pass options such
 as `-Listen` or `-DataDir`, run it as a script block:
 `& ([scriptblock]::Create((irm <same URL>))) -Listen 0.0.0.0:47616`. The release is not

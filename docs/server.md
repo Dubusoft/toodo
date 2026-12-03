@@ -201,7 +201,12 @@ npx installs on Windows too (`npx @dubusoft/toodo init`).
 `%LOCALAPPDATA%\toodo-server` unless `--data-dir` says otherwise. A new install listens on
 `127.0.0.1:47616`. Before the server writes its tokens, the data directory gets a protected
 ACL (the user, SYSTEM, and Administrators). The server runs as the scheduled task
-`\toodo\toodo-server`: it starts at each sign-in of the user, runs only while that user is
+`\toodo\toodo-server-<user>`, one per Windows user, so each user of a PC can install Toodo
+(`<user>` is the Windows user name with any character outside `A-Z`, `a-z`, `0-9`, `.`, `_`,
+and `-` replaced by `_`). A `\toodo\toodo-server` task of an earlier release that is
+registered for the same user is ended and unregistered by `toodo init`, `toodo stop`
+(ended only), and `toodo uninstall`; one of another user is left alone. The task starts at
+each sign-in of the user, runs only while that user is
 signed in at the desktop (a sign-in over ssh is not one, so `toodo init` run over ssh
 registers the task but exits `1` because the server does not answer; `-NoService` runs it as
 a background process instead), and runs

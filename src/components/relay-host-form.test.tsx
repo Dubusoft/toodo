@@ -13,6 +13,7 @@ const shell = vi.hoisted(() => ({
   kind: "web" as "web" | "tauri" | "capacitor",
   openUrl: vi.fn(async (_url: string) => {}),
   status: vi.fn<() => Promise<DesktopServerStatus>>(),
+  install: vi.fn<() => Promise<void>>(),
   remote: vi.fn<(op?: RemoteOp) => Promise<RemoteAccessView>>(),
 }));
 
@@ -25,7 +26,7 @@ vi.mock("@/platform", async (original) => {
         const native = {
           kind: shell.kind,
           openUrl: shell.openUrl,
-          server: shell.kind === "tauri" ? { status: shell.status, remote: shell.remote } : null,
+          server: shell.kind === "tauri" ? { status: shell.status, install: shell.install, remote: shell.remote } : null,
         } as Record<PropertyKey, unknown>;
         return shell.kind !== "web" && key in native ? native[key] : Reflect.get(target, key);
       },
@@ -44,6 +45,7 @@ describe("RelayHostForm", () => {
     shell.kind = "web";
     shell.openUrl.mockReset();
     shell.status.mockReset();
+    shell.install.mockReset();
     shell.remote.mockReset();
     openUrl.mockClear();
     vi.useRealTimers();
@@ -70,7 +72,7 @@ describe("RelayHostForm", () => {
 
   it("offers the toodo.dev sign-in of the account's primary machine in the desktop shell, beside the relay link", async () => {
     shell.kind = "tauri";
-    shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: null, linger: null });
+    shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: null, linger: null, error: null });
     render(<RelayHostForm />);
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in with your toodo.dev account" }));
@@ -107,7 +109,7 @@ describe("RelayHostForm", () => {
   it("offers local linking as soon as the first-start server is running", async () => {
     vi.useFakeTimers();
     shell.kind = "tauri";
-    const status = { installed: true, running: true, version: null, service: "task", linger: null } as const;
+    const status = { installed: true, running: true, version: null, service: "task", linger: null, error: null } as const;
     shell.status.mockResolvedValueOnce({ ...status, installed: false, running: false }).mockResolvedValue(status);
     render(<RelayHostForm />);
 
@@ -117,10 +119,40 @@ describe("RelayHostForm", () => {
     expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
   });
 
+  it("shows the failed server install and retries it", async () => {
+    vi.useFakeTimers();
+    shell.kind = "tauri";
+    const status = { installed: true, running: false, version: null, service: "task", linger: null, error: null } as const;
+    shell.status.mockResolvedValueOnce({ ...status, error: "toodo init failed: Access is denied." }).mockResolvedValue({ ...status, running: true });
+    shell.install.mockResolvedValue();
+    await act(async () => { render(<RelayHostForm />); });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed("toodo init failed: Access is denied."));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
+
+    expect(shell.install).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).not.toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
+  });
+
+  it("shows why a retry of the server install failed", async () => {
+    vi.useFakeTimers();
+    shell.kind = "tauri";
+    shell.status.mockResolvedValue({ installed: true, running: false, version: null, service: "task", linger: null, error: "first failure" });
+    shell.install.mockRejectedValue(new Error("second failure"));
+    await act(async () => { render(<RelayHostForm />); });
+
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed("second failure"));
+    expect(screen.getByRole("button", { name: t.localServerRetry })).toBeEnabled();
+  });
+
   it("shows the approval code, then signs in to the linked host instead of the primary machine", async () => {
     vi.useFakeTimers();
     shell.kind = "tauri";
-    shell.status.mockResolvedValue({ installed: true, running: true, version: null, service: "task", linger: null });
+    shell.status.mockResolvedValue({ installed: true, running: true, version: null, service: "task", linger: null, error: null });
     const service = "https://toodo.dev";
     const verificationUrl = `${service}/connect/?code=ABCD-EFGH`;
     const relayHost = "abcdefghijklmnopqrstuvwxya";

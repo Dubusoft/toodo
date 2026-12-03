@@ -2,7 +2,7 @@
 //! app or downloaded from GitHub, is verified and unpacked in a temporary directory, and its
 //! own `toodo init` copies it to the lib directory and registers the per-user service
 //! (host/src/install.ts): ~/.local/lib/toodo with a systemd or launchd service on Linux and
-//! macOS, %LOCALAPPDATA%\Programs\toodo with the logon task \toodo\toodo-server on Windows. Its
+//! macOS, %LOCALAPPDATA%\Programs\toodo with the logon task \toodo\toodo-server-<user> on Windows. Its
 //! install.json lies in toodo's config directory, ~/.config/toodo or %APPDATA%\toodo. The app
 //! never runs the server as its child: it only runs one-shot `toodo` commands.
 
@@ -18,6 +18,7 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::Mutex as StdMutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -465,7 +466,9 @@ fn installed_toodo() -> Option<PathBuf> {
 pub enum Service {
     Systemd,
     Launchd,
-    /// The Windows logon task \toodo\toodo-server.
+    /// The Windows logon task \toodo\toodo-server-<user>, one per Windows user (`taskName` of
+    /// host/src/install.ts). The app reaches it only through `toodo start`, `status`, and
+    /// `uninstall`, which name it.
     Task,
     Process,
 }
@@ -592,9 +595,13 @@ async fn start_if_down(app: &AppHandle) {
     })
     .await;
     match started {
-        Ok(Some(Ok(()))) => log::info!("server: started the installed server"),
+        Ok(Some(Ok(()))) => {
+            log::info!("server: started the installed server");
+            state.set_failure(None);
+        }
         Ok(Some(Err(err))) => {
             log::warn!("server: start failed: {err}");
+            state.set_failure(Some(format!("Toodo server start failed: {err}")));
             notify(app, format!("Toodo server start failed: {err}"));
         }
         Ok(None) => {}
@@ -651,6 +658,21 @@ fn enable_linger() -> Result<(), ServerError> {
 pub struct ServerState {
     /// Held while an install or update runs, so only one runs at a time.
     running: Mutex<()>,
+    /// The message of the last install, update, or start that failed; cleared when one succeeds.
+    failure: StdMutex<Option<String>>,
+}
+
+impl ServerState {
+    fn set_failure(&self, failure: Option<String>) {
+        *self.failure.lock().unwrap_or_else(|err| err.into_inner()) = failure;
+    }
+
+    fn failure(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -661,6 +683,9 @@ pub struct ServerStatus {
     pub service: Option<Service>,
     /// Only for the systemd user service on Linux.
     pub linger: Option<bool>,
+    /// The last install, update, or start failure, with the tail of the `toodo` output; the
+    /// install command retries it.
+    pub error: Option<String>,
 }
 
 /// Runs `ensure_server` for `mode` from the app's source, one install or update at a time, and
@@ -681,9 +706,18 @@ async fn install_or_update(
         .map_err(|err| io_error("the server install task failed", io::Error::other(err)))
         .and_then(|outcome| outcome);
     match &outcome {
-        Ok(Outcome::Installed(version)) => log::info!("server: installed {version}"),
-        Ok(Outcome::AlreadyCurrent(version)) => log::info!("server: {version} is current"),
-        Err(err) => log::warn!("server: {mode:?} failed: {err}"),
+        Ok(Outcome::Installed(version)) => {
+            log::info!("server: installed {version}");
+            state.set_failure(None);
+        }
+        Ok(Outcome::AlreadyCurrent(version)) => {
+            log::info!("server: {version} is current");
+            state.set_failure(None);
+        }
+        Err(err) => {
+            log::warn!("server: {mode:?} failed: {err}");
+            state.set_failure(Some(err.to_string()));
+        }
     }
     outcome
 }
@@ -758,7 +792,7 @@ fn notify(app: &AppHandle, body: String) {
     }
 }
 
-fn status() -> ServerStatus {
+fn status(error: Option<String>) -> ServerStatus {
     let installed = install_record().is_some_and(|record| record.is_file());
     let toodo = installed.then(installed_toodo).flatten();
     let version = toodo
@@ -776,6 +810,7 @@ fn status() -> ServerStatus {
         version,
         service,
         linger,
+        error,
     }
 }
 
@@ -791,8 +826,9 @@ pub async fn server_install(
 }
 
 #[tauri::command]
-pub async fn server_status(_app: tauri::AppHandle) -> Result<ServerStatus, String> {
-    tauri::async_runtime::spawn_blocking(status)
+pub async fn server_status(state: tauri::State<'_, ServerState>) -> Result<ServerStatus, String> {
+    let error = state.failure();
+    tauri::async_runtime::spawn_blocking(move || status(error))
         .await
         .map_err(|err| err.to_string())
 }

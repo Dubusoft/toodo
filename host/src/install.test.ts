@@ -9,7 +9,7 @@ import { VERSION } from "../../server/src/http/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
-import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderTaskScript, renderTaskXml, renderUnit, uninstall, update } from "./install.ts";
+import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderTaskScript, renderTaskXml, renderUnit, taskName, uninstall, update } from "./install.ts";
 import { JOURNAL_FILE } from "./migrate-home.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };
@@ -287,8 +287,11 @@ describe("Windows", () => {
   const script = (argv: readonly string[]): string =>
     argv[0] === "powershell.exe" && argv.at(-2) === "-EncodedCommand" ? Buffer.from(argv.at(-1) ?? "", "base64").toString("utf16le") : "";
 
-  /** Deps of a Windows user whose server answers once the logon task was run, and stops when it is ended. */
-  const windowsDeps = (scripts: string[], lines: string[] = []): Deps => {
+  /**
+   * Deps of the Windows user `me` (SID S-1-5-21-1-1001) whose server answers once the logon task was run, and stops when
+   * it is ended; `legacyOwner` is the SID the legacy task \toodo\toodo-server is registered for, when it exists.
+   */
+  const windowsDeps = (scripts: string[], lines: string[] = [], legacyOwner?: string): Deps => {
     const started = () => join(home, "task-running");
     const d = deps(() => existsSync(started()), lines);
     writeFileSync(join(home, "bundle", "bin", "toodo.exe"), "MZ");
@@ -296,10 +299,13 @@ describe("Windows", () => {
       ...d,
       platform: "win32",
       exe: join(home, "bundle", "bin", "toodo.exe"),
-      env: { USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), APPDATA: join(home, "AppData", "Roaming") },
+      env: { USERNAME: "me", USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), APPDATA: join(home, "AppData", "Roaming") },
       run: async (argv) => {
         const text = script(argv);
         if (text !== "") scripts.push(text);
+        if (text.includes("TOODO_LEGACY_OWNER") && legacyOwner !== undefined) {
+          return { code: 0, out: `TOODO_LEGACY_OWNER ${legacyOwner}\r\nTOODO_CURRENT_USER S-1-5-21-1-1001\r\n` };
+        }
         if (text.includes("schtasks.exe /End")) rmSync(started(), { force: true });
         if (text.includes("schtasks.exe /Run")) writeFileSync(started(), "");
         return { code: 0, out: "" };
@@ -315,8 +321,8 @@ describe("Windows", () => {
 
   test("the logon task runs the wrapper hidden, only in the user's session, and the wrapper runs toodo.exe serve with the install's settings", () => {
     const install: Install = { manager: "task", listen: "127.0.0.1:47716", dataDir: "C:\\Users\\me\\it's data", lib: "C:\\Users\\me\\AppData\\Local\\Programs\\toodo" };
-    const xml = renderTaskXml(install, "C:\\Users\\me\\AppData\\Roaming\\toodo\\toodo-task.ps1");
-    expect(xml).toContain("<URI>\\toodo\\toodo-server</URI>");
+    const xml = renderTaskXml(install, "C:\\Users\\me\\AppData\\Roaming\\toodo\\toodo-task.ps1", "toodo-server-me");
+    expect(xml).toContain("<URI>\\toodo\\toodo-server-me</URI>");
     expect(xml).toContain("<LogonTrigger><Enabled>true</Enabled><UserId>@USER@</UserId></LogonTrigger>");
     expect(xml).toContain("<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>");
     expect(xml).toContain("<Command>conhost.exe</Command>");
@@ -326,6 +332,60 @@ describe("Windows", () => {
     expect(wrapper).toContain("$env:TOODO_DATA_DIR = 'C:\\Users\\me\\it''s data'");
     expect(wrapper).toContain("toodo.exe'");
     expect(/^[\x00-\x7f]*$/.test(wrapper)).toBe(true);
+  });
+
+  test("the logon task is named per Windows user, with the characters a task name cannot hold replaced", () => {
+    expect(taskName({ USERNAME: "alice" })).toBe("toodo-server-alice");
+    expect(taskName({ USERNAME: "Jane Doe" })).toBe("toodo-server-Jane_Doe");
+    expect(taskName({ USERNAME: "élève.k-1" })).toBe("toodo-server-_l_ve.k-1");
+    expect(taskName({ USERNAME: "Ζωή" })).toBe("toodo-server-___");
+    expect(taskName({ USERNAME: "a😀b" })).toBe("toodo-server-a_b");
+    expect(taskName({})).toMatch(/^toodo-server-[A-Za-z0-9._-]+$/);
+  });
+
+  test("init registers the task under the user's name", async () => {
+    const scripts: string[] = [];
+    const d = windowsDeps(scripts);
+    expect(await init(d, ["--no-mcp", "--no-dori"])).toBe(0);
+    expect(scripts.some((text) => text.includes("schtasks.exe /Create /TN '\\toodo\\toodo-server-me' /XML $File /F"))).toBe(true);
+    expect(scripts.some((text) => text.includes("schtasks.exe /Run /TN '\\toodo\\toodo-server-me'"))).toBe(true);
+  });
+
+  test("a refused registration reports schtasks' own error and leaves no task definition behind", async () => {
+    const scripts: string[] = [];
+    const d = windowsDeps(scripts);
+    const run = d.run;
+    const refusing: Deps = {
+      ...d,
+      run: async (argv) => {
+        if (!script(argv).includes("schtasks.exe /Create")) return run(argv);
+        scripts.push(script(argv));
+        return { code: 1, out: "schtasks /Create exited with 1: ERROR: Access is denied." };
+      },
+    };
+    const failed = await init(refusing, ["--no-mcp", "--no-dori"]).then(String, (e: unknown) => (e instanceof Error ? e.message : String(e)));
+    expect(failed).toContain("schtasks /Create exited with 1: ERROR: Access is denied.");
+    const register = scripts.find((text) => text.includes("schtasks.exe /Create")) ?? "";
+    expect(register.lastIndexOf("$ErrorActionPreference = 'Continue'", register.indexOf("schtasks.exe /Create"))).toBeGreaterThan(register.indexOf("$ErrorActionPreference = 'Stop'"));
+    expect(existsSync(join(paths(d.env, "win32").config, "toodo-task.xml"))).toBe(false);
+  });
+
+  test("init and uninstall leave the legacy task of another Windows user alone", async () => {
+    const scripts: string[] = [];
+    const d = windowsDeps(scripts, [], "S-1-5-21-1-1002");
+    expect(await init(d, ["--no-mcp", "--no-dori"])).toBe(0);
+    expect(await uninstall(d, [])).toBe(0);
+    expect(scripts.some((text) => text.includes("TOODO_LEGACY_OWNER"))).toBe(true);
+    expect(scripts.filter((text) => /\/(End|Delete) \/TN '\\toodo\\toodo-server'/.test(text))).toEqual([]);
+  });
+
+  test("init replaces the user's own legacy task with the per-user one, and stop ends it", async () => {
+    const scripts: string[] = [];
+    const d = windowsDeps(scripts, [], "S-1-5-21-1-1001");
+    expect(await init(d, ["--no-mcp", "--no-dori"])).toBe(0);
+    const register = scripts.find((text) => text.includes("schtasks.exe /Create")) ?? "";
+    expect(register.indexOf("schtasks.exe /Create /TN '\\toodo\\toodo-server-me'")).toBeLessThan(register.indexOf("schtasks.exe /Delete /TN '\\toodo\\toodo-server' /F"));
+    expect(scripts.some((text) => text.includes("schtasks.exe /End /TN '\\toodo\\toodo-server' 2>&1"))).toBe(true);
   });
 
   test("init installs the server alone as the logon task on loopback, protecting the data directory before the task runs", async () => {

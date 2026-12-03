@@ -32,7 +32,7 @@ export const AUTO_UPDATE_STATE = "auto-update.json";
 export const AUTO_UPDATE_RESULT = "auto-update-result.json";
 /** Where the macOS job's and the Windows task's output goes (neither keeps a journal of it). */
 export const AUTO_UPDATE_LOG = "auto-update.log";
-/** The Windows task the update runs as, beside the logon task \toodo\toodo-server that `toodo init` stops. */
+/** The Windows task the update runs as, beside the logon task \toodo\toodo-server-<user> that `toodo init` stops. */
 export const AUTO_UPDATE_TASK = "\\toodo\\toodo-update";
 /** The script that task runs, in the state directory. */
 export const AUTO_UPDATE_SCRIPT = "auto-update.ps1";
@@ -268,7 +268,7 @@ export const renderAutoUpdateTaskXml = (script: string, cwd: string): string => 
 
 /**
  * The Windows task: registered for the signed-in user from a file in the state dir (schtasks rather than the
- * ScheduledTasks cmdlets, which go through CIM) and started at once. It is not \toodo\toodo-server, whose processes
+ * ScheduledTasks cmdlets, which go through CIM) and started at once. It is not \toodo\toodo-server-<user>, whose processes
  * `toodo init` ends, and runs dori's bun (outside the release it replaces) in the state dir, so the update outlives the
  * supervisor it replaces; a new start replaces a task left behind.
  */

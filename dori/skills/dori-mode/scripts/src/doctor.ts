@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { autopilotQuotaProviders, autopilotQuotaProviderText, QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
@@ -70,18 +70,27 @@ const warn = (id: string, detail: string, fix: string): Check => ({ id, level: "
 const fail = (id: string, detail: string, fix: string): Check => ({ id, level: "FAIL", detail, fix });
 
 const T = { timeoutMs: 5_000 };
-/** A Windows lead host runs the supervisor in the release's logon task \toodo\toodo-server, not in a systemd unit. */
+/** A Windows lead host runs the supervisor in the release's logon task \toodo\toodo-server-<user>, not in a systemd unit. */
 const windowsHost = (d: Pick<DoctorDeps, "platform">): boolean => (d.platform ?? process.platform) === "win32";
 const restart = (d: DoctorDeps): string => (windowsHost(d) ? "toodo restart" : `systemctl --user restart ${d.unit ?? SUPERVISOR_UNIT}`);
 const startHc = (d: DoctorDeps): string => (windowsHost(d) ? "hc server start" : `systemctl --user start ${HC_CORE_UNIT} (or hc server start)`);
-const WINDOWS_TASK = "\\toodo\\toodo-server";
+/**
+ * The logon task `toodo init` registers for the Windows user running this: \toodo\toodo-server-<user>, the user name
+ * (USERNAME, else the account's) reduced to [A-Za-z0-9._-], anything else becoming `_`, one per character. The same rule
+ * is in host/src/install.ts (taskName).
+ */
+export const windowsTaskName = (env: Readonly<Record<string, string | undefined>>): string => {
+  const user = (env.USERNAME || userInfo().username).replace(/[^A-Za-z0-9._-]/gu, "_");
+  return `\\toodo\\toodo-server-${user || "_"}`;
+};
 
 /** The logon task that runs Toodo, and with it the supervisor, on a Windows lead host. */
 const windowsTask = async (d: DoctorDeps): Promise<Check[]> => {
-  const r = await d.run(["schtasks.exe", "/Query", "/TN", WINDOWS_TASK, "/FO", "CSV", "/NH"], T);
+  const task = windowsTaskName(d.env ?? process.env);
+  const r = await d.run(["schtasks.exe", "/Query", "/TN", task, "/FO", "CSV", "/NH"], T);
   const status = r.code === 0 ? r.out.trim().split("\n")[0]?.split(",")[2]?.replace(/"/g, "") : undefined;
-  if (!status) return [fail("logon task toodo-server", `${WINDOWS_TASK} is not registered`, "toodo init")];
-  return [ok("logon task toodo-server", `${WINDOWS_TASK} ${status} (it runs at each sign-in to Windows)`)];
+  if (!status) return [fail("logon task toodo-server", `${task} is not registered`, "toodo init")];
+  return [ok("logon task toodo-server", `${task} ${status} (it runs at each sign-in to Windows)`)];
 };
 const LEAD_WAKE_WARNING_THRESHOLD = 20;
 
