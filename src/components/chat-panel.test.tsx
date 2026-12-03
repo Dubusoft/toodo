@@ -384,6 +384,24 @@ describe("unread messages", () => {
 });
 
 describe("Chat", () => {
+  it("opens over a task's details and comes back to the front on a pointer press", async () => {
+    const root = document.documentElement;
+    root.dataset.frontPanel = "details";
+    onTestFinished(() => {
+      delete root.dataset.frontPanel;
+    });
+    serve([], [channel(1, "general")]);
+    renderChat();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const chat = await screen.findByRole("dialog", { name: "Chat" });
+    expect(root.dataset.frontPanel).toBeUndefined();
+
+    root.dataset.frontPanel = "details";
+    fireEvent.pointerDown(chat);
+    expect(root.dataset.frontPanel).toBeUndefined();
+  });
+
   it("badges every channel's unread messages and marks the shown one read", async () => {
     serve([message(1, "agent", "Earlier"), message(2, "agent", "New reply")], [
       channel(1, "general", { unread: 1 }),

@@ -260,11 +260,11 @@ export function TaskList({
       aria-labelledby="tasks-heading"
       className={cn(
         "flex flex-1 flex-col gap-4 max-md:gap-3",
-        // From `lg` up the list and its edit forms keep clear of an open details sheet (and the chat
-        // beside it), rather than going under it: the padding is what the panels cover past the main
-        // area's own 2rem padding, plus a 1rem gap. The timeline keeps its full width under the sheet.
-        !showTimeline &&
-          "lg:details-open:pr-(--details-alone-width,var(--details-width)) lg:details-open:chat-open:pr-[calc(var(--chat-beside-details)+var(--details-beside-chat)+1rem)]",
+        // From `lg` up the list and its edit forms keep clear of an open details sheet, rather than
+        // going under it: the padding is what the sheet covers past the main area's own 2rem padding,
+        // plus a 1rem gap. The chat floats over the sheet, so it adds nothing. The timeline keeps its
+        // full width under the sheet.
+        !showTimeline && "lg:details-open:pr-(--details-alone-width,var(--details-width))",
       )}
     >
       <header className="flex flex-col max-md:gap-2">

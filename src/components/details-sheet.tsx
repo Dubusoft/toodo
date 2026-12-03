@@ -4,6 +4,7 @@ import { XIcon } from "lucide-react";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { IconButton } from "@/components/button";
 import { ResizeHandle } from "@/components/resize-handle";
+import { bringToFront } from "@/lib/front-panel";
 import { useSwipeClose } from "@/lib/swipe-close";
 import { cn } from "@/lib/utils";
 
@@ -15,10 +16,11 @@ export const detailsSheet = "[data-details-sheet]";
  * `width` wide. Below it, a bottom sheet sized to its content up to 90% of the screen, with a
  * grabber: dragging the grabber or the header down closes it.
  *
- * With the chat open it keeps clear of the chat (see `src/index.css`): from `md` up the chat popup
- * narrows to `--chat-beside-details` and the sheet, narrowed to `--details-beside-chat`, floats just
- * left of it. On a phone opening a task closes the chat, so the two never meet there. On desktop
- * widths dragging its left edge resizes it leftward, alone or beside the chat.
+ * From `md` up it keeps its place and width with the chat open, and the chat popup floats over it
+ * like a sticky note (see `src/index.css`): opening leaves the chat on top, even when the sheet takes
+ * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
+ * front, and one inside the chat brings the chat back. On a phone opening a task closes the
+ * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.
@@ -47,6 +49,8 @@ export function DetailsSheet({
   const m = useMessages();
   const sheet = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // Set while the sheet focuses its heading on opening, which leaves the chat on top.
+  const opening = useRef(false);
   const restore = useRef(returnFocus);
   restore.current = returnFocus;
   const drag = useSwipeClose(onClose);
@@ -55,7 +59,9 @@ export function DetailsSheet({
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const element = sheet.current;
     if (takeFocus) {
+      opening.current = true;
       heading.current?.focus({ preventScroll: true });
+      opening.current = false;
     }
     return () => {
       const active = document.activeElement;
@@ -70,13 +76,16 @@ export function DetailsSheet({
     };
   }, []);
 
-  // The chat popup reads the sheet's width to stay clear of it.
+  // The task list reads the sheet's width to stay clear of it.
   useLayoutEffect(() => {
     document.documentElement.style.setProperty("--details-width", width);
     return () => {
       document.documentElement.style.removeProperty("--details-width");
     };
   }, [width]);
+
+  // Closed, it leaves the chat on top again.
+  useLayoutEffect(() => () => bringToFront("chat"), []);
 
   const dragHandlers = drag.handlers;
 
@@ -93,10 +102,14 @@ export function DetailsSheet({
       aria-label={title ?? m.details.sheet.title}
       data-details-sheet=""
       data-dragging={drag.dragging ? "" : undefined}
+      onPointerDown={() => bringToFront("details")}
+      onFocus={() => {
+        if (!opening.current) bringToFront("details");
+      }}
       className={cn(
         "fixed z-40 flex flex-col overflow-hidden border bg-card shadow-xl",
         "max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[90dvh] max-md:rounded-t-2xl max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)] max-md:transition-transform max-md:data-dragging:transition-none motion-reduce:transition-none",
-        "md:inset-y-4 md:right-4 md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl md:chat-open:right-[calc(var(--chat-beside-details)+2rem)] md:chat-open:w-(--details-beside-chat)",
+        "md:inset-y-4 md:right-4 md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
       )}
       style={
         {
