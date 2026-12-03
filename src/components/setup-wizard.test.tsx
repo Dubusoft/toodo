@@ -9,6 +9,9 @@ import { getToken } from "@/web/session";
 /** The host the app reaches through the relay, as `@/web/server` reads it. */
 const relay = vi.hoisted(() => ({ host: null as string | null }));
 
+const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("@/web/opener", () => ({ openUrl }));
+
 vi.mock("@/web/server", async (original) => ({
   ...(await original<typeof import("@/web/server")>()),
   get relayHost() {
@@ -117,6 +120,20 @@ describe("SetupWizard", () => {
       { password: "correct horse battery", label: guessDeviceLabel(navigator.userAgent), scope: "full", expiresInDays: 90 },
     ]);
     expect(requests(server, "/api/sign-in")).toEqual([]);
+  });
+
+  it("opens the account link in the platform browser on a native shell", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    openUrl.mockClear();
+    vi.stubGlobal("fetch", fakeServer());
+    renderAccess();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Link to your toodo.dev account" }));
+
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith(signInUrl));
+    expect(assign).not.toHaveBeenCalled();
   });
 
   it("asks a browser on another device for the setup code and sends it with either way", async () => {

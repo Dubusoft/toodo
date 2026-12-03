@@ -439,6 +439,7 @@ export const settings = {
     relayHost: "Relay link or host ID",
     relayHostInvalid: "This is not a relay link or a host ID. Copy the link again from the server's Settings.",
     relayHostOpen: "Open",
+    manageAccount: "Manage or delete your toodo.dev account",
   },
   setup: {
     checking: "Checking the server...",

@@ -760,6 +760,55 @@ test("an account deletes itself: its sign-ins, sessions, and machines go, and it
   expect(await handleOf(f, (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {})).toBe(handle);
 });
 
+const refreshTokens = (f: Fixture) => f.db.query("SELECT provider, subject, refresh_token FROM identities ORDER BY subject").all();
+const deleteWith = (f: Fixture, headers: Record<string, string>) => f.request("/account", { method: "DELETE", headers });
+
+test("Apple sign-in stores the refresh token", async () => {
+  using f = fixture();
+  await f.signUp("g-owner");
+  await f.signIn({ provider: "apple", subject: "a-owner" });
+  expect(refreshTokens(f)).toEqual([
+    { provider: "apple", subject: "a-owner", refresh_token: "apple-refresh-a-owner" },
+    { provider: "google", subject: "g-owner", refresh_token: null },
+  ]);
+});
+
+test("deleting an account revokes its Apple refresh token first", async () => {
+  using f = fixture();
+  const apple = (await f.signIn({ provider: "apple", subject: "a-owner" })).cookie ?? {};
+  expect((await deleteWith(f, apple)).status).toBe(200);
+  expect(f.providers.revocations).toEqual([{ token: "apple-refresh-a-owner", hint: "refresh_token" }]);
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 0 });
+
+  // An Apple identity from before tokens were stored has nothing to revoke.
+  const legacy = (await f.signIn({ provider: "apple", subject: "a-legacy" })).cookie ?? {};
+  f.db.run("UPDATE identities SET refresh_token = NULL WHERE subject = 'a-legacy'");
+  expect((await deleteWith(f, legacy)).status).toBe(200);
+  expect(f.providers.revocations).toHaveLength(1);
+});
+
+test("a failed Apple revocation answers 502 and deletes nothing", async () => {
+  using f = fixture();
+  const cookie = (await f.signIn({ provider: "apple", subject: "a-owner" })).cookie ?? {};
+  f.providers.apple.revokeStatus = 500;
+  const refused = await deleteWith(f, cookie);
+  expect(refused.status).toBe(502);
+  expect(await refused.json()).toMatchObject({ error: "upstream" });
+  expect(await accountOf(f, cookie)).toMatchObject({ identities: [{ provider: "apple" }], remote: { status: "active" } });
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
+  f.providers.apple.revokeStatus = 200;
+  expect((await deleteWith(f, cookie)).status).toBe(200);
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 0 });
+});
+
+test("disconnecting Apple revokes its refresh token", async () => {
+  using f = fixture();
+  const google = await f.signUp("g-owner");
+  await f.signIn({ provider: "apple", subject: "a-linked" }, { cookie: google, fields: { intent: "link" } });
+  expect((await f.request("/account/identities/apple", { method: "DELETE", headers: google })).status).toBe(200);
+  expect(f.providers.revocations).toEqual([{ token: "apple-refresh-a-linked", hint: "refresh_token" }]);
+});
+
 test("deleting an account needs its session and the service origin", async () => {
   using f = fixture();
   const cookie = await f.signUp();

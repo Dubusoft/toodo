@@ -435,6 +435,7 @@ export const settings: Partial<Messages["settings"]> = {
     relayHost: "릴레이 링크 또는 호스트 ID",
     relayHostInvalid: "릴레이 링크나 호스트 ID가 아닙니다. 서버 설정에서 링크를 다시 복사하세요.",
     relayHostOpen: "열기",
+    manageAccount: "toodo.dev 계정 관리 또는 삭제",
   },
   setup: {
     checking: "서버를 확인하는 중...",

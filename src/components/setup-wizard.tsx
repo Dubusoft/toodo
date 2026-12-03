@@ -3,6 +3,8 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { AccessCard, DeviceSettings, failureText, PasswordUnencrypted, useDeviceChoice } from "@/components/server-access";
 import { fill, useMessages } from "@/lib/i18n";
+import { detectPlatformKind } from "@/platform";
+import { openUrl } from "@/web/opener";
 import { setToken } from "@/web/session";
 import { MIN_PASSWORD_LENGTH, setUpWithPassword, startAccountLink, type SetupState } from "@/web/setup";
 
@@ -67,7 +69,8 @@ function LinkAccount({
     try {
       const link = await startAccountLink(state, setupCode.sent);
       if (link.kind === "claimed") onSignIn();
-      else window.location.assign(link.url);
+      else if (detectPlatformKind() === "web") window.location.assign(link.url);
+      else await openUrl(link.url);
     } catch (failure) {
       setError(t.linkFailed(failureText(failure, m)));
       setOpening(false);

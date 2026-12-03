@@ -9,6 +9,8 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
+import { detectPlatformKind } from "@/platform";
+import { openUrl } from "@/web/opener";
 import {
   accountHost,
   accountSignInUrl,
@@ -326,6 +328,13 @@ function SignIn() {
           ) : (
             <a
               href={accountSignInUrl(signInHost)}
+              onClick={(event) => {
+                // A native shell's webview stays in the app: toodo.dev's sign-in opens in the platform browser.
+                if (detectPlatformKind() === "web") return;
+                event.preventDefault();
+                const url = accountSignInUrl(signInHost);
+                openUrl(url).catch((error: unknown) => console.error(`Failed to open ${url}`, error));
+              }}
               className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
             >
               {t.account}

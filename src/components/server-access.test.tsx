@@ -7,6 +7,9 @@ import { getToken } from "@/web/session";
 /** The host the app reaches through the relay and the grant its page opened with, as `@/web/server` reads them. */
 const relay = vi.hoisted(() => ({ host: null as string | null, grant: null as string | null }));
 
+const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock("@/web/opener", () => ({ openUrl }));
+
 vi.mock("@/web/server", async (original) => ({
   ...(await original<typeof import("@/web/server")>()),
   get relayHost() {
@@ -174,6 +177,19 @@ describe("ServerAccess", () => {
     expect(await screen.findByLabelText("Server password")).toBeInTheDocument();
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
     expect(account.compareDocumentPosition(screen.getByLabelText("Server password")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("opens the toodo.dev sign-in in the platform browser on a native shell", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    openUrl.mockClear();
+    const host = "abcdefghijklmnopqrstuvwxya";
+    vi.stubGlobal("fetch", linkedServer(host));
+    renderAccess();
+
+    fireEvent.click(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" }));
+
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith(accountSignInUrl(host));
   });
 
   it("offers no toodo.dev sign-in on a server opened directly that is not linked", async () => {

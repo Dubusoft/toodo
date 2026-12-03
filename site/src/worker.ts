@@ -3,12 +3,12 @@ import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, deleteAccount, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
-import type { User } from "./accounts.ts";
+import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
 import { adminView, assign, checkMachine, handleName, Handles, machineHandle, owned, ownedMachine } from "./handles.ts";
 import { ApiError, bearer, body, emptyBody, json, ok, origin, text } from "./http.ts";
-import { begin, finish, providers } from "./oauth.ts";
+import { begin, finish, providers, revokeApple } from "./oauth.ts";
 import type { OAuthConfig } from "./oauth.ts";
 import { status, Store } from "./store.ts";
 import type { D1 } from "./store.ts";
@@ -95,6 +95,7 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
         const path = new URL(request.url).pathname;
         const store = new Store(env.DB, now);
         const handles = new Handles(store);
+        const revoke: RevokeApple = token => revokeApple(env, token, send, now());
         if (!path.startsWith("/api/v1/")) throw new ApiError("not_found", "Endpoint not found.");
         const route = path.slice("/api/v1".length);
         const ip = request.headers.get("CF-Connecting-IP") ?? "unknown";
@@ -233,14 +234,14 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
             case "GET /account": return json(await account(store, handles, user), 200, await renew(store, request));
             case "DELETE /account":
               await emptyBody(request);
-              return await deleteAccount(store, user);
+              return await deleteAccount(store, user, revoke);
             case "POST /account/link-code":
               await emptyBody(request);
               return json(await issueLinkCode(store, user.id));
             case "DELETE /account/identities/google":
             case "DELETE /account/identities/apple": {
               await emptyBody(request);
-              await disconnect(store, user, route.endsWith("/apple") ? "apple" : "google");
+              await disconnect(store, user, route.endsWith("/apple") ? "apple" : "google", revoke);
               return json(ok);
             }
             case "POST /connect/approve": {

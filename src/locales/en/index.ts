@@ -9,7 +9,8 @@ import { settings } from "@/locales/en/settings";
 import { review } from "@/locales/en/review";
 import { alerts } from "@/locales/en/alerts";
 import { sticky } from "@/locales/en/sticky";
+import { demo } from "@/locales/en/demo";
 
-export const en = { common, app, tasks, details, chat, settings, review, alerts, sticky };
+export const en = { common, app, tasks, details, chat, settings, review, alerts, sticky, demo };
 
 export type Messages = typeof en;
