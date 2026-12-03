@@ -85,6 +85,8 @@ const world = (omo: { readonly update?: string; readonly oldRunner?: boolean; re
     chmodSync(join(bin, name), 0o755);
   };
   script("hc", 'if [ "$1" = "--version" ]; then echo "hc 0.1.22"; else echo "hc $*"; fi');
+  script("git", 'echo "git version 2.39.5 (Apple Git-154)"');
+  script("gh", 'if [ "$1" = "--version" ]; then echo "gh version 2.63.0 (2024-11-27)"; else exit 0; fi');
   writeFileSync(join(root, "rpc.mjs"), FAKE_RPC);
   script("omo", [
     'case "$1" in',
@@ -216,6 +218,7 @@ test("lists the server host with hc's and omo's versions, the providers omo sign
   expect(jobs).toEqual([]);
   expect(machines).toHaveLength(1);
   expect(machines[0]).toMatchObject({ label: "local", tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null, config: true });
+  expect(machines[0]?.git).toEqual({ git: "2.39.5", gh: "2.63.0", ghAuth: true });
   const none = { configured: false, source: null, envName: null, accounts: null, blocked: null };
   expect(machines[0]?.accounts).toEqual([
     { id: "anthropic-subscription", name: "Anthropic Subscription (Claude Pro/Max)", authType: "oauth", ...none, configured: true, source: "stored", accounts: 1, needsSignIn: [] },

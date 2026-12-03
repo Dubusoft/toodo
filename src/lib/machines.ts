@@ -21,6 +21,9 @@ export const HOST_MACHINE = "local";
 /** A tool's version on a machine; `null` when it is not installed there. */
 export type MachineTools = { readonly hc: string | null; readonly omo: string | null };
 
+/** git and gh on a machine: their versions (`null`: not installed) and whether gh is signed in to GitHub (`gh auth status` exits 0; `null` when gh is not installed). Lanes commit, push and open pull requests with them. */
+export type MachineGit = { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
+
 /** How omo signs a provider in: an OAuth sign-in on the provider's page, or an API key. */
 export const PROVIDER_AUTH_TYPES = ["oauth", "api_key"] as const;
 export type ProviderAuthType = (typeof PROVIDER_AUTH_TYPES)[number];
@@ -91,6 +94,8 @@ export type MachineRow = {
   /** hc and omo on that machine; `null` when it could not be asked, with `toolsError` saying why. */
   readonly tools: MachineTools | null;
   readonly toolsError: string | null;
+  /** git and gh there; `null` when the machine could not be asked or its runner predates this field. */
+  readonly git: MachineGit | null;
   /** Why its tools cannot be installed or updated from here; `null` when they can (once `tools` is known). */
   readonly jobsUnavailable: MachineJobsUnavailable | null;
   /**

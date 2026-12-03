@@ -530,11 +530,12 @@ const memory = (d: DoctorDeps): Check[] => {
 };
 
 const tools = async (d: DoctorDeps): Promise<Check[]> => {
-  const [gh, auth, jq, bun, df] = await Promise.all([
-    d.run(["gh", "--version"], T), d.run(["gh", "auth", "status"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
+  const [git, gh, auth, jq, bun, df] = await Promise.all([
+    d.run(["git", "--version"], T), d.run(["gh", "--version"], T), d.run(["gh", "auth", "status"], T), d.run(["jq", "--version"], T), d.run(["bun", "--version"], T),
     d.run(["df", "-Pk", [d.config.stateDir, d.config.leadCwd].find((p) => d.exists(p)) ?? "/"], T),
   ]);
   const checks: Check[] = [
+    git.code === 0 ? ok("git", git.out) : fail("git", "not installed", "install git: xcode-select --install (macOS) or sudo apt install git (Linux)"),
     gh.code !== 0 ? fail("gh", "not installed", "install gh: https://cli.github.com")
       : auth.code !== 0 ? fail("gh", "not authenticated", "gh auth login") : ok("gh", "installed, authenticated"),
     jq.code === 0 ? ok("jq", jq.out) : fail("jq", "not installed", "sudo apt install jq"),

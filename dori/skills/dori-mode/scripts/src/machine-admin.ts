@@ -13,7 +13,7 @@
 import { join } from "node:path";
 
 import {
-  type EnrollStatus, HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
+  type EnrollStatus, HOST_MACHINE, MACHINE_JOB_LOG_LIMIT, type MachineAccount, type MachineGit, type MachineJob, type MachineJobsUnavailable, type MachineProvider, type MachineReply,
   type MachineRequest, type MachineRow, type MachineTool, type ProviderAuthType, type RunnerConfigView,
 } from "../../../../../src/lib/machines.ts";
 import type { DoriConfigEntry } from "../../../../../src/lib/dori-config.ts";
@@ -39,7 +39,7 @@ import { defaultsPrompter } from "./setup-cli.ts";
 import { queueRunnerAdmin } from "./runner/serve.ts";
 import { runnerLaneCount, runnerViews } from "./status.ts";
 import { envRunner, installCommand, jobLog, runStreamedJob, type ToolJobKind, toolJobsUnsupported, withLocalBin } from "./tool-jobs.ts";
-import { toolVersions, type ToolVersions } from "./tool-versions.ts";
+import { gitTools, toolVersions, type ToolVersions } from "./tool-versions.ts";
 
 /**
  * The runner-config keys the web app may change: only those that declare placement. Every other key either runs a
@@ -217,8 +217,9 @@ export class MachineAdmin {
       let toolsError: string | null = null;
       let jobsUnavailable: MachineJobsUnavailable | null = null;
       let accounts: readonly MachineAccount[] | null = null;
+      let git: MachineGit | null = null;
       if (host) {
-        [tools, accounts] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run)]);
+        [tools, accounts, git] = await Promise.all([toolVersions(this.#run), readProviderAccounts(this.#run), gitTools(this.#run)]);
         jobsUnavailable = unavailable(process.platform, true);
       } else if (view.state !== "connected") toolsError = `the runner is ${view.state}`;
       else {
@@ -227,6 +228,7 @@ export class MachineAdmin {
           os = seen.os;
           tools = seen.tools ?? null;
           accounts = seen.accounts ?? null;
+          git = seen.git ?? null;
           if (tools === null) toolsError = "the runner does not report tool versions yet; update it (dori update)";
           jobsUnavailable = unavailable(seen.os, seen.toolJobs === true);
         } catch (e) {
@@ -234,7 +236,7 @@ export class MachineAdmin {
         }
       }
       return {
-        label: view.label, name: names[view.label] ?? null, state: view.state, version: view.version ?? null, os, tools, toolsError, jobsUnavailable, accounts,
+        label: view.label, name: names[view.label] ?? null, state: view.state, version: view.version ?? null, os, tools, toolsError, git, jobsUnavailable, accounts,
         config: host || ssh.has(view.label),
       };
     }));

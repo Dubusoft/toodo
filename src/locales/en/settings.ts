@@ -536,6 +536,9 @@ export const settings = {
     intro: "The computer that runs the Toodo server and each computer Dori runs agents on: update hc and omo there, and manage the subscriptions omo signs in to.",
     setupIntro: "Dori works on your tasks with coding agents on your computers. It comes with Toodo, but its setup has not finished on this server.",
     how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
+    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
+    setupPrerequisites:
+      "Every computer that runs agents also needs git and the GitHub CLI (gh), with gh signed in to GitHub: install gh from {site}, then run {login} there. {doctor} checks both.",
     addMachine: "Add a computer",
     noToken: "No access token for the Toodo server.",
     requestFailed: (status: number, detail: string) => `The machines request failed: HTTP ${status}${detail}`,
@@ -549,6 +552,28 @@ export const settings = {
     runnerVersion: (version: string) => `runner ${version}`,
     notInstalled: (tool: string) => `${tool} not installed`,
     toolsUnknown: (reason: string) => `Tool versions unknown: ${reason}`,
+    /**
+     * git and gh on a machine card. A hint names where to run its command ({machine}: "this server" or a runner's label)
+     * and fills in the command ({command}, {xcode}, {brew}: gh auth login, brew install gh, xcode-select --install, ...)
+     * or a download page ({link}).
+     */
+    github: {
+      why: "Lanes commit, push and open pull requests with git and gh.",
+      signedIn: "Signed in to GitHub",
+      signedOut: "Not signed in to GitHub",
+      installGit: {
+        darwin: "Install git on {machine} with {xcode} or {brew}.",
+        linux: "Install git on {machine} with {command}, or with the package manager of its distribution.",
+        other: "Install git on {machine} from {link}.",
+      },
+      installGh: {
+        darwin: "Install gh on {machine} with {command}.",
+        linux: "Install gh on {machine} by following {link}.",
+        other: "Install gh on {machine} from {link}.",
+      },
+      linuxGuide: "the Linux install guide",
+      login: "Run {command} on {machine} to sign gh in to GitHub. This screen updates by itself, or the next time it is opened.",
+    },
     install: (tool: string) => `Install ${tool}`,
     update: (tool: string) => `Update ${tool}`,
     confirmInstall: (tool: string, machine: string) => `Install ${tool} on ${machine}? The log shows here while it runs.`,
