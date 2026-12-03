@@ -1,7 +1,8 @@
 name: Android
 
 # Builds the Capacitor Android app (mobile/) as an AAB signed with the upload key (docs/architecture.md, Android
-# release). Pull requests to dev only build: the AAB is signed when the secrets reach the run, and never goes to Play.
+# release). Pull requests to dev only build: signing and Firebase config are used when secrets reach the run, and
+# the AAB never goes to Play.
 # A push to dev or a manual dispatch also uploads the AAB to the Google Play internal testing track, once the repository
 # variable PLAY_UPLOAD is 'true' (the owner sets it after the first AAB was uploaded by hand in Play Console). The
 # signed AAB is always kept as a workflow artifact. Nothing here reaches production.
@@ -96,6 +97,19 @@ jobs:
             exit 1
           else
             echo "::warning::ANDROID_UPLOAD_KEYSTORE_B64 is not available to this run: the AAB is built unsigned."
+          fi
+
+      - name: Write google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > mobile/android/app/google-services.json
+          elif [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo "::error::GOOGLE_SERVICES_JSON is not set: a release AAB without FCM cannot receive push."
+            exit 1
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON is not available to this run: fork pull requests may not receive secrets."
           fi
 
       - name: Build the release AAB
