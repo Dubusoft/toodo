@@ -26,13 +26,19 @@ name: npm
 #
 # Once the server assets are on the release, the desktop job builds the Tauri app (desktop/)
 # for darwin-aarch64 and darwin-x86_64, which bundles those assets, has Tauri sign, notarize,
-# and staple the .app, then signs, notarizes, and staples the DMG. desktop-release uploads
-# toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and .app.tar.gz.sig to the release,
-# then latest.json for the updater (scripts/desktop-latest-json.mjs). It runs only when the
+# and staple the .app, then signs, notarizes, and staples the DMG. It runs only when the
 # secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 # APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY, and
 # TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY are all set;
-# otherwise it is skipped with a notice. npm publishing never waits on it.
+# otherwise it is skipped with a notice. On every run, desktop-linux builds the app for
+# linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm; the AppImage is signed for the
+# updater only when TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and
+# TAURI_UPDATER_PUBKEY are set, and is built unsigned otherwise. desktop-release uploads
+# toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and .app.tar.gz.sig (macOS), and
+# toodo-desktop-v<version>-linux-<arch>.AppImage, .deb, and .rpm, each with its .sha256, and
+# the .AppImage.sig when signed (Linux), to the release, then latest.json for the updater
+# (scripts/desktop-latest-json.mjs) with the signed macOS and Linux entries. npm publishing
+# never waits on them.
 on:
   push:
     branches:
@@ -67,6 +73,7 @@ jobs:
       dist-tag: ${{ steps.plan.outputs.dist-tag }}
       mode: ${{ steps.plan.outputs.mode }}
       desktop: ${{ steps.desktop.outputs.desktop }}
+      updater: ${{ steps.desktop.outputs.updater }}
     steps:
       - uses: actions/checkout@v4
 
@@ -142,6 +149,15 @@ jobs:
             echo "desktop=false" >>"$GITHUB_OUTPUT"
           else
             echo "desktop=true" >>"$GITHUB_OUTPUT"
+          fi
+          # The Linux packages are built either way; only their updater signature and
+          # latest.json entries need the updater key pair.
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] &&
+            [ -n "$TAURI_UPDATER_PUBKEY" ]; then
+            echo "updater=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::The Linux desktop packages are built unsigned and get no latest.json entry; set the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY to sign the AppImage for the updater."
+            echo "updater=false" >>"$GITHUB_OUTPUT"
           fi
 
   build:
@@ -471,8 +487,115 @@ jobs:
           path: dist-desktop
           if-no-files-found: error
 
+  desktop-linux:
+    # Unlike the macOS build, the Linux packages bundle no server archives, so this starts
+    # with the server builds. ubuntu-22.04, not ubuntu-latest, keeps the glibc floor low.
+    needs: [plan]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      UPDATER: ${{ needs.plan.outputs.updater }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Tauri build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf build-essential curl wget file libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: linux-${{ matrix.arch }}
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      # With the updater key pair, Tauri signs the AppImage (the updater artifact) into
+      # .AppImage.sig; without it, no updater artifact is made, so the build needs no key.
+      - name: Build the AppImage, deb, and rpm
+        working-directory: desktop
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [ "$UPDATER" = true ]; then
+            config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
+              '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            config=$(jq -nc --arg version "$VERSION" \
+              '{version: $version, bundle: {createUpdaterArtifacts: false}}')
+          fi
+          npx tauri build --bundles appimage,deb,rpm --config "$config"
+
+      - name: Name the release assets
+        run: |
+          bundle=desktop/target/release/bundle
+          shopt -s nullglob
+          appimages=("$bundle/appimage/"*.AppImage)
+          debs=("$bundle/deb/"*.deb)
+          rpms=("$bundle/rpm/"*.rpm)
+          [ "${#appimages[@]}" = 1 ] || { echo "::error::expected one AppImage, found ${#appimages[@]}"; exit 1; }
+          [ "${#debs[@]}" = 1 ] || { echo "::error::expected one .deb, found ${#debs[@]}"; exit 1; }
+          [ "${#rpms[@]}" = 1 ] || { echo "::error::expected one .rpm, found ${#rpms[@]}"; exit 1; }
+          name="toodo-desktop-v$VERSION-linux-$ARCH"
+          mkdir -p dist-desktop
+          cp "${appimages[0]}" "dist-desktop/$name.AppImage"
+          cp "${debs[0]}" "dist-desktop/$name.deb"
+          cp "${rpms[0]}" "dist-desktop/$name.rpm"
+          if [ "$UPDATER" = true ]; then
+            [ -f "${appimages[0]}.sig" ] || { echo "::error::the build left no ${appimages[0]}.sig"; exit 1; }
+            cp "${appimages[0]}.sig" "dist-desktop/$name.AppImage.sig"
+          fi
+          # The same sha256sum line as the server assets (scripts/package-release.sh).
+          (
+            cd dist-desktop
+            for ext in AppImage deb rpm; do
+              sha256sum "$name.$ext" >"$name.$ext.sha256"
+            done
+          )
+          ls -l dist-desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: dist-desktop
+          if-no-files-found: error
+
   desktop-release:
-    needs: [plan, desktop]
+    # Runs when the Linux packages are built, with the macOS ones too when desktop ran
+    # (it is skipped without the Apple secrets).
+    needs: [plan, release, desktop, desktop-linux]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.release.result == 'success' &&
+      needs.desktop-linux.result == 'success' &&
+      (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -495,26 +618,53 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
           DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
-          PLATFORMS: darwin-aarch64 darwin-x86_64
+          DESKTOP: ${{ needs.plan.outputs.desktop }}
+          UPDATER: ${{ needs.plan.outputs.updater }}
+          MACOS_PLATFORMS: darwin-aarch64 darwin-x86_64
+          LINUX_ARCHES: x86_64 aarch64
         run: |
           tag="v$VERSION"
           artifacts=()
-          for platform in $PLATFORMS; do
-            name="toodo-desktop-$tag-$platform"
-            for file in "$name.dmg" "$name.app.tar.gz" "$name.app.tar.gz.sig"; do
+          if [ "$DESKTOP" = true ]; then
+            for platform in $MACOS_PLATFORMS; do
+              name="toodo-desktop-$tag-$platform"
+              for file in "$name.dmg" "$name.app.tar.gz" "$name.app.tar.gz.sig"; do
+                [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
+              done
+              artifacts+=("$platform=dist-desktop/$name.app.tar.gz")
+            done
+          fi
+          for arch in $LINUX_ARCHES; do
+            name="toodo-desktop-$tag-linux-$arch"
+            files=()
+            for ext in AppImage deb rpm; do
+              files+=("$name.$ext" "$name.$ext.sha256")
+            done
+            if [ "$UPDATER" = true ]; then files+=("$name.AppImage.sig"); fi
+            for file in "${files[@]}"; do
               [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
             done
-            artifacts+=("$platform=dist-desktop/$name.app.tar.gz")
+            # The AppImage is the Linux updater artifact; the deb and rpm are plain downloads.
+            if [ "$UPDATER" = true ]; then artifacts+=("linux-$arch=dist-desktop/$name.AppImage"); fi
           done
-          notes=()
-          if [ "$DIST_TAG" = latest ] && [ -f "docs/releases/$tag.md" ]; then
-            notes=(--notes-file "docs/releases/$tag.md")
+          if [ "${#artifacts[@]}" -gt 0 ]; then
+            notes=()
+            if [ "$DIST_TAG" = latest ] && [ -f "docs/releases/$tag.md" ]; then
+              notes=(--notes-file "docs/releases/$tag.md")
+            fi
+            node scripts/desktop-latest-json.mjs --version "$VERSION" "${notes[@]}" \
+              --out dist-desktop/latest.json "${artifacts[@]}"
+          else
+            echo "No signed updater artifact; latest.json is not uploaded."
           fi
-          node scripts/desktop-latest-json.mjs --version "$VERSION" "${notes[@]}" \
-            --out dist-desktop/latest.json "${artifacts[@]}"
           # Unlike the server assets, these are replaced on a re-run: a rebuild signs the
           # updater artifacts anew, and latest.json must carry the signatures of the files
-          # on the release. latest.json goes last, so the updater only sees a complete set.
-          for file in dist-desktop/*.dmg dist-desktop/*.app.tar.gz dist-desktop/*.app.tar.gz.sig dist-desktop/latest.json; do
+          # on the release. Each package goes before its checksum, and latest.json last, so
+          # the updater only sees a complete set.
+          shopt -s nullglob
+          for file in dist-desktop/*.dmg dist-desktop/*.app.tar.gz dist-desktop/*.app.tar.gz.sig \
+            dist-desktop/*.AppImage dist-desktop/*.AppImage.sig dist-desktop/*.deb dist-desktop/*.rpm \
+            dist-desktop/*.AppImage.sha256 dist-desktop/*.deb.sha256 dist-desktop/*.rpm.sha256 \
+            dist-desktop/latest.json; do
             gh release upload "$tag" "$file" --clobber
           done
