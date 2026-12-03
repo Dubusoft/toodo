@@ -29,7 +29,7 @@ planned ------------------------- conclude_task ---------------------> done (not
 | --- | --- |
 | `planned` | Nobody works on the task: it wasn't started yet, or it was paused. |
 | `in_progress` | Someone recorded the start of the work with `start_task` (or "Start" in the app). |
-| `in_review` | The work awaits review. The executor sets this with `update_task` and `status: "in_review"`, usually with a `pr:` ref once it opened a pull request. |
+| `in_review` | The work awaits review. The executor sets this with `update_task` and `status: "in_review"`, usually with a `pr:` ref once it opened a pull request. A Dori lane does it when it claims done. |
 | `done` | Finished. Its `resolution` says how: `completed`, or `not_adopted` (concluded without adopting the work; dependents stay blocked). Tasks finished before the tracker-only model may read `merged`. |
 
 A `planned` task that was worked on before shows as **paused**. Pausing isn't a separate
@@ -164,6 +164,12 @@ When the work awaits review, the executor moves the task to `in_review` with
 `update_task`, passing `status: "in_review"` and a ref for what's under review, such as
 `pr:<url>`. Toodo records `reviewAt`. Review itself happens wherever the executor put the
 work.
+
+A Dori lane keeps its task in step with the lane. Its done claim moves the task to
+`in_review` with a `pr:<url>` ref per claimed PR, and pausing or resuming the lane pauses
+or resumes the task. When the lead objects that the lane isn't done, Dori returns the task
+to `in_progress` with `pause_task` then `resume_task`, because `in_review` can't go
+straight back to `in_progress`.
 
 ### 6. Complete
 

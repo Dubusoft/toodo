@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import type { FlowDeps } from "./done-flow.ts";
 import { laneOutputDir } from "./lane-files.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
-import type { Lane } from "./registry.ts";
+import type { ClaimedPull, Lane } from "./registry.ts";
 import { doneRepos } from "./signals.ts";
 import { type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import type { AppendOutcome } from "./task-finish.ts";
@@ -64,6 +64,52 @@ export const linkLaneTask = async (deps: LaneToodoDeps, lane: Lane, workspace?: 
     return `LANE_TASK_LINKED ${lane.key} #${task}${lane.task === undefined ? " (created)" : ""} ${toodoRef(place)}`;
   } catch (e) {
     return `LANE_TASK_LINK_FAILED ${lane.key}: ${toodoErrorText(e)}`;
+  }
+};
+
+/** The ToodoWriter writes that record a lane's status on its task (FlowDeps.laneTaskWriter). */
+export type LaneTaskWriter = Pick<ToodoWriter, "review" | "pause" | "resume" | "backToInProgress">;
+
+/** A lane status change its task records, committed to the registry already. */
+export type LaneTransition =
+  | { readonly kind: "done-claimed"; readonly pulls: readonly ClaimedPull[] }
+  | { readonly kind: "paused"; readonly note: string }
+  | { readonly kind: "resumed" }
+  | { readonly kind: "not-done"; readonly reasons: readonly string[] };
+
+/**
+ * Records a committed lane status change on the lane's Toodo task: a done claim puts it in review with a `pr:<url>` ref
+ * per claimed PR and `lane:<key>`, a pause pauses it with the pause note as reason, a resume resumes it, and an objection
+ * moves it back to in progress. Skipped for a lane with no task. A Toodo failure never fails the lane's operation: it is
+ * logged as one TOODO_TASK_STATUS_FAILED line.
+ */
+export const recordLaneTransition = async (
+  deps: Pick<FlowDeps, "tunables" | "laneTaskWriter">, lane: Lane, transition: LaneTransition,
+): Promise<void> => {
+  const task = lane.task;
+  if (task === undefined) return;
+  const writer = deps.laneTaskWriter ?? new ToodoWriter(deps.tunables.toodoWriter);
+  try {
+    switch (transition.kind) {
+      case "done-claimed":
+        await writer.review(task, [...transition.pulls.map((p) => `pr:https://github.com/${p.repo}/pull/${p.number}`), `lane:${lane.key}`]);
+        return;
+      case "paused":
+        await writer.pause(task, transition.note.trim() || `Lane ${lane.key} paused`);
+        return;
+      case "resumed":
+        await writer.resume(task, `Lane ${lane.key} resumed`);
+        return;
+      case "not-done":
+        await writer.backToInProgress(task, `Lane ${lane.key} not done: ${transition.reasons.join("; ")}`);
+        return;
+      default: {
+        const unreachable: never = transition;
+        throw new Error(`unknown lane transition ${JSON.stringify(unreachable)}`);
+      }
+    }
+  } catch (e) {
+    console.error(`TOODO_TASK_STATUS_FAILED ${lane.key} ${transition.kind}: ${toodoErrorText(e)}`);
   }
 };
 

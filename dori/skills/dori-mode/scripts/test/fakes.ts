@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { type DoriConfig, defaultConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
+import type { LaneTaskWriter } from "../src/lane-toodo.ts";
+import type { ToodoWrite } from "../src/toodo-client.ts";
 import { Registry } from "../src/registry.ts";
 import type { Clock, Ran, Runner } from "../src/run.ts";
 import { Database } from "bun:sqlite";
@@ -334,6 +336,20 @@ const TEST_CONFIG = defaultConfig("/home/test");
 /** BUILT_IN for a /home/test home, with the toodo event stream off. */
 export const testTunables = (patch: Partial<Tunables> = {}): Tunables =>
   ({ ...TEST_TUNABLES, toodoEvents: { ...TEST_TUNABLES.toodoEvents, enabled: false }, ...patch });
+
+/**
+ * A LaneTaskWriter (FlowDeps.laneTaskWriter) that records each call as `[method, ...args]`; with `fail`, every call
+ * throws that error after it is recorded.
+ */
+export const fakeLaneTaskWriter = (fail?: Error): { readonly writer: LaneTaskWriter; readonly calls: unknown[][] } => {
+  const calls: unknown[][] = [];
+  const call = (method: string) => async (...args: unknown[]): Promise<ToodoWrite> => {
+    calls.push([method, ...args]);
+    if (fail) throw fail;
+    return { wrote: true, task: { id: args[0] as number, status: "in_progress", resolution: null, refs: [], notes: [], criteria: [] } };
+  };
+  return { writer: { review: call("review"), pause: call("pause"), resume: call("resume"), backToInProgress: call("backToInProgress") }, calls };
+};
 
 /** A fixture patch split into its config part and its tunables part (keys of BUILT_IN). */
 export const splitTunables = (patch: Partial<DoriConfig & Tunables>): { readonly config: Partial<DoriConfig>; readonly tunables: Partial<Tunables> } => {

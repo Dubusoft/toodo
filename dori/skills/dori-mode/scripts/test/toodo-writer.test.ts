@@ -36,6 +36,18 @@ const fakeToodo = (task: Task, opts: { loseReply?: Set<string>; ignore?: Set<str
         if (!c) return { code: "criterionNotFound", message: `task ${task.id} has no criterion ${String(a.criterion_id)}` };
         c.state = a.met === false ? "pending" : "met"; c.evidence = a.met === false ? null : String(a.evidence).trim(); return undefined;
       }
+      // toodo-server's transitions (server/src/domain/status.ts): update_task sets only in_review, from in_progress; pause_task
+      // moves in_progress or in_review to planned; resume_task starts a paused (planned) task again.
+      case "update_task":
+        if (a.status !== undefined && (a.status !== "in_review" || task.status !== "in_progress")) return { code: "invalidStatusChange", message: `task ${task.id} is ${task.status}` };
+        if (a.status !== undefined) task.status = "in_review";
+        addRefs(); return undefined;
+      case "pause_task":
+        if (task.status !== "in_progress" && task.status !== "in_review") return { code: "rejected", message: `task ${task.id} is ${task.status}` };
+        task.status = "planned"; task.notes.push({ kind: "progress", body: `Paused: ${String(a.reason)}`, at: task.notes.length }); return undefined;
+      case "resume_task":
+        if (task.status !== "planned") return { code: "rejected", message: `task ${task.id} is not paused` };
+        task.status = "in_progress"; return undefined;
       case "complete_task":
         if (task.criteria.some((c) => c.state !== "met")) return { code: "criteriaUnmet", message: "a criterion is not met" };
         task.status = "done"; task.resolution = "completed"; addRefs(); return undefined;
@@ -132,6 +144,38 @@ test("each write is sent once with toodo's arguments, read back, and skipped whe
   expect(again[0]).toBeInstanceOf(ToodoWriteFailed);
   expect(again.slice(1).map((w) => (w as { wrote: boolean }).wrote)).toEqual([false, false, false, false]);
   expect(names(fake.calls)).toEqual(["get_task", "start_task", "get_task", "get_task", "get_task", "get_task", "get_task"]);
+});
+
+test("status writes follow toodo-server's transitions and are skipped once the task shows them", async () => {
+  const pr7 = "pr:https://github.com/acme/app/pull/7", pr8 = "pr:https://github.com/acme/app/pull/8";
+  const task = { ...planned(), status: "in_progress", refs: ["lane:ap-12-1"] };
+  const { fake, writer } = serve(task, { wrapped: true });
+
+  expect((await writer.review(12, [pr7, "lane:ap-12-1"])).task).toMatchObject({ status: "in_review", refs: ["lane:ap-12-1", pr7] });
+  // A new ref on a task in review is sent without the status, which toodo refuses for a task already in review.
+  expect((await writer.review(12, [pr8])).wrote).toBe(true);
+  expect((await writer.review(12, [pr8, pr7])).wrote).toBe(false);
+  expect((await writer.backToInProgress(12, "tests red")).task.status).toBe("in_progress");
+  expect((await writer.backToInProgress(12, "tests red")).wrote).toBe(false);
+  expect((await writer.pause(12, " owner said wait ")).task.status).toBe("planned");
+  expect((await writer.pause(12, "again")).wrote).toBe(false);
+  expect((await writer.resume(12, "go")).task.status).toBe("in_progress");
+  expect((await writer.resume(12)).wrote).toBe(false);
+
+  expect(fake.calls.filter((c) => c.name !== "get_task").map((c) => [c.name, c.args])).toEqual([
+    ["update_task", { id: 12, refs: [pr7, "lane:ap-12-1"], status: "in_review" }],
+    ["update_task", { id: 12, refs: [pr8] }],
+    ["pause_task", { id: 12, reason: "tests red" }],
+    ["resume_task", { id: 12, note: "tests red" }],
+    ["pause_task", { id: 12, reason: "owner said wait" }],
+    ["resume_task", { id: 12, note: "go" }],
+  ]);
+
+  // A planned task cannot go to review: toodo's refusal is thrown.
+  await writer.pause(12, "stop");
+  const refused = await writer.review(12, [pr7]).catch((e: unknown) => e);
+  expect(refused).toBeInstanceOf(ToodoWriteFailed);
+  expect((refused as ToodoWriteFailed).code).toBe("invalidStatusChange");
 });
 
 test("the task wrapped in toodo-server's get_task reply is read, so a blocker and a completion are recorded", async () => {

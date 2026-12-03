@@ -431,12 +431,18 @@ export class ToodoWriter {
     return toTaskRecord(await this.tool("get_task", { id }));
   }
 
-  /** Calls `name` unless `written` already holds, then reads the task back until `written` is shown or the write fails. */
-  private async write(id: number, written: (task: ToodoTaskRecord) => boolean, name: string, args: Record<string, unknown>): Promise<ToodoWrite> {
+  /**
+   * Calls `name` unless `written` already holds, then reads the task back until `written` is shown or the write fails.
+   * `args` may depend on the task as read before the write.
+   */
+  private async write(
+    id: number, written: (task: ToodoTaskRecord) => boolean, name: string,
+    args: Record<string, unknown> | ((before: ToodoTaskRecord) => Record<string, unknown>),
+  ): Promise<ToodoWrite> {
     const before = await this.read(id);
     if (written(before)) return { wrote: false, task: before };
     let failure: ToodoWriteFailed | undefined;
-    try { await this.tool(name, args); } catch (e) {
+    try { await this.tool(name, typeof args === "function" ? args(before) : args); } catch (e) {
       if (!(e instanceof ToodoWriteFailed)) throw e;
       failure = e;
     }
@@ -451,6 +457,36 @@ export class ToodoWriter {
     return this.write(id, (t) => t.status === "in_progress" && hasRefs(t, refs), "start_task", {
       id, refs, ...(opts.reason === undefined ? {} : { reason: opts.reason }),
     });
+  }
+
+  /**
+   * Puts the task in review (`in_review`) and appends `refs`; already written when it is in review with every ref.
+   * toodo-server refuses `in_review` again for a task in review, so only the refs are sent then.
+   */
+  review(id: number, refs: readonly string[]): Promise<ToodoWrite> {
+    const shown = refs.map((r) => r.trim());
+    return this.write(id, (t) => t.status === "in_review" && hasRefs(t, shown), "update_task", (before) => ({
+      id, refs: shown, ...(before.status === "in_review" ? {} : { status: "in_review" }),
+    }));
+  }
+
+  /** Pauses the task: toodo-server moves an `in_progress` or `in_review` task to `planned`; already written when planned. */
+  pause(id: number, reason: string): Promise<ToodoWrite> {
+    return this.write(id, (t) => t.status === "planned", "pause_task", { id, reason: reason.trim() });
+  }
+
+  /** Resumes a paused (started, `planned`) task: toodo-server starts it again (`in_progress`); already written when in progress. */
+  resume(id: number, note?: string): Promise<ToodoWrite> {
+    return this.write(id, (t) => t.status === "in_progress", "resume_task", { id, ...(note === undefined ? {} : { note: note.trim() }) });
+  }
+
+  /**
+   * Moves the task back to `in_progress`. toodo-server's update_task sets no status but `in_review`, and `in_review` only
+   * moves to `planned` or `done`, so a task in review is paused with `reason` first and then resumed.
+   */
+  async backToInProgress(id: number, reason: string): Promise<ToodoWrite> {
+    await this.write(id, (t) => t.status !== "in_review", "pause_task", { id, reason: reason.trim() });
+    return this.resume(id, reason);
   }
 
   /** Adds a progress (or decision) note in Markdown. */

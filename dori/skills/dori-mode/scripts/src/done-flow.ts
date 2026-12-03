@@ -27,6 +27,7 @@ import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, 
 import { OUTCOME_LINE_MAX, recordReported } from "./lane-outcomes.ts";
 import { type AutoReportPost, openAsks, QUIET_REPORT, writtenIn } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
+import { type LaneTaskWriter, recordLaneTransition } from "./lane-toodo.ts";
 
 export type FlowDeps = {
   readonly newFileRunId?: () => string;
@@ -68,6 +69,11 @@ export type FlowDeps = {
    * not complete (task-finish.ts taskBlocker). Absent, the failure line goes to the lead with nothing written.
    */
   readonly blockTask?: TaskBlocker;
+  /**
+   * Records a lane's status changes (done claim, objection, pause, resume) on its Toodo task (lane-toodo.ts
+   * recordLaneTransition). Absent, a ToodoWriter on tunables.toodoWriter.
+   */
+  readonly laneTaskWriter?: LaneTaskWriter;
   /**
    * D11 close hold (review-gate.ts ReviewGate.holdsLane; only PRs of repos in config `review.repos`, reviewEnabledFor,
    * hold for review): true while a review of a PR the lane's claim binds is pending,
@@ -207,7 +213,7 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
   const pulls = await claimBindings(deps.run, deps.ops, lane);
   const at = iso(deps.clock);
   let closed = false;
-  await deps.registry.update(lane.key, (current) => {
+  const claimed = await deps.registry.update(lane.key, (current) => {
     if (fileReceipt && (!current || current.closedAt || current.fileRun?.id !== fileReceipt.run.id))
       throw stale();
     // Closed meanwhile: the archived record keeps the claim it closed on (or none), not this one.
@@ -215,6 +221,7 @@ export const claimDone = async (deps: FlowDeps, lane: Lane, evidence: string, fi
     return withStatus(current ?? lane, "done-claimed", evidence, at, { claim: { at, evidence, emitted: false, pulls, ...(text ? { text } : {}) } });
   });
   if (closed) return notClaimed;
+  await recordLaneTransition(deps, claimed ?? lane, { kind: "done-claimed", pulls });
   // `dori lane status` inside the lane answers from what its runner was told (D16).
   await deps.ops.notify(lane, { status: "done-claimed", claim: { at, evidence } });
   if (lane.pane) {
@@ -256,12 +263,13 @@ const steerLane = async (deps: FlowDeps, lane: Lane, kind: "claim" | "not-done",
 export const objectDone = async (deps: FlowDeps, lane: Lane, reasons: readonly string[]): Promise<string> => {
   const at = iso(deps.clock);
   let closed = false;
-  await deps.registry.update(lane.key, (current) => {
+  const objected = await deps.registry.update(lane.key, (current) => {
     // An objection that reaches a closed lane is not recorded: the archived record stays as the close left it.
     if (current?.closedAt) { closed = true; return undefined; }
     return withStatus(current ?? lane, "not-done", reasons.join("; "), at, { objection: { at, reasons } });
   });
   if (closed) return `LANE_NOT_DONE_SKIPPED ${lane.key} is closed; the objection was not recorded`;
+  await recordLaneTransition(deps, objected ?? lane, { kind: "not-done", reasons });
   // The reasons reach the lane through its runner (`dori lane status`, D16), before the lane is told to read them.
   await deps.ops.notify(lane, { status: "not-done", objection: { at, reasons } });
   // The reasons are never typed: they carry command output and paths, and a pane is a shell line. The lane reads them.

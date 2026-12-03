@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { sendVerified, UnsafeTextError } from "../src/panes.ts";
 import { type Lane, Registry, statusOf, withStatus } from "../src/registry.ts";
 import { LAUNCH_ACTION, ledgerRows, ledgerState } from "../src/autopilot.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
-import { depsFor, fakeClock, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
+import { depsFor, fakeClock, fakeLaneTaskWriter, newWorld, sent, withState, type World, WT, withSqliteStore } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
 const MIN = 60_000;
@@ -108,6 +108,41 @@ test("the claim notice and the objection go to the lane through its runner, whic
   expect(sent(world).some((text) => text.includes("PANE_INJECTION"))).toBe(false);
   expect(world.calls.filter((c) => c[0] === "hc")).toEqual([]);
   expect(statusOf((await at(T0).registry.read("demo-lane")) ?? lane)).toBe("not-done");
+});
+
+test("a done claim puts the lane's task in review and an objection moves it back; a Toodo failure changes no result, and a closed lane writes nothing", async () => {
+  const tasked: Lane = { ...lane, task: 12 };
+  await at(T0).registry.write(tasked);
+  const { writer, calls } = fakeLaneTaskWriter();
+  const d = (ms: number): FlowDeps => ({ ...at(ms), laneTaskWriter: writer });
+
+  expect(await claimDone(d(T0), tasked, "merged acme/app#1")).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1");
+  const pulls = (await at(T0).registry.read(lane.key))?.claim?.pulls ?? [];
+  expect(await objectDone(d(T0 + MIN), tasked, ["tests red"])).toBe("LANE_NOT_DONE demo-lane tests red");
+  expect(calls).toEqual([
+    ["review", 12, [...pulls.map((p) => `pr:https://github.com/${p.repo}/pull/${p.number}`), "lane:demo-lane"]],
+    ["backToInProgress", 12, "Lane demo-lane not done: tests red"],
+  ]);
+
+  const failing = fakeLaneTaskWriter(new Error("toodo down"));
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const f = (ms: number): FlowDeps => ({ ...at(ms), laneTaskWriter: failing.writer });
+    expect(await claimDone(f(T0 + 2 * MIN), tasked, "merged acme/app#1 again")).toBe("LANE_DONE_CLAIMED demo-lane w:p1 merged acme/app#1 again");
+    expect(await objectDone(f(T0 + 3 * MIN), tasked, ["still red"])).toBe("LANE_NOT_DONE demo-lane still red");
+    expect(statusOf((await at(T0).registry.read(lane.key)) as Lane)).toBe("not-done");
+    expect(failing.calls.map((c) => c[0])).toEqual(["review", "backToInProgress"]);
+    expect(logged.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("TOODO_TASK_STATUS_FAILED"))).toEqual([
+      "TOODO_TASK_STATUS_FAILED demo-lane done-claimed: toodo down", "TOODO_TASK_STATUS_FAILED demo-lane not-done: toodo down",
+    ]);
+  } finally {
+    logged.mockRestore();
+  }
+
+  await at(T0).registry.patch(lane.key, { closedAt: new Date(T0 + 4 * MIN).toISOString() });
+  expect(await objectDone(d(T0 + 5 * MIN), tasked, ["late"])).toBe("LANE_NOT_DONE_SKIPPED demo-lane is closed; the objection was not recorded");
+  expect(await claimDone(d(T0 + 5 * MIN), tasked, "late claim")).toBe("LANE_DONE_NOT_CLAIMED demo-lane is closed");
+  expect(calls).toHaveLength(2);
 });
 
 test("a remote lane on its runner is told where to read the reasons with the runner's dori", async () => {

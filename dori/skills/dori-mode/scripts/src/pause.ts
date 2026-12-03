@@ -5,6 +5,7 @@ import { type CommandResults, type GoalOutcome } from "./runner/protocol.ts";
 import { LaneOpsError, type LaneOps } from "./lane-ops.ts";
 import { type Lane, type LaneStatus, statusOf, withStatus } from "./registry.ts";
 import { laneAgentGone, recoverLanes, type RecoveryLane } from "./recover.ts";
+import { recordLaneTransition } from "./lane-toodo.ts";
 import { passthroughView, type SweepView } from "./sweep-view.ts";
 
 /**
@@ -90,6 +91,7 @@ export const pauseLane = async (deps: FlowDeps & Ops, lane: Lane, note: string):
     return { lane: paused, lines: [`PAUSE_UNVERIFIED ${lane.key} goal paused, but its running turn did not stop after Escape; lane left paused`], code: 3 };
   }
   await notifyStatus(deps.ops, paused);
+  await recordLaneTransition(deps, paused, { kind: "paused", note });
   return { lane: paused, lines: [`PAUSED ${lane.key} goal paused${running ? ", running turn interrupted" : ""}`], code: 0 };
 };
 
@@ -155,7 +157,10 @@ export const resumeLane = async (deps: FlowDeps & Ops, lane: Lane, note: string,
     result = { lane: resumed, lines: [`RESUMED ${lane.key} as ${statusOf(resumed)}, goal resumed, turn running`], code: 0 };
     return resumed;
   });
-  if (result.code === 0) await notifyStatus(deps.ops, result.lane);
+  if (result.code === 0) {
+    await notifyStatus(deps.ops, result.lane);
+    await recordLaneTransition(deps, result.lane, { kind: "resumed" });
+  }
   if (repause) {
     const again = await goalPause(deps.ops, claimed);
     result = { lane: (await deps.registry.read(lane.key)) ?? claimed, lines: [`NOT_RESUMED ${lane.key} was paused again during the resume; /goal pause ${again}`], code: 2 };
@@ -192,6 +197,7 @@ const relaunchResumed = async (deps: FlowDeps & Ops, claimed: ResumingLane, note
   }
   const { goal } = await goalResume(deps.ops, lane);
   await notifyStatus(deps.ops, lane);
+  await recordLaneTransition(deps, lane, { kind: "resumed" });
   return { lane, lines: [`RESUMED ${key} as working, its agent was gone and was relaunched in ${lane.pane ?? "-"}; /goal resume ${goal}`, ...events], code: 0 };
 };
 
