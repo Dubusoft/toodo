@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
+import { AccountSettings } from "@/components/account-settings";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { ArchivePanel } from "@/components/archive-panel";
@@ -23,6 +24,7 @@ import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
 import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
 import { cn } from "@/lib/utils";
+import { relayHost } from "@/web/server";
 
 /** Matches the Settings dialog while it is open. */
 export const settingsShown = "[data-settings]:not([hidden])";
@@ -31,6 +33,7 @@ export type SettingsSection =
   | "general"
   | "notifications"
   | "devices"
+  | "account"
   | "connections"
   | "dori-setup"
   | "dori"
@@ -55,6 +58,7 @@ const SECTIONS = {
   general: { id: "general", icon: <SlidersHorizontal /> },
   notifications: { id: "notifications", icon: <Bell />, status: <NotificationsStatus /> },
   devices: { id: "devices", icon: <MonitorSmartphone />, status: <DevicesStatus /> },
+  account: { id: "account", icon: <UserRound /> },
   connections: { id: "connections", icon: <Plug /> },
   doriSetup: { id: "dori-setup", icon: <Activity /> },
   dori: { id: "dori", icon: <Activity /> },
@@ -69,11 +73,12 @@ const SECTIONS = {
 
 /**
  * The sections, most used first: the Dori group only once the server has Dori, and in its place
- * a Set up Dori entry once it is known not to. Advanced comes last.
+ * a Set up Dori entry once it is known not to. Account, with deleting the toodo.dev account, only
+ * in the app built for the relay, which signs in with that account. Advanced comes last.
  */
-function groupsFor(doriConnected: boolean | null): Group[] {
+function groupsFor(doriConnected: boolean | null, relayed: boolean): Group[] {
   return [
-    { id: "mine", sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices] },
+    { id: "mine", sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices, ...(relayed ? [SECTIONS.account] : [])] },
     { id: "connections", sections: doriConnected === false ? [SECTIONS.connections, SECTIONS.doriSetup] : [SECTIONS.connections] },
     ...(doriConnected ? [{ id: "dori" as const, sections: [SECTIONS.dori, SECTIONS.machines, SECTIONS.secrets] }] : []),
     { id: "data", sections: [SECTIONS.guidelines, SECTIONS.backups, SECTIONS.trash] },
@@ -176,7 +181,7 @@ export function SettingsDialog({
     setWasOpen(open);
     if (open) setSection(openAt);
   }
-  const groups = groupsFor(useDoriConnected());
+  const groups = groupsFor(useDoriConnected(), relayHost !== null);
   const sections = groups.flatMap((group) => group.sections);
   // A section that went away (Dori's, once the server turns out to have none) shows General.
   const shown = sections.some((item) => item.id === section) ? (section ?? "general") : "general";
@@ -362,6 +367,8 @@ export function SettingsDialog({
                     <NotificationsPanel />
                   ) : item.id === "devices" ? (
                     <DevicesPanel active={open && shown === "devices"} />
+                  ) : item.id === "account" ? (
+                    <AccountSettings />
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
                   ) : item.id === "dori-setup" ? (

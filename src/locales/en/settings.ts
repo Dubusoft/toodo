@@ -17,6 +17,7 @@ export const settings = {
     general: "General",
     notifications: "Notifications",
     devices: "Devices & sign-in",
+    account: "Account",
     connections: "AI app connections",
     "dori-setup": "Set up Dori",
     dori: "Dori",
@@ -340,6 +341,15 @@ export const settings = {
     unreachable: (error: string) => `Could not reach the server for coding agents: ${error}`,
     notRunning: (error: string) => `Coding agents cannot connect right now: ${error}`,
     count: (count: number) => ` (${count} since the server started)`,
+  },
+  accountPanel: {
+    intro: "This app signs in with your toodo.dev account, which links your machines to the app on your phone and the web.",
+    signedInAs: (handle: string) => `Signed in as ${handle}.`,
+    deleteAccount: "Delete toodo.dev account",
+    deleteAccountTitle: "Delete your toodo.dev account?",
+    deleteAccountDescription:
+      "You delete the account on toodo.dev, in your browser. Deleting it signs out every machine linked to the account and releases its name. The Toodo data on your own machines stays.",
+    deleteAccountAction: "Open toodo.dev",
   },
   devicesPanel: {
     thisBrowser: "This browser",

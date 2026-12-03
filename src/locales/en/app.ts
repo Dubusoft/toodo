@@ -32,11 +32,6 @@ export const app = {
     usageIntro: "How much of its AI accounts' limits Dori has used, as it last read them.",
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
-    deleteAccount: "Delete toodo.dev account",
-    deleteAccountTitle: "Delete your toodo.dev account?",
-    deleteAccountDescription:
-      "You delete the account on toodo.dev, in your browser. Deleting it signs out every machine linked to the account and releases its name. The Toodo data on your own machines stays.",
-    deleteAccountAction: "Open toodo.dev",
   },
   exit: {
     title: "Exit Toodo?",

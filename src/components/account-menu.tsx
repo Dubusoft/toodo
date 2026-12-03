@@ -14,7 +14,7 @@ import {
   type DropdownMenuTriggerProps,
 } from "@astryxdesign/core/DropdownMenu";
 import { Item } from "@astryxdesign/core/Item";
-import { Gauge, Languages, LogOut, Settings, UserX } from "lucide-react";
+import { Gauge, Languages, LogOut, Settings } from "lucide-react";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { BackupStatusLabel } from "@/components/backup-panel";
 import { useDoriLanguageChoice } from "@/components/dori-config-panel";
@@ -23,11 +23,9 @@ import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
-import { ACCOUNT_DELETE_URL } from "@/lib/remote-access";
 import { platform } from "@/platform";
 import { devicesKey, listDevices, revokeDevice, signOutOfAccount } from "@/web/devices";
 import { useSupervisorNotice } from "@/web/host-status";
-import { openUrl } from "@/web/opener";
 import { useRemoteAccess } from "@/web/remote-access";
 import { relayHost } from "@/web/server";
 import { forgetToken } from "@/web/session";
@@ -135,12 +133,6 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const serverDown = useServerDown();
   const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  // Deleting the account happens on toodo.dev, in a browser: this only opens that page.
-  const deleteAccount = useMutation({
-    mutationFn: () => openUrl(ACCOUNT_DELETE_URL),
-    onSuccess: () => setConfirmingDelete(false),
-  });
   const signOut = useMutation({
     mutationFn: async () => {
       // The app built for the relay signs in through the toodo.dev account, which would sign it straight back in: that
@@ -203,7 +195,6 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
         <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
         <DropdownMenuDivider />
         <DropdownMenuItem icon={<LogOut />} label={t.signOut} isDisabled={serverDown} onClick={() => setConfirmingSignOut(true)} />
-        {relayHost !== null && <DropdownMenuItem icon={<UserX />} label={t.deleteAccount} onClick={() => setConfirmingDelete(true)} />}
       </DropdownMenu>
       {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
       {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} />}
@@ -217,18 +208,6 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
           cancelLabel={m.common.cancel}
           isActionLoading={signOut.isPending}
           onAction={() => signOut.mutate()}
-        />
-      )}
-      {confirmingDelete && (
-        <AlertDialog
-          isOpen
-          onOpenChange={(isOpen) => !deleteAccount.isPending && setConfirmingDelete(isOpen)}
-          title={t.deleteAccountTitle}
-          description={deleteAccount.error?.message ?? t.deleteAccountDescription}
-          actionLabel={t.deleteAccountAction}
-          cancelLabel={m.common.cancel}
-          isActionLoading={deleteAccount.isPending}
-          onAction={() => deleteAccount.mutate()}
         />
       )}
     </>

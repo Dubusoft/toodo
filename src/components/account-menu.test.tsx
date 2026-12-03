@@ -7,8 +7,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountMenu } from "@/components/account-menu";
 import type { DoriConfigView } from "@/lib/dori-config";
 import { I18nProvider, useLocaleFromSettings } from "@/lib/i18n";
-import { ACCOUNT_DELETE_URL } from "@/lib/remote-access";
-import { openUrl } from "@/web/opener";
 import { fetchDoriConfig, saveDoriConfig } from "@/web/dori-config";
 import { listDevices, revokeDevice, signOutOfAccount, type Device } from "@/web/devices";
 import { useRemoteAccess } from "@/web/remote-access";
@@ -28,7 +26,6 @@ vi.mock("@/platform", async (actual) => {
     },
   };
 });
-vi.mock("@/web/opener", () => ({ openUrl: vi.fn() }));
 
 vi.mock("@/web/devices", () => ({ devicesKey: ["devices"], listDevices: vi.fn(), revokeDevice: vi.fn(), signOutOfAccount: vi.fn() }));
 vi.mock("@/web/server", async (actual) => ({
@@ -227,37 +224,13 @@ describe("AccountMenu", () => {
     expect(signOutOfAccount).not.toHaveBeenCalled();
   });
 
-  it("offers deleting the toodo.dev account only in the app built for the relay", async () => {
-    renderMenu();
-    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
-    expect(within(await screen.findByRole("menu")).queryByRole("menuitem", { name: "Delete toodo.dev account" })).toBeNull();
-  });
-
-  it("opens the account deletion page on toodo.dev only after confirmation", async () => {
+  it("leaves deleting the toodo.dev account to Settings, even in the app built for the relay", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
-    vi.mocked(openUrl).mockResolvedValue();
     renderMenu();
-
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
-    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Delete toodo.dev account" }));
-    const confirm = screen.getByRole("alertdialog", { name: "Delete your toodo.dev account?" });
-    expect(openUrl).not.toHaveBeenCalled();
-    fireEvent.click(within(confirm).getByRole("button", { name: "Open toodo.dev" }));
-
-    await waitFor(() => expect(openUrl).toHaveBeenCalledWith(ACCOUNT_DELETE_URL));
-    expect(ACCOUNT_DELETE_URL).toBe("https://toodo.dev/account/#delete");
-  });
-
-  it("says why the account deletion page did not open", async () => {
-    relay.host = "abcdefghijklmnopqrstuvwxya";
-    vi.mocked(openUrl).mockRejectedValue(new Error("No browser to open."));
-    renderMenu();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
-    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Delete toodo.dev account" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Open toodo.dev" }));
-
-    expect(await screen.findByText("No browser to open.")).toBeInTheDocument();
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
+    expect(within(menu).queryByRole("menuitem", { name: "Delete toodo.dev account" })).toBeNull();
   });
 
   it("stays signed in and says why when toodo.dev cannot end the account session", async () => {

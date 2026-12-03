@@ -15,6 +15,7 @@ export const settings: Partial<Messages["settings"]> = {
     general: "일반",
     notifications: "알림",
     devices: "기기 및 로그인",
+    account: "계정",
     connections: "AI 앱 연결",
     "dori-setup": "Dori 설정하기",
     dori: "Dori",
@@ -336,6 +337,15 @@ export const settings: Partial<Messages["settings"]> = {
     unreachable: (error: string) => `코딩 에이전트용 서버에 연결할 수 없습니다: ${error}`,
     notRunning: (error: string) => `지금은 코딩 에이전트를 연결할 수 없습니다: ${error}`,
     count: (count: number) => ` (서버 시작 후 ${count}회)`,
+  },
+  accountPanel: {
+    intro: "이 앱은 toodo.dev 계정으로 로그인합니다. 이 계정이 내 머신을 휴대폰과 웹의 앱에 연결합니다.",
+    signedInAs: (handle: string) => `${handle} 계정으로 로그인되어 있습니다.`,
+    deleteAccount: "toodo.dev 계정 삭제",
+    deleteAccountTitle: "toodo.dev 계정을 삭제할까요?",
+    deleteAccountDescription:
+      "계정 삭제는 브라우저에서 toodo.dev로 이동해 진행합니다. 계정을 삭제하면 이 계정에 연결된 모든 머신이 로그아웃되고 계정 이름이 반납됩니다. 내 머신에 있는 Toodo 데이터는 그대로 남습니다.",
+    deleteAccountAction: "toodo.dev 열기",
   },
   devicesPanel: {
     passwordOn: "비밀번호 로그인이 켜져 있습니다. HTTPS나 사설망(LAN, VPN 주소)으로 이 서버에 직접 접속한 브라우저는 서버 비밀번호로도 로그인할 수 있습니다. 서버 컴퓨터에서 toodo password off를 실행하면 꺼집니다.",
