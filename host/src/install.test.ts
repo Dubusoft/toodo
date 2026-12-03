@@ -9,7 +9,7 @@ import { VERSION } from "../../server/src/http/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
-import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderUnit, uninstall, update } from "./install.ts";
+import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderTaskScript, renderTaskXml, renderUnit, uninstall, update } from "./install.ts";
 import { JOURNAL_FILE } from "./migrate-home.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };
@@ -286,6 +286,95 @@ describe("init with Dori", () => {
     const d = deps(() => false);
     rmSync(join(home, "bundle", "dori-src"), { recursive: true });
     await expect(init(d, ["--no-service"])).rejects.toThrow("this release carries no Dori");
+  });
+});
+
+describe("server only", () => {
+  test("--no-dori installs a release without Dori's source and exits 0 once the server answers", async () => {
+    const lines: string[] = [];
+    const d = deps(() => existsSync(join(home, "data", "server.pid")), lines);
+    rmSync(join(home, "bundle", "dori-src"), { recursive: true });
+    await expect(init(d, ["--no-service", "--no-mcp", "--data-dir", join(home, "data")])).rejects.toThrow("this release carries no Dori");
+    expect(await init(d, ["--no-service", "--no-mcp", "--no-dori", "--data-dir", join(home, "data")])).toBe(0);
+    expect(readInstall(paths(d.env))?.dori).toBeUndefined();
+    expect(lines.some((line) => line.includes("not installed (--no-dori)"))).toBe(true);
+  });
+});
+
+describe("Windows", () => {
+  /** The script a `powershell.exe -EncodedCommand` call ran, or "" for any other command. */
+  const script = (argv: readonly string[]): string =>
+    argv[0] === "powershell.exe" && argv.at(-2) === "-EncodedCommand" ? Buffer.from(argv.at(-1) ?? "", "base64").toString("utf16le") : "";
+
+  /** Deps of a Windows user whose server answers once the logon task was run, and stops when it is ended. */
+  const windowsDeps = (scripts: string[], lines: string[] = []): Deps => {
+    const started = () => join(home, "task-running");
+    const d = deps(() => existsSync(started()), lines);
+    writeFileSync(join(home, "bundle", "bin", "toodo.exe"), "MZ");
+    return {
+      ...d,
+      platform: "win32",
+      exe: join(home, "bundle", "bin", "toodo.exe"),
+      env: { USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local"), APPDATA: join(home, "AppData", "Roaming") },
+      run: async (argv) => {
+        const text = script(argv);
+        if (text !== "") scripts.push(text);
+        if (text.includes("schtasks.exe /End")) rmSync(started(), { force: true });
+        if (text.includes("schtasks.exe /Run")) writeFileSync(started(), "");
+        return { code: 0, out: "" };
+      },
+    };
+  };
+
+  test("the release and its records go to the user's AppData", () => {
+    const p = paths({ USERPROFILE: "C:\\Users\\me", LOCALAPPDATA: "/l", APPDATA: "/r" }, "win32");
+    expect(p.lib).toBe(join("/l", "Programs", "toodo"));
+    expect(p.config).toBe(join("/r", "toodo"));
+  });
+
+  test("the logon task runs the wrapper hidden, only in the user's session, and the wrapper runs toodo.exe serve with the install's settings", () => {
+    const install: Install = { manager: "task", listen: "127.0.0.1:47716", dataDir: "C:\\Users\\me\\it's data", lib: "C:\\Users\\me\\AppData\\Local\\Programs\\toodo" };
+    const xml = renderTaskXml(install, "C:\\Users\\me\\AppData\\Roaming\\toodo\\toodo-task.ps1");
+    expect(xml).toContain("<URI>\\toodo\\toodo-server</URI>");
+    expect(xml).toContain("<LogonTrigger><Enabled>true</Enabled><UserId>@USER@</UserId></LogonTrigger>");
+    expect(xml).toContain("<LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>");
+    expect(xml).toContain("<Command>conhost.exe</Command>");
+    expect(xml).toContain("--headless powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"C:\\Users\\me\\AppData\\Roaming\\toodo\\toodo-task.ps1\"");
+    const wrapper = renderTaskScript(install);
+    expect(wrapper).toContain("$env:TOODO_LISTEN = '127.0.0.1:47716'");
+    expect(wrapper).toContain("$env:TOODO_DATA_DIR = 'C:\\Users\\me\\it''s data'");
+    expect(wrapper).toContain("toodo.exe'");
+    expect(/^[\x00-\x7f]*$/.test(wrapper)).toBe(true);
+  });
+
+  test("init installs the server alone as the logon task on loopback, protecting the data directory before the task runs", async () => {
+    const scripts: string[] = [];
+    const lines: string[] = [];
+    const d = windowsDeps(scripts, lines);
+    expect(await init(d, ["--no-mcp", "--no-dori"])).toBe(0);
+    const p = paths(d.env, "win32");
+    const install = readInstall(p);
+    expect(install).toEqual({ manager: "task", listen: "127.0.0.1:47616", dataDir: join(home, "AppData", "Local", "toodo-server"), lib: p.lib });
+    expect(existsSync(join(p.lib, "bin", "toodo.exe"))).toBe(true);
+    expect(readFileSync(join(p.config, "toodo-task.ps1"), "utf8")).toContain("$env:TOODO_LISTEN = '127.0.0.1:47616'");
+    const at = (needle: string) => scripts.findIndex((text) => text.includes(needle));
+    expect(at("icacls.exe")).toBeGreaterThanOrEqual(0);
+    expect(at("icacls.exe")).toBeLessThan(at("schtasks.exe /Create"));
+    expect(at("schtasks.exe /Create")).toBeLessThan(at("schtasks.exe /Run"));
+    expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47616`);
+  });
+
+  test("uninstall ends and unregisters the task and takes the release off the PATH", async () => {
+    const scripts: string[] = [];
+    const d = windowsDeps(scripts);
+    expect(await init(d, ["--no-mcp", "--no-dori"])).toBe(0);
+    const p = paths(d.env, "win32");
+    expect(await uninstall(d, [])).toBe(0);
+    expect(scripts.some((text) => text.includes("schtasks.exe /Delete"))).toBe(true);
+    expect(scripts.some((text) => text.includes("[Environment]::SetEnvironmentVariable('Path'") && text.includes(join(p.lib, "bin")))).toBe(true);
+    expect(existsSync(p.lib)).toBe(false);
+    expect(existsSync(join(p.config, "toodo-task.ps1"))).toBe(false);
+    expect(readInstall(p)).toBeUndefined();
   });
 });
 

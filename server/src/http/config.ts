@@ -89,7 +89,8 @@ export function configFromEnv(variable: (name: string) => string | undefined): C
   let dataDir = variable("TOODO_DATA_DIR");
   if (dataDir === undefined) {
     const data = variable("XDG_DATA_HOME");
-    const home = variable("HOME");
+    // Windows sets USERPROFILE, not HOME.
+    const home = variable("HOME") ?? variable("USERPROFILE");
     if (home !== undefined) dataDir = toodoDataDir(home, variable);
     else if (data !== undefined && data !== "") dataDir = join(data, "toodo-server");
     else throw new Error("set TOODO_DATA_DIR or HOME");
