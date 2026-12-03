@@ -76,9 +76,10 @@ else the account page. A desktop browser first tries the app's `toodo://` link
 a phone follows the https link, which Android App Links and iOS universal links open in
 the app when it is installed.
 
-The account page (`/account/`) lists the account's machines and sign-in methods and ends with
-a Delete account section (`/account/#delete`, the link the privacy page and the app's account
-menu give; Google Play's account-deletion URL). It deletes the account through
+The account page (`/account/`) lists the account's machines and sign-in methods. Only a visit
+that comes to delete the account (`/account/#delete` or `?mode=delete`, the link the privacy page
+and the app's Settings > Account give; Google Play's account-deletion URL) ends with a Delete
+account section. It deletes the account through
 `DELETE /account` after a confirmation. Opened signed out, the link asks to sign in to delete
 the account and returns to the section after the sign-in.
 

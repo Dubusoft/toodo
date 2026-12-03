@@ -23,10 +23,13 @@ let account = null;
 let providers = [];
 /**
  * Set while the browser came to delete its account (`/account/#delete` or `?mode=delete`, the link the privacy page and
- * the app's account menu give): the sign-in it may need first lands on `/account/` without either, so the flag carries
- * the intent through it, and the signed-in page scrolls to the delete section once.
+ * the app's Settings > Account section gives): the sign-in it may need first lands on `/account/` without either, so
+ * the flag carries the intent through it. Only such a visit shows the delete section, and the signed-in page scrolls to
+ * it once.
  */
 const DELETE_INTENT = "toodo.account.delete";
+/** Whether this page shows the delete section: set once a signed-in visit carries the delete intent. */
+let deleteRequested = false;
 if (location.hash === "#delete" || query.get("mode") === "delete") sessionStorage.setItem(DELETE_INTENT, "1");
 
 function showSignIn() {
@@ -126,7 +129,12 @@ function machineItem(machine) {
 function show() {
   element("authentication").hidden = Boolean(account);
   element("account").hidden = !account;
-  element("delete").hidden = !account;
+  const arrivedToDelete = Boolean(account) && sessionStorage.getItem(DELETE_INTENT) === "1";
+  if (arrivedToDelete) {
+    sessionStorage.removeItem(DELETE_INTENT);
+    deleteRequested = true;
+  }
+  element("delete").hidden = !account || !deleteRequested;
   notice(refusal, Boolean(refusal));
   if (!account) {
     clearTimeout(setupCheck);
@@ -151,10 +159,7 @@ function show() {
   element("open-link").hidden = !host;
   if (host) element("open-link").href = `/api/v1/account/open?host=${host}`;
   showSetup(remote);
-  if (sessionStorage.getItem(DELETE_INTENT) === "1") {
-    sessionStorage.removeItem(DELETE_INTENT);
-    element("delete").scrollIntoView();
-  }
+  if (arrivedToDelete) element("delete").scrollIntoView();
 }
 
 // The one command that brings the account's machine online, shown until it answers: it installs Toodo where it is
