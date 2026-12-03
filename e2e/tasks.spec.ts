@@ -8,12 +8,12 @@ test("creates a task in a workspace", async ({ app }) => {
   await expect(app.getByLabel("Task type")).toHaveCount(0);
   await app.getByLabel("Task title").fill("Repair the login redirect");
   await app.getByRole("combobox", { name: "Task type" }).click();
-  await app.getByRole("option", { name: "fix", exact: true }).click();
+  await app.getByRole("option", { name: "Fix", exact: true }).click();
   await app.getByRole("button", { name: "Add task" }).click();
 
   const row = app.getByRole("region", { name: "Tasks" }).getByRole("listitem").filter({ hasText: "Repair the login redirect" });
   await expect(row).toBeVisible();
-  await expect(row).toContainText("fix");
+  await expect(row.getByText("Fix", { exact: true })).toBeVisible();
   await expect(app.getByLabel("Task title")).toHaveValue("");
 });
 
@@ -80,3 +80,35 @@ test("links related tasks both ways for agents", async ({ server }) => {
   const after = await server.mcp<{ related: unknown[] }>("get_task", { id: tool.id });
   expect(after.related).toEqual([]);
 });
+
+for (const [width, height] of [
+  [1280, 720],
+  [390, 844],
+]) {
+  test(`list details stay open when completing the only task of a status filter at ${width}px`, async ({ app, server }) => {
+    const task = await createTask(server, { workspaceId: 1, title: "The only task in progress" });
+    await createTask(server, { workspaceId: 1, title: "Still planned" });
+    await server.mcp("start_task", { id: task.id, reason: "Working on it" });
+    await app.setViewportSize({ width, height });
+    await app.reload();
+    if (width < 768) await app.getByRole("button", { name: "Open menu" }).click();
+    await app.getByRole("button", { name: /^alpha/ }).click();
+
+    // A phone folds the filters behind a button.
+    const filters = app.getByRole("button", { name: "Filters", exact: true });
+    if (await filters.isVisible()) await filters.click();
+    await app.getByRole("group", { name: "Status filter" }).getByRole("button", { name: "In progress" }).click();
+    const tasks = app.getByRole("region", { name: "Tasks" });
+    await expect(tasks.getByText("Still planned")).toHaveCount(0);
+
+    await tasks.getByRole("button", { name: task.title }).click();
+    const details = app.getByRole("complementary", { name: "Task details" });
+    await expect(details).toBeVisible();
+
+    await server.mcp("complete_task", { id: task.id, note: "Shipped" });
+
+    // No task is in progress now, yet the details are still shown.
+    await expect(details).toContainText(new RegExp(`Completed\\s*#${task.id}`));
+    await expect(app.getByText("No tasks match the search and filters.")).toHaveCount(0);
+  });
+}

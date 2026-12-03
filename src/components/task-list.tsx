@@ -160,6 +160,7 @@ export function TaskList({
       (!narrowable || filter === null || task.workspaceId === filter) &&
       matchesFilter(task, taskFilter, context.byId),
   );
+  const detailsOpen = detailId !== null && context.byId.has(detailId);
   const timelineTasks = numbered === undefined ? (filtered ?? []) : [numbered, ...(filtered ?? [])];
   // Older finished tasks load as the user scrolls toward them, wherever finished tasks are shown:
   // up to the top of the list, or into the past on the timeline. Hidden again, they are dropped,
@@ -351,7 +352,8 @@ export function TaskList({
               <TaskFilterBar filter={taskFilter} onChange={setTaskFilter} />
             </div>
           </div>
-          {filtered.length === 0 && numbered === undefined ? (
+          {/* An open details sheet keeps its view mounted when completing the shown task leaves no match. */}
+          {filtered.length === 0 && numbered === undefined && !detailsOpen ? (
             <EmptyState
               icon={<Search />}
               title={m.tasks.noMatches}
@@ -418,7 +420,7 @@ export function TaskList({
               )}
             </div>
             )}
-              {detailId !== null && context.byId.has(detailId) && (
+              {detailsOpen && (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.tasks.loadingDetails}</p>}>
                   <TaskDetailsSheet onClose={() => setDetailId(null)}>
                     {withLane(
