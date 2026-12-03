@@ -65,7 +65,7 @@ import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-view
 import { settingsShown } from "@/components/settings-dialog";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useReorderDrag } from "@/components/use-reorder-drag";
-import { Markdown, StatusBadge } from "@/components/task-common";
+import { loadMarkdown, Markdown, StatusBadge } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
 import { TypingDots } from "@/components/typing-dots";
 import doriAvatar from "@/web/dori-avatar.png";
@@ -2447,6 +2447,9 @@ export function Chat({
   // The panel stays drawn while its closing animation runs.
   const [shown, setShown] = useState(open);
   if (open && !shown) setShown(true);
+  // Loaded before the first conversation shows, which would otherwise show its messages as plain
+  // text until React reveals the loaded Markdown, some 300 ms after its fallback.
+  useEffect(() => void loadMarkdown(), []);
 
   return (
     <>

@@ -803,6 +803,15 @@ export function useOlderTasksWhileShown(shown: boolean) {
 }
 
 /**
+ * The loaded tasks stay fresh until something tells they changed: a tasks-changed event or a
+ * change this app made (`invalidateTasks`), events missed while the event stream was down
+ * (`onReconnect` in `main.tsx`), or a snapshot restored from an earlier start
+ * (`restoreQueries`). A component that shows them, such as each chat conversation, does not
+ * load every page again as it mounts: over the relay that queued its own requests behind them.
+ */
+const tasksStaleTime = Infinity;
+
+/**
  * Tasks of every workspace, as loaded so far: open ones and the newest finished ones first,
  * older finished ones on `fetchNextPage`, while the user scrolls toward them (see
  * `useOlderTasksWhileShown`). A status change may release dependents in other
@@ -816,6 +825,7 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
     initialPageParam: null as TaskId | null,
     getNextPageParam: (page) => page.olderBefore,
     select: loadedTasks,
+    staleTime: tasksStaleTime,
   });
   const paged = pages.data;
   const pagedIds = new Set(paged?.map((task) => task.id));
@@ -827,6 +837,7 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
     queryKey: [...queryKeys.tasks, "by-id", missing],
     queryFn: () => listTasks({ ids: missing }),
     enabled: paged !== undefined && missing.length > 0,
+    staleTime: tasksStaleTime,
   });
   const extraTasks = missing.length === 0 ? [] : (extra.data ?? []);
   if (paged === undefined || extraTasks.length === 0) return pages;

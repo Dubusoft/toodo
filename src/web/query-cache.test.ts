@@ -57,6 +57,26 @@ describe("query cache", () => {
     expect(next.getQueryData(["run-log", 7])).toBeUndefined();
   });
 
+  it("loads restored queries again when they are shown, however long they stay fresh", async () => {
+    const { restoreQueries, saveQueries, setToken } = await fresh();
+    setToken("device-token");
+    const { store, saved } = memoryStore();
+    const first = new QueryClient();
+    const stop = saveQueries(first, store, 0);
+    first.setQueryData(["task-list"], "saved");
+    await vi.waitFor(() => expect(saved()).toBeDefined());
+    stop();
+
+    const next = new QueryClient();
+    await restoreQueries(next, store);
+    const queryFn = vi.fn(async () => "loaded");
+    const observer = new QueryObserver(next, { queryKey: ["task-list"], queryFn, staleTime: Infinity });
+    const unsubscribe = observer.subscribe(() => {});
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toBe("loaded"));
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
   it("ignores a snapshot of another build", async () => {
     const { restoreQueries, setToken } = await fresh();
     setToken("device-token");

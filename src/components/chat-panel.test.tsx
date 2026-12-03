@@ -1312,4 +1312,20 @@ describe("Chat", () => {
     expect(screen.queryByRole("button", { name: /#999/ })).not.toBeInTheDocument();
     expect(screen.getByText(/https:\/\/example\.com\/x#12/)).toBeInTheDocument();
   });
+
+  it("opens the panel and a conversation without loading the tasks again", async () => {
+    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
+    serveTasks([task(12, "in_progress")]);
+    serve([message(3, "agent", "Done", { threadId: 5 })], undefined, [thread(5, "Ship it")]);
+    const queryClient = renderChat();
+    await waitFor(() => expect(mocked.listTasks).toHaveBeenCalled());
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    mocked.listTasks.mockClear();
+    mocked.listChat.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Open chat/ }));
+    await screen.findByRole("combobox");
+    await waitFor(() => expect(mocked.listChat).toHaveBeenCalled());
+    expect(mocked.listTasks).not.toHaveBeenCalled();
+  });
 });
