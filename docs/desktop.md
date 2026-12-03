@@ -216,7 +216,10 @@ it installs move together.
 At startup the app looks for a bundled archive and, without blocking the window, installs
 its server when nothing is installed and updates it when the bundled version is newer than
 the installed one. A notification reports the installed version or the failure. A build
-with no bundled archive, or an install that is current or newer, is left alone.
+with no bundled archive, or an install that is current or newer, is left alone, except that
+an installed server that does not answer `toodo status` is started with `toodo start`, so a
+server stopped with `toodo stop` is back at the next launch; a failed start is reported by a
+notification, and no start runs while an install or update does.
 
 `server_status` reads `install.json` under `$XDG_CONFIG_HOME/toodo` (default
 `~/.config/toodo`), runs the installed `toodo --version`, and treats `toodo status` exiting 0
