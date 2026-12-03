@@ -479,10 +479,10 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const reach = await network(d, url, config.listen, install.dataDir);
   const steps = [
     ...(reach.setupCode
-      ? [`Set the server password: open ${reach.addresses[0] ?? "this server's address"} on another device and enter the setup code ${bold(reach.setupCode)}, or run toodo password here`]
-      : []),
-    `Open the web app: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
-    `Turn on remote access for your phone: run toodo remote connect here, or "Turn on remote access" in the web app's Settings`,
+      ? [`Link this server to your toodo.dev account: open ${reach.addresses[0] ?? "this server's address"} on another device, enter the setup code ${bold(reach.setupCode)}, and choose "Link to your toodo.dev account"`]
+      : [`Link this server to your toodo.dev account: run toodo remote connect here`]),
+    `Then sign in with that account from any browser. To sign in without toodo.dev, set a server password instead: run toodo password here`,
+    `Open the web app here: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
     ...(install.dori ? ["Sign in an AI account in Settings > Machines & accounts, then write to Dori in the chat"] : []),
   ];
   if (manager === "systemd" && (await d.run(["loginctl", "show-user", d.env.USER ?? "", "--property=Linger"])).out.trim() !== "Linger=yes") {

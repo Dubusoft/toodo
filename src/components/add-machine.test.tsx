@@ -163,7 +163,7 @@ describe("AddMachineDialog", () => {
     const posted = serve([host], { enrollment });
     renderDialog();
     const form = await screen.findByRole("form", { name: "Paste a command" });
-    expect(await screen.findByText(/^Turn on remote access/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Link this server to your toodo.dev account/)).toBeInTheDocument();
     expect(within(form).queryByLabelText("macOS or Linux (Terminal)")).not.toBeInTheDocument();
     expect(screen.getAllByRole("textbox")).toHaveLength(1);
     expect(posted).toEqual([]);

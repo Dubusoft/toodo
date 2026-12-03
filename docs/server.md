@@ -411,18 +411,19 @@ included) must also send the setup code: twelve characters the server keeps in
 `setup-code` in the data directory, readable by the owner alone, and prints in its log at
 startup while it is fresh; `toodo init` prints it too. So a server listening on the network
 is claimed only by someone who can read its machine, not by the first one to find it.
-Opened that way, the web app offers a choice:
+Opened that way, the web app offers two ways to finish:
 
-- **Self-hosted** sets the server password from the browser and signs that browser in.
-  Change it later with `toodo password`.
-- **Hosted** turns on remote access and sends the browser to toodo.dev to sign in and
-  approve this machine.
+- **Link to your toodo.dev account** (recommended) turns on remote access and sends the
+  browser to toodo.dev to sign in and approve this machine. From then on you sign in to
+  this server with that account.
+- **Set a server password** instead, if you'd rather not use toodo.dev. It signs that
+  browser in, and `toodo password` changes it later.
 
 The routes need no token:
 
 - `GET /api/setup` (and `HEAD`) answers `{ "needed": boolean, "password": boolean,
-  "hosted": boolean, "code": boolean }`: whether the server is fresh, whether this
-  connection may set the password, whether it may start the toodo.dev connect (remote
+  "link": boolean, "code": boolean }`: whether the server is fresh, whether this
+  connection may set the password, whether it may start linking to toodo.dev (remote
   access is available and the connection is allowed), and whether it must send the setup
   code. Through the relay every field is `false`.
 - `POST /api/setup/password` takes the body of `POST /api/sign-in/password` plus
@@ -433,7 +434,7 @@ The routes need no token:
   written, so of two setups sent at once only one wins and the other gets `409`. On success
   it registers the browser as a right password does and answers the same `201` with the
   device and its token.
-- `POST /api/setup/hosted` takes an empty body or `{ "setupCode"?: string }`. It answers
+- `POST /api/setup/link` takes an empty body or `{ "setupCode"?: string }`. It answers
   `409` once set up, `403` on a connection that isn't allowed or without the right setup
   code from another machine, and `404` when the server has no remote access.
   Otherwise it starts the toodo.dev connect and answers `{ "signInUrl": string }`, the
@@ -1291,7 +1292,11 @@ command without a toodo.dev account.
   sign-in by command (see [Devices](#devices)).
 - `GET /api/sign-in/password` and `POST /api/sign-in/password`: whether a server password
   is set, and sign-in with it (see [Devices](#devices)).
-- `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/hosted`: first-run
+- `GET /api/sign-in/account` (and `HEAD`) needs no token and answers `{ "host": string |
+  null }`: this server's relay host id while it is linked to toodo.dev and online, else
+  `null`. A browser that opened the server directly uses it to offer "Sign in with your
+  toodo.dev account", which goes through toodo.dev and lands on app.toodo.dev.
+- `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/link`: first-run
   setup of a fresh server (see [Devices](#devices)).
 - `POST /api/devices/{id}/revoke`: revokes the device for good and returns it; `404` for
   an unknown id. Revoking it again keeps the first revocation time.

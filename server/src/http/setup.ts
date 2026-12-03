@@ -7,12 +7,12 @@
 // (`setup-code`) and prints on its console and in `toodo init`'s output, so that a server listening on the network
 // is claimed only by whoever can read its machine, not by the first one on the LAN or behind its proxy to find it.
 //
-// - `GET /api/setup` answers `{ "needed": boolean, "password": boolean, "hosted": boolean, "code": boolean }`:
+// - `GET /api/setup` answers `{ "needed": boolean, "password": boolean, "link": boolean, "code": boolean }`:
 //   whether the server is fresh, whether this connection may set the password, whether it may start the toodo.dev
 //   connect, and whether it must send the setup code.
 // - `POST /api/setup/password` with the fields of `POST /api/sign-in/password` and `setupCode` sets the server
 //   password and registers the browser as a right password does (`201` with its device and token); `409` once set up.
-// - `POST /api/setup/hosted` with an empty body or `{ "setupCode"?: string }` starts the toodo.dev connect and
+// - `POST /api/setup/link` with an empty body or `{ "setupCode"?: string }` starts the toodo.dev connect and
 //   answers `{ "signInUrl": string }`, the toodo.dev page that signs the owner in and approves this machine.
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -82,13 +82,13 @@ const WRONG_CODE = (): Response =>
   );
 
 export function state(gate: Gate, password: PasswordSignIn, bridge: RemoteBridge | null, connection: SetupConnection): Response {
-  if (connection.relayed) return json(200, { needed: false, password: false, hosted: false, code: false });
+  if (connection.relayed) return json(200, { needed: false, password: false, link: false, code: false });
   try {
     const allowed = passwordAllowed(password, connection);
     return json(200, {
       needed: fresh(gate, password, bridge),
       password: allowed,
-      hosted: bridge !== null && allowed,
+      link: bridge !== null && allowed,
       code: !connection.local,
     });
   } catch (error) {
@@ -159,7 +159,7 @@ export async function setPassword(
 }
 
 /** Starts the toodo.dev connect of a fresh server: the page that signs the owner in and approves this machine. */
-export async function startHosted(
+export async function startLink(
   gate: Gate,
   password: PasswordSignIn,
   bridge: RemoteBridge | null,
@@ -169,7 +169,7 @@ export async function startHosted(
 ): Promise<Response> {
   let presented: string | undefined;
   if (body.trim() !== "") {
-    const value = objectBody(body, "HostedSetup");
+    const value = objectBody(body, "LinkSetup");
     if (typeof value === "string") return badArguments(value);
     const code = presentedCode(value);
     if (code instanceof Response) return code;

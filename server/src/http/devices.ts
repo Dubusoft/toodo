@@ -22,6 +22,9 @@
 //   share its label), which needs no token, registers a browser signed in to the toodo.dev account this machine is linked to:
 //   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
 //   before the browser gets its device token. Wrong grants count toward the lockout.
+// - `GET /api/sign-in/account`, which needs no token, answers `{ "host": string | null }`: the relay host id of this
+//   machine's toodo.dev link while it is online, which a browser that opened the server directly uses to offer
+//   the toodo.dev account sign-in, and `null` otherwise.
 // - `GET /api/sign-in/password`, which needs no token, answers `{ "enabled": boolean, "available": boolean }`:
 //   whether a server password is set (`password.ts`), and whether this request's connection may send it.
 // - `POST /api/sign-in/password` with the fields of `POST /api/sign-in` and `"password"`, which needs no
@@ -29,8 +32,8 @@
 //   this machine, over HTTPS through a proxy on it, or over plain HTTP from a private network (unless
 //   `TOODO_PASSWORD_OVER_HTTP` is `off`), and every attempt counts toward its limits before the password is
 //   checked, so neither guessing in parallel nor a right password gets past them.
-// - `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/hosted`, which need no token, let a
-//   browser claim a fresh server by setting the server password or starting the toodo.dev connect (`setup.ts`).
+// - `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/link`, which need no token, let a
+//   browser claim a fresh server by setting the server password or linking it to a toodo.dev account (`setup.ts`).
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
 //   answer `410`.
 
@@ -293,6 +296,12 @@ export function register(services: Services, { label, scope, lifetimeDays, brows
     );
     return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });
   });
+}
+
+/** The relay host id a browser can sign in through with its toodo.dev account, `null` while this server is not linked and online. */
+export function accountState(bridge: RemoteBridge | null): Response {
+  const view = bridge?.view();
+  return json(200, { host: view?.state === "online" ? (view.relayHost ?? null) : null });
 }
 
 /** Registers a browser that brought a grant from its toodo.dev sign-in, once the service used it up for this machine. */

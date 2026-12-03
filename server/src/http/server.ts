@@ -275,16 +275,19 @@ export function createHandler(options: RouterOptions): Handler {
       if (request.method !== "GET" && request.method !== "HEAD") return methodNotAllowed(["GET", "HEAD"]);
       return setup.state(gate, password, remoteBridge, connection);
     }
-    if (pathname === "/api/setup/password" || pathname === "/api/setup/hosted") {
+    if (pathname === "/api/setup/password" || pathname === "/api/setup/link") {
       if (request.method !== "POST") return methodNotAllowed(["POST"]);
       const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
       if (body === null) return text(413, `Toodo API: a setup request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
       return pathname === "/api/setup/password"
         ? setup.setPassword(gate, password, remoteBridge, options.signIn.setupCode, body, connection)
-        : setup.startHosted(gate, password, remoteBridge, options.signIn.setupCode, body, connection);
+        : setup.startLink(gate, password, remoteBridge, options.signIn.setupCode, body, connection);
     }
     if (pathname === "/api/sign-in/password" && (request.method === "GET" || request.method === "HEAD")) {
       return devices.passwordState(password, connection);
+    }
+    if (pathname === "/api/sign-in/account" && (request.method === "GET" || request.method === "HEAD")) {
+      return devices.accountState(remoteBridge);
     }
     if (
       pathname === "/api/sign-in" ||
@@ -293,7 +296,7 @@ export function createHandler(options: RouterOptions): Handler {
       pathname === "/api/sign-in/password"
     ) {
       if (request.method !== "POST") {
-        return methodNotAllowed(pathname === "/api/sign-in/password" ? ["GET", "HEAD", "POST"] : ["POST"]);
+        return methodNotAllowed(pathname === "/api/sign-in/password" || pathname === "/api/sign-in/account" ? ["GET", "HEAD", "POST"] : ["POST"]);
       }
       const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
       if (body === null) return text(413, `Toodo API: a sign-in request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);

@@ -10,6 +10,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import {
+  accountHost,
   accountSignInUrl,
   DEFAULT_ACCESS,
   guessDeviceLabel,
@@ -214,12 +215,15 @@ function SignIn() {
   const [accountSigningIn, setAccountSigningIn] = useState(unusedGrant !== null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [passwordState, setPasswordState] = useState<PasswordSignInState | null>(null);
+  const [directHost, setDirectHost] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [passwordSigningIn, setPasswordSigningIn] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const id = useId();
   const panelId = `${id}-command`;
   const commandSignIn = relayHost === null || accountError !== null;
+  // The host whose toodo.dev account signs this browser in: the relay's, or that of a linked server opened directly.
+  const signInHost = relayHost ?? directHost;
 
   async function start() {
     setStarting(true);
@@ -242,6 +246,12 @@ function SignIn() {
   useEffect(() => {
     if (relayHost !== null) return;
     passwordSignInState().then(setPasswordState, () => setPasswordState(null));
+  }, []);
+
+  // A server opened directly that is linked to a toodo.dev account also lets that account sign this browser in.
+  useEffect(() => {
+    if (relayHost !== null) return;
+    void accountHost().then(setDirectHost);
   }, []);
 
   async function signInByPassword() {
@@ -308,14 +318,14 @@ function SignIn() {
 
   return (
     <AccessCard title={t.title} onSubmit={() => void start()}>
-      {relayHost !== null && (
+      {signInHost !== null && (
         <div className="flex flex-col gap-2">
-          <p className="text-sm text-muted-foreground">{t.accountIntro}</p>
+          <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : t.accountIntro}</p>
           {accountSigningIn ? (
             <p role="status" className="text-sm">{t.accountSigningIn}</p>
           ) : (
             <a
-              href={accountSignInUrl(relayHost)}
+              href={accountSignInUrl(signInHost)}
               className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
             >
               {t.account}

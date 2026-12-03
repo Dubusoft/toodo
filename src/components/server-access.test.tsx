@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { overPlainHttp, ServerAccess } from "@/components/server-access";
-import { guessDeviceLabel } from "@/web/devices";
+import { accountSignInUrl, guessDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";
 
 /** The host the app reaches through the relay and the grant its page opened with, as `@/web/server` reads them. */
@@ -153,6 +153,40 @@ describe("ServerAccess", () => {
         : reply(403, { code: "rejected", kind: "rejected", message: "the password is wrong" });
     });
   }
+
+  /** A server opened directly whose `GET /api/sign-in/account` names `host`, and that takes `right` as its password. */
+  function linkedServer(host: string | null) {
+    const server = passwordServer("correct horse battery staple");
+    return vi.fn(async (path: string, init: RequestInit = {}) =>
+      path === "/api/sign-in/account" && init.method === undefined ? reply(200, { host }) : server(path, init),
+    );
+  }
+
+  it("offers the toodo.dev sign-in on a linked server opened directly, above the password and the command", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    const host = "abcdefghijklmnopqrstuvwxya";
+    const server = linkedServer(host);
+    vi.stubGlobal("fetch", server);
+    renderAccess();
+
+    const account = await screen.findByRole("link", { name: "Sign in with your toodo.dev account" });
+    expect(account.getAttribute("href")).toBe(accountSignInUrl(host));
+    expect(await screen.findByLabelText("Server password")).toBeInTheDocument();
+    expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+    expect(account.compareDocumentPosition(screen.getByLabelText("Server password")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("offers no toodo.dev sign-in on a server opened directly that is not linked", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    const server = linkedServer(null);
+    vi.stubGlobal("fetch", server);
+    renderAccess();
+
+    expect(await screen.findByLabelText("Server password")).toBeInTheDocument();
+    expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
+    await waitFor(() => expect(server.mock.calls.some(([path]) => path === "/api/sign-in/account")).toBe(true));
+    expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
+  });
 
   it("signs in with the server password on a secure page, beside the command", async () => {
     vi.stubGlobal("isSecureContext", true);
