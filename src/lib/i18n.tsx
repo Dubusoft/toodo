@@ -1,14 +1,13 @@
 // The web app's UI language. The App language setting, kept on the server for every device,
-// picks it; until it is set the app follows Dori's language (`ownerLanguage`, see
-// `src/lib/dori-config.ts`): Korean shows the Korean catalog, any other language or none shows
-// English. The catalogs live in `src/locales/<locale>/`, one module per area; a key the Korean
-// catalog lacks shows its English text.
+// picks it; until it is set the app shows English. Dori's language (`ownerLanguage`) and the
+// browser's language never decide it. The catalogs live in `src/locales/<locale>/`, one module
+// per area; a key the Korean catalog lacks shows its English text.
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { en, type Messages } from "@/locales/en";
-import { ko, nativeNames as koNames } from "@/locales/ko";
+import { ko } from "@/locales/ko";
 import { commands, type AppLanguage } from "@/lib/bindings";
-import { DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
+import { DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
 import { setDisplayTimeZone } from "@/lib/timeline";
 import { fetchDoriConfig } from "@/web/dori-config";
 
@@ -18,13 +17,6 @@ export type Locale = AppLanguage;
 export type Catalog = { readonly [Area in keyof Messages]?: Partial<Messages[Area]> };
 
 const catalogs: Record<Locale, Catalog> = { en, ko };
-
-/** The locale a language setting names: Korean by its English or native name or code, else English. */
-export function localeOf(language: string | null | undefined): Locale {
-  const name = (language ?? "").trim().toLowerCase();
-  if (/^ko\b|korean/.test(name) || koNames.some((native) => name.startsWith(native))) return "ko";
-  return "en";
-}
 
 /** The messages of `locale`, each missing key filled with its English text. */
 export function messagesFor(locale: Locale): Messages {
@@ -47,15 +39,15 @@ export function fill(text: string, values: Readonly<Record<string, ReactNode>>):
 
 const STORAGE_KEY = "toodo-locale";
 
-/** The language this browser last showed; without one (or with one no longer offered), the browser's own: Korean, else English. */
+/** The language this browser last showed, which a chosen App language keeps; without one (or with one no longer offered), English. */
 function storedLocale(): Locale {
   let stored: string | null = null;
   try {
     stored = localStorage.getItem(STORAGE_KEY);
   } catch {
-    // Private mode without storage: the browser's language decides.
+    // Private mode without storage: English.
   }
-  return stored === "en" || stored === "ko" ? stored : localeOf(navigator.language);
+  return stored === "en" || stored === "ko" ? stored : "en";
 }
 
 /** The messages of the UI language, for text built outside React, such as browser notifications. */
@@ -135,20 +127,19 @@ export function useAppLanguage() {
 /**
  * Follows the language and time zone settings: reads them once signed in and again whenever the
  * Settings page saves or refetches them. The App language wins; while it is unset (or the server
- * is older than it) the app follows Dori's language, and a server without Dori has neither, so the
- * language stays as it is. Dates stay in this device's time zone without Dori's.
+ * is older than it) the app shows English, whatever Dori's language is. Dates stay in this
+ * device's time zone without Dori's.
  */
 export function useLocaleFromSettings(): void {
   const { setLocale, setTimeZone } = useContext(I18nContext);
   const app = useAppLanguage();
   const config = useQuery({ queryKey: doriConfigKey, queryFn: fetchDoriConfig, retry: false, staleTime: Infinity });
   const chosen = app.isError ? null : app.data;
-  const language = config.data?.entries.find((entry) => entry.key === DORI_LANGUAGE_KEY)?.value;
   const timeZone = config.data?.entries.find((entry) => entry.key === DORI_TIME_ZONE_KEY)?.value;
   useEffect(() => {
     if (chosen) setLocale(chosen);
-    else if (chosen === null && language !== undefined) setLocale(localeOf(language));
-  }, [chosen, language]);
+    else if (chosen === null) setLocale("en");
+  }, [chosen]);
   useEffect(() => {
     if (timeZone !== undefined) setTimeZone(timeZone || null);
   }, [timeZone]);

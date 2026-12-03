@@ -5,8 +5,8 @@ import { appLanguageKey, useAppLanguage, useI18n } from "@/lib/i18n";
 /**
  * The App language setting, which the account menu edits: the language of the app's screens on
  * every device, kept on the server, with the languages offered (English and Korean), the one
- * checked (`null` until it is read), and `choose` to save one. Unset, the screens follow Dori's
- * language, and the language they show is the one checked.
+ * checked (`null` until it is read), and `choose` to save one. Unset, the screens show English,
+ * and the language they show is the one checked.
  */
 export function useAppLanguageChoice() {
   const { locale, m } = useI18n();
