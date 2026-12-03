@@ -598,6 +598,27 @@ owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; 
 release status. CI never publishes to production. Once the app is on Play, its app signing key's fingerprint is
 added to `assetlinks.json` next to the upload key's.
 
+##### iOS release (TestFlight internal testing)
+
+The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight for internal testing
+only; it never submits a build for review or releases it. On each push to `dev` that touches the
+app, and when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
+`mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
+temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
+Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,
+register `com.dubusoft.toodo.NotificationService` when it is missing, and reuse or create one
+App Store profile per bundle id (`Toodo App Store <bundle id>`, holding the certificate whose
+serial the `.p12` carries). The script installs those profiles for the run, archives the App
+scheme (with the NotificationService extension) with manual signing (Apple Distribution and
+those profiles), so Xcode never provisions by itself or creates an Apple Development certificate,
+then exports with the same manual signing and uploads the build. The workflow needs the repository
+secrets `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_API_KEY_P8` (the `.p8` key's text),
+`IOS_DIST_P12_B64` (the certificate's `.p12` in base64), and `IOS_DIST_P12_PASSWORD`, and uses
+build number `github.run_number + 100`, which leaves 1-100 for builds uploaded by hand. To run the
+script on a Mac, export the same variables plus `BUILD_NUMBER` (greater than any earlier upload)
+and `UPLOAD=0` to export only the signed `.ipa`, or `UPLOAD=1` to upload it. Output goes to
+`mobile/ios/build/`. The upload fails until the app's App Store Connect record exists.
+
 ## Decisions
 
 - Toodo tracks; it doesn't execute. Worktrees, branches, agents, pull requests, CI, and
