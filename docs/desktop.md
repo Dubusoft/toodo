@@ -282,10 +282,11 @@ fails if the `.sig` is missing then. Without them, the build sets
 Before the upload, the job smoke-tests the installer without starting the app. It runs the
 setup exe with `/S` (a silent per-user install) and requires exit code 0, then checks that
 `%LOCALAPPDATA%\Toodo\toodo-desktop.exe` exists and that exactly one uninstall entry named
-`Toodo` sits under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`. It runs that
-entry's uninstaller with `/S`, requires exit code 0, and waits up to 60 seconds for both the
-exe and the entry to go, since the NSIS uninstaller finishes from a temporary copy. Any
-failure fails the job.
+`Toodo` sits under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`, and that
+`HKCU\Software\Classes\toodo\shell\open\command` points to `toodo-desktop.exe`. It runs that
+entry's uninstaller with `/S`, requires exit code 0, and waits up to 60 seconds for the exe,
+entry, and `HKCU\Software\Classes\toodo` key to go, since the NSIS uninstaller finishes from
+a temporary copy. Any failure fails the job.
 
 Neither the installer nor the app exe is Authenticode-signed yet.
 
