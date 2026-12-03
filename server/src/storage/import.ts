@@ -64,6 +64,7 @@ export const IMPORTED_TABLES: readonly (readonly [string, Columns, string?])[] =
 export const SKIPPED_TABLES: readonly string[] = [
   "devices",
   "push_subscriptions",
+  "native_push_devices",
   "oauth_clients",
   "oauth_grants",
   "oauth_tokens",

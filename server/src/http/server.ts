@@ -260,6 +260,8 @@ export function createHandler(options: RouterOptions): Handler {
     ["GET", /^\/api\/push$/, (_request, caller) => push.state(services, caller)],
     ["PUT", /^\/api\/push\/subscription$/, async (request, caller) => push.subscribe(services, caller, await request.text())],
     ["DELETE", /^\/api\/push\/subscription$/, (_request, caller) => push.unsubscribe(services, caller)],
+    ["PUT", /^\/api\/push\/native$/, async (request, caller) => push.registerNative(services, caller, await request.text())],
+    ["DELETE", /^\/api\/push\/native$/, (_request, caller) => push.unregisterNative(services, caller)],
     ["PUT", /^\/api\/push\/settings$/, async (request, caller) => push.saveSettings(services, caller, await request.text())],
     ["POST", /^\/api\/push\/test$/, (_request, caller) => push.test(services, caller)],
     ["PUT", /^\/api\/push\/activity$/, async (request, caller) => push.activity(services, caller, await request.text())],

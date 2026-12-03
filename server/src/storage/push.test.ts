@@ -7,6 +7,14 @@ import { type StorageFailure, StorageError } from "./errors.ts";
 import {
   type NewPushSubscription,
   activePushSubscriptions,
+  activePushTargets,
+  clearNativePushFailure,
+  deleteNativeHandle,
+  deleteNativePushDevice,
+  nativePushDevice,
+  pushTarget,
+  recordNativePushFailure,
+  saveNativePushDevice,
   clearPushFailure,
   deletePushEndpoint,
   deletePushSubscription,
@@ -133,5 +141,84 @@ describe("push subscriptions", () => {
       kind: "push_subscription_not_found",
       device: phone,
     });
+  });
+});
+
+describe("native push devices", () => {
+  const app = (handle: string, key: number) => ({
+    platform: "apns" as const,
+    handle: handle.padEnd(22, "0"),
+    publicKey: new Uint8Array(32).fill(key),
+  });
+
+  test("a device has a subscription or an app registration, and keeps its settings across them", () => {
+    const { db, phone } = databaseWithDevices();
+    savePushSubscription(db, phone, subscribing("https://push.example/a", 1), NOW);
+    const quiet = { important: false, messages: false, started: true, completion: false, finished: true };
+    setPushSettings(db, phone, quiet);
+
+    const registered = saveNativePushDevice(db, phone, app("a", 1), NOW);
+    expect(registered).toEqual({
+      kind: "native",
+      device: phone,
+      platform: "apns",
+      handle: "a".padEnd(22, "0"),
+      publicKey: new Uint8Array(32).fill(1),
+      settings: quiet,
+      createdAt: NOW,
+      lastFailure: null,
+    });
+    expect(pushSubscription(db, phone)).toBeNull();
+    expect(pushTarget(db, phone)).toEqual(registered);
+
+    const changed = { ...quiet, messages: true };
+    expect(setPushSettings(db, phone, changed).settings).toEqual(changed);
+    const again = savePushSubscription(db, phone, subscribing("https://push.example/a", 1), NOW);
+    expect(again.settings).toEqual(changed);
+    expect(nativePushDevice(db, phone)).toBeNull();
+  });
+
+  test("a handle moves to the device that registers with it, and gone handles are dropped", () => {
+    const { db, phone, laptop } = databaseWithDevices();
+    saveNativePushDevice(db, phone, app("a", 1), NOW);
+    saveNativePushDevice(db, laptop, app("a", 2), NOW);
+    expect(nativePushDevice(db, phone)).toBeNull();
+    expect(nativePushDevice(db, laptop)?.publicKey).toEqual(new Uint8Array(32).fill(2));
+    expect(deleteNativeHandle(db, "a".padEnd(22, "0"))).toBe(true);
+    expect(activePushTargets(db, NOW)).toEqual([]);
+  });
+
+  test("the last failure is kept until a delivery or a new registration", () => {
+    const { db, phone } = databaseWithDevices();
+    const handle = "a".padEnd(22, "0");
+    saveNativePushDevice(db, phone, app("a", 1), NOW);
+    recordNativePushFailure(db, handle, "refused", NOW);
+    expect(nativePushDevice(db, phone)?.lastFailure).toEqual({ message: "refused", at: NOW });
+    clearNativePushFailure(db, handle);
+    expect(nativePushDevice(db, phone)?.lastFailure).toBeNull();
+    recordNativePushFailure(db, handle, "refused", NOW);
+    saveNativePushDevice(db, phone, app("a", 1), NOW);
+    expect(nativePushDevice(db, phone)?.lastFailure).toBeNull();
+  });
+
+  test("active targets are both kinds by device, without revoked or deleted devices", () => {
+    const { db, phone, laptop } = databaseWithDevices();
+    const tablet = addDevice(db, "Tablet", null);
+    saveNativePushDevice(db, tablet, app("t", 3), NOW);
+    savePushSubscription(db, laptop, subscribing("https://push.example/b", 2), NOW);
+    saveNativePushDevice(db, phone, app("p", 1), NOW);
+    expect(activePushTargets(db, NOW).map((target) => [target.device, target.kind])).toEqual([
+      [phone, "native"],
+      [laptop, "web"],
+      [tablet, "native"],
+    ]);
+
+    revokeDevice(db, phone, NOW);
+    expect(nativePushDevice(db, phone)).toBeNull();
+    expect(failureOf(() => saveNativePushDevice(db, phone, app("p", 1), NOW))).toEqual({ kind: "device_not_found", device: phone });
+    db.run("DELETE FROM devices WHERE id = ?1", [tablet]);
+    expect(nativePushDevice(db, tablet)).toBeNull();
+    expect(deleteNativePushDevice(db, laptop)).toBe(false);
+    expect(activePushTargets(db, NOW).map((target) => target.device)).toEqual([laptop]);
   });
 });

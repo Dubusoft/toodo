@@ -1,6 +1,6 @@
 // A server for the HTTP tests: the routes of `server.ts` on a free loopback port, over a new
 // database in a data directory of its own, signed in with the web token `web` and the MCP
-// token `agent`, and push messages going to a `FakeTransport`.
+// token `agent`, and push messages going to a `FakeTransport`, native ones to a `FakeGateway`.
 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import { Backups } from "../commands/backup.ts";
 import { ChatState } from "../commands/chat.ts";
 import type { ClientMetadataFetcher } from "../oauth/clients.ts";
-import { FakeTransport, testPush } from "../push/testing.ts";
+import { FakeGateway, FakeTransport, testGateway, testPush } from "../push/testing.ts";
 import { openConnections } from "../storage/database.ts";
 import { Storage } from "../storage/storage.ts";
 import { createDatabase } from "../storage/testing.ts";
@@ -34,6 +34,7 @@ export type TestServer = {
   readonly dir: string;
   readonly services: Services;
   readonly transport: FakeTransport;
+  readonly gateway: FakeGateway;
   /** Sends a request with `token` as the bearer token, if any. */
   fetch(method: string, path: string, init?: { token?: string; body?: RequestInit["body"]; headers?: Record<string, string> }): Promise<Response>;
   /** Sends a JSON body; the answer's body is its JSON, else its text. */
@@ -61,6 +62,9 @@ export type TestServerOptions = {
   remote?: RemoteBridge;
   /** The host's status for `/api/host`, as the host hands it over. */
   hostStatus?: () => unknown;
+  /** Whether native notifications go through the fake gateway; on unless `false`
+   * (`TOODO_PUSH_GATEWAY=off`). */
+  nativePush?: boolean;
   /** `Config.passwordOverPrivateHttp`; on unless given. */
   passwordOverPrivateHttp?: boolean;
 };
@@ -97,6 +101,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
   createDatabase(database);
   const connections = openConnections(database);
   const transport = new FakeTransport();
+  const gateway = new FakeGateway();
   let url = "";
   const services = new Services({
     storage: new Storage(connections.writer),
@@ -105,7 +110,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     backups: Backups.load(dir),
     events: new EventLog("ab12"),
     mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null },
-    push: await testPush(transport),
+    push: await testPush(transport, undefined, options.nativePush === false ? null : await testGateway(gateway)),
     pushWorker: null,
     chat: new ChatState({ name: "Agent", avatarUrl: null }),
     attachmentDir: join(dir, "attachments"),
@@ -163,6 +168,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     dir,
     services,
     transport,
+    gateway,
     fetch: fetchFrom,
     async send(method, path, token, body) {
       const response = await fetchFrom(method, path, {

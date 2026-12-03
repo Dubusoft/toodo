@@ -1,9 +1,15 @@
 // The Web Push routes of a signed-in device.
 //
 // - `GET /api/push`: the server's public key, whether the caller is a device, and the asking
-//   device's subscription.
+//   device's subscription and app registration (`native`: its platform, settings, and last
+//   failure, never its token or gateway handle).
 // - `PUT /api/push/subscription` with a browser's `PushSubscription` subscribes the device;
 //   `DELETE` unsubscribes it.
+// - `PUT /api/push/native` with `{ platform: "apns" | "fcm", token, environment?, publicKey }`
+//   registers the iOS or Android app's token at the push gateway and answers as `GET` does;
+//   `DELETE` forgets it there and here. Both answer `404` while native notifications are off
+//   (`TOODO_PUSH_GATEWAY=off`). A device has a subscription or an app registration: saving one
+//   replaces the other, whose gateway handle is deleted.
 // - `PUT /api/push/settings` with `{ completion, messages?, important?, started?, finished? }`
 //   chooses what it is told about.
 // - `POST /api/push/test` sends it a test notification.
@@ -15,10 +21,29 @@
 // routes that need a device. It must sign in by command before subscribing.
 
 import { CommandError, commandError, invalidInput, notFound, rejected } from "../commands/errors.ts";
+import { sealEnvelope } from "../../../src/lib/push-gateway/envelope.ts";
+import { type ApnsEnvironment, type NativePlatform, fromBase64Url } from "../../../src/lib/push-gateway/wire.ts";
 import type { DeviceId } from "../domain/device.ts";
-import { DEFAULT_PUSH_SETTINGS, type PushSettings, type PushSubscription } from "../domain/push.ts";
+import {
+  DEFAULT_PUSH_SETTINGS,
+  NATIVE_KEY_LEN,
+  type NativePushDevice,
+  type PushSettings,
+  type PushSubscription,
+  type PushTarget,
+} from "../domain/push.ts";
+import { type Gateway, GatewayRefusal } from "../push/gateway.ts";
 import { parseSubscription, PushInputError, PushTestError, sendTest, type SubscriptionInput } from "../push/push.ts";
-import { deletePushSubscription, pushSubscription, savePushSubscription, setPushSettings } from "../storage/push.ts";
+import {
+  deleteNativePushDevice,
+  deletePushSubscription,
+  nativePushDevice,
+  pushSubscription,
+  pushTarget,
+  saveNativePushDevice,
+  savePushSubscription,
+  setPushSettings,
+} from "../storage/push.ts";
 import { type Caller, failed, json } from "./auth.ts";
 import { badArguments } from "./rpc.ts";
 import type { Services } from "./services.ts";
@@ -40,6 +65,26 @@ function subscriptionView(subscription: PushSubscription) {
   };
 }
 
+function nativeView(native: NativePushDevice) {
+  return {
+    platform: native.platform,
+    createdAt: native.createdAt,
+    settings: {
+      completion: native.settings.completion,
+      messages: native.settings.messages,
+      important: native.settings.important,
+      started: native.settings.started,
+      finished: native.settings.finished,
+    },
+    lastFailure:
+      native.lastFailure === null ? null : { message: native.lastFailure.message, at: native.lastFailure.at },
+  };
+}
+
+function targetView(target: PushTarget) {
+  return target.kind === "web" ? subscriptionView(target) : nativeView(target);
+}
+
 /** The asking device, or the `403` for a caller using the shared token. */
 function device(caller: Caller): DeviceId | Response {
   if (caller.kind === "device") return caller.id;
@@ -59,15 +104,32 @@ function answer(run: () => unknown): Response {
   }
 }
 
+function stateView(services: Services, caller: Caller) {
+  const subscription = caller.kind === "device" ? pushSubscription(services.storage.db, caller.id) : null;
+  const native = caller.kind === "device" ? nativePushDevice(services.storage.db, caller.id) : null;
+  return {
+    publicKey: services.push.publicKey(),
+    device: caller.kind === "device",
+    subscription: subscription === null ? null : subscriptionView(subscription),
+    native: native === null ? null : nativeView(native),
+  };
+}
+
 export function state(services: Services, caller: Caller): Response {
-  return answer(() => {
-    const subscription = caller.kind === "device" ? pushSubscription(services.storage.db, caller.id) : null;
-    return {
-      publicKey: services.push.publicKey(),
-      device: caller.kind === "device",
-      subscription: subscription === null ? null : subscriptionView(subscription),
-    };
-  });
+  return answer(() => stateView(services, caller));
+}
+
+/** Deletes `handle` at the gateway, which the server no longer sends to; a failure only orphans
+ * it there, so it is logged. */
+async function forgetHandle(gateway: Gateway | null, handle: string): Promise<void> {
+  if (gateway === null) return;
+  try {
+    await gateway.unregister(handle);
+  } catch (error) {
+    console.error(
+      `toodo-server: cannot delete a device at the push gateway: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 
 /** A browser's `PushSubscription` JSON as serde reads it, or the message of its rejection. */
@@ -105,7 +167,117 @@ export async function subscribe(services: Services, caller: Caller, body: string
   }
   const refused = await services.push.admit(created.endpoint);
   if (refused !== null) return failed(invalidInput(refused));
-  return answer(() => subscriptionView(savePushSubscription(services.storage.db, id, created, services.storage.now())));
+  let replaced: NativePushDevice | null;
+  try {
+    replaced = nativePushDevice(services.storage.db, id);
+  } catch (error) {
+    return failed(commandError(error));
+  }
+  const response = answer(() =>
+    subscriptionView(savePushSubscription(services.storage.db, id, created, services.storage.now())),
+  );
+  if (response.ok && replaced !== null) await forgetHandle(services.push.gateway, replaced.handle);
+  return response;
+}
+
+/** What the app registers with, checked for shape. */
+type NativeInput = {
+  readonly platform: NativePlatform;
+  readonly token: string;
+  readonly environment?: ApnsEnvironment;
+  readonly publicKey: Uint8Array;
+};
+
+/** The longest device token accepted; APNs tokens are 64 hex digits, FCM ones a few hundred characters. */
+const MAX_TOKEN_LEN = 4096;
+
+/** `{ platform, token, environment?, publicKey }`, or the message of its rejection. */
+function nativeInput(body: string): NativeInput | string {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "invalid type, expected struct NativeInput";
+  const { platform, token, environment, publicKey } = value as Record<string, unknown>;
+  if (platform === undefined) return "missing field `platform`";
+  if (platform !== "apns" && platform !== "fcm") return "field `platform` must be `apns` or `fcm`";
+  if (token === undefined) return "missing field `token`";
+  if (typeof token !== "string" || token.length === 0 || token.length > MAX_TOKEN_LEN || /[\s\p{Cc}]/u.test(token)) {
+    return `field \`token\` must be a device token of 1 to ${MAX_TOKEN_LEN} characters without spaces`;
+  }
+  if (environment !== undefined) {
+    if (platform !== "apns") return "field `environment` applies to `apns` only";
+    if (environment !== "production" && environment !== "sandbox") {
+      return "field `environment` must be `production` or `sandbox`";
+    }
+  }
+  if (publicKey === undefined) return "missing field `publicKey`";
+  const key = typeof publicKey === "string" ? fromBase64Url(publicKey) : undefined;
+  if (key?.byteLength !== NATIVE_KEY_LEN) {
+    return `field \`publicKey\` must be a base64url X25519 public key of ${NATIVE_KEY_LEN} bytes`;
+  }
+  return { platform, token, ...(environment === undefined ? {} : { environment }), publicKey: key };
+}
+
+/** The `404` of the native routes while native notifications are off. */
+function nativeOff(): Response {
+  return failed(notFound("native notifications are off on this server (TOODO_PUSH_GATEWAY is off)"));
+}
+
+export async function registerNative(services: Services, caller: Caller, body: string): Promise<Response> {
+  const gateway = services.push.gateway;
+  if (gateway === null) return nativeOff();
+  const id = device(caller);
+  if (id instanceof Response) return id;
+  const input = nativeInput(body);
+  if (typeof input === "string") return badArguments(input);
+  try {
+    // Sealing refuses a low-order point, which no device generates and to which nothing could be sent secretly.
+    await sealEnvelope(input.publicKey, new Uint8Array());
+  } catch {
+    return failed(invalidInput("field `publicKey` is not a usable X25519 public key"));
+  }
+  let handle: string;
+  try {
+    handle = await gateway.register({
+      platform: input.platform,
+      token: input.token,
+      ...(input.environment === undefined ? {} : { environment: input.environment }),
+    });
+  } catch (error) {
+    if (error instanceof GatewayRefusal && error.status === 400) return failed(invalidInput(error.message));
+    const message = error instanceof Error ? error.message : String(error);
+    return failed(new CommandError("external", error instanceof GatewayRefusal ? message : `cannot reach the push gateway: ${message}`));
+  }
+  let replaced: NativePushDevice | null;
+  try {
+    replaced = nativePushDevice(services.storage.db, id);
+    saveNativePushDevice(services.storage.db, id, { platform: input.platform, handle, publicKey: input.publicKey }, services.storage.now());
+  } catch (error) {
+    return failed(commandError(error));
+  }
+  if (replaced !== null && replaced.handle !== handle) await forgetHandle(gateway, replaced.handle);
+  return answer(() => stateView(services, caller));
+}
+
+export async function unregisterNative(services: Services, caller: Caller): Promise<Response> {
+  const gateway = services.push.gateway;
+  if (gateway === null) return nativeOff();
+  const id = device(caller);
+  if (id instanceof Response) return id;
+  let registered: NativePushDevice | null;
+  try {
+    registered = nativePushDevice(services.storage.db, id);
+  } catch (error) {
+    return failed(commandError(error));
+  }
+  if (registered !== null) await forgetHandle(gateway, registered.handle);
+  return answer(() => {
+    deleteNativePushDevice(services.storage.db, id);
+    return null;
+  });
 }
 
 export function unsubscribe(services: Services, caller: Caller): Response {
@@ -158,8 +330,8 @@ export function saveSettings(services: Services, caller: Caller, body: string): 
   const settings = settingsInput(body);
   if (typeof settings === "string") return badArguments(settings);
   return answer(() => {
-    const saved = pushSubscription(services.storage.db, id)?.settings ?? DEFAULT_PUSH_SETTINGS;
-    return subscriptionView(setPushSettings(services.storage.db, id, { ...saved, ...settings }));
+    const saved = pushTarget(services.storage.db, id)?.settings ?? DEFAULT_PUSH_SETTINGS;
+    return targetView(setPushSettings(services.storage.db, id, { ...saved, ...settings }));
   });
 }
 

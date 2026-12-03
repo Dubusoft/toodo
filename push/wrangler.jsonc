@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "toodo-push",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // A route outranks a custom domain on the same hostname, so the second one keeps push.toodo.dev here even while a
+  // "*.toodo.dev/*" route of the handles' former addresses is left in the zone (as relay/wrangler.jsonc does).
+  "routes": [
+    { "pattern": "push.toodo.dev", "custom_domain": true },
+    { "pattern": "push.toodo.dev/*", "zone_name": "toodo.dev" }
+  ],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "SERVERS", "class_name": "PushServer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PushServer"] }],
+  // Per signing server, every route alike; 18651 is the relay's CONNECT_LIMIT.
+  "ratelimits": [
+    { "name": "SERVER_LIMIT", "namespace_id": "18652", "simple": { "limit": 300, "period": 60 } }
+  ]
+  // Secrets (`wrangler secret put`): APNS_KEY_P8, APNS_KEY_ID, APNS_TEAM_ID, APNS_TOPIC, FCM_SERVICE_ACCOUNT_JSON.
+}

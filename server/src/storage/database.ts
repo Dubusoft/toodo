@@ -164,6 +164,24 @@ export const MIGRATIONS: readonly string[] = [
   // 69: whether the lead creates a sticky note's tasks with autopilot on, as it did for every
   // note before.
   `ALTER TABLE sticky_notes ADD COLUMN autopilot INTEGER NOT NULL DEFAULT 1;`,
+  // 70: devices of the iOS and Android app, which get notifications through the push gateway: the
+  // gateway's handle of the device's APNs or FCM token, the X25519 key notifications are sealed to,
+  // and the same settings and last failure a Web Push subscription has, with the same defaults. A
+  // device has a Web Push subscription or a registration here, never both.
+  `CREATE TABLE native_push_devices (
+     device_id INTEGER PRIMARY KEY REFERENCES devices (id) ON DELETE CASCADE,
+     platform TEXT NOT NULL CHECK (platform IN ('apns', 'fcm')),
+     handle TEXT NOT NULL UNIQUE,
+     public_key BLOB NOT NULL CHECK (length(public_key) = 32),
+     created_at INTEGER NOT NULL,
+     last_failure TEXT,
+     last_failure_at INTEGER,
+     completion INTEGER NOT NULL DEFAULT 1 CHECK (completion IN (0, 1)),
+     messages INTEGER NOT NULL DEFAULT 1 CHECK (messages IN (0, 1)),
+     important INTEGER NOT NULL DEFAULT 1 CHECK (important IN (0, 1)),
+     started INTEGER NOT NULL DEFAULT 0 CHECK (started IN (0, 1)),
+     finished INTEGER NOT NULL DEFAULT 0 CHECK (finished IN (0, 1))
+   );`,
 ];
 
 /** The schema version this server reads and writes. */
