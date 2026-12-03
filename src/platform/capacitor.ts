@@ -29,11 +29,15 @@ export const CAPACITOR_PLUGINS = [
   BARCODE_SCANNER_PLUGIN,
 ] as const;
 
+/**
+ * The injected `Capacitor.Plugins` hand back the listener handle itself (`native-bridge.js`), while plugins
+ * built with `@capacitor/core` hand back a promise of it; the adapter takes either.
+ */
 type Listen<Events> = {
   addListener<E extends keyof Events & string>(
     event: E,
     cb: (data: Events[E]) => void,
-  ): Promise<CapacitorListenerHandle>;
+  ): CapacitorListenerHandle | Promise<CapacitorListenerHandle>;
 };
 
 type AppPlugin = Listen<{ appStateChange: { isActive: boolean } }>;
@@ -72,8 +76,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     return found as Plugins[N];
   }
 
-  const listen = (pending: Promise<CapacitorListenerHandle>): Unsubscribe =>
-    deferUnsubscribe(pending.then((handle) => () => handle.remove()));
+  const listen = (pending: CapacitorListenerHandle | Promise<CapacitorListenerHandle>): Unsubscribe =>
+    deferUnsubscribe(Promise.resolve(pending).then((handle) => () => handle.remove()));
 
   const onAppState = (active: boolean, cb: () => void) =>
     listen(plugin("App").addListener("appStateChange", ({ isActive }) => isActive === active && cb()));
@@ -84,7 +88,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     if (receive !== "granted") {
       throw new PlatformError("denied", "Push notifications were not allowed.");
     }
-    const handles: Promise<CapacitorListenerHandle>[] = [];
+    const handles: (CapacitorListenerHandle | Promise<CapacitorListenerHandle>)[] = [];
     try {
       const token = await new Promise<string>((resolve, reject) => {
         handles.push(
@@ -95,7 +99,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
       });
       return { kind: "native", platform: capacitor.getPlatform?.() === "ios" ? "apns" : "fcm", token } as const;
     } finally {
-      handles.forEach((handle) => void handle.then((h) => h.remove()));
+      handles.forEach((handle) => void Promise.resolve(handle).then((h) => h.remove()));
     }
   }
 
