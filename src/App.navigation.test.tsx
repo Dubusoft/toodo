@@ -263,6 +263,91 @@ describe("App: search, command palette, and navigation", () => {
     ).toHaveAttribute("aria-pressed", "true");
   });
 
+  /** Lays the window out as a phone's, narrower than the md breakpoint. */
+  function phoneWindow() {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 47.99rem)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  }
+
+  it("starts a phone opened at the bare address on the agents page, in place of that entry, and moves to the timeline explicitly", async () => {
+    phoneWindow();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    const entries = window.history.length;
+    renderApp();
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Agent status" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?view=agents");
+    expect(window.history.length).toBe(entries);
+
+    fireEvent.click(await screen.findByRole("button", { name: "All workspaces" }));
+    expect(window.location.search).toBe("?view=timeline");
+    expect(await screen.findByRole("region", { name: "Task timeline" })).toBeInTheDocument();
+    await goBack();
+    expect(window.location.search).toBe("?view=agents");
+    expect(await screen.findByRole("heading", { level: 2, name: "Agent status" })).toBeInTheDocument();
+  });
+
+  it("keeps a phone opened with parameters, and a desktop, where the address says", async () => {
+    phoneWindow();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    window.history.replaceState(null, "", "/?view=list");
+    const { unmount } = renderApp();
+    expect(await taskList()).toBeInTheDocument();
+    expect(window.location.search).toBe("?view=list");
+    unmount();
+
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    window.history.replaceState(null, "", "/");
+    renderApp();
+    expect(await screen.findByRole("region", { name: "Task timeline" })).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    expect(screen.queryByRole("heading", { level: 2, name: "Agent status" })).not.toBeInTheDocument();
+  });
+
+  it("closes a task a phone was opened at, as by a notification, to the agents page in that entry's place", async () => {
+    phoneWindow();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage"), task(2, 1, "Fix redirect")] });
+    window.history.replaceState(null, "", "/?task=2");
+    const entries = window.history.length;
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Close details" }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Agent status" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?view=agents");
+    expect(window.history.length).toBe(entries);
+  });
+
+  it("counts the threads waiting on an answer in the phone header", async () => {
+    phoneWindow();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    const thread = (id: number, awaitingAt: number | null) => ({
+      id,
+      channelId: 1,
+      title: `Thread ${id}`,
+      taskId: null,
+      status: "open" as const,
+      createdAt: 1,
+      closedAt: null,
+      unread: 0,
+      lastMessageAt: null,
+      lastMessage: null,
+      awaitingAt,
+      stickyNoteId: null,
+    });
+    mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(1, 10), thread(2, 20), thread(3, null)] as never });
+    renderApp();
+
+    expect(await screen.findByRole("button", { name: "2 threads need your answer" })).toBeInTheDocument();
+  });
+
   it("opens the phone menu as a modal drawer and returns focus when it closes", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });

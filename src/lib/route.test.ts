@@ -11,11 +11,22 @@ describe("route", () => {
       [{ page: "workspace", workspace: 2, task: null }, "?workspace=2"],
       [{ page: "workspace", workspace: 2, task: 7 }, "?workspace=2&task=7"],
       [{ page: "review" }, "?view=review"],
+      [{ page: "agents", task: null }, "?view=agents"],
+      [{ page: "agents", task: 5 }, "?view=agents&task=5"],
     ];
     for (const [route, search] of routes) {
       expect(routeSearch(route)).toBe(search);
       expect(parseRoute(search)).toEqual(route);
     }
+  });
+
+  it("names the timeline explicitly when asked, as a phone does, and reads that back", () => {
+    const timeline: Route = { page: "all", view: "timeline", task: null };
+    expect(routeSearch(timeline, true)).toBe("?view=timeline");
+    expect(routeSearch({ ...timeline, task: 4 }, true)).toBe("?view=timeline&task=4");
+    expect(routeSearch({ page: "all", view: "list", task: null }, true)).toBe("?view=list");
+    expect(parseRoute("?view=timeline")).toEqual(timeline);
+    expect(parseRoute("?view=timeline&task=4")).toEqual({ ...timeline, task: 4 });
   });
 
   it("falls back to the timeline for parameters it does not understand", () => {

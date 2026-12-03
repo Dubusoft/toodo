@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
-import { collapsedView, machineTree } from "@/components/machine-tree";
+import { collapsedView, laneLine, machineTree } from "@/components/machine-tree";
 import { parseCollapsedMachines } from "@/lib/collapsed-machines";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
@@ -96,6 +96,15 @@ describe("machineTree", () => {
       machines: [{ label: "local", machine: null, workspaces: [{ workspace: workspaces[1], lanes: [] }], loose: [] }],
       unassigned: [workspaces[0]],
     });
+  });
+});
+
+describe("laneLine", () => {
+  it("shows the latest report's text, else the progress line, else nothing", () => {
+    const report = { kind: "milestone", text: "tests green", at: 1 };
+    expect(laneLine({ progress: "porting", report })).toBe("tests green");
+    expect(laneLine({ progress: "porting" })).toBe("porting");
+    expect(laneLine({ progress: null })).toBeNull();
   });
 });
 

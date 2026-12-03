@@ -131,7 +131,7 @@ import { apiRequest } from "@/web/session";
 type Selection = { channel: ChatChannelId; thread: ChatThreadId | null };
 
 /** Where the chat opens from outside: a channel or thread, or a channel with a finished task mentioned. */
-export type ChatOpening = Selection | { mention: TaskId; channel: ChatChannelId };
+export type ChatOpening = Selection | { mention: TaskId; channel: ChatChannelId } | { list: true };
 
 /**
  * Opens the chat on `channel` with a finished task's number started in its composer, as the task's
@@ -2150,7 +2150,7 @@ function ChatPanel({
   const m = useMessages();
   const channels = useChatChannels();
   const [selection, setSelection] = useState(() =>
-    target === null || "mention" in target ? storedSelection() : target,
+    target === null || "mention" in target || "list" in target ? storedSelection() : target,
   );
   const [searching, setSearching] = useState(false);
   useLayoutEffect(() => {
@@ -2168,7 +2168,7 @@ function ChatPanel({
   const past = pastThreads(allThreads.data ?? [], tasks.data ?? []);
   const waiting = waitingThreads(allThreads.data ?? []);
   // A narrow panel shows either the channels or one conversation.
-  const [listShown, setListShown] = useState(false);
+  const [listShown, setListShown] = useState(target !== null && "list" in target);
   // On a phone back steps out as in a messenger: from a conversation to the list, then out of the chat.
   const narrow = useNarrow();
   useCloseOnBack(open && narrow, onClose);
@@ -2223,6 +2223,7 @@ function ChatPanel({
   useEffect(() => {
     if (target === null) return;
     if ("mention" in target) mention(target.mention, target.channel);
+    else if ("list" in target) setListShown(true);
     else select(target);
     onTargetShown();
   }, [target]);
