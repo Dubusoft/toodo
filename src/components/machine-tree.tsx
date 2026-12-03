@@ -3,7 +3,7 @@ import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { Button, IconButton } from "@/components/button";
 import { MoreMenu } from "@/components/more-menu";
 import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
@@ -12,6 +12,7 @@ import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { TypingDots } from "@/components/typing-dots";
 import type { Task, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
+import { useCollapsedMachines } from "@/lib/collapsed-machines";
 import { useMessages } from "@/lib/i18n";
 import { HOST_MACHINE, MACHINE_NAME_LIMIT } from "@/lib/machines";
 import { useNarrow } from "@/lib/narrow";
@@ -97,6 +98,20 @@ export function machineTree(
 /** How many of `lanes` are working. */
 export const workingCount = (lanes: readonly SupervisorLane[]): number =>
   lanes.filter((lane) => laneStatus(lane) === "working").length;
+
+/**
+ * What a folded machine still shows: only the workspaces with a running lane (a lane that is not
+ * closed), each with just its running lanes, and the running lanes of no workspace.
+ */
+export function collapsedView(node: Pick<MachineNode, "workspaces" | "loose">): Pick<MachineNode, "workspaces" | "loose"> {
+  const running = (lanes: readonly SupervisorLane[]) => lanes.filter((lane) => laneStatus(lane) !== "closed");
+  return {
+    workspaces: node.workspaces
+      .map(({ workspace, lanes }) => ({ workspace, lanes: running(lanes) }))
+      .filter(({ lanes }) => lanes.length > 0),
+    loose: running(node.loose),
+  };
+}
 
 /**
  * A machine's or a workspace's count of working lanes, a small pill in the working tone that stays
@@ -262,6 +277,32 @@ function AddWorkspaceButton({ name, machine, onAdd }: { name: string; machine: s
 
 /** A machine row's button, as large as a fingertip on a phone. */
 const ROW_BUTTON = "shrink-0 max-md:min-h-11 max-md:min-w-11";
+
+/**
+ * The machine row's toggle, which folds the machine down to its running lanes or unfolds it: one
+ * button around the chevron, the machine's icon and its name, so it adds only the chevron's width
+ * to the row and a phone's narrow row still has room for the name.
+ */
+function CollapseButton({ label, name, collapsed, onToggle }: { label: string; name: string; collapsed: boolean; onToggle: (label: string) => void }) {
+  const t = useMessages().app.machines;
+  const text = collapsed ? t.expand(name) : t.collapse(name);
+  const Chevron = collapsed ? ChevronRight : ChevronDown;
+  return (
+    <button
+      type="button"
+      aria-label={text}
+      aria-expanded={!collapsed}
+      title={text}
+      data-machine-toggle={label}
+      className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 max-md:gap-0.5 max-md:px-0.5"
+      onClick={() => onToggle(label)}
+    >
+      <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <MachineIcon label={label} />
+      <span className="min-w-0 truncate text-sm font-medium">{name}</span>
+    </button>
+  );
+}
 
 /**
  * A machine row's buttons, at the row's right edge: they show on hover or focus with a pointer
@@ -430,6 +471,7 @@ export function MachineTree({
   const now = useNow();
   const machineName = useMachineName();
   const savedName = useSavedMachineNames();
+  const { collapsed, toggle } = useCollapsedMachines();
   const byId = new Map((tasks.data ?? []).map((task) => [task.id, task]));
   const tree = machineTree(snapshot, byId, workspaces);
 
@@ -443,13 +485,12 @@ export function MachineTree({
       <ul className="flex flex-col gap-3">
         {tree.machines.map((node) => {
           const name = machineName(node.label, node.machine);
+          const folded = collapsed.has(node.label);
+          const shown = folded ? collapsedView(node) : node;
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
-              <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5 max-md:gap-1">
-                <MachineIcon label={node.label} />
-                <span className="min-w-0 truncate text-sm font-medium" title={name}>
-                  {name}
-                </span>
+              <div className="group/machine flex min-w-0 items-center gap-1.5 pl-1 max-md:gap-1 max-md:pl-0">
+                <CollapseButton label={node.label} name={name} collapsed={folded} onToggle={toggle} />
                 {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
                 {/* On a phone the row's buttons always show, so the count sits tighter to leave the name room. */}
                 <WorkingCount
@@ -470,12 +511,14 @@ export function MachineTree({
                   )}
                 </RowButtons>
               </div>
-              {snapshot !== null && <MachineFacts machine={node.machine} />}
-              {node.workspaces.length === 0 && node.loose.length === 0 ? (
-                <p className="px-2.5 text-xs text-muted-foreground">{t.noLanes}</p>
+              {snapshot !== null && !folded && <MachineFacts machine={node.machine} />}
+              {shown.workspaces.length === 0 && shown.loose.length === 0 ? (
+                <p className="px-2.5 text-xs text-muted-foreground">
+                  {folded && node.workspaces.length > 0 ? t.folded(node.workspaces.length) : t.noLanes}
+                </p>
               ) : (
                 <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
-                  {node.workspaces.map(({ workspace, lanes }) => (
+                  {shown.workspaces.map(({ workspace, lanes }) => (
                     <Fragment key={workspace.id}>
                       {renderWorkspace(
                         workspace,
@@ -484,10 +527,10 @@ export function MachineTree({
                       )}
                     </Fragment>
                   ))}
-                  {node.loose.length > 0 && (
+                  {shown.loose.length > 0 && (
                     <li className="flex flex-col">
                       <span className="block w-full truncate px-2.5 py-1 text-sm text-muted-foreground">{t.noWorkspace}</span>
-                      <LaneList name={t.noWorkspace} lanes={node.loose} onShowLane={onShowLane} />
+                      <LaneList name={t.noWorkspace} lanes={shown.loose} onShowLane={onShowLane} />
                     </li>
                   )}
                 </ul>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { onServerHost } from "@/components/machine-state";
-import { machineTree } from "@/components/machine-tree";
+import { collapsedView, machineTree } from "@/components/machine-tree";
+import { parseCollapsedMachines } from "@/lib/collapsed-machines";
 import type { Task, TaskId, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
@@ -95,6 +96,39 @@ describe("machineTree", () => {
       machines: [{ label: "local", machine: null, workspaces: [{ workspace: workspaces[1], lanes: [] }], loose: [] }],
       unassigned: [workspaces[0]],
     });
+  });
+});
+
+describe("collapsedView", () => {
+  const closed = (key: string): SupervisorLane => ({ ...lane(key, "local", null), status: "closed" });
+
+  it("keeps only the workspaces with a running lane, each with just its running lanes, and the running loose lanes", () => {
+    const [toodo, dori, idle] = [workspace(1, "toodo"), workspace(2, "dori"), workspace(3, "idle", "local")];
+    const view = collapsedView({
+      workspaces: [
+        { workspace: toodo, lanes: [lane("a", "local", 10), closed("b")] },
+        { workspace: dori, lanes: [closed("c")] },
+        { workspace: idle, lanes: [] },
+      ],
+      loose: [closed("d"), lane("e", "local", null)],
+    });
+    expect(view.workspaces.map((group) => [group.workspace.name, group.lanes.map((l) => l.key)])).toEqual([["toodo", ["a"]]]);
+    expect(view.loose.map((l) => l.key)).toEqual(["e"]);
+  });
+
+  it("shows nothing when no lane runs", () => {
+    expect(collapsedView({ workspaces: [{ workspace: workspace(1, "toodo"), lanes: [closed("a")] }], loose: [closed("b")] })).toEqual({
+      workspaces: [],
+      loose: [],
+    });
+  });
+});
+
+describe("parseCollapsedMachines", () => {
+  it("reads the stored labels, and none for missing, unreadable, or non-array JSON", () => {
+    expect([...parseCollapsedMachines('["local","mac-mini"]')]).toEqual(["local", "mac-mini"]);
+    expect([...parseCollapsedMachines('["local",3,null]')]).toEqual(["local"]);
+    expect([null, "{not json", '{"local":true}', "\"local\""].map((raw) => parseCollapsedMachines(raw).size)).toEqual([0, 0, 0, 0]);
   });
 });
 
