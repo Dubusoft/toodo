@@ -25,25 +25,27 @@ name: npm
 # the release assets are still uploaded and the npm publish is skipped with a notice.
 #
 # Once the server assets are on the release, the desktop job builds the Tauri app (desktop/)
-# for darwin-aarch64 and darwin-x86_64, which bundles those assets, has Tauri sign, notarize,
-# and staple the .app, then signs, notarizes, and staples the DMG. It runs only when the
-# secrets APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
-# APPLE_API_ISSUER, APPLE_API_KEY, APPLE_API_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY, and
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY are all set;
-# otherwise it is skipped with a notice. On every run, desktop-linux builds the app for
-# linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm; the AppImage is signed for the
-# updater only when TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and
-# TAURI_UPDATER_PUBKEY are set, and is built unsigned otherwise. Also on every run, once the
-# server assets are on the release, desktop-windows builds the NSIS installer for
-# windows-x86_64 (which bundles the Windows server archive), signed for the updater under the
-# same condition as the AppImage, and smoke-tests a silent per-user install and uninstall.
-# desktop-release uploads toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and
-# .app.tar.gz.sig (macOS), toodo-desktop-v<version>-linux-<arch>.AppImage, .deb, and .rpm,
-# each with its .sha256, and the .AppImage.sig when signed (Linux), and
-# toodo-desktop-v<version>-windows-x86_64-setup.exe with its .sha256 and the -setup.exe.sig
-# when signed (Windows), to the release, then latest.json for the updater
-# (scripts/desktop-latest-json.mjs) with the signed macOS, Linux, and Windows entries. npm
-# publishing never waits on them.
+# for darwin-aarch64 and darwin-x86_64, which bundles those assets. When the secrets
+# APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
+# APPLE_API_KEY, APPLE_API_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY, and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY are all set, it has
+# Tauri sign, notarize, and staple the .app, then signs, notarizes, and staples the DMG for the
+# release. Otherwise it builds the app and DMG unsigned, with no updater artifact, and uploads
+# the DMG with its .sha256 only as the CI artifact macos-unsigned-<platform>, which never
+# reaches the release or latest.json, with a notice naming the missing values. On every run,
+# desktop-linux builds the app for linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm;
+# the AppImage is signed for the updater only when TAURI_SIGNING_PRIVATE_KEY,
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and TAURI_UPDATER_PUBKEY are set, and is built unsigned
+# otherwise. Also on every run, once the server assets are on the release, desktop-windows
+# builds the NSIS installer for windows-x86_64 (which bundles the Windows server archive),
+# signed for the updater under the same condition as the AppImage, and smoke-tests a silent
+# per-user install and uninstall. desktop-release uploads
+# toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and .app.tar.gz.sig (macOS),
+# toodo-desktop-v<version>-linux-<arch>.AppImage, .deb, and .rpm, each with its .sha256, and
+# the .AppImage.sig when signed (Linux), and toodo-desktop-v<version>-windows-x86_64-setup.exe
+# with its .sha256 and the -setup.exe.sig when signed (Windows), to the release, then
+# latest.json for the updater (scripts/desktop-latest-json.mjs) with the signed macOS, Linux,
+# and Windows entries. npm publishing never waits on them.
 on:
   push:
     branches:
@@ -78,6 +80,7 @@ jobs:
       dist-tag: ${{ steps.plan.outputs.dist-tag }}
       mode: ${{ steps.plan.outputs.mode }}
       desktop: ${{ steps.desktop.outputs.desktop }}
+      macos-missing: ${{ steps.desktop.outputs.macos-missing }}
       updater: ${{ steps.desktop.outputs.updater }}
     steps:
       - uses: actions/checkout@v4
@@ -150,8 +153,9 @@ jobs:
           done
           [ -n "$TAURI_UPDATER_PUBKEY" ] || missing="$missing variable TAURI_UPDATER_PUBKEY,"
           if [ -n "$missing" ]; then
-            echo "::notice::The macOS desktop build is skipped; missing:${missing%,}."
+            echo "::notice::The macOS desktop app is built unsigned, as a CI artifact only that never reaches the release; missing:${missing%,}."
             echo "desktop=false" >>"$GITHUB_OUTPUT"
+            echo "macos-missing=${missing# }" >>"$GITHUB_OUTPUT"
           else
             echo "desktop=true" >>"$GITHUB_OUTPUT"
           fi
@@ -345,9 +349,11 @@ jobs:
   desktop:
     # After release: the build bundles the server archives it downloads from the public
     # release (desktop/scripts/server-archives.mjs), which release has published by then
-    # (a draft serves no downloads).
+    # (a draft serves no downloads). With every Apple secret and the updater key pair
+    # (plan's desktop output) it signs and notarizes for the release; otherwise it builds the
+    # app unsigned and uploads the DMG as a macos-unsigned-* artifact, which desktop-release
+    # never downloads.
     needs: [plan, release]
-    if: needs.plan.outputs.desktop == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -389,6 +395,7 @@ jobs:
         working-directory: desktop
 
       - name: Write the App Store Connect API key
+        if: needs.plan.outputs.desktop == 'true'
         env:
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
         run: |
@@ -401,6 +408,7 @@ jobs:
       # staples the .app (the DMG then holds the stapled app), and signs the updater
       # artifact with TAURI_SIGNING_PRIVATE_KEY.
       - name: Build, sign, and notarize the app
+        if: needs.plan.outputs.desktop == 'true'
         working-directory: desktop
         env:
           TOODO_VERSION: ${{ needs.plan.outputs.version }}
@@ -417,11 +425,25 @@ jobs:
             '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
           npx tauri build --target "$TARGET" --bundles app,dmg --config "$config"
 
+      # Without the Apple secrets or the updater key pair: no APPLE_* variable, so Tauri
+      # neither signs with a Developer ID nor notarizes, and no updater artifact is made, so
+      # the build needs no key.
+      - name: Build the unsigned app
+        if: needs.plan.outputs.desktop != 'true'
+        working-directory: desktop
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          config=$(jq -nc --arg version "$VERSION" \
+            '{version: $version, bundle: {createUpdaterArtifacts: false}}')
+          npx tauri build --target "$TARGET" --bundles app,dmg --config "$config"
+
       # Tauri deletes its keychain when the build ends, so the DMG is signed from a
       # keychain made here, after the build: made earlier, the same identity would sit in
       # two keychains while Tauri signs. codesign --keychain picks it without relying on
       # the search list.
       - name: Sign, notarize, and staple the DMG
+        if: needs.plan.outputs.desktop == 'true'
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -453,6 +475,7 @@ jobs:
           xcrun stapler staple "$dmg"
 
       - name: Check the signatures and notarization
+        if: needs.plan.outputs.desktop == 'true'
         run: |
           bundle="desktop/target/$TARGET/release/bundle"
           shopt -s nullglob
@@ -464,6 +487,7 @@ jobs:
           spctl -a -t open --context context:primary-signature -v "${dmgs[0]}"
 
       - name: Name the release assets
+        if: needs.plan.outputs.desktop == 'true'
         run: |
           bundle="desktop/target/$TARGET/release/bundle"
           shopt -s nullglob
@@ -479,6 +503,28 @@ jobs:
           cp "${updaters[0]}.sig" "dist-desktop/$name.app.tar.gz.sig"
           ls -l dist-desktop
 
+      - name: Name the unsigned DMG
+        if: needs.plan.outputs.desktop != 'true'
+        env:
+          MISSING: ${{ needs.plan.outputs.macos-missing }}
+        run: |
+          bundle="desktop/target/$TARGET/release/bundle"
+          shopt -s nullglob
+          apps=("$bundle/macos/"*.app)
+          dmgs=("$bundle/dmg/"*.dmg)
+          [ "${#apps[@]}" = 1 ] || { echo "::error::expected one .app, found ${#apps[@]}"; exit 1; }
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
+          name="toodo-desktop-v$VERSION-$PLATFORM"
+          mkdir -p dist-desktop
+          cp "${dmgs[0]}" "dist-desktop/$name.dmg"
+          # The same sha256sum line as the Linux packages.
+          (
+            cd dist-desktop
+            shasum -a 256 "$name.dmg" >"$name.dmg.sha256"
+          )
+          ls -l dist-desktop
+          echo "::notice::The macOS desktop app for $PLATFORM was built unsigned and not notarized; it is a CI artifact only (macos-unsigned-$PLATFORM) and is not uploaded to the release; missing: ${MISSING%,}."
+
       - name: Delete the signing keychain and key
         if: always()
         run: |
@@ -487,8 +533,17 @@ jobs:
           rm -f "$RUNNER_TEMP/AuthKey.p8"
 
       - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.desktop == 'true'
         with:
           name: desktop-${{ matrix.platform }}
+          path: dist-desktop
+          if-no-files-found: error
+
+      # Not desktop-*: desktop-release must never publish an unnotarized DMG.
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.desktop != 'true'
+        with:
+          name: macos-unsigned-${{ matrix.platform }}
           path: dist-desktop
           if-no-files-found: error
 
@@ -736,8 +791,9 @@ jobs:
           if-no-files-found: error
 
   desktop-release:
-    # Runs when the Linux and Windows packages are built, with the macOS ones too when
-    # desktop ran (it is skipped without the Apple secrets).
+    # Runs when the Linux and Windows packages are built and desktop succeeded (or was
+    # skipped). The macOS assets come only from a signed desktop run (plan's desktop output):
+    # an unsigned one uploads macos-unsigned-* artifacts, which the desktop-* pattern leaves out.
     needs: [plan, release, desktop, desktop-linux, desktop-windows]
     if: >-
       always() && needs.plan.result == 'success' && needs.release.result == 'success' &&
