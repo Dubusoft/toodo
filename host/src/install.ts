@@ -255,9 +255,19 @@ export const renderTaskXml = (install: Install, script: string): string =>
     ``,
   ].join("\r\n");
 
-/** Runs `script` in Windows PowerShell, passed encoded so no quoting of the command line can change it. */
-const powershell = (d: Deps, script: string): Promise<Ran> =>
-  d.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64")]);
+/**
+ * Runs `script` in Windows PowerShell, passed encoded so no quoting of the command line can change it. Windows refuses
+ * the start now and then (EPERM) while it still scans a release that was just copied, so a refused start is tried again.
+ */
+const powershell = async (d: Deps, script: string): Promise<Ran> => {
+  const argv = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64")];
+  let ran = await d.run(argv);
+  for (let i = 0; i < 5 && ran.code === 127 && ran.out.includes("EPERM"); i++) {
+    await d.sleep(2000);
+    ran = await d.run(argv);
+  }
+  return ran;
+};
 
 const mustPowershell = async (d: Deps, what: string, script: string): Promise<void> => {
   // A script that got to its end succeeded: without the exit, a failed last statement it tolerates (a Remove-Item of a

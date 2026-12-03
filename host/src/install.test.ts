@@ -364,6 +364,26 @@ describe("Windows", () => {
     expect(lines).toContain(`Toodo ${VERSION} is running on http://127.0.0.1:47616`);
   });
 
+  test("a PowerShell start Windows refuses (EPERM) is tried again", async () => {
+    const scripts: string[] = [];
+    const d = windowsDeps(scripts);
+    let refused = 0;
+    const run = d.run;
+    const flaky: Deps = {
+      ...d,
+      run: async (argv) => {
+        if (script(argv).includes("schtasks.exe /Create") && refused < 2) {
+          refused++;
+          return { code: 127, out: "EPERM: operation not permitted, uv_spawn 'powershell.exe'" };
+        }
+        return run(argv);
+      },
+    };
+    expect(await init(flaky, ["--no-mcp", "--no-dori"])).toBe(0);
+    expect(refused).toBe(2);
+    expect(scripts.some((text) => text.includes("schtasks.exe /Create"))).toBe(true);
+  });
+
   test("uninstall ends and unregisters the task and takes the release off the PATH", async () => {
     const scripts: string[] = [];
     const d = windowsDeps(scripts);
