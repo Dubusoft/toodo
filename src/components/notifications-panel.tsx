@@ -6,6 +6,7 @@ import { Button } from "@/components/button";
 import { serverText } from "@/lib/server-text";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import {
+  askPermission,
   disablePush,
   enablePush,
   getPushState,
@@ -14,8 +15,8 @@ import {
   sendTest,
   type PushFailure,
   type PushSettings,
+  type DeviceSubscription,
   type PushState,
-  type ServerSubscription,
 } from "@/web/push";
 
 const pushKey = ["push"];
@@ -50,7 +51,7 @@ function PushControls({ state }: { state: PushState }) {
   const { locale, m } = useI18n();
   const t = m.settings.pushPanel;
   const queryClient = useQueryClient();
-  const show = (subscription: ServerSubscription | null) =>
+  const show = (subscription: DeviceSubscription | null) =>
     queryClient.setQueryData<PushState>(pushKey, (current) => current && { ...current, subscription });
   // A refused permission or a lost subscription changes what the panel offers.
   const recheck = () => queryClient.invalidateQueries({ queryKey: pushKey });
@@ -69,7 +70,7 @@ function PushControls({ state }: { state: PushState }) {
     mutation.submittedAt > last.submittedAt ? mutation : last,
   );
   // Browsers only ask for permission while a click is handled, so the click asks first.
-  const askAndEnable = () => enable.mutate(Notification.requestPermission());
+  const askAndEnable = () => enable.mutate(askPermission());
   const { subscription } = state;
   // While a change saves, the boxes already show it.
   const settings = (save.isPending ? save.variables : undefined) ?? subscription?.settings;

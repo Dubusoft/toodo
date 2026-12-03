@@ -32,11 +32,20 @@ export interface SecureStore {
 
 /**
  * How this runtime receives push notifications. `webpush`: use the Web Push flow of
- * `src/web/push.ts`. `native`: the device token of the OS push service.
+ * `src/web/push.ts`. `native`: the device token of the OS push service, with the device's X25519
+ * public key the server seals each notification to (see `docs/push-gateway.md`).
  */
 export type PushRegistration =
   | { readonly kind: "webpush" }
-  | { readonly kind: "native"; readonly platform: "apns" | "fcm"; readonly token: string };
+  | {
+      readonly kind: "native";
+      readonly platform: "apns" | "fcm";
+      readonly token: string;
+      /** The device's 32-byte X25519 public key, base64url without padding; its secret stays in native code. */
+      readonly publicKey: string;
+      /** The APNs environment the token belongs to; absent for FCM. */
+      readonly environment?: "sandbox" | "production";
+    };
 
 export interface DesktopServerStatus {
   readonly installed: boolean;

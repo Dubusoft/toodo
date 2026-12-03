@@ -9,5 +9,10 @@
 		<string>applinks:app.toodo.dev</string>
 		<string>applinks:dev.toodo.dev</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)com.dubusoft.toodo</string>
+		<string>$(AppIdentifierPrefix)com.dubusoft.toodo.shared</string>
+	</array>
 </dict>
 </plist>

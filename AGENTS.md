@@ -313,8 +313,9 @@ Run from the repository root unless noted. Package manager is npm.
   (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage` and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
-  environment. Push needs APNs signing and `google-services.json`, supplied later. See
-  `docs/architecture.md`, Native shells.
+  environment. iOS push needs APNs signing for the app and its `NotificationService`
+  extension, which share a keychain group (`docs/push-gateway.md`, The iOS App); Android push
+  needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.
 - Dev / build (desktop shell, in `desktop/`): `npm run tauri dev`, `npm run tauri build`
 - Test (frontend): `npm test`
 - Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`

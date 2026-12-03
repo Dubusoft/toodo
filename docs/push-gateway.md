@@ -1,8 +1,8 @@
 # Push Gateway and Native Push
 
-The iOS and Android apps of Toodo are planned; the server already registers their devices and sends them
-notifications. Apple and Google deliver only to apps whose publisher holds the APNs auth key or the Firebase service
-account, and those keys can't ship inside a self-hosted server. So every Toodo server sends native notifications
+The iOS app of Toodo receives native notifications, and the Android app is planned; the server already registers
+both kinds of device and sends them notifications. Apple and Google deliver only to apps whose publisher holds the
+APNs auth key or the Firebase service account, and those keys can't ship inside a self-hosted server. So every Toodo server sends native notifications
 through one gateway that Dubusoft runs, `push.toodo.dev`. Servers never hold an APNs or FCM key, need no account, and
 pay nothing. The gateway, in turn, never sees what a notification says.
 
@@ -151,6 +151,52 @@ A device has either a Web Push subscription or an app registration. Saving one r
 handle is deleted at the gateway. Both native routes answer `404` while native notifications are off
 (`TOODO_PUSH_GATEWAY=off`). A gateway refusal of the body becomes an invalid-input error; anything else from the
 gateway is an external error.
+
+## The iOS App
+
+The iOS side lives in [`mobile/ios/App/`](../mobile/ios/App/). It has two targets: the app, `com.dubusoft.toodo`,
+and a Notification Service Extension, `NotificationService` with bundle id `com.dubusoft.toodo.NotificationService`,
+which the app embeds.
+
+- [`NotificationService/NotificationService.swift`](../mobile/ios/App/NotificationService/NotificationService.swift)
+  reads `e` from the push, opens it, and replaces the placeholder alert with the notification's title and body (the
+  title falls back to "Toodo", the body to "Open Toodo to see what changed."). Its `tag` becomes the thread
+  identifier, and `taskId`, `chat`, `channelId`, `threadId`, and `tag` are copied into the notification's user info.
+  If anything fails, or the extension runs out of time, the generic alert from the gateway is shown as it is.
+- [`Shared/PushEnvelope.swift`](../mobile/ios/App/Shared/PushEnvelope.swift), compiled into both targets, opens the
+  envelope with CryptoKit and keeps the device key in the keychain (`PushKeyStore`). The extension only reads the
+  key, and only the app creates it.
+- [`App/PushKeyPlugin.swift`](../mobile/ios/App/App/PushKeyPlugin.swift) is the `ToodoPushKey` Capacitor plugin. Its
+  `get()` creates the key on first call and answers `{ publicKey, environment }`, the public key as 32 bytes of
+  unpadded base64url.
+
+The key is a 32-byte raw X25519 private key, stored as a generic password with service `com.dubusoft.toodo.push` and
+account `envelope-key`, readable `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. It sits in the shared access
+group `TEAMID.com.dubusoft.toodo.shared`, which both targets list in `keychain-access-groups` and name in the
+`ToodoKeychainGroup` key of their `Info.plist`. App Groups aren't used. Since the key never leaves the device, a
+restore to a new phone makes a new key, and until the first unlock after a reboot the extension can't read it, so
+the generic alert shows.
+
+Registration starts from Settings > Notifications. Enable calls `ToodoPushKey.get()`, then asks for permission and
+gets the APNs token through the Capacitor push plugin, and finally sends `PUT /api/push/native` with the token, the
+public key, and the environment ([`src/platform/capacitor.ts`](../src/platform/capacitor.ts),
+[`src/web/push.ts`](../src/web/push.ts)). Disable sends `DELETE /api/push/native`. In the Android app Enable says
+notifications aren't available yet. Tapping a notification doesn't open its task yet, and the token is sent again
+only when Enable is used.
+
+The environment comes from the build configuration: Debug builds say `sandbox`, every other build `production`. The
+`aps-environment` entitlement in the repository is `development`; distribution signing sets it to `production`.
+
+To run it on a device, the Apple Developer account needs:
+
+- Two explicit App IDs, `com.dubusoft.toodo` (Push Notifications and Associated Domains) and
+  `com.dubusoft.toodo.NotificationService`. The extension needs no push capability.
+- Keychain Sharing on both targets, with the groups `com.dubusoft.toodo` and `com.dubusoft.toodo.shared`.
+- A provisioning profile for each App ID, both from the same team so the shared group matches. Automatic signing
+  makes them once the team is set on both targets.
+
+None of this delivers anything until the gateway has its `APNS_*` secrets (see
+[Gateway Configuration](#gateway-configuration)).
 
 ## Delivery
 
