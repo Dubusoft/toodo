@@ -110,8 +110,10 @@ prefix.
 
 Updates must be signed with the release's minisign key, which the owner holds. The
 `plugins.updater.pubkey` in `tauri.conf.json` is a placeholder, so a build without an override
-can't verify any update and never installs one. A release build passes the private key in
-the environment and the public key as a config override:
+can't verify any update and never installs one. CI builds take the public key from the
+repository variable `vars.TAURI_UPDATER_PUBKEY` (see [macOS Release](#macos-release)). A local
+release build passes the private key in the environment and the public key as a config
+override:
 
 ```sh
 TAURI_SIGNING_PRIVATE_KEY=... TAURI_SIGNING_PRIVATE_KEY_PASSWORD=... \
@@ -131,6 +133,65 @@ Platform keys are `<os>-<arch>` with an optional installer suffix. The URLs defa
 `https://github.com/Dubusoft/toodo/releases/download/v<version>/<artifact name>`, the same
 release as the server assets. Upload `latest.json` and every artifact it names to that
 release; the updater only sees it once the release is the latest.
+
+## macOS Release
+
+CI builds the macOS app for `darwin-aarch64` and `darwin-x86_64` and puts it on the release
+`v<version>`, the same release as the server binaries. For each architecture it uploads:
+
+- `toodo-desktop-v<version>-<platform>.dmg`: signed, notarized, and stapled. The `.app`
+  inside is signed, notarized, and stapled too.
+- `toodo-desktop-v<version>-<platform>.app.tar.gz` and its `.app.tar.gz.sig`: the updater
+  payload and its minisign signature.
+
+One `latest.json` covering both architectures goes up last, so the updater only sees a
+complete set.
+
+The jobs live in `.github/workflows/npm.yml`:
+
+```
+plan -> build -> release -> publish          (npm; never waits on desktop)
+                        \-> desktop [aarch64, x86_64] (macos-15)
+                               -> desktop-release (ubuntu)
+```
+
+- `desktop` runs after `release`, because the build bundles the server archives from the
+  published release. `tauri build --target <target> --bundles app,dmg` gets the version and
+  the updater pubkey as a config override; Tauri signs, notarizes, and staples the `.app` and
+  signs the updater tarball. A temporary keychain made after the build then signs the DMG,
+  `notarytool submit --wait` notarizes it, and `stapler staple` staples it. The job fails
+  unless `spctl --assess --type execute` accepts the `.app` and `stapler validate` and
+  `spctl -a -t open --context context:primary-signature` accept the DMG.
+- `desktop-release` builds `latest.json` with `scripts/desktop-latest-json.mjs` (notes from
+  `docs/releases/v<version>.md` on the latest channel) and uploads the DMGs, tarballs,
+  signatures, and `latest.json` last with `gh release upload --clobber`. Files are replaced on
+  a re-run, not skipped, so `latest.json` always carries the signatures of the tarballs on the
+  release.
+
+Both channels run it. Every push to `dev` builds a prerelease `<next patch>-dev.<run>`, which
+gets its own `latest.json`. A push to `main` makes `release.yml` dispatch `npm.yml` with
+`dist-tag=latest`. The updater endpoint is `releases/latest/download/latest.json`, so only the
+latest channel reaches installed apps. When every secret below is set, `release.yml` counts a
+release as done only once `latest.json` is on it.
+
+Until all nine values are set, `plan` sets `desktop=false` and prints one `::notice::` that
+lists the missing ones. The desktop jobs are skipped, the server release and npm publish go
+ahead, and `release.yml` doesn't wait for `latest.json`.
+
+Secrets go under Settings > Secrets and variables > Actions > Secrets; the variable goes under
+the Variables tab.
+
+| Name | Kind | Value and how to create it |
+| --- | --- | --- |
+| `APPLE_CERTIFICATE` | secret | Base64 of the Developer ID Application `.p12`. Create the certificate at developer.apple.com > Certificates (type "Developer ID Application", CSR from Keychain Access) and install it. In Keychain Access > My Certificates, export the certificate and key as `.p12` with a password, then run `openssl base64 -A -in cert.p12 -out cert-base64.txt`. |
+| `APPLE_CERTIFICATE_PASSWORD` | secret | The password chosen at the `.p12` export. |
+| `APPLE_SIGNING_IDENTITY` | secret | The identity name, such as `Developer ID Application: Dubusoft (TEAMID)`. `security find-identity -v -p codesigning` lists it. |
+| `APPLE_API_ISSUER` | secret | The Issuer ID shown above the keys table at App Store Connect > Users and Access > Integrations > App Store Connect API. |
+| `APPLE_API_KEY` | secret | The Key ID of a key created on that page with the Developer role. |
+| `APPLE_API_PRIVATE_KEY` | secret | The full contents of the downloaded `AuthKey_<KEYID>.p8`, which can be downloaded only once. CI writes it to `$RUNNER_TEMP/AuthKey.p8` and sets `APPLE_API_KEY_PATH`. |
+| `TAURI_SIGNING_PRIVATE_KEY` | secret | The updater minisign private key. Run `cd desktop && npx tauri signer generate -w ~/.tauri/toodo.key` and set a password; the secret is the contents of `~/.tauri/toodo.key`. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | The password given to `tauri signer generate`. |
+| `TAURI_UPDATER_PUBKEY` | variable | The contents of `~/.tauri/toodo.key.pub`. It's injected as `plugins.updater.pubkey` and replaces the placeholder. Don't rotate it casually: installed apps only accept updates signed with the matching private key. |
 
 ## Local Server
 
@@ -178,8 +239,10 @@ one-shot `toodo` commands, and quitting the app leaves the server running.
 
 This crate is the shared core. Each platform's packaging comes later:
 
-- **macOS**: the DMG, signing, and notarization.
+- **macOS**: CI builds the signed, notarized DMG and the updater artifacts (see
+  [macOS Release](#macos-release)). A universal build isn't released.
 - **Windows**: the NSIS installer, Authenticode signing, and the Scheduled Task that runs the
   server.
 - **Linux**: AppImage, deb, and rpm packaging and their CI.
-- CI workflows, store releases, and a push gateway are not part of the shell yet.
+- CI builds only the macOS app. Windows and Linux CI, store releases, and a push gateway
+  are not part of the shell yet.
