@@ -831,7 +831,8 @@ call them.
 closed ones latest first (`before` pages back); `workspace_id` narrows either list.
 `get_sticky_note` takes exactly one of `id` and `thread_id` and replies with the note, its
 `tasks` (`id`, `workspaceId`, `title`, `status`), and its `thread`. Each change is announced
-as `sticky-notes-changed`.
+as `sticky-notes-changed`. Every note these tools return carries `autopilot`, the owner's
+choice for it (on by default): create the note's tasks with that `autopilot` value.
 
 ### Task Resources
 
@@ -1118,9 +1119,10 @@ command without a toodo.dev account.
   `update_guideline` and `delete_guideline` change either kind by id.
   Sticky notes: `list_sticky_notes` (`{ "filter": { "open", "before"? } }`) returns the
   open notes oldest first or, with `open` false, 50 closed ones before `before`, the latest
-  posted first. `create_sticky_note` (`{ "note": { "workspaceId", "body", "clientId" } }`)
-  posts one, once per `clientId`; `update_sticky_note` (`{ "id", "edit": { "workspaceId",
-  "body" } }`) and `remove_sticky_note` (`{ "id" }`) change a note while it is open, and
+  posted first. `create_sticky_note` (`{ "note": { "workspaceId", "body", "clientId",
+  "autopilot"? } }`) posts one, once per `clientId`, with `autopilot` on unless it is `false`;
+  `update_sticky_note` (`{ "id", "edit": { "workspaceId", "body", "autopilot"? } }`, an
+  omitted `autopilot` keeping the note's) and `remove_sticky_note` (`{ "id" }`) change a note while it is open, and
   fail with `stickyNoteClosed` once it is closed. A posted note is edited in place; a taken
   or asking one is dismissed as `replaced by sticky note #<id>` and `update_sticky_note`
   answers with that new posted note. A removal dismisses the note as `removed by owner`;

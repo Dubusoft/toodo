@@ -37,6 +37,7 @@ export function stickyNote(note: StickyNote, now: number): B.StickyNote {
     closedAt: note.closedAt,
     closeNote: note.closeNote,
     overdue: isStickyNoteOverdue(note, now),
+    autopilot: note.autopilot,
   };
 }
 
@@ -54,12 +55,14 @@ export const createStickyNote: Command<"createStickyNote"> = command((storage, n
     workspaceId: note.workspaceId === null ? null : workspaceId(note.workspaceId),
     body: stickyNoteBody(note.body),
     clientId: clientId(note.clientId),
+    autopilot: note.autopilot ?? true,
   }), storage.now()));
 
 export const updateStickyNote: Command<"updateStickyNote"> = command((storage, id, edit) =>
   stickyNote(storage.updateStickyNote(stickyNoteId(id), {
     workspaceId: edit.workspaceId === null ? null : workspaceId(edit.workspaceId),
     body: stickyNoteBody(edit.body),
+    autopilot: edit.autopilot,
   }), storage.now()));
 
 export const holdStickyNote: Command<"holdStickyNote"> = command((storage, id, held) =>

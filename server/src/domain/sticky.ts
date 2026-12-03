@@ -74,6 +74,8 @@ export type StickyNote = {
   readonly closedAt: number | null;
   /** Why it was dismissed, or what the lead noted on closing it. */
   readonly closeNote: string | null;
+  /** Whether the lead creates its tasks with autopilot on. */
+  readonly autopilot: boolean;
 };
 
 /** How long a posted note stays on the board before the lead may take it, in seconds, so

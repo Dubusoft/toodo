@@ -20,11 +20,12 @@ import { StorageError } from "./errors.ts";
 import type { Storage } from "./storage.ts";
 import { getWorkspace } from "./workspaces.ts";
 
-/** A note to post; `clientId` names it, so posting it again stores it once. */
-export type NewStickyNote = Pick<StickyNote, "workspaceId" | "body" | "clientId">;
+/** A note to post; `clientId` names it, so posting it again stores it once. Without
+ * `autopilot` its tasks are created with autopilot on. */
+export type NewStickyNote = Pick<StickyNote, "workspaceId" | "body" | "clientId"> & { readonly autopilot?: boolean };
 
-/** What the owner changes on an open note: its body and workspace. */
-export type StickyNoteEdit = Pick<StickyNote, "workspaceId" | "body">;
+/** What the owner changes on an open note: its body, workspace, and, when given, autopilot. */
+export type StickyNoteEdit = Pick<StickyNote, "workspaceId" | "body"> & { readonly autopilot?: boolean };
 
 /** Which notes to list: the open ones, or a page of the closed ones before `before`; with
  * `workspace`, only the notes posted for it. */
@@ -61,12 +62,13 @@ type StickyNoteRow = {
   readonly taken_at: number | null;
   readonly closed_at: number | null;
   readonly close_note: string | null;
+  readonly autopilot: number;
   /** The IDs of its tasks, comma separated, or `null` for none. */
   readonly task_ids: string | null;
 };
 
 const SELECT = `SELECT n.id, n.workspace_id, n.body, n.status, n.client_id, n.thread_id, n.created_at,
-         n.updated_at, n.held_until, n.taken_at, n.closed_at, n.close_note,
+         n.updated_at, n.held_until, n.taken_at, n.closed_at, n.close_note, n.autopilot,
          (SELECT group_concat(t.task_id, ',') FROM (SELECT task_id FROM sticky_note_tasks
             WHERE note_id = n.id ORDER BY task_id) AS t) AS task_ids
      FROM sticky_notes n`;
@@ -90,6 +92,7 @@ function stickyNote(row: StickyNoteRow): StickyNote {
     takenAt: row.taken_at,
     closedAt: row.closed_at,
     closeNote: row.close_note,
+    autopilot: row.autopilot !== 0,
   };
 }
 
@@ -139,9 +142,9 @@ function closeNote(storage: Storage, note: StickyNote, status: StickyNoteStatus,
 /** Inserts a posted note, held on the board until `heldUntil`, and returns its ID. */
 function insertStickyNote(storage: Storage, input: NewStickyNote, heldUntil: number | null): StickyNoteId {
   const result = storage.db.run(
-    `INSERT INTO sticky_notes (workspace_id, body, client_id, created_at, updated_at, held_until)
-     VALUES (?1, ?2, ?3, ?4, ?4, ?5)`,
-    [input.workspaceId, input.body, input.clientId, storage.now(), heldUntil],
+    `INSERT INTO sticky_notes (workspace_id, body, client_id, created_at, updated_at, held_until, autopilot)
+     VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)`,
+    [input.workspaceId, input.body, input.clientId, storage.now(), heldUntil, input.autopilot ?? true],
   );
   return stickyNoteId(Number(result.lastInsertRowid));
 }
@@ -263,7 +266,8 @@ export function createStickyNote(storage: Storage, input: NewStickyNote): Sticky
 }
 
 /**
- * Changes the body and workspace of an open note and returns the note with the change. A
+ * Changes the body, workspace, and autopilot (kept when `edit` omits it) of an open note and
+ * returns the note with the change. A
  * posted note, which the lead has not received, is changed in place and no longer held, so
  * the lead takes the saved text. A note the lead has (taken or asking) is replaced instead:
  * a new posted note carries the edit, so the lead receives it as a note of its own, and the
@@ -275,15 +279,20 @@ export function updateStickyNote(storage: Storage, id: StickyNoteId, edit: Stick
     if (note.status !== "posted") {
       const status = ownerChange(note, "replace");
       ensureLiveWorkspace(storage, edit.workspaceId);
-      const replacement = insertStickyNote(storage, { ...edit, clientId: null }, null);
+      const replacement = insertStickyNote(
+        storage,
+        { ...edit, clientId: null, autopilot: edit.autopilot ?? note.autopilot },
+        null,
+      );
       closeNote(storage, note, status, replacedBy(replacement), storage.now());
       return requireStickyNote(storage, replacement);
     }
     ownerChange(note, "edit");
     ensureLiveWorkspace(storage, edit.workspaceId);
     storage.db.run(
-      "UPDATE sticky_notes SET body = ?2, workspace_id = ?3, held_until = NULL, updated_at = ?4 WHERE id = ?1",
-      [id, edit.body, edit.workspaceId, storage.now()],
+      `UPDATE sticky_notes SET body = ?2, workspace_id = ?3, held_until = NULL, updated_at = ?4, autopilot = ?5
+       WHERE id = ?1`,
+      [id, edit.body, edit.workspaceId, storage.now(), edit.autopilot ?? note.autopilot],
     );
     return requireStickyNote(storage, id);
   }, "immediate");

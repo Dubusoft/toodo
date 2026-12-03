@@ -270,6 +270,9 @@ as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain
   own. When the earliest hold ends the server announces `sticky-notes-changed`, so the
   supervisor takes the note then. A note the lead has already is not held: its edit replaces
   it.
+- Each note carries an `autopilot` flag, on unless the owner turns it off when posting or
+  editing it: the lead creates the note's tasks with that autopilot value, and an edit that
+  replaces a taken note carries the flag over to the new note.
 - `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
   note first stored.
 - A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,

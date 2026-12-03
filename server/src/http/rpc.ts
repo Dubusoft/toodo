@@ -398,10 +398,12 @@ const STRUCTS: Readonly<Record<string, Decoder<unknown>>> = {
     workspaceId: optional(i64),
     body: required(string),
     clientId: required(string),
+    autopilot: optional(bool),
   }, false),
   StickyNoteEdit: struct("StickyNoteEdit", {
     workspaceId: optional(i64),
     body: required(string),
+    autopilot: optional(bool),
   }, false),
   BackupSettings: struct("BackupSettings", {
     enabled: required(bool),

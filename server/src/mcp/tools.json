@@ -1562,7 +1562,7 @@
   },
   {
     "name": "peek_sticky_notes",
-    "description": "Read the sticky notes the owner posted in the Toodo app that you have not taken yet, oldest first, without marking them taken; take_sticky_notes marks them.",
+    "description": "Read the sticky notes the owner posted in the Toodo app that you have not taken yet, oldest first, without marking them taken; take_sticky_notes marks them. Each note carries autopilot, the value to create its tasks with.",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -2209,7 +2209,7 @@
   },
   {
     "name": "take_sticky_notes",
-    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. Register each as tasks or ask about it, then close it with close_sticky_note.",
+    "description": "Take the sticky notes the owner posted that you have not taken yet, oldest first, marking them taken: the board shows them as delivered and the owner can no longer edit them. Register each as tasks, created with the note's autopilot value, or ask about it, then close it with close_sticky_note.",
     "inputSchema": {
       "properties": {},
       "type": "object"

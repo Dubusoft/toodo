@@ -161,6 +161,9 @@ export const MIGRATIONS: readonly string[] = [
   // both. A purged task lets its files go, and the sweep of unsent uploads removes them.
   `ALTER TABLE chat_attachments ADD COLUMN task_id INTEGER REFERENCES tasks (id) ON DELETE SET NULL;
    CREATE INDEX chat_attachments_task ON chat_attachments (task_id) WHERE task_id IS NOT NULL;`,
+  // 69: whether the lead creates a sticky note's tasks with autopilot on, as it did for every
+  // note before.
+  `ALTER TABLE sticky_notes ADD COLUMN autopilot INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 /** The schema version this server reads and writes. */

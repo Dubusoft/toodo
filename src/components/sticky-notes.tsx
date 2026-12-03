@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { History, Pencil, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { Button, IconButton } from "@/components/button";
@@ -223,6 +224,7 @@ function NoteBody({
           label={note.overdue ? t.status.overdue : t.status[note.status]}
         />
         {workspace && <Badge variant="purple" label={workspace.name} />}
+        {!note.autopilot && <Badge variant={toneBadges.neutral} label={t.autopilotOff} />}
         <time dateTime={new Date(note.createdAt * 1000).toISOString()}>
           {formatWhen(note.createdAt, Date.now() / 1000, locale, m)}
         </time>
@@ -347,7 +349,8 @@ function OpenNote({
 }
 
 /**
- * The workspace and Markdown of a new note, or of `note` while it is edited. Ctrl+Enter or
+ * The workspace, Markdown, and autopilot choice of a new note, or of `note` while it is edited:
+ * the lead creates the note's tasks with autopilot on when it is checked, as it is by default. Ctrl+Enter or
  * Cmd+Enter submits; a new note is posted under one client id until it lands, so a retry stores it
  * once. Closing an edit with typed changes asks first, and so does Escape. While a posted note is
  * edited the server holds it from the lead, who takes the saved text once the edit closes.
@@ -375,9 +378,11 @@ function NoteForm({
   const initialBody = note?.body ?? "";
   const [workspaceId, setWorkspaceId] = useState<WorkspaceId | null>(initialWorkspace);
   const [body, setBody] = useState(initialBody);
+  const initialAutopilot = note?.autopilot ?? true;
+  const [autopilot, setAutopilot] = useState(initialAutopilot);
   const [clientId, setClientId] = useState(randomId);
   const hint = useId();
-  const changed = workspaceId !== initialWorkspace || body !== initialBody;
+  const changed = workspaceId !== initialWorkspace || body !== initialBody || autopilot !== initialAutopilot;
   const guard = useDiscardGuard(changed, onClose ?? (() => {}), mutation.isPending);
   const pending = mutation.isPending;
   const empty = body.trim() === "";
@@ -397,11 +402,11 @@ function NoteForm({
     if (pending || empty) return;
     const trimmed = body.trim();
     if (note) {
-      updateNote.mutate({ id: note.id, edit: { workspaceId, body: trimmed } }, { onSuccess: onClose });
+      updateNote.mutate({ id: note.id, edit: { workspaceId, body: trimmed, autopilot } }, { onSuccess: onClose });
       return;
     }
     createNote.mutate(
-      { workspaceId, body: trimmed, clientId },
+      { workspaceId, body: trimmed, clientId, autopilot },
       {
         onSuccess: () => {
           setBody("");
@@ -450,6 +455,7 @@ function NoteForm({
         hasAutoFocus
         onChange={setBody}
       />
+      <CheckboxInput size="sm" label={t.autopilot} aria-label={t.autopilotField} value={autopilot} onChange={setAutopilot} />
       {note && note.status !== "posted" && <p className="text-xs text-muted-foreground">{t.editDelivered}</p>}
       {note && guard.asking ? (
         <DiscardConfirm
