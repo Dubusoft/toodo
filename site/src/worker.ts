@@ -2,7 +2,7 @@ import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
 import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
-import { account, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
+import { account, deleteAccount, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
@@ -231,6 +231,9 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           const user = await session(store, request);
           switch (`${method} ${route}`) {
             case "GET /account": return json(await account(store, handles, user), 200, await renew(store, request));
+            case "DELETE /account":
+              await emptyBody(request);
+              return await deleteAccount(store, user);
             case "POST /account/link-code":
               await emptyBody(request);
               return json(await issueLinkCode(store, user.id));

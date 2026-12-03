@@ -21,13 +21,23 @@ const refusal = refusals[query.get("error")] ?? "";
 if (query.has("error")) history.replaceState(null, "", location.pathname + (validCode ? `?code=${deviceCode}` : ""));
 let account = null;
 let providers = [];
+/**
+ * Set while the browser came to delete its account (`/account/#delete` or `?mode=delete`, the link the privacy page and
+ * the app's account menu give): the sign-in it may need first lands on `/account/` without either, so the flag carries
+ * the intent through it, and the signed-in page scrolls to the delete section once.
+ */
+const DELETE_INTENT = "toodo.account.delete";
+if (location.hash === "#delete" || query.get("mode") === "delete") sessionStorage.setItem(DELETE_INTENT, "1");
 
 function showSignIn() {
   const signup = query.get("mode") === "signup";
-  element("title").textContent = signup ? "Create your Toodo account" : "Sign in to Toodo";
+  const deleting = !signup && sessionStorage.getItem(DELETE_INTENT) === "1";
+  element("title").textContent = signup ? "Create your Toodo account" : deleting ? "Sign in to delete your account" : "Sign in to Toodo";
   element("lede").textContent = signup
     ? "Sign up with your Google or Apple account. Toodo keeps no password."
-    : "Sign in to manage the machines you reach through remote access.";
+    : deleting
+      ? "Sign in with the account you want to delete. You confirm the deletion after signing in."
+      : "Sign in to manage the machines you reach through remote access.";
   element("auth-title").textContent = signup ? "Sign up" : "Sign in";
   element("auth-help").textContent = signup
     ? "Your first sign-in creates the account. Each Google or Apple account makes its own Toodo account."
@@ -113,8 +123,10 @@ function machineItem(machine) {
 function show() {
   element("authentication").hidden = Boolean(account);
   element("account").hidden = !account;
+  element("delete").hidden = !account;
   notice(refusal, Boolean(refusal));
   if (!account) {
+    clearTimeout(setupCheck);
     showSignIn();
     return;
   }
@@ -136,6 +148,10 @@ function show() {
   element("open-link").hidden = !host;
   if (host) element("open-link").href = `/api/v1/account/open?host=${host}`;
   showSetup(remote);
+  if (sessionStorage.getItem(DELETE_INTENT) === "1") {
+    sessionStorage.removeItem(DELETE_INTENT);
+    element("delete").scrollIntoView();
+  }
 }
 
 // The one command that brings the account's machine online, shown until it answers: it installs Toodo where it is
@@ -195,6 +211,15 @@ element("logout").addEventListener("click", () => void run(async () => {
   account = null;
   show();
 }));
+element("delete-account").addEventListener("click", () => {
+  if (!confirm("Delete your Toodo account? Your sign-ins and handle are deleted and every linked machine is signed out. This cannot be undone.")) return;
+  void run(async () => {
+    await api("/account", "DELETE");
+    account = null;
+    show();
+    notice("Your account was deleted.");
+  });
+});
 element("setup").addEventListener("click", async event => {
   const button = event.target.closest("[data-copy-target]");
   if (!button) return;

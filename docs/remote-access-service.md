@@ -31,6 +31,7 @@ with no documented result return `{ "ok": true }`.
 | `DELETE /account/machines/:id` | Account owner | Signs that machine out of the handle. When it was the primary one, the machine linked longest since becomes the primary. |
 | `POST /account/machines/:id/primary` | Account owner | Makes that machine the one a sign-in on toodo.dev opens. |
 | `DELETE /account/identities/:provider` | Account | Disconnects the provider; 409 when it is the account's last one. |
+| `DELETE /account` | Account | `{}` or no body; deletes the account and everything toodo.dev keeps for it in one batch. Its handle, under the handle's lock, signs every linked machine out (their tokens stop working), denies the machine requests still pending or approved for it, and is released with remote access off and a `release` audit entry (`Account deleted`); it stays quarantined for 30 days, so no other account takes the name at once. The account's sessions, sign-in methods, link codes, grants, and sign-in states go with it. Expires the session cookie. The account page's Delete account section (`/account/#delete`, also `/account/?mode=delete`) calls it after a confirmation; opened signed out, that link asks to sign in first and returns to the section. |
 | `POST /connect` | Machine, no bearer yet | `machine` and optional `linkCode`; returns `deviceCode`, `userCode`, `verificationUrl`, `expiresAt` (Unix seconds), `interval` (5 seconds). Codes expire in 10 minutes. With a `linkCode` from `POST /account/link-code` the request is approved for that code's account at once, as `POST /connect/approve` would, and the code is used up; 401 for a code that is unknown, used, or expired. |
 | `POST /connect/token` | Device code | `deviceCode`; returns `status` (`pending`, `approved`, `denied`, or `expired`). Only the first approved exchange returns `machineToken`, `handle`, and `hostname` (deprecated). |
 | `GET /connect/:userCode` | Account | `machine`, `expiresAt` for a pending request. |
@@ -71,6 +72,12 @@ Sign in and Sign up. Open Toodo follows `GET /account/open` without `host`, whic
 where a sign-in does: `https://app.toodo.dev/#host=<hostId>&grant=<grant>` of the primary
 machine while its handle has remote access on and that machine has uplinked to the relay,
 else the account page.
+
+The account page (`/account/`) lists the account's machines and sign-in methods and ends with
+a Delete account section (`/account/#delete`, the link the privacy page and the app's account
+menu give; Google Play's account-deletion URL). It deletes the account through
+`DELETE /account` after a confirmation. Opened signed out, the link asks to sign in to delete
+the account and returns to the section after the sign-in.
 
 Errors use `{ "error": "<stable code>", "message": "<description>" }`. Invalid
 input (including JSON bodies over 4 KiB) returns 400, absent or invalid auth 401,
