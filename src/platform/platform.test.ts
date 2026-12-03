@@ -56,6 +56,14 @@ describe("web platform", () => {
     expect(network.mock.calls).toEqual([[false], [true]]);
   });
 
+  it("is never opened with a URL", () => {
+    const opened = vi.fn();
+
+    createWebPlatform().onOpenUrl(opened)();
+
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it("keeps secrets under its own prefix", async () => {
     const { secureStore } = createWebPlatform();
 
@@ -98,6 +106,46 @@ describe("capacitor platform", () => {
     expect(Network.addListener).toHaveBeenCalledWith("networkStatusChange", expect.any(Function));
     expect(network.mock.calls).toEqual([[false], [true]]);
     await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
+  it("delivers the launch URL once and each URL the app is opened with, until unsubscribed", async () => {
+    const listeners: ((event: { url: string }) => void)[] = [];
+    const remove = vi.fn(async () => {});
+    const App = {
+      addListener: vi.fn((_event: string, cb: (event: { url: string }) => void) => {
+        listeners.push(cb);
+        return { remove };
+      }),
+      getLaunchUrl: vi.fn(async () => ({ url: "toodo://open#host=launch" })),
+    };
+    const capacitor = createCapacitorPlatform({ Plugins: { App } });
+    const first = vi.fn();
+    const second = vi.fn();
+
+    const stopFirst = capacitor.onOpenUrl(first);
+    const stopSecond = capacitor.onOpenUrl(second);
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith("toodo://open#host=launch"));
+    listeners.forEach((listener) => listener({ url: "https://app.toodo.dev/#host=later" }));
+    stopFirst();
+    stopSecond();
+
+    expect(App.addListener).toHaveBeenCalledWith("appUrlOpen", expect.any(Function));
+    expect(App.getLaunchUrl).toHaveBeenCalledOnce();
+    expect(first.mock.calls).toEqual([["toodo://open#host=launch"], ["https://app.toodo.dev/#host=later"]]);
+    expect(second.mock.calls).toEqual([["https://app.toodo.dev/#host=later"]]);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+  });
+
+  it("delivers no launch URL when the app was started without one", async () => {
+    const getLaunchUrl = vi.fn(async () => undefined);
+    const App = { addListener: vi.fn(() => ({ remove: async () => {} })), getLaunchUrl };
+    const opened = vi.fn();
+
+    createCapacitorPlatform({ Plugins: { App } }).onOpenUrl(opened);
+    await vi.waitFor(() => expect(getLaunchUrl).toHaveBeenCalledOnce());
+    await Promise.resolve();
+
+    expect(opened).not.toHaveBeenCalled();
   });
 
   it("takes the listener handle the injected plugins return without a promise", async () => {

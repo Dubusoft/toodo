@@ -16,6 +16,9 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		7A1D0E032F0A0000000C0FEE /* ToodoBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E022F0A0000000C0FEE /* ToodoBridgeViewController.swift */; };
+		7A1D0E052F0A0000000C0FEE /* SecureStoragePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E042F0A0000000C0FEE /* SecureStoragePlugin.swift */; };
+		7A1D0E072F0A0000000C0FEE /* BarcodeScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A1D0E062F0A0000000C0FEE /* BarcodeScannerPlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +33,9 @@
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		7A1D0E012F0A0000000C0FEE /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		7A1D0E022F0A0000000C0FEE /* ToodoBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToodoBridgeViewController.swift; sourceTree = "<group>"; };
+		7A1D0E042F0A0000000C0FEE /* SecureStoragePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureStoragePlugin.swift; sourceTree = "<group>"; };
+		7A1D0E062F0A0000000C0FEE /* BarcodeScannerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BarcodeScannerPlugin.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -66,6 +72,9 @@
 			isa = PBXGroup;
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				7A1D0E022F0A0000000C0FEE /* ToodoBridgeViewController.swift */,
+				7A1D0E042F0A0000000C0FEE /* SecureStoragePlugin.swift */,
+				7A1D0E062F0A0000000C0FEE /* BarcodeScannerPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -162,6 +171,9 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				7A1D0E032F0A0000000C0FEE /* ToodoBridgeViewController.swift in Sources */,
+				7A1D0E052F0A0000000C0FEE /* SecureStoragePlugin.swift in Sources */,
+				7A1D0E072F0A0000000C0FEE /* BarcodeScannerPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

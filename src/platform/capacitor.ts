@@ -40,7 +40,9 @@ type Listen<Events> = {
   ): CapacitorListenerHandle | Promise<CapacitorListenerHandle>;
 };
 
-type AppPlugin = Listen<{ appStateChange: { isActive: boolean } }>;
+type AppPlugin = Listen<{ appStateChange: { isActive: boolean }; appUrlOpen: { url: string } }> & {
+  getLaunchUrl(): Promise<{ url: string } | undefined>;
+};
 type NetworkPlugin = Listen<{ networkStatusChange: { connected: boolean } }>;
 type BrowserPlugin = { open(options: { url: string }): Promise<void> };
 type PushPlugin = Listen<{ registration: { value: string }; registrationError: { error: string } }> & {
@@ -82,6 +84,25 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   const onAppState = (active: boolean, cb: () => void) =>
     listen(plugin("App").addListener("appStateChange", ({ isActive }) => isActive === active && cb()));
 
+  /** The URL a cold start was launched with goes to the first subscriber only: it stays the launch URL afterwards. */
+  let launchUrlTaken = false;
+
+  function onOpenUrl(cb: (url: string) => void): Unsubscribe {
+    const app = plugin("App");
+    let stopped = false;
+    const stop = listen(app.addListener("appUrlOpen", ({ url }) => cb(url)));
+    if (!launchUrlTaken) {
+      launchUrlTaken = true;
+      void app.getLaunchUrl().then((launch) => {
+        if (!stopped && launch?.url) cb(launch.url);
+      });
+    }
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }
+
   async function pushRegister() {
     const push = plugin("PushNotifications");
     const { receive } = await push.requestPermissions();
@@ -117,6 +138,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     onPause: (cb) => onAppState(false, cb),
     onNetwork: (cb) =>
       listen(plugin("Network").addListener("networkStatusChange", ({ connected }) => cb(connected))),
+    onOpenUrl,
     secureStore: {
       get: async (key) => (await plugin(SECURE_STORAGE_PLUGIN).get({ key })).value,
       set: (key, value) => plugin(SECURE_STORAGE_PLUGIN).set({ key, value }),

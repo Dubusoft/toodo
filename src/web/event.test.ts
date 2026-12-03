@@ -333,3 +333,35 @@ describe("parseServerSentEvents", () => {
     expect(events).toEqual([{ event: "tasks-changed", data: "{}", id: "ab-3" }]);
   });
 });
+
+describe("event stream after the app resumes", () => {
+  afterEach(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+  });
+
+  it("reconnects at once instead of waiting out the retry delay", async () => {
+    vi.useFakeTimers();
+    localStorage.setItem(TOKEN_KEY, "secret");
+    const stream = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(eventStream(false))
+      .mockResolvedValueOnce(eventStream(false))
+      .mockResolvedValueOnce(eventStream(true));
+    vi.stubGlobal("fetch", (path: string) =>
+      path === "/api/events" ? stream() : Promise.resolve(new Response(null, { status: 401 })),
+    );
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { listen } = await freshEventModule();
+    const unlisten = await listen("tasks-changed", () => {});
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stream).toHaveBeenCalledTimes(2);
+
+    // The next retry waits 2 s; the app coming back to the foreground cuts it short.
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stream).toHaveBeenCalledTimes(3);
+    unlisten();
+  });
+});

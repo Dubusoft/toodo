@@ -54,6 +54,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     onResume: (cb) => listen("tauri://focus", cb),
     onPause: (cb) => listen("tauri://blur", cb),
     onNetwork: onNetworkEvents,
+    // The desktop shell registers no deep-link scheme, so the OS opens it with no URL.
+    onOpenUrl: () => () => {},
     secureStore: {
       get: (key) => invoke<string | null>("secure_store_get", { key }),
       set: (key, value) => invoke("secure_store_set", { key, value }),

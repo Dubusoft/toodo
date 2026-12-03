@@ -4,7 +4,7 @@
   "private": true,
   "description": "Capacitor 8 shell (iOS and Android) for the bundled Toodo web app",
   "scripts": {
-    "build:web": "npm --prefix .. run build:shell",
+    "build:web": "VITE_TOODO_RELAY=${VITE_TOODO_RELAY:-wss://relay.toodo.dev} npm --prefix .. run build:shell",
     "sync": "cap sync",
     "build:web+sync": "npm run build:web && npm run sync"
   },

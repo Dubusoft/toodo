@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionClosed, type ClientSession, type SessionRequest } from "@/lib/relay/session";
-import { hostIn, relayedServer } from "@/web/server";
+import { followOpenedLinks, hostIn, hostLinkHash, relayedServer } from "@/web/server";
 
 const HOST = "abcdefghijklmnopqrstuvwxya";
 
@@ -61,6 +61,32 @@ describe("relayedServer", () => {
     await expect(pending).rejects.toBe(reason);
   });
 
+  it("closes its session when the app goes to the background and opens a new one for the next request", async () => {
+    const sessions: (ClientSession & { close: () => void })[] = [];
+    let pause = () => {};
+    const server = relayedServer(
+      "wss://relay.test",
+      HOST,
+      async () => {
+        const session = fakeSession([]);
+        sessions.push(session);
+        return session;
+      },
+      (cb) => {
+        pause = cb;
+        return () => {};
+      },
+    );
+    expect((await server.fetch("/api")).ok).toBe(true);
+
+    pause();
+    await vi.waitFor(() => expect(sessions[0]!.closed).toBeDefined());
+    expect((await server.fetch("/api")).ok).toBe(true);
+
+    expect(sessions).toHaveLength(2);
+    expect(sessions[1]!.closed).toBeUndefined();
+  });
+
   it("keeps each host's local storage apart", () => {
     expect(relayedServer("wss://relay.test", HOST).key("toodo-server-token")).toBe(`relay:${HOST}:toodo-server-token`);
   });
@@ -72,6 +98,43 @@ describe("hostIn", () => {
     expect(hostIn(`#pair=7K2M-9QXD-4TRB&host=${HOST}`)).toBe(HOST);
     expect(hostIn("#pair=7K2M-9QXD-4TRB")).toBeNull();
     expect(hostIn("#host=not-a-host")).toBeNull();
+  });
+});
+
+describe("hostLinkHash", () => {
+  it("takes the hash of a universal link or the custom scheme when it names a host", () => {
+    expect(hostLinkHash(`https://app.toodo.dev/#host=${HOST}`)).toBe(`#host=${HOST}`);
+    expect(hostLinkHash(`https://dev.toodo.dev/#pair=7K2M-9QXD-4TRB&host=${HOST}`)).toBe(`#pair=7K2M-9QXD-4TRB&host=${HOST}`);
+    expect(hostLinkHash(`toodo://open#host=${HOST}&grant=${"a".repeat(64)}`)).toBe(`#host=${HOST}&grant=${"a".repeat(64)}`);
+    expect(hostLinkHash("https://app.toodo.dev/")).toBeNull();
+    expect(hostLinkHash("toodo://open#host=not-a-host")).toBeNull();
+    expect(hostLinkHash("not a url")).toBeNull();
+  });
+});
+
+describe("followOpenedLinks", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    history.replaceState(null, "", "/");
+  });
+
+  it("reloads the page with the hash of a link naming a host, once per link", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { pathname: "/", search: "", reload });
+    let open: (url: string) => void = () => {};
+    followOpenedLinks((cb) => {
+      open = cb;
+      return () => {};
+    });
+
+    open("https://app.toodo.dev/");
+    open(`toodo://open#host=${HOST}`);
+    expect(new URL(document.URL).hash).toBe(`#host=${HOST}`);
+    // The shell hands the launch link again after the reload.
+    open(`toodo://open#host=${HOST}`);
+
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 

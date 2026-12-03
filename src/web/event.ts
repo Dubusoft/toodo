@@ -10,10 +10,12 @@
  * is open, so the resync a restarted server starts it with tells nothing new.
  * A stream that sends nothing, not even the server's keep-alive, for `IDLE_TIMEOUT_MS` is
  * taken for a dead connection (one a network change left half open) and reconnected too.
+ * A stream waiting to reconnect does so at once when the app comes back to the foreground.
  * A token the server rejects is forgotten, so the app asks for it again.
  * A listener that throws or rejects, or an event whose payload is not JSON, is logged and
  * skipped: the stream stays open and the other listeners and events are still delivered.
  */
+import { platform } from "@/platform";
 import { onReachable, recoveryCount, serverFetch } from "@/web/connection";
 import { credentials, forgetRejected, rejectedByServer, subscribeToken } from "@/web/session";
 
@@ -199,11 +201,13 @@ function connect() {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer);
-          stop();
+          stopReachable();
+          stopResume();
           resolve();
         };
         const timer = setTimeout(wake, delay);
-        const stop = onReachable(wake);
+        const stopReachable = onReachable(wake);
+        const stopResume = platform.onResume(wake);
       });
       delay = Math.min(delay * 2, MAX_RETRY_MS);
     }

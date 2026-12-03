@@ -68,6 +68,11 @@ export interface Platform {
   onPause(cb: () => void): Unsubscribe;
   /** Calls `cb` with whether the device has a network connection whenever that changes. */
   onNetwork(cb: (online: boolean) => void): Unsubscribe;
+  /**
+   * Calls `cb` with each URL the OS opens the app with: a universal link (`https://app.toodo.dev/#host=...`) or the
+   * custom scheme (`toodo://...`), including the one a cold start was launched with.
+   */
+  onOpenUrl(cb: (url: string) => void): Unsubscribe;
   /** Storage for secrets such as tokens. */
   readonly secureStore: SecureStore;
   /** Registers for push notifications; rejects with a `PlatformError` when the runtime cannot. */

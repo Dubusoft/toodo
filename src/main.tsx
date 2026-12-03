@@ -20,7 +20,7 @@ import { checkForNewBuild, watchBuild } from "@/web/build";
 import { watchConnection } from "@/web/connection";
 import { watchInstallOffer } from "@/web/install";
 import { indexedDbStore, pauseQueriesWhileUnreachable, restoreQueries, saveQueries } from "@/web/query-cache";
-import { needsRelayHost } from "@/web/server";
+import { followOpenedLinks, needsRelayHost } from "@/web/server";
 
 initTheme();
 initPanelSizes();
@@ -103,6 +103,9 @@ function start() {
     },
   );
 }
+
+// A native shell is handed the links that name a host by the OS rather than opened with them.
+followOpenedLinks(platform.onOpenUrl);
 
 // The app built for the relay has no server to follow until a link names its host.
 if (needsRelayHost) {
