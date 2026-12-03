@@ -4,9 +4,9 @@ import { useMessages } from "@/lib/i18n";
 import { openAccountSignIn } from "@/web/devices";
 
 /**
- * The toodo.dev sign-in of the desktop shell, whose window never loads toodo.dev: opens it in the system browser for
- * host `hostId` (without one, the account's primary machine). toodo.dev hands the grant back through the
- * `toodo://open#host=<hostId>&grant=<grant>` deep link, which reloads the app with it (`followOpenedLinks`).
+ * The toodo.dev sign-in of the native shells (desktop and mobile), whose webview never loads toodo.dev: opens it in the
+ * system browser for host `hostId` (without one, the account's primary machine). toodo.dev hands the grant back through
+ * the `toodo://open#host=<hostId>&grant=<grant>` deep link, which reloads the app with it (`followOpenedLinks`).
  */
 export function BrowserAccountSignIn({ hostId }: { hostId: string | null }) {
   const t = useMessages().settings.serverAccess;

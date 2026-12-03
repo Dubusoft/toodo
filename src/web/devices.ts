@@ -138,11 +138,12 @@ export function accountSignInUrl(hostId: string | null, { native = false }: { na
 }
 
 /**
- * Whether the toodo.dev sign-in happens in the system browser rather than in this page: in the desktop shell, whose
- * window never loads a remote page. The browser returns the grant through the `toodo:` deep link the shell receives.
+ * Whether the toodo.dev sign-in happens in the system browser rather than in this page: in every native shell (desktop
+ * and mobile), whose webview never loads a remote page. The browser returns the grant through the `toodo:` deep link the
+ * shell receives.
  */
 export function accountSignInInBrowser(): boolean {
-  return platform.kind === "tauri";
+  return platform.kind !== "web";
 }
 
 /** Opens the toodo.dev sign-in for host `hostId` (without one, the account's primary machine) in the system browser. */
