@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, s
 import { dirname, join } from "node:path";
 
 import { defaultConfig, loadConfig } from "../src/config.ts";
-import { type Check, configSources, type DoctorDeps, doctorExit, renderDoctor, runDoctor, runnerChecks } from "../src/doctor.ts";
+import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, renderDoctor, runDoctor, runnerChecks } from "../src/doctor.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-sandbox-install.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { gatewayView, writeGatewayStatus } from "../src/gateway-status.ts";
@@ -426,6 +426,21 @@ test("with toodo.service running the supervisor, doctor checks that unit and fai
   const both = fixture({ run: host, deps: { unit: "toodo.service" } });
   const twice = await runDoctor(both.deps);
   expect(find(twice, "unit dori-supervisor")).toMatchObject({ level: "FAIL", fix: "systemctl --user disable --now dori-supervisor.service" });
+});
+
+test("a release checks the Toodo unit, not the legacy unit, before init starts it", async () => {
+  const f = fixture({ run: {
+    "systemctl --user is-enabled toodo.service": ok("enabled"),
+    "systemctl --user is-active toodo.service": no("inactive", 3),
+    "systemctl --user is-enabled dori-supervisor.service": no("not-found", 4),
+    "systemctl --user is-active dori-supervisor.service": no("inactive", 3),
+    "systemctl --user show toodo.service --property=WorkingDirectory --value": ok("\n"),
+  } });
+  const unit = await doctorSupervisorUnit(f.deps.run, "/bundle/dori-src", (path) => path === "/bundle/bin/toodo");
+  const checks = await runDoctor({ ...f.deps, unit });
+  expect(find(checks, "unit toodo")).toMatchObject({ level: "FAIL", detail: "enabled, inactive" });
+  expect(checks.some((c) => c.id === "unit dori-supervisor" || c.id === "supervisor WorkingDirectory")).toBe(false);
+  expect(await doctorSupervisorUnit(f.deps.run, "/checkout", () => false)).toBe("dori-supervisor.service");
 });
 
 test("an inactive supervisor is FAIL with the enable command and exit 1; not-found points at setup", async () => {
