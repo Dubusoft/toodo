@@ -77,6 +77,25 @@ describe("reachability", () => {
     expect(states).toEqual(["checking", "reachable"]);
   });
 
+  it("lets a probe tell a missed heartbeat from an outage", async () => {
+    const connection = await freshConnection();
+    let asks = 0;
+    serve(down, () => {
+      asks += 1;
+      if (asks === 1) throw new TypeError("Failed to fetch");
+      return new Response(null, { status: 401 });
+    });
+    const states: string[] = [];
+    connection.subscribeReachability(() => states.push(connection.reachability()));
+
+    connection.watchConnection();
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(connection.reachability()).toBe("reachable"));
+
+    expect(asks).toBe(2);
+    expect(states).toEqual(["checking", "reachable"]);
+  });
+
   it("tells a proxy's error page from the server's own command errors", async () => {
     const connection = await freshConnection();
     let answer = () => json({ kind: "external", code: "external", message: "gh failed" }, 502);

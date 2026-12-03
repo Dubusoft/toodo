@@ -38,6 +38,12 @@ export const AUTO_UPDATE_TASK = "\\toodo\\toodo-update";
 export const AUTO_UPDATE_SCRIPT = "auto-update.ps1";
 /** How often a release install asks npm for a newer version of its channel. */
 export const RELEASE_CHECK_MS = 5 * 60_000;
+/**
+ * The least time between two release updates the supervisor starts. Every update restarts the server, and the dev
+ * channel publishes a version per merge, so merges landing minutes apart would otherwise restart it once each; a version
+ * published within this time of the last update waits, and one update then installs the newest of them.
+ */
+export const RELEASE_UPDATE_INTERVAL_MS = 60 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
 export const AUTO_UPDATE_ENV = ["PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "TOODO_HOME", "DORI_HOME", "DORI_CONFIG", "DORI_STATE_DIR"] as const;
 /**
@@ -58,6 +64,8 @@ export type AutoUpdateState = {
   readonly running?: { readonly at: number; readonly merges: readonly string[] };
   /** The newest release version an update was started for; a check that finds it again records nothing. */
   readonly tried?: string;
+  /** When the last release update started; the next one waits until RELEASE_UPDATE_INTERVAL_MS after it. */
+  readonly lastRelease?: number;
 };
 export type UpdateResult = { readonly at: number; readonly code: number; readonly lines: readonly string[] };
 
@@ -66,7 +74,8 @@ const isState = (v: unknown): v is AutoUpdateState =>
   isRecord(v) &&
   (v.pending === undefined || isStrings(v.pending)) &&
   (v.running === undefined || (isRecord(v.running) && typeof v.running.at === "number" && isStrings(v.running.merges))) &&
-  (v.tried === undefined || typeof v.tried === "string");
+  (v.tried === undefined || typeof v.tried === "string") &&
+  (v.lastRelease === undefined || typeof v.lastRelease === "number");
 const isResult = (v: unknown): v is UpdateResult =>
   isRecord(v) && typeof v.at === "number" && typeof v.code === "number" && isStrings(v.lines);
 const writeJson = (path: string, value: unknown): void => {
@@ -75,6 +84,7 @@ const writeJson = (path: string, value: unknown): void => {
 /** The state with no run waiting for its result, rebuilt from the fields read here so keys of older supervisors drop. */
 const idle = (state: AutoUpdateState): AutoUpdateState => ({
   pending: state.pending ?? [], ...(state.tried === undefined ? {} : { tried: state.tried }),
+  ...(state.lastRelease === undefined ? {} : { lastRelease: state.lastRelease }),
 });
 
 /** A corrupt state file is moved aside and read as empty: merges it held wait for the next noted one. */
@@ -396,6 +406,7 @@ export class AutoUpdate {
       this.save((s) => ({ ...idle(s), pending: rest(s, merges), running: { at: d.now(), merges }, ...tried }));
       return;
     }
+    if (target !== undefined && state.lastRelease !== undefined && d.now() - state.lastRelease < RELEASE_UPDATE_INTERVAL_MS) return;
     const at = d.now();
     const argv = [...d.command, ...(target !== undefined && channelOf(target) === "dev" ? ["--dev"] : []), "--result", this.resultPath];
     const started = await this.launcher.start(argv);
@@ -404,7 +415,7 @@ export class AutoUpdate {
       this.save((s) => ({ ...idle(s), pending: rest(s, merges), ...tried }));
       return;
     }
-    this.save((s) => ({ ...idle(s), pending: rest(s, merges), running: { at, merges }, ...tried }));
+    this.save((s) => ({ ...idle(s), pending: rest(s, merges), running: { at, merges }, ...tried, ...(target === undefined ? {} : { lastRelease: at }) }));
     d.log(`AUTO_UPDATE_STARTED unit=${AUTO_UPDATE_UNIT} after ${merges.join(", ")}`);
   }
 }

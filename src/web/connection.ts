@@ -25,7 +25,10 @@ const MAX_RETRY_MS = 30_000;
 const PROBE_TIMEOUT_MS = 10_000;
 /** How often an idle app asks the server whether it is still there. */
 const HEARTBEAT_MS = 5000;
-/** The heartbeat gives up sooner than a probe, so an outage shows within 10 s. */
+/**
+ * The heartbeat gives up sooner than a probe; a missed one starts the probe that tells a busy
+ * server from an outage, as a failed request does, so an outage shows within about 15 s.
+ */
 const HEARTBEAT_TIMEOUT_MS = 3000;
 /** When the tab last reloaded to sign in again, kept across that reload. */
 const SIGN_IN_RELOAD_KEY = "toodo-sign-in-reload-at";
@@ -173,11 +176,7 @@ function giveUp() {
 async function heartbeat() {
   if (state !== "reachable" || document.visibilityState !== "visible") return;
   const failure = await ask(HEARTBEAT_TIMEOUT_MS);
-  if (failure === null) return;
-  if (state === "reachable") {
-    cause = failure;
-    giveUp();
-  }
+  if (failure !== null) unreachable();
 }
 
 export function retryNow(): void {
