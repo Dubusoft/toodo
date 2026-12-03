@@ -84,6 +84,52 @@ describe("tauri platform", () => {
 
     expect(internals.invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://toodo.dev" });
   });
+
+  /** A shell that launched the app with `launch` and hands each `deep-link` event to the handlers the page registered. */
+  function deepLinkShell(launch: string[] | null) {
+    const handlers: ((message: unknown) => void)[] = [];
+    const internals = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "plugin:event|listen") return handlers.length as never;
+        if (cmd === "plugin:deep-link|get_current") return launch as never;
+        return undefined as never;
+      }),
+      transformCallback: vi.fn((callback: (message: unknown) => void) => handlers.push(callback)),
+    };
+    const send = (urls: string[]) => handlers.forEach((handler) => handler({ event: "deep-link", id: 1, payload: urls }));
+    return { internals, send };
+  }
+
+  it("delivers the launch links once and each deep link the app is opened with, until unsubscribed", async () => {
+    const { internals, send } = deepLinkShell(["toodo://open#host=launch&grant=g"]);
+    const tauri = createTauriPlatform(internals);
+    const first = vi.fn();
+    const second = vi.fn();
+
+    const stopFirst = tauri.onOpenUrl(first);
+    const stopSecond = tauri.onOpenUrl(second);
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith("toodo://open#host=launch&grant=g"));
+    send(["toodo://open#host=later&grant=h"]);
+    stopFirst();
+    stopSecond();
+
+    expect(internals.invoke).toHaveBeenCalledWith("plugin:event|listen", { event: "deep-link", target: { kind: "Any" }, handler: 1 });
+    expect(internals.invoke.mock.calls.filter(([cmd]) => cmd === "plugin:deep-link|get_current")).toHaveLength(1);
+    expect(first.mock.calls).toEqual([["toodo://open#host=launch&grant=g"], ["toodo://open#host=later&grant=h"]]);
+    expect(second.mock.calls).toEqual([["toodo://open#host=later&grant=h"]]);
+    await vi.waitFor(() => expect(internals.invoke.mock.calls.filter(([cmd]) => cmd === "plugin:event|unlisten")).toHaveLength(2));
+  });
+
+  it("delivers no launch link when the app was started without one", async () => {
+    const { internals } = deepLinkShell(null);
+    const opened = vi.fn();
+
+    createTauriPlatform(internals).onOpenUrl(opened);
+    await vi.waitFor(() => expect(internals.invoke).toHaveBeenCalledWith("plugin:deep-link|get_current"));
+    await Promise.resolve();
+
+    expect(opened).not.toHaveBeenCalled();
+  });
 });
 
 describe("capacitor platform", () => {

@@ -5,6 +5,7 @@
  */
 import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
 import { en, type Messages } from "@/locales/en";
+import { platform } from "@/platform";
 import { activeServer } from "@/web/server";
 import { apiRequest, failureMessage } from "@/web/session";
 
@@ -123,9 +124,30 @@ export async function accountHost(): Promise<string | null> {
   }
 }
 
-/** The toodo.dev link that opens host `hostId` for the account signed in there, with a grant that signs this browser in. */
-export function accountSignInUrl(hostId: string): string {
-  return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}?host=${hostId}`;
+/**
+ * The toodo.dev link that opens host `hostId` (without one, the account's primary machine) for the account signed in
+ * there, with a grant that signs this browser in. With `native`, toodo.dev hands the grant back through the
+ * `toodo://open#host=<hostId>&grant=<grant>` deep link instead of opening the app it serves.
+ */
+export function accountSignInUrl(hostId: string | null, { native = false }: { native?: boolean } = {}): string {
+  const query = new URLSearchParams();
+  if (hostId !== null) query.set("host", hostId);
+  if (native) query.set("native", "1");
+  const search = query.toString();
+  return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}${search === "" ? "" : `?${search}`}`;
+}
+
+/**
+ * Whether the toodo.dev sign-in happens in the system browser rather than in this page: in the desktop shell, whose
+ * window never loads a remote page. The browser returns the grant through the `toodo:` deep link the shell receives.
+ */
+export function accountSignInInBrowser(): boolean {
+  return platform.kind === "tauri";
+}
+
+/** Opens the toodo.dev sign-in for host `hostId` (without one, the account's primary machine) in the system browser. */
+export function openAccountSignIn(hostId: string | null): Promise<void> {
+  return platform.openUrl(accountSignInUrl(hostId, { native: true }));
 }
 
 /** Signs this browser out of its toodo.dev account, so that toodo.dev no longer opens a host for it with a new grant. */

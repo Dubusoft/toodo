@@ -722,6 +722,57 @@ test("a grant signs a browser in to the account's own machine only, once and wit
   expect((await f.post("/relay/grant", { grant: late }, owner.auth)).status).toBe(403);
 });
 
+/** The desktop app's deep link to a host with the one-time grant: the relay link's hash under `toodo://open`. */
+const nativeLink = (hostId: string) => new RegExp(`^toodo://open#host=${hostId}&grant=[0-9a-f]{64}$`);
+
+test("a native open lands in the desktop app through its deep link, after a sign-in when the browser needs one", async () => {
+  using f = fixture();
+  const { cookie, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  await f.post("/relay/host", { hostId: hostA }, auth);
+  const open = async (query: string, headers: Record<string, string>) =>
+    (await f.request(`/account/open${query}`, { headers })).headers.get("Location") ?? "";
+
+  const withHost = await f.request(`/account/open?host=${hostA}&native=1`, { headers: cookie });
+  expect(withHost.status).toBe(303);
+  const location = withHost.headers.get("Location") ?? "";
+  expect(location.startsWith("toodo://open#host=")).toBe(true);
+  expect(location).toContain("&grant=");
+  expect(location).toMatch(nativeLink(hostA));
+  // The machine redeems the deep link's grant as it does the relay link's.
+  const grant = new URLSearchParams(location.slice(location.indexOf("#") + 1)).get("grant");
+  expect((await f.post("/relay/grant", { grant }, auth)).status).toBe(200);
+  expect(await open("?native=1", cookie)).toMatch(nativeLink(hostA));
+  expect(await open(`?host=${hostB}&native=1`, cookie)).toBe(`${origin}/account/?error=machine`);
+  expect(await open(`?host=${hostA}`, cookie)).toMatch(appLink(hostA));
+
+  // Signed out, the request rides through the sign-in as `next` and the sign-in comes back to it.
+  for (const query of [`?host=${hostA}&native=1`, "?native=1"]) {
+    const signIn = new URL(await open(query, {}));
+    expect(`${signIn.origin}${signIn.pathname}`).toBe(accountPage);
+    expect(signIn.searchParams.get("mode")).toBe("signin");
+    const next = signIn.searchParams.get("next") ?? "";
+    expect(next).toBe(`/api/v1/account/open${query}`);
+    const signedIn = await f.signIn({ subject: "workshop", email: "workshop@example.com" }, { fields: { next } });
+    expect(signedIn.location).toBe(`${origin}${next}`);
+    expect(await open(query, signedIn.cookie ?? {})).toMatch(nativeLink(hostA));
+  }
+  expect(await open(`?host=${hostA}`, {})).toBe(`${origin}/account/?mode=signin`);
+});
+
+test("a sign-in goes on only to a native open link on the service origin, and ignores any other next", async () => {
+  using f = fixture();
+  for (const next of [
+    "https://evil.example/api/v1/account/open?native=1", "//evil.example/api/v1/account/open?native=1",
+    "javascript:alert(1)", "/account/", `/api/v1/account/open?host=${hostA}`, "/api/v1/account/open?native=1&host=x",
+    `/api/v1/account/open?native=1&host=${hostA}`, "/api/v1/account/open?native=1#elsewhere",
+  ]) {
+    expect((await f.signIn({}, { fields: { next } })).location).toBe(accountPage);
+  }
+  const absolute = `${origin}/api/v1/account/open?native=1`;
+  expect((await f.signIn({}, { fields: { next: absolute } })).location).toBe(absolute);
+});
+
 test("an account deletes itself: its sign-ins, sessions, and machines go, and its handle stays quarantined", async () => {
   using f = fixture();
   const { cookie, handle, auth } = await machine(f);

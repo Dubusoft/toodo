@@ -20,6 +20,20 @@ vi.mock("@/web/server", async (original) => ({
   },
 }));
 
+/** The runtime `@/platform` reports: the web, unless a test puts the app in the desktop shell, whose links open here. */
+const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri", openUrl: vi.fn(async (_url: string) => {}) }));
+
+vi.mock("@/platform", async (original) => {
+  const actual = await original<typeof import("@/platform")>();
+  const desktop = { kind: "tauri", openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
+  return {
+    ...actual,
+    platform: new Proxy(actual.platform, {
+      get: (target, key) => (shell.kind === "tauri" && key in desktop ? desktop[key] : Reflect.get(target, key)),
+    }),
+  };
+});
+
 const deviceToken = "d".repeat(64);
 
 function reply(status: number, body: unknown): Response {
@@ -76,6 +90,36 @@ describe("ServerAccess", () => {
     vi.unstubAllGlobals();
     relay.host = null;
     relay.grant = null;
+    shell.kind = "web";
+    shell.openUrl.mockReset();
+  });
+
+  it("opens the toodo.dev sign-in in the system browser in the desktop shell, with no link that leaves the app", async () => {
+    shell.kind = "tauri";
+    const host = "abcdefghijklmnopqrstuvwxya";
+    relay.host = host;
+    vi.stubGlobal("fetch", fakeServer("waiting"));
+    renderAccess();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with your toodo.dev account" }));
+
+    expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
+    expect(shell.openUrl).toHaveBeenCalledOnce();
+    expect(shell.openUrl).toHaveBeenCalledWith(`https://toodo.dev/api/v1/account/open?host=${host}&native=1`);
+    expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
+  });
+
+  it("says so when the desktop shell cannot open the browser", async () => {
+    shell.kind = "tauri";
+    shell.openUrl.mockRejectedValueOnce(new Error("no browser"));
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    vi.stubGlobal("fetch", fakeServer("waiting"));
+    renderAccess();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with your toodo.dev account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Signing in with your toodo.dev account did not work: no browser");
+    expect(screen.queryByText(/Finish signing in/)).toBeNull();
   });
 
   it("offers only the toodo.dev sign-in on a server linked to an account, with no command", async () => {
@@ -174,6 +218,7 @@ describe("ServerAccess", () => {
 
     const account = await screen.findByRole("link", { name: "Sign in with your toodo.dev account" });
     expect(account.getAttribute("href")).toBe(accountSignInUrl(host));
+    expect(account.getAttribute("href")).toBe(`https://toodo.dev/api/v1/account/open?host=${host}`);
     expect(await screen.findByLabelText("Server password")).toBeInTheDocument();
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
     expect(account.compareDocumentPosition(screen.getByLabelText("Server password")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

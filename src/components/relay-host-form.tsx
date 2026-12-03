@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
 import { useMessages } from "@/lib/i18n";
 import { ACCOUNT_DELETE_URL } from "@/lib/remote-access";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
+import { accountSignInInBrowser } from "@/web/devices";
 import { openUrl } from "@/web/opener";
 import { chooseRelayHost, enterDemo, hostIn } from "@/web/server";
 
@@ -17,7 +19,8 @@ export function pastedHost(value: string): string | null {
 
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
- * the demo to someone who has no host.
+ * the demo to someone who has no host. The desktop shell also offers the toodo.dev sign-in, which opens the account's
+ * primary machine.
  */
 export function RelayHostForm() {
   const m = useMessages();
@@ -40,6 +43,7 @@ export function RelayHostForm() {
     <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
       <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-sm flex-col gap-3 rounded-lg border p-5">
         <h1 className="text-lg font-semibold">{t.title}</h1>
+        {accountSignInInBrowser() && <BrowserAccountSignIn hostId={null} />}
         <p className="text-sm text-muted-foreground">{t.relayHostIntro}</p>
         <TextInput
           label={t.relayHost}

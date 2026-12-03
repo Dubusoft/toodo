@@ -1,7 +1,7 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
-import { grantLink, issueLinkCode, redeemGrant, takeLinkCode } from "./account-links.ts";
+import { grantLink, issueLinkCode, nativeOpenPath, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, deleteAccount, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
@@ -25,19 +25,27 @@ type Env = OAuthConfig & {
  * sign-in does: the primary machine while the handle is online, else the account page. A browser not signed in goes to
  * sign in first, which opens the primary machine the same way; a host id the account does not hold goes to the account
  * page.
+ *
+ * With `native=1`, the desktop app's sign-in in the system browser, the machine opens in the app instead: the answer
+ * is its deep link `toodo://open#host=<hostId>&grant=<grant>`, the relay link's hash under the app's scheme. A browser
+ * not signed in carries the request through the sign-in as the account page's `next`, so the sign-in comes back here
+ * and ends at the same deep link. The fallbacks to the account page stay as they are.
  */
 async function openHost(store: Store, handles: Handles, request: Request, env: Env): Promise<Response> {
+  const query = new URL(request.url).searchParams;
+  const host = query.get("host");
+  const native = query.get("native") === "1";
   let user: User;
   try {
     user = await session(store, request);
   } catch (error) { // no-excuse-ok: catch (a browser without a session signs in first)
     if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
-    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin`);
+    const next = native ? nativeOpenPath(host) : null;
+    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin${next === null ? "" : `&next=${encodeURIComponent(next)}`}`);
   }
-  const host = new URL(request.url).searchParams.get("host");
   const link = host === null
-    ? await handles.home(user.id) ?? `${env.SERVICE_ORIGIN}/account/`
-    : await grantLink(store, user.id, host) ?? `${env.SERVICE_ORIGIN}/account/?error=machine`;
+    ? await handles.home(user.id, native) ?? `${env.SERVICE_ORIGIN}/account/`
+    : await grantLink(store, user.id, host, native) ?? `${env.SERVICE_ORIGIN}/account/?error=machine`;
   return seeOther(link, await renew(store, request));
 }
 

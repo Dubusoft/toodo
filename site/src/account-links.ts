@@ -11,6 +11,10 @@ import type { HandleRow, Store } from "./store.ts";
 
 const linkAge = 3600;
 const grantAge = 120;
+/** The scheme and authority the desktop app's deep links open it at; the hash is the relay link's. */
+const nativeApp = "toodo://open";
+/** `GET /api/v1/account/open`, the only path a sign-in's `next` may name. */
+const openPath = "/api/v1/account/open";
 
 export async function issueLinkCode(store: Store, userId: number): Promise<LinkCodeReply> {
   await store.limit(`link:${userId}`, 30, 3600);
@@ -34,10 +38,30 @@ export async function takeLinkCode(store: Store, linkCode: string): Promise<numb
 }
 
 /**
- * The link to the account's machine `hostId`, at the app the machine named, with a new grant for it, or null when no
- * machine of the account's active handle has uplinked under that host id.
+ * The open link the desktop app asks for, which answers with a `toodo://` deep link: `host` or, without it, the
+ * account's primary machine. Null for a host that is no host id.
  */
-export async function grantLink(store: Store, userId: number, hostId: string): Promise<string | null> {
+export function nativeOpenPath(host: string | null): string | null {
+  if (host !== null && !HOST_ID_PATTERN.test(host)) return null;
+  return `${openPath}?${host === null ? "" : `host=${host}&`}native=1`;
+}
+
+/**
+ * The path a sign-in goes on to when the page that started it passed `next`: only a native open link on `origin`,
+ * exactly as {@link nativeOpenPath} makes it, so a sign-in never redirects anywhere else. Null for anything else.
+ */
+export function signInNext(next: string | null, origin: string): string | null {
+  const url = next === null || next.length > 200 ? null : URL.parse(next, origin);
+  const path = url?.origin === origin ? nativeOpenPath(url.searchParams.get("host")) : null;
+  return path !== null && `${url?.pathname}${url?.search}${url?.hash}` === path ? path : null;
+}
+
+/**
+ * The link to the account's machine `hostId`, at the app the machine named, with a new grant for it, or null when no
+ * machine of the account's active handle has uplinked under that host id. With `native` it is the desktop app's deep
+ * link instead, `toodo://open#host=<hostId>&grant=<grant>`, the same hash under the app's scheme.
+ */
+export async function grantLink(store: Store, userId: number, hostId: string, native = false): Promise<string | null> {
   if (!HOST_ID_PATTERN.test(hostId)) return null;
   const linked = await store.sql(`SELECT app FROM machine_links JOIN handles USING (handle)
     WHERE user_id = ? AND status = 'active' AND host_id = ? AND token_hash IS NOT NULL`, userId, hostId)
@@ -49,7 +73,7 @@ export async function grantLink(store: Store, userId: number, hostId: string): P
     store.sql("DELETE FROM host_grants WHERE expires_at <= ?", now),
     store.sql("INSERT INTO host_grants VALUES (?, ?, ?, ?)", await hash(grant), userId, hostId, now + grantAge),
   ]);
-  return `${relayLink(hostId, linked.app ?? undefined)}&grant=${grant}`;
+  return `${native ? `${nativeApp}#host=${hostId}` : relayLink(hostId, linked.app ?? undefined)}&grant=${grant}`;
 }
 
 /**

@@ -27,6 +27,12 @@ export const TAURI_SHELL_COMMANDS = [
 /** The plugin command `openUrl` uses: the shell must enable `tauri-plugin-opener`. */
 export const TAURI_OPEN_URL_COMMAND = "plugin:opener|open_url";
 
+/** The event the shell sends each `toodo:` link the app is opened with in, as a list of URL strings (`desktop/src/lib.rs`). */
+export const TAURI_DEEP_LINK_EVENT = "deep-link";
+
+/** The plugin command that returns the links the app was launched with (`string[] | null`), from `tauri-plugin-deep-link`. */
+export const TAURI_LAUNCH_LINKS_COMMAND = "plugin:deep-link|get_current";
+
 type ShellCommand = (typeof TAURI_SHELL_COMMANDS)[number];
 
 export function createTauriPlatform(internals: TauriInternals): Platform {
@@ -34,12 +40,12 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     internals.invoke<T>(cmd, args);
 
   /** Listens to a Tauri event the way `@tauri-apps/api/event`'s `listen` does. */
-  function listen(event: string, handler: () => void): Unsubscribe {
+  function listen<T>(event: string, handler: (payload: T) => void): Unsubscribe {
     const pending = internals
       .invoke<number>("plugin:event|listen", {
         event,
         target: { kind: "Any" },
-        handler: internals.transformCallback(handler),
+        handler: internals.transformCallback((message) => handler((message as { payload: T }).payload)),
       })
       .then((eventId) => () => {
         window.__TAURI_EVENT_PLUGIN_INTERNALS__?.unregisterListener(event, eventId);
@@ -48,14 +54,36 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     return deferUnsubscribe(pending);
   }
 
+  /** The links a cold start was launched with go to the first subscriber only: they stay the launch links afterwards. */
+  let launchLinksTaken = false;
+
+  function onOpenUrl(cb: (url: string) => void): Unsubscribe {
+    let stopped = false;
+    const stop = listen<string[]>(TAURI_DEEP_LINK_EVENT, (urls) => urls.forEach((url) => cb(url)));
+    // A link that launched the app can arrive before the page listens, so the page reads it again.
+    if (!launchLinksTaken) {
+      launchLinksTaken = true;
+      internals.invoke<string[] | null>(TAURI_LAUNCH_LINKS_COMMAND).then(
+        (urls) => {
+          if (!stopped) urls?.forEach((url) => cb(url));
+        },
+        (error: unknown) => console.error("Toodo: could not read the links the app was launched with", error),
+      );
+    }
+    return () => {
+      stopped = true;
+      stop();
+    };
+  }
+
   return {
     kind: "tauri",
     // A desktop window stays visible behind other windows, so focus tells a return to the app better than visibility.
     onResume: (cb) => listen("tauri://focus", cb),
     onPause: (cb) => listen("tauri://blur", cb),
     onNetwork: onNetworkEvents,
-    // The desktop shell registers no deep-link scheme, so the OS opens it with no URL.
-    onOpenUrl: () => () => {},
+    // The shell registers the `toodo` scheme and sends each link it is opened with as the `deep-link` event.
+    onOpenUrl,
     secureStore: {
       get: (key) => invoke<string | null>("secure_store_get", { key }),
       set: (key, value) => invoke("secure_store_set", { key, value }),
