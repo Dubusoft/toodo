@@ -122,6 +122,8 @@ export const queryKeys = {
   chatSearch: (query: string, place: ChatPlace | null) => ["chat", "search", query, place] as const,
   /** The bytes of an attachment as an object URL; not under "chat": a file never changes. */
   chatAttachment: (id: ChatAttachmentId) => ["chat-attachment", id] as const,
+  /** The text of an attachment, such as a Markdown file the app shows. */
+  chatAttachmentText: (id: ChatAttachmentId) => ["chat-attachment", id, "text"] as const,
   /** Every list of sticky notes, refetched on sticky-notes-changed events. */
   stickyNotes: ["sticky-notes"] as const,
   openStickyNotes: ["sticky-notes", "open"] as const,
@@ -374,6 +376,15 @@ export function useChatAttachmentUrls(ids: readonly ChatAttachmentId[]) {
       staleTime: Infinity,
       gcTime: Infinity,
     })),
+  });
+}
+
+/** An attachment's text, fetched signed in; never refetched, as the file never changes. */
+export function useChatAttachmentText(id: ChatAttachmentId) {
+  return useQuery({
+    queryKey: queryKeys.chatAttachmentText(id),
+    queryFn: async () => (await apiRequest(`/api/chat/attachments/${id}`)).text(),
+    staleTime: Infinity,
   });
 }
 

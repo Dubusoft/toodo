@@ -4,6 +4,7 @@ import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
+import { apiRequest } from "@/web/session";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -18,6 +19,11 @@ vi.mock("@/lib/bindings", () => ({
     listTaskAttachments: vi.fn(),
     removeTaskAttachment: vi.fn(),
   },
+}));
+
+vi.mock("@/web/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/session")>()),
+  apiRequest: vi.fn(),
 }));
 
 const mocked = vi.mocked(commands);
@@ -137,9 +143,21 @@ function kindOptions(combobox: HTMLElement) {
   return names;
 }
 
-// The details sheet is lazy-loaded; transform it once here so no test pays for that within its timeout.
+beforeAll(() => {
+  // jsdom has no modal dialogs; Astryx Dialog opens its <dialog> with showModal.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+});
+
+// The details sheet and the Markdown renderer are lazy-loaded; transform them once here so no test
+// pays for that within its timeout.
 beforeAll(async () => {
   await import("@/components/task-details");
+  await import("@/components/markdown");
 });
 
 async function openDetails(title: string) {
@@ -296,6 +314,24 @@ describe("TaskList of a workspace", () => {
     fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
     await waitFor(() => expect(within(files).queryByText("shot.png")).not.toBeInTheDocument());
+  });
+
+  it("opens a Markdown file of a task in the viewer, which Escape closes without the details", async () => {
+    mocked.listTaskAttachments.mockResolvedValue(ok([{ id: 7, name: "report.md", contentType: "text/markdown", size: 2048 }]));
+    vi.mocked(apiRequest).mockImplementation(async () => new Response("| Check | Result |\n| --- | --- |\n| Typecheck | Passed |"));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    expect(within(files).getByRole("button", { name: "Download report.md" })).toBeInTheDocument();
+    fireEvent.click(within(files).getByRole("button", { name: "report.md" }));
+    const viewer = await screen.findByRole("dialog", { name: "report.md" });
+    expect(await within(viewer).findByRole("cell", { name: "Passed" })).toBeInTheDocument();
+    expect(apiRequest).toHaveBeenCalledWith("/api/chat/attachments/7");
+
+    fireEvent.keyDown(viewer, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "report.md" })).not.toBeInTheDocument());
+    expect(screen.getByRole("complementary", { name: "Task details" })).toBeInTheDocument();
   });
 
   it("deletes the done tasks of the workspace only once confirmed", async () => {

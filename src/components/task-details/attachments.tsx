@@ -3,6 +3,7 @@ import { Download, Paperclip, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button, IconButton } from "@/components/button";
 import { downloadLogged, formatSize } from "@/components/chat-panel";
+import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { DetailField } from "@/components/task-common";
 import type { ChatAttachment, ChatAttachmentId, Task } from "@/lib/bindings";
 import { useAttachToTask, useRemoveTaskAttachment, useTaskAttachments } from "@/lib/queries";
@@ -44,8 +45,9 @@ function open(file: ChatAttachment) {
 }
 
 /**
- * The files attached to the task, such as the outputs of the work on it: each opens in a new
- * tab or downloads, and people attach more or remove one here.
+ * The files attached to the task, such as the outputs of the work on it: a Markdown file opens in
+ * the app's viewer, any other in a new tab or as a download, and people attach more or remove one
+ * here.
  */
 export function TaskAttachments({ task }: { task: Task }) {
   const m = useMessages();
@@ -54,6 +56,7 @@ export function TaskAttachments({ task }: { task: Task }) {
   const remove = useRemoveTaskAttachment(task.id);
   const picker = useRef<HTMLInputElement>(null);
   const [removing, setRemoving] = useState<ChatAttachmentId | null>(null);
+  const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const list = files.data ?? [];
   const failure = attach.error ?? remove.error;
 
@@ -78,7 +81,7 @@ export function TaskAttachments({ task }: { task: Task }) {
               <button
                 type="button"
                 className="flex min-w-0 items-center gap-1.5 text-left text-sm hover:underline"
-                onClick={() => open(file)}
+                onClick={() => (isMarkdown(file) ? setViewing(file) : open(file))}
               >
                 <Paperclip aria-hidden className="size-3.5 shrink-0" />
                 <span className="min-w-0 truncate">{file.name}</span>
@@ -140,6 +143,7 @@ export function TaskAttachments({ task }: { task: Task }) {
           {failure.message}
         </p>
       )}
+      {viewing !== null && <MarkdownAttachmentViewer file={viewing} onClose={() => setViewing(null)} />}
     </DetailField>
   );
 }

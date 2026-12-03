@@ -41,7 +41,16 @@ const body = "text-(length:--text-body-size) leading-(--text-body-leading)";
 const small = "text-(length:--font-size-sm)";
 
 // The extra space above a heading ties it to the text it introduces rather than the text before it.
-const heading = cn(body, "font-semibold text-foreground not-first:mt-1");
+const headingLook = "font-semibold text-foreground not-first:mt-1";
+const heading = cn(body, headingLook);
+
+// Only these images are fetched, and only in a document (see `documentComponents`).
+const webImage = /^https?:/i;
+
+function ImageLink({ src, alt }: { src?: unknown; alt?: string }) {
+  const href = typeof src === "string" ? src : undefined;
+  return <Link href={href}>{alt || href}</Link>;
+}
 
 function Checkbox({ checked }: { checked?: boolean }) {
   const m = useMessages();
@@ -62,7 +71,7 @@ const components: Components = {
   h5: ({ children }) => <h6 className={heading}>{children}</h6>,
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
-  img: ({ src, alt }) => <Link href={typeof src === "string" ? src : undefined}>{alt || src}</Link>,
+  img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-5", className === "contains-task-list" && "list-none pl-0.5")}>{children}</ul>
   ),
@@ -80,8 +89,10 @@ const components: Components = {
       <table className={cn("border-collapse", small)}>{children}</table>
     </div>
   ),
-  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium">{children}</th>,
-  td: ({ children }) => <td className="border px-2 py-1">{children}</td>,
+  // `break-word` rather than the container's `anywhere`: a cell keeps its words whole, so a wide
+  // table scrolls sideways instead of squeezing its columns until words break mid-letter.
+  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{children}</th>,
+  td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{children}</td>,
   hr: () => <hr className="border-border" />,
   // Only `remarkTaskNumbers` makes spans, each holding one task number.
   span: ({ node, children }) => (
@@ -111,17 +122,39 @@ function remarkTaskNumbers() {
   return linkTaskNumbers;
 }
 
+// A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
+// levels stand out as a document's, and its web images show, requested without the app's address
+// as the referrer. Raw HTML stays text here too.
+const documentComponents: Components = {
+  ...components,
+  h1: ({ children }) => (
+    <h3 className={cn("text-(length:--text-heading-2-size) leading-(--text-heading-2-leading)", headingLook)}>{children}</h3>
+  ),
+  h2: ({ children }) => (
+    <h4 className={cn("text-(length:--text-heading-3-size) leading-(--text-heading-3-leading)", headingLook)}>{children}</h4>
+  ),
+  img: ({ src, alt }) =>
+    typeof src === "string" && webImage.test(src) ? (
+      <img src={src} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer" className="inline max-w-full" />
+    ) : (
+      <ImageLink src={src} alt={alt} />
+    ),
+};
+
 /**
- * A task description rendered as GitHub-flavored Markdown. With `onShowTask`, each task number
- * in its text (`#12`) of a task that exists links to that task.
+ * GitHub-flavored Markdown: a task description, note, or message, or with `variant="document"` a
+ * Markdown file read on its own. With `onShowTask`, each task number in its text (`#12`) of a task
+ * that exists links to that task.
  */
 export default function Markdown({
   source,
   className,
+  variant = "text",
   onShowTask,
 }: {
   source: string;
   className?: string;
+  variant?: "text" | "document";
   onShowTask?: (id: TaskId) => void;
 }) {
   // A number in code or a link is resolved too, though never shown as a link: cheaper than parsing twice.
@@ -132,7 +165,7 @@ export default function Markdown({
           and ranges (10~20), and remark-gfm's default strikes everything between two of them. */}
       <ReactMarkdown
         remarkPlugins={[[remarkGfm, { singleTilde: false }], ...(ids.length > 0 ? [remarkTaskNumbers] : [])]}
-        components={components}
+        components={variant === "document" ? documentComponents : components}
       >
         {source}
       </ReactMarkdown>
