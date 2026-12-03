@@ -52,7 +52,7 @@ import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import { cn } from "@/lib/utils";
-import { chatTargetAt, listenForOpenChat, listenForOpenTask } from "@/web/push";
+import { chatTargetAt, listenForNativeOpen, listenForOpenChat, listenForOpenTask } from "@/web/push";
 
 // The review screen loads only when it is first shown.
 const Review = lazy(() => import("@/components/review").then((module) => ({ default: module.Review })));
@@ -200,6 +200,18 @@ export default function App() {
       listenForOpenChat((target) => {
         if (target !== null) setChatTarget(target);
         setChatOpen(true);
+      }),
+    [],
+  );
+  // A tapped notification of the mobile app opens its chat place or its task, also the one that launched the app.
+  useEffect(
+    () =>
+      listenForNativeOpen({
+        openChat: (target) => {
+          if (target !== null) setChatTarget(target);
+          setChatOpen(true);
+        },
+        openTask: showTask,
       }),
     [],
   );

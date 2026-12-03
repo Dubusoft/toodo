@@ -53,7 +53,11 @@ type AppPlugin = Listen<{ appStateChange: { isActive: boolean }; appUrlOpen: { u
 };
 type NetworkPlugin = Listen<{ networkStatusChange: { connected: boolean } }>;
 type BrowserPlugin = { open(options: { url: string }): Promise<void>; close(): Promise<void> };
-type PushPlugin = Listen<{ registration: { value: string }; registrationError: { error: string } }> & {
+type PushPlugin = Listen<{
+  registration: { value: string };
+  registrationError: { error: string };
+  pushNotificationActionPerformed: { notification: { data?: Record<string, unknown> } };
+}> & {
   requestPermissions(): Promise<{ receive: string }>;
   /** Answers without asking; Android below 13 needs no permission and answers `granted`. */
   checkPermissions(): Promise<{ receive: "prompt" | "prompt-with-rationale" | "granted" | "denied" }>;
@@ -170,6 +174,12 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     onNetwork: (cb) =>
       listen(plugin("Network").addListener("networkStatusChange", ({ connected }) => cb(connected))),
     onOpenUrl,
+    onNotificationOpen: (cb) =>
+      listen(
+        plugin("PushNotifications").addListener("pushNotificationActionPerformed", ({ notification }) =>
+          cb(notification.data ?? {}),
+        ),
+      ),
     secureStore: {
       get: async (key) => (await plugin(SECURE_STORAGE_PLUGIN).get({ key })).value,
       set: (key, value) => plugin(SECURE_STORAGE_PLUGIN).set({ key, value }),

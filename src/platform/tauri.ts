@@ -87,6 +87,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     onNetwork: onNetworkEvents,
     // The shell registers the `toodo` scheme and sends each link it is opened with as the `deep-link` event.
     onOpenUrl,
+    // The desktop app gets Web Push, whose clicks come through the service worker.
+    onNotificationOpen: () => () => {},
     secureStore: {
       get: (key) => invoke<string | null>("secure_store_get", { key }),
       set: (key, value) => invoke("secure_store_set", { key, value }),

@@ -33,7 +33,8 @@ public class ToodoMessagingService extends MessagingService {
     public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
         String sealed = remoteMessage.getData().get("e");
         if (sealed != null) {
-            post(opened(sealed));
+            String messageId = remoteMessage.getMessageId();
+            post(opened(sealed), messageId == null ? UUID.randomUUID().toString() : messageId);
         }
         // Keeps the plugin's pushNotificationReceived listeners firing while the web app is alive.
         super.onMessageReceived(remoteMessage);
@@ -52,7 +53,7 @@ public class ToodoMessagingService extends MessagingService {
         }
     }
 
-    private void post(JSONObject message) {
+    private void post(JSONObject message, String messageId) {
         NotificationManagerCompat manager = NotificationManagerCompat.from(this);
         if (!manager.areNotificationsEnabled()) return;
         if (
@@ -69,6 +70,8 @@ public class ToodoMessagingService extends MessagingService {
         String body;
         String tag = null;
         Intent intent = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        // The push plugin reports a tap only when the intent has this key.
+        intent.putExtra("google.message_id", messageId);
         if (message != null) {
             // The same fallbacks as the iOS notification service and the web app's service worker.
             String sentTitle = string(message, "title");

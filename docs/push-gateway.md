@@ -211,8 +211,10 @@ urgent alerts, so no notification is shown until the app's own code opens the en
   replaces the push plugin's `FirebaseMessagingService` through a `tools:node="remove"` manifest entry. It opens `e`
   even when the app process isn't running, because FCM starts the service for high-priority data messages, and posts
   the notification on the channel `toodo`. A notification with the same tag replaces the earlier one. When the
-  envelope can't be opened it posts a generic "Toodo" / "New notification". Tapping a notification opens the app,
-  not the task yet.
+  envelope can't be opened it posts a generic "Toodo" / "New notification". The tap intent carries
+  `google.message_id` and the carried notification keys, so the push plugin reports the tap as
+  `pushNotificationActionPerformed`, also when the tap launched the app, and the web app opens the chat place or task
+  it names (`listenForNativeOpen` in `src/web/push.ts`, the same on iOS).
 - [`PushEnvelope.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushEnvelope.java) opens the
   envelope. X25519 and HKDF come from Tink, since Android below API 31 has no XDH; AES-GCM comes from
   `javax.crypto`. A JVM test vector made with `src/lib/push-gateway/envelope.ts` covers it.

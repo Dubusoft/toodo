@@ -250,6 +250,27 @@ describe("capacitor platform", () => {
     expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
   });
 
+  it("forwards the data of a tapped notification and stops", async () => {
+    let tapped: (event: { notification: { data?: Record<string, unknown> } }) => void = () => {};
+    const remove = vi.fn(async () => {});
+    const PushNotifications = {
+      addListener: vi.fn((_event: string, cb: typeof tapped) => {
+        tapped = cb;
+        return { remove };
+      }),
+    };
+    const opened = vi.fn();
+
+    const stop = createCapacitorPlatform({ Plugins: { PushNotifications } }).onNotificationOpen(opened);
+    tapped({ notification: { data: { channelId: "2", threadId: 5 } } });
+    tapped({ notification: {} });
+    stop();
+
+    expect(PushNotifications.addListener).toHaveBeenCalledWith("pushNotificationActionPerformed", expect.any(Function));
+    expect(opened.mock.calls).toEqual([[{ channelId: "2", threadId: 5 }], [{}]]);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
   it("takes the listener handle the injected plugins return without a promise", async () => {
     const remove = vi.fn(async () => {});
     const App = { addListener: vi.fn(() => ({ remove })) };
