@@ -1370,4 +1370,30 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.listChat).toHaveBeenCalled());
     expect(mocked.listTasks).not.toHaveBeenCalled();
   });
+
+  it("opens at the list of conversations on a narrow screen, with none shown", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.startsWith("(max-width"),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
+    serve([message(3, "agent", "Done", { threadId: 5 })], undefined, [thread(5, "Ship it")]);
+    const onTargetShown = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Chat open onOpenChange={() => {}} onShowTask={() => {}} target={{ list: true }} onTargetShown={onTargetShown} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole("list", { name: "Channels" })).toBeInTheDocument();
+    // jsdom lays nothing out, so a conversation's column measures as hidden, as on a phone.
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByText("Done")).not.toBeInTheDocument();
+    expect(onTargetShown).toHaveBeenCalled();
+  });
 });

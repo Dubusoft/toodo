@@ -144,6 +144,14 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, linked({ prUrl: "http://example.com" }))).status).toBe(400);
   });
 
+  test("a lane may carry its latest report, with a kind, a text, and a time", async () => {
+    const server = await start();
+    const reported = (report: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, report }] });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported({ kind: "blocked", text: "waiting", at: 5 }))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported({ kind: "blocked", text: "waiting" }))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported("waiting"))).status).toBe(400);
+  });
+
   test("a lane may be marked webManual, only as true", async () => {
     const server = await start();
     const marked = (webManual: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, webManual }] });

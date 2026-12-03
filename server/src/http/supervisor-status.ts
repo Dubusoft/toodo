@@ -79,6 +79,9 @@ const isSample = (value: unknown): boolean =>
 const isMachine = (value: unknown): boolean =>
   isObject(value) && isText(value.label) && RUNNER_STATES.has(value.state) && isNullableText(value.version) && isSample(value.sample);
 
+const isReport = (value: unknown): boolean =>
+  value === undefined || (isObject(value) && isText(value.kind) && isText(value.text) && Number.isFinite(value.at));
+
 const isLane = (value: unknown): boolean =>
   isObject(value) &&
   isText(value.key) &&
@@ -88,6 +91,7 @@ const isLane = (value: unknown): boolean =>
   isNullableText(value.model) &&
   Number.isFinite(value.ageMin) &&
   isNullableText(value.progress) &&
+  isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
   isScreen(value.screen);

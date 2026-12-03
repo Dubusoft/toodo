@@ -41,6 +41,7 @@ import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
 import type { AllView } from "@/lib/route";
+import type { Messages } from "@/locales/en";
 
 // The timeline pulls in React Flow, so it loads only when it is first shown.
 const TaskGraph = lazy(() => import("@/components/task-graph").then((module) => ({ default: module.TaskGraph })));
@@ -59,6 +60,49 @@ export type ShownTask = { id: TaskId };
 
 /** The workspace the views are narrowed to and the filter the user set, as `TaskList` keeps them. */
 type ShownFilters = { workspace: WorkspaceId | null; filter: TaskFilter | null };
+
+/** The loaded tasks by ID and the workspaces' names, which task rows read. */
+export function taskContext(tasks: readonly Task[] | undefined, workspaces: readonly Workspace[] | undefined, m: Messages): TaskContext {
+  const byWorkspace = new Map(workspaces?.map((entry) => [entry.id, entry]));
+  return {
+    byId: new Map(tasks?.map((task) => [task.id, task])),
+    workspaceName: (id) => byWorkspace.get(id)?.name ?? m.tasks.workspaceFallback(id),
+  };
+}
+
+/**
+ * The details sheet of `task`, with the lane working on it (on a phone, a page of its own with a
+ * Task tab and a Lane tab); `onSelect` moves to another task, or with null closes it.
+ */
+export function TaskDetails({
+  task,
+  tasks,
+  context,
+  onSelect,
+}: {
+  task: Task;
+  tasks: Task[];
+  context: TaskContext;
+  onSelect: (id: TaskId | null) => void;
+}) {
+  const m = useMessages();
+  return (
+    <Suspense fallback={<p className="text-sm text-muted-foreground">{m.tasks.loadingDetails}</p>}>
+      <TaskDetailsSheet onClose={() => onSelect(null)}>
+        <TaskWithLane key={task.id} task={task.id}>
+          <TaskRow
+            task={task}
+            tasks={tasks}
+            context={context}
+            showWorkspace
+            detailed
+            navigation={{ open: onSelect, canOpen: (id) => context.byId.has(id) }}
+          />
+        </TaskWithLane>
+      </TaskDetailsSheet>
+    </Suspense>
+  );
+}
 
 /** Whether two filter states are the same; a filter the user edits is a new object. */
 function sameFilters(a: ShownFilters, b: ShownFilters): boolean {
@@ -107,11 +151,7 @@ export function TaskList({
   const [filtersOpen, setFiltersOpen] = useState(false);
   // Done tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const [doneShown, setDoneShown] = useState<boolean | null>(null);
-  const byWorkspace = new Map(workspaces.data?.map((entry) => [entry.id, entry]));
-  const context: TaskContext = {
-    byId: new Map(allTasks.data?.map((task) => [task.id, task])),
-    workspaceName: (id) => byWorkspace.get(id)?.name ?? m.tasks.workspaceFallback(id),
-  };
+  const context = taskContext(allTasks.data, workspaces.data, m);
   const tasks =
     workspace === null ? allTasks.data : allTasks.data?.filter((task) => task.workspaceId === workspace.id);
   const showTimeline = workspace === null && view === "timeline";
@@ -404,22 +444,7 @@ export function TaskList({
               )}
             </div>
             )}
-              {detailsOpen && (
-                <Suspense fallback={<p className="text-sm text-muted-foreground">{m.tasks.loadingDetails}</p>}>
-                  <TaskDetailsSheet onClose={() => setDetailId(null)}>
-                    <TaskWithLane key={detailId} task={detailId}>
-                      <TaskRow
-                        task={context.byId.get(detailId)!}
-                        tasks={allTasks.data}
-                        context={context}
-                        showWorkspace
-                        detailed
-                        navigation={{ open: setDetailId, canOpen: (id) => context.byId.has(id) }}
-                      />
-                    </TaskWithLane>
-                  </TaskDetailsSheet>
-                </Suspense>
-              )}
+              {detailsOpen && <TaskDetails task={context.byId.get(detailId)!} tasks={allTasks.data ?? []} context={context} onSelect={setDetailId} />}
             </>
           ) : (
             <ErrorBoundary label="the timeline">

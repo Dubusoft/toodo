@@ -91,6 +91,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
     model: lane.model ?? null,
     ageMin: lane.ageMin,
     progress: lane.progress ?? null,
+    ...(lane.report ? { report: { kind: lane.report.kind, text: lane.report.text, at: lane.report.at } } : {}),
     // A repo guessed from a worktree directory is no owner/name, so it makes no link.
     ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
     ...(lane.webManual ? { webManual: true as const } : {}),

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
+  Bot,
   CalendarRange,
   ChartColumn,
   CircleDot,
@@ -10,6 +11,7 @@ import {
   Layers,
   List,
   Menu,
+  MessageCircleQuestion,
   Moon,
   Plus,
   Search,
@@ -19,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
+import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening, MentionInChannel } from "@/components/chat-panel";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -39,10 +42,11 @@ import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
 import appIcon from "@/web/pwa/icon.svg";
-import { useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
+import { useChatThreads, useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
+import { waitingThreads } from "@/lib/task-chats";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import { cn } from "@/lib/utils";
@@ -68,14 +72,19 @@ export default function App() {
   useLocaleFromSettings();
   // A task to select on the All workspaces timeline, until the timeline shows it.
   const [shownTask, setShownTask] = useState<ShownTask | null>(null);
+  const narrow = useNarrow();
   // An address opened or returned to brings its task out on the timeline, as a shown task does.
-  const [route, navigate] = useRoute((entered) => {
-    if (entered.page === "all" && entered.view === "timeline" && entered.task !== null) {
-      setShownTask({ id: entered.task });
-    }
-  });
+  // A phone opened at the bare address starts on the agents page.
+  const [route, navigate] = useRoute(
+    (entered) => {
+      if (entered.page === "all" && entered.view === "timeline" && entered.task !== null) {
+        setShownTask({ id: entered.task });
+      }
+    },
+    { phone: narrow },
+  );
   const reviewing = route.page === "review";
-  const selectedId: WorkspaceId | "all" = route.page === "workspace" ? route.workspace : "all";
+  const selectedId: WorkspaceId | null = route.page === "workspace" ? route.workspace : null;
   const openPage = (next: Route) => {
     navigate(next);
     setMenuOpen(false);
@@ -139,11 +148,14 @@ export default function App() {
   // or the lane alone without a task.
   const [loneLane, setLoneLane] = useState<string | null>(null);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
+  const showLoneLane = (key: string) => {
+    if (route.page !== "review" && route.task !== null) navigate({ ...route, task: null });
+    setLoneLane(key);
+    setMenuOpen(false);
+  };
   const showLane = (lane: SupervisorLane) => {
     if (lane.task === null) {
-      if (route.page !== "review" && route.task !== null) navigate({ ...route, task: null });
-      setLoneLane(lane.key);
-      setMenuOpen(false);
+      showLoneLane(lane.key);
     } else {
       setLoneLane(null);
       showTask(lane.task as TaskId);
@@ -167,9 +179,14 @@ export default function App() {
     setStickyOpenState(open);
     if (open) setChatOpenState(false);
   };
-  const narrow = useNarrow();
   const serverDown = useServerDown();
   const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() => chatTargetAt(location.search));
+  // The phone header's Needs answer opens the one thread waiting on an answer, or the chat's list of them.
+  const waiting = waitingThreads(useChatThreads({}).data ?? []);
+  const showWaiting = () => {
+    setChatTarget(waiting.length === 1 ? { channel: waiting[0].channelId, thread: waiting[0].id } : { list: true });
+    setChatOpen(true);
+  };
   // A finished task's thread in its details follows the task up in the channel, as in the chat.
   const mentionInChannel = (id: TaskId, channel: ChatChannelId) => {
     setChatTarget({ mention: id, channel });
@@ -186,9 +203,11 @@ export default function App() {
   // The first workspace can be added from the empty main view too, on the server itself.
   const [addingFirst, setAddingFirst] = useState(false);
   const addFirstButton = useRef<HTMLButtonElement>(null);
-  const showingAll = selectedId === "all" && !reviewing;
+  const showingAll = route.page === "all";
+  const showingAgents = route.page === "agents";
   const selected =
     workspaces.data?.find((workspace) => workspace.id === selectedId) ?? workspaces.data?.[0];
+  const showTimeline = () => openPage({ page: "all", view: "timeline", task: null });
 
   const tasks = useTasks();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -216,7 +235,7 @@ export default function App() {
   // A task opens where the user is: in the list or on the timeline of every workspace, else in its workspace.
   const openTask = (task: Task) => {
     if (route.page === "all" && route.view === "timeline") showTask(task.id);
-    else if (route.page === "all") openPage({ ...route, task: task.id });
+    else if (route.page === "all" || route.page === "agents") openPage({ ...route, task: task.id });
     else openPage({ page: "workspace", workspace: task.workspaceId, task: task.id });
   };
   const paletteCommands = (): PaletteCommand[] => {
@@ -337,6 +356,14 @@ export default function App() {
             </ErrorBoundary>
             <nav className="flex flex-col gap-0.5">
               <Button
+                variant={showingAgents ? "secondary" : "ghost"}
+                className="justify-start max-md:min-h-11"
+                label={m.app.agentStatus}
+                icon={<Bot />}
+                aria-pressed={showingAgents}
+                onClick={() => openPage({ page: "agents", task: null })}
+              />
+              <Button
                 variant={reviewing ? "secondary" : "ghost"}
                 className="justify-start max-md:min-h-11"
                 label={m.app.review}
@@ -351,12 +378,12 @@ export default function App() {
                 icon={<Layers />}
                 aria-pressed={showingAll}
                 isDisabled={!workspaces.data?.length}
-                onClick={() => openPage({ page: "all", view: "timeline", task: null })}
+                onClick={showTimeline}
               />
             </nav>
             <ErrorBoundary label="the workspace list">
               <WorkspaceList
-                selectedId={reviewing || showingAll ? null : (selected?.id ?? null)}
+                selectedId={selectedId === null ? null : (selected?.id ?? null)}
                 onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
                 onShowLane={showLane}
                 onSetUpDori={doriConnected === false ? () => openSettings("dori-setup") : undefined}
@@ -379,13 +406,35 @@ export default function App() {
               onClick={() => setMenuOpen(true)}
             />
             <span className="font-semibold tracking-tight">Toodo</span>
+            {waiting.length > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="ml-auto min-h-11"
+                label={m.app.agents.needsAnswerButton(waiting.length)}
+                icon={<MessageCircleQuestion />}
+                onClick={showWaiting}
+              >
+                {m.app.agents.needsAnswer}
+                <span className="tabular-nums">{waiting.length}</span>
+              </Button>
+            )}
           </header>
           <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-6 print:block print:overflow-visible print:p-0">
             <div className="contents print:hidden">
               <InstallBanner />
             </div>
-            <ErrorBoundary label="this view" resetKey={reviewing ? "review" : showingAll ? "all" : selected?.id}>
-              {reviewing ? (
+            <ErrorBoundary label="this view" resetKey={route.page === "workspace" ? selected?.id : route.page}>
+              {route.page === "agents" ? (
+                <AgentStatus
+                  selectedTask={route.task}
+                  onSelectTask={(task) => navigate({ page: "agents", task })}
+                  onOpenLane={showLoneLane}
+                  onOpenChat={() => setChatOpen(true)}
+                  onShowTimeline={showTimeline}
+                  onSetUpDori={() => openSettings("dori-setup")}
+                />
+              ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
                   <Review onShowTask={showTask} />
                 </Suspense>

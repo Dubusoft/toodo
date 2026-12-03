@@ -26,6 +26,11 @@ export type SupervisorLane = {
   readonly ageMin: number;
   /** The lane's last progress line. */
   readonly progress: string | null;
+  /**
+   * The lane's latest `dori report` row: its kind (`progress`, `milestone`, `blocked`, `question`, `done`, ...), its text,
+   * and `at`, the epoch milliseconds it was reported at. Absent when the lane has no report, and from an older supervisor.
+   */
+  readonly report?: { readonly kind: string; readonly text: string; readonly at: number };
   /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
   readonly prUrl?: string;
   /**

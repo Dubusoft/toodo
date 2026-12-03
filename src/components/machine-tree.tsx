@@ -158,6 +158,9 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
   );
 }
 
+/** The line a lane shows under its name: its latest report, else its last progress line. */
+export const laneLine = (lane: Pick<SupervisorLane, "progress" | "report">): string | null => lane.report?.text ?? lane.progress;
+
 /**
  * One lane: its task number and status chip. A working lane shows the chat's typing dots in place
  * of its chip, with its last progress line under it, so it is the one thing in the list that moves
@@ -167,7 +170,8 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
   const t = useMessages().app.machines;
   const working = laneStatus(lane) === "working";
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
-  const title = lane.progress === null ? lane.key : `${lane.key}: ${lane.progress}`;
+  const line = laneLine(lane);
+  const title = line === null ? lane.key : `${lane.key}: ${line}`;
   return (
     <li data-lane={lane.key}>
       <button
@@ -194,8 +198,8 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
           )}
           {!working && <LaneStatusBadge lane={lane} className="shrink-0" />}
         </span>
-        {working && lane.progress !== null && (
-          <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{lane.progress}</span>
+        {working && line !== null && (
+          <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{line}</span>
         )}
       </button>
     </li>

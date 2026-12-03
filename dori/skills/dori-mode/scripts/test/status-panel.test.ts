@@ -113,6 +113,23 @@ test("every open lane comes with its status, only working lanes' screens are rea
   ]);
 });
 
+test("a lane's latest report is sent as kind, text, and epoch milliseconds, and a lane without one sends none", async () => {
+  const report = { id: "ap-3-1:0:1", lane: "ap-3-1", generation: 0, seq: 1, kind: "milestone" as const, text: "tests green", at: AT - 60_000 };
+  const snapshot = await collectPanel(deps({
+    status: async () => ({
+      ...status,
+      lanes: [{ ...status.lanes[0]!, report: { ...report, lane: "ap-1-1" } }, status.lanes[1]!],
+      otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed" as const, report }],
+    }),
+  }), false);
+  expect(snapshot.lanes.map((lane) => [lane.key, lane.report])).toEqual([
+    ["ap-1-1", { kind: "milestone", text: "tests green", at: AT - 60_000 }],
+    ["ap-2-1", undefined],
+    ["ap-3-1", { kind: "milestone", text: "tests green", at: AT - 60_000 }],
+  ]);
+  expect("report" in snapshot.lanes[1]!).toBe(false);
+});
+
 test("only a lane with an owner/name repo links its pull request", async () => {
   const snapshot = await collectPanel(deps({
     status: async () => ({
