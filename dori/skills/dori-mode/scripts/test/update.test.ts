@@ -334,6 +334,35 @@ describe("a release install", () => {
     expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: release v2.0.0..v2.0.1; failed: none");
   });
 
+  test("on the dev channel skips a prerelease whose install.sh is not uploaded yet", async () => {
+    const bundle = join(dir, "bundle");
+    mkdirSync(join(bundle, "bin"), { recursive: true });
+    writeFileSync(join(bundle, "bin", "toodo"), "#!/bin/sh\necho toodo 2.0.1-dev.403\n", { mode: 0o755 });
+    const asset = (state: string) => [{ name: "install.sh", state }];
+    const listing = [
+      { tag_name: "v2.0.1-dev.406", draft: false, assets: [] },
+      { tag_name: "v2.0.1-dev.405", draft: false, assets: asset("starter") },
+      { tag_name: "v2.0.1-dev.404", draft: false, assets: asset("uploaded") },
+      { tag_name: "v2.0.1-dev.403", draft: false, assets: asset("uploaded") },
+    ];
+    const recording: Runner = async (argv, opts) => {
+      if (argv[0] === "npm") return { code: 1, out: "", err: "" };
+      if (argv[0] === "curl" || argv[0] === "bash") {
+        calls.push(argv.join(" "));
+        if (argv.some((a) => a.startsWith("https://api.github.com/"))) return { code: 0, out: JSON.stringify(listing), err: "" };
+        if (argv[0] === "curl") writeFileSync(argv[argv.indexOf("-o") + 1]!, "#!/usr/bin/env bash\n");
+        return { code: 0, out: "", err: "" };
+      }
+      return run(argv, opts);
+    };
+    const dev = () => updateInstall({ run: recording, sleep: async () => undefined, log: (l) => lines.push(l) },
+      { packageDir: pkg, branch: "dev", force: false, release: { bundle, releases: RELEASES } });
+    expect(await dev()).toBe(0);
+    expect(calls).toContainEqual(expect.stringMatching(/\/releases\/download\/v2\.0\.1-dev\.404\/install\.sh$/));
+    expect(calls.some((c) => /dev\.(405|406)/.test(c.replace("https://api.github.com", "")))).toBe(false);
+    expect(lines).toContain("UPDATED release v2.0.1-dev.403 -> v2.0.1-dev.404");
+  });
+
   test("installed from npm, updates through npm to its dist-tag and runs that version's toodo init", async () => {
     expect(await releaseUpdate("2.0.1-dev.290", "2.0.1-dev.292", "dev", "2.0.1-dev.290")).toBe(0);
     expect(calls).toEqual([

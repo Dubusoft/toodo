@@ -245,7 +245,7 @@ type UpdateSteps = {
   readonly failed: string[];
 };
 
-/** The newest release tag (`main`) or prerelease tag too (`dev`) of `releases`, or undefined when none is found. */
+/** The newest release tag (`main`) or prerelease tag too (`dev`, skipping one whose install.sh is not uploaded yet: it is still being published) of `releases`, or undefined when none is found. */
 const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev"): Promise<string | undefined> => {
   const tag = /^v\d+\.\d+\.\d+(-dev\.\d+)?$/;
   if (branch === "main") {
@@ -258,8 +258,13 @@ const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev
   if (!repo) return undefined;
   const r = await d.run(["curl", "-fsSL", "--retry", "3", `https://api.github.com/repos/${repo}/releases?per_page=30`], { timeoutMs: 60_000 });
   if (r.code !== 0) return undefined;
-  const list = JSON.parse(r.out) as readonly { readonly tag_name?: string; readonly draft?: boolean }[];
-  return list.find((release) => !release.draft && release.tag_name !== undefined && tag.test(release.tag_name))?.tag_name;
+  const list = JSON.parse(r.out) as readonly {
+    readonly tag_name?: string;
+    readonly draft?: boolean;
+    readonly assets?: readonly { readonly name?: string; readonly state?: string }[];
+  }[];
+  return list.find((release) => !release.draft && release.tag_name !== undefined && tag.test(release.tag_name)
+    && release.assets?.some((asset) => asset.name === "install.sh" && asset.state === "uploaded"))?.tag_name;
 };
 
 /** What a release update does from the new source once the bundle is current: the refreshes, config.json, the runners. */

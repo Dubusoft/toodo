@@ -8,7 +8,8 @@ name: npm
 #
 # Two channels:
 # - dev: every push to dev publishes a prerelease "<next patch>-dev.<run number>": the
-#   GitHub prerelease v<version> and the npm dist-tag "dev" (npm install -g @dubusoft/toodo@dev).
+#   GitHub prerelease v<version> (a draft until every asset is uploaded) and then the npm
+#   dist-tag "dev" (npm install -g @dubusoft/toodo@dev).
 #   The dev prereleases before the newest 10 are deleted; the v1.x ones stay, since 1.x
 #   installs migrate their database through the last of them.
 # - latest: a run of this workflow on main with dist-tag latest (the Release workflow starts
@@ -200,11 +201,11 @@ jobs:
             if [ "$DIST_TAG" = latest ]; then
               notes=docs/releases/$tag.md
               [ -f "$notes" ] || notes=$(mktemp)
-              # A draft has no tag yet and is not the latest release, so nothing installs
-              # from it before every asset is there.
+              # A draft (both channels start as one) has no tag yet and is not listed as
+              # published, so nothing installs from it before every asset is there.
               gh release create "$tag" --draft --title "Toodo $tag" --target "$GITHUB_SHA" --notes-file "$notes"
             else
-              gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+              gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" \
                 --title "Toodo $tag" --notes "Prerelease of the dev branch at $GITHUB_SHA."
             fi
           fi
@@ -220,6 +221,8 @@ jobs:
           done
           if [ "$DIST_TAG" = latest ]; then
             gh release edit "$tag" --draft=false --latest
+          else
+            gh release edit "$tag" --draft=false
           fi
 
       - name: Delete older dev prereleases
