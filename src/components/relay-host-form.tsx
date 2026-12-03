@@ -135,13 +135,14 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
 
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
- * the demo to someone who has no host. The native shells (desktop and mobile) also offer the toodo.dev sign-in, which
- * opens the account's primary machine.
+ * the demo to someone who has no host. The native shells (desktop and mobile) lead with the toodo.dev sign-in, which
+ * opens the account's primary machine, and keep the link as the other way in.
  */
 export function RelayHostForm() {
   const m = useMessages();
   const t = m.settings.serverAccess;
   const server = platform.server;
+  const signInInBrowser = accountSignInInBrowser();
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
 
@@ -161,7 +162,19 @@ export function RelayHostForm() {
       <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-sm flex-col gap-3 rounded-lg border p-5">
         <h1 className="text-lg font-semibold">{t.title}</h1>
         {server !== null && <LocalServerSignIn server={server} />}
-        {accountSignInInBrowser() && <BrowserAccountSignIn hostId={null} />}
+        {signInInBrowser && (
+          <>
+            <div className="flex flex-col gap-2">
+              <p className="text-sm text-muted-foreground">{t.accountHint}</p>
+              <BrowserAccountSignIn hostId={null} />
+            </div>
+            <p className="flex items-center gap-3 text-xs text-muted-foreground">
+              <span aria-hidden className="h-px flex-1 bg-border" />
+              {t.relayHostOr}
+              <span aria-hidden className="h-px flex-1 bg-border" />
+            </p>
+          </>
+        )}
         <p className="text-sm text-muted-foreground">{t.relayHostIntro}</p>
         <TextInput
           label={t.relayHost}
@@ -177,7 +190,12 @@ export function RelayHostForm() {
             {t.relayHostInvalid}
           </p>
         )}
-        <Button type="submit" variant="primary" label={t.relayHostOpen} isDisabled={!value.trim()} />
+        <Button
+          type="submit"
+          variant={signInInBrowser ? "secondary" : "primary"}
+          label={t.relayHostOpen}
+          isDisabled={!value.trim()}
+        />
       </form>
       <section aria-label={m.demo.region} className="break-words-keep flex w-full max-w-sm flex-col gap-2 px-5">
         <p className="text-sm text-muted-foreground">{m.demo.tryDemoIntro}</p>
