@@ -1,7 +1,7 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
 import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { AccountSessionReply, ConnectApproveReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
-import { grantLink, issueLinkCode, nativeOpenPath, redeemGrant, takeLinkCode } from "./account-links.ts";
+import { grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, redeemGrant, takeLinkCode } from "./account-links.ts";
 import { account, deleteAccount, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
 import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
@@ -29,7 +29,8 @@ type Env = OAuthConfig & {
  * With `native=1`, the desktop app's sign-in in the system browser, the machine opens in the app instead: the answer
  * is its deep link `toodo://open#host=<hostId>&grant=<grant>`, the relay link's hash under the app's scheme. A browser
  * not signed in carries the request through the sign-in as the account page's `next`, so the sign-in comes back here
- * and ends at the same deep link. The fallbacks to the account page stay as they are.
+ * and ends at the same deep link. When the account has no such machine online, the app is still where the sign-in
+ * ends: `toodo://open#error=machine` brings it back to say so, where the web keeps its account page fallbacks.
  */
 async function openHost(store: Store, handles: Handles, request: Request, env: Env): Promise<Response> {
   const query = new URL(request.url).searchParams;
@@ -43,9 +44,9 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
     const next = native ? nativeOpenPath(host) : null;
     return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin${next === null ? "" : `&next=${encodeURIComponent(next)}`}`);
   }
-  const link = host === null
-    ? await handles.home(user.id, native) ?? `${env.SERVICE_ORIGIN}/account/`
-    : await grantLink(store, user.id, host, native) ?? `${env.SERVICE_ORIGIN}/account/?error=machine`;
+  const opened = host === null ? await handles.home(user.id, native) : await grantLink(store, user.id, host, native);
+  const link = opened
+    ?? (native ? nativeNoMachine : host === null ? `${env.SERVICE_ORIGIN}/account/` : `${env.SERVICE_ORIGIN}/account/?error=machine`);
   return seeOther(link, await renew(store, request));
 }
 

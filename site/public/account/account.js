@@ -208,6 +208,13 @@ async function load() {
     location.replace(connect.href);
     return;
   }
+  // The app's open link a sign-in was to go back to (the Worker checks it again): a browser already signed in goes on
+  // to it now, so the app is opened instead of this page.
+  const next = query.get("next");
+  if (account && !refusal && next?.startsWith("/api/v1/account/open?")) {
+    location.replace(next);
+    return;
+  }
   show();
 }
 

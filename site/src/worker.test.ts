@@ -743,7 +743,10 @@ test("a native open lands in the desktop app through its deep link, after a sign
   const grant = new URLSearchParams(location.slice(location.indexOf("#") + 1)).get("grant");
   expect((await f.post("/relay/grant", { grant }, auth)).status).toBe(200);
   expect(await open("?native=1", cookie)).toMatch(nativeLink(hostA));
-  expect(await open(`?host=${hostB}&native=1`, cookie)).toBe(`${origin}/account/?error=machine`);
+  // With no such machine online the app is still where the sign-in ends, told why it opened nothing.
+  expect(await open(`?host=${hostB}&native=1`, cookie)).toBe("toodo://open#error=machine");
+  expect(await open(`?host=${hostB}`, cookie)).toBe(`${origin}/account/?error=machine`);
+  expect(await open("?native=1", await f.signUp("newcomer"))).toBe("toodo://open#error=machine");
   expect(await open(`?host=${hostA}`, cookie)).toMatch(appLink(hostA));
 
   // Signed out, the request rides through the sign-in as `next` and the sign-in comes back to it.
