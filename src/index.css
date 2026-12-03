@@ -40,8 +40,10 @@
 
 /*
  * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a
- * pointer that hovers, while the row is neither hovered nor holds focus nor an open menu. Its
- * buttons then take no room, and showing them moves nothing else in the row.
+ * pointer that hovers, while the row is neither hovered nor holds focus nor an open menu (its
+ * trigger, `aria-haspopup="menu"`, is expanded; the row's collapse toggle is expanded most of
+ * the time and says nothing about a menu). Its buttons then take no room, and showing them moves
+ * nothing else in the row.
  */
 /*
  * A window too short to spare room for fixed rows, such as a phone held sideways. The sidebar
@@ -52,7 +54,7 @@
 
 @custom-variant machine-idle {
     @media (width >= 48rem) and (hover: hover) {
-        :where(.group\/machine:not(:hover, :focus-within, :has([aria-expanded="true"]))) & {
+        :where(.group\/machine:not(:hover, :focus-within, :has([aria-haspopup="menu"][aria-expanded="true"]))) & {
             @slot;
         }
     }
