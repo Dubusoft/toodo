@@ -5,9 +5,9 @@ export type TaskChat = { task: Task; thread: ChatThread | null };
 
 /** The tasks the chat lists under its default room. */
 export type TaskChats = {
-  /** Tasks waiting for a person: in review (unless only the supervisor's merge is awaited), or with their thread waiting on an answer (a decision or request). */
+  /** Tasks waiting for a person: in review (unless Dori's supervisor is still due to close it by itself), or with their thread waiting on an answer (a decision or request). */
   needsAnswer: TaskChat[];
-  /** Tasks that wait for nobody: in progress with a lane, or in review awaiting the supervisor's automatic merge. */
+  /** Tasks that wait for nobody: in progress with a lane, or in review with a lane that the supervisor is still due to close (merge, complete, or conclude) by itself. */
   inProgress: TaskChat[];
 };
 
@@ -27,20 +27,38 @@ export function laneOf(task: Task): string | null {
   return ref === undefined ? null : ref.slice("lane:".length);
 }
 
-/** Seconds after a task's move to review that the supervisor's merge may take before it counts as stalled. */
-export const mergeStalledAfterSeconds = 30 * 60;
+/**
+ * Seconds after a lane's task moved to review that the supervisor may take to merge its PR before
+ * it counts as stalled: Dori waits up to 60 minutes for the merge (mergeWaitMaxMin), plus 15
+ * minutes of slack (mergeStallMin).
+ */
+export const mergeStalledAfterSeconds = 75 * 60;
 
 /**
- * Whether `task` only waits for the supervisor to merge it: it is in review, a lane worked on it,
- * and it has the lane's PR (a `pr:` ref), which the supervisor follows through CI and merges, so
- * nothing is left for a person to do. Once the merge has taken longer than
- * `mergeStalledAfterSeconds` since the task moved to review, it counts as stalled and the task
- * needs a person again.
+ * Seconds after a lane's task without a PR moved to review that the supervisor may take to complete
+ * or conclude it from the lane's report before it counts as stalled: Dori closes it about 5
+ * minutes after the claim (closeAfterMin), plus 10 minutes of slack.
  */
-export function awaitsMerge(task: Task, now: Timestamp): boolean {
+export const closeStalledAfterSeconds = 15 * 60;
+
+/** Whether `task` has a pull request, from its `pr:<url>` ref. */
+export function hasPullRequest(task: Task): boolean {
+  return task.refs.some((ref) => ref.startsWith("pr:") && ref.length > "pr:".length);
+}
+
+/**
+ * Whether `task` only waits for Dori's supervisor to close it by itself: it is in review and a
+ * lane worked on it, so the supervisor merges the lane's PR once CI passes, or completes or
+ * concludes a lane without a PR from its report, and nothing is left for a person to do. Once that
+ * has taken longer than `mergeStalledAfterSeconds` (with a PR) or `closeStalledAfterSeconds`
+ * (without one) since the task moved to review, it counts as stalled and the task needs a person
+ * again.
+ */
+export function awaitsSupervisor(task: Task, now: Timestamp): boolean {
   if (task.status !== "in_review" || laneOf(task) === null) return false;
-  if (!task.refs.some((ref) => ref.startsWith("pr:") && ref.length > "pr:".length)) return false;
-  return now - (task.milestones.lastReviewAt ?? task.milestones.reviewAt ?? 0) <= mergeStalledAfterSeconds;
+  const reviewedAt = task.milestones.lastReviewAt ?? task.milestones.reviewAt;
+  if (reviewedAt === null || reviewedAt === undefined) return false;
+  return now - reviewedAt <= (hasPullRequest(task) ? mergeStalledAfterSeconds : closeStalledAfterSeconds);
 }
 
 /** When `task` last changed: its latest status change or note. */
@@ -60,7 +78,7 @@ function byActivity(a: TaskChat, b: TaskChat): number {
 
 /**
  * The tasks the chat lists with their threads: those that need an answer, and the
- * in-progress ones a lane works on, plus in-review ones only awaiting the supervisor's merge.
+ * in-progress ones a lane works on, plus in-review lane ones the supervisor is still due to close.
  * Finished tasks, and the others (planned, paused, waiting, or in progress without a lane),
  * are left to their details.
  */
@@ -76,7 +94,7 @@ export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[]
     if (chat.thread !== null && awaitsAnswer(chat.thread)) {
       chats.needsAnswer.push(chat);
     } else if (task.status === "in_review") {
-      (awaitsMerge(task, now) ? chats.inProgress : chats.needsAnswer).push(chat);
+      (awaitsSupervisor(task, now) ? chats.inProgress : chats.needsAnswer).push(chat);
     } else if (task.status === "in_progress" && laneOf(task) !== null) {
       chats.inProgress.push(chat);
     }

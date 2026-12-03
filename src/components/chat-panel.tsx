@@ -117,7 +117,7 @@ import {
   useUpdateChatChannel,
   useUpdateChatThread,
 } from "@/lib/queries";
-import { awaitsAnswer, awaitsMerge, taskChats, waitingThreads, type TaskChat, type TaskChats } from "@/lib/task-chats";
+import { awaitsAnswer, awaitsSupervisor, hasPullRequest, taskChats, waitingThreads, type TaskChat, type TaskChats } from "@/lib/task-chats";
 import { fill, useI18n, useMessages, type Locale } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
 import { cn } from "@/lib/utils";
@@ -1406,8 +1406,8 @@ function PlaceButton({
 function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boolean; onOpen: () => void }) {
   const m = useMessages();
   const { task, thread } = chat;
-  const mergeAwaited = task.status === "in_review" && (thread === null || !awaitsAnswer(thread)) && awaitsMerge(task, Date.now() / 1000);
-  const status = thread?.lastMessage ?? (task.status === "in_review" && !mergeAwaited ? m.chat.inReview : "");
+  const supervisorAwaited = task.status === "in_review" && (thread === null || !awaitsAnswer(thread)) && awaitsSupervisor(task, Date.now() / 1000);
+  const status = thread?.lastMessage ?? (task.status === "in_review" && !supervisorAwaited ? m.chat.inReview : "");
   return (
     <li>
       <PlaceButton
@@ -1425,7 +1425,11 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
             <span data-place-title className="min-w-0 truncate">
               {task.title}
             </span>
-            {mergeAwaited && <span className="shrink-0 text-xs font-normal text-muted-foreground">{m.chat.awaitingMerge}</span>}
+            {supervisorAwaited && (
+              <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                {hasPullRequest(task) ? m.chat.awaitingMerge : m.chat.awaitingCompletion}
+              </span>
+            )}
           </span>
           {status !== "" && <span className="truncate text-xs font-normal text-muted-foreground">{status}</span>}
         </span>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatThread, Task, TaskStatus } from "@/lib/bindings";
-import { laneOf, mergeStalledAfterSeconds, taskChats as listTaskChats } from "@/lib/task-chats";
+import { closeStalledAfterSeconds, laneOf, mergeStalledAfterSeconds, taskChats as listTaskChats } from "@/lib/task-chats";
 
 function task(id: number, status: TaskStatus, refs: string[] = [], overrides: Partial<Task> = {}): Task {
   return { id, title: `Task ${id}`, status, refs, timeline: [], notes: [], ...overrides } as unknown as Task;
@@ -91,32 +91,40 @@ describe("taskChats", () => {
   });
 });
 
-describe("taskChats awaiting merge", () => {
-  const lane = ["lane:a-1", "pr:https://example.test/pr/1"];
+describe("taskChats awaiting the supervisor", () => {
+  const prLane = ["lane:a-1", "pr:https://example.test/pr/1"];
+  const reportLane = ["lane:a-1"];
 
-  it("lists an in-review lane task with a PR as in progress while the merge is within the threshold", () => {
-    const tasks = [task(1, "in_review", lane, reviewedAt(now - mergeStalledAfterSeconds))];
-    expect(ids(taskChats(tasks, []))).toEqual({ needsAnswer: [], inProgress: [[1, null]] });
+  it("lists an in-review lane task with a PR as in progress within the merge threshold, and as needing an answer after it", () => {
+    const within = task(1, "in_review", prLane, reviewedAt(now - mergeStalledAfterSeconds));
+    const stalled = task(2, "in_review", prLane, reviewedAt(now - mergeStalledAfterSeconds - 1));
+    expect(ids(taskChats([within, stalled], []))).toEqual({ needsAnswer: [[2, null]], inProgress: [[1, null]] });
   });
 
-  it("falls back to the first review time, and lists it as needing an answer once the merge is stalled", () => {
-    const fresh = task(1, "in_review", lane, reviewedAt(null, now - 60));
-    const stalled = task(2, "in_review", lane, reviewedAt(now - mergeStalledAfterSeconds - 1));
-    expect(ids(taskChats([fresh, stalled], []))).toEqual({ needsAnswer: [[2, null]], inProgress: [[1, null]] });
+  it("lists an in-review lane task without a PR as in progress within the close threshold, and as needing an answer after it", () => {
+    const within = task(1, "in_review", reportLane, reviewedAt(now - closeStalledAfterSeconds));
+    const stalled = task(2, "in_review", reportLane, reviewedAt(now - closeStalledAfterSeconds - 1));
+    expect(ids(taskChats([within, stalled], []))).toEqual({ needsAnswer: [[2, null]], inProgress: [[1, null]] });
   });
 
-  it("lists an in-review task without a lane or a PR as needing an answer", () => {
+  it("falls back to the first review time when there is no later one", () => {
+    const fresh = task(1, "in_review", prLane, reviewedAt(null, now - 60));
+    expect(ids(taskChats([fresh], []))).toEqual({ needsAnswer: [], inProgress: [[1, null]] });
+  });
+
+  it("lists an in-review task without a lane, an empty PR ref, or any review time as needing an answer", () => {
     const tasks = [
       task(1, "in_review", ["pr:https://example.test/pr/1"], reviewedAt(now)),
-      task(2, "in_review", ["lane:a-1"], reviewedAt(now)),
-      task(3, "in_review", ["lane:a-1", "pr:"], reviewedAt(now)),
+      task(2, "in_review", ["lane:a-1", "pr:"], reviewedAt(now - closeStalledAfterSeconds - 1)),
+      task(3, "in_review", prLane, reviewedAt(null, null)),
+      task(4, "in_review", reportLane, reviewedAt(null, null)),
     ];
-    expect(ids(taskChats(tasks, [])).needsAnswer.map(([id]) => id).sort()).toEqual([1, 2, 3]);
+    expect(ids(taskChats(tasks, [])).needsAnswer.map(([id]) => id).sort()).toEqual([1, 2, 3, 4]);
     expect(ids(taskChats(tasks, [])).inProgress).toEqual([]);
   });
 
-  it("lists an awaiting-merge task whose thread waits on an answer as needing an answer", () => {
-    const tasks = [task(1, "in_review", lane, reviewedAt(now))];
+  it("lists a fresh in-review lane task whose thread waits on an answer as needing an answer", () => {
+    const tasks = [task(1, "in_review", prLane, reviewedAt(now))];
     const threads = [thread(5, 1, { awaitingAt: 5 })];
     expect(ids(taskChats(tasks, threads))).toEqual({ needsAnswer: [[1, 5]], inProgress: [] });
   });
