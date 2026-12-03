@@ -56,15 +56,6 @@ test("Task IDs are not reused after deletion", () => {
   expect(second.id).toBeGreaterThan(first.id);
 });
 
-test("Corrupt stored values are reported as errors", () => {
-  const storage = memoryStorage();
-  const { id } = storage.createTask(newTask(workspace(storage), "A"));
-  storage.db.run("UPDATE tasks SET refs = '[123]' WHERE id = ?1", [id]);
-  expectFailure(() => storage.getTask(id), {
-    kind: "invalid_data", reason: `task ${id} has refs that are not a JSON array of strings: [123]`,
-  });
-});
-
 test("A linked issue is stored with the task until it is unlinked", () => {
   const storage = memoryStorage();
   const task = storage.createTask(newTask(workspace(storage), "Fix login"));

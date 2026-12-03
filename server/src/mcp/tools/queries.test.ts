@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { taskId } from "../../domain/model.ts";
 import { workspace } from "../../storage/storage-fixtures.ts";
 import { addNote } from "./edits.ts";
-import { addRelated, listTasks, removeRelated, searchTasks, taskDetails } from "./queries.ts";
+import { addRelated, currentTask, listTasks, removeRelated, searchTasks, taskDetails } from "./queries.ts";
 import * as R from "./requests.ts";
 import { createTaskIn, storageWithWorkspace, toolFailure } from "./tool-fixtures.ts";
 
@@ -134,6 +134,34 @@ test("A search limit of zero returns no tasks", () => {
 
   expect(limited(0)).toHaveLength(0);
   expect(limited(null)).toHaveLength(1);
+});
+
+test("current_task finds the one live task naming a ref and rejects none or several", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const login = create("Login");
+  const fix = create("Login fix");
+  const archived = create("Old login");
+  storage.setTaskRefs(taskId(login.id), ["lane:login", "pr:7", "lane:login"]);
+  storage.setTaskRefs(taskId(fix.id), ["pr:7"]);
+  storage.setTaskRefs(taskId(archived.id), ["lane:old", "pr:7"]);
+  storage.archiveTask(taskId(archived.id));
+  const other = workspace(storage, "Other");
+  const shelved = createTaskIn(storage, other.id)("Shelved");
+  storage.setTaskRefs(taskId(shelved.id), ["lane:shelved"]);
+  storage.archiveWorkspace(other.id);
+  const current = (ref: string) => currentTask(storage, R.currentTask({ ref }));
+
+  expect(current(" lane:login ")).toMatchObject({ id: login.id, refs: ["lane:login", "pr:7", "lane:login"] });
+  const none = toolFailure(() => current("lane:missing"));
+  expect(none.message).toBe("ref \"lane:missing\" matches 0 tasks (); call get_task with the intended id, or current_task with a unique ref");
+  const several = toolFailure(() => current("pr:7"));
+  expect(several.kind).toBe(none.kind);
+  expect(several.message).toBe(`ref "pr:7" matches 2 tasks (${login.id}, ${fix.id}); call get_task with the intended id, or current_task with a unique ref`);
+  // Archived tasks and the tasks of archived workspaces are left out, as listAllTasks does.
+  expect(toolFailure(() => current("lane:old")).message).toContain("matches 0 tasks ()");
+  expect(toolFailure(() => current("lane:shelved")).message).toContain("matches 0 tasks ()");
+  expect(toolFailure(() => currentTask(storage, R.currentTask({ ref: " " }))).kind).toBe("invalidInput");
 });
 
 test("Search leaves out archived tasks and tasks of archived workspaces", () => {

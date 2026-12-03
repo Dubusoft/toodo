@@ -553,6 +553,54 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 72 moves the refs of a version 71 database into task_refs in their order", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 15));
+    expect(schemaVersion(old)).toBe(71);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'Toodo')");
+    old.run(`INSERT INTO tasks (id, workspace_id, type, title, status, refs) VALUES
+      (1, 1, 'feat', 'Login', 'in_progress', '["lane:login","pr:https://example.com/pull/7","branch:login","lane:login"]'),
+      (2, 1, 'feat', 'Unnamed', 'planned', '[]'),
+      (3, 1, 'fix', 'Login fix', 'planned', '["pr:https://example.com/pull/7"]')`);
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT task_id, position, ref FROM task_refs ORDER BY task_id, position").all()).toEqual([
+        { task_id: 1, position: 0, ref: "lane:login" },
+        { task_id: 1, position: 1, ref: "pr:https://example.com/pull/7" },
+        { task_id: 1, position: 2, ref: "branch:login" },
+        { task_id: 1, position: 3, ref: "lane:login" },
+        { task_id: 3, position: 0, ref: "pr:https://example.com/pull/7" },
+      ]);
+      expect(db.query("SELECT name FROM pragma_table_info('tasks') WHERE name = 'refs'").all()).toEqual([]);
+      expect(db.query("SELECT DISTINCT task_id FROM task_refs WHERE ref = 'pr:https://example.com/pull/7' ORDER BY task_id").all())
+        .toEqual([{ task_id: 1 }, { task_id: 3 }]);
+
+      // The search index reads the refs from the new rows and follows their changes.
+      expect(db.query("SELECT rowid, branch FROM task_search ORDER BY rowid").all()).toEqual([
+        { rowid: 1, branch: "lane:login pr:https://example.com/pull/7 branch:login lane:login" },
+        { rowid: 2, branch: "" },
+        { rowid: 3, branch: "pr:https://example.com/pull/7" },
+      ]);
+      db.run("INSERT INTO task_refs (task_id, position, ref) VALUES (2, 0, 'lane:signup')");
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'signup'").all()).toEqual([{ rowid: 2 }]);
+      db.run("UPDATE task_refs SET ref = 'lane:register' WHERE task_id = 2");
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'signup'").all()).toEqual([]);
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'register'").all()).toEqual([{ rowid: 2 }]);
+      db.run("DELETE FROM task_refs WHERE task_id = 1");
+      expect(db.query("SELECT branch FROM task_search WHERE rowid = 1").get()).toEqual({ branch: "" });
+      db.run("UPDATE tasks SET title = 'Sign in' WHERE id = 1");
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'sign'").all()).toEqual([{ rowid: 1 }]);
+      db.run("DELETE FROM tasks WHERE id = 3");
+      expect(db.query("SELECT count(*) AS n FROM task_refs WHERE task_id = 3").get()).toEqual({ n: 0 });
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

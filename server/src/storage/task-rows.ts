@@ -9,7 +9,7 @@ import { StorageError } from "./errors.ts";
 
 export const TASK_SELECT = `SELECT t.id, t.workspace_id, t.type, t.title, t.description,
   t.status, t.completion_note, t.resolution, t.issue_number, t.issue_url, t.estimate_unit,
-  t.estimate_amount, t.due_date, t.refs, t.wait_until, t.wait_status, t.autopilot_at
+  t.estimate_amount, t.due_date, t.wait_until, t.wait_status, t.autopilot_at
   FROM tasks t JOIN workspaces w ON w.id = t.workspace_id`;
 
 export type TaskRow = {
@@ -26,7 +26,6 @@ export type TaskRow = {
   readonly estimate_unit: string | null;
   readonly estimate_amount: number | null;
   readonly due_date: string | null;
-  readonly refs: string;
   readonly wait_until: number | null;
   readonly wait_status: string | null;
   readonly autopilot_at: number | null;
@@ -69,31 +68,16 @@ function parseEstimate(unit: string | null, amount: number | null): Estimate | n
   return planValue(() => Estimate.of(parsed, amount));
 }
 
-function parseRefs(row: TaskRow): string[] {
-  const error = () => invalidData(`task ${row.id} has refs that are not a JSON array of strings: ${row.refs}`);
-  let refs: unknown;
-  try {
-    refs = JSON.parse(row.refs);
-  } catch (cause) {
-    if (cause instanceof SyntaxError) throw error();
-    throw cause;
-  }
-  if (!Array.isArray(refs) || !refs.every((ref): ref is string => typeof ref === "string" && ref.isWellFormed())) {
-    throw error();
-  }
-  return refs;
-}
-
 type TaskDetails = {
   readonly dependsOn: readonly TaskId[];
   readonly timeline: readonly TaskEvent[];
   readonly notes: readonly TaskNote[];
   readonly criteria: readonly Criterion[];
   readonly labels: readonly string[];
+  readonly refs: readonly string[];
 };
 
 export function taskFromRow(row: TaskRow, details: TaskDetails): Task {
-  const refs = parseRefs(row);
   const { wait_until: until, wait_status: status, due_date: due } = row;
   if ((until === null) !== (status === null)) {
     throw invalidData(`task ${row.id} has only one of wait_until and wait_status`);
@@ -110,6 +94,6 @@ export function taskFromRow(row: TaskRow, details: TaskDetails): Task {
     issue: row.issue_number === null ? null : { number: row.issue_number, url: row.issue_url ?? "" },
     estimate: parseEstimate(row.estimate_unit, row.estimate_amount),
     dueDate: due === null ? null : planValue(() => DueDate.parse(due)),
-    refs, wait, autopilotAt: row.autopilot_at,
+    refs: [...details.refs], wait, autopilotAt: row.autopilot_at,
   };
 }

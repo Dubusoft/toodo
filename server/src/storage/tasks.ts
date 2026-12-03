@@ -67,7 +67,9 @@ function writeLabels(db: Database, id: TaskId, labels: readonly string[]): void 
 }
 
 export function writeRefs(db: Database, id: TaskId, refs: readonly string[]): void {
-  db.run("UPDATE tasks SET refs = ?2 WHERE id = ?1", [id, JSON.stringify(refs)]);
+  db.run("DELETE FROM task_refs WHERE task_id = ?1", [id]);
+  const insert = db.query("INSERT INTO task_refs (task_id, position, ref) VALUES (?1, ?2, ?3)");
+  refs.forEach((ref, position) => insert.run(id, position, ref));
 }
 
 export function createTasks(storage: Storage, plan: readonly NewPlanTask[]): Task[] {

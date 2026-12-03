@@ -144,6 +144,18 @@ test("into an empty database tasks keep their numbers", () => {
   ]);
 });
 
+function refsOf(db: Database, task: number): string[] {
+  return db
+    .query<{ ref: string }, [number]>("SELECT ref FROM task_refs WHERE task_id = ? ORDER BY position")
+    .all(task)
+    .map((row) => row.ref);
+}
+
+function setRefs(db: Database, task: number, refs: readonly string[]): void {
+  refs.forEach((ref, position) =>
+    db.run("INSERT INTO task_refs (task_id, position, ref) VALUES (?, ?, ?)", [task, position, ref]));
+}
+
 test("shipped-with refs point at the imported task", () => {
   const server = openMemoryDatabase();
   const workspace = insertWorkspace(server, "Existing");
@@ -157,15 +169,13 @@ test("shipped-with refs point at the imported task", () => {
       const id = insertWorkspace(other, "site");
       insertTask(other, id, "Shipped");
       const concluded = insertTask(other, id, "Concluded");
-      other.run("UPDATE tasks SET refs = '[\"task:1\"]' WHERE id = ?", [concluded]);
+      setRefs(other, concluded, ["task:1"]);
     }),
   );
 
   expect(summary.taskIdOffset).toBe(2);
-  expect(server.query("SELECT title, refs FROM tasks WHERE id IN (3, 4) ORDER BY id").all()).toEqual([
-    { title: "Shipped", refs: "[]" },
-    { title: "Concluded", refs: '["task:3"]' },
-  ]);
+  expect(refsOf(server, 3)).toEqual([]);
+  expect(refsOf(server, 4)).toEqual(["task:3"]);
 });
 
 test("task refs to tasks missing from the import are dropped and others kept", () => {
@@ -180,15 +190,12 @@ test("task refs to tasks missing from the import are dropped and others kept", (
       const kept = insertTask(other, workspace, "Kept");
       const refers = insertTask(other, workspace, "Refers");
       const refs = ["lane:refers", "pr:https://example.com/pull/1", "task:draft", `task:${kept}`, `task:${gone}`];
-      other.run("UPDATE tasks SET refs = ? WHERE id = ?", [JSON.stringify(refs), refers]);
+      setRefs(other, refers, refs);
       other.run("DELETE FROM tasks WHERE id = ?", [gone]);
     }),
   );
 
-  expect(server.query("SELECT title, refs FROM tasks WHERE id = 4").get()).toEqual({
-    title: "Refers",
-    refs: '["lane:refers","pr:https://example.com/pull/1","task:draft","task:3"]',
-  });
+  expect(refsOf(server, 4)).toEqual(["lane:refers", "pr:https://example.com/pull/1", "task:draft", "task:3"]);
 });
 
 test("connected OAuth apps, settings, and saved reviews stay with the issuing server", () => {

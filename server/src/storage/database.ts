@@ -278,6 +278,54 @@ export const MIGRATIONS: readonly string[] = [
   DROP TABLE task_events;
   ALTER TABLE task_events_new RENAME TO task_events;
   CREATE INDEX task_events_task_id ON task_events (task_id);`,
+  // 72: a task's references move from the JSON array in tasks.refs to rows of their own, one
+  // per reference at its place in the list, so a reference finds its tasks through an index.
+  // A task may name a reference twice and several tasks may name the same one, as before.
+  // Searching tasks reads the references from the new rows, which keep the index in step as
+  // they change, and tasks.refs goes.
+  `DROP TRIGGER task_search_task_updated;
+  DROP VIEW task_search_source;
+  CREATE TABLE task_refs (
+     task_id INTEGER NOT NULL REFERENCES tasks (id) ON DELETE CASCADE,
+     position INTEGER NOT NULL,
+     ref TEXT NOT NULL,
+     PRIMARY KEY (task_id, position)
+   ) WITHOUT ROWID;
+  CREATE INDEX task_refs_ref ON task_refs (ref, task_id);
+  INSERT INTO task_refs (task_id, position, ref) SELECT t.id, j.key, j.value FROM tasks t, json_each(t.refs) j;
+  CREATE VIEW task_search_source (id, title, description, notes, branch, pull_request) AS
+    SELECT t.id, t.title, t.description,
+        trim(coalesce(t.completion_note, '') || char(10) || coalesce(
+            (SELECT group_concat(n.body, char(10)) FROM task_notes n WHERE n.task_id = t.id),
+            ''), char(10)),
+        trim(coalesce((SELECT group_concat(r.ref, ' ') FROM
+            (SELECT ref FROM task_refs WHERE task_id = t.id ORDER BY position) r), '')),
+        ''
+    FROM tasks t;
+  ALTER TABLE tasks DROP COLUMN refs;
+  CREATE TRIGGER task_search_task_updated AFTER UPDATE OF title, description, completion_note ON tasks BEGIN
+        DELETE FROM task_search WHERE rowid = OLD.id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = NEW.id;
+    END;
+  CREATE TRIGGER task_search_ref_inserted AFTER INSERT ON task_refs BEGIN
+        DELETE FROM task_search WHERE rowid = NEW.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = NEW.task_id;
+    END;
+  CREATE TRIGGER task_search_ref_updated AFTER UPDATE ON task_refs BEGIN
+        DELETE FROM task_search WHERE rowid = OLD.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = OLD.task_id;
+        DELETE FROM task_search WHERE rowid = NEW.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = NEW.task_id;
+    END;
+  CREATE TRIGGER task_search_ref_deleted AFTER DELETE ON task_refs BEGIN
+        DELETE FROM task_search WHERE rowid = OLD.task_id;
+        INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
+            SELECT * FROM task_search_source WHERE id = OLD.task_id;
+    END;`,
 ];
 
 /** The schema version this server reads and writes. */

@@ -167,7 +167,7 @@ export function currentTask(storage: Storage, request: ReturnType<typeof R.curre
   if (reference === "") {
     throw invalidInput("call current_task with ref set to a task reference, or call get_task with id");
   }
-  const matches = storage.listAllTasks().filter((task) => task.refs.includes(reference));
+  const matches = storage.tasksWithRef(reference);
   if (matches.length !== 1) {
     throw rejected(
       `ref ${debugString(reference)} matches ${matches.length} tasks (${matches.map((task) => task.id).join(", ")}); call get_task with the intended id, or current_task with a unique ref`,

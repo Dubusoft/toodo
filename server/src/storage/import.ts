@@ -10,7 +10,6 @@
 import type { Database } from "bun:sqlite";
 
 import type { StagedBackup } from "./backup.ts";
-import { StorageError } from "./errors.ts";
 
 /** What `importBackup` added. */
 export interface ImportSummary {
@@ -41,6 +40,7 @@ export const IMPORTED_TABLES: readonly (readonly [string, Columns, string?])[] =
   ["task_relations", { task_id: "task_id + {t}", related_id: "related_id + {t}" }],
   ["task_criteria", { id: null, task_id: "task_id + {t}" }],
   ["task_labels", { task_id: "task_id + {t}" }],
+  ["task_refs", { task_id: "task_id + {t}" }],
 ];
 
 /**
@@ -121,37 +121,21 @@ function moveTaskRefs(db: Database, t: number): void {
     db.query<{ id: number }, []>(`SELECT id FROM ${SOURCE}.tasks`).all().map((row) => row.id),
   );
   const rows = db
-    .query<{ id: number; refs: string }, []>(
-      `SELECT id, refs FROM ${SOURCE}.tasks WHERE refs LIKE '%"task:%'`,
+    .query<{ task_id: number; position: number; ref: string }, []>(
+      `SELECT task_id, position, ref FROM ${SOURCE}.task_refs WHERE ref LIKE 'task:%'`,
     )
     .all();
-  for (const { id, refs: json } of rows) {
-    const refs = parseRefs(json);
-    if (refs === null) {
-      throw new StorageError({
-        kind: "invalid_data",
-        reason: `imported task ${id} has refs that are not a JSON array of strings: ${json}`,
-      });
+  for (const { task_id: id, position, ref: reference } of rows) {
+    const task = taskRef(reference);
+    if (task === null) {
+      continue;
     }
-    const moved = refs.flatMap((reference) => {
-      const task = taskRef(reference);
-      if (task === null) {
-        return [reference];
-      }
-      return imported.has(task) ? [`task:${task + t}`] : [];
-    });
-    if (moved.length !== refs.length || moved.some((reference, index) => reference !== refs[index])) {
-      db.run("UPDATE main.tasks SET refs = ?2 WHERE id = ?1", [id + t, JSON.stringify(moved)]);
+    // A dropped reference leaves a gap in the positions, which only order the refs.
+    if (imported.has(task)) {
+      db.run("UPDATE main.task_refs SET ref = ?3 WHERE task_id = ?1 AND position = ?2", [id + t, position, `task:${task + t}`]);
+    } else {
+      db.run("DELETE FROM main.task_refs WHERE task_id = ?1 AND position = ?2", [id + t, position]);
     }
-  }
-}
-
-function parseRefs(json: string): string[] | null {
-  try {
-    const value: unknown = JSON.parse(json);
-    return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null;
-  } catch {
-    return null;
   }
 }
 

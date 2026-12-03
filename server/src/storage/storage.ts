@@ -81,6 +81,7 @@ export class Storage {
   readonly getTask = query.getTask.bind(null, this);
   readonly listTasks = query.listTasks.bind(null, this);
   readonly listAllTasks = query.listAllTasks.bind(null, this);
+  readonly tasksWithRef = query.tasksWithRef.bind(null, this);
   readonly queryTasks = query.queryTasks.bind(null, this);
   readonly updateTask = tasks.updateTask.bind(null, this);
   readonly setTaskLabels = tasks.setTaskLabels.bind(null, this);
