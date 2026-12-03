@@ -151,8 +151,8 @@ The jobs live in `.github/workflows/npm.yml`:
 
 ```
 plan -> build -> release -> publish          (npm; never waits on desktop)
-                        \-> desktop [aarch64, x86_64] (macos-15)
-                               -> desktop-release (ubuntu)
+  |                     \-> desktop [aarch64, x86_64] (macos-15) --\
+  \-> desktop-linux [x86_64, aarch64] (ubuntu-22.04, ubuntu-22.04-arm) -> desktop-release (ubuntu)
 ```
 
 - `desktop` runs after `release`, because the build bundles the server archives from the
@@ -175,8 +175,8 @@ latest channel reaches installed apps. When every secret below is set, `release.
 release as done only once `latest.json` is on it.
 
 Until all nine values are set, `plan` sets `desktop=false` and prints one `::notice::` that
-lists the missing ones. The desktop jobs are skipped, the server release and npm publish go
-ahead, and `release.yml` doesn't wait for `latest.json`.
+lists the missing ones. The macOS `desktop` job is skipped, the server release, npm publish,
+and Linux packages go ahead, and `release.yml` doesn't wait for a macOS `latest.json`.
 
 Secrets go under Settings > Secrets and variables > Actions > Secrets; the variable goes under
 the Variables tab.
@@ -192,6 +192,31 @@ the Variables tab.
 | `TAURI_SIGNING_PRIVATE_KEY` | secret | The updater minisign private key. Run `cd desktop && npx tauri signer generate -w ~/.tauri/toodo.key` and set a password; the secret is the contents of `~/.tauri/toodo.key`. |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | secret | The password given to `tauri signer generate`. |
 | `TAURI_UPDATER_PUBKEY` | variable | The contents of `~/.tauri/toodo.key.pub`. It's injected as `plugins.updater.pubkey` and replaces the placeholder. Don't rotate it casually: installed apps only accept updates signed with the matching private key. |
+
+## Linux Release
+
+`desktop-linux` builds the app on `ubuntu-22.04` (x86_64) and `ubuntu-22.04-arm` (aarch64).
+The 22.04 runners keep the glibc floor low. It needs only `plan`, since Linux packages bundle
+no server archive, and it runs on both channels without any secret. For each architecture
+`desktop-release` uploads to the release `v<version>`:
+
+- `toodo-desktop-v<version>-linux-<arch>.AppImage`, `.deb`, and `.rpm`, each with its
+  `.sha256` (the same line format as the server assets).
+- `toodo-desktop-v<version>-linux-<arch>.AppImage.sig`, only when signed.
+
+The AppImage is the updater artifact and updates itself. The deb and rpm are plain
+downloads; reinstall a newer package to update.
+
+Signing needs `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and
+`TAURI_UPDATER_PUBKEY` (see the table above), without the Apple secrets. With all three,
+`plan` sets `updater=true`, Tauri signs the AppImage, and `linux-x86_64` and `linux-aarch64`
+join the one `latest.json` that `desktop-release` uploads last, beside any darwin entries.
+Without them, `plan` prints a `::notice::`, the packages are built unsigned, and they get no
+`latest.json` entry. When neither OS has a signed artifact, no `latest.json` is uploaded.
+
+`desktop-release` waits for `desktop-linux` and runs whether `desktop` succeeded or was
+skipped. `release.yml` counts a release as done only once all six Linux `.sha256` files are
+on it, and also `latest.json` when the macOS secrets or the three updater values are set.
 
 ## Local Server
 
@@ -246,6 +271,7 @@ This crate is the shared core. Each platform's packaging comes later:
   [macOS Release](#macos-release)). A universal build isn't released.
 - **Windows**: the NSIS installer, Authenticode signing, and the Scheduled Task that runs the
   server.
-- **Linux**: AppImage, deb, and rpm packaging and their CI.
-- CI builds only the macOS app. Windows and Linux CI, store releases, and a push gateway
-  are not part of the shell yet.
+- **Linux**: CI builds the AppImage, deb, and rpm (see [Linux Release](#linux-release)).
+  Repository hosting for deb and rpm isn't set up.
+- CI builds the macOS and Linux apps. Windows CI, store releases, and a push gateway are
+  not part of the shell yet.
