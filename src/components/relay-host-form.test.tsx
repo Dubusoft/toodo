@@ -34,8 +34,25 @@ vi.mock("@/platform", async (original) => {
   };
 });
 
+/** The error of a toodo.dev sign-in the page opened with, which `@/web/server` reads from the launch link. */
+const signIn = vi.hoisted(() => ({ error: null as "machine" | null }));
+vi.mock("@/web/server", async (original) => {
+  const actual = await original<typeof import("@/web/server")>();
+  return {
+    ...actual,
+    get accountSignInError() {
+      return signIn.error;
+    },
+  };
+});
+
 /** The English messages the form shows here, rendered without a language provider. */
 const t = en.settings.serverAccess;
+
+/** Clicks the desktop first screen's choices named `labels`, in order. */
+function choose(...labels: string[]) {
+  for (const name of labels) fireEvent.click(screen.getByRole("button", { name }));
+}
 
 describe("RelayHostForm", () => {
   afterEach(() => {
@@ -48,6 +65,7 @@ describe("RelayHostForm", () => {
     shell.install.mockReset();
     shell.remote.mockReset();
     openUrl.mockClear();
+    signIn.error = null;
     vi.useRealTimers();
   });
 
@@ -72,8 +90,8 @@ describe("RelayHostForm", () => {
 
   it("offers the toodo.dev sign-in of the account's primary machine in the desktop shell, beside the relay link", async () => {
     shell.kind = "tauri";
-    shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: null, linger: null, error: null });
     render(<RelayHostForm />);
+    choose(t.startConnect);
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in with your toodo.dev account" }));
 
@@ -112,9 +130,13 @@ describe("RelayHostForm", () => {
     const status = { installed: true, running: true, version: null, service: "task", linger: null, error: null } as const;
     shell.status.mockResolvedValueOnce({ ...status, installed: false, running: false }).mockResolvedValue(status);
     render(<RelayHostForm />);
+    choose(t.startInstall, t.installHere);
 
-    expect(screen.queryByRole("region", { name: "Use this computer" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Use this computer" })).toHaveTextContent(t.localServerInstalling);
+    expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
     await act(() => vi.advanceTimersByTimeAsync(3_000));
+
+    expect(screen.queryByText(t.localServerInstalling)).toBeNull();
 
     expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
   });
@@ -125,7 +147,9 @@ describe("RelayHostForm", () => {
     const status = { installed: true, running: false, version: null, service: "task", linger: null, error: null } as const;
     shell.status.mockResolvedValueOnce({ ...status, error: "toodo init failed: Access is denied." }).mockResolvedValue({ ...status, running: true });
     shell.install.mockResolvedValue();
-    await act(async () => { render(<RelayHostForm />); });
+    render(<RelayHostForm />);
+    choose(t.startInstall, t.installHere);
+    await act(() => vi.advanceTimersByTimeAsync(0));
 
     expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed("toodo init failed: Access is denied."));
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
@@ -141,7 +165,9 @@ describe("RelayHostForm", () => {
     shell.kind = "tauri";
     shell.status.mockResolvedValue({ installed: true, running: false, version: null, service: "task", linger: null, error: "first failure" });
     shell.install.mockRejectedValue(new Error("second failure"));
-    await act(async () => { render(<RelayHostForm />); });
+    render(<RelayHostForm />);
+    choose(t.startInstall, t.installHere);
+    await act(() => vi.advanceTimersByTimeAsync(0));
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
 
@@ -160,7 +186,9 @@ describe("RelayHostForm", () => {
       .mockResolvedValueOnce({ state: "connecting", service, userCode: "ABCD-EFGH", verificationUrl, expiresAt: 2_000_000_000 })
       .mockResolvedValueOnce({ state: "starting", service, handle: "alice" })
       .mockResolvedValue({ state: "online", service, handle: "alice", relayHost });
-    await act(async () => { render(<RelayHostForm />); });
+    render(<RelayHostForm />);
+    choose(t.startInstall, t.installHere);
+    await act(() => vi.advanceTimersByTimeAsync(0));
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Link this computer and sign in" })); });
     expect(screen.getByText(/ABCD-EFGH/)).toHaveAttribute("role", "status");
@@ -172,6 +200,77 @@ describe("RelayHostForm", () => {
     expect(shell.remote.mock.calls).toEqual([["connect"], [], []]);
     expect(shell.openUrl).toHaveBeenCalledWith(`${service}/api/v1/account/open?host=${relayHost}&native=1`);
     expect(localStorage.getItem("toodo-relay-host")).toBe(relayHost);
+  });
+
+  it("asks first in the desktop shell whether to install a server or connect to one", () => {
+    shell.kind = "tauri";
+    render(<RelayHostForm />);
+
+    const install = screen.getByRole("button", { name: t.startInstall });
+    const connect = screen.getByRole("button", { name: t.startConnect });
+    expect(install.compareDocumentPosition(connect)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText(t.startInstallHint)).toBeInTheDocument();
+    expect(screen.getByText(t.startConnectHint)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Relay link or host ID")).toBeNull();
+    expect(screen.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.manageAccount })).toBeInTheDocument();
+  });
+
+  it("offers installing on this computer or on another server, and goes back from each", () => {
+    shell.kind = "tauri";
+    shell.status.mockReturnValue(new Promise(() => {}));
+    render(<RelayHostForm />);
+
+    choose(t.startInstall);
+    const here = screen.getByRole("button", { name: t.installHere });
+    expect(here.compareDocumentPosition(screen.getByRole("button", { name: t.installElsewhere }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText(t.installHereHint)).toBeInTheDocument();
+    expect(screen.getByText(t.installElsewhereHint)).toBeInTheDocument();
+
+    choose(t.installHere);
+    expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
+    choose("Back");
+    choose(t.installElsewhere);
+    expect(screen.getByRole("region", { name: t.installElsewhere })).toBeInTheDocument();
+    choose("Back");
+    expect(screen.getByRole("button", { name: t.installHere })).toBeInTheDocument();
+    choose("Back");
+    expect(screen.getByRole("button", { name: t.startInstall })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
+  });
+
+  it("shows the one-line install commands for another server, then connects to it", async () => {
+    shell.kind = "tauri";
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<RelayHostForm />);
+    choose(t.startInstall, t.installElsewhere);
+
+    expect(screen.getByLabelText(t.installCommandPosix)).toHaveTextContent(
+      "curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash",
+    );
+    const windows = "irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex";
+    expect(screen.getByLabelText(t.platforms.windows)).toHaveTextContent(windows);
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: t.copy })[1]!); });
+    expect(writeText).toHaveBeenCalledWith(windows);
+    expect(screen.getByRole("button", { name: t.copied })).toBeInTheDocument();
+
+    choose(t.installElsewhereNext);
+    expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    choose("Back");
+    expect(screen.getByRole("button", { name: t.startConnect })).toBeInTheDocument();
+  });
+
+  it("opens the desktop shell on the way in when the toodo.dev sign-in came back with an error", () => {
+    shell.kind = "tauri";
+    signIn.error = "machine";
+    render(<RelayHostForm />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(t.accountNoMachineHere);
+    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    choose("Back");
+    expect(screen.getByRole("button", { name: t.startInstall })).toBeInTheDocument();
   });
 
   it("asks only for the relay link on the web", () => {

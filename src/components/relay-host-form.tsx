@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ClickableCard } from "@astryxdesign/core/ClickableCard";
 import { Heading } from "@astryxdesign/core/Heading";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
@@ -9,7 +10,10 @@ import { HOST_ID_PATTERN } from "@/lib/relay/wire";
 import { platform, type DesktopServer } from "@/platform";
 import { accountSignInInBrowser, openAccountSignIn } from "@/web/devices";
 import { openUrl } from "@/web/opener";
-import { chooseRelayHost, enterDemo, hostIn } from "@/web/server";
+import { accountSignInError, chooseRelayHost, enterDemo, hostIn } from "@/web/server";
+
+const INSTALL_SH = "curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash";
+const INSTALL_PS1 = "irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex";
 
 /** The host id in what was pasted: a link that names one with `#host=`, or the id itself. */
 export function pastedHost(value: string): string | null {
@@ -139,12 +143,17 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
   }
 
   if (!ready) {
-    if (installError === null) return null;
     return (
       <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
         <Heading level={2} weight="semibold">{t.localServerTitle}</Heading>
-        <p role="alert" className="break-words text-sm text-destructive">{t.localServerInstallFailed(installError)}</p>
-        <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={() => void retryInstall()} isDisabled={retrying} />
+        {installError === null ? (
+          <p role="status" className="text-sm">{t.localServerInstalling}</p>
+        ) : (
+          <>
+            <p role="alert" className="break-words text-sm text-destructive">{t.localServerInstallFailed(installError)}</p>
+            <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={() => void retryInstall()} isDisabled={retrying} />
+          </>
+        )}
       </section>
     );
   }
@@ -158,10 +167,119 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
   );
 }
 
+/** One numbered option of the desktop first screen, with the line that says what it does. */
+function Choice({ label, hint, onChoose }: { label: string; hint: string; onChoose: () => void }) {
+  return (
+    <ClickableCard label={label} onClick={onChoose}>
+      <p className="text-sm font-medium">{label}</p>
+      <p className="text-sm text-muted-foreground">{hint}</p>
+    </ClickableCard>
+  );
+}
+
+/** One shell's install command with its copy button. */
+function InstallCommand({ label, command }: { label: string; command: string }) {
+  const t = useMessages().settings.serverAccess;
+  const [copied, setCopied] = useState(false);
+  function copy() {
+    navigator.clipboard.writeText(command).then(
+      () => setCopied(true),
+      (failure: unknown) => console.error("Failed to copy the install command", failure),
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="font-medium">{label}</p>
+      <pre aria-label={label} className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap break-all">{command}</pre>
+      <Button type="button" size="sm" variant="secondary" className="self-start" label={copied ? t.copied : t.copy} onClick={copy} />
+    </div>
+  );
+}
+
+/** How to put the server on another machine: run the one-line install there, link it to the account, then connect. */
+function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
+  const m = useMessages();
+  const t = m.settings.serverAccess;
+  return (
+    <section aria-label={t.installElsewhere} className="flex flex-col gap-3">
+      <Heading level={2} weight="semibold">{t.installElsewhere}</Heading>
+      <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm">
+        <li className="flex flex-col gap-2">
+          {t.installElsewhereRun}
+          <InstallCommand label={t.installCommandPosix} command={INSTALL_SH} />
+          <InstallCommand label={t.platforms.windows} command={INSTALL_PS1} />
+        </li>
+        <li>{t.installElsewhereSetup(m.settings.setup.useLink)}</li>
+        <li>{t.installElsewhereConnect}</li>
+      </ol>
+      <Button type="button" variant="primary" className="self-start" label={t.installElsewhereNext} onClick={onConnect} />
+    </section>
+  );
+}
+
+/** Where the desktop first screen stands: the two choices, the two ways to install, one of them, or the way in. */
+type DesktopView = "start" | "install" | "installHere" | "installElsewhere" | "connect";
+
+/**
+ * The desktop first screen: install a server (on this computer, whose server the shell installs at startup, or on
+ * another one) or connect to one with `connect`. A toodo.dev sign-in that came back with an error opens on `connect`,
+ * where the sign-in shows it.
+ */
+function DesktopStart({ server, connect }: { server: DesktopServer; connect: ReactNode }) {
+  const m = useMessages();
+  const t = m.settings.serverAccess;
+  const [view, setView] = useState<DesktopView>(accountSignInError === null ? "start" : "connect");
+  const back = (to: DesktopView) => (
+    <Button type="button" variant="ghost" size="sm" className="self-start" label={m.settings.setup.back} onClick={() => setView(to)} />
+  );
+
+  switch (view) {
+    case "start":
+      return (
+        <div className="flex flex-col gap-2">
+          <Choice label={t.startInstall} hint={t.startInstallHint} onChoose={() => setView("install")} />
+          <Choice label={t.startConnect} hint={t.startConnectHint} onChoose={() => setView("connect")} />
+        </div>
+      );
+    case "install":
+      return (
+        <>
+          <div className="flex flex-col gap-2">
+            <Choice label={t.installHere} hint={t.installHereHint} onChoose={() => setView("installHere")} />
+            <Choice label={t.installElsewhere} hint={t.installElsewhereHint} onChoose={() => setView("installElsewhere")} />
+          </div>
+          {back("start")}
+        </>
+      );
+    case "installHere":
+      return (
+        <>
+          <LocalServerSignIn server={server} />
+          {back("install")}
+        </>
+      );
+    case "installElsewhere":
+      return (
+        <>
+          <InstallElsewhere onConnect={() => setView("connect")} />
+          {back("install")}
+        </>
+      );
+    case "connect":
+      return (
+        <>
+          {connect}
+          {back("start")}
+        </>
+      );
+  }
+}
+
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
  * the demo to someone who has no host. The native shells (desktop and mobile) lead with the toodo.dev sign-in, which
- * opens the account's primary machine, and keep the link as the other way in.
+ * opens the account's primary machine, and keep the link as the other way in; the desktop shell first asks whether to
+ * install a server or connect to one (`DesktopStart`).
  */
 export function RelayHostForm() {
   const m = useMessages();
@@ -182,45 +300,50 @@ export function RelayHostForm() {
     location.reload();
   }
 
+  const connect = (
+    <>
+      {signInInBrowser && (
+        <>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted-foreground">{t.accountHint}</p>
+            <BrowserAccountSignIn hostId={null} />
+          </div>
+          <p className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span aria-hidden className="h-px flex-1 bg-border" />
+            {t.relayHostOr}
+            <span aria-hidden className="h-px flex-1 bg-border" />
+          </p>
+        </>
+      )}
+      <p className="text-sm text-muted-foreground">{t.relayHostIntro}</p>
+      <TextInput
+        label={t.relayHost}
+        value={value}
+        onChange={(next) => {
+          setValue(next.slice(0, 256));
+          setInvalid(false);
+        }}
+        status={invalid ? { type: "error" } : undefined}
+      />
+      {invalid && (
+        <p role="alert" className="text-xs text-destructive">
+          {t.relayHostInvalid}
+        </p>
+      )}
+      <Button
+        type="submit"
+        variant={signInInBrowser ? "secondary" : "primary"}
+        label={t.relayHostOpen}
+        isDisabled={!value.trim()}
+      />
+    </>
+  );
+
   return (
     <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
       <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-sm flex-col gap-3 rounded-lg border p-5">
         <h1 className="text-lg font-semibold">{t.title}</h1>
-        {server !== null && <LocalServerSignIn server={server} />}
-        {signInInBrowser && (
-          <>
-            <div className="flex flex-col gap-2">
-              <p className="text-sm text-muted-foreground">{t.accountHint}</p>
-              <BrowserAccountSignIn hostId={null} />
-            </div>
-            <p className="flex items-center gap-3 text-xs text-muted-foreground">
-              <span aria-hidden className="h-px flex-1 bg-border" />
-              {t.relayHostOr}
-              <span aria-hidden className="h-px flex-1 bg-border" />
-            </p>
-          </>
-        )}
-        <p className="text-sm text-muted-foreground">{t.relayHostIntro}</p>
-        <TextInput
-          label={t.relayHost}
-          value={value}
-          onChange={(next) => {
-            setValue(next.slice(0, 256));
-            setInvalid(false);
-          }}
-          status={invalid ? { type: "error" } : undefined}
-        />
-        {invalid && (
-          <p role="alert" className="text-xs text-destructive">
-            {t.relayHostInvalid}
-          </p>
-        )}
-        <Button
-          type="submit"
-          variant={signInInBrowser ? "secondary" : "primary"}
-          label={t.relayHostOpen}
-          isDisabled={!value.trim()}
-        />
+        {server === null ? connect : <DesktopStart server={server} connect={connect} />}
       </form>
       <section aria-label={m.demo.region} className="break-words-keep flex w-full max-w-sm flex-col gap-2 px-5">
         <p className="text-sm text-muted-foreground">{m.demo.tryDemoIntro}</p>

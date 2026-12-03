@@ -107,8 +107,30 @@ grant as a page opened with the link would. Other links are ignored.
 
 ### Account Sign-in
 
-If this is your first Toodo machine, wait for the app to install and start its local server.
-On Windows, macOS, and Linux, the first screen then shows **Use this computer**:
+On Windows, macOS, and Linux, an app that knows no host yet first asks what to do, in this
+order:
+
+- **1. Install a server** offers two ways:
+  - **1) Install on this computer**: the app installs and starts the Toodo server here (it
+    already began at startup), then links it to your toodo.dev account. Until the server
+    runs, the screen says it is installing and starting it; when the install failed, it
+    shows why, with **Retry installing the server**.
+  - **2) Install on another server**: run the one-line install on that machine
+    (`curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash`
+    on macOS or Linux,
+    `irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex` in
+    Windows PowerShell), finish its first-run setup in a browser with **Link to your
+    toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
+    then choose **Connect to the server** to go on as below.
+- **2. Connect to a server** shows **Sign in with your toodo.dev account** and, as the other
+  way in, the relay link or host ID field.
+
+Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
+the card. When toodo.dev answered a sign-in with no machine of the account online, the app opens
+on **2. Connect to a server**, which says so.
+
+To use this computer as your first Toodo machine, choose **1. Install a server**, then
+**1) Install on this computer**, and wait until **Use this computer** offers linking:
 
 1. Choose **Link this computer and sign in**. The app opens toodo.dev in your system browser.
 2. Sign in there, check that the approval code matches the one in the app, and approve this
@@ -120,8 +142,8 @@ If the local server is already linked and online, the app skips approval. You do
 terminal or another machine.
 
 The window never shows toodo.dev, so signing in with a toodo.dev account happens in the system
-browser. The sign-in screen's **Sign in with your toodo.dev account**, and the same button on the
-first screen of an app that knows no host yet, open
+browser. The sign-in screen's **Sign in with your toodo.dev account**, and the same button under
+**2. Connect to a server** on the first screen of an app that knows no host yet, open
 `https://toodo.dev/api/v1/account/open?host=<hostId>&native=1` (without `host` on the first
 screen: the account's primary machine) through `plugin:opener|open_url`, and the app says to
 finish signing in in the browser. Once the browser holds an account session, right away or after
