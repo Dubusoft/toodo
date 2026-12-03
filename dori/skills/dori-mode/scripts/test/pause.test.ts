@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,7 +10,7 @@ import type { LaneRef } from "../src/lane-ops.ts";
 import { type Lane, Registry, statusOf, withStatus } from "../src/registry.ts";
 import type { Runner } from "../src/run.ts";
 import { recoverLanes } from "../src/recover.ts";
-import { depsFor, fakeClock, fakeRunner, newWorld, sent, withSqliteStore, withState, type World } from "./fakes.ts";
+import { depsFor, fakeClock, fakeLaneTaskWriter, fakeRunner, newWorld, sent, withSqliteStore, withState, type World } from "./fakes.ts";
 
 // Issue #11: telling Dori to wait must stick. One paused state silences the freshness sweep and pauses the goal,
 // and the lane is marked paused only once the pane shows the goal paused.
@@ -206,6 +206,40 @@ test("a not-done lane can be paused, and resume restores not-done and restarts t
   expect(lane?.lastReplyAt).toBe(T0 + 90 * MIN);
   expect(goalOps()).toEqual(["pause:goal", "resume"]);
   expect(world.ops.filter((e) => e.op === "notify").map((e) => (e.args as { status: string }).status)).toEqual(["paused", "not-done"]);
+});
+
+test("a verified pause and resume are recorded on the lane's task; a repeat or unverified pause is not, and a Toodo failure changes no result", async () => {
+  const tasked: Lane = { ...working, task: 12 };
+  await deps(T0).registry.write(tasked);
+  const { writer, calls } = fakeLaneTaskWriter();
+  const d = (ms: number) => ({ ...deps(ms), laneTaskWriter: writer });
+
+  world.pauseResult = { goal: "unconfirmed" };
+  expect((await pauseLane(d(T0 + MIN), tasked, "owner said wait")).code).toBe(3);
+  expect(calls).toEqual([]);
+  world.pauseResult = undefined;
+
+  const paused = await pauseLane(d(T0 + MIN), tasked, "owner said wait");
+  expect(paused.code).toBe(0);
+  expect((await pauseLane(d(T0 + 2 * MIN), paused.lane, "again")).lines).toEqual(["PAUSED waiting-lane already"]);
+  expect((await resumeLane(d(T0 + 3 * MIN), paused.lane, "go")).code).toBe(0);
+  expect(calls).toEqual([["pause", 12, "owner said wait"], ["resume", 12, "Lane waiting-lane resumed"]]);
+
+  const failing = fakeLaneTaskWriter(new Error("toodo down"));
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const f = (ms: number) => ({ ...deps(ms), laneTaskWriter: failing.writer });
+    const again = await pauseLane(f(T0 + 4 * MIN), (await stored()) as Lane, "wait more");
+    expect(again).toMatchObject({ code: 0, lines: ["PAUSED waiting-lane goal paused"] });
+    expect(await resumeLane(f(T0 + 5 * MIN), again.lane, "go")).toMatchObject({ code: 0, lines: ["RESUMED waiting-lane as working, goal resumed, turn running"] });
+    expect(statusOf((await stored()) as Lane)).toBe("working");
+    expect(failing.calls.map((c) => c[0])).toEqual(["pause", "resume"]);
+    expect(logged.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("TOODO_TASK_STATUS_FAILED"))).toEqual([
+      "TOODO_TASK_STATUS_FAILED waiting-lane paused: toodo down", "TOODO_TASK_STATUS_FAILED waiting-lane resumed: toodo down",
+    ]);
+  } finally {
+    logged.mockRestore();
+  }
 });
 
 test("an owner pause during a resume's goal command is not blocked by the lane lock: it wins and the goal is paused again", async () => {
