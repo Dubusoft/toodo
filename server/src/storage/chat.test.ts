@@ -349,6 +349,24 @@ describe("chat channels and threads", () => {
     say(db, place, "Hi", "c1");
   });
 
+  test("a waiting thread stays open: closing it is refused and marking a closed thread reopens it", () => {
+    const db = openMemoryDatabase();
+    const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
+    const place: ChatPlace = { kind: "thread", id: thread.id };
+    updateChatThread(db, thread.id, { awaiting: true }, 150);
+    const kept = updateChatThread(db, thread.id, { title: "Ship", status: "closed" }, 200);
+    expect([kept.status, kept.closedAt, kept.awaitingAt, kept.title]).toEqual(["open", null, 150, "Ship"]);
+    say(db, place, "Still here", "c1");
+    // The same edit that clears the wait closes the thread.
+    const closed = updateChatThread(db, thread.id, { status: "closed", awaiting: false }, 300);
+    expect([closed.status, closed.closedAt, closed.awaitingAt]).toEqual(["closed", 300, null]);
+    expect(failure(() => say(db, place, "Late", "c2"))).toMatchObject({ kind: "chat_thread_not_open" });
+    // Marking the closed thread as waiting reopens it.
+    const reopened = updateChatThread(db, thread.id, { awaiting: true }, 400);
+    expect([reopened.status, reopened.closedAt, reopened.awaitingAt]).toEqual(["open", null, 400]);
+    say(db, place, "Back", "c3");
+  });
+
   test("unread counts the agent's messages after the last read one", () => {
     const db = openMemoryDatabase();
     const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);

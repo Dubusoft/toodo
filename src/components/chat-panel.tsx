@@ -1811,11 +1811,12 @@ export function pastThreads(threads: readonly ChatThread[], tasks: readonly Task
     .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }
 
-/** Closes or reopens a thread, as its status allows. */
+/** Closes or reopens a thread, as its status allows; a thread waiting on an answer is not offered the close. */
 export function ThreadActions({ thread }: { thread: ChatThread }) {
   const m = useMessages();
   const update = useUpdateChatThread();
   const set = (status: ChatThreadStatus) => update.mutate({ id: thread.id, edit: { status } });
+  if (thread.status === "open" && awaitsAnswer(thread)) return null;
   return thread.status === "open" ? (
     <IconButton variant="ghost" size="sm" label={m.chat.closeThread} icon={<Lock />} changesData onClick={() => set("closed")} />
   ) : (
@@ -2264,8 +2265,9 @@ function ChatPanel({
   const taskList = tasks.data ?? [];
   const threadLabel = thread === undefined ? "" : threadName(thread, taskList);
   // A finished task's thread takes no more messages: what follows it up is asked in a channel.
+  // Unless the thread still waits on an answer: the owner must be able to give it.
   const finishedTask =
-    thread?.taskId == null ? undefined : taskList.find((task) => task.id === thread.taskId && task.status === "done");
+    thread?.taskId == null || awaitsAnswer(thread) ? undefined : taskList.find((task) => task.id === thread.taskId && task.status === "done");
   const defaultRoom = channelList.find((candidate) => candidate.id === firstChannel)?.name ?? "general";
   const label = thread !== undefined ? threadLabel : `#${channel?.name ?? defaultRoom}`;
   const searchLabel = (id: ChatThreadId, title: string) => {

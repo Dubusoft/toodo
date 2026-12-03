@@ -64,10 +64,13 @@ export const TOODO_DECISION_CHANNEL = TOODO_DEFAULT_ROOM_REF;
  * `title` when it has none), else the Toodo thread it was asked from (its `origin`), else the default room.
  */
 export const toodoDecisionPlace = async (
-  chat: Pick<ToodoChat, "taskThread">, d: { readonly task?: number; readonly origin?: string }, title = "",
+  chat: Pick<ToodoChat, "taskThread" | "ensureOpen">, d: { readonly task?: number; readonly origin?: string }, title = "",
 ): Promise<ToodoPlace> => {
   if (d.task !== undefined) return chat.taskThread(d.task, title);
-  return d.origin !== undefined && TOODO_THREAD_REF.test(d.origin) ? parseToodoRef(d.origin) : TOODO_DEFAULT_ROOM;
+  if (d.origin === undefined || !TOODO_THREAD_REF.test(d.origin)) return TOODO_DEFAULT_ROOM;
+  const origin = parseToodoRef(d.origin);
+  await chat.ensureOpen(origin.id);
+  return origin;
 };
 
 

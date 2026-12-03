@@ -64,6 +64,7 @@ const world = async () => {
     now: () => clock.now(), home: "/home/test",
     toodo: () => ({
       taskThread: async (id) => ({ kind: "thread", id }),
+      ensureOpen: async () => {}, awaiting: async () => {},
       reply: async (place, body) => {
         if (fail.decision) throw new Error("Toodo chat unavailable");
         return { id: ++message, place, body, author: "agent", attachments: [] };

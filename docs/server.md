@@ -764,6 +764,9 @@ thread counts on its own, so the threads of tasks the list leaves out (finished 
 example) do not keep the count up.
 A channel's bell turns its notifications on or off for every device. A thread is `open`, or
 `closed` when its conversation is over; a closed thread takes no messages until reopened.
+A thread waiting on a person's answer (`awaitingAt` set) is always open: asking to close it
+leaves it open, unless the same edit clears the wait, and marking a closed thread as waiting
+reopens it.
 Earlier versions could also archive a thread; such threads became closed, read up to
 their latest message.
 

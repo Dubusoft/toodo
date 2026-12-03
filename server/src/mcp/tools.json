@@ -2502,7 +2502,7 @@
   },
   {
     "name": "update_thread",
-    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. Returns the thread.",
+    "description": "Change a chat thread's title, linked task (task_id, or unlink_task true), status, or whether the agent is awaiting an answer. Close a thread when its conversation is over, or reopen it to take messages again. Closed threads refuse new messages. A thread waiting for an answer stays open: closing it leaves it open unless the same call sets awaiting false, and setting awaiting true reopens a closed thread. Returns the thread.",
     "inputSchema": {
       "$defs": {
         "ChatThreadStatus": {

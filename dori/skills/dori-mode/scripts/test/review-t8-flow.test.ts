@@ -185,6 +185,7 @@ const ownerSide = (h: Awaited<ReturnType<typeof harness>>) => {
     now: () => h.clock.now(), home: "/home/test",
     toodo: () => ({
       taskThread: async (id) => ({ kind: "thread", id }),
+      ensureOpen: async () => {}, awaiting: async () => {},
       reply: async (place, body) => ({ id: ++m, place, body, author: "agent", attachments: [] }),
     }),
   };
