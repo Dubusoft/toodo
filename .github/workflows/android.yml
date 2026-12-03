@@ -74,7 +74,7 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - uses: android-actions/setup-android@v3
+      # ubuntu-latest has the Android SDK with its licenses accepted; Gradle installs a missing platform or build-tools.
 
       # Play requires a versionCode above every one it has seen, so it is the run number plus a fixed offset of 100
       # (room for builds made before this workflow existed). The versionName is the root package.json version.
