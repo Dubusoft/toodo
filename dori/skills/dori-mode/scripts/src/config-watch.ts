@@ -173,7 +173,7 @@ export const configReloader = (deps: ConfigReloaderDeps) => async (): Promise<Co
     deps.enqueue(`config-reloaded:${tag}`, line);
   }
   if (restart.length) {
-    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until it restarts (systemctl --user restart dori-supervisor)`;
+    const line = `CONFIG_RELOAD_RESTART_NEEDED ${restart.join(", ")} changed in ${deps.path}; the running supervisor keeps the old values until it restarts (${process.platform === "win32" ? "toodo restart" : "systemctl --user restart dori-supervisor"})`;
     deps.log(line);
     deps.enqueue(`config-reload-restart:${tag}`, line);
   }

@@ -198,7 +198,7 @@ export const summaryOf = (memFreePct: number, diskFreeGb: number, panes: number)
 const unobservable = (machine: string, error: unknown): string => {
   if (error instanceof LaneOpsError && error.code === "RUNNER_UNAVAILABLE") {
     return machine === LOCAL_MACHINE
-      ? "no runner (the supervisor runs the local runner: systemctl --user start dori-supervisor.service)"
+      ? `no runner (the supervisor runs the local runner: ${process.platform === "win32" ? "toodo start" : "systemctl --user start dori-supervisor.service"})`
       : `no runner (dori runner install --machine ${machine})`;
   }
   const detail = error instanceof Error ? error.message : String(error);

@@ -90,7 +90,7 @@ export type CliRunnerCall = RunnerCall & {
   refresh(label: string): Promise<boolean>;
 };
 
-const SUPERVISOR_DOWN = "the supervisor is not running (systemctl --user start dori-supervisor.service)";
+const SUPERVISOR_DOWN = `the supervisor is not running (${process.platform === "win32" ? "toodo start" : "systemctl --user start dori-supervisor.service"})`;
 /** Slack added to the call's own timeout so the supervisor's timeout answer normally arrives first. */
 const CLIENT_SLACK_MS = 5_000;
 
