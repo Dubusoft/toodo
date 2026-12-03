@@ -19,8 +19,8 @@ export function pastedHost(value: string): string | null {
 
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
- * the demo to someone who has no host. The desktop shell also offers the toodo.dev sign-in, which opens the account's
- * primary machine.
+ * the demo to someone who has no host. The native shells (desktop and mobile) also offer the toodo.dev sign-in, which
+ * opens the account's primary machine.
  */
 export function RelayHostForm() {
   const m = useMessages();

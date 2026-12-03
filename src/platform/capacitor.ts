@@ -52,7 +52,7 @@ type AppPlugin = Listen<{ appStateChange: { isActive: boolean }; appUrlOpen: { u
   getLaunchUrl(): Promise<{ url: string } | undefined>;
 };
 type NetworkPlugin = Listen<{ networkStatusChange: { connected: boolean } }>;
-type BrowserPlugin = { open(options: { url: string }): Promise<void> };
+type BrowserPlugin = { open(options: { url: string }): Promise<void>; close(): Promise<void> };
 type PushPlugin = Listen<{ registration: { value: string }; registrationError: { error: string } }> & {
   requestPermissions(): Promise<{ receive: string }>;
   register(): Promise<void>;
@@ -102,7 +102,13 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   function onOpenUrl(cb: (url: string) => void): Unsubscribe {
     const app = plugin("App");
     let stopped = false;
-    const stop = listen(app.addListener("appUrlOpen", ({ url }) => cb(url)));
+    const stop = listen(
+      app.addListener("appUrlOpen", ({ url }) => {
+        // The link may be the sign-in handback from the in-app browser sheet, which would stay on top of the app.
+        plugin("Browser").close().catch(() => {}); // Rejects when no browser is open, which is fine.
+        cb(url);
+      }),
+    );
     if (!launchUrlTaken) {
       launchUrlTaken = true;
       void app.getLaunchUrl().then((launch) => {

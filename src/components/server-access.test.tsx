@@ -20,16 +20,18 @@ vi.mock("@/web/server", async (original) => ({
   },
 }));
 
-/** The runtime `@/platform` reports: the web, unless a test puts the app in the desktop shell, whose links open here. */
-const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri", openUrl: vi.fn(async (_url: string) => {}) }));
+/** The runtime `@/platform` reports: the web, unless a test puts the app in a native shell, whose links open here. */
+const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri" | "capacitor", openUrl: vi.fn(async (_url: string) => {}) }));
 
 vi.mock("@/platform", async (original) => {
   const actual = await original<typeof import("@/platform")>();
-  const desktop = { kind: "tauri", openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
   return {
     ...actual,
     platform: new Proxy(actual.platform, {
-      get: (target, key) => (shell.kind === "tauri" && key in desktop ? desktop[key] : Reflect.get(target, key)),
+      get: (target, key) => {
+        const native = { kind: shell.kind, openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
+        return shell.kind !== "web" && key in native ? native[key] : Reflect.get(target, key);
+      },
     }),
   };
 });
@@ -94,8 +96,8 @@ describe("ServerAccess", () => {
     shell.openUrl.mockReset();
   });
 
-  it("opens the toodo.dev sign-in in the system browser in the desktop shell, with no link that leaves the app", async () => {
-    shell.kind = "tauri";
+  it.each(["tauri", "capacitor"] as const)("opens the toodo.dev sign-in in the system browser in the %s shell, with no link that leaves the app", async (kind) => {
+    shell.kind = kind;
     const host = "abcdefghijklmnopqrstuvwxya";
     relay.host = host;
     vi.stubGlobal("fetch", fakeServer("waiting"));
@@ -222,19 +224,6 @@ describe("ServerAccess", () => {
     expect(await screen.findByLabelText("Server password")).toBeInTheDocument();
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
     expect(account.compareDocumentPosition(screen.getByLabelText("Server password")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("opens the toodo.dev sign-in in the platform browser on a native shell", async () => {
-    vi.stubGlobal("isSecureContext", true);
-    vi.stubGlobal("__TAURI_INTERNALS__", {});
-    openUrl.mockClear();
-    const host = "abcdefghijklmnopqrstuvwxya";
-    vi.stubGlobal("fetch", linkedServer(host));
-    renderAccess();
-
-    fireEvent.click(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" }));
-
-    expect(openUrl).toHaveBeenCalledExactlyOnceWith(accountSignInUrl(host));
   });
 
   it("offers no toodo.dev sign-in on a server opened directly that is not linked", async () => {

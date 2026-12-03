@@ -5,16 +5,18 @@ import { RelayHostForm } from "@/components/relay-host-form";
 const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("@/web/opener", () => ({ openUrl }));
 
-/** The runtime `@/platform` reports: the web, unless a test puts the app in the desktop shell, whose links open here. */
-const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri", openUrl: vi.fn(async (_url: string) => {}) }));
+/** The runtime `@/platform` reports: the web, unless a test puts the app in a native shell, whose links open here. */
+const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri" | "capacitor", openUrl: vi.fn(async (_url: string) => {}) }));
 
 vi.mock("@/platform", async (original) => {
   const actual = await original<typeof import("@/platform")>();
-  const desktop = { kind: "tauri", openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
   return {
     ...actual,
     platform: new Proxy(actual.platform, {
-      get: (target, key) => (shell.kind === "tauri" && key in desktop ? desktop[key] : Reflect.get(target, key)),
+      get: (target, key) => {
+        const native = { kind: shell.kind, openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
+        return shell.kind !== "web" && key in native ? native[key] : Reflect.get(target, key);
+      },
     }),
   };
 });
@@ -57,6 +59,16 @@ describe("RelayHostForm", () => {
     expect(shell.openUrl).toHaveBeenCalledOnce();
     expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
     expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+  });
+
+  it("offers the toodo.dev sign-in through the system browser in the mobile shell too", async () => {
+    shell.kind = "capacitor";
+    render(<RelayHostForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with your toodo.dev account" }));
+
+    expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
+    expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
   });
 
   it("asks only for the relay link on the web", () => {

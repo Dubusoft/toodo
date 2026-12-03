@@ -164,7 +164,8 @@ describe("capacitor platform", () => {
       }),
       getLaunchUrl: vi.fn(async () => ({ url: "toodo://open#host=launch" })),
     };
-    const capacitor = createCapacitorPlatform({ Plugins: { App } });
+    const Browser = { close: vi.fn(async () => {}) };
+    const capacitor = createCapacitorPlatform({ Plugins: { App, Browser } });
     const first = vi.fn();
     const second = vi.fn();
 
@@ -177,6 +178,8 @@ describe("capacitor platform", () => {
 
     expect(App.addListener).toHaveBeenCalledWith("appUrlOpen", expect.any(Function));
     expect(App.getLaunchUrl).toHaveBeenCalledOnce();
+    // Only a URL the running app is opened with closes the in-app browser sheet, not the launch URL.
+    expect(Browser.close).toHaveBeenCalledTimes(2);
     expect(first.mock.calls).toEqual([["toodo://open#host=launch"], ["https://app.toodo.dev/#host=later"]]);
     expect(second.mock.calls).toEqual([["https://app.toodo.dev/#host=later"]]);
     await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(2));

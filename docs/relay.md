@@ -201,9 +201,9 @@ and the phone signs in with the command its screen shows. A build without a host
 else. The Capacitor shell (`mobile/`, whose `build:web` sets `VITE_TOODO_RELAY`) bundles this build: a link the OS
 opens it with (`https://app.toodo.dev/#host=<hostId>` or `toodo://...#host=<hostId>`) reloads it with the link's hash,
 and going to the background closes its session, so the first request after it returns opens a new one. The Tauri
-desktop shell bundles it too and follows `toodo://...#host=<hostId>` links the same way; it signs in with toodo.dev in the
-system browser, which hands the grant back as `toodo://open#host=<hostId>&grant=<grant>`
-([`desktop.md`](desktop.md#account-sign-in)).
+desktop shell bundles it too and follows `toodo://...#host=<hostId>` links the same way. Both shells sign in with
+toodo.dev in the system browser (on mobile, the in-app browser sheet, which closes when the link comes back), which hands
+the grant back as `toodo://open#host=<hostId>&grant=<grant>` ([`desktop.md`](desktop.md#account-sign-in)).
 
 `toodo remote status` prints the same link. A sign-in on toodo.dev, and toodo.dev's `/` for a signed-in account, open
 the link of the account's primary machine while remote access is on there and that machine has uplinked
