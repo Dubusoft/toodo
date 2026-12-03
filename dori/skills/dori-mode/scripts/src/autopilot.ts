@@ -219,6 +219,17 @@ const outcomeOf = (op: Operation): unknown => {
   try { const data = JSON.parse(op.data ?? "") as unknown; return isRecord(data) ? data.outcome : undefined; } catch { return undefined; }
 };
 
+const doneOutcomeLine = (op: Operation, laneKey: string): string => {
+  const task = op.lane.slice("toodo:".length);
+  return `${LANE_DONE_EVENT} #${task} lane=${laneKey} attempt=${op.target}: complete toodo task #${task}`;
+};
+
+/** Rebuilds an already settled outcome for a pending supervisor close, without rewriting the attempt. */
+export const settledDoneOutcome = (store: OperationStore, laneKey: string): string | undefined => {
+  const op = laneAttempt(store, laneKey);
+  return op && outcomeOf(op) === "done" ? doneOutcomeLine(op, laneKey) : undefined;
+};
+
 /**
  * Settles the launch attempt whose lane `laneKey` just closed, once. A close with `failed` set (cancelled: the lane did
  * not start, was given up, or its Done can never hold) settles the row `failed`; any other close (every Done signal held,
@@ -230,14 +241,14 @@ const outcomeOf = (op: Operation): unknown => {
 export const settleLaneOutcome = (store: OperationStore, now: number, laneKey: string, failed?: string): string | undefined => {
   const op = ledgerRows(store).find((row) => laneKeyOf(row) === laneKey);
   if (!op || outcomeOf(op) !== undefined || op.state === "failed" || op.state === "ambiguous") return undefined;
-  const taskId = op.lane.slice("toodo:".length);
   const data = JSON.stringify({ ...(JSON.parse(op.data ?? "{}") as Record<string, unknown>), outcome: failed === undefined ? "done" : "failed" });
-  const why = redactSecrets((failed ?? "").replace(/\s+/g, " ").trim()).slice(0, 200);
-  const head = `#${taskId} lane=${laneKey} attempt=${op.target}`;
   if (failed === undefined) {
     store.put({ ...op, state: "verified", detail: `lane ${laneKey} closed done`, data, updatedAt: now });
-    return `${LANE_DONE_EVENT} ${head}: complete toodo task #${taskId}`;
+    return doneOutcomeLine(op, laneKey);
   }
+  const taskId = op.lane.slice("toodo:".length);
+  const why = redactSecrets(failed.replace(/\s+/g, " ").trim()).slice(0, 200);
+  const head = `#${taskId} lane=${laneKey} attempt=${op.target}`;
   store.put({ ...op, state: "failed", detail: `lane ${laneKey} closed without finishing${why ? `: ${why}` : ""}`, data, updatedAt: now });
   return `${LANE_FAILED_EVENT} ${head}${why ? ` ${why}` : ""}: tell the owner; autopilot does not launch it again`;
 };

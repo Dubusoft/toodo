@@ -24,6 +24,8 @@ import { errLine, oneLine } from "./line-text.ts";
  * its AUTOPILOT_LANE_DONE is rewritten `toodo=not-adopted` (digest). An autopilot task the supervisor did not finish, or whose lane closed
  * cancelled, gets a blocker note (taskBlocker, read back) and its one failure line says so; done-flow.ts marks the
  * launch attempt (autopilot.ts markLaneToodo) so the task is written to and told about once, and never relaunched.
+ * A supervisor close stays pending through task follow-up and outcome handoff, so the watcher resumes both even if
+ * the lane is already closed. A settled launch attempt supplies the outcome again without another ledger write.
  */
 
 /** A lane PR read back merged: its merge SHA and base, as CI_MERGED / MERGE_VERIFIED report them. */
