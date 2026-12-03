@@ -110,6 +110,19 @@ export async function signInWithPassword(password: string, label: string, access
   return ((await response.json()) as { token: string }).token;
 }
 
+/** The relay host id of this server when it is linked to a toodo.dev account and online there, so that a browser that
+ * opened it directly can sign in with that account; `null` when it is not, or when the server does not say. */
+export async function accountHost(): Promise<string | null> {
+  try {
+    const response = await activeServer.fetch("/api/sign-in/account");
+    if (!response.ok) return null;
+    const { host } = (await response.json()) as { host?: unknown };
+    return typeof host === "string" && host !== "" ? host : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The toodo.dev link that opens host `hostId` for the account signed in there, with a grant that signs this browser in. */
 export function accountSignInUrl(hostId: string): string {
   return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}?host=${hostId}`;

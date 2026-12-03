@@ -3,25 +3,24 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { AccessCard, DeviceSettings, failureText, PasswordUnencrypted, useDeviceChoice } from "@/components/server-access";
 import { fill, useMessages } from "@/lib/i18n";
-import { toneText } from "@/lib/status-styles";
-import { cn } from "@/lib/utils";
 import { setToken } from "@/web/session";
-import { MIN_PASSWORD_LENGTH, setUpWithPassword, startHostedSetup, type SetupState } from "@/web/setup";
+import { MIN_PASSWORD_LENGTH, setUpWithPassword, startAccountLink, type SetupState } from "@/web/setup";
 
 /**
- * The first-run setup of a fresh server opened directly: how running it self-hosted and hosted compare, then either the
- * server password this browser sets and signs in with, or toodo.dev's sign-in, where the owner approves this machine.
- * `onSignIn` shows the sign-in screen instead, as when another browser finished the setup first. A browser on another
- * device than the server also enters the server's setup code, which both ways send.
+ * The first-run setup of a fresh server opened directly: linking it to the owner's toodo.dev account, where the owner
+ * signs in and approves this machine and then signs in with that account from any device. Setting a server password
+ * and signing in with it stays an optional fallback. `onSignIn` shows the sign-in screen instead, as when another
+ * browser finished the setup first. A browser on another device than the server also enters the server's setup code,
+ * which both ways send.
  */
 export function SetupWizard({ state, onSignIn }: { state: SetupState; onSignIn: () => void }) {
-  const [selfHosted, setSelfHosted] = useState(false);
+  const [usePassword, setUsePassword] = useState(false);
   const [code, setCode] = useState("");
   const setupCode: SetupCode = { value: code, onChange: setCode, sent: state.code ? code.trim() : undefined };
-  return selfHosted ? (
-    <PasswordSetup state={state} setupCode={setupCode} onBack={() => setSelfHosted(false)} onSignIn={onSignIn} />
+  return usePassword ? (
+    <PasswordSetup state={state} setupCode={setupCode} onBack={() => setUsePassword(false)} onSignIn={onSignIn} />
   ) : (
-    <Choice state={state} setupCode={setupCode} onSelfHosted={() => setSelfHosted(true)} onSignIn={onSignIn} />
+    <LinkAccount state={state} setupCode={setupCode} onPassword={() => setUsePassword(true)} onSignIn={onSignIn} />
   );
 }
 
@@ -46,15 +45,15 @@ function SetupCodeInput({ state, setupCode, autoFocus = false }: { state: SetupS
   );
 }
 
-function Choice({
+function LinkAccount({
   state,
   setupCode,
-  onSelfHosted,
+  onPassword,
   onSignIn,
 }: {
   state: SetupState;
   setupCode: SetupCode;
-  onSelfHosted: () => void;
+  onPassword: () => void;
   onSignIn: () => void;
 }) {
   const m = useMessages();
@@ -62,15 +61,15 @@ function Choice({
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function openHosted() {
+  async function openLink() {
     setOpening(true);
     setError(null);
     try {
-      const hosted = await startHostedSetup(state, setupCode.sent);
-      if (hosted.kind === "claimed") onSignIn();
-      else window.location.assign(hosted.url);
+      const link = await startAccountLink(state, setupCode.sent);
+      if (link.kind === "claimed") onSignIn();
+      else window.location.assign(link.url);
     } catch (failure) {
-      setError(t.hostedFailed(failureText(failure, m)));
+      setError(t.linkFailed(failureText(failure, m)));
       setOpening(false);
     }
   }
@@ -78,80 +77,18 @@ function Choice({
   return (
     <AccessCard title={t.title}>
       <p className="text-sm text-muted-foreground">{t.intro}</p>
-      <Comparison />
       <SetupCodeInput state={state} setupCode={setupCode} />
-      <div className="grid gap-2 sm:grid-cols-2">
-        <Button variant="primary" label={t.useSelfHosted} isDisabled={opening} onClick={onSelfHosted} />
-        <Button
-          changesData
-          variant="primary"
-          label={opening ? t.openingHosted : t.useHosted}
-          isDisabled={opening || (state.hosted && setupCode.sent === "")}
-          onClick={() => void openHosted()}
-        />
-      </div>
+      <Button
+        changesData
+        variant="primary"
+        label={opening ? t.openingLink : t.useLink}
+        isDisabled={opening || (state.link && setupCode.sent === "")}
+        onClick={() => void openLink()}
+      />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <Button size="sm" variant="ghost" className="self-center" label={t.usePassword} isDisabled={opening} onClick={onPassword} />
       <Button size="sm" variant="ghost" className="self-center" label={t.otherWay} onClick={onSignIn} />
     </AccessCard>
-  );
-}
-
-/** A way's answer on a row of the comparison; `has` marks what that way offers (`true`) or lacks (`false`). */
-type Answer = { readonly text: string; readonly has?: boolean };
-
-function Comparison() {
-  const t = useMessages().settings.setup;
-  const yes: Answer = { text: t.yes, has: true };
-  const no: Answer = { text: t.no, has: false };
-  const rows: readonly (readonly [feature: string, selfHosted: Answer | null, hosted: Answer])[] = [
-    [t.features.encryption, no, yes],
-    [t.features.localMachines, { text: t.unlimited }, { text: t.unlimited }],
-    [t.features.relayMachines, { text: t.unavailable, has: false }, { text: t.available, has: true }],
-    [t.features.nativeApps, null, yes],
-  ];
-  return (
-    <table className="w-full table-fixed border-collapse text-sm">
-      <caption className="pb-2 text-left font-medium">{t.compare}</caption>
-      <thead>
-        <tr className="border-b">
-          <td className="w-2/5" />
-          {/* Under the card's keep-all, WebKit breaks a narrow "Self-hosted" inside the word rather than at its hyphen. */}
-          <th scope="col" className="px-1 pb-2 text-center font-semibold break-normal">{t.selfHosted}</th>
-          <th scope="col" className="px-1 pb-2 text-center font-semibold break-normal">{t.hosted}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map(([feature, selfHosted, hosted]) => (
-          <tr key={feature} className="border-b last:border-b-0">
-            <th scope="row" className="py-2 pr-2 text-left font-normal">{feature}</th>
-            <AnswerCell answer={selfHosted} />
-            <AnswerCell answer={hosted} />
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function AnswerCell({ answer }: { answer: Answer | null }) {
-  const t = useMessages().settings.setup;
-  if (answer === null) {
-    return (
-      <td className={cn("px-1 py-2 text-center", toneText.neutral)}>
-        <span role="img" aria-label={t.no}>—</span>
-      </td>
-    );
-  }
-  return (
-    <td
-      className={cn(
-        "px-1 py-2 text-center",
-        answer.has === true && ["font-medium", toneText.success],
-        answer.has === false && toneText.neutral,
-      )}
-    >
-      {answer.text}
-    </td>
   );
 }
 

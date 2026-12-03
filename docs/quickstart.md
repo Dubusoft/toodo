@@ -62,11 +62,12 @@ server's system and run it in a terminal on the server; it reads the server's ac
 there, and the waiting browser signs in on its own within a few seconds. The browser then
 gets a device token of its own, which Settings > Devices & sign-in lists.
 
-A fresh server opened from another device on the LAN shows a setup choice instead. Enter
+A fresh server opened from another device on the LAN shows the setup screen instead. Enter
 the setup code `toodo init` printed (also in the server's log and in `setup-code` in its
-data directory), then pick **self-hosted** to set the server password right there and sign
-that browser in, or **hosted** to sign in with toodo.dev and approve the machine for
-remote access. Until then, other devices reach only the sign-in screen and this setup. See
+data directory), then link the server to your toodo.dev account (recommended): sign in on
+toodo.dev, approve the machine, and from then on sign in with that account from anywhere.
+If you'd rather not use toodo.dev, set a server password there instead and that browser
+is signed in. Until then, other devices reach only the sign-in screen and this setup. See
 [Devices](server.md#devices) for when setup is offered.
 
 ## 4. Create a Workspace

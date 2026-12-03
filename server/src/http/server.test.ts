@@ -620,6 +620,30 @@ describe("remote port", () => {
     // A server without remote access has no account to check a grant with.
     expect((await signIn(await start(), { grant: "a".repeat(64), label: "Phone" })).status).toBe(404);
   });
+
+  test("GET /api/sign-in/account names the relay host to sign in through only while the link is online, with no token", async () => {
+    const bridgeOf = (view: RemoteAccessView): RemoteBridge => ({
+      view: () => view,
+      change: async () => view,
+      redeemGrant: async () => false,
+      relayLink: async () => null,
+    });
+    const service = "https://toodo.dev";
+    const host = "a".repeat(26);
+    const hostOf = async (server: TestServer) => {
+      const answer = await remoteFetch(server, "GET", "/api/sign-in/account", { "cf-connecting-ip": "203.0.113.9" });
+      expect(answer.status).toBe(200);
+      return ((await answer.json()) as { host: string | null }).host;
+    };
+    expect(await hostOf(await start())).toBeNull();
+    expect(await hostOf(await start({ remote: bridgeOf({ state: "off", service, relayHost: host }) }))).toBeNull();
+    expect(await hostOf(await start({ remote: bridgeOf({ state: "online", handle: "qa", service }) }))).toBeNull();
+    const linked = await start({ remote: bridgeOf({ state: "online", handle: "qa", service, relayHost: host }) });
+    expect(await hostOf(linked)).toBe(host);
+    expect(await (await linked.fetch("GET", "/api/sign-in/account")).json()).toEqual({ host });
+    expect((await linked.fetch("HEAD", "/api/sign-in/account")).status).toBe(200);
+    expect((await linked.fetch("PUT", "/api/sign-in/account")).headers.get("allow")).toBe("GET,HEAD,POST");
+  });
 });
 
 describe("password sign-in", () => {

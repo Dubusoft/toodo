@@ -199,7 +199,7 @@ describe("init", () => {
     expect(await init(fresh, ["--no-service", "--listen", "0.0.0.0:47993", "--data-dir", join(home, "data")])).toBe(0);
     const steps = lines.indexOf("Next steps");
     expect(steps).toBeGreaterThan(lines.indexOf(`Toodo ${VERSION} is running on http://127.0.0.1:47993`));
-    expect(lines[steps + 1]).toMatch(/^ {2}1\. Set the server password: open .* on another device and enter the setup code 482913, or run toodo password here$/);
+    expect(lines[steps + 1]).toMatch(/^ {2}1\. Link this server to your toodo.dev account: open .* on another device, enter the setup code 482913, and choose "Link to your toodo.dev account"$/);
     expect(lines.indexOf(`Connect coding agents over MCP (the token is in ${join(home, "data", "mcp-token")})`)).toBeGreaterThan(steps);
     expect(lines.some((line) => line.includes("\x1b["))).toBe(false);
   });
