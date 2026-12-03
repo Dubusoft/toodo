@@ -60,6 +60,7 @@ export const chat = {
   needsAnswer: "Needs answer",
   inProgress: "In progress",
   awaitingMerge: "Awaiting merge",
+  awaitingCompletion: "Awaiting completion",
   completed: "Completed",
   noCompleted: "No finished or closed chats yet.",
   closeThread: "Close thread",
