@@ -35,7 +35,18 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
 
   useEffect(() => {
     let stopped = false;
+    let installing = false;
+    let installFailure: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Startup no longer installs the server, so opening this view does it, once.
+    async function install() {
+      try {
+        await server.install();
+      } catch (failure) {
+        installFailure = failure instanceof Error ? failure.message : String(failure);
+        if (!stopped) setInstallError(installFailure);
+      }
+    }
     async function check() {
       try {
         const status = await server.status();
@@ -45,10 +56,14 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
           setReady(true);
           return;
         }
-        setInstallError(status.error);
+        if (!status.installed && status.error === null && !installing) {
+          installing = true;
+          void install();
+        }
+        setInstallError(status.error ?? installFailure);
       } catch (failure) {
         if (stopped) return;
-        // Startup may still be installing the server; leave the other sign-in paths available.
+        // The status may not be readable while the server is being installed; keep polling.
         console.warn("Could not check the local server status", failure);
       }
       timer = setTimeout(() => void check(), 3_000);
@@ -217,29 +232,41 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
   );
 }
 
-/** Where the desktop first screen stands: the two choices, the two ways to install, one of them, or the way in. */
-type DesktopView = "start" | "install" | "installHere" | "installElsewhere" | "connect";
+/** Where the desktop first screen stands: the way in, the two choices, the two ways to install, or one of them. */
+type DesktopView = "connect" | "start" | "install" | "installHere" | "installElsewhere";
 
 /**
- * The desktop first screen: install a server (on this computer, whose server the shell installs at startup, or on
- * another one) or connect to one with `connect`. A toodo.dev sign-in that came back with an error opens on `connect`,
- * where the sign-in shows it.
+ * The desktop first screen: the toodo.dev sign-in first (`connect`, which opens the account's server when it has one),
+ * then, when the account has no server, the choice to install one (on this computer, which `LocalServerSignIn`
+ * installs when chosen, or on another one) or to connect to one. A sign-in that came back with `error=machine` opens
+ * on that choice and says why.
  */
 function DesktopStart({ server, connect }: { server: DesktopServer; connect: ReactNode }) {
   const m = useMessages();
   const t = m.settings.serverAccess;
-  const [view, setView] = useState<DesktopView>(accountSignInError === null ? "start" : "connect");
+  const [view, setView] = useState<DesktopView>(accountSignInError === "machine" ? "start" : "connect");
   const back = (to: DesktopView) => (
     <Button type="button" variant="ghost" size="sm" className="self-start" label={m.settings.setup.back} onClick={() => setView(to)} />
   );
 
   switch (view) {
+    case "connect":
+      return (
+        <>
+          {connect}
+          <Button type="button" variant="ghost" size="sm" className="self-start" label={t.startOther} onClick={() => setView("start")} />
+        </>
+      );
     case "start":
       return (
-        <div className="flex flex-col gap-2">
-          <Choice label={t.startInstall} hint={t.startInstallHint} onChoose={() => setView("install")} />
-          <Choice label={t.startConnect} hint={t.startConnectHint} onChoose={() => setView("connect")} />
-        </div>
+        <>
+          {accountSignInError === "machine" && <p role="status" className="text-sm">{t.accountNoMachineHere}</p>}
+          <div className="flex flex-col gap-2">
+            <Choice label={t.startInstall} hint={t.startInstallHint} onChoose={() => setView("install")} />
+            <Choice label={t.startConnect} hint={t.startConnectHint} onChoose={() => setView("connect")} />
+          </div>
+          {back("connect")}
+        </>
       );
     case "install":
       return (
@@ -265,21 +292,14 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
           {back("install")}
         </>
       );
-    case "connect":
-      return (
-        <>
-          {connect}
-          {back("start")}
-        </>
-      );
   }
 }
 
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
  * the demo to someone who has no host. The native shells (desktop and mobile) lead with the toodo.dev sign-in, which
- * opens the account's primary machine, and keep the link as the other way in; the desktop shell first asks whether to
- * install a server or connect to one (`DesktopStart`).
+ * opens the account's primary machine, and keep the link as the other way in; the desktop shell also offers to install
+ * a server, and asks whether to install one or connect to one when the account has none (`DesktopStart`).
  */
 export function RelayHostForm() {
   const m = useMessages();

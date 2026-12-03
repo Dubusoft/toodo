@@ -342,18 +342,11 @@ fn bundled_version(archive: &Path) -> Option<Version> {
         .and_then(Version::parse)
 }
 
-/// What the app does at startup about the server it bundles: install it when none is
-/// installed, update it when the installed one is older, else leave it alone. An install record
-/// without a readable version is left alone too: that server is broken, not missing.
-fn startup_mode(
-    bundled: &Version,
-    installed: Option<&Version>,
-    has_install_record: bool,
-) -> Option<Mode> {
-    match installed {
-        None => (!has_install_record).then_some(Mode::Install),
-        Some(installed) => (installed < bundled).then_some(Mode::Update),
-    }
+/// What the app does at startup about the server it bundles: update the installed one when it
+/// is older, else leave it alone. It never installs a server that is not installed: that
+/// happens only when the user chooses this computer (`server_install`).
+fn startup_mode(bundled: &Version, installed: Option<&Version>) -> Option<Mode> {
+    installed.and_then(|installed| (installed < bundled).then_some(Mode::Update))
 }
 
 /// The bundled archive, else the release of the app's own version: the app and the server it
@@ -722,8 +715,9 @@ async fn install_or_update(
     outcome
 }
 
-/// Installs the server the app bundles when none is installed, and updates it when the app
-/// bundles a newer one, without blocking the setup. Builds without a bundled archive do nothing.
+/// Updates the installed server when the app bundles a newer one, and starts it when it is
+/// down, without blocking the setup. It never installs a missing server, and builds without a
+/// bundled archive do nothing.
 pub fn ensure_on_startup(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let Some(archive) = app
@@ -753,7 +747,7 @@ pub fn ensure_on_startup(app: AppHandle) {
                 return;
             }
         };
-        let Some(mode) = startup_mode(&bundled, installed.as_ref(), has_record) else {
+        let Some(mode) = startup_mode(&bundled, installed.as_ref()) else {
             match &installed {
                 Some(installed) => {
                     log::info!(
@@ -761,7 +755,12 @@ pub fn ensure_on_startup(app: AppHandle) {
                     );
                     start_if_down(&app).await;
                 }
-                None => log::warn!("server: install.json exists but its toodo reports no version; leaving it alone"),
+                None if has_record => log::warn!(
+                    "server: install.json exists but its toodo reports no version; leaving it alone"
+                ),
+                None => log::info!(
+                    "server: none installed; it is installed when the user chooses this computer"
+                ),
             }
             return;
         };
@@ -1265,17 +1264,14 @@ mod tests {
     }
 
     #[test]
-    fn startup_installs_updates_or_leaves_the_server_alone() {
+    fn startup_updates_or_leaves_the_server_alone() {
         let v = |text: &str| Version::parse(text).unwrap();
         let bundled = v("2.1.0");
-        let decide = |installed: Option<&str>, record| {
-            startup_mode(&bundled, installed.map(v).as_ref(), record)
-        };
-        assert_eq!(decide(None, false), Some(Mode::Install));
-        assert_eq!(decide(None, true), None);
-        assert_eq!(decide(Some("2.0.1-dev.396"), true), Some(Mode::Update));
-        assert_eq!(decide(Some("2.1.0"), true), None);
-        assert_eq!(decide(Some("2.2.0"), true), None);
+        let decide = |installed: Option<&str>| startup_mode(&bundled, installed.map(v).as_ref());
+        assert_eq!(decide(None), None);
+        assert_eq!(decide(Some("2.0.1-dev.396")), Some(Mode::Update));
+        assert_eq!(decide(Some("2.1.0")), None);
+        assert_eq!(decide(Some("2.2.0")), None);
     }
 
     /// Stages a real release asset from GitHub, with no install:
