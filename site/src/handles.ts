@@ -178,12 +178,12 @@ export class Handles {
 
   /**
    * The link that opens the account's own Toodo while its handle is online, `<app>/#host=<hostId>&grant=<grant>`
-   * with a new grant that signs the browser in there; otherwise null.
+   * with a new grant that signs the browser in there (the desktop app's deep link with `native`); otherwise null.
    */
-  async home(userId: number): Promise<string | null> {
+  async home(userId: number, native = false): Promise<string | null> {
     const row = await this.store.sql("SELECT * FROM handles WHERE user_id = ?", userId).first<HandleRow>();
     const hostId = row && await this.host(row);
-    return hostId ? await grantLink(this.store, userId, hostId) : null;
+    return hostId ? await grantLink(this.store, userId, hostId, native) : null;
   }
 
   async suspend(row: HandleRow, reason: string): Promise<void> {

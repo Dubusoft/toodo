@@ -94,6 +94,26 @@ with is sent to the web app as the `deep-link` event, a list of URL strings, and
 comes to the front. A link that launched the app can arrive before the page listens, so the
 page can read it again with `plugin:deep-link|get_current`.
 
+The web app's `platform.onOpenUrl` (`src/platform/tauri.ts`) listens to that event and reads the
+launch links once, for its first subscriber. `followOpenedLinks` (`src/web/server.ts`) follows
+each link that names a host, `toodo://<anything>#host=<hostId>` with an optional `&grant=`: the
+page reloads with the link's hash, so it reaches that host through the relay and signs in with the
+grant as a page opened with the link would. Other links are ignored.
+
+### Account Sign-in
+
+The window never shows toodo.dev, so signing in with a toodo.dev account happens in the system
+browser. The sign-in screen's **Sign in with your toodo.dev account**, and the same button on the
+first screen of an app that knows no host yet, open
+`https://toodo.dev/api/v1/account/open?host=<hostId>&native=1` (without `host` on the first
+screen: the account's primary machine) through `plugin:opener|open_url`, and the app says to
+finish signing in in the browser. Once the browser holds an account session, right away or after
+the sign-in toodo.dev sends it to first, toodo.dev answers `303` to
+`toodo://open#host=<hostId>&grant=<grant>`: the hash of the relay app's link with a one-time
+grant. The OS hands that link to the app, which follows it as above and trades the grant for a
+device token of its own. In a browser, the same button stays a plain link to `account/open`
+without `native`.
+
 `tauri-plugin-single-instance` is registered first, with its `deep-link` feature. A second
 launch hands its arguments and links to the running app and exits; the running app shows its
 window.

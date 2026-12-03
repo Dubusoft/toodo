@@ -1,14 +1,31 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RelayHostForm } from "@/components/relay-host-form";
 
 const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("@/web/opener", () => ({ openUrl }));
 
+/** The runtime `@/platform` reports: the web, unless a test puts the app in the desktop shell, whose links open here. */
+const shell = vi.hoisted(() => ({ kind: "web" as "web" | "tauri", openUrl: vi.fn(async (_url: string) => {}) }));
+
+vi.mock("@/platform", async (original) => {
+  const actual = await original<typeof import("@/platform")>();
+  const desktop = { kind: "tauri", openUrl: shell.openUrl } as Record<PropertyKey, unknown>;
+  return {
+    ...actual,
+    platform: new Proxy(actual.platform, {
+      get: (target, key) => (shell.kind === "tauri" && key in desktop ? desktop[key] : Reflect.get(target, key)),
+    }),
+  };
+});
+
 describe("RelayHostForm", () => {
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();
+    shell.kind = "web";
+    shell.openUrl.mockReset();
   });
 
   it("opens the toodo.dev account deletion page before any host is set", () => {
@@ -28,5 +45,24 @@ describe("RelayHostForm", () => {
 
     expect(localStorage.getItem("toodo-demo")).not.toBeNull();
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("offers the toodo.dev sign-in of the account's primary machine in the desktop shell, beside the relay link", async () => {
+    shell.kind = "tauri";
+    render(<RelayHostForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with your toodo.dev account" }));
+
+    expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
+    expect(shell.openUrl).toHaveBeenCalledOnce();
+    expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
+    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+  });
+
+  it("asks only for the relay link on the web", () => {
+    render(<RelayHostForm />);
+
+    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sign in with your toodo.dev account" })).toBeNull();
   });
 });

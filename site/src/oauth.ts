@@ -1,5 +1,6 @@
 import { SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
 import type { SignInProvider } from "../../src/lib/remote-access.ts";
+import { signInNext } from "./account-links.ts";
 import { session, startSession } from "./accounts.ts";
 import { hash, secret, userCodePattern } from "./crypto.ts";
 import { assign } from "./handles.ts";
@@ -38,6 +39,7 @@ type StateRow = {
   readonly verifier: string;
   readonly user_id: number | null;
   readonly code: string | null;
+  readonly next: string | null;
 };
 type Claims = {
   readonly subject: string;
@@ -96,8 +98,9 @@ function refusal(config: OAuthConfig, reason: Refusal): Response {
 /**
  * `POST /api/v1/auth/<provider>` from a button on the account page: sends the browser to the provider. With
  * `intent=link` the signed-in account connects the provider instead of signing in with it; `code` carries a device
- * approval through. The state is bound to this browser by a cookie, because the provider's answer comes back as a
- * cross-site request (Apple posts it), which only a `SameSite=None` cookie accompanies.
+ * approval through, and `next` the desktop app's open link (`signInNext`; anything else is ignored). The state is
+ * bound to this browser by a cookie, because the provider's answer comes back as a cross-site request (Apple posts it),
+ * which only a `SameSite=None` cookie accompanies.
  */
 export async function begin(store: Store, request: Request, config: OAuthConfig, provider: SignInProvider, ip: string) {
   if (!providers(config).includes(provider)) throw new ApiError("not_found", "That sign-in method is not available.");
@@ -111,8 +114,9 @@ export async function begin(store: Store, request: Request, config: OAuthConfig,
   const now = store.now();
   await store.db.batch([
     store.sql("DELETE FROM oauth_states WHERE expires_at <= ?", now),
-    store.sql("INSERT INTO oauth_states VALUES (?, ?, ?, ?, ?, ?, ?)", await hash(state), provider, nonce, verifier,
-      userId, userCodePattern.test(code) ? code : null, now + stateAge),
+    store.sql(`INSERT INTO oauth_states (state_hash, provider, nonce, verifier, user_id, code, expires_at, next)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, await hash(state), provider, nonce, verifier,
+    userId, userCodePattern.test(code) ? code : null, now + stateAge, signInNext(input.get("next"), config.SERVICE_ORIGIN)),
   ]);
   const url = new URL(provider === "google" ? google.authorize : apple.authorize);
   const query = url.searchParams;
@@ -295,7 +299,8 @@ function stateFrom(request: Request): string {
  * The provider's answer: `GET /api/v1/auth/google/callback` or Apple's `POST /api/v1/auth/apple/callback`. Every
  * outcome redirects the browser back to the site; a failure names its reason in `?error=`. A sign-in gives an account
  * without a handle one (`assign`), under `suffix`, so remote access needs no name chosen by hand. A sign-in that
- * carries no device approval goes on to the account's own Toodo while its handle is online, else to the account page.
+ * carries no device approval goes on to its `next`, the desktop app's open link, when it carries one, else to the
+ * account's own Toodo while its handle is online, else to the account page.
  */
 export async function finish(handles: Handles, request: Request, config: OAuthConfig, provider: SignInProvider,
   send: Send, suffix: string) {
@@ -305,7 +310,7 @@ export async function finish(handles: Handles, request: Request, config: OAuthCo
     const state = input.get("state") ?? "";
     if (!/^[0-9a-f]{64}$/.test(state) || stateFrom(request) !== state) throw new Refused("expired");
     const row = await store.sql(`DELETE FROM oauth_states WHERE state_hash = ? AND provider = ? AND expires_at > ?
-      RETURNING provider, nonce, verifier, user_id, code`, await hash(state), provider, store.now()).first<StateRow>();
+      RETURNING provider, nonce, verifier, user_id, code, next`, await hash(state), provider, store.now()).first<StateRow>();
     if (!row) throw new Refused("expired");
     if (input.has("error")) throw new Refused("cancelled");
     const code = input.get("code") ?? "";
@@ -319,7 +324,7 @@ export async function finish(handles: Handles, request: Request, config: OAuthCo
     if (row.user_id === null) {
       await assign(store, userId, suffix);
       cookies.push(await startSession(store, request, userId));
-      if (!row.code) next = await online(handles, userId) ?? next;
+      if (!row.code) next = row.next === null ? await online(handles, userId) ?? next : `${config.SERVICE_ORIGIN}${row.next}`;
     }
     return redirect(next, cookies);
   } catch (error) { // no-excuse-ok: catch (every failure returns the browser to the account page with a reason)

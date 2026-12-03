@@ -402,6 +402,7 @@ export const settings = {
     accountDirectIntro: "This server is linked to a toodo.dev account. Sign in with that account to open Toodo through toodo.dev, or sign in on this server below.",
     account: "Sign in with your toodo.dev account",
     accountSigningIn: "Signing in with your toodo.dev account...",
+    accountInBrowser: "Finish signing in to your toodo.dev account in your browser. Toodo opens here again once you have.",
     accountFailed: (error: string) => `Signing in with your toodo.dev account did not work: ${error}`,
     passwordIntro: "Enter the server password, set with toodo password on the server's machine. This browser gets a sign-in of its own that you can revoke under Devices.",
     password: "Server password",

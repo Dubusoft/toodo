@@ -50,6 +50,9 @@ function showSignIn() {
   for (const form of document.querySelectorAll("#authentication form[data-provider]")) {
     form.hidden = !providers.includes(form.dataset.provider);
     form.elements.code.value = validCode ? deviceCode : "";
+    // The desktop app's open link (`/api/v1/account/open?...&native=1`), which the sign-in goes back to; the Worker
+    // ignores anything else.
+    form.elements.next.value = query.get("next") ?? "";
   }
   element("no-providers").hidden = providers.length > 0;
 }

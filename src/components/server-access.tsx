@@ -8,11 +8,13 @@ import type { Messages } from "@/locales/en";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
 import { detectPlatformKind } from "@/platform";
 import { openUrl } from "@/web/opener";
 import {
   accountHost,
+  accountSignInInBrowser,
   accountSignInUrl,
   DEFAULT_ACCESS,
   guessDeviceLabel,
@@ -325,6 +327,8 @@ function SignIn() {
           <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : t.accountIntro}</p>
           {accountSigningIn ? (
             <p role="status" className="text-sm">{t.accountSigningIn}</p>
+          ) : accountSignInInBrowser() ? (
+            <BrowserAccountSignIn hostId={signInHost} />
           ) : (
             <a
               href={accountSignInUrl(signInHost)}

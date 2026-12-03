@@ -31,10 +31,12 @@
         <div class="provider-buttons">
           <form method="post" action="/api/v1/auth/google" data-provider="google" hidden>
             <input type="hidden" name="code">
+            <input type="hidden" name="next">
             <button class="btn btn--ghost provider-button"><svg class="provider-logo" aria-hidden="true"><use href="#logo-google"/></svg><span>Continue with Google</span></button>
           </form>
           <form method="post" action="/api/v1/auth/apple" data-provider="apple" hidden>
             <input type="hidden" name="code">
+            <input type="hidden" name="next">
             <button class="btn btn--ghost provider-button"><svg class="provider-logo" aria-hidden="true"><use href="#logo-apple"/></svg><span>Continue with Apple</span></button>
           </form>
         </div>
