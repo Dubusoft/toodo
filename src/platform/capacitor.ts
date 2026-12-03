@@ -55,6 +55,8 @@ type NetworkPlugin = Listen<{ networkStatusChange: { connected: boolean } }>;
 type BrowserPlugin = { open(options: { url: string }): Promise<void>; close(): Promise<void> };
 type PushPlugin = Listen<{ registration: { value: string }; registrationError: { error: string } }> & {
   requestPermissions(): Promise<{ receive: string }>;
+  /** Answers without asking; Android below 13 needs no permission and answers `granted`. */
+  checkPermissions(): Promise<{ receive: "prompt" | "prompt-with-rationale" | "granted" | "denied" }>;
   register(): Promise<void>;
 };
 type SecureStoragePlugin = {
@@ -147,6 +149,12 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     }
   }
 
+  async function pushPermission() {
+    const { receive } = await plugin("PushNotifications").checkPermissions();
+    // Android answers prompt-with-rationale once the person refused, which counts as a decision.
+    return receive === "prompt" ? "prompt" : receive === "granted" ? "granted" : "denied";
+  }
+
   async function scanQr() {
     const scanner = plugin(BARCODE_SCANNER_PLUGIN);
     if (!(await scanner.isSupported()).supported) return null;
@@ -168,6 +176,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
       remove: (key) => plugin(SECURE_STORAGE_PLUGIN).remove({ key }),
     },
     pushRegister,
+    pushPermission,
     openUrl: (url) => plugin("Browser").open({ url }),
     scanQr,
     server: null,

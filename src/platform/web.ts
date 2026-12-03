@@ -40,6 +40,10 @@ export function createWebPlatform(): Platform {
       remove: async (key) => localStorage.removeItem(SECURE_KEY_PREFIX + key),
     },
     pushRegister: async () => ({ kind: "webpush" }),
+    pushPermission: async () => {
+      if (!("Notification" in window)) return "denied";
+      return Notification.permission === "default" ? "prompt" : Notification.permission;
+    },
     openUrl: async (url) => {
       window.open(url, "_blank", "noopener,noreferrer");
     },

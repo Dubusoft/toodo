@@ -218,7 +218,7 @@ async function sendSubscription(subscription: PushSubscription, t: PushMessages)
 export async function getPushState(t: PushMessages = en.settings.pushPanel): Promise<PushState> {
   const server = await answer("GET /api/push", await apiRequest("/api/push"), isServerPush, t);
   if (nativePush()) {
-    // The app's registration is the device's subscription; the OS asks for permission when push is turned on.
+    // The app's registration is the device's subscription; the OS asks for permission after sign-in or when push is turned on.
     const subscription = server.device ? (server.native ?? null) : null;
     pushed = subscription?.settings ?? null;
     return { publicKey: server.publicKey, device: server.device, permission: notificationPermission(), subscription };
@@ -326,6 +326,32 @@ export async function enablePush(
     await subscription.unsubscribe();
     throw error;
   }
+}
+
+/** The prompt after sign-in that is running, so a second sign-in or mount waits for it instead of asking again. */
+let prompting: Promise<void> | null = null;
+
+/**
+ * In the mobile app, asks the OS for notification permission right after sign-in and, once allowed, registers this
+ * device, the way Enable in Settings > Notifications does. It asks only while the person has not decided, so nobody is
+ * asked twice, and only a device that does not get pushes yet. Browsers prompt only during a click, so there it does
+ * nothing. Never rejects: a refusal or failure is logged and the Notifications settings show what came of it.
+ */
+export function promptPushAfterSignIn(t: PushMessages = en.settings.pushPanel): Promise<void> {
+  if (!nativePush()) return Promise.resolve();
+  prompting ??= promptIfUndecided(t)
+    .catch((error: unknown) => console.warn("toodo: could not turn on notifications after sign-in", error))
+    .finally(() => {
+      prompting = null;
+    });
+  return prompting;
+}
+
+async function promptIfUndecided(t: PushMessages): Promise<void> {
+  if ((await platform.pushPermission()) !== "prompt") return;
+  const state = await getPushState(t);
+  if (!state.device || state.subscription !== null) return;
+  await enablePush(askPermission(), state.publicKey, t);
 }
 
 /**

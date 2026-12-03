@@ -177,12 +177,16 @@ group `TEAMID.com.dubusoft.toodo.shared`, which both targets list in `keychain-a
 restore to a new phone makes a new key, and until the first unlock after a reboot the extension can't read it, so
 the generic alert shows.
 
-Registration starts from Settings > Notifications. Enable calls `ToodoPushKey.get()`, then asks for permission and
-gets the APNs token through the Capacitor push plugin, and finally sends `PUT /api/push/native` with the token, the
+Registration starts right after sign-in: while the OS notification permission is still undecided (read with the push
+plugin's `checkPermissions()`, which doesn't ask), a device that isn't registered yet asks for it at once. The app also
+checks once when it starts signed in, which covers devices signed in before it asked. An Android refusal
+(`prompt-with-rationale`) also counts as decided. Nobody who already allowed or
+refused notifications is asked again; Enable in Settings > Notifications starts the same registration by hand. Either
+way it calls `ToodoPushKey.get()`, then asks for permission and gets the APNs token through the Capacitor push plugin, and finally sends `PUT /api/push/native` with the token, the
 public key, and the environment ([`src/platform/capacitor.ts`](../src/platform/capacitor.ts),
 [`src/web/push.ts`](../src/web/push.ts)). Disable sends `DELETE /api/push/native`. The Android app registers the same
 way (see [The Android App](#the-android-app)). Tapping a notification doesn't open its task yet, and the token is sent again
-only when Enable is used.
+only when push is turned on, after sign-in or with Enable.
 
 The environment comes from the build configuration: Debug builds say `sandbox`, every other build `production`. The
 `aps-environment` entitlement in the repository is `development`; distribution signing sets it to `production`.

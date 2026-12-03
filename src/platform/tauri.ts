@@ -95,6 +95,9 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     pushRegister: async () => {
       throw new PlatformError("unsupported", "The desktop app has no native push notifications.");
     },
+    pushPermission: async () => {
+      throw new PlatformError("unsupported", "The desktop app has no native push notifications.");
+    },
     openUrl: (url) => invoke(TAURI_OPEN_URL_COMMAND, { url }),
     scanQr: async () => null,
     server: {
