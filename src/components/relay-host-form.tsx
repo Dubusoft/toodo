@@ -2,8 +2,10 @@ import { useState, type FormEvent } from "react";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import { useMessages } from "@/lib/i18n";
+import { ACCOUNT_DELETE_URL } from "@/lib/remote-access";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
-import { chooseRelayHost, hostIn } from "@/web/server";
+import { openUrl } from "@/web/opener";
+import { chooseRelayHost, enterDemo, hostIn } from "@/web/server";
 
 /** The host id in what was pasted: a link that names one with `#host=`, or the id itself. */
 export function pastedHost(value: string): string | null {
@@ -13,9 +15,13 @@ export function pastedHost(value: string): string | null {
   return HOST_ID_PATTERN.test(text) ? text : null;
 }
 
-/** The app built for the relay before any link named its host: asks for the link Settings shows on the host. */
+/**
+ * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
+ * the demo to someone who has no host.
+ */
 export function RelayHostForm() {
-  const t = useMessages().settings.serverAccess;
+  const m = useMessages();
+  const t = m.settings.serverAccess;
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
 
@@ -51,6 +57,25 @@ export function RelayHostForm() {
         )}
         <Button type="submit" variant="primary" label={t.relayHostOpen} isDisabled={!value.trim()} />
       </form>
+      <section aria-label={m.demo.region} className="break-words-keep flex w-full max-w-sm flex-col gap-2 px-5">
+        <p className="text-sm text-muted-foreground">{m.demo.tryDemoIntro}</p>
+        <Button
+          variant="secondary"
+          label={m.demo.tryDemo}
+          onClick={() => {
+            enterDemo();
+            location.reload();
+          }}
+        />
+      </section>
+      <Button
+        variant="ghost"
+        size="sm"
+        label={t.manageAccount}
+        onClick={() => {
+          openUrl(ACCOUNT_DELETE_URL).catch((error: unknown) => console.error("Failed to open the account page", error));
+        }}
+      />
     </main>
   );
 }

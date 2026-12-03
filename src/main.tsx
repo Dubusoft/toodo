@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
 import App from "@/App";
+import { DemoBanner, exitDemo } from "@/components/demo-banner";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { UpdateBanner } from "@/components/update-banner";
 import { toodoTheme } from "@/lib/astryx-theme";
@@ -20,7 +21,8 @@ import { checkForNewBuild, watchBuild } from "@/web/build";
 import { watchConnection } from "@/web/connection";
 import { watchInstallOffer } from "@/web/install";
 import { indexedDbStore, pauseQueriesWhileUnreachable, restoreQueries, saveQueries } from "@/web/query-cache";
-import { followOpenedLinks, needsRelayHost } from "@/web/server";
+import { demoMode, followOpenedLinks, needsRelayHost } from "@/web/server";
+import { isSignedIn, subscribeToken } from "@/web/session";
 
 initTheme();
 initPanelSizes();
@@ -49,6 +51,7 @@ function render(app: ReactNode) {
           <ThemedApp>
             {/* Outside the boundary: an earlier build that fails against a newer server still offers the reload. */}
             <UpdateBanner />
+            {demoMode && <DemoBanner />}
             <ErrorBoundary label="Toodo" className="m-4">
               {app}
             </ErrorBoundary>
@@ -107,7 +110,14 @@ function start() {
 // A native shell is handed the links that name a host by the OS rather than opened with them.
 followOpenedLinks(platform.onOpenUrl);
 
-// The app built for the relay has no server to follow until a link names its host.
+// The demo has no sign-in screen to show: signing out of it leaves it.
+if (demoMode) {
+  subscribeToken(() => {
+    if (!isSignedIn()) exitDemo();
+  });
+}
+
+// The app built for the relay has no server to follow until a link names its host (or the demo stands in for one).
 if (needsRelayHost) {
   void import("@/components/relay-host-form").then(({ RelayHostForm }) => render(<RelayHostForm />));
 } else {

@@ -5,7 +5,7 @@ import { worker } from "./worker.ts";
 
 export const migrations = await Promise.all(["0001_remote_access.sql", "0002_social_sign_in.sql", "0003_machine_links.sql",
   "0004_relay_only.sql", "0005_unsuffixed_handles.sql", "0006_account_links.sql",
-  "0007_machine_app.sql", "0008_drop_machines.sql"]
+  "0007_machine_app.sql", "0008_drop_machines.sql", "0009_apple_refresh_token.sql"]
   .map(name => Bun.file(new URL(`../migrations/${name}`, import.meta.url)).text()));
 
 function binding(value: unknown): SQLQueryBindings {
@@ -57,10 +57,36 @@ export type Person = {
 };
 type Grant = { readonly provider: "google" | "apple"; readonly claims: Record<string, unknown>; readonly challenge: string | null };
 
-/** The token endpoints of Google and Apple: they check the client's credentials and return the granted ID token. */
+/**
+ * The token endpoints of Google and Apple: they check the client's credentials and return the granted ID token, and
+ * Apple a refresh token beside it. Apple's revocation endpoint records each token it revokes, or answers `revokeStatus`
+ * when a test sets one other than 200.
+ */
 function fakeProviders(now: () => number) {
   const grants = new Map<string, Grant>();
   const exchanges: string[] = [];
+  const revocations: { readonly token: string; readonly hint: string }[] = [];
+  const apple = { revokeStatus: 200 };
+  async function appleClientValid(params: URLSearchParams): Promise<boolean> {
+    const [header = "", payload = "", signature = ""] = (params.get("client_secret") ?? "").split(".");
+    const valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, appleKey.publicKey, unbase64url(signature),
+      new TextEncoder().encode(`${header}.${payload}`));
+    const head: unknown = JSON.parse(unbase64url(header).toString());
+    const claims: unknown = JSON.parse(unbase64url(payload).toString());
+    return valid && params.get("client_id") === appleClient.id
+      && JSON.stringify(head) === JSON.stringify({ alg: "ES256", kid: appleClient.key })
+      && JSON.stringify(claims) === JSON.stringify({ iss: appleClient.team, iat: now(), exp: now() + 300,
+        aud: "https://appleid.apple.com", sub: appleClient.id });
+  }
+  async function revoke(init: RequestInit): Promise<Response> {
+    const params = new URLSearchParams(String(init.body));
+    if (new Headers(init.headers).get("Content-Type") !== "application/x-www-form-urlencoded" || !await appleClientValid(params)) {
+      return Response.json({ error: "invalid_client" }, { status: 400 });
+    }
+    if (apple.revokeStatus !== 200) return Response.json({ error: "invalid_request" }, { status: apple.revokeStatus });
+    revocations.push({ token: params.get("token") ?? "", hint: params.get("token_type_hint") ?? "" });
+    return new Response(null, { status: 200 });
+  }
   async function token(provider: "google" | "apple", init: RequestInit): Promise<Response> {
     const params = new URLSearchParams(String(init.body));
     const grant = grants.get(params.get("code") ?? "");
@@ -73,23 +99,19 @@ function fakeProviders(now: () => number) {
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(params.get("code_verifier") ?? "")));
       if (params.get("client_id") !== googleClient.id || params.get("client_secret") !== googleClient.secret
         || Buffer.from(digest).toString("base64url") !== grant.challenge) return refuse();
-    } else {
-      const [header = "", payload = "", signature = ""] = (params.get("client_secret") ?? "").split(".");
-      const valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, appleKey.publicKey, unbase64url(signature),
-        new TextEncoder().encode(`${header}.${payload}`));
-      const head: unknown = JSON.parse(unbase64url(header).toString());
-      const claims: unknown = JSON.parse(unbase64url(payload).toString());
-      if (!valid || params.get("client_id") !== appleClient.id
-        || JSON.stringify(head) !== JSON.stringify({ alg: "ES256", kid: appleClient.key })
-        || JSON.stringify(claims) !== JSON.stringify({ iss: appleClient.team, iat: now(), exp: now() + 300,
-          aud: "https://appleid.apple.com", sub: appleClient.id })) return refuse();
+    } else if (!await appleClientValid(params)) {
+      return refuse();
     }
-    return Response.json({ id_token: `${base64url({ alg: "RS256" })}.${base64url(grant.claims)}.signature` });
+    const idToken = `${base64url({ alg: "RS256" })}.${base64url(grant.claims)}.signature`;
+    return Response.json(provider === "apple"
+      ? { id_token: idToken, refresh_token: `apple-refresh-${String(grant.claims["sub"])}`, access_token: "apple-access" }
+      : { id_token: idToken, refresh_token: "google-refresh", access_token: "google-access" });
   }
   return {
-    grants, exchanges,
+    grants, exchanges, revocations, apple,
     send: (url: string, init: RequestInit) => url === "https://oauth2.googleapis.com/token" ? token("google", init)
-      : url === "https://appleid.apple.com/auth/token" ? token("apple", init) : null,
+      : url === "https://appleid.apple.com/auth/token" ? token("apple", init)
+      : url === "https://appleid.apple.com/auth/revoke" ? revoke(init) : null,
   };
 }
 

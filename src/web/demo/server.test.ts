@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import { makeCommands, type CommandError } from "@/lib/api";
+import { demoServer } from "@/web/demo/server";
+import type { Server } from "@/web/server";
+
+const NOW = 1_800_000_000;
+
+/** The commands over `server`, invoked as `src/web/core.ts` does: a failed command rejects with its error object. */
+function commandsOf(server: Server) {
+  return makeCommands(async (command, args = {}) => {
+    const response = await server.fetch(`/api/rpc/${encodeURIComponent(command)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(args),
+    });
+    const body: unknown = JSON.parse(await response.text());
+    if (!response.ok) throw body;
+    return body as never;
+  });
+}
+
+describe("demoServer", () => {
+  it("answers the connection probe and keeps its storage keys apart from a real server's", async () => {
+    const server = demoServer(() => NOW);
+    expect((await server.fetch("/api", { cache: "no-store" })).status).toBe(200);
+    expect(server.key("toodo-server-token")).toBe("demo:toodo-server-token");
+  });
+
+  it("dispatches each command to its handler by the name in the path", async () => {
+    const server = demoServer(() => NOW);
+    const response = await server.fetch("/api/rpc/app_info", { method: "POST", body: "{}" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ name: "toodo", version: "demo" });
+  });
+
+  it("lists the sample tasks a filter selects, by ID, with a page of the highest IDs", async () => {
+    const commands = commandsOf(demoServer(() => NOW));
+    const workspaces = await commands.listWorkspaces();
+    expect(workspaces.status === "ok" && workspaces.data.map((workspace) => workspace.name)).toEqual(["Website launch", "Mobile app"]);
+
+    const open = await commands.listTasks({ statuses: ["planned", "in_progress", "in_review"] });
+    if (open.status !== "ok") throw new Error("listing tasks failed");
+    expect(open.data.map((task) => task.id)).toEqual([3, 4, 5, 6, 8, 9, 10]);
+    expect(open.data.find((task) => task.id === 6)?.dependsOn).toEqual([1, 3, 4, 5]);
+
+    const page = await commands.listTasks({ statuses: ["done"], limit: 2 });
+    expect(page.status === "ok" && page.data.map((task) => task.id)).toEqual([2, 7]);
+  });
+
+  it("keeps the tasks created and moved through their lifecycle for the session", async () => {
+    let now = NOW;
+    const commands = commandsOf(demoServer(() => now));
+    const created = await commands.createTask({
+      workspaceId: 2,
+      taskType: "feat",
+      title: "  Dark mode  ",
+      description: "Follow the system setting.",
+      estimate: null,
+      dueDate: null,
+      criteria: [{ text: "Matches the system", kind: "manual" }],
+    });
+    if (created.status !== "ok") throw new Error("creating the task failed");
+    const { id } = created.data;
+    expect(created.data).toMatchObject({ id: 11, title: "Dark mode", status: "planned" });
+
+    now += 60;
+    expect((await commands.startTask(id, "Picked up", null)).status).toBe("ok");
+    const unmet = await commands.completeTask(id, null, null);
+    expect(unmet).toMatchObject({ status: "error", error: { code: "rejected" } });
+
+    const criterionId = created.data.criteria[0]!.id;
+    const checked = await commands.checkCriterion(id, criterionId, true, null);
+    expect(checked.status === "ok" && checked.data.status).toBe("in_review");
+    now += 60;
+    const done = await commands.completeTask(id, "Shipped", null);
+    expect(done.status === "ok" && done.data).toMatchObject({ status: "done", resolution: "completed", completionNote: "Shipped" });
+
+    const listed = await commands.listTasks({ ids: [id] });
+    expect(listed.status === "ok" && listed.data[0]?.milestones).toMatchObject({ startedAt: NOW + 60, completedAt: NOW + 120, activeSeconds: 60 });
+  });
+
+  it("refuses to start a task whose prerequisites are not done, and a dependency that makes a cycle", async () => {
+    const commands = commandsOf(demoServer(() => NOW));
+    expect(await commands.startTask(4, null, null)).toMatchObject({ status: "error", error: { code: "dependenciesNotDone" } });
+    expect(await commands.addDependency(3, 6, false)).toMatchObject({ status: "error", error: { code: "dependencyCycle" } });
+  });
+
+  it("answers a command it does not cover with the app's command error, which the bindings report", async () => {
+    const server = demoServer(() => NOW);
+    const response = await server.fetch("/api/rpc/list_backups", { method: "POST", body: "{}" });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    const error = (await response.json()) as CommandError;
+    expect(error).toEqual({ kind: "rejected", code: "rejected", message: expect.stringContaining("isn't available in the demo") });
+
+    expect(await commandsOf(server).listBackups()).toEqual({ status: "error", error });
+  });
+
+  it("lets a Start open no lane, so the app starts the task by its command", async () => {
+    const response = await demoServer(() => NOW).fetch("/api/tasks/9/manual-start", { method: "POST", body: "{}" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ code: "no-supervisor" });
+  });
+
+  it("keeps the event stream open with keep-alives until it is aborted", async () => {
+    const controller = new AbortController();
+    const response = await demoServer(() => NOW).fetch("/api/events", { signal: controller.signal });
+    expect(response.headers.get("Content-Type")).toBe("text/event-stream");
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    expect(await reader.read()).toEqual({ value: ": keep-alive\n\n", done: false });
+    controller.abort();
+    expect((await reader.read()).done).toBe(true);
+  });
+});

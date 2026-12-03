@@ -73,13 +73,21 @@ export async function logout(store: Store, request: Request): Promise<Response> 
  */
 export const DELETED_HANDLE_QUARANTINE = 30 * 24 * 3600;
 
+/** Revokes a stored Sign in with Apple refresh token at Apple; throws when Apple does not confirm it. */
+export type RevokeApple = (token: string) => Promise<void>;
+
 /**
- * Deletes the account and everything toodo.dev keeps for it, in one batch. Its handle, under the handle's lock, signs
- * every linked machine out, denies the machine requests still waiting on it, and is released into quarantine with an
- * audit entry; deleting the user then takes its sessions, sign-ins, link codes, grants, and sign-in states with it.
+ * Deletes the account and everything toodo.dev keeps for it. Every stored Sign in with Apple refresh token is revoked
+ * first; when Apple does not confirm one, the error goes up and nothing is deleted. The rest goes in one batch: its
+ * handle, under the handle's lock, signs every linked machine out, denies the machine requests still waiting on it, and
+ * is released into quarantine with an audit entry; deleting the user then takes its sessions, sign-ins, link codes,
+ * grants, and sign-in states with it.
  * Expires the browser's cookie.
  */
-export async function deleteAccount(store: Store, user: User): Promise<Response> {
+export async function deleteAccount(store: Store, user: User, revoke: RevokeApple): Promise<Response> {
+  const tokens = await store.sql(`SELECT refresh_token FROM identities
+    WHERE user_id = ? AND provider = 'apple' AND refresh_token IS NOT NULL`, user.id).all<{ readonly refresh_token: string }>();
+  for (const { refresh_token } of tokens.results) await revoke(refresh_token);
   const remove = store.sql("DELETE FROM users WHERE id = ?", user.id);
   const held = await store.sql("SELECT handle FROM handles WHERE user_id = ?", user.id).first<{ readonly handle: string }>();
   if (held) {
@@ -127,11 +135,24 @@ export async function account(store: Store, service: Handles, user: User): Promi
   };
 }
 
-/** Removes a provider from the account, as long as another provider still signs it in. */
-export async function disconnect(store: Store, user: User, provider: SignInProvider): Promise<void> {
+/**
+ * Removes a provider from the account, as long as another provider still signs it in. The Apple refresh token it held
+ * is revoked afterwards, best effort: the identity is gone either way.
+ */
+export async function disconnect(store: Store, user: User, provider: SignInProvider, revoke: RevokeApple): Promise<void> {
   const removed = await store.sql(`DELETE FROM identities WHERE user_id = ? AND provider = ?
-    AND (SELECT COUNT(*) FROM identities WHERE user_id = ?) > 1 RETURNING provider`, user.id, provider, user.id).first();
-  if (removed) return;
+    AND (SELECT COUNT(*) FROM identities WHERE user_id = ?) > 1 RETURNING refresh_token`, user.id, provider, user.id)
+    .first<{ readonly refresh_token: string | null }>();
+  if (removed) {
+    if (provider === "apple" && removed.refresh_token) {
+      try {
+        await revoke(removed.refresh_token);
+      } catch (error) { // no-excuse-ok: catch (the identity is already disconnected; a failed revocation is only logged)
+        console.error(`accounts: apple revocation on disconnect: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return;
+  }
   if (await store.sql("SELECT 1 FROM identities WHERE user_id = ? AND provider = ?", user.id, provider).first()) {
     throw new ApiError("conflict", "Connect another sign-in method before you disconnect this one.");
   }

@@ -4,11 +4,13 @@
  * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
  * (the pairing QR code, the link Settings shows while remote access is on, or the one a sign-in on toodo.dev opens),
  * kept in local storage, and the app's local storage keys are that host's own. In a native shell the OS hands the app
- * such a link (`followOpenedLinks`).
+ * such a link (`followOpenedLinks`). In demo mode (`enterDemo`) the app talks to the demo server instead, which holds
+ * sample data in memory and needs no network (`src/web/demo/`).
  */
 import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/relay/session";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
 import { platform, type Platform } from "@/platform";
+import { demoServer } from "@/web/demo/server";
 
 export interface Server {
   /** The local storage key of `name` for this server. */
@@ -154,11 +156,28 @@ function chosenHost(): string | null {
   return linked ?? localStorage.getItem(HOST_KEY);
 }
 
-/** The host id this app reaches through the relay, or null for the app a server serves. */
-export const relayHost: string | null = relay === null ? null : chosenHost();
+/** The local storage key of the flag that puts the app in demo mode. */
+const DEMO_KEY = "toodo-demo";
 
-/** Whether the app was built for the relay and no link has named its host yet. */
-export const needsRelayHost = relay !== null && relayHost === null;
+/** Whether the app talks to the demo server: set by `enterDemo`, until `leaveDemo`. */
+export const demoMode = localStorage.getItem(DEMO_KEY) !== null;
+
+/** Puts the app in demo mode; the app reloads to enter it. */
+export function enterDemo(): void {
+  localStorage.setItem(DEMO_KEY, "on");
+}
+
+/** Takes the app out of demo mode, forgetting the demo's sign-in; the app reloads to leave it. */
+export function leaveDemo(): void {
+  localStorage.removeItem(DEMO_KEY);
+  if (demoMode) localStorage.removeItem(activeServer.key("toodo-server-token"));
+}
+
+/** The host id this app reaches through the relay, or null for the app a server serves or the demo. */
+export const relayHost: string | null = relay === null || demoMode ? null : chosenHost();
+
+/** Whether the app was built for the relay, is not in demo mode, and no link has named its host yet. */
+export const needsRelayHost = relay !== null && !demoMode && relayHost === null;
 
 /** Keeps `hostId` as the host the app built for the relay reaches; the app reloads to reach it. */
 export function chooseRelayHost(hostId: string): void {
@@ -182,4 +201,13 @@ function takeGrant(): string | null {
 export const accountGrant: string | null = relayHost === null ? null : takeGrant();
 
 /** The server this app talks to. A relay build without a host has none: it shows only `RelayHostForm`. */
-export const activeServer: Server = relay !== null && relayHost !== null ? relayedServer(relay, relayHost) : servingServer;
+export const activeServer: Server = demoMode
+  ? demoServer()
+  : relay !== null && relayHost !== null
+    ? relayedServer(relay, relayHost)
+    : servingServer;
+
+// The demo needs no sign-in: its token is there from the start, so `ServerAccess` shows the app.
+if (demoMode && localStorage.getItem(activeServer.key("toodo-server-token")) === null) {
+  localStorage.setItem(activeServer.key("toodo-server-token"), "demo");
+}

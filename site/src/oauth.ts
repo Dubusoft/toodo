@@ -39,7 +39,13 @@ type StateRow = {
   readonly user_id: number | null;
   readonly code: string | null;
 };
-type Claims = { readonly subject: string; readonly email: string | null; readonly name: string | null };
+type Claims = {
+  readonly subject: string;
+  readonly email: string | null;
+  readonly name: string | null;
+  /** Apple's refresh token, kept so that deleting the account can revoke it; null for Google. */
+  readonly refreshToken: string | null;
+};
 
 const google = {
   authorize: "https://accounts.google.com/o/oauth2/v2/auth",
@@ -50,6 +56,7 @@ const apple = {
   authorize: "https://appleid.apple.com/auth/authorize",
   token: "https://appleid.apple.com/auth/token",
   issuers: ["https://appleid.apple.com"],
+  revoke: "https://appleid.apple.com/auth/revoke",
 };
 
 function base64url(bytes: Uint8Array | string): string {
@@ -138,6 +145,33 @@ async function appleSecret(config: OAuthConfig, now: number): Promise<string> {
   return `${signed}.${base64url(new Uint8Array(signature))}`;
 }
 
+/**
+ * Revokes a Sign in with Apple refresh token, which ends the app's authorization at Apple, as deleting an account must.
+ * A token Apple no longer knows (`invalid_grant`: the person already stopped using Sign in with Apple here) counts as
+ * revoked; any other failure throws, so the caller keeps the account and the person can try again.
+ */
+export async function revokeApple(config: OAuthConfig, token: string, send: Send, now: number): Promise<void> {
+  const params = new URLSearchParams({
+    client_id: config.APPLE_CLIENT_ID ?? "", client_secret: await appleSecret(config, now), token,
+    token_type_hint: "refresh_token",
+  });
+  let response: Response;
+  try {
+    response = await send(apple.revoke, {
+      method: "POST", body: params, redirect: "manual",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+    });
+  } catch (error) { // no-excuse-ok: catch (an unreachable Apple is reported as an upstream failure)
+    console.error(`oauth: apple revocation failed: ${error instanceof Error ? error.name : "error"}`);
+    throw new ApiError("upstream", "Could not reach Apple to revoke Sign in with Apple. Try again.");
+  }
+  if (response.ok) return;
+  const reply: unknown = await response.json().catch(() => null);
+  if (response.status === 400 && isObject(reply) && reply["error"] === "invalid_grant") return;
+  console.error(`oauth: apple revocation failed with ${response.status}`);
+  throw new ApiError("upstream", "Apple did not revoke Sign in with Apple. Try again.");
+}
+
 function text(value: unknown, max: number): string | null {
   return typeof value === "string" && value.trim() && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value)
     ? value.trim()
@@ -185,7 +219,8 @@ async function exchange(config: OAuthConfig, state: StateRow, code: string, send
   if (!subject) throw new Refused("failed");
   const verified = claims["email_verified"] === true || claims["email_verified"] === "true";
   const email = verified ? text(claims["email"], 254)?.toLowerCase() ?? null : null;
-  return { subject, email, name: text(claims["name"], 200) };
+  const refreshToken = state.provider === "apple" && isObject(reply) ? text(reply["refresh_token"], 2048) : null;
+  return { subject, email, name: text(claims["name"], 200), refreshToken };
 }
 
 /** Apple sends the person's name once, on the first sign-in, as a `user` form field beside the code. */
@@ -207,26 +242,28 @@ function appleName(user: string | null): string | null {
  * account unless a signed-in account asked to connect it.
  */
 async function resolve(store: Store, state: StateRow, claims: Claims): Promise<number> {
-  const { subject, email, name } = claims;
+  const { subject, email, name, refreshToken } = claims;
   const known = await store.sql("SELECT user_id FROM identities WHERE provider = ? AND subject = ?", state.provider, subject)
     .first<{ readonly user_id: number }>();
   if (known) {
     if (state.user_id !== null && known.user_id !== state.user_id) throw new Refused("taken");
-    await store.sql("UPDATE identities SET email = COALESCE(?, email), name = COALESCE(name, ?) WHERE provider = ? AND subject = ?",
-      email, name, state.provider, subject).run();
+    await store.sql(`UPDATE identities SET email = COALESCE(?, email), name = COALESCE(name, ?),
+      refresh_token = COALESCE(?, refresh_token) WHERE provider = ? AND subject = ?`,
+    email, name, refreshToken, state.provider, subject).run();
     return known.user_id;
   }
   if (state.user_id !== null) {
-    const added = await store.sql(`INSERT INTO identities (provider, subject, user_id, email, name) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT DO NOTHING RETURNING user_id`, state.provider, subject, state.user_id, email, name).first();
+    const added = await store.sql(`INSERT INTO identities (provider, subject, user_id, email, name, refresh_token)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING user_id`,
+    state.provider, subject, state.user_id, email, name, refreshToken).first();
     if (!added) throw new Refused("connected");
     return state.user_id;
   }
   const [created] = await store.db.batch<{ readonly id: number }>([
     store.sql("INSERT INTO users DEFAULT VALUES RETURNING id"),
-    store.sql(`INSERT INTO identities (provider, subject, user_id, email, name)
-      SELECT ?, ?, last_insert_rowid(), ?, ? WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ? AND subject = ?)`,
-    state.provider, subject, email, name, state.provider, subject),
+    store.sql(`INSERT INTO identities (provider, subject, user_id, email, name, refresh_token)
+      SELECT ?, ?, last_insert_rowid(), ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM identities WHERE provider = ? AND subject = ?)`,
+    state.provider, subject, email, name, refreshToken, state.provider, subject),
   ]);
   const id = created?.results[0]?.id;
   if (id === undefined) throw new Refused("failed");

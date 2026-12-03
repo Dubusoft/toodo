@@ -92,6 +92,46 @@ describe("relayedServer", () => {
   });
 });
 
+describe("demo mode", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    localStorage.clear();
+  });
+
+  it("talks to the demo server, signed in, instead of asking a relay build for its host, until it is left", async () => {
+    vi.stubEnv("VITE_TOODO_RELAY", "wss://relay.test");
+    localStorage.setItem("toodo-demo", "on");
+    vi.resetModules();
+    const server = await import("@/web/server");
+
+    expect(server.demoMode).toBe(true);
+    expect(server.needsRelayHost).toBe(false);
+    expect(server.relayHost).toBeNull();
+    expect(server.activeServer.key("toodo-server-token")).toBe("demo:toodo-server-token");
+    expect(localStorage.getItem("demo:toodo-server-token")).not.toBeNull();
+    expect(await (await server.activeServer.fetch("/api/rpc/app_info", { method: "POST", body: "{}" })).json()).toEqual({
+      name: "toodo",
+      version: "demo",
+    });
+
+    server.leaveDemo();
+    expect(localStorage.getItem("toodo-demo")).toBeNull();
+    expect(localStorage.getItem("demo:toodo-server-token")).toBeNull();
+  });
+
+  it("is off until the demo is entered", async () => {
+    vi.stubEnv("VITE_TOODO_RELAY", "wss://relay.test");
+    vi.resetModules();
+    const server = await import("@/web/server");
+    expect(server.demoMode).toBe(false);
+    expect(server.needsRelayHost).toBe(true);
+
+    server.enterDemo();
+    expect(localStorage.getItem("toodo-demo")).not.toBeNull();
+  });
+});
+
 describe("hostIn", () => {
   it("reads the host id of a link, alone or after a pairing code", () => {
     expect(hostIn(`#host=${HOST}`)).toBe(HOST);
