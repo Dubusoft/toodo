@@ -5,6 +5,7 @@
 //! `toodo` commands.
 
 mod archive;
+mod linux_env;
 mod version;
 
 use std::cmp::Ordering;
@@ -27,7 +28,10 @@ const EXE: &str = if cfg!(windows) { "toodo.exe" } else { "toodo" };
 const VERSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// `toodo status` waits on the server's HTTP answer, which has no timeout of its own.
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
-const INIT_TAIL_LINES: usize = 20;
+const LOGINCTL_TIMEOUT: Duration = Duration::from_secs(10);
+/// `loginctl enable-linger` may wait on a polkit prompt the person answers.
+const ENABLE_LINGER_TIMEOUT: Duration = Duration::from_secs(120);
+const TAIL_LINES: usize = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
@@ -64,8 +68,14 @@ pub enum ServerError {
     WrongVersion { expected: Version, found: Version },
     #[error("refusing to replace the installed server {installed} with the older {staged}")]
     Downgrade { staged: Version, installed: Version },
-    #[error("toodo init failed ({status}):\n{tail}")]
-    InitFailed { status: String, tail: String },
+    #[error("{command} failed ({status}):\n{tail}")]
+    Failed {
+        command: &'static str,
+        status: String,
+        tail: String,
+    },
+    #[error("no Toodo server is installed")]
+    NotInstalled,
 }
 
 pub(crate) fn io_error(context: impl Into<String>, source: io::Error) -> ServerError {
@@ -355,9 +365,32 @@ fn installed_toodo() -> Option<PathBuf> {
     Some(lib.join("bin").join(EXE))
 }
 
+/// The service manager `toodo init` picked (`manager` in install.json, `pickManager` of
+/// host/src/install.ts).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Service {
+    Systemd,
+    Launchd,
+    Process,
+}
+
+fn installed_service() -> Option<Service> {
+    let text = fs::read_to_string(install_record()?).ok()?;
+    let install = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    match install.get("manager")?.as_str()? {
+        "systemd" => Some(Service::Systemd),
+        "launchd" => Some(Service::Launchd),
+        "process" => Some(Service::Process),
+        _ => None,
+    }
+}
+
 fn command(program: &Path) -> Command {
-    #[allow(unused_mut)]
     let mut command = Command::new(program);
+    if cfg!(target_os = "linux") {
+        linux_env::leave_appimage(&mut command);
+    }
     // Keeps a console window from flashing up for each command.
     #[cfg(windows)]
     {
@@ -402,20 +435,62 @@ fn read_version(toodo: &Path) -> Result<Version, ServerError> {
         .ok_or(ServerError::UnreadableVersion(text))
 }
 
-fn run_init(toodo: &Path) -> Result<(), ServerError> {
-    let out = command(toodo)
-        .arg("init")
-        .output()
-        .map_err(|err| io_error(format!("could not run {} init", toodo.display()), err))?;
+/// Ok when `command` exited 0, else `ServerError::Failed` with the tail of its output.
+fn check(out: Output, command: &'static str) -> Result<(), ServerError> {
     if out.status.success() {
         return Ok(());
     }
     let text = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
     let lines: Vec<&str> = text.trim_end().lines().collect();
-    Err(ServerError::InitFailed {
+    Err(ServerError::Failed {
+        command,
         status: out.status.to_string(),
-        tail: lines[lines.len().saturating_sub(INIT_TAIL_LINES)..].join("\n"),
+        tail: lines[lines.len().saturating_sub(TAIL_LINES)..].join("\n"),
     })
+}
+
+fn run_init(toodo: &Path) -> Result<(), ServerError> {
+    let out = command(toodo)
+        .arg("init")
+        .output()
+        .map_err(|err| io_error(format!("could not run {} init", toodo.display()), err))?;
+    check(out, "toodo init")
+}
+
+/// `toodo uninstall` of the installed server, without --purge: the data stays.
+fn run_uninstall() -> Result<(), ServerError> {
+    let toodo = installed_toodo().ok_or(ServerError::NotInstalled)?;
+    let out = command(&toodo)
+        .arg("uninstall")
+        .output()
+        .map_err(|err| io_error(format!("could not run {} uninstall", toodo.display()), err))?;
+    check(out, "toodo uninstall")
+}
+
+/// Whether `loginctl show-user` printed that the user lingers.
+fn linger_enabled(output: &str) -> bool {
+    output.trim() == "Linger=yes"
+}
+
+/// Whether the user's systemd services keep running after logout; None when loginctl cannot tell.
+fn linger() -> Option<bool> {
+    let user = env::var("USER").ok().filter(|user| !user.is_empty())?;
+    let mut loginctl = command(Path::new("loginctl"));
+    loginctl.args(["show-user", &user, "--property=Linger"]);
+    let out = output_within(&mut loginctl, LOGINCTL_TIMEOUT)
+        .inspect_err(|err| log::warn!("server: could not run loginctl show-user: {err}"))
+        .ok()?;
+    out.status
+        .success()
+        .then(|| linger_enabled(&String::from_utf8_lossy(&out.stdout)))
+}
+
+fn enable_linger() -> Result<(), ServerError> {
+    let mut loginctl = command(Path::new("loginctl"));
+    loginctl.arg("enable-linger");
+    let out = output_within(&mut loginctl, ENABLE_LINGER_TIMEOUT)
+        .map_err(|err| io_error("could not run loginctl enable-linger", err))?;
+    check(out, "loginctl enable-linger")
 }
 
 /// State shared by the server commands, managed by the app.
@@ -430,6 +505,9 @@ pub struct ServerStatus {
     pub installed: bool,
     pub running: bool,
     pub version: Option<String>,
+    pub service: Option<Service>,
+    /// Only for the systemd user service on Linux.
+    pub linger: Option<bool>,
 }
 
 async fn install_or_update(
@@ -470,10 +548,16 @@ fn status() -> ServerStatus {
         output_within(command(&toodo).arg("status"), STATUS_TIMEOUT)
             .is_ok_and(|out| out.status.success())
     });
+    let service = installed.then(installed_service).flatten();
+    let linger = (cfg!(target_os = "linux") && service == Some(Service::Systemd))
+        .then(linger)
+        .flatten();
     ServerStatus {
         installed,
         running,
         version,
+        service,
+        linger,
     }
 }
 
@@ -498,6 +582,35 @@ pub async fn server_update(
     state: tauri::State<'_, ServerState>,
 ) -> Result<(), String> {
     install_or_update(app, state, Mode::Update).await
+}
+
+#[tauri::command]
+pub async fn server_enable_linger() -> Result<(), String> {
+    log::info!("server: enabling linger");
+    tauri::async_runtime::spawn_blocking(enable_linger)
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|err| {
+            log::warn!("server: enabling linger failed: {err}");
+            err.to_string()
+        })
+}
+
+#[tauri::command]
+pub async fn server_uninstall(state: tauri::State<'_, ServerState>) -> Result<(), String> {
+    let Ok(_running) = state.running.try_lock() else {
+        return Err(ServerError::Busy.to_string());
+    };
+    log::info!("server: uninstalling");
+    tauri::async_runtime::spawn_blocking(run_uninstall)
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|err| {
+            log::warn!("server: uninstall failed: {err}");
+            err.to_string()
+        })?;
+    log::info!("server: uninstalled");
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -729,13 +842,21 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&toodo, fs::Permissions::from_mode(0o755)).unwrap();
         let err = run_init(&toodo).unwrap_err();
-        let ServerError::InitFailed { status, tail } = &err else {
+        let ServerError::Failed { command, status, tail } = &err else {
             panic!("{err}");
         };
+        assert_eq!(*command, "toodo init");
         assert!(status.contains('1'), "{status}");
         assert!(tail.ends_with("line 30\nbroken"), "{tail}");
         assert!(!tail.contains("line 11\n"), "{tail}");
-        assert_eq!(tail.lines().count(), INIT_TAIL_LINES);
+        assert_eq!(tail.lines().count(), TAIL_LINES);
+    }
+
+    #[test]
+    fn linger_is_on_only_when_loginctl_says_yes() {
+        assert!(linger_enabled("Linger=yes\n"));
+        assert!(!linger_enabled("Linger=no\n"));
+        assert!(!linger_enabled(""));
     }
 
     #[test]

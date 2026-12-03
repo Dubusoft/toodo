@@ -61,8 +61,10 @@ pub fn run() {
             secure_store::secure_store_get,
             secure_store::secure_store_set,
             secure_store::secure_store_remove,
+            server::server_enable_linger,
             server::server_install,
             server::server_status,
+            server::server_uninstall,
             server::server_update,
         ])
         .build(tauri::generate_context!())
