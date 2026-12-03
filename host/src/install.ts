@@ -260,7 +260,9 @@ const powershell = (d: Deps, script: string): Promise<Ran> =>
   d.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64")]);
 
 const mustPowershell = async (d: Deps, what: string, script: string): Promise<void> => {
-  const ran = await powershell(d, `$ErrorActionPreference = 'Stop'\n${script}`);
+  // A script that got to its end succeeded: without the exit, a failed last statement it tolerates (a Remove-Item of a
+  // file that is not there) would make powershell exit 1.
+  const ran = await powershell(d, `$ErrorActionPreference = 'Stop'\n${script}\nexit 0`);
   if (ran.code !== 0) throw new Error(`${what} failed (exit ${ran.code}): ${ran.out.trim()}`);
 };
 
@@ -281,16 +283,17 @@ const protectWindowsDir = (d: Deps, dir: string): Promise<void> =>
 
 /**
  * Writes the wrapper and registers the logon task for the user running init (by SID), replacing an earlier one. schtasks
- * reads the definition from a UTF-16 file, deleted again once it is registered.
+ * reads the definition from a UTF-16 file, written here and deleted again once it is registered.
  */
 const registerTask = async (d: Deps, install: Install, config: string): Promise<void> => {
   const script = join(config, TASK_SCRIPT);
   writeAtomic(script, renderTaskScript(install));
+  const file = join(config, "toodo-task.xml");
+  writeFileSync(file, `\ufeff${renderTaskXml(install, script)}`, "utf16le");
   await mustPowershell(d, `registering the task ${TASK_PATH}${TASK_NAME}`, [
     "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-    `$Xml = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(renderTaskXml(install, script), "utf8").toString("base64")}')).Replace('@USER@', $Sid)`,
-    `$File = ${psq(join(config, "toodo-task.xml"))}`,
-    "[IO.File]::WriteAllText($File, $Xml, [Text.Encoding]::Unicode)",
+    `$File = ${psq(file)}`,
+    "[IO.File]::WriteAllText($File, [IO.File]::ReadAllText($File).Replace('@USER@', $Sid), [Text.Encoding]::Unicode)",
     `$Out = & schtasks.exe /Create /TN ${TASK_TN} /XML $File /F 2>&1`,
     "$Code = $LASTEXITCODE",
     "Remove-Item -LiteralPath $File -Force",
