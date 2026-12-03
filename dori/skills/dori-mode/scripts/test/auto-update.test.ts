@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { eventClass } from "../src/event-policy.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import {
-  AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge, readAutoUpdateState, RELEASE_CHECK_MS,
-  writeUpdateResult,
+  AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
+  readAutoUpdateState, RELEASE_CHECK_MS, writeUpdateResult,
 } from "../src/auto-update.ts";
 
 let dir = "";
@@ -32,12 +32,20 @@ const runner: Runner = async (argv): Promise<Ran> => {
     unit = "active";
     return { code: 0, out: "", err: "" };
   }
+  // Windows: the task is registered and run by one PowerShell script; it deletes itself once it ran, so a finished one is not found.
+  if (argv[0] === "schtasks.exe" && argv[1] === "/Query") {
+    return unit === "active" ? { code: 0, out: `"${AUTO_UPDATE_TASK}","N/A","Running"\r\n`, err: "" } : { code: 1, out: "ERROR: The system cannot find the file specified.", err: "" };
+  }
+  if (argv[0] === "powershell.exe") {
+    if (startCode === 0) unit = "active";
+    return { code: startCode, out: startCode ? "schtasks /Run exited with 1: ERROR: Access is denied." : "", err: "" };
+  }
   throw new Error(`unexpected ${argv.join(" ")}`);
 };
 let loaded = false;
 /** Whether a GUI session exists (a Mac logged in at its screen); a headless one has only the user domain. */
 let gui = true;
-const starts = (): string[][] => calls.filter((c) => c[0] === "systemd-run" || (c[0] === "launchctl" && c[1] === "bootstrap"));
+const starts = (): string[][] => calls.filter((c) => c[0] === "systemd-run" || c[0] === "powershell.exe" || (c[0] === "launchctl" && c[1] === "bootstrap"));
 const emit = async (line: string, id: string): Promise<void> => { events.push([id, line]); };
 const auto = (env: Record<string, string> = { PATH: "/usr/bin", HOME: "/home/u" }, more: Partial<AutoUpdateDeps> = {}): AutoUpdate => new AutoUpdate({
   stateDir: dir, run: runner, now: () => now, env, log: () => {}, platform: "linux",
@@ -278,6 +286,39 @@ test("on a Mac with no GUI session the job goes to the user domain", async () =>
   await release("darwin").tick(emit);
   const uid = process.getuid?.() ?? 0;
   expect(starts()).toEqual([["launchctl", "bootstrap", `user/${uid}`, join(dir, `${AUTO_UPDATE_UNIT}.plist`)]]);
+});
+
+test("on Windows the update runs as a one-shot task beside the logon task, which deletes itself once it ran", async () => {
+  latest = "2.0.1-dev.292";
+  await release("win32").tick(emit);
+  expect(starts()).toHaveLength(1);
+  const register = Buffer.from(starts()[0]!.at(-1)!, "base64").toString("utf16le");
+  expect(register).toContain(`schtasks.exe /Create /TN '${AUTO_UPDATE_TASK}' /XML $File /F`);
+  expect(register).toContain(`schtasks.exe /Run /TN '${AUTO_UPDATE_TASK}'`);
+  const script = readFileSync(join(dir, AUTO_UPDATE_SCRIPT), "utf8").split("\r\n");
+  expect(script).toContain("$env:PATH = '/usr/bin'");
+  expect(script).toContain(`$Line = '"/bin/bun" "/dori/src/cli.ts" "update" "--dev" "--result" "${join(dir, AUTO_UPDATE_RESULT)}" >> "${join(dir, AUTO_UPDATE_LOG)}" 2>&1'`);
+  expect(script.filter(Boolean).at(-1)).toBe(`& schtasks.exe /Delete /TN '${AUTO_UPDATE_TASK}' /F 2>&1 | Out-Null`);
+  // Still running: nothing is started again.
+  await release("win32").tick(emit);
+  expect(starts()).toHaveLength(1);
+  finish(0, ["UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292"]);
+  await release("win32").tick(emit);
+  expect(events.map(([, l]) => l)).toEqual(["AUTO_UPDATE_DONE after @dubusoft/toodo@2.0.1-dev.292: UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292"]);
+});
+
+test("on Windows a task that could not start, or ended without a result, wakes the lead", async () => {
+  latest = "2.0.1-dev.292";
+  startCode = 1;
+  await release("win32").tick(emit);
+  expect(events.map(([, l]) => l)).toEqual(["AUTO_UPDATE_FAILED after @dubusoft/toodo@2.0.1-dev.292: schtasks exit 1: schtasks /Run exited with 1: ERROR: Access is denied.; run toodo update by hand"]);
+  startCode = 0;
+  latest = "2.0.1-dev.293";
+  now += RELEASE_CHECK_MS;
+  await release("win32").tick(emit);
+  unit = "inactive";
+  await release("win32").tick(emit);
+  expect(events.at(-1)![1]).toBe(`AUTO_UPDATE_FAILED after @dubusoft/toodo@2.0.1-dev.293: task ${AUTO_UPDATE_TASK} ended without a result; log: ${join(dir, AUTO_UPDATE_LOG)}; run toodo update by hand`);
 });
 
 test("on macOS a job that ended without a result points at its log file", async () => {

@@ -125,8 +125,8 @@ machine's registrations off with it:
 - **Dori's runners on other machines.** Each is removed there too, as
   [Runners on other machines](#runners-on-other-machines) describes.
 - **Processes.** Any process of the release or of that runner still running after the
-  service stopped is stopped too, and on macOS Dori's update job `dori-auto-update` is
-  unloaded. A process that does not stop is named, with its pid, and the command exits `1`.
+  service stopped is stopped too, and Dori's update job is taken out: the launchd job
+  `dori-auto-update` on macOS, a `\toodo\toodo-update` task left behind on Windows. A process that does not stop is named, with its pid, and the command exits `1`.
 
 The local runner of a Toodo install runs inside its service and stops with it. The data
 directory, its record in `~/.config/toodo/data-dir`, and Dori's settings and state in
@@ -238,15 +238,19 @@ so keep both. Sign in an AI account in Settings > Machines & accounts, then writ
 in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and exits 1;
 until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
 remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
-`dori update` on a release install installs the newest release with its install.sh
-(`--dev` takes prereleases too); installed with npm (the global `@dubusoft/toodo` is the
+`dori update` on a release install installs the newest release with its install.sh, or on
+Windows its install.ps1 in Windows PowerShell (`--dev` takes prereleases too); installed with npm (the global `@dubusoft/toodo` is the
 version the release runs), it runs `npm install -g @dubusoft/toodo@<version>` of the
 `latest` dist-tag (`--dev`: `dev`) and that version's `toodo init` instead, and never
 moves to an older version. The supervisor updates a release by itself: every 5 minutes
 it asks npm for the newest version of the release's channel (`dev` for a `-dev` version,
 else `latest`), and when it is newer runs that `dori update` outside the service (the
 systemd user unit `dori-auto-update` on Linux, the launchd job of that label on macOS,
-logging to `~/.toodo/state/auto-update.log`), whatever lanes are open. The lead gets
+the one-shot task `\toodo\toodo-update` on Windows, which deletes itself once it ran; the
+last two log to `~/.toodo/state/auto-update.log`), whatever lanes are open. On Windows the
+new release's `toodo init` runs from the copy install.ps1 unpacks in the temp directory: it
+ends the logon task and the old `toodo.exe`, replaces the release, and starts the task again
+with the address and data directory it had. The lead gets
 `AUTO_UPDATE_DONE` or `AUTO_UPDATE_FAILED`; a version that failed is not tried again
 until a newer one is published.
 

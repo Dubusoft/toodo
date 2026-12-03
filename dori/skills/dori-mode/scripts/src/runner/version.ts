@@ -14,13 +14,17 @@ export const gitVersion = async (run: Runner, dir: string): Promise<string | und
   return head?.code === 0 ? head.out.trim() || undefined : undefined;
 };
 
-/** The version the Toodo release bundle at `bundle` prints (`bin/toodo --version`: `toodo <version>`), undefined when it prints none. */
-export const toodoVersion = async (run: Runner, bundle: string): Promise<string | undefined> =>
-  /^toodo (\S+)$/.exec((await run([join(bundle, "bin", "toodo"), "--version"], { timeoutMs: 10_000 })).out.trim())?.[1];
+/** The toodo binary of the Toodo release bundle at `bundle`: bin/toodo, bin\toodo.exe on Windows. */
+export const releaseBinary = (bundle: string, platform: string = process.platform): string =>
+  join(bundle, "bin", platform === "win32" ? "toodo.exe" : "toodo");
 
-/** The Toodo release bundle (the nearest directory above `dir` holding `bin/toodo`) whose dori-src/ holds `dir`, else undefined. */
+/** The version the Toodo release bundle at `bundle` prints (`bin/toodo --version`: `toodo <version>`), undefined when it prints none. */
+export const toodoVersion = async (run: Runner, bundle: string, platform: string = process.platform): Promise<string | undefined> =>
+  /^toodo (\S+)$/.exec((await run([releaseBinary(bundle, platform), "--version"], { timeoutMs: 10_000 })).out.trim())?.[1];
+
+/** The Toodo release bundle (the nearest directory above `dir` holding its toodo binary) whose dori-src/ holds `dir`, else undefined. */
 const releaseBundleOf = (dir: string): string | undefined => {
-  for (let at = dir; at !== dirname(at); at = dirname(at)) if (existsSync(join(at, "bin", "toodo"))) return at;
+  for (let at = dir; at !== dirname(at); at = dirname(at)) if (existsSync(releaseBinary(at))) return at;
   return undefined;
 };
 

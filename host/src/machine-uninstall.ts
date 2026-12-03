@@ -26,6 +26,8 @@ export const RUNNER_UNIT = "dori-runner.service";
 export const RUNNER_LAUNCHD_LABEL = "com.dori.runner";
 /** The one-shot launchd job of Dori's automatic update on macOS (auto-update.ts AUTO_UPDATE_UNIT); it stays loaded once run. */
 const AUTO_UPDATE_JOB = "dori-auto-update";
+/** Its Windows counterpart, a one-shot scheduled task (auto-update.ts AUTO_UPDATE_TASK); it deletes itself once it ran. */
+const AUTO_UPDATE_TASK = "\\toodo\\toodo-update";
 /** The runner's own command of a worker install, under its runner directory (runner/install.ts). */
 const WORKER_RUNNER = join("bin", "dori.js");
 /** The same command as an hc terminal runs it, relative to the home directory, under either name of the Toodo root. */
@@ -187,9 +189,13 @@ export const removeWorkerRunner = async (d: Deps, home: string, unitDir: string,
   return { removed, problems };
 };
 
-/** Unloads Dori's update job, which a finished automatic update leaves loaded in launchd on macOS. */
+/**
+ * Unloads Dori's update job, which a finished automatic update leaves loaded in launchd on macOS, and deletes the
+ * Windows task of one that never got to delete itself.
+ */
 export const unloadUpdateJob = async (d: Deps): Promise<void> => {
   if (d.platform === "darwin") for (const domain of [`gui/${d.uid}`, `user/${d.uid}`]) await d.run(["launchctl", "bootout", `${domain}/${AUTO_UPDATE_JOB}`]);
+  if (d.platform === "win32") await d.run(["schtasks.exe", "/Delete", "/TN", AUTO_UPDATE_TASK, "/F"]);
 };
 
 /** Dori's state directory: config.json's `stateDir` (`~` for the home directory), else `state/` in the Toodo root. */
