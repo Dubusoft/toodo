@@ -2,7 +2,7 @@ import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rea
 import { join } from "node:path";
 
 import { acquireStateLock } from "./state-lock.ts";
-import { replaceFileDurable } from "./durable-write.ts";
+import { replaceFileDurable, syncDir } from "./durable-write.ts";
 import type { LaneFileRun } from "./runner/protocol.ts";
 export { LOCK_WAIT_MS, StateLockError as RegistryLockError } from "./state-lock.ts";
 
@@ -254,8 +254,7 @@ export class Registry {
     else if (!closed && archived) {
       // Reopened: the archived copy goes, so the key lives in exactly one place.
       unlinkSync(this.archivePath(lane.key));
-      const archive = openSync(this.archiveDir, "r");
-      try { fsyncSync(archive); } finally { closeSync(archive); }
+      syncDir(this.archiveDir);
     }
     return next;
   }
@@ -264,10 +263,8 @@ export class Registry {
   private moveToArchive(key: string): void {
     mkdirSync(this.archiveDir, { recursive: true });
     renameSync(this.path(key), this.archivePath(key));
-    const archive = openSync(this.archiveDir, "r");
-    try { fsyncSync(archive); } finally { closeSync(archive); }
-    const lanes = openSync(this.dir, "r");
-    try { fsyncSync(lanes); } finally { closeSync(lanes); }
+    syncDir(this.archiveDir);
+    syncDir(this.dir);
   }
 
   /** Archives a closed lane left in lanes/ (written by older code, or a crash between save and rename). */
@@ -293,8 +290,7 @@ export class Registry {
       const to = join(this.legacyDir, f);
       if (!existsSync(to)) renameSync(join(this.oldClosedDir, f), to);
     }
-    const legacy = openSync(this.legacyDir, "r");
-    try { fsyncSync(legacy); } finally { closeSync(legacy); }
+    syncDir(this.legacyDir);
     if (readdirSync(this.oldClosedDir).length === 0) rmdirSync(this.oldClosedDir);
   }
 
@@ -341,8 +337,7 @@ export class Registry {
     try {
       if ((await this.read(key))?.launchReservation !== token) return;
       unlinkSync(this.path(key));
-      const lanes = openSync(this.dir, "r");
-      try { fsyncSync(lanes); } finally { closeSync(lanes); }
+      syncDir(this.dir);
     } finally { release(); }
   }
 

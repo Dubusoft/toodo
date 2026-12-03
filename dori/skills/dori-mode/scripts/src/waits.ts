@@ -9,6 +9,7 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { checkSignal, parseSignal, type Check } from "./signals.ts";
 import { machineLabel, REMOTE_MARGIN_MS, remoteWaitCheck } from "./remote-jobs.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
+import { syncDir } from "./durable-write.ts";
 import { immediate, openStateDb } from "./store.ts";
 
 export class WaitError extends Error {}
@@ -156,8 +157,7 @@ export class Waits {
   }
 
   private syncDir(): void {
-    const dir = openSync(this.stateDir, "r");
-    try { fsyncSync(dir); } finally { closeSync(dir); }
+    syncDir(this.stateDir);
   }
 
   /** Emit before marking reported, so enqueue failures/restarts retry the same stable ID. */
