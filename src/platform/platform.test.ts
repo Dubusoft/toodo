@@ -74,6 +74,31 @@ describe("web platform", () => {
     await secureStore.remove("token");
     expect(await secureStore.get("token")).toBeNull();
   });
+
+  it("closes the shown notifications of a read chat place only", async () => {
+    const shown = [
+      { tag: "chat-4", data: { taskId: null, chat: { channelId: 2, threadId: null } }, close: vi.fn() },
+      { tag: "chat-9", data: { taskId: null, chat: { channelId: 2, threadId: null } }, close: vi.fn() },
+      { tag: "chat-3", data: { taskId: null, chat: { channelId: 2, threadId: 5 } }, close: vi.fn() },
+      { tag: "task-1", data: { taskId: 1, chat: null }, close: vi.fn() },
+    ];
+    const getNotifications = vi.fn(async () => shown);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration: async () => ({ getNotifications }) },
+    });
+    try {
+      await createWebPlatform().clearChatNotifications({ channel: 2 }, 5);
+    } finally {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+
+    expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0, 0, 0]);
+  });
+
+  it("clears no notifications without a service worker", async () => {
+    await expect(createWebPlatform().clearChatNotifications({ thread: 5 }, 5)).resolves.toBeUndefined();
+  });
 });
 
 describe("tauri platform", () => {
@@ -280,5 +305,54 @@ describe("capacitor platform", () => {
 
     expect(App.addListener).toHaveBeenCalledWith("appStateChange", expect.any(Function));
     await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
+  it("removes the delivered notifications of a read chat place only", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({
+        notifications: [
+          { id: 1, tag: "chat-4", data: { chat: "true", channelId: "2", threadId: "5", tag: "chat-4" } },
+          { id: 1, tag: "chat-8", data: { chat: "true", channelId: "2", threadId: "5", tag: "chat-8" } },
+          { id: 1, tag: "chat-3", data: { chat: "true", channelId: "2", tag: "chat-3" } },
+          { id: 1, tag: "thread-5-awaiting", data: { chat: "true", channelId: "2", threadId: "5" } },
+          { id: 1, tag: "task", data: { taskId: "7", tag: "task" } },
+        ],
+      })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+
+    await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ thread: 5 }, 6);
+
+    expect(PushNotifications.removeDeliveredNotifications).toHaveBeenCalledExactlyOnceWith({
+      notifications: [
+        { id: 1, tag: "chat-4" },
+        { id: 1, tag: "thread-5-awaiting" },
+      ],
+    });
+  });
+
+  it("removes nothing when no delivered notification matches", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({ notifications: [{ id: "a", data: { taskId: 3 } }] })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+
+    await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ channel: 2 }, 6);
+
+    expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
+  });
+
+  it("swallows the refusal iOS gives before push registered", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => {
+        throw new Error("event capacitorDidRegisterForRemoteNotifications not called");
+      }),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+
+    await expect(
+      createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ channel: 2 }, 6),
+    ).resolves.toBeUndefined();
+    expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
   });
 });

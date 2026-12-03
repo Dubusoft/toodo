@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChatPlace } from "@/lib/api";
+import { readChatNotification } from "@/web/chat-notifications";
 import { chatTargetAt, decodeBase64Url, listenForOpenChat, listenForOpenTask, pushSupport } from "@/web/push";
 
 const TOKEN_KEY = "toodo-server-token";
@@ -676,5 +678,33 @@ describe("chatTargetAt", () => {
     { search: "", target: null },
   ])("reads $search", ({ search, target }) => {
     expect(chatTargetAt(search)).toEqual(target);
+  });
+});
+
+describe("readChatNotification", () => {
+  const channel = { channel: 2 } as ChatPlace;
+  const thread = { thread: 5 } as ChatPlace;
+
+  it.each([
+    { name: "a channel message read up to its id", place: channel, tag: "chat-10", data: { chat: true, channelId: 2, threadId: null }, read: true },
+    { name: "an Android channel message with string ids", place: channel, tag: "chat-9", data: { chat: "true", channelId: "2" }, read: true },
+    { name: "a web channel message with ids under chat", place: channel, tag: "chat-10", data: { taskId: null, chat: { channelId: 2, threadId: null } }, read: true },
+    { name: "a message newer than the read", place: channel, tag: "chat-11", data: { chat: true, channelId: 2, threadId: null }, read: false },
+    { name: "a message of another channel", place: channel, tag: "chat-3", data: { chat: true, channelId: 7, threadId: null }, read: false },
+    { name: "a thread message when its channel is read", place: channel, tag: "chat-3", data: { chat: true, channelId: 2, threadId: 5 }, read: false },
+    { name: "a thread message with numeric ids", place: thread, tag: "chat-10", data: { chat: true, channelId: 2, threadId: 5 }, read: true },
+    { name: "a thread message with string ids", place: thread, tag: "chat-4", data: { chat: "true", channelId: "2", threadId: "5" }, read: true },
+    { name: "a message of another thread", place: thread, tag: "chat-4", data: { chat: true, channelId: 2, threadId: 6 }, read: false },
+    { name: "a channel message when a thread is read", place: thread, tag: "chat-4", data: { chat: true, channelId: 2, threadId: null }, read: false },
+    { name: "the thread's awaiting alert", place: thread, tag: "thread-5-awaiting", data: { chat: true, channelId: 2, threadId: 5 }, read: true },
+    { name: "another thread's awaiting alert", place: thread, tag: "thread-6-awaiting", data: { chat: true, channelId: 2, threadId: 5 }, read: false },
+    { name: "a task notification", place: channel, tag: "chat-1", data: { taskId: 3, chat: null }, read: false },
+    { name: "a notification without data", place: channel, tag: "chat-1", data: undefined, read: false },
+  ])("tells $name: $read", ({ place, tag, data, read }) => {
+    expect(readChatNotification(place, 10, { tag, data })).toBe(read);
+  });
+
+  it("takes the tag from the carried data when the notification has none, as on iOS", () => {
+    expect(readChatNotification(thread, 10, { data: { chat: true, channelId: 2, threadId: 5, tag: "chat-8" } })).toBe(true);
   });
 });

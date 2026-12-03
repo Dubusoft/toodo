@@ -4,6 +4,7 @@
  * web build; only the implementation of `Platform` differs (see `src/platform/index.ts`).
  */
 
+import type { ChatMessageId, ChatPlace } from "@/lib/api";
 import type { RemoteAccessView, RemoteOp } from "@/lib/remote-access";
 
 export type PlatformKind = "web" | "tauri" | "capacitor";
@@ -94,6 +95,11 @@ export interface Platform {
    * strings on Android and possibly as numbers on iOS. Never calls in a browser, which hears the service worker.
    */
   onNotificationOpen(cb: (data: Readonly<Record<string, unknown>>) => void): Unsubscribe;
+  /**
+   * Takes the chat notifications of `place` that reading it up to message `upTo` covers out of this device's
+   * notification tray (see `readChatNotification`). Best effort: never rejects, and a failure leaves them shown.
+   */
+  clearChatNotifications(place: ChatPlace, upTo: ChatMessageId): Promise<void>;
   /** Storage for secrets such as tokens. */
   readonly secureStore: SecureStore;
   /** Registers for push notifications; rejects with a `PlatformError` when the runtime cannot. */

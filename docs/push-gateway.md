@@ -214,7 +214,8 @@ urgent alerts, so no notification is shown until the app's own code opens the en
   envelope can't be opened it posts a generic "Toodo" / "New notification". The tap intent carries
   `google.message_id` and the carried notification keys, so the push plugin reports the tap as
   `pushNotificationActionPerformed`, also when the tap launched the app, and the web app opens the chat place or task
-  it names (`listenForNativeOpen` in `src/web/push.ts`, the same on iOS).
+  it names (`listenForNativeOpen` in `src/web/push.ts`, the same on iOS). The carried keys are also set as string
+  extras on the notification itself, so the push plugin's `getDeliveredNotifications()` returns them in `data`.
 - [`PushEnvelope.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushEnvelope.java) opens the
   envelope. X25519 and HKDF come from Tink, since Android below API 31 has no XDH; AES-GCM comes from
   `javax.crypto`. A JVM test vector made with `src/lib/push-gateway/envelope.ts` covers it.
@@ -228,6 +229,16 @@ urgent alerts, so no notification is shown until the app's own code opens the en
 Delivery uses the Firebase project `project-b2bc1fd7-a0aa-4a3e-ae3`. The `google-services.json` file is gitignored and is not committed;
 CI writes it from the `GOOGLE_SERVICES_JSON` repository secret, while local builds copy it into
 `mobile/android/app/`. The gateway's `FCM_SERVICE_ACCOUNT_JSON` secret comes from this project's service account.
+
+### Clearing Read Chats from the Tray
+
+When a chat channel or thread is read on a device, the web app takes that place's chat notifications out of that
+device's tray (`Platform.clearChatNotifications`, matched by `readChatNotification` in
+[`src/web/chat-notifications.ts`](../src/web/chat-notifications.ts)): those whose carried `channelId` and `threadId`
+name the place and whose tag is `chat-<message id>` up to the message read, or the thread's `thread-<id>-awaiting`.
+The apps list and remove them through the push plugin; on iOS that works only once push registered in the session,
+and otherwise they stay. The browser and the desktop app close them through the service worker's
+`getNotifications()`. Other devices keep theirs.
 
 ## Delivery
 

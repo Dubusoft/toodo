@@ -2,6 +2,7 @@
 import type { RemoteAccessView } from "@/lib/remote-access";
 import { deferUnsubscribe, PlatformError, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
 import { onNetworkEvents } from "@/platform/web";
+import { closeReadChatNotifications } from "@/web/chat-notifications";
 
 type TauriInternals = NonNullable<Window["__TAURI_INTERNALS__"]>;
 
@@ -89,6 +90,7 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     onOpenUrl,
     // The desktop app gets Web Push, whose clicks come through the service worker.
     onNotificationOpen: () => () => {},
+    clearChatNotifications: closeReadChatNotifications,
     secureStore: {
       get: (key) => invoke<string | null>("secure_store_get", { key }),
       set: (key, value) => invoke("secure_store_set", { key, value }),
