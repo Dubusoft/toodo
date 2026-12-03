@@ -21,12 +21,14 @@
 
 /*
  * From `md` up the chat popup (`chat-panel.tsx`) and a task's details sheet (`details-sheet.tsx`)
- * share the window: while both are open the popup narrows to `--chat-beside-details` at the right
- * edge and the details, narrowed to `--details-beside-chat`, float just left of it, so the two read
- * as one and the list stays in view on the left. `--details-width` is set by the open sheet.
+ * float over the window's right side like sticky notes: each keeps its own size and place, and
+ * where they overlap the one used last lies on top. The chat does, unless the details took a
+ * pointer press or the focus since (`data-front-panel="details"` on the root, set by
+ * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
  */
 @custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
+@custom-variant details-front (&:where([data-front-panel="details"] *));
 
 /*
  * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a
@@ -48,22 +50,14 @@
     }
 }
 
-:root {
-    --details-beside-chat: min(var(--details-width, 0px), max(22.5rem, 30vw));
-    --chat-beside-details: min(24rem, calc(100vw - var(--details-beside-chat) - 3rem));
-}
-
 /*
  * On desktop widths the owner sizes both by dragging their left edges and the chat's top edge or
- * top-left corner
- * (`src/lib/panel-sizes.ts`), keeping their places: the chat at the bottom right, the details just
- * left of it. A saved size (`--*-saved`) is clamped to the window so both stay on screen and at
- * least `--list-room` of the window, the sidebar and some of the list, stays in view; `--chat-width` and the others are left unset while
- * nothing is saved, so the panels keep their default sizes.
- *
- * Side by side each keeps its own size, so opening a task from the chat resizes neither, as long as
- * both fit beside `--list-room`. Only when they would not do the details give way, down to 20rem,
- * and then the chat; that is shown only, the saved sizes stay as they are.
+ * top-left corner (`src/lib/panel-sizes.ts`), keeping their places: the chat at the bottom right,
+ * the details along the right edge. A saved size (`--*-saved`) is clamped to the window so both
+ * stay on screen and at least `--list-room` of the window, the sidebar and some of the list, stays
+ * in view; `--chat-width` and the others are left unset while nothing is saved, so the panels keep
+ * their default sizes. Overlapping, neither gives way, so opening a task from the chat resizes
+ * neither.
  */
 @media (width >= 64rem) {
     :root {
@@ -74,15 +68,6 @@
             20rem,
             var(--details-width-saved),
             calc(100vw - 2rem - var(--list-room))
-        );
-        --beside-room: calc(100vw - 3rem - var(--list-room));
-        --chat-beside-details: max(20rem, min(var(--chat-width, 48rem), calc(var(--beside-room) - 20rem)));
-        --details-beside-chat: max(
-            20rem,
-            min(
-                var(--details-alone-width, var(--details-width, 0px)),
-                calc(var(--beside-room) - var(--chat-beside-details))
-            )
         );
     }
 }

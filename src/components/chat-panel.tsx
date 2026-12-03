@@ -120,6 +120,7 @@ import { en, type Messages } from "@/locales/en";
 import { cn } from "@/lib/utils";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { useNarrow } from "@/lib/narrow";
+import { bringToFront } from "@/lib/front-panel";
 import { useVoiceInput } from "@/lib/voice";
 import { apiRequest } from "@/web/session";
 
@@ -2066,9 +2067,10 @@ export function ChatSearch({
  * The chat window. It stays drawn while it closes (`open` false) until its closing animation
  * ends, then reports `onClosed`; with no animation (reduced motion) it reports that at once.
  *
- * From `md` up it is a popup above the floating button, and it stays open beside a task's details,
- * which then float just left of the popup while it narrows to `--chat-beside-details` (see
- * `src/index.css`). On a phone it fills the screen. Narrower than `@2xl` it shows either the
+ * From `md` up it is a popup above the floating button, and it stays open with a task's details,
+ * floating over them like a sticky note with its own size and place (see `src/index.css`): it opens
+ * on top, a pointer press or the focus inside the details brings them to the front, and one inside
+ * the popup brings it back. On a phone it fills the screen. Narrower than `@2xl` it shows either the
  * channels or one conversation.
  */
 function ChatPanel({
@@ -2092,6 +2094,9 @@ function ChatPanel({
     target === null || "mention" in target ? storedSelection() : target,
   );
   const [searching, setSearching] = useState(false);
+  useLayoutEffect(() => {
+    if (open) bringToFront("chat");
+  }, [open]);
   // Whether the conversation shown next focuses its composer, as after a mention of a finished task.
   const [composerFocused, setComposerFocused] = useState(false);
   // Each mention draws the default room's conversation anew, so it takes the draft even when already shown.
@@ -2228,6 +2233,8 @@ function ChatPanel({
       data-chat=""
       data-state={open ? "open" : "closed"}
       inert={!open}
+      onPointerDown={() => bringToFront("chat")}
+      onFocus={() => bringToFront("chat")}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented && !inModal(event.target)) {
           event.preventDefault();
@@ -2238,13 +2245,12 @@ function ChatPanel({
         if (!open && event.target === event.currentTarget) onClosed();
       }}
       className={cn(
-        "fixed z-40 flex flex-col overflow-hidden bg-background shadow-xl print:hidden",
+        // Above a task's details, unless they were used since (`src/index.css`); below the z-50 overlays.
+        "fixed z-41 flex flex-col overflow-hidden bg-background shadow-xl print:hidden md:details-front:z-39",
         // On desktop widths the owner's size, if any (`src/index.css`), replaces the default.
         // On a phone it fills the visual viewport, which the keyboard shrinks (see above).
         "inset-x-0 top-[var(--chat-viewport-top,0px)] h-[var(--chat-viewport-height,100dvh)]",
         "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,48rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
-        // Beside a task's details, which float just left of it, it narrows to leave the list in view.
-        "md:details-open:w-(--chat-beside-details)",
         // It grows from and shrinks into the floating button's center.
         "origin-[calc(100%-2.5rem)_calc(100%-2.5rem)] md:origin-[calc(100%-1.5rem)_calc(100%+2.5rem)]",
         open ? "motion-safe:animate-chat-in" : "motion-safe:animate-chat-out",

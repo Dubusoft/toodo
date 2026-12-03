@@ -17,6 +17,27 @@ async function drag(page: Page, handle: Locator, dx: number, dy = 0) {
   await page.mouse.up();
 }
 
+/** Which panel lies on top at the window point `x`, `y`: the chat, the details, or neither. */
+async function topAt(page: Page, x: number, y: number) {
+  return page.locator("body").evaluate((body, [px, py]) => {
+    const hit = body.ownerDocument.elementFromPoint(px, py);
+    if (hit?.closest("[data-chat]")) return "chat";
+    if (hit?.closest("[data-details-sheet]")) return "details";
+    return null;
+  }, [x, y]);
+}
+
+/** The middle of where two boxes overlap. */
+function overlap(a: Awaited<ReturnType<typeof box>>, b: Awaited<ReturnType<typeof box>>) {
+  const left = Math.max(a.x, b.x);
+  const right = Math.min(a.right, b.right);
+  const top = Math.max(a.y, b.y);
+  const bottom = Math.min(a.bottom, b.bottom);
+  expect(right).toBeGreaterThan(left);
+  expect(bottom).toBeGreaterThan(top);
+  return { x: (left + right) / 2, y: (top + bottom) / 2 };
+}
+
 async function openBoth(app: Page, title: string) {
   await app.getByRole("button", { name: /^alpha/ }).click();
   await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: title }).click();
@@ -30,8 +51,42 @@ async function openBoth(app: Page, title: string) {
   return { chat, details };
 }
 
-// Wide enough that the chat and the details fit side by side at their default sizes.
 test.use({ viewport: { width: 1920, height: 1000 } });
+
+test.beforeEach(async ({ app }) => {
+  // The scratch server has no Dori config; make chat available on each test's reload.
+  await app.route("**/api/dori/config", (route) =>
+    route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
+  );
+});
+
+test("floats the chat over the details, each in its own place, with the one used last on top", async ({ app, server }) => {
+  const task = await createTask(server, { workspaceId: 1, title: "Stack the panels" });
+  await app.reload();
+  await app.getByRole("button", { name: /^alpha/ }).click();
+  await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: task.title }).click();
+  const details = app.getByRole("complementary", { name: "Task details" });
+  await expect(details).toBeVisible();
+  const alone = await box(details);
+
+  await app.getByRole("button", { name: /^Open chat/ }).click();
+  const chat = app.getByRole("dialog", { name: "Chat" });
+  await expect(chat).toBeVisible();
+  await expect.poll(async () => (await chat.evaluate((element) => element.getAnimations().length))).toBe(0);
+  const both = { chat: await box(chat), details: await box(details) };
+  // The details keep the box they had alone; the chat keeps its corner and overlaps them.
+  expect(both.details).toEqual(alone);
+  expect(both.chat.right).toBeCloseTo(1920 - 16, 0);
+  expect(both.chat.bottom).toBeCloseTo(1000 - 80, 0);
+  const shared = overlap(both.chat, both.details);
+  expect(await topAt(app, shared.x, shared.y)).toBe("chat");
+
+  // Pressing in the details where the chat leaves them clear brings them to the front, and back.
+  await app.mouse.click(both.details.x + 40, both.details.y + 20);
+  expect(await topAt(app, shared.x, shared.y)).toBe("details");
+  await app.mouse.click(both.chat.x + 60, both.chat.y + 22);
+  expect(await topAt(app, shared.x, shared.y)).toBe("chat");
+});
 
 test("resizes the chat and the details on desktop, keeps them docked, and remembers the sizes", async ({ app, server }) => {
   const task = await createTask(server, { workspaceId: 1, title: "Tune the chat layout" });
@@ -44,14 +99,17 @@ test("resizes the chat and the details on desktop, keeps them docked, and rememb
   expect(widened.chat.width).toBeCloseTo(before.chat.width + 80, 0);
   expect(widened.chat.right).toBeCloseTo(before.chat.right, 0);
   expect(widened.chat.bottom).toBeCloseTo(before.chat.bottom, 0);
-  // The details follow, still just left of the chat.
-  expect(widened.chat.x - widened.details.right).toBeCloseTo(before.chat.x - before.details.right, 0);
+  // The details stay put under the chat.
+  expect(widened.details).toEqual(before.details);
 
+  // Bring each panel forward from an exposed area before dragging its covered handle.
+  await app.mouse.click(widened.details.x + 40, widened.details.y + 20);
   await drag(app, details.getByRole("separator", { name: "Resize the task details" }), -40);
   const grown = await box(details);
   expect(grown.width).toBeCloseTo(widened.details.width + 40, 0);
   expect(grown.right).toBeCloseTo(widened.details.right, 0);
 
+  await app.mouse.click(widened.chat.x + 60, widened.chat.y + 22);
   await drag(app, chat.getByRole("separator", { name: "Resize the chat's height" }), 0, -80);
   const taller = await box(chat);
   expect(taller.height).toBeCloseTo(widened.chat.height + 80, 0);
@@ -78,7 +136,7 @@ test("resizes the chat's width and height together from its top-left corner and 
   expect(after.chat.height).toBeCloseTo(before.chat.height + 60, 0);
   expect(after.chat.right).toBeCloseTo(before.chat.right, 0);
   expect(after.chat.bottom).toBeCloseTo(before.chat.bottom, 0);
-  expect(after.chat.x - after.details.right).toBeCloseTo(before.chat.x - before.details.right, 0);
+  expect(after.details).toEqual(before.details);
 
   await app.reload();
   const again = await openBoth(app, task.title);
@@ -123,38 +181,28 @@ async function openTaskFromChat(app: Page, sizes: Record<string, number>, viewpo
   return { chat, details, alone };
 }
 
-test("keeps the chat's and the details' sizes when a task opens beside the chat and both fit", async ({ app, server }) => {
-  const task = await createTask(server, { workspaceId: 1, title: "Open beside the chat" });
-  const sizes = { "chat-width": 800, "details-width": 560 };
-  const { chat, details, alone } = await openTaskFromChat(app, sizes, { width: 1920, height: 1000 }, task.title);
-  const beside = { chat: await box(chat), details: await box(details) };
-  expect(alone.width).toBeCloseTo(800, 0);
-  expect(beside.chat.width).toBeCloseTo(800, 0);
-  expect(beside.chat.right).toBeCloseTo(alone.right, 0);
-  expect(beside.details.width).toBeCloseTo(560, 0);
-  expect(beside.chat.x - beside.details.right).toBeCloseTo(16, 0);
-  expect(await app.evaluate(() => localStorage.getItem("toodo-panel-sizes"))).toBe(JSON.stringify(sizes));
-});
+for (const viewport of [
+  { width: 1920, height: 1000 },
+  { width: 1440, height: 900 },
+]) {
+  test(`keeps the chat's and the details' sizes when a task opens under the chat at ${viewport.width}px wide`, async ({ app, server }) => {
+    const task = await createTask(server, { workspaceId: 1, title: "Open under the chat" });
+    const sizes = { "chat-width": 800, "details-width": 560 };
+    const { chat, details, alone } = await openTaskFromChat(app, sizes, viewport, task.title);
+    const both = { chat: await box(chat), details: await box(details) };
+    expect(alone.width).toBeCloseTo(800, 0);
+    // Each keeps its own size and place: the chat at the bottom right, the details along the right edge.
+    expect(both.chat).toEqual(alone);
+    expect(both.details.width).toBeCloseTo(560, 0);
+    expect(both.details.right).toBeCloseTo(viewport.width - 16, 0);
+    overlap(both.chat, both.details);
+    expect(await app.evaluate(() => localStorage.getItem("toodo-panel-sizes"))).toBe(JSON.stringify(sizes));
 
-test("narrows the panels only while the details beside the chat would not fit, keeping the saved sizes", async ({ app, server }) => {
-  const task = await createTask(server, { workspaceId: 1, title: "Open beside a wide chat" });
-  const sizes = { "chat-width": 800, "details-width": 560 };
-  const { chat, details, alone } = await openTaskFromChat(app, sizes, { width: 1440, height: 900 }, task.title);
-  const beside = { chat: await box(chat), details: await box(details) };
-  expect(alone.width).toBeCloseTo(800, 0);
-  // The sidebar is 16rem wide; past it at least 12rem of the list stays in view.
-  expect(beside.details.x).toBeGreaterThanOrEqual(448);
-  expect(beside.chat.right).toBeCloseTo(alone.right, 0);
-  expect(beside.chat.x - beside.details.right).toBeCloseTo(16, 0);
-  // The details give way first, down to 20rem, then the chat.
-  expect(beside.details.width).toBeCloseTo(320, 0);
-  expect(beside.chat.width).toBeCloseTo(1440 - 48 - 448 - 320, 0);
-  expect(await app.evaluate(() => localStorage.getItem("toodo-panel-sizes"))).toBe(JSON.stringify(sizes));
-
-  await app.keyboard.press("Escape");
-  await expect(details).toBeHidden();
-  expect((await box(chat)).width).toBeCloseTo(800, 0);
-});
+    await app.keyboard.press("Escape");
+    await expect(details).toBeHidden();
+    expect(await box(chat)).toEqual(alone);
+  });
+}
 
 for (const viewport of [
   { width: 900, height: 900 },
