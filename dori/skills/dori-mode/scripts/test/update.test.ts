@@ -320,6 +320,43 @@ describe("a release install", () => {
     expect(releaseInstallOf(src, { HOME: dir })?.noService).toBeUndefined();
   });
 
+  test("on Windows is told apart by bin\\toodo.exe and reads its install.json from %APPDATA%\\toodo", () => {
+    const src = join(dir, "bundle", "dori-src");
+    mkdirSync(join(dir, "bundle", "bin"), { recursive: true });
+    mkdirSync(src, { recursive: true });
+    const env = { HOME: dir, APPDATA: join(dir, "Roaming") };
+    writeFileSync(join(dir, "bundle", "bin", "toodo"), "");
+    expect(releaseInstallOf(src, env, "win32")).toBeUndefined();
+    writeFileSync(join(dir, "bundle", "bin", "toodo.exe"), "");
+    mkdirSync(join(dir, "Roaming", "toodo"), { recursive: true });
+    writeFileSync(join(dir, "Roaming", "toodo", "install.json"), JSON.stringify({ manager: "process" }));
+    expect(releaseInstallOf(src, env, "win32")).toEqual({ bundle: join(src, ".."), releases: RELEASES, noService: true });
+  });
+
+  test("on Windows installs a newer release with its install.ps1 in Windows PowerShell", async () => {
+    const bundle = join(dir, "bundle");
+    const exe = join(bundle, "bin", "toodo.exe");
+    const recording: Runner = async (argv, opts) => {
+      if (argv[0] === exe) return { code: 0, out: "toodo 2.0.0\n", err: "" };
+      if (argv[0] === "npm") return { code: 1, out: "", err: "'npm' is not recognized" };
+      if (argv[0] === "curl" || argv[0] === "powershell.exe") {
+        calls.push(argv.join(" "));
+        if (argv.includes("%{url_effective}")) return { code: 0, out: `${RELEASES}/tag/v2.0.1`, err: "" };
+        if (argv[0] === "curl") writeFileSync(argv[argv.indexOf("-o") + 1]!, "param([string]$Version)\n");
+        return { code: 0, out: "==> Toodo is running\n", err: "" };
+      }
+      return run(argv, opts);
+    };
+    expect(await updateInstall({ run: recording, sleep: async () => undefined, log: (l) => lines.push(l), platform: "win32" },
+      { packageDir: pkg, branch: "main", force: false, release: { bundle, releases: RELEASES } })).toBe(0);
+    expect(calls).toEqual([
+      `curl -fsSL --retry 3 -o NUL -w %{url_effective} ${RELEASES}/latest`,
+      expect.stringMatching(/^curl -fsSL --retry 3 -o \S+install\.ps1 https:\/\/github\.com\/Dubusoft\/toodo\/releases\/download\/v2\.0\.1\/install\.ps1$/),
+      expect.stringMatching(/^powershell\.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \S+install\.ps1 -Version v2\.0\.1$/),
+    ]);
+    expect(lines).toContain("UPDATED release v2.0.0 -> v2.0.1");
+  });
+
   test("on the newest release installs nothing", async () => {
     expect(await releaseUpdate("2.0.1", "v2.0.1")).toBe(0);
     expect(lines).toContain("UP_TO_DATE release v2.0.1");

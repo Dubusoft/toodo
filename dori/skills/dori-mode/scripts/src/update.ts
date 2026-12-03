@@ -3,11 +3,12 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { compareVersions, PACKAGE } from "../../../../../server/src/commands/updates.ts";
+import { toodoConfigDir } from "../../../../../server/src/home/install-record.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { HOST_UNIT } from "./host-runtimes.ts";
 import type { Runner } from "./run.ts";
 import { errText } from "./line-text.ts";
-import { toodoVersion } from "./runner/version.ts";
+import { releaseBinary, toodoVersion } from "./runner/version.ts";
 
 export const SUPERVISOR_UNIT = "dori-supervisor.service";
 /** What toodo.service runs besides dori/: a change here restarts it, a change in dori/ alone reloads only the Worker. */
@@ -21,6 +22,8 @@ export type UpdateDeps = {
   readonly run: Runner;
   readonly sleep: (ms: number) => Promise<void>;
   readonly log: (line: string) => void;
+  /** The platform the update runs on (process.platform when unset): Windows installs a release with its install.ps1. */
+  readonly platform?: string;
   /**
    * Migrates the workers once the restarted supervisor is active: removes the old standalone guard agent files from every
    * worker machine, then upgrades the runners one at a time (runner/upgrade.ts). It also runs when the checkout was
@@ -58,8 +61,9 @@ export type UpdateOptions = {
   readonly unit?: string;
   /**
    * Set when dori runs from the dori-src/ of a Toodo release (set up by `toodo init`), which has no git checkout:
-   * the update installs the newest release (`branch` main) or prerelease (dev) of `releases` with its install.sh, which
-   * replaces the bundle at `bundle`, Dori's source included, and restarts Toodo's service.
+   * the update installs the newest release (`branch` main) or prerelease (dev) of `releases` with its install script
+   * (install.sh, install.ps1 on Windows), which replaces the bundle at `bundle`, Dori's source included, and restarts
+   * Toodo's service.
    */
   readonly release?: { readonly bundle: string; readonly releases: string; readonly noService?: boolean };
 };
@@ -71,11 +75,13 @@ export const TOODO_RELEASES = "https://github.com/Dubusoft/toodo/releases";
  * The release options of `dori update` when `root`, the directory that holds dori/, is a release bundle's dori-src/
  * rather than a checkout; else undefined.
  */
-export const releaseInstallOf = (root: string, env: Readonly<Record<string, string | undefined>>): UpdateOptions["release"] => {
+export const releaseInstallOf = (
+  root: string, env: Readonly<Record<string, string | undefined>>, platform: string = process.platform,
+): UpdateOptions["release"] => {
   const bundle = join(root, "..");
-  if (existsSync(join(root, ".git")) || !existsSync(join(bundle, "bin", "toodo"))) return undefined;
+  if (existsSync(join(root, ".git")) || !existsSync(releaseBinary(bundle, platform))) return undefined;
   // toodo init picks a service unless told --no-service: an install that runs as a background process stays one.
-  const installJson = join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "toodo", "install.json");
+  const installJson = join(toodoConfigDir(env.HOME || homedir(), (name) => env[name], platform), "install.json");
   const manager = existsSync(installJson) ? (JSON.parse(readFileSync(installJson, "utf8")) as { manager?: unknown }).manager : undefined;
   return { bundle, releases: env.TOODO_RELEASE_URL || TOODO_RELEASES, ...(manager === "process" ? { noService: true } : {}) };
 };
@@ -245,12 +251,18 @@ type UpdateSteps = {
   readonly failed: string[];
 };
 
-/** The newest release tag (`main`) or prerelease tag too (`dev`, skipping one whose install.sh is not uploaded yet: it is still being published) of `releases`, or undefined when none is found. */
-const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev"): Promise<string | undefined> => {
+/** The install script of a release that installs it on `platform`. */
+const installerOf = (platform: string): string => (platform === "win32" ? "install.ps1" : "install.sh");
+
+/**
+ * The newest release tag (`main`) or prerelease tag too (`dev`, skipping one whose install script for this platform is
+ * not uploaded yet: it is still being published) of `releases`, or undefined when none is found.
+ */
+const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev", platform: string): Promise<string | undefined> => {
   const tag = /^v\d+\.\d+\.\d+(-dev\.\d+)?$/;
   if (branch === "main") {
     // GitHub redirects releases/latest to releases/tag/<tag> of the newest stable release.
-    const r = await d.run(["curl", "-fsSL", "--retry", "3", "-o", "/dev/null", "-w", "%{url_effective}", `${releases}/latest`], { timeoutMs: 60_000 });
+    const r = await d.run(["curl", "-fsSL", "--retry", "3", "-o", platform === "win32" ? "NUL" : "/dev/null", "-w", "%{url_effective}", `${releases}/latest`], { timeoutMs: 60_000 });
     const found = r.code === 0 ? r.out.trim().split("/").at(-1) : undefined;
     return found && tag.test(found) ? found : undefined;
   }
@@ -264,7 +276,7 @@ const releaseTag = async (d: UpdateDeps, releases: string, branch: "main" | "dev
     readonly assets?: readonly { readonly name?: string; readonly state?: string }[];
   }[];
   return list.find((release) => !release.draft && release.tag_name !== undefined && tag.test(release.tag_name)
-    && release.assets?.some((asset) => asset.name === "install.sh" && asset.state === "uploaded"))?.tag_name;
+    && release.assets?.some((asset) => asset.name === installerOf(platform) && asset.state === "uploaded"))?.tag_name;
 };
 
 /** What a release update does from the new source once the bundle is current: the refreshes, config.json, the runners. */
@@ -324,18 +336,22 @@ const updateNpm = async (
 
 /**
  * `dori update` of a release install. An npm install (npmPrefixOf) updates through npm (updateNpm). Otherwise, when
- * `releases` has a newer tag than the bundle's `toodo --version` (or `force`), it runs that release's install.sh, which
- * installs (Dori included) the bundle over the old one and restarts the service with the new supervisor; then migrates
- * config.json and upgrades the runners from the new source, as a checkout does.
+ * `releases` has a newer tag than the bundle's `toodo --version` (or `force`), it runs that release's install script
+ * (install.sh, or install.ps1 in Windows PowerShell on Windows), which installs (Dori included) the bundle over the old
+ * one and restarts the service with the new supervisor; then migrates config.json and upgrades the runners from the new
+ * source, as a checkout does. On Windows the script's `toodo init` runs from the release it unpacked in the temp
+ * directory, outside the bundle it replaces: it ends the logon task and the processes of the old toodo.exe, replaces
+ * the bundle, and starts the task again, keeping the address and data directory install.json records.
  */
 const updateRelease = async (
   d: UpdateDeps, branch: "main" | "dev", force: boolean, release: NonNullable<UpdateOptions["release"]>, s: UpdateSteps,
 ): Promise<number> => {
-  const current = await toodoVersion(d.run, release.bundle);
-  if (current === undefined) { d.log(`UPDATE_FAILED ${join(release.bundle, "bin", "toodo")} --version printed no version`); return 1; }
+  const platform = d.platform ?? process.platform;
+  const current = await toodoVersion(d.run, release.bundle, platform);
+  if (current === undefined) { d.log(`UPDATE_FAILED ${releaseBinary(release.bundle, platform)} --version printed no version`); return 1; }
   const prefix = await npmPrefixOf(d, current);
   if (prefix !== undefined) return updateNpm(d, branch, force, current, prefix, release.noService === true, s);
-  const tag = await releaseTag(d, release.releases, branch);
+  const tag = await releaseTag(d, release.releases, branch, platform);
   if (tag === undefined) { d.log(`UPDATE_FAILED found no ${branch === "dev" ? "release or prerelease" : "release"} at ${release.releases}`); return 1; }
   if (tag === `v${current}` && !force) {
     d.log(`UP_TO_DATE release ${tag}`);
@@ -343,12 +359,18 @@ const updateRelease = async (
   }
   const work = mkdtempSync(join(tmpdir(), "dori-update-"));
   try {
-    const script = join(work, "install.sh");
-    const got = await d.run(["curl", "-fsSL", "--retry", "3", "-o", script, `${release.releases}/download/${tag}/install.sh`], { timeoutMs: 120_000 });
-    if (got.code !== 0) { d.log(`UPDATE_FAILED downloading install.sh of ${tag}: ${(got.err || got.out).split("\n")[0]}`); return 1; }
-    const installed = await d.run(["bash", script, "--version", tag, ...(release.noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
+    const installer = installerOf(platform);
+    const script = join(work, installer);
+    const got = await d.run(["curl", "-fsSL", "--retry", "3", "-o", script, `${release.releases}/download/${tag}/${installer}`], { timeoutMs: 120_000 });
+    if (got.code !== 0) { d.log(`UPDATE_FAILED downloading ${installer} of ${tag}: ${(got.err || got.out).split("\n")[0]}`); return 1; }
+    const argv = platform === "win32"
+      // A script file Windows PowerShell runs only past the execution policy; it never calls exit, so a failure is a
+      // terminating error, which -File turns into exit 1.
+      ? ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Version", tag, ...(release.noService ? ["-NoService"] : [])]
+      : ["bash", script, "--version", tag, ...(release.noService ? ["--no-service"] : [])];
+    const installed = await d.run(argv, { cwd: work, timeoutMs: 1_800_000 });
     for (const line of `${installed.out}${installed.err}`.trim().split("\n").slice(-12)) d.log(`  ${line}`);
-    if (installed.code !== 0) { d.log(`UPDATE_FAILED install.sh of ${tag} exited ${installed.code}`); return 1; }
+    if (installed.code !== 0) { d.log(`UPDATE_FAILED ${installer} of ${tag} exited ${installed.code}`); return 1; }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
