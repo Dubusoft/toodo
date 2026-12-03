@@ -445,6 +445,8 @@ export const settings: Partial<Messages["settings"]> = {
     localServerFailed: (error: string) => `이 컴퓨터를 연결하지 못했습니다: ${error}`,
     localServerStopped: "원격 접속이 꺼져 있습니다. 이 컴퓨터를 다시 연결해 보세요.",
     localServerRelayUnavailable: "이 컴퓨터가 릴레이에 연결하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.",
+    localServerInstallFailed: (error: string) => `이 컴퓨터의 서버가 실행되고 있지 않습니다: ${error}`,
+    localServerRetry: "서버 설치 다시 시도",
     manageAccount: "toodo.dev 계정 관리 또는 삭제",
   },
   setup: {

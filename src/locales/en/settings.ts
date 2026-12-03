@@ -449,6 +449,8 @@ export const settings = {
     localServerFailed: (error: string) => `Could not link this computer: ${error}`,
     localServerStopped: "Remote access is off. Try linking this computer again.",
     localServerRelayUnavailable: "This computer could not reach the relay. Check your internet connection and try again.",
+    localServerInstallFailed: (error: string) => `The server on this computer is not running: ${error}`,
+    localServerRetry: "Retry installing the server",
     manageAccount: "Manage or delete your toodo.dev account",
   },
   setup: {

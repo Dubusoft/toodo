@@ -16,7 +16,7 @@ export const TAURI_SHELL_COMMANDS = [
   "secure_store_remove",
   /** `()` -> `()`: installs `toodo-server` on this machine. */
   "server_install",
-  /** `()` -> `{ installed: bool, running: bool, version: Option<String>, service: Option<String>, linger: Option<bool> }`. */
+  /** `()` -> `{ installed: bool, running: bool, version: Option<String>, service: Option<String>, linger: Option<bool>, error: Option<String> }`. */
   "server_status",
   /** `{ op? }` -> the local host's remote-access view. */
   "server_remote",

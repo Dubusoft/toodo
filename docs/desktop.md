@@ -74,7 +74,7 @@ npm run tauri build   # or: npm run build
 | `secure_store_set` | `key`, `value` | nothing | `secure_store.rs` |
 | `secure_store_remove` | `key` | nothing; a missing key is fine | `secure_store.rs` |
 | `server_install` | none | nothing | `server.rs` |
-| `server_status` | none | `{ installed, running, version, service, linger }` | `server.rs` |
+| `server_status` | none | `{ installed, running, version, service, linger, error }` | `server.rs` |
 | `server_update` | none | nothing | `server.rs` |
 | `server_uninstall` | none | nothing | `server.rs` |
 | `server_enable_linger` | none | nothing | `server.rs` |
@@ -345,10 +345,11 @@ it installs move together.
   registers the per-user service (`host/src/install.ts`). On Windows it copies it to
   `%LOCALAPPDATA%\Programs\toodo` (fallback `<home>\AppData\Local\Programs\toodo`), writes
   `install.json` to `%APPDATA%\toodo` (fallback `<home>\AppData\Roaming\toodo`), registers
-  the logon task `\toodo\toodo-server` (`"manager": "task"`), and starts it. Home is `HOME`,
+  the user's logon task `\toodo\toodo-server-<user>` (`"manager": "task"`; see
+  [server.md](server.md)), and starts it. Home is `HOME`,
   else `USERPROFILE`, else the OS home.
 - **Update**: the staged release's own `toodo init` does it. On Windows it stops the
-  `\toodo\toodo-server` task and its server processes, replaces the release, and starts the
+  `\toodo\toodo-server-<user>` task and its server processes, replaces the release, and starts the
   task again. The staging directory is removed however it ends. Only one install or update
   runs at a time.
 
@@ -359,6 +360,10 @@ with no bundled archive, or an install that is current or newer, is left alone, 
 an installed server that does not answer `toodo status` is started with `toodo start`, so a
 server stopped with `toodo stop` is back at the next launch; a failed start is reported by a
 notification, and no start runs while an install or update does.
+
+A failed install, update, or start is also kept, with the tail of the `toodo` output, until the
+next one succeeds, and `server_status` returns it as `error`. While `error` is set and the server
+is not running, the first screen shows it with a retry button that calls `server_install` again.
 
 `server_status` reads `install.json` under `$XDG_CONFIG_HOME/toodo` (default
 `~/.config/toodo`), or `%APPDATA%\toodo` on Windows, runs the installed `toodo --version`,

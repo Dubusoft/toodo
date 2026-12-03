@@ -25,6 +25,8 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const cancel = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -35,9 +37,11 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
         const status = await server.status();
         if (stopped) return;
         if (status.installed && status.running) {
+          setInstallError(null);
           setReady(true);
           return;
         }
+        setInstallError(status.error);
       } catch (failure) {
         if (stopped) return;
         // Startup may still be installing the server; leave the other sign-in paths available.
@@ -53,6 +57,18 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
       cancel.current = null;
     };
   }, [server]);
+
+  async function retryInstall() {
+    setRetrying(true);
+    try {
+      await server.install();
+      setInstallError(null);
+    } catch (failure) {
+      setInstallError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   function connect() {
     if (cancel.current !== null) return;
@@ -122,7 +138,16 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
     void check("connect");
   }
 
-  if (!ready) return null;
+  if (!ready) {
+    if (installError === null) return null;
+    return (
+      <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
+        <Heading level={2} weight="semibold">{t.localServerTitle}</Heading>
+        <p role="alert" className="break-words text-sm text-destructive">{t.localServerInstallFailed(installError)}</p>
+        <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={() => void retryInstall()} isDisabled={retrying} />
+      </section>
+    );
+  }
   return (
     <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
       <Heading level={2} weight="semibold">{t.localServerTitle}</Heading>
