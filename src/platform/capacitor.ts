@@ -19,6 +19,12 @@ export const SECURE_STORAGE_PLUGIN = "ToodoSecureStorage";
 /** The plugin `scanQr` uses: `@capacitor-mlkit/barcode-scanning`. */
 export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
 
+/**
+ * The plugin `pushRegister` takes the device's envelope key from, which the iOS shell provides:
+ * `get() -> { publicKey, environment }`, creating the X25519 key on the first call.
+ */
+export const PUSH_KEY_PLUGIN = "ToodoPushKey";
+
 /** Every plugin the shell must install, by the name it registers under. */
 export const CAPACITOR_PLUGINS = [
   "App",
@@ -27,6 +33,7 @@ export const CAPACITOR_PLUGINS = [
   "PushNotifications",
   SECURE_STORAGE_PLUGIN,
   BARCODE_SCANNER_PLUGIN,
+  PUSH_KEY_PLUGIN,
 ] as const;
 
 /**
@@ -54,6 +61,9 @@ type SecureStoragePlugin = {
   set(options: { key: string; value: string }): Promise<void>;
   remove(options: { key: string }): Promise<void>;
 };
+type PushKeyPlugin = {
+  get(): Promise<{ publicKey: string; environment: "sandbox" | "production" }>;
+};
 type BarcodeScannerPlugin = {
   isSupported(): Promise<{ supported: boolean }>;
   requestPermissions(): Promise<{ camera: string }>;
@@ -67,6 +77,7 @@ type Plugins = {
   PushNotifications: PushPlugin;
   [SECURE_STORAGE_PLUGIN]: SecureStoragePlugin;
   [BARCODE_SCANNER_PLUGIN]: BarcodeScannerPlugin;
+  [PUSH_KEY_PLUGIN]: PushKeyPlugin;
 };
 
 export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
@@ -104,6 +115,11 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   }
 
   async function pushRegister() {
+    // The server seals every notification to the device's key; Android has no key plugin yet (#2123).
+    if (capacitor.getPlatform?.() !== "ios") {
+      throw new PlatformError("unsupported", "Push notifications are not available in the Android app yet.");
+    }
+    const { publicKey, environment } = await plugin(PUSH_KEY_PLUGIN).get();
     const push = plugin("PushNotifications");
     const { receive } = await push.requestPermissions();
     if (receive !== "granted") {
@@ -118,7 +134,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
         );
         push.register().catch(reject);
       });
-      return { kind: "native", platform: capacitor.getPlatform?.() === "ios" ? "apns" : "fcm", token } as const;
+      return { kind: "native", platform: "apns", token, publicKey, environment } as const;
     } finally {
       handles.forEach((handle) => void Promise.resolve(handle).then((h) => h.remove()));
     }

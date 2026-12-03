@@ -339,6 +339,131 @@ describe("push on this device", () => {
   });
 });
 
+describe("push in the mobile app", () => {
+  const devicePublicKey = "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08";
+  const native = { platform: "apns", createdAt: 1_760_000_000, settings, lastFailure: null };
+
+  /** The Capacitor shell on `os`, whose push plugin hands out `apns-token` once registered. */
+  function installApp(os: "ios" | "android" = "ios") {
+    const listeners: Record<string, (data: { value: string }) => void> = {};
+    const PushNotifications = {
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
+        listeners[event] = cb;
+        return { remove: async () => {} };
+      }),
+      register: vi.fn(async () => listeners.registration?.({ value: "apns-token" })),
+    };
+    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: devicePublicKey, environment: "sandbox" })) };
+    vi.stubGlobal("Capacitor", { isNativePlatform: () => true, getPlatform: () => os, Plugins: { PushNotifications, ToodoPushKey } });
+    return { PushNotifications, ToodoPushKey };
+  }
+
+  beforeEach(() => {
+    localStorage.setItem(TOKEN_KEY, "device-token");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("is supported without a service worker and asks the OS, not the web view, for permission", async () => {
+    installApp();
+    const push = await freshPush();
+
+    expect("serviceWorker" in navigator).toBe(false);
+    expect(push.pushSupport()).toBe("supported");
+    await expect(push.askPermission()).resolves.toBe("default");
+  });
+
+  it("shows the app's registration as this device's subscription", async () => {
+    installApp();
+    const fetch = serve({ "GET /api/push": () => json({ publicKey, device: true, subscription: null, native }) });
+    const push = await freshPush();
+
+    const state = await push.getPushState();
+
+    expect(requests(fetch)).toEqual(["GET /api/push"]);
+    expect(state).toEqual({ publicKey, device: true, permission: "default", subscription: native });
+    expect(push.pushActive()).toBe(true);
+  });
+
+  it("is off while the server has no registration of the app", async () => {
+    installApp();
+    serve({ "GET /api/push": () => json({ publicKey, device: true, subscription: null, native: null }) });
+    const push = await freshPush();
+
+    const state = await push.getPushState();
+
+    expect(state.subscription).toBeNull();
+    expect(push.pushActive()).toBe(false);
+  });
+
+  it("registers the OS push token and the device key", async () => {
+    const { PushNotifications, ToodoPushKey } = installApp();
+    const fetch = serve({ "PUT /api/push/native": () => json({ publicKey, device: true, subscription: null, native }) });
+    const push = await freshPush();
+
+    const subscription = await push.enablePush(push.askPermission(), publicKey);
+
+    expect(ToodoPushKey.get).toHaveBeenCalledOnce();
+    expect(PushNotifications.requestPermissions).toHaveBeenCalledOnce();
+    expect(requests(fetch)).toEqual(["PUT /api/push/native"]);
+    expect(body(fetch, 0)).toEqual({ platform: "apns", token: "apns-token", environment: "sandbox", publicKey: devicePublicKey });
+    expect(subscription).toEqual(native);
+    expect(push.pushActive()).toBe(true);
+  });
+
+  it("rejects an answer without the registration", async () => {
+    installApp();
+    serve({ "PUT /api/push/native": () => json({ publicKey, device: true, subscription: null, native: null }) });
+    const push = await freshPush();
+
+    await expect(push.enablePush(push.askPermission(), publicKey)).rejects.toThrow("PUT /api/push/native is not the push data");
+
+    expect(push.pushActive()).toBe(false);
+  });
+
+  it("registers nothing in the Android app, which has no device key yet", async () => {
+    const { PushNotifications } = installApp("android");
+    const fetch = serve({});
+    const push = await freshPush();
+
+    await expect(push.enablePush(push.askPermission(), publicKey)).rejects.toMatchObject({ name: "PlatformError", code: "unsupported" });
+
+    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+    expect(requests(fetch)).toEqual([]);
+  });
+
+  it("forgets the registration when turned off", async () => {
+    installApp();
+    const fetch = serve({
+      "GET /api/push": () => json({ publicKey, device: true, subscription: null, native }),
+      "DELETE /api/push/native": () => json(null),
+    });
+    const push = await freshPush();
+    await push.getPushState();
+
+    await push.disablePush();
+
+    expect(requests(fetch)).toEqual(["GET /api/push", "DELETE /api/push/native"]);
+    expect(push.pushActive()).toBe(false);
+  });
+
+  it("saves the settings of the app's registration", async () => {
+    installApp();
+    const changed = { ...settings, started: true };
+    const fetch = serve({ "PUT /api/push/settings": () => json({ ...native, settings: changed }) });
+    const push = await freshPush();
+
+    await expect(push.saveSettings(changed)).resolves.toEqual({ ...native, settings: changed });
+
+    expect(body(fetch, 0)).toEqual(changed);
+    expect(push.pushCovers("started")).toBe(true);
+  });
+});
+
 describe("listenForOpenTask", () => {
   afterEach(() => {
     Reflect.deleteProperty(navigator, "serviceWorker");

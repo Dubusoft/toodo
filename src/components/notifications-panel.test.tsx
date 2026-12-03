@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
 
-vi.mock("@/web/push", () => ({
+vi.mock("@/web/push", async (importOriginal) => ({
+  // The real one, so the click still asks the browser for permission.
+  askPermission: (await importOriginal<typeof import("@/web/push")>()).askPermission,
   pushSupport: vi.fn(),
   getPushState: vi.fn(),
   enablePush: vi.fn(),

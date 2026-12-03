@@ -2,9 +2,13 @@
  * Web Push on this device. The browser subscribes with the server's public key, the server
  * keeps the subscription under this device's token and pushes alerts to it even while Toodo
  * is closed, and the service worker (see `vite-pwa.ts`) shows them and opens their task.
+ *
+ * The mobile app registers its OS push token instead (`PUT /api/push/native`, see
+ * `docs/push-gateway.md`), with the device key the server seals each notification to.
  */
 import { en, type Messages } from "@/locales/en";
 import type { ChatChannelId, ChatThreadId, TaskId } from "@/lib/bindings";
+import { platform, type PushRegistration } from "@/platform";
 import { isAppleMobile, runsInstalled } from "@/web/install";
 import { apiRequest } from "@/web/session";
 
@@ -28,11 +32,23 @@ export interface PushFailure {
   readonly at: number;
 }
 
-export interface ServerSubscription {
-  readonly endpoint: string;
+/** What the server pushes to this device, whether through Web Push or the mobile app's registration. */
+export interface DeviceSubscription {
   readonly settings: PushSettings;
   /** Kept until a notification reaches this device again. */
   readonly lastFailure: PushFailure | null;
+}
+
+/** A browser's Web Push subscription as the server keeps it. */
+export interface ServerSubscription extends DeviceSubscription {
+  readonly endpoint: string;
+}
+
+/** The mobile app's registration as the server shows it; never its token. */
+export interface NativeSubscription extends DeviceSubscription {
+  readonly platform: "apns" | "fcm";
+  /** Unix seconds. */
+  readonly createdAt: number;
 }
 
 export interface PushState {
@@ -42,7 +58,12 @@ export interface PushState {
   readonly device: boolean;
   readonly permission: NotificationPermission;
   /** This device's subscription, null while the server does not push to this device. */
-  readonly subscription: ServerSubscription | null;
+  readonly subscription: DeviceSubscription | null;
+}
+
+/** Whether this runtime gets pushes through the mobile app's OS push service rather than Web Push. */
+function nativePush(): boolean {
+  return platform.kind === "capacitor";
 }
 
 /**
@@ -52,6 +73,10 @@ export interface PushState {
 export type PushSupport = "supported" | "needs-install" | "unsupported";
 
 export function pushSupport(): PushSupport {
+  // The app asks the OS for its token; the web view needs no service worker for it.
+  if (nativePush()) {
+    return "supported";
+  }
   if ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window) {
     return "supported";
   }
@@ -120,21 +145,38 @@ function isFailure(value: unknown): value is PushFailure {
   return isRecord(value) && typeof value.message === "string" && typeof value.at === "number";
 }
 
+function isDeviceSubscription(value: unknown): value is DeviceSubscription {
+  return isRecord(value) && isSettings(value.settings) && (value.lastFailure === null || isFailure(value.lastFailure));
+}
+
 function isSubscription(value: unknown): value is ServerSubscription {
+  return isRecord(value) && typeof value.endpoint === "string" && isDeviceSubscription(value);
+}
+
+function isNative(value: unknown): value is NativeSubscription {
   return (
+    isDeviceSubscription(value) &&
     isRecord(value) &&
-    typeof value.endpoint === "string" &&
-    isSettings(value.settings) &&
-    (value.lastFailure === null || isFailure(value.lastFailure))
+    (value.platform === "apns" || value.platform === "fcm") &&
+    typeof value.createdAt === "number"
   );
 }
 
-function isServerPush(value: unknown): value is { publicKey: string; device: boolean; subscription: ServerSubscription | null } {
+interface ServerPush {
+  publicKey: string;
+  device: boolean;
+  subscription: ServerSubscription | null;
+  /** Absent from servers older than native notifications. */
+  native?: NativeSubscription | null;
+}
+
+function isServerPush(value: unknown): value is ServerPush {
   return (
     isRecord(value) &&
     typeof value.publicKey === "string" &&
     typeof value.device === "boolean" &&
-    (value.subscription === null || isSubscription(value.subscription))
+    (value.subscription === null || isSubscription(value.subscription)) &&
+    (value.native === undefined || value.native === null || isNative(value.native))
   );
 }
 
@@ -175,6 +217,12 @@ async function sendSubscription(subscription: PushSubscription, t: PushMessages)
  */
 export async function getPushState(t: PushMessages = en.settings.pushPanel): Promise<PushState> {
   const server = await answer("GET /api/push", await apiRequest("/api/push"), isServerPush, t);
+  if (nativePush()) {
+    // The app's registration is the device's subscription; the OS asks for permission when push is turned on.
+    const subscription = server.device ? (server.native ?? null) : null;
+    pushed = subscription?.settings ?? null;
+    return { publicKey: server.publicKey, device: server.device, permission: notificationPermission(), subscription };
+  }
   const browser = await browserSubscription(decodeBase64Url(server.publicKey));
   const subscription =
     browser === null || !server.device
@@ -184,6 +232,37 @@ export async function getPushState(t: PushMessages = en.settings.pushPanel): Pro
         : await sendSubscription(browser, t);
   pushed = subscription?.settings ?? null;
   return { publicKey: server.publicKey, device: server.device, permission: Notification.permission, subscription };
+}
+
+/** The web view's notification permission; the app's web view may have no `Notification` at all. */
+function notificationPermission(): NotificationPermission {
+  return "Notification" in window ? Notification.permission : "default";
+}
+
+/**
+ * The permission the click that turns push on asks for, passed on to `enablePush`. Browsers only
+ * prompt during a user gesture; the mobile app asks the OS itself while registering.
+ */
+export function askPermission(): Promise<NotificationPermission> {
+  return nativePush() ? Promise.resolve(notificationPermission()) : Notification.requestPermission();
+}
+
+/** Registers the app's OS push token and device key with the server. */
+async function registerNative(
+  registration: Extract<PushRegistration, { kind: "native" }>,
+  t: PushMessages,
+): Promise<NativeSubscription> {
+  const { platform: pushPlatform, token, environment, publicKey } = registration;
+  const response = await apiRequest("/api/push/native", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ platform: pushPlatform, token, environment, publicKey }),
+  });
+  const isRegistered = (value: unknown): value is ServerPush & { native: NativeSubscription } =>
+    isServerPush(value) && isNative(value.native);
+  const { native } = await answer("PUT /api/push/native", response, isRegistered, t);
+  pushed = native.settings;
+  return native;
 }
 
 /** How long turning push on waits for the service worker to become active. */
@@ -219,7 +298,14 @@ export async function enablePush(
   permission: Promise<NotificationPermission>,
   publicKey: string,
   t: PushMessages = en.settings.pushPanel,
-): Promise<ServerSubscription> {
+): Promise<DeviceSubscription> {
+  if (nativePush()) {
+    // Rejects with the OS's refusal when notifications are not allowed.
+    const registration = await platform.pushRegister();
+    if (registration.kind === "native") {
+      return registerNative(registration, t);
+    }
+  }
   if ((await permission) !== "granted") {
     throw new Error(t.notAllowed);
   }
@@ -247,19 +333,25 @@ export async function enablePush(
  * stops getting pushes even when the server cannot be told.
  */
 export async function disablePush(): Promise<void> {
+  if (nativePush()) {
+    pushed = null;
+    await apiRequest("/api/push/native", { method: "DELETE" });
+    return;
+  }
   const subscription = await (await registration())?.pushManager.getSubscription();
   await subscription?.unsubscribe();
   pushed = null;
   await apiRequest("/api/push/subscription", { method: "DELETE" });
 }
 
-export async function saveSettings(settings: PushSettings, t: PushMessages = en.settings.pushPanel): Promise<ServerSubscription> {
+export async function saveSettings(settings: PushSettings, t: PushMessages = en.settings.pushPanel): Promise<DeviceSubscription> {
   const response = await apiRequest("/api/push/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
   });
-  const saved = await answer("PUT /api/push/settings", response, isSubscription, t);
+  // The server answers with the device's subscription or its app registration, whichever it has.
+  const saved = await answer<DeviceSubscription>("PUT /api/push/settings", response, nativePush() ? isNative : isSubscription, t);
   pushed = saved.settings;
   return saved;
 }

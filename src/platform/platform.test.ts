@@ -148,6 +148,35 @@ describe("capacitor platform", () => {
     expect(opened).not.toHaveBeenCalled();
   });
 
+  it("registers for pushes on iOS with the device's envelope key", async () => {
+    let registered: (data: { value: string }) => void = () => {};
+    const PushNotifications = {
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
+        if (event === "registration") registered = cb;
+        return { remove: async () => {} };
+      }),
+      register: vi.fn(async () => registered({ value: "apns-token" })),
+    };
+    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: "key", environment: "production" })) };
+
+    const registration = await createCapacitorPlatform({
+      getPlatform: () => "ios",
+      Plugins: { PushNotifications, ToodoPushKey },
+    }).pushRegister();
+
+    expect(registration).toEqual({ kind: "native", platform: "apns", token: "apns-token", publicKey: "key", environment: "production" });
+  });
+
+  it("refuses pushes on Android until it has a device key, without asking for permission", async () => {
+    const PushNotifications = { requestPermissions: vi.fn(), addListener: vi.fn(), register: vi.fn() };
+
+    const registering = createCapacitorPlatform({ getPlatform: () => "android", Plugins: { PushNotifications } }).pushRegister();
+
+    await expect(registering).rejects.toMatchObject({ name: "PlatformError", code: "unsupported" });
+    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+  });
+
   it("takes the listener handle the injected plugins return without a promise", async () => {
     const remove = vi.fn(async () => {});
     const App = { addListener: vi.fn(() => ({ remove })) };
