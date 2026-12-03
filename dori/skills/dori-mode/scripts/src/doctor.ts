@@ -5,6 +5,8 @@ import { basename, dirname, join } from "node:path";
 
 import { autopilotQuotaProviders, autopilotQuotaProviderText, QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
 import { envFilePath } from "./credentials.ts";
+import { unmanagedConfigBackups } from "./setup.ts";
+import { auditRepos, auditWorktrees, formatKb, measureDataUsage, usageSummary, writeDataUsage } from "./data-usage.ts";
 import { CONFIG_FILE_KEYS, configPath, defaultConfig, loadConfig, type DoriConfig } from "./config.ts";
 import { CONFIG_SCHEMA_KEY } from "./config-schema.ts";
 import { gatewayView, readGatewayStatus } from "./gateway-status.ts";
@@ -686,8 +688,62 @@ const toodoRoot = (d: Pick<DoctorDeps, "home" | "env">): Check => {
   }
 };
 
+/**
+ * The worktree records of the Toodo root's repos and the lead's checkout against the directories under the worktree
+ * roots (the root's `worktree` and worktreeRoot). Only lists git: the fixes are printed, never run. A moved record must be
+ * repaired before any prune, which would drop its record and orphan the checkout.
+ */
+const worktreeChecks = async (d: DoctorDeps): Promise<Check[]> => {
+  const root = rootDirs(d)[0] as string;
+  const audit = await auditWorktrees(d.run, auditRepos(join(root, "repos"), d.config.leadCwd), [join(root, "worktree"), d.config.worktreeRoot]);
+  const prunable = audit.repos.filter((r) => r.moved.length || r.gone.length);
+  const listed = audit.errors.length ? `; cannot list ${audit.errors.join(", ")}` : "";
+  const records = prunable.length
+    ? warn("worktree records",
+      prunable.map((r) => [
+        ...(r.moved.length ? [`${r.repo}: moved without repair ${r.moved.map((m) => `${m.record} -> ${m.path}`).join(", ")}`] : []),
+        ...(r.gone.length ? [`${r.repo}: gone ${r.gone.join(", ")}`] : []),
+      ].join("; ")).join("; ") + listed,
+      prunable.flatMap((r) => [
+        ...(r.moved.length ? [`git -C ${r.repo} worktree repair ${r.moved.map((m) => m.path).join(" ")}`] : []),
+        ...(r.gone.length ? [`git -C ${r.repo} worktree prune`] : []),
+      ]).join("; ") + (prunable.some((r) => r.moved.length) && prunable.some((r) => r.gone.length) ? " (repair before prune)" : ""))
+    : audit.errors.length
+      ? warn("worktree records", `no prunable records${listed}`, "check that each repo is a git checkout")
+      : ok("worktree records", `${audit.repos.length} repo(s), no prunable records`);
+  const broken = audit.unregistered;
+  const others = `${audit.clones} standalone clone(s), ${audit.noGit} without git`;
+  const repairable = broken.filter((u) => u.repo && u.reason === "points elsewhere");
+  const orphaned = broken.filter((u) => !repairable.includes(u));
+  const unregistered = broken.length
+    ? warn("unregistered worktrees", `${broken.map((u) => `${u.path} (${u.reason === "missing admin" ? `admin dir ${u.admin} is missing` : `${u.admin} points elsewhere`})`).join(", ")}; also ${others}`,
+      [
+        ...[...new Set(repairable.map((u) => u.repo as string))].map((repo) => `git -C ${repo} worktree repair ${repairable.filter((u) => u.repo === repo).map((u) => u.path).join(" ")}`),
+        ...(orphaned.length ? [`${orphaned.map((u) => u.path).join(", ")}: copy out any changes, then remove the directory or re-add it with git worktree add`] : []),
+      ].join("; "))
+    : ok("unregistered worktrees", `none (${others})`);
+  return [records, unregistered];
+};
+
+/**
+ * How much disk the Toodo root's entries take, measured with `du` within a time budget, and the config backups beside the
+ * config file. The snapshot is saved for `dori status`, which never measures.
+ */
+const dataUsageCheck = async (d: DoctorDeps): Promise<Check[]> => {
+  const root = rootDirs(d)[0] as string;
+  const usage = await measureDataUsage({ run: d.run, clock: d.clock, root, configPath: d.configPath });
+  writeDataUsage(d.config.stateDir, usage);
+  const where = root.startsWith(`${d.home}/`) ? `~/${root.slice(d.home.length + 1)}` : root;
+  const detail = `${where} ${usage.partial ? ">=" : ""}${formatKb(usage.totalKb)}: ${usageSummary(usage) || "empty"}; ${usage.configBackups} config backup(s)`;
+  const unmanaged = existsSync(dirname(d.configPath)) ? unmanagedConfigBackups(d.configPath) : [];
+  return [usage.budgetExhausted
+    ? warn("data usage", `${detail}; the measurement budget ran out, entries shown as ? are unknown`, `du -sh ${root}/* (slow on a large root)`)
+    : ok("data usage", detail),
+  ...(unmanaged.length ? [warn("config backups", `named outside the rotated scheme, never removed by dori setup (each may hold secretCommands): ${unmanaged.join(", ")}`, "keep what you still need elsewhere, then delete these files")] : [])];
+};
+
 export const runDoctor = async (d: DoctorDeps): Promise<Check[]> => {
-  return (await Promise.all([Promise.resolve(toodoRoot(d)), units(d), hc(d), paths(d), config(d), Promise.resolve(configSources(d)), toodoChatCheck(d), Promise.resolve(heartbeat(d)), Promise.resolve(issues(d)), Promise.resolve(leadWakes(d)), Promise.resolve(memory(d)), tools(d), recovery(d), Promise.resolve(runnerChecks(d)), sandbox(d), Promise.resolve(homeEntries(d)), secretStoreChecks(d)])).flat();
+  return (await Promise.all([Promise.resolve(toodoRoot(d)), units(d), hc(d), paths(d), config(d), Promise.resolve(configSources(d)), toodoChatCheck(d), Promise.resolve(heartbeat(d)), Promise.resolve(issues(d)), Promise.resolve(leadWakes(d)), Promise.resolve(memory(d)), tools(d), recovery(d), Promise.resolve(runnerChecks(d)), sandbox(d), Promise.resolve(homeEntries(d)), secretStoreChecks(d), worktreeChecks(d), dataUsageCheck(d)])).flat();
 };
 
 export const doctorExit = (checks: readonly Check[]): number => (checks.some((c) => c.level === "FAIL") ? 1 : 0);

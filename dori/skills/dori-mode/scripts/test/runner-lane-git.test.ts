@@ -121,6 +121,7 @@ test("branchPresence reads an option-like name as absent without running git", a
 
 test("gitOpArgv builds each op and refuses missing or option-like fields", () => {
   expect(gitOpArgv({ key: "k", op: "worktree-remove", root: "/repo", path: "/repo/.wt/k" })).toEqual(["git", "-C", "/repo", "worktree", "remove", "/repo/.wt/k"]);
+  expect(gitOpArgv({ key: "k", op: "worktree-prune", root: "/repo" })).toEqual(["git", "-C", "/repo", "worktree", "prune"]);
   expect(gitOpArgv({ key: "k", op: "branch-delete", root: "/repo", branch: "k" })).toEqual(["git", "-C", "/repo", "branch", "-D", "k"]);
   expect(gitOpArgv({ key: "k", op: "remote-branch-delete", root: "/repo", branch: "k", remote: "origin" })).toEqual(["git", "-C", "/repo", "push", "origin", ":refs/heads/k"]);
   expect(() => gitOpArgv({ key: "k", op: "worktree-remove", root: "/repo" })).toThrow(LaneGitError);

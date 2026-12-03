@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 
 import { autopilotPausePath, readPause } from "./autopilot-cli.ts";
 import type { DoriConfig, LeadModel } from "./config.ts";
+import { type DataUsage, formatKb, readDataUsage } from "./data-usage.ts";
 import { displayTime } from "./display-time.ts";
 import { eventClass, eventKind, type EventClass, type EventPolicy } from "./event-policy.ts";
 import { readSourceStatus, SourceSpecs, type SourceView, sourceViews } from "./event-sources.ts";
@@ -90,6 +91,8 @@ export type Status = {
   readonly runners?: readonly RunnerView[];
   /** The working lanes grouped by runner (see laneGroups): every runner, even one with no lanes, local first. */
   readonly laneGroups?: readonly LaneGroup[];
+  /** The Toodo root's disk use as `dori doctor` last measured it (data-usage.json); null when never measured, absent in an older status. */
+  readonly dataUsage?: DataUsage | null;
 };
 
 export type StatusLane = {
@@ -461,7 +464,16 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     schedules: scheduleRows(d.config.stateDir, now),
     runners,
     laneGroups: laneGroups(runners, lanes),
+    dataUsage: readDataUsage(d.config.stateDir) ?? null,
   };
+};
+
+/** "- ~/.toodo 13.1G: worktree 6.2G, dori 4.2G, repos 3.8G (3시간 전 측정)" in the owner's wording, or how to measure it. */
+const usageLine = (u: DataUsage | null, now: number): string => {
+  if (!u) return "- 사용량 기록 없음 (dori doctor로 측정)";
+  const top = u.entries.slice(0, 3).map((e) => `${e.name} ${e.kb === undefined ? "?" : formatKb(e.kb)}`).join(", ");
+  const root = u.root.replace(/^\/(home\/[^/]+|Users\/[^/]+|root)(?=\/)/, "~");
+  return `- ${root} ${u.partial ? ">=" : ""}${formatKb(u.totalKb)}${top ? `: ${top}` : ""} (${ago(new Date(u.at).toISOString(), now)} 측정)`;
 };
 
 /** Whitespace (newlines included) collapsed, so every item stays on one line. */
@@ -784,6 +796,7 @@ const build = (s: Status, lim: Limits, more: More = plainMore): string => {
   ]);
 
   section(`활동 (최근 ${s.events.hours}시간)`, eventLines(s.events, lim.kinds));
+  if (s.dataUsage !== undefined) section("데이터", [usageLine(s.dataUsage, now)]);
   return lines.join("\n");
 };
 

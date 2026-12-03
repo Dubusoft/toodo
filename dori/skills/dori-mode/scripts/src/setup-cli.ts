@@ -30,7 +30,7 @@ export const SETUP_USAGE = `dori setup [options]
   --autostart             install and enable the systemd user units (with --yes: runs every step)
 
   Keys config.json no longer reads are warned about on the first run that finds them and removed on the next;
-  every write first keeps the old file as config.json.<UTC time>.bak.`;
+  every write first keeps the old file as config.json.<UTC time>.bak (the newest 3 are kept).`;
 
 class LineReader {
   private buffered = "";

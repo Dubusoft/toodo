@@ -14,6 +14,7 @@ import { convertJsonStore } from "../src/store-import.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
 import { healthPath } from "../src/runner/health.ts";
 import { displayTime } from "../src/display-time.ts";
+import { writeDataUsage } from "../src/data-usage.ts";
 import { collectStatus, machineLines, renderStatus, runnerViews, shortModel, STATUS_MAX_CHARS, statusPage, statusPages, waitFireMs, type Status, type StatusDeps } from "../src/status.ts";
 import { unsandboxedReason } from "../src/runner-sandbox.ts";
 import { fakeClock, storePath, withState, writeJournal, writeWakes } from "./fakes.ts";
@@ -555,4 +556,17 @@ test("dori status marks a runner whose lanes run without a sandbox: a Windows ma
   ]);
   expect(machineLines(views[1]!)[0]).toBe("- win (win32): 오프라인 · 샌드박스 없음");
   expect(machineLines(views[3]!)[0]).toBe("- box (linux): 오프라인");
+});
+
+test("the data line shows doctor's last measurement and its age, or how to get one", async () => {
+  const f = await fixture();
+  expect(renderStatus(await collectStatus(f.deps))).toContain("\n■ 데이터\n- 사용량 기록 없음 (dori doctor로 측정)");
+  writeDataUsage(f.dir, {
+    at: NOW - 3 * 3_600_000, root: "/home/owner/.toodo", totalKb: 14_000_000, partial: false, budgetExhausted: false, configBackups: 2,
+    entries: [{ name: "worktree", kb: 6_500_000 }, { name: "dori", kb: 4_500_000 }, { name: "repos", kb: 3_000_000 }, { name: "data", kb: 1 }],
+    dori: [],
+  });
+  const s = await collectStatus(f.deps);
+  expect(s.dataUsage?.totalKb).toBe(14_000_000);
+  expect(renderStatus(s)).toContain("\n■ 데이터\n- ~/.toodo 13.4G: worktree 6.2G, dori 4.3G, repos 2.9G (3시간 전 측정)");
 });

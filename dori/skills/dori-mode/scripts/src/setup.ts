@@ -1,5 +1,5 @@
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, sep } from "node:path";
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 
 import { configureKeys, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
 import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, type NoOpValues, removalReason } from "./config-schema.ts";
@@ -239,7 +239,39 @@ export const configBackupPath = (path: string, now = new Date()): string => {
   return candidate;
 };
 
-/** Writes `next` unless the file holds `existing` unchanged; the file it replaces is first copied to configBackupPath. */
+/** How many `configBackupPath` backups saveConfig keeps; older ones are deleted after each new backup. */
+export const CONFIG_BACKUP_KEEP = 3;
+
+/** The files beside `path` that match configBackupPath's scheme, oldest first (by stamp, then `-<n>`). */
+const schemeBackups = (path: string): string[] => {
+  const prefix = `${basename(path)}.`;
+  const found: { name: string; stamp: string; n: number }[] = [];
+  for (const name of readdirSync(dirname(path))) {
+    const m = name.startsWith(prefix) ? /^(\d{8}T\d{6}Z)(?:-(\d+))?\.bak$/.exec(name.slice(prefix.length)) : null;
+    if (m) found.push({ name, stamp: m[1]!, n: Number(m[2] ?? 0) });
+  }
+  found.sort((a, b) => (a.stamp < b.stamp ? -1 : a.stamp > b.stamp ? 1 : a.n - b.n));
+  return found.map((f) => join(dirname(path), f.name));
+};
+
+/** Names beside `path` that look like backups of it but not like configBackupPath's: kept by hand, never deleted by setup. */
+export const unmanagedConfigBackups = (path: string): string[] => {
+  const scheme = new Set(schemeBackups(path));
+  const prefix = `${basename(path)}.`;
+  return readdirSync(dirname(path))
+    .filter((name) => name.startsWith(prefix) && name.includes("bak") && !scheme.has(join(dirname(path), name)))
+    .sort()
+    .map((name) => join(dirname(path), name));
+};
+
+/** Deletes the scheme backups of `path` beyond the newest `keep`; returns the deleted paths. */
+export const pruneConfigBackups = (path: string, keep = CONFIG_BACKUP_KEEP): string[] => {
+  const old = schemeBackups(path).slice(0, Math.max(0, schemeBackups(path).length - keep));
+  for (const file of old) rmSync(file);
+  return old;
+};
+
+/** Writes `next` unless the file holds `existing` unchanged; the file it replaces is first copied to configBackupPath, and backups beyond CONFIG_BACKUP_KEEP are deleted. */
 export const saveConfig = (path: string, existing: Json, next: Json, log?: (line: string) => void): boolean => {
   const hasFile = existsSync(path);
   if (hasFile && JSON.stringify(existing) === JSON.stringify(next)) return false;
@@ -247,6 +279,7 @@ export const saveConfig = (path: string, existing: Json, next: Json, log?: (line
     const backup = configBackupPath(path);
     writeFileAtomic(backup, readFileSync(path, "utf8"), 0o600);
     log?.(`SETUP_CONFIG_BACKUP ${backup}`);
+    for (const gone of pruneConfigBackups(path)) log?.(`SETUP_CONFIG_BACKUP_REMOVED ${gone}`);
   }
   writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, 0o600);
   return true;

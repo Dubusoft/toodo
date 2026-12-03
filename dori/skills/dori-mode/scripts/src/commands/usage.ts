@@ -5,7 +5,7 @@ export const USAGE = `dori <command> [options]
   status [--json | --page N]                                     one-screen summary: services, lead, lanes, waits, repos, supervisor heartbeat; --page N lists more lanes, --json every lane with its latest report
   setup  [--yes] [--advanced] [--autostart] [--set KEY=VALUE ...] [--unset KEY ...] [--migrate]
                                        interactive install: issue auto-start and autostart; --set/--unset set or delete config.json
-                                       keys as given without asking; keys config.json no longer reads are warned about once, then removed (backup config.json.<time>.bak);
+                                       keys as given without asking; keys config.json no longer reads are warned about once, then removed (backup config.json.<time>.bak, newest 3 kept);
                                        --migrate only removes those and asks keys never shown before (dori setup --help)
   quota [--json]                                                 Claude 5h/7d usage of every account with reset times
   launch <key> --title T --brief FILE --done "merged o/r#N; closed o/r#M" [--thread REF] [--model M] [--cwd DIR]

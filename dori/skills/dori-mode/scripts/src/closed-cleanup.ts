@@ -174,6 +174,8 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
     const out: string[] = [];
     const removed: string[] = [];
     const gone = new Set<string>();
+    /** Repository roots a removal ran in, and that still exist: each gets one `git worktree prune` after the removals. */
+    const pruneRoots = new Set<string>();
     /** Queued or candidate worktrees that stay this pass, as read: a branch they hold waits for them. */
     const staying: WorktreeFact[] = [];
     const stateOf = (action: string, target: string) => store.get(operationId({ lane: lane.key, action, target }))?.state;
@@ -199,16 +201,18 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
       if (step.state === "verified") {
         gone.add(wt);
         if (wasThere) removed.push(wt);
+        if (wasThere && gitRoot !== wt) pruneRoots.add(gitRoot);
       } else if (step.state === "ambiguous") ambiguousOnce(step, before);
       else out.push(`LANE_WATCH_WARN ${lane.key} worktree ${wt} not removed: ${(step.err || step.out).slice(0, 160)}`);
     };
     /** A queued path git lists no worktree at: removed only while omo's files are all it holds (the runner checks). */
-    const removeLeftover = async (wt: string): Promise<void> => {
+    const removeLeftover = async (wt: string, repoRoot: string): Promise<void> => {
       const before = stateOf("leftover-remove", wt);
       const step = await act("leftover-remove", wt, (cmdId) => deps.ops.git(lane, { op: "leftover-remove", root: wt, path: wt }, { cmdId }), goneBack(wt));
       if (step.state === "verified") {
         gone.add(wt);
         removed.push(wt);
+        if (there.get(repoRoot) && repoRoot !== wt) pruneRoots.add(repoRoot);
       } else if (step.state === "ambiguous") ambiguousOnce(step, before);
       else held.set(wt, `${UNLISTED}, not removed: ${(step.err || step.out).replace(/\s+/g, " ").slice(0, 120)}`);
     };
@@ -224,7 +228,7 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
       const v = await verdict(w.path);
       if (v === "clean") await remove(w.path, there.get(w.root) && !gone.has(w.root) ? w.root : w.path, true);
       else if (v === "unlisted") {
-        if (under(root, w.path)) await removeLeftover(w.path);
+        if (under(root, w.path)) await removeLeftover(w.path, w.root);
         else held.set(w.path, `${UNLISTED}, outside the worktree root`);
       }
     }
@@ -234,6 +238,12 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
       const v = await verdict(wt);
       if (v === "clean") await remove(wt, lane.machine || own.includes(wt) ? wt : repo, true);
       else if (v === "unlisted") held.set(wt, `${UNLISTED}, and the close did not queue it`);
+    }
+    // A leftover removed without `git worktree remove`, or a worktree deleted by hand, leaves a stale record in the repo's
+    // .git/worktrees; prune drops only records whose directory is gone. A failed prune is a warning, never a failed close.
+    for (const gitRoot of [...pruneRoots].filter((r) => !gone.has(r))) {
+      const pruned = await deps.ops.git(lane, { op: "worktree-prune", root: gitRoot }).catch((e: unknown) => ({ code: 1, out: "", err: e instanceof Error ? e.message : String(e) }));
+      if (pruned.code !== 0) out.push(`LANE_WATCH_WARN ${lane.key} worktree prune in ${gitRoot} failed: ${(pruned.err || pruned.out).replace(/\s+/g, " ").slice(0, 160)}`);
     }
     const heldNow = Object.fromEntries(held);
     const heldBefore = queue.held ?? {};

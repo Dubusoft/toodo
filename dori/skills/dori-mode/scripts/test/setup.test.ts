@@ -6,7 +6,7 @@ import { readManagedPanes } from "../src/managed-panes.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import { Repos, ReposError } from "../src/repos.ts";
 import { DORI_CONFIG_KEYS } from "../src/config-keys.ts";
-import { CONFIG_REMOVALS_FILE, mergeConfig, type Prompter, renderTemplate, runSetup, saveConfig, type SetupDeps, SetupError, SETUP_KEYS_FILE, NOTIFY_UNIT, FAILURE_NOTIFY, BOOT_PREP } from "../src/setup.ts";
+import { CONFIG_BACKUP_KEEP, CONFIG_REMOVALS_FILE, mergeConfig, unmanagedConfigBackups, type Prompter, renderTemplate, runSetup, saveConfig, type SetupDeps, SetupError, SETUP_KEYS_FILE, NOTIFY_UNIT, FAILURE_NOTIFY, BOOT_PREP } from "../src/setup.ts";
 import { hostServices } from "../src/host-runtimes.ts";
 import { CONFIG_SCHEMA_VERSION } from "../src/config-schema.ts";
 import { type DoriConfig, leadCommand, loadConfig } from "../src/config.ts";
@@ -77,6 +77,26 @@ test("mergeConfig keeps unknown keys and their order, and saveConfig skips a wri
   expect(mode(path)).toBe(0o600);
   expect(saveConfig(path, next, mergeConfig(next, { defaultModel: "c/d" }))).toBe(false);
   expect(readJson(path)).toEqual(next);
+});
+
+test("saveConfig keeps only the newest scheme backups and never deletes hand-made ones", () => {
+  const path = join(state.dir, "config.json");
+  const stamps = ["20261201T000000Z", "20261201T000000Z-1", "20261201T000000Z-2", "20261202T000000Z", "20261203T000000Z"];
+  for (const s of stamps) writeFileSync(`${path}.${s}.bak`, "{}");
+  const handMade = `${path}.bak-dori-link-20261203`;
+  writeFileSync(handMade, "{}");
+  writeFileSync(path, JSON.stringify({ a: 1 }));
+  const lines: string[] = [];
+  expect(saveConfig(path, { a: 1 }, { a: 2 }, (l) => lines.push(l))).toBe(true);
+  const left = readdirSync(state.dir).filter((n) => n.startsWith("config.json.")).sort();
+  expect(CONFIG_BACKUP_KEEP).toBe(3);
+  expect(left).toHaveLength(4);
+  expect(left).toContain("config.json.bak-dori-link-20261203");
+  expect(left).toContain("config.json.20261202T000000Z.bak");
+  expect(left).toContain("config.json.20261203T000000Z.bak");
+  expect(left.filter((n) => /^config\.json\.\d{8}T\d{6}Z(-\d+)?\.bak$/.test(n))).toHaveLength(3);
+  expect(lines.filter((l) => l.startsWith("SETUP_CONFIG_BACKUP_REMOVED "))).toHaveLength(3);
+  expect(unmanagedConfigBackups(path)).toEqual([handMade]);
 });
 
 test("templates render with no placeholder left and no host-specific path, and a missing value is an error", () => {
