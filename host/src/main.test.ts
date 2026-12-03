@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { type Host, type HostOptions, type HostStatus, loadDoriSecretStore, parseRelay, parseSupervisorSwitch, startHost } from "./main.ts";
+import { type Host, type HostOptions, type HostStatus, loadDoriSecretStore, parseRelay, parseSupervisorSwitch, RELOAD_PATH, startHost } from "./main.ts";
+import { relayForward } from "./relay/uplink.ts";
 
 const fixture = (name: string) => new URL(`./fixtures/${name}.ts`, import.meta.url);
 
@@ -19,7 +20,7 @@ afterEach(async () => {
 });
 
 /** Starts a host on a free loopback port; `next(pattern)` resolves on the first log line from now on that matches. */
-const launch = (supervisor: HostOptions["supervisor"], core: HostOptions["core"] = () => new Response("core", { status: 200 })) => {
+const launch = (supervisor: HostOptions["supervisor"], core: HostOptions["core"] = () => new Response("core", { status: 200 }), extra: Partial<HostOptions> = {}) => {
   const lines: string[] = [];
   const waiters: { pattern: RegExp; resolve: (line: string) => void }[] = [];
   const log = (line: string) => {
@@ -36,7 +37,9 @@ const launch = (supervisor: HostOptions["supervisor"], core: HostOptions["core"]
   const firstReady = next(/^HOST_SUPERVISOR_READY start=1$/);
   const firstFailure = next(/^HOST_SUPERVISOR_FAILED start=1 /);
   const restarted = next(/^HOST_SUPERVISOR_STARTED start=2$/);
-  running = startHost({ listen: { hostname: "127.0.0.1", port: 0 }, core, supervisor, tunables: FAST, log });
+  // A test awaits only the waiters it needs; the others time out without failing the run.
+  for (const waiter of [firstReady, firstFailure, restarted]) waiter.catch(() => {});
+  running = startHost({ listen: { hostname: "127.0.0.1", port: 0 }, core, supervisor, tunables: FAST, log, ...extra });
   return { host: running, lines, next, firstReady, firstFailure, restarted };
 };
 
@@ -112,6 +115,52 @@ describe("startHost", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("POST /admin/reload-supervisor", () => {
+  const ADMIN = "admin-secret";
+  const reload = (host: Host, headers: Record<string, string> = {}, method = "POST") => fetch(new URL(RELOAD_PATH, host.url), { method, headers });
+  const starts = async (host: Host) => {
+    const { body } = await hostReply(host);
+    return "starts" in body.supervisor ? body.supervisor.starts : 0;
+  };
+
+  test("a local caller with the admin token reloads the supervisor", async () => {
+    const { host, next, firstReady } = launch(fixture("worker-none"), undefined, { adminToken: ADMIN });
+    await firstReady;
+    const restarted = next(/^HOST_SUPERVISOR_STARTED start=2$/);
+    const reply = await reload(host, { authorization: `Bearer ${ADMIN}` });
+    expect(reply.status).toBe(200);
+    expect(await reply.json()).toEqual({ reloaded: true });
+    await restarted;
+    expect(await starts(host)).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a request without the admin token, or with another, is refused and the supervisor keeps its Worker", async () => {
+    const { host, lines, firstReady } = launch(fixture("worker-none"), undefined, { adminToken: ADMIN });
+    await firstReady;
+    expect((await reload(host)).status).toBe(401);
+    expect((await reload(host, { authorization: "Bearer admin-secreT" })).status).toBe(401);
+    expect((await reload(host, { authorization: `Bearer ${ADMIN}` }, "GET")).status).toBe(405);
+    expect(lines).not.toContain("HOST_SUPERVISOR_RELOAD");
+    expect(await starts(host)).toBe(1);
+  });
+
+  test("a request the relay forwards is refused even with the admin token", async () => {
+    const { host, lines, firstReady } = launch(fixture("worker-none"), undefined, { adminToken: ADMIN });
+    await firstReady;
+    const forward = relayForward(async () => Number(host.url.port));
+    const head = { id: 1, method: "POST", path: RELOAD_PATH, headers: [["authorization", `Bearer ${ADMIN}`]] as [string, string][] };
+    const reply = await forward(head, null, AbortSignal.timeout(5_000), "203.0.113.9");
+    expect(reply.status).toBe(403);
+    expect(lines).not.toContain("HOST_SUPERVISOR_RELOAD");
+    expect(await starts(host)).toBe(1);
+  });
+
+  test("without an admin token the path is the core's", async () => {
+    const { host } = launch("off", () => new Response("core", { status: 404 }));
+    expect((await reload(host, { authorization: `Bearer ${ADMIN}` })).status).toBe(404);
   });
 });
 

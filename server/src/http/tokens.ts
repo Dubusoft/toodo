@@ -11,6 +11,9 @@ export const WEB_TOKEN_FILE = "web-token";
 /** The file in the data directory that holds the token of agents. */
 export const MCP_TOKEN_FILE = "mcp-token";
 
+/** The file in the data directory that holds the token of the host's loopback admin endpoints (host/src/main.ts). */
+export const ADMIN_TOKEN_FILE = "admin-token";
+
 /** 32 random bytes, in hex. */
 export function randomToken(): string {
   return randomBytes(32).toString("hex");

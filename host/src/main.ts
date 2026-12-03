@@ -1,12 +1,14 @@
 // The Toodo host: the core serves HTTP on the main thread and the Dori supervisor runs in a Worker, in one process.
 // The host's own code on this thread must not block it, so it makes no *Sync calls (host/src/sync-check.test.ts checks).
 import type { Server } from "bun";
+import { timingSafeEqual } from "node:crypto";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { type Config, configFromEnv, parsePublicUrl } from "../../server/src/http/config.ts";
 import { mainPortClient } from "../../server/src/http/auth.ts";
+import { ADMIN_TOKEN_FILE, loadToken } from "../../server/src/http/tokens.ts";
 import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
 import { channelOf } from "../../server/src/commands/updates.ts";
 import { VERSION } from "../../server/src/http/version.ts";
@@ -63,7 +65,16 @@ export type HostOptions = {
   readonly log?: (line: string) => void;
   /** The relay uplink's state, when the host keeps one. */
   readonly relay?: () => RelayState;
+  /** The bearer token `POST /admin/reload-supervisor` takes; without one that path goes to the core like any other. */
+  readonly adminToken?: string;
 };
+
+/**
+ * Reloads the supervisor Worker: the way to do what SIGHUP does where there are no signals (Windows). Only a caller on
+ * this machine reaches it, with the data directory's admin-token: a request through a reverse proxy or the relay (a
+ * loopback peer with forwarding headers) is refused whatever token it brings.
+ */
+export const RELOAD_PATH = "/admin/reload-supervisor";
 
 export type HostStatus = {
   readonly supervisor: SupervisorSnapshot | { readonly state: "off" };
@@ -99,13 +110,32 @@ export const startHost = (options: HostOptions): Host => {
     supervisor: supervisor?.snapshot() ?? { state: "off" },
     ...(options.relay === undefined ? {} : { relay: options.relay() }),
   });
+  const reloadSupervisor = async () => {
+    if (!supervisor) return;
+    log("HOST_SUPERVISOR_RELOAD");
+    await supervisor.reload();
+  };
+  const admin = options.adminToken === undefined ? undefined : Buffer.from(`Bearer ${options.adminToken}`);
+  const reloadRequest = async (request: Request, local: boolean): Promise<Response> => {
+    if (!local) return new Response("Toodo: the supervisor is reloaded only from this machine\n", { status: 403 });
+    if (request.method !== "POST") return new Response("Toodo: POST to reload the supervisor\n", { status: 405, headers: { allow: "POST" } });
+    const sent = Buffer.from(request.headers.get("authorization") ?? "");
+    if (admin === undefined || sent.length !== admin.length || !timingSafeEqual(sent, admin)) {
+      return new Response(`Toodo: send the token in the data directory's ${ADMIN_TOKEN_FILE} as Authorization: Bearer\n`, { status: 401 });
+    }
+    if (!supervisor) return new Response("Toodo: the supervisor is off (TOODO_SUPERVISOR=off or no Dori)\n", { status: 409 });
+    await reloadSupervisor();
+    return Response.json({ reloaded: true });
+  };
   const server = Bun.serve({
     hostname: options.listen.hostname,
     port: options.listen.port,
     ...SERVE_OPTIONS,
     fetch: (request, server) => {
-      if (new URL(request.url).pathname !== "/api/host") return options.core(request, server);
+      const path = new URL(request.url).pathname;
+      if (path !== "/api/host" && (path !== RELOAD_PATH || admin === undefined)) return options.core(request, server);
       const local = mainPortClient(server.requestIP(request)?.address ?? null, request.headers).local;
+      if (path === RELOAD_PATH) return reloadRequest(request, local);
       return local
         ? Response.json(status())
         : options.core(request, server);
@@ -119,11 +149,7 @@ export const startHost = (options: HostOptions): Host => {
     url,
     status,
     supervisor,
-    reloadSupervisor: async () => {
-      if (!supervisor) return;
-      log("HOST_SUPERVISOR_RELOAD");
-      await supervisor.reload();
-    },
+    reloadSupervisor,
     stop: async () => {
       await supervisor?.stop();
       await stopServing(server, "toodo");
@@ -225,6 +251,8 @@ export const runHost = async (): Promise<void> => {
     core: core.fetch,
     supervisor: mode === "off" ? "off" : SUPERVISOR_ENTRY,
     ...(relay === undefined ? {} : { relay: () => relay.state }),
+    // Created once with the core's data directory, which only the owner may enter.
+    adminToken: loadToken(join(config.dataDir, ADMIN_TOKEN_FILE)),
   });
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
