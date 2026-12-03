@@ -1,4 +1,5 @@
 /** The Capacitor 8 mobile shell (iOS and Android), reached through the `Capacitor` global it injects. */
+import type { ChatMessageId, ChatPlace } from "@/lib/api";
 import {
   deferUnsubscribe,
   PlatformError,
@@ -6,6 +7,7 @@ import {
   type Platform,
   type Unsubscribe,
 } from "@/platform/types";
+import { readChatNotification } from "@/web/chat-notifications";
 
 type CapacitorGlobal = NonNullable<Window["Capacitor"]>;
 
@@ -62,7 +64,12 @@ type PushPlugin = Listen<{
   /** Answers without asking; Android below 13 needs no permission and answers `granted`. */
   checkPermissions(): Promise<{ receive: "prompt" | "prompt-with-rationale" | "granted" | "denied" }>;
   register(): Promise<void>;
+  /** The notifications the OS shows: `id` and `tag` as Android posted them (iOS has no tag), `data` the carried keys. */
+  getDeliveredNotifications(): Promise<{ notifications: DeliveredPush[] }>;
+  /** Android cancels each by `tag` and `id`, iOS by `id`. Both reject on iOS until `register()` ran this session. */
+  removeDeliveredNotifications(options: { notifications: Pick<DeliveredPush, "id" | "tag">[] }): Promise<void>;
 };
+type DeliveredPush = { id: string | number; tag?: string; data?: Record<string, unknown> };
 type SecureStoragePlugin = {
   get(options: { key: string }): Promise<{ value: string | null }>;
   set(options: { key: string; value: string }): Promise<void>;
@@ -159,6 +166,19 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     return receive === "prompt" ? "prompt" : receive === "granted" ? "granted" : "denied";
   }
 
+  async function clearChatNotifications(place: ChatPlace, upTo: ChatMessageId) {
+    try {
+      const push = plugin("PushNotifications");
+      const { notifications } = await push.getDeliveredNotifications();
+      const read = notifications.filter((notification) => readChatNotification(place, upTo, notification));
+      if (read.length > 0) {
+        await push.removeDeliveredNotifications({ notifications: read.map(({ id, tag }) => ({ id, tag })) });
+      }
+    } catch {
+      // Best effort: iOS refuses both calls until push registered this session, and the tray keeps them then.
+    }
+  }
+
   async function scanQr() {
     const scanner = plugin(BARCODE_SCANNER_PLUGIN);
     if (!(await scanner.isSupported()).supported) return null;
@@ -180,6 +200,7 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
           cb(notification.data ?? {}),
         ),
       ),
+    clearChatNotifications,
     secureStore: {
       get: async (key) => (await plugin(SECURE_STORAGE_PLUGIN).get({ key })).value,
       set: (key, value) => plugin(SECURE_STORAGE_PLUGIN).set({ key, value }),

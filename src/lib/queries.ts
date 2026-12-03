@@ -59,6 +59,7 @@ import type { ManualLaneStartNoLane } from "@/lib/api";
 import { ApiFailure, apiRequest } from "@/web/session";
 import { startManualLane } from "@/web/lane-terminal";
 import { notify, taskStatusAlerts } from "@/lib/task-alerts";
+import { platform } from "@/platform";
 
 type CommandResult<T> = { status: "ok"; data: T } | { status: "error"; error: CommandError };
 
@@ -182,14 +183,18 @@ export async function showChatRead(queryClient: QueryClient, places: readonly Ch
 
 /**
  * Records that a channel or thread was read up to a message, which clears its unread count: at
- * once in the lists (see `showChatRead`), then as the server counts it.
+ * once in the lists (see `showChatRead`), then as the server counts it. The notifications of what
+ * was read leave this device's tray at once too (`clearChatNotifications`).
  */
 export function useMarkChatRead() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ place, upTo }: { place: ChatPlace; upTo: ChatMessageId }) =>
       unwrap(commands.markChatRead(place, upTo)),
-    onMutate: ({ place }) => showChatRead(queryClient, [place]),
+    onMutate: ({ place, upTo }) => {
+      void platform.clearChatNotifications(place, upTo);
+      return showChatRead(queryClient, [place]);
+    },
     onSettled: () =>
       Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.chatChannels }),
@@ -201,7 +206,8 @@ export function useMarkChatRead() {
 /**
  * Records that each of `places` was read up to its latest message, as showing it would, which
  * clears their unread counts: at once in the lists (see `showChatRead`), then as the server
- * counts them. A message that arrives meanwhile stays unread.
+ * counts them. A message that arrives meanwhile stays unread, and so does its notification in this
+ * device's tray, which loses those of the messages read (`clearChatNotifications`).
  */
 export function useMarkChatPlacesRead() {
   const queryClient = useQueryClient();
@@ -210,7 +216,9 @@ export function useMarkChatPlacesRead() {
       Promise.all(
         places.map(async (place) => {
           const newest = (await unwrap(commands.listChat(place, null))).messages.at(-1)?.id;
-          if (newest !== undefined) await unwrap(commands.markChatRead(place, newest));
+          if (newest === undefined) return;
+          void platform.clearChatNotifications(place, newest);
+          await unwrap(commands.markChatRead(place, newest));
         }),
       ),
     onMutate: (places) => showChatRead(queryClient, places),

@@ -5,6 +5,7 @@ import android.app.PendingIntent;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationChannelCompat;
 import androidx.core.app.NotificationCompat;
@@ -69,6 +70,9 @@ public class ToodoMessagingService extends MessagingService {
         String title;
         String body;
         String tag = null;
+        // The carried keys go on the notification too, so the web app finds a read chat's notifications in
+        // getDeliveredNotifications() and takes them out of the tray.
+        Bundle carried = new Bundle();
         Intent intent = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         // The push plugin reports a tap only when the intent has this key.
         intent.putExtra("google.message_id", messageId);
@@ -81,7 +85,9 @@ public class ToodoMessagingService extends MessagingService {
             tag = string(message, "tag");
             for (String key : CARRIED_KEYS) {
                 String value = string(message, key);
-                if (value != null) intent.putExtra(key, value);
+                if (value == null) continue;
+                intent.putExtra(key, value);
+                carried.putString(key, value);
             }
         } else {
             title = "Toodo";
@@ -105,6 +111,7 @@ public class ToodoMessagingService extends MessagingService {
             // Channels carry the importance from API 26; the priority covers older versions.
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .addExtras(carried)
             .setContentIntent(content);
         manager.notify(tag, NOTIFICATION_ID, notification.build());
     }

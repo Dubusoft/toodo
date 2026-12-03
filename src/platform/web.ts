@@ -1,5 +1,6 @@
 /** The browser: the PWA as it always behaved. */
 import type { Platform, Unsubscribe } from "@/platform/types";
+import { closeReadChatNotifications } from "@/web/chat-notifications";
 
 /** Prefix of the `localStorage` keys `secureStore` writes, apart from the app's other keys. */
 export const SECURE_KEY_PREFIX = "toodo-secure:";
@@ -35,6 +36,7 @@ export function createWebPlatform(): Platform {
     onOpenUrl: () => () => {},
     // A browser's notification clicks come through the service worker (`listenForOpenChat`).
     onNotificationOpen: () => () => {},
+    clearChatNotifications: closeReadChatNotifications,
     // A browser has no keychain: this keeps secrets where the rest of the app keeps its state.
     secureStore: {
       get: async (key) => localStorage.getItem(SECURE_KEY_PREFIX + key),
