@@ -15,6 +15,7 @@ import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-resta
 import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
 import { sessionRuntime } from "./runtime/index.ts";
+import { powershellLaunchLine } from "./runner/lane-launch.ts";
 import { redactSecrets } from "./redact.ts";
 import { launchQueue, launchQueueText } from "./routing.ts";
 import { MEMORY_FILE, resolveMemoryRepo } from "./memory-check.ts";
@@ -105,6 +106,17 @@ export type ColdReason = { readonly kind: "context-cap" | "stale"; readonly deta
 
 /** omo's footer on a session paused by Esc ("Paused · N updates held · type to continue, /resume to resume"). */
 export const PAUSED = /\bPaused\b.*\/resume\b/;
+
+/**
+ * The line typed into the lead pane to start `argv` in `cwd` with `env` (`NAME=value`): `cd <cwd> && env ... <argv>` in a
+ * POSIX shell; on Windows, whose hc terminals run Windows PowerShell 5.1, a nested `powershell -EncodedCommand` that sets
+ * the variables, enters `cwd` and runs `argv` (the runner's lane line, powershellLaunchLine), keeping argument boundaries.
+ */
+export const leadLaunchLine = (platform: string, cwd: string, env: readonly string[], argv: readonly string[]): string => {
+  if (platform !== "win32") return `cd ${quoteForPane(cwd)} && ${["env", ...env, ...argv].map(quoteForPane).join(" ")}`;
+  const pairs = env.map((pair): [string, string] => [pair.slice(0, pair.indexOf("=")), pair.slice(pair.indexOf("=") + 1)]);
+  return powershellLaunchLine(pairs, argv, cwd);
+};
 
 export class LeadLifecycle {
   constructor(
@@ -614,7 +626,7 @@ export class LeadLifecycle {
     return restart;
   }
 
-  /** The starting phase: types the lead launch into a plain shell in the lead pane; returns the submitted restart. */
+  /** The starting phase: types the lead launch (leadLaunchLine) into a plain shell in the lead pane; returns the submitted restart. */
   private async launchLead(restart: Restart, promptPath: string): Promise<Restart> {
     const { deps } = this;
     this.carryOver(restart);
@@ -643,13 +655,14 @@ export class LeadLifecycle {
     const agent = leadCommand(this.leadConfig(), `@${promptPath}`);
     const executable = agent[0];
     if (!executable) throw new SuperviseError("agentCommand must name an executable");
+    const env = ["DORI_SUPERVISED=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : [])];
     const argv = [
-      "env", "DORI_SUPERVISED=1", ...(deps.tunables.leadDiet ? LEAD_DIET_ENV : []), executable,
+      executable,
       ...leadPermissionArgs([...deps.config.leadArgs, ...agent.slice(1)]), "--session-id", submitted.session,
       "--session-dir", sessionDirFor(deps.tunables.sessionsDir, deps.config.leadCwd),
       ...deps.config.leadArgs, ...(deps.tunables.leadDiet ? LEAD_DIET_ARGS : []), ...agent.slice(1),
     ];
-    const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, `cd ${quoteForPane(deps.config.leadCwd)} && ${argv.map(quoteForPane).join(" ")}`);
+    const launched = await sessionRuntime(deps.run).run(deps.config.leadPane, leadLaunchLine(process.platform, deps.config.leadCwd, env, argv));
     if (launched.code !== 0) throw new TransientSuperviseError(`lead launch admission unconfirmed: ${launched.err || launched.out}; pending session ${submitted.session}`);
     return submitted;
   }

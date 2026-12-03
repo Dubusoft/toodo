@@ -10,7 +10,7 @@ import { leadPermissionArgs, plainShell, UNCONFIRMED_LIMIT } from "../src/lead-p
 import { SOFT_RELEASE_GRACE_MS, SOFT_SESSION_SETTLE_MS } from "../src/lead-soft-restart.ts";
 import { acquireSupervisor } from "../src/supervise-loop.ts";
 import { applyConfigPatch, configReloader } from "../src/config-watch.ts";
-import { childWork } from "../src/supervise-lead-lifecycle.ts";
+import { childWork, leadLaunchLine } from "../src/supervise-lead-lifecycle.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 import { Waits } from "../src/waits.ts";
 import { pendingLeadRestart, requestLeadRestart } from "../src/lead-restart.ts";
@@ -2168,4 +2168,18 @@ test("an owner-only event is no longer posted: it is journaled for the lead, and
   expect(journal(f).outbox ?? []).toEqual([]);
   expect(logged.filter((line) => line.includes("owner-only:x"))).toEqual(["OWNER_ANNOUNCE_DROPPED owner-only:x: owner-only events are no longer posted"]);
   expect(journal(f).events.map((event: { id: string }) => event.id)).toEqual(["custom"]);
+});
+
+test("the lead launch line keeps cwd, variables and argument boundaries: cd && env in a POSIX shell, an encoded PowerShell script on Windows", () => {
+  const argv = ["omo", "--session-id", "s-1", "--exclude-tools", "a,b", "@C:\\Users\\qa\\prompt one.md"];
+  expect(leadLaunchLine("linux", "/home/ana/lead dir", ["DORI_SUPERVISED=1"], argv.slice(0, 3)))
+    .toBe("cd '/home/ana/lead dir' && env DORI_SUPERVISED=1 omo --session-id s-1");
+  const line = leadLaunchLine("win32", "C:\\Users\\qa\\lead", ["DORI_SUPERVISED=1", "SENPI_PROMPT_SURFACE=chat"], argv);
+  const [command, encoded] = line.split(" -EncodedCommand ");
+  expect(command).toBe("powershell -NoLogo");
+  expect(Buffer.from(encoded ?? "", "base64").toString("utf16le")).toBe([
+    "$env:DORI_SUPERVISED='1'", "$env:SENPI_PROMPT_SURFACE='chat'", "$env:PSExecutionPolicyPreference='Bypass'",
+    "Set-Location -LiteralPath 'C:\\Users\\qa\\lead'",
+    "& 'omo' '--session-id' 's-1' '--exclude-tools' 'a,b' '@C:\\Users\\qa\\prompt one.md'", "exit $LASTEXITCODE",
+  ].join("; "));
 });
