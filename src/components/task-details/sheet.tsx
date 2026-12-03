@@ -5,8 +5,8 @@ import { DetailsSheet } from "@/components/details-sheet";
 import { openMenuButton } from "@/lib/shortcuts";
 
 /**
- * The details sheet of the task list, like the timeline's, and of a lane alone (`title`). Escape,
- * the close button, or a swipe down closes it, after asking when an edit form in it has unsaved changes.
+ * The details sheet of the task list, like the timeline's, and of a lane alone (`title`). Escape or
+ * the close button closes it, after asking when an edit form in it has unsaved changes.
  */
 export function TaskDetailsSheet({ title, onClose, children }: { title?: string; onClose: () => void; children: ReactNode }) {
   const m = useMessages();

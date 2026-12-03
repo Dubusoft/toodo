@@ -158,7 +158,8 @@ export const details = {
   lane: {
     label: (key: string) => `Lane ${key}`,
     close: "Close lane",
-    workingView: "Lane working - view",
+    taskTab: "Task",
+    laneTab: "Lane",
     machine: "Machine",
     model: "Model",
     opened: "Opened",

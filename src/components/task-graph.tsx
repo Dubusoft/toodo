@@ -470,7 +470,7 @@ export function TaskGraph({
         )}
         {selectedTask !== undefined && (
           // A floating sheet over the window's right side: the timeline keeps its full width and
-          // the details get room to wrap instead of being cut off. On a phone, a bottom sheet.
+          // the details get room to wrap instead of being cut off. On a phone, a page of its own.
           <DetailsSheet
             ref={selection.sheet}
             width={`min(${sheetWidth}px, max(${sheetMinWidth}px, ${sheetShare * 100}vw), calc(100vw - ${2 * sheetMargin}px))`}
