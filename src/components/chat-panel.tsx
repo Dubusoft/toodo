@@ -2171,6 +2171,20 @@ function ChatPanel({
   const narrow = useNarrow();
   useCloseOnBack(open && narrow, onClose);
   useCloseOnBack(open && narrow && !listShown, () => setListShown(true));
+  // Back at the list, a narrow panel hides the conversation's column. A hidden conversation is not
+  // being read, so it is left out until shown again and new messages there count as unread. Whether
+  // the column shows follows the panel's own width, measured, since its container query decides it.
+  const column = useRef<HTMLDivElement>(null);
+  const [columnShown, setColumnShown] = useState(true);
+  useLayoutEffect(() => {
+    const element = column.current;
+    if (element === null) return;
+    const measure = () => setColumnShown(element.getClientRects().length > 0);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [listShown]);
   const channelList = channels.data ?? [];
   const channel = channelList.find((candidate) => candidate.id === selection.channel);
   const thread =
@@ -2355,7 +2369,7 @@ function ChatPanel({
             )}
           </nav>
         </div>
-        <div className={cn("flex min-w-0 flex-1 flex-col", listShown && "@max-2xl:hidden")}>
+        <div ref={column} className={cn("flex min-w-0 flex-1 flex-col", listShown && "@max-2xl:hidden")}>
           {searching ? (
             <>
               <div className="flex h-11 shrink-0 items-center gap-1 border-b px-2">
@@ -2389,15 +2403,17 @@ function ChatPanel({
                 onOpenWaiting={(waited) => select({ channel: waited.channelId, thread: waited.id })}
                 onShowTask={onShowTask}
               />
-              <Conversation
-                key={`${JSON.stringify(place)} ${mentions}`}
-                place={place}
-                label={label}
-                open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
-                onMention={finishedTask === undefined ? undefined : (channel) => mention(finishedTask.id, channel)}
-                focused={composerFocused}
-                onShowTask={onShowTask}
-              />
+              {(!listShown || columnShown) && (
+                <Conversation
+                  key={`${JSON.stringify(place)} ${mentions}`}
+                  place={place}
+                  label={label}
+                  open={thread === undefined || (thread.status === "open" && finishedTask === undefined)}
+                  onMention={finishedTask === undefined ? undefined : (channel) => mention(finishedTask.id, channel)}
+                  focused={composerFocused}
+                  onShowTask={onShowTask}
+                />
+              )}
             </>
           )}
         </div>

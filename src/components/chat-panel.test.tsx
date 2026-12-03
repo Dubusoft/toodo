@@ -424,6 +424,48 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 1 }, 2));
   });
 
+  it.each([
+    { name: "channel", place: { channel: 2 }, list: "Channels", row: /work/ },
+    { name: "task thread", place: { thread: 5 }, list: "In progress", row: /#7/ },
+  ])("leaves a $name's new message unread after a narrow panel goes back to the list", async ({ place, list, row }) => {
+    const channels = (unread: number) => [channel(1, "general"), channel(2, "work", { unread: "channel" in place ? unread : 0 })];
+    const threads = (unread: number) => [thread(5, "#7 Ship", { taskId: 7, unread: "thread" in place ? unread : 0 })];
+    serve([message(1, "agent", "Earlier")], channels(0), threads(0));
+    serveTasks([task(7, "in_progress", ["lane:ap-7"])]);
+    const queryClient = renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const placeRow = async () => within(await screen.findByRole("list", { name: list })).getByRole("button", { name: row });
+    fireEvent.click(await placeRow());
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith(place, 1));
+
+    // jsdom lays nothing out, so the conversation's column measures as hidden, as on a phone.
+    fireEvent.click(screen.getByRole("button", { name: "Channels" }));
+    serve([message(1, "agent", "Earlier"), message(2, "agent", "New reply")], channels(1), threads(1));
+    await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
+
+    expect(within(await placeRow()).getByText("1")).toBeInTheDocument();
+    expect(mocked.markChatRead).not.toHaveBeenCalledWith(place, 2);
+
+    fireEvent.click(await placeRow());
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith(place, 2));
+  });
+
+  it("marks a new message read while the conversation shows beside the list", async () => {
+    // A wide panel lays out both columns, even with the list shown after going back on a narrower one.
+    const laidOut = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 400, 400)] as unknown as DOMRectList);
+    onTestFinished(() => laidOut.mockRestore());
+    serve([message(1, "agent", "Earlier")]);
+    const queryClient = renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 1 }, 1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Channels" }));
+    serve([message(1, "agent", "Earlier"), message(2, "agent", "New reply")]);
+    await act(() => queryClient.invalidateQueries({ queryKey: ["chat"] }));
+
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 1 }, 2));
+  });
+
   it("lists tasks waiting for an answer and lanes at work, and opens a task's thread", async () => {
     serve([], undefined, [
       thread(5, "#7 Ship", { taskId: 7, lastMessage: "[progress] ap-7 Tests pass", lastMessageAt: 9 }),
