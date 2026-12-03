@@ -1,15 +1,17 @@
 // The commands of a Toodo release install (`toodo init`, `update`, `start`, `stop`, `restart`, `status`): the release bundle, the
 // `toodo` binary in `bin/` with the web app in `web/`, is copied to ~/.local/lib/toodo and runs `toodo serve` as a
-// systemd user service on Linux, a launchd agent on macOS, or a background process with a pid file where neither is
-// available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
+// systemd user service on Linux, a launchd agent on macOS, the logon task \toodo\toodo-server on Windows (where the
+// release goes to %LOCALAPPDATA%\Programs\toodo and its records to %APPDATA%\toodo), or a background process with a pid
+// file where none is available (or with --no-service). The choice and the address are kept in ~/.config/toodo/install.json, and the data
 // directory in ~/.config/toodo/data-dir, which `toodo` of a checkout reads as well. Dori is part of Toodo: init also sets
-// it up from the bundle's dori-src/ (host/src/dori-install.ts), and the service runs the supervisor. `toodo uninstall`
+// it up from the bundle's dori-src/ (host/src/dori-install.ts), and the service runs the supervisor; --no-dori installs
+// the server alone. `toodo uninstall`
 // takes all of it out again with the machine's toodo.dev sign-in, its Dori runner, and the runners its Dori installed on
 // other machines (host/src/machine-uninstall.ts), and with --purge the data and Dori's state too.
 import { spawn } from "node:child_process";
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
@@ -30,14 +32,20 @@ import { remoteCommand } from "./remote-cli.ts";
 export type Env = Readonly<Record<string, string | undefined>>;
 export type Ran = { readonly code: number; readonly out: string };
 export type Run = (argv: readonly string[]) => Promise<Ran>;
-export type Manager = "systemd" | "launchd" | "process";
+export type Manager = "systemd" | "launchd" | "task" | "process";
 
 export const UNIT = "toodo.service";
 export const LAUNCHD_LABEL = "dev.toodo.server";
+export const TASK_PATH = "\\toodo\\";
+export const TASK_NAME = "toodo-server";
+/** The wrapper the Windows logon task runs, in the config directory so a new release replaces only the bundle. */
+export const TASK_SCRIPT = "toodo-task.ps1";
 /** The first line of the files `toodo init` writes, so it never replaces a unit of a checkout (host/toodo.service). */
 export const MARKER = "# Written by toodo init; run toodo init again to change it.";
 /** The host a new install listens on: every interface, so other devices reach it once it is set up. */
 export const DEFAULT_HOST = "0.0.0.0";
+/** A new Windows install listens on loopback only: the firewall would prompt for every interface, and remote access goes through toodo.dev. */
+const defaultHost = (platform: string): string => (platform === "win32" ? "127.0.0.1" : DEFAULT_HOST);
 const HEALTH_SECONDS = 30;
 
 export type Paths = {
@@ -47,16 +55,26 @@ export type Paths = {
   readonly plist: string;
 };
 
-export const paths = (env: Env): Paths => {
-  const home = env.HOME || homedir();
+/** The user's home directory: HOME, else USERPROFILE (Windows sets no HOME), else the account's. */
+export const homeOf = (env: Env): string => env.HOME || env.USERPROFILE || homedir();
+
+/** %LOCALAPPDATA%, from the profile when the variable is missing. */
+const localAppData = (env: Env): string => env.LOCALAPPDATA || join(homeOf(env), "AppData", "Local");
+
+export const paths = (env: Env, platform: string = process.platform): Paths => {
+  const home = homeOf(env);
   const config = env.XDG_CONFIG_HOME || join(home, ".config");
+  const windows = platform === "win32";
   return {
-    config: join(config, "toodo"),
-    lib: join(home, ".local", "lib", "toodo"),
+    config: windows ? join(env.APPDATA || join(home, "AppData", "Roaming"), "toodo") : join(config, "toodo"),
+    lib: windows ? join(localAppData(env), "Programs", "toodo") : join(home, ".local", "lib", "toodo"),
     unit: join(config, "systemd", "user", UNIT),
     plist: join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`),
   };
 };
+
+/** The `toodo` binary of a bundle in `lib`. */
+export const binaryOf = (lib: string, platform: string): string => join(lib, "bin", platform === "win32" ? "toodo.exe" : "toodo");
 
 export type Install = {
   readonly manager: Manager;
@@ -146,6 +164,198 @@ export const renderPlist = (install: Install): string => {
   ].join("\n");
 };
 
+const psq = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+const pidFile = (install: Install): string => join(install.dataDir, "server.pid");
+const wrapperPidFile = (install: Install): string => join(install.dataDir, "task-wrapper.pid");
+
+/**
+ * The wrapper the logon task runs under conhost --headless, so neither it nor the server gets a console window: the
+ * Windows counterpart of the unit's Restart=on-failure. It records its own pid (stopping the task ends only conhost, so
+ * `stop` kills the wrapper by pid before the server tree), starts `toodo serve` with the install's environment, appends
+ * its output to server.log (rotated by size before each start), records the child's pid, and starts it again 5 s after
+ * it exits. ASCII only: Windows PowerShell 5.1 reads a script without a BOM in the ANSI code page.
+ */
+export const renderTaskScript = (install: Install): string =>
+  [
+    `# ${MARKER.slice(2)}`,
+    "$ErrorActionPreference = 'Continue'",
+    ...environment(install).map(([name, value]) => `$env:${name} = ${psq(value)}`),
+    `$Exe = ${psq(binaryOf(install.lib, "win32"))}`,
+    `$Log = ${psq(join(install.dataDir, "server.log"))}`,
+    `$PidFile = ${psq(pidFile(install))}`,
+    "$MaxLogBytes = 10MB",
+    "$KeepLogs = 3",
+    "function Write-ToodoLog([string]$Line) {",
+    "  try { [IO.File]::AppendAllText($Log, (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') + ' toodo-task: ' + $Line + \"`n\") } catch { }",
+    "}",
+    "function Step-ToodoLog {",
+    "  if (-not (Test-Path -LiteralPath $Log)) { return }",
+    "  if ((Get-Item -LiteralPath $Log).Length -lt $MaxLogBytes) { return }",
+    "  for ($i = $KeepLogs - 1; $i -ge 1; $i--) {",
+    "    $Old = $Log + '.' + $i",
+    "    if (Test-Path -LiteralPath $Old) { Move-Item -LiteralPath $Old -Destination ($Log + '.' + ($i + 1)) -Force }",
+    "  }",
+    "  Move-Item -LiteralPath $Log -Destination ($Log + '.1') -Force",
+    "}",
+    `[IO.File]::WriteAllText(${psq(wrapperPidFile(install))}, [string]$PID)`,
+    "while ($true) {",
+    "  try {",
+    "    Step-ToodoLog",
+    "    $Line = '\"' + $Exe + '\" serve >> \"' + $Log + '\" 2>&1'",
+    `    $Child = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c "' + $Line + '"') -WorkingDirectory ${psq(install.dataDir)} -NoNewWindow -PassThru`,
+    "    $null = $Child.Handle",
+    "    [IO.File]::WriteAllText($PidFile, [string]$Child.Id)",
+    "    $Child.WaitForExit()",
+    "    Write-ToodoLog ('toodo serve exited with ' + $Child.ExitCode + '; restarting in 5 s')",
+    "  } catch {",
+    "    Write-ToodoLog ('start failed: ' + $_.Exception.Message + '; retrying in 5 s')",
+    "  }",
+    "  Start-Sleep -Seconds 5",
+    "}",
+    "",
+  ].join("\r\n");
+
+/** The logon task's definition; `@USER@` is the user's SID, filled in where it is registered. */
+export const renderTaskXml = (install: Install, script: string): string =>
+  [
+    `<?xml version="1.0" encoding="UTF-16"?>`,
+    `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
+    `  <RegistrationInfo>`,
+    `    <Description>Toodo: ${xml(script)} runs toodo serve and restarts it 5 s after any exit, under a headless console so no window opens. ${xml(MARKER.slice(2))}</Description>`,
+    `    <URI>${TASK_PATH}${TASK_NAME}</URI>`,
+    `  </RegistrationInfo>`,
+    `  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>@USER@</UserId></LogonTrigger></Triggers>`,
+    `  <Principals><Principal id="Author"><UserId>@USER@</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
+    `  <Settings>`,
+    `    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`,
+    `    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>`,
+    `    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>`,
+    `    <AllowHardTerminate>true</AllowHardTerminate>`,
+    `    <StartWhenAvailable>true</StartWhenAvailable>`,
+    `    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>`,
+    `    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>`,
+    `    <AllowStartOnDemand>true</AllowStartOnDemand>`,
+    `    <Enabled>true</Enabled>`,
+    `    <Hidden>false</Hidden>`,
+    `    <RunOnlyIfIdle>false</RunOnlyIfIdle>`,
+    `    <WakeToRun>false</WakeToRun>`,
+    `    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
+    `    <Priority>7</Priority>`,
+    `    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>`,
+    `  </Settings>`,
+    `  <Actions Context="Author">`,
+    `    <Exec>`,
+    `      <Command>conhost.exe</Command>`,
+    `      <Arguments>--headless powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${xml(script)}"</Arguments>`,
+    `      <WorkingDirectory>${xml(install.dataDir)}</WorkingDirectory>`,
+    `    </Exec>`,
+    `  </Actions>`,
+    `</Task>`,
+    ``,
+  ].join("\r\n");
+
+/**
+ * Runs `script` in Windows PowerShell, passed encoded so no quoting of the command line can change it. Windows refuses
+ * the start now and then (EPERM) while it still scans a release that was just copied, so a refused start is tried again.
+ */
+const powershell = async (d: Deps, script: string): Promise<Ran> => {
+  const argv = ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'\n${script}`, "utf16le").toString("base64")];
+  let ran = await d.run(argv);
+  for (let i = 0; i < 5 && ran.code === 127 && ran.out.includes("EPERM"); i++) {
+    await d.sleep(2000);
+    ran = await d.run(argv);
+  }
+  return ran;
+};
+
+const mustPowershell = async (d: Deps, what: string, script: string): Promise<void> => {
+  // A script that got to its end succeeded: without the exit, a failed last statement it tolerates (a Remove-Item of a
+  // file that is not there) would make powershell exit 1.
+  const ran = await powershell(d, `$ErrorActionPreference = 'Stop'\n${script}\nexit 0`);
+  if (ran.code !== 0) throw new Error(`${what} failed (exit ${ran.code}): ${ran.out.trim()}`);
+};
+
+// schtasks.exe rather than the ScheduledTasks cmdlets: those go through CIM, which a standard user signed in over ssh
+// is refused ("Cannot connect to CIM server. Access denied"), while schtasks talks to the Task Scheduler directly.
+const TASK_TN = psq(`${TASK_PATH}${TASK_NAME}`);
+
+/**
+ * Gives `dir` a protected DACL, full control for the user, SYSTEM, and Administrators only, before the server writes its
+ * tokens there: the Windows counterpart of mode 700, which Windows ignores.
+ */
+const protectWindowsDir = (d: Deps, dir: string): Promise<void> =>
+  mustPowershell(d, `protecting ${dir} with icacls`, [
+    "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+    `& icacls.exe ${psq(dir)} /inheritance:r /grant:r ('*' + $Sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null`,
+    "if ($LASTEXITCODE -ne 0) { throw ('icacls exited with ' + $LASTEXITCODE) }",
+  ].join("\n"));
+
+/**
+ * Writes the wrapper and registers the logon task for the user running init (by SID), replacing an earlier one. schtasks
+ * reads the definition from a UTF-16 file, written here and deleted again once it is registered.
+ */
+const registerTask = async (d: Deps, install: Install, config: string): Promise<void> => {
+  const script = join(config, TASK_SCRIPT);
+  writeAtomic(script, renderTaskScript(install));
+  const file = join(config, "toodo-task.xml");
+  writeFileSync(file, `\ufeff${renderTaskXml(install, script)}`, "utf16le");
+  await mustPowershell(d, `registering the task ${TASK_PATH}${TASK_NAME}`, [
+    "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+    `$File = ${psq(file)}`,
+    "[IO.File]::WriteAllText($File, [IO.File]::ReadAllText($File).Replace('@USER@', $Sid), [Text.Encoding]::Unicode)",
+    `$Out = & schtasks.exe /Create /TN ${TASK_TN} /XML $File /F 2>&1`,
+    "$Code = $LASTEXITCODE",
+    "Remove-Item -LiteralPath $File -Force",
+    "if ($Code -ne 0) { throw ('schtasks /Create exited with ' + $Code + ': ' + ($Out -join ' ')) }",
+  ].join("\n"));
+};
+
+/** Unregisters the logon task and deletes its wrapper; the task is stopped first (`stop`). */
+const removeTask = async (d: Deps, config: string): Promise<void> => {
+  await mustPowershell(d, `removing the task ${TASK_PATH}${TASK_NAME}`, [
+    "$ErrorActionPreference = 'Continue'",
+    `& schtasks.exe /Query /TN ${TASK_TN} 2>&1 | Out-Null`,
+    "if ($LASTEXITCODE -ne 0) { exit 0 }",
+    `$Out = & schtasks.exe /Delete /TN ${TASK_TN} /F 2>&1`,
+    "if ($LASTEXITCODE -ne 0) { throw ('schtasks /Delete exited with ' + $LASTEXITCODE + ': ' + ($Out -join ' ')) }",
+  ].join("\n"));
+  rmSync(join(config, TASK_SCRIPT), { force: true });
+};
+
+/** Takes `dir` off the user's PATH (HKCU\Environment); whether it was there. */
+const removeFromUserPath = async (d: Deps, dir: string): Promise<boolean> => {
+  const ran = await powershell(d, [
+    "$Old = [Environment]::GetEnvironmentVariable('Path', 'User')",
+    "if (-not $Old) { exit 0 }",
+    `$New = ($Old -split ';' | Where-Object { $_ -and $_.TrimEnd('\\') -ne ${psq(dir)} }) -join ';'`,
+    "if ($New -ne $Old.TrimEnd(';')) { [Environment]::SetEnvironmentVariable('Path', $New, 'User'); Write-Output 'TOODO_PATH_REMOVED' }",
+  ].join("\n"));
+  return ran.code === 0 && ran.out.includes("TOODO_PATH_REMOVED");
+};
+
+/**
+ * Ends the task (only its conhost), then the wrapper and the shell it started the server in, each by its recorded pid and
+ * only while that pid still runs the expected program, and then the server: every process of the installed toodo.exe
+ * except this one (`toodo stop` and `toodo init` of an install run from it).
+ * Stop-Process rather than taskkill, which a standard user signed in over ssh is refused ("Access denied").
+ */
+const stopTaskScript = (install: Install): string => [
+  "$ErrorActionPreference = 'Continue'",
+  `& schtasks.exe /End /TN ${TASK_TN} 2>&1 | Out-Null`,
+  "function Stop-Recorded([string]$File, [string]$Name) {",
+  "  if (-not (Test-Path -LiteralPath $File)) { return }",
+  "  $Id = ([IO.File]::ReadAllText($File)).Trim()",
+  "  if ($Id -notmatch '^\\d+$') { return }",
+  "  $Proc = Get-Process -Id ([int]$Id) -ErrorAction SilentlyContinue",
+  "  if ($Proc -and $Proc.ProcessName -eq $Name) { Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue }",
+  "}",
+  `Stop-Recorded ${psq(wrapperPidFile(install))} 'powershell'`,
+  `Stop-Recorded ${psq(pidFile(install))} 'cmd'`,
+  `Get-Process toodo -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${psq(binaryOf(install.lib, "win32"))} -and $_.Id -ne ${process.pid} } | Stop-Process -Force -ErrorAction SilentlyContinue`,
+  `foreach ($File in ${psq(wrapperPidFile(install))}, ${psq(pidFile(install))}) { Remove-Item -LiteralPath $File -Force -ErrorAction SilentlyContinue }`,
+].join("\n");
+
 export type Deps = {
   readonly env: Env;
   readonly run: Run;
@@ -164,10 +374,11 @@ export type Deps = {
   readonly color?: boolean;
 };
 
-/** The service manager `init` uses: systemd when a user manager answers, launchd on macOS, else a background process. */
+/** The service manager `init` uses: systemd when a user manager answers, launchd on macOS, a logon task on Windows, else a background process. */
 export const pickManager = async (d: Deps, noService: boolean): Promise<Manager> => {
   if (noService) return "process";
   if (d.platform === "darwin") return "launchd";
+  if (d.platform === "win32") return "task";
   if (d.platform === "linux" && (await d.run(["systemctl", "--user", "show-environment"])).code === 0) return "systemd";
   return "process";
 };
@@ -182,8 +393,8 @@ export const copyBundle = (exe: string, lib: string): void => {
   const staged = `${lib}.new`;
   rmSync(staged, { recursive: true, force: true });
   mkdirSync(join(staged, "bin"), { recursive: true });
-  cpSync(exe, join(staged, "bin", "toodo"));
-  chmodSync(join(staged, "bin", "toodo"), 0o755);
+  cpSync(exe, join(staged, "bin", basename(exe)));
+  chmodSync(join(staged, "bin", basename(exe)), 0o755);
   cpSync(join(bundle, "web"), join(staged, "web"), { recursive: true });
   if (existsSync(join(bundle, DORI_SRC))) cpSync(join(bundle, DORI_SRC), join(staged, DORI_SRC), { recursive: true });
   for (const file of ["LICENSE", "NOTICE.md"]) if (existsSync(join(bundle, file))) cpSync(join(bundle, file), join(staged, file));
@@ -193,8 +404,6 @@ export const copyBundle = (exe: string, lib: string): void => {
   renameSync(staged, lib);
   rmSync(old, { recursive: true, force: true });
 };
-
-const pidFile = (install: Install): string => join(install.dataDir, "server.pid");
 
 const runningPid = (install: Install): number | undefined => {
   const pid = Number(readText(pidFile(install))?.trim());
@@ -213,7 +422,7 @@ const must = async (d: Deps, argv: readonly string[]): Promise<void> => {
 };
 
 export const start = async (d: Deps, install: Install): Promise<void> => {
-  const p = paths(d.env);
+  const p = paths(d.env, d.platform);
   switch (install.manager) {
     case "systemd":
       await must(d, ["systemctl", "--user", "daemon-reload"]);
@@ -224,18 +433,26 @@ export const start = async (d: Deps, install: Install): Promise<void> => {
       await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
       await must(d, ["launchctl", "bootstrap", `gui/${d.uid}`, p.plist]);
       return;
+    case "task":
+      // The task ignores a start while it runs, so a restart ends the running wrapper first.
+      await mustPowershell(d, `starting the task ${TASK_PATH}${TASK_NAME}`, [
+        stopTaskScript(install),
+        `$Out = & schtasks.exe /Run /TN ${TASK_TN} 2>&1`,
+        "if ($LASTEXITCODE -ne 0) { throw ('schtasks /Run exited with ' + $LASTEXITCODE + ': ' + ($Out -join ' ')) }",
+      ].join("\n"));
+      return;
     case "process": {
       if (runningPid(install) !== undefined) await stop(d, install);
       mkdirSync(install.dataDir, { recursive: true });
       const log = openSync(join(install.dataDir, "server.log"), "a");
       // Its own session, so the server outlives the terminal init ran in.
-      const child = spawn(join(install.lib, "bin", "toodo"), ["serve"], {
+      const child = spawn(binaryOf(install.lib, d.platform), ["serve"], {
         env: { ...d.env, ...Object.fromEntries(environment(install)) },
         stdio: ["ignore", log, log],
         detached: true,
       });
       child.unref();
-      if (child.pid === undefined) throw new Error(`could not start ${join(install.lib, "bin", "toodo")}`);
+      if (child.pid === undefined) throw new Error(`could not start ${binaryOf(install.lib, d.platform)}`);
       writeAtomic(pidFile(install), `${child.pid}\n`);
       return;
     }
@@ -249,6 +466,9 @@ export const stop = async (d: Deps, install: Install): Promise<void> => {
       return;
     case "launchd":
       await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
+      return;
+    case "task":
+      await mustPowershell(d, `stopping the task ${TASK_PATH}${TASK_NAME}`, stopTaskScript(install));
       return;
     case "process": {
       const pid = runningPid(install);
@@ -286,9 +506,13 @@ const waitHealthy = async (d: Deps, base: string): Promise<string | undefined> =
 };
 
 const logHint = (install: Install): string =>
-  install.manager === "systemd" ? `journalctl --user -u ${UNIT}` : `the log ${join(install.dataDir, "server.log")}`;
+  install.manager === "systemd"
+    ? `journalctl --user -u ${UNIT}`
+    : install.manager === "task"
+      ? `the log ${join(install.dataDir, "server.log")}; the logon task ${TASK_PATH}${TASK_NAME} runs only while you are signed in to Windows at its desktop (not in an ssh session), and starts at each sign-in`
+      : `the log ${join(install.dataDir, "server.log")}`;
 
-const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp]
+const USAGE = `Usage: toodo init [--port N | --listen HOST:PORT] [--data-dir DIR] [--no-service] [--no-mcp] [--no-dori]
        toodo update [--force]
        toodo start | stop | restart | status
        toodo uninstall [--purge [--yes]]
@@ -302,22 +526,25 @@ Toodo ${VERSION}: a task tracker for planned work, used by people and coding age
 
 Commands:
   init     install this release to ~/.local/lib/toodo and run it as a service: a systemd user
-           service on Linux, a launchd agent on macOS, or a background process (--no-service,
-           or where neither is available); then wait until it answers and print where to
-           open it. It sets up Dori, Toodo's executor, with it: installs bun, hc, and omo,
-           connects omo to this server over MCP, and runs the Dori supervisor in the service
-           (needs git). Run it again to update or change the address; the data stays.
+           service on Linux, a launchd agent on macOS, the logon task \\toodo\\toodo-server on
+           Windows (release in %LOCALAPPDATA%\\Programs\\toodo), or a background process
+           (--no-service, or where none is available); then wait until it answers and print
+           where to open it. It sets up Dori, Toodo's executor, with it: installs bun, hc, and
+           omo, connects omo to this server over MCP, and runs the Dori supervisor in the
+           service (needs git). Run it again to update or change the address; the data stays.
              --port N            listen on port N (default ${DEFAULT_PORT}) of the address it had
              --listen HOST:PORT  listen on HOST:PORT (default ${DEFAULT_HOST}:${DEFAULT_PORT}, every
-                                 interface, for a new install; an update keeps the address it
-                                 had). Until a server password is set, other devices reach
-                                 only the sign-in page and the first-run setup, which asks
-                                 for the setup code init prints; 127.0.0.1:PORT keeps it to
-                                 this machine
+                                 interface, for a new install, 127.0.0.1:${DEFAULT_PORT} on Windows;
+                                 an update keeps the address it had). Until a server password
+                                 is set, other devices reach only the sign-in page and the
+                                 first-run setup, which asks for the setup code init prints;
+                                 127.0.0.1:PORT keeps it to this machine
              --data-dir DIR      database, backups, and tokens (default
                                  <Toodo root>/data when the root holds the .layout marker, else
-                                 $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server)
+                                 $XDG_DATA_HOME/toodo-server or ~/.local/share/toodo-server;
+                                 %LOCALAPPDATA%\\toodo-server on Windows)
              --no-mcp            do not print how to connect coding agents over MCP
+             --no-dori           install the server alone, without Dori and its supervisor
   update   install the newest version of this install's channel (prereleases when this is
            a -dev version) and restart on it; the data stays. Installed with npm, it runs
            npm install -g ${PACKAGE}@<version> and that version's toodo init; installed
@@ -401,19 +628,25 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
       "no-mcp": { type: "boolean", default: false },
       // Dori is always set up; the flag of older command lines (an older `dori update`) is still taken.
       "with-dori": { type: "boolean", default: false },
+      "no-dori": { type: "boolean", default: false },
     },
     strict: true,
   });
   if (values.port !== undefined && values.listen !== undefined) throw new Error("use either --port or --listen");
   if (values.port !== undefined && !/^\d+$/.test(values.port)) throw new Error(`--port takes a port number, got ${JSON.stringify(values.port)}`);
-  const p = paths(d.env);
+  const serverOnly = values["no-dori"];
+  const windows = d.platform === "win32";
+  const p = paths(d.env, d.platform);
   const previous = readInstall(p);
   const recorded = readText(join(p.config, "data-dir"))?.trim();
-  // A new install listens on every interface; an update keeps the address it had, and --port only its port.
-  const listenValue = values.listen ?? (values.port !== undefined ? `${previous ? hostOf(previous.listen) : DEFAULT_HOST}:${values.port}` : previous?.listen);
+  const host = defaultHost(d.platform);
+  // A new install listens on every interface (loopback on Windows); an update keeps the address it had, and --port only its port.
+  const listenValue = values.listen ?? (values.port !== undefined ? `${previous ? hostOf(previous.listen) : host}:${values.port}` : previous?.listen);
   const config = configFromEnv((name) => {
-    if (name === "TOODO_LISTEN") return listenValue ?? d.env.TOODO_LISTEN ?? `${DEFAULT_HOST}:${DEFAULT_PORT}`;
-    if (name === "TOODO_DATA_DIR") return values["data-dir"] ?? d.env.TOODO_DATA_DIR ?? previous?.dataDir ?? (recorded || undefined);
+    if (name === "TOODO_LISTEN") return listenValue ?? d.env.TOODO_LISTEN ?? `${host}:${DEFAULT_PORT}`;
+    if (name === "TOODO_DATA_DIR") {
+      return values["data-dir"] ?? d.env.TOODO_DATA_DIR ?? previous?.dataDir ?? (recorded || undefined) ?? (windows ? join(localAppData(d.env), "toodo-server") : undefined);
+    }
     return d.env[name];
   });
   const manager = await pickManager(d, values["no-service"]);
@@ -434,7 +667,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   if (existsSync(standalone)) {
     throw new Error(`${standalone} runs a standalone Dori supervisor, which Toodo's service replaces; remove it first: systemctl --user disable --now dori-supervisor.service && rm ${standalone} (docs/releases/v2.0.0.md, "From standalone dori-mode")`);
   }
-  if (!existsSync(join(resolve(dirname(d.exe), ".."), DORI_SRC)) && !existsSync(join(p.lib, DORI_SRC))) {
+  if (!serverOnly && !existsSync(join(resolve(dirname(d.exe), ".."), DORI_SRC)) && !existsSync(join(p.lib, DORI_SRC))) {
     throw new Error(`this release carries no Dori (no ${DORI_SRC}/ beside bin/toodo); install Toodo with its install script or npm`);
   }
   if (previous) await stop(d, previous).catch((e: unknown) => { d.log(`toodo: stopping the previous server: ${e instanceof Error ? e.message : String(e)}`); });
@@ -445,19 +678,25 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
 
   d.log(`Installing Toodo ${VERSION} to ${p.lib}`);
   copyBundle(d.exe, p.lib);
-  // Toodo is started either way: a Dori that could not be set up leaves it running alone, and init exits 1.
+  // Toodo is started either way: a Dori that could not be set up leaves it running alone, and init exits 1. With
+  // --no-dori it is not set up at all, and init exits 0 once the server answers.
   let doriFailure: string | undefined;
-  const dori = await installDori(d, p.lib).catch((e: unknown) => { doriFailure = e instanceof Error ? e.message : String(e); return undefined; });
+  const dori = serverOnly ? undefined : await installDori(d, p.lib).catch((e: unknown) => { doriFailure = e instanceof Error ? e.message : String(e); return undefined; });
   const install: Install = dori ? { ...base, dori } : base;
   mkdirSync(install.dataDir, { recursive: true, mode: 0o700 });
+  if (windows) await protectWindowsDir(d, install.dataDir);
   writeAtomic(join(p.config, "data-dir"), `${install.dataDir}\n`);
   writeAtomic(join(p.config, "install.json"), `${JSON.stringify(install, null, 2)}\n`);
   if (manager === "systemd") writeAtomic(p.unit, renderUnit(install));
   if (manager === "launchd") writeAtomic(p.plist, renderPlist(install));
+  if (manager === "task") await registerTask(d, install, p.config);
   if (previous?.manager === "systemd" && manager !== "systemd") rmSync(p.unit, { force: true });
   if (previous?.manager === "launchd" && manager !== "launchd") rmSync(p.plist, { force: true });
+  if (previous?.manager === "task" && manager !== "task") await removeTask(d, p.config);
 
-  const how = manager === "systemd" ? `the systemd user service ${UNIT}` : manager === "launchd" ? `the launchd agent ${LAUNCHD_LABEL}` : "a background process";
+  const how = manager === "systemd"
+    ? `the systemd user service ${UNIT}`
+    : manager === "launchd" ? `the launchd agent ${LAUNCHD_LABEL}` : manager === "task" ? `the logon task ${TASK_PATH}${TASK_NAME}` : "a background process";
   d.log(`Starting it as ${how}`);
   await start(d, install);
   const problem = await waitHealthy(d, url);
@@ -468,7 +707,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   const mcp = install.dori ? registerMcp(d, url, install.dataDir) : undefined;
   // Dori reaches the server at the default address with the tokens of the root's data/ once migrated, else of the old
   // default data directory (its tunables, dori/skills/dori-mode/scripts/src/tunables.ts).
-  const home = d.env.HOME || homedir();
+  const home = homeOf(d.env);
   const doriTokens = resolveToodoHome(home, (name) => d.env[name]).data ?? join(home, ".local", "share", "toodo-server");
   if (install.dori && (url !== `http://127.0.0.1:${DEFAULT_PORT}` || resolve(install.dataDir) !== resolve(doriTokens))) {
     d.log(`toodo: Dori talks to the server on 127.0.0.1:47616 with the tokens in ${doriTokens}; with another address or data directory its chat and task updates do not reach this one`);
@@ -496,7 +735,9 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
     field("Data", install.dataDir),
     field("Dori", install.dori
       ? `on; omo reaches this server over MCP (${mcp ?? `no ${join(install.dataDir, "mcp-token")} yet: run toodo init again once the server wrote it`})`
-      : `could not be set up (${doriFailure}); Toodo runs without it until then. Run toodo init again once that is fixed`),
+      : serverOnly
+        ? "not installed (--no-dori); run toodo init without it to set Dori up"
+        : `could not be set up (${doriFailure}); Toodo runs without it until then. Run toodo init again once that is fixed`),
     ...(listensBeyondLoopback(config.listen) ? [`  ${yellow("Warning:")} ${PLAIN_HTTP_WARNING}`] : []),
     "",
     bold("Next steps"),
@@ -508,7 +749,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
 };
 
 const installed = (d: Deps): Install => {
-  const install = readInstall(paths(d.env));
+  const install = readInstall(paths(d.env, d.platform));
   if (!install) throw new Error("Toodo is not installed for this user; run toodo init first");
   return install;
 };
@@ -572,7 +813,7 @@ const writtenByInit = (path: string): boolean => readText(path)?.includes(MARKER
 
 /** Removes `dir` and each parent above it while they are empty, stopping below `home`. */
 const pruneEmpty = (dir: string, home: string): void => {
-  for (let at = dir; at.startsWith(`${home}/`) && existsSync(at) && readdirSync(at).length === 0; at = dirname(at)) rmSync(at, { recursive: true });
+  for (let at = dir; at.startsWith(`${home}${sep}`) && existsSync(at) && readdirSync(at).length === 0; at = dirname(at)) rmSync(at, { recursive: true });
 };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -592,8 +833,8 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     strict: true,
   });
   const install = installed(d);
-  const p = paths(d.env);
-  const home = d.env.HOME || homedir();
+  const p = paths(d.env, d.platform);
+  const home = homeOf(d.env);
   const doriHome = join(home, ".dori");
   const base = localUrl(install.listen);
   const elsewhere = remoteRunners(home);
@@ -645,6 +886,10 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
     remove(p.plist);
   }
+  if (install.manager === "task") {
+    await removeTask(d, p.config).catch((e: unknown) => { problems.push(`toodo: ${message(e)}`); });
+    removed.push(`the logon task ${TASK_PATH}${TASK_NAME}`);
+  }
 
   // The copy is taken once the server is stopped, so it holds every write; without one the data is not deleted.
   let snapshot: string | undefined;
@@ -668,11 +913,19 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     }
   }
 
+  // Windows deletes no program while it runs, but moves one: the toodo.exe running this goes to the temporary directory,
+  // to be deleted once this command has exited (no process it starts outlives it to do that).
+  let running: string | undefined;
+  if (d.platform === "win32" && resolve(d.exe).toLowerCase().startsWith(`${resolve(p.lib).toLowerCase()}${sep}`)) {
+    running = join(tmpdir(), `toodo-uninstall-${process.pid}.exe`);
+    renameSync(d.exe, running);
+  }
   for (const dir of [p.lib, `${p.lib}.new`, `${p.lib}.old`]) remove(dir);
   removed.push(...removeDori(home, p.lib));
-  // install.sh links ~/.local/bin/toodo to the release.
+  // install.sh links ~/.local/bin/toodo to the release; install.ps1 puts the release's bin\ on the user's PATH.
   const command = join(home, ".local", "bin", "toodo");
   if (lstatSync(command, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(command) === join(p.lib, "bin", "toodo")) remove(command);
+  if (d.platform === "win32" && (await removeFromUserPath(d, join(p.lib, "bin")))) removed.push(`${join(p.lib, "bin")} from the user's PATH`);
   const mcp = unregisterMcp(home, base);
   if (mcp !== undefined) d.log(`Removed the MCP server toodo from ${mcp}`);
   remove(join(p.config, "install.json"));
@@ -691,6 +944,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
   for (const dir of [p.config, join(dirname(p.unit), "default.target.wants"), dirname(p.lib), join(home, ".agents", "skills"), ...(purge ? [dirname(install.dataDir)] : [])]) pruneEmpty(dir, home);
 
   for (const path of removed) d.log(`Removed ${path}`);
+  if (running !== undefined) d.log(`Moved the running toodo.exe to ${running}; delete it once this command has exited: Remove-Item '${running}'`);
   d.log("");
   d.log("Toodo is uninstalled.");
   if (snapshot !== undefined) d.log(`  A copy of the database is in ${snapshot}; it is in the temporary directory, so move it to keep it`);

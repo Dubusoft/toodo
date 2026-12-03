@@ -156,6 +156,16 @@ export const removeWorkerRunner = async (d: Deps, home: string, unitDir: string,
   const plist = join(agentDir, `${RUNNER_LAUNCHD_LABEL}.plist`);
   if (![unit, plist, join(dir, WORKER_RUNNER)].some((path) => existsSync(path))) return { removed, problems };
   d.log("Removing the Dori runner installed on this machine");
+  // A Windows runner runs as the logon task \dori\dori-runner; its own uninstaller ends the task and the runner tree
+  // before the directory goes.
+  const windowsUninstall = join(dir, "bin", "uninstall.ps1");
+  if (d.platform === "win32" && existsSync(windowsUninstall)) {
+    const ran = await d.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", windowsUninstall]);
+    if (ran.code !== 0) {
+      problems.push(`toodo: ${windowsUninstall} failed (exit ${ran.code}): ${ran.out.trim()}; ${dir} stays`);
+      return { removed, problems };
+    }
+  }
   if (existsSync(unit)) {
     await d.run(["systemctl", "--user", "disable", "--now", RUNNER_UNIT]);
     rmSync(unit, { force: true });

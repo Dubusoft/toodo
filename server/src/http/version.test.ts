@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { channelOf } from "../commands/updates.ts";
-import { checkoutHead, checkoutVersion } from "./version.ts";
+import { checkoutHead, checkoutVersion, inCompiledBinary } from "./version.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "toodo-version-"));
 afterAll(() => { rmSync(dir, { recursive: true, force: true }); });
@@ -22,6 +22,16 @@ const first = git(clone, "rev-parse", "HEAD");
 git(clone, "checkout", "-q", "-b", "dev");
 git(clone, "commit", "-q", "--allow-empty", "-m", "second");
 const second = git(clone, "rev-parse", "HEAD");
+
+describe("compiled binary", () => {
+  test("a module of Bun's embedded file system on Linux, macOS, and Windows is in a binary; a checkout's is not", () => {
+    expect(inCompiledBinary("file:///$bunfs/root/toodo")).toBe(true);
+    expect(inCompiledBinary("file:///B:/%7EBUN/root/toodo.exe")).toBe(true);
+    expect(inCompiledBinary("file:///B:/~BUN/root/toodo.exe")).toBe(true);
+    expect(inCompiledBinary("file:///home/me/toodo/host/src/main.ts")).toBe(false);
+    expect(inCompiledBinary("file:///C:/Users/me/toodo/host/src/main.ts")).toBe(false);
+  });
+});
 
 describe("checkout version", () => {
   test("a clone's branch and commit are read from its loose refs, then from packed-refs", () => {

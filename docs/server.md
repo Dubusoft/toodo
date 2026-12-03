@@ -84,7 +84,8 @@ holding the web access token, and the commands that connect Claude Code and Code
 Options after the script's own `--version vX.Y.Z` go to `toodo init`: `--port N` or
 `--listen HOST:PORT` (default `0.0.0.0:47616` for a new install; running it again keeps the
 address the install has, and `--port` changes only its port), `--data-dir DIR` (default
-`~/.local/share/toodo-server`), `--no-service`, and `--no-mcp`. With npm:
+`~/.local/share/toodo-server`), `--no-service`, `--no-mcp`, and `--no-dori` (the server
+alone, without Dori and its supervisor; see [Windows](#windows)). With npm:
 
 ```sh
 npx @dubusoft/toodo init         # or: npm i -g @dubusoft/toodo && toodo init
@@ -170,6 +171,47 @@ linked to toodo.dev stays on the account page until it is removed there.
 
 On Linux a systemd user service stops when its user logs out unless lingering is on;
 `toodo init` prints `loginctl enable-linger $USER` when it is off.
+
+### Windows
+
+On Windows 10 1809 or later and Windows 11 (x64), `scripts/install.ps1` is the counterpart of
+`install.sh`, for Windows PowerShell 5.1 and PowerShell 7. Dori does not run on Windows yet,
+so the Windows install is the server alone:
+
+```powershell
+& ([scriptblock]::Create((irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1))) -ServerOnly
+```
+
+`irm ... | iex` passes no parameters, so parameters need the script-block form. It takes
+`-Version`, `-Link CODE`, `-FromFile ZIP` (a `toodo-vX.Y.Z-windows-x86_64.zip` with its
+`.sha256` beside it), and the `toodo init` options `-Listen`, `-Port`, `-DataDir`,
+`-ServerOnly` (`--no-dori`), `-NoService`, and `-NoMcp`. It never calls `exit`, so a
+failure does not close the window it runs in; it ends in an error instead.
+`https://toodo.dev/install.ps1` runs the script of the newest Toodo 2 release.
+
+`toodo init` on Windows copies the release to `%LOCALAPPDATA%\Programs\toodo`, keeps
+`install.json` and `data-dir` in `%APPDATA%\toodo`, and keeps the data in
+`%LOCALAPPDATA%\toodo-server` unless `--data-dir` says otherwise. A new install listens on
+`127.0.0.1:47616`. Before the server writes its tokens, the data directory gets a protected
+ACL (the user, SYSTEM, and Administrators). The server runs as the scheduled task
+`\toodo\toodo-server`: it starts at each sign-in of the user, runs only while that user is
+signed in at the desktop (a sign-in over ssh is not one, so `toodo init` run over ssh
+registers the task but exits `1` because the server does not answer; `-NoService` runs it as
+a background process instead), and runs
+`%APPDATA%\toodo\toodo-task.ps1` under `conhost --headless`, so no console window opens. The
+wrapper starts `toodo serve` again 5 s after it exits, appends its output to
+`<data dir>\server.log` (rotated at 10 MB), and records its own pid in `task-wrapper.pid`
+and the server's in `server.pid`; `toodo stop` ends both trees. `install.ps1` puts the
+release's `bin\` on the user's `PATH`, and `toodo uninstall` unregisters the task, deletes
+the release and the wrapper, and takes `bin\` off the `PATH` again (Windows deletes no running
+program, so the `toodo.exe` running it is moved to the temporary directory, and the command
+prints the line that deletes it); a Dori runner installed
+for the same user is removed with its own `uninstall.ps1`.
+
+Windows has no SIGHUP, so the supervisor reloads through `POST /admin/reload-supervisor`
+on the server's own address, with the token in `<data dir>/admin-token` as
+`Authorization: Bearer`. Only a caller on the same machine reaches it: a request through a
+reverse proxy or the relay is refused whatever token it carries.
 
 ### Dori
 
