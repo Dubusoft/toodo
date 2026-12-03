@@ -6,6 +6,7 @@ import { Chat, receipt, suggestedTasks, totalUnread } from "@/components/chat-pa
 import { commands, events, type ChatChannel, type ChatMessage, type ChatThread, type ChatTyping, type Task } from "@/lib/bindings";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { uploadChatAttachment } from "@/lib/queries";
+import { apiRequest } from "@/web/session";
 
 vi.mock("@/lib/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/queries")>()),
@@ -128,6 +129,11 @@ beforeAll(() => {
   HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
     this.removeAttribute("open");
   };
+});
+
+// The Markdown renderer is lazy-loaded; transform it once here so no test pays for that within its timeout.
+beforeAll(async () => {
+  await import("@/components/markdown");
 });
 
 beforeEach(() => {
@@ -802,6 +808,77 @@ describe("Chat", () => {
     fireEvent.keyDown(viewer, { key: "Escape" });
     await waitFor(() => expect(viewer).not.toHaveAttribute("open"));
     expect(screen.getByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
+  });
+
+  it("opens a Markdown file in a viewer that keeps its HTML as text, with downloads of the file", async () => {
+    // jsdom has no object URLs; each download ends by revoking its own.
+    const revoked: string[] = [];
+    URL.createObjectURL = () => `blob:${crypto.randomUUID()}`;
+    URL.revokeObjectURL = (url: string) => void revoked.push(url);
+    onTestFinished(() => {
+      Reflect.deleteProperty(URL, "createObjectURL");
+      Reflect.deleteProperty(URL, "revokeObjectURL");
+    });
+    const saved: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    onTestFinished(() => click.mockRestore());
+    const source = [
+      "# Release plan",
+      "",
+      "| Step | Owner |",
+      "| --- | --- |",
+      "| Ship the viewer | Dori |",
+      "",
+      "```sh",
+      "npm run typecheck",
+      "```",
+      "",
+      "![Flow](https://example.com/flow.png) ![Local flow](docs/flow.png)",
+      "",
+      "<script>alert(1)</script>",
+    ].join("\n");
+    const serveOthers = vi.mocked(apiRequest).getMockImplementation()!;
+    vi.mocked(apiRequest).mockImplementation(async (path, init) =>
+      path === "/api/chat/attachments/5" ? new Response(source) : serveOthers(path, init),
+    );
+    onTestFinished(() => void vi.mocked(apiRequest).mockImplementation(serveOthers));
+    // Sent as bytes, as a browser that knows no type for .md uploads it.
+    serve([
+      message(1, "agent", "The plan", {
+        attachments: [{ id: 5, name: "plan.md", contentType: "application/octet-stream", size: 2048 }],
+      }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const files = await screen.findByRole("list", { name: "Attachments" });
+    fireEvent.click(within(files).getByRole("button", { name: /^plan\.md/ }));
+    const viewer = await screen.findByRole("dialog", { name: "plan.md" });
+    expect(await within(viewer).findByRole("cell", { name: "Ship the viewer" })).toBeInTheDocument();
+    expect(within(viewer).getByText("npm run typecheck").closest("pre")).not.toBeNull();
+    expect(viewer).toHaveTextContent("<script>alert(1)</script>");
+    expect(document.querySelector("script")).toBeNull();
+    // Only web images are fetched, without the app's address as the referrer.
+    const image = within(viewer).getByRole("img", { name: "Flow" });
+    expect(image).toHaveAttribute("loading", "lazy");
+    expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(within(viewer).queryByRole("img", { name: "Local flow" })).not.toBeInTheDocument();
+    expect(saved).toEqual([]);
+
+    fireEvent.click(within(viewer).getByRole("button", { name: "Download plan.md" }));
+    await waitFor(() => expect(revoked).toHaveLength(1));
+    expect(saved).toEqual(["plan.md"]);
+
+    // Escape closes the viewer alone.
+    fireEvent.keyDown(viewer, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "plan.md" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
+
+    fireEvent.click(within(files).getByRole("button", { name: "Download plan.md" }));
+    await waitFor(() => expect(revoked).toHaveLength(2));
+    expect(saved).toEqual(["plan.md", "plan.md"]);
   });
 
   it("finds earlier messages and opens the thread of the one picked", async () => {

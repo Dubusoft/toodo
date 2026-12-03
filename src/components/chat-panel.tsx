@@ -22,6 +22,7 @@ import {
   BellOff,
   CheckCheck,
   ChevronDown,
+  Download,
   Flag,
   Lock,
   MessageCircle,
@@ -59,6 +60,7 @@ import {
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
 import { detailsSheet } from "@/components/details-sheet";
+import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { settingsShown } from "@/components/settings-dialog";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useReorderDrag } from "@/components/use-reorder-drag";
@@ -367,26 +369,45 @@ function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
   );
 }
 
-/** The files of a message other than its images, as buttons that download them. */
+/**
+ * The files of a message other than its images, as buttons that download them. A Markdown file
+ * opens in the viewer instead, with a download button of its own beside it.
+ */
 function Files({ files }: { files: readonly ChatAttachment[] }) {
   const m = useMessages();
+  const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   if (files.length === 0) return null;
   return (
-    <ul aria-label={m.chat.attachments} className="mt-1.5 flex flex-col gap-1.5">
-      {files.map((attachment) => (
-        <li key={attachment.id}>
-          <button
-            type="button"
-            className="flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted"
-            onClick={() => downloadLogged(attachment)}
-          >
-            <Paperclip aria-hidden className="size-3.5 shrink-0" />
-            <span className="min-w-0 truncate">{attachment.name}</span>
-            <span className="shrink-0 text-xs text-muted-foreground">{formatSize(attachment.size)}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul aria-label={m.chat.attachments} className="mt-1.5 flex flex-col gap-1.5">
+        {files.map((attachment) => {
+          const markdown = isMarkdown(attachment);
+          return (
+            <li key={attachment.id} className="flex items-center gap-1">
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted"
+                onClick={() => (markdown ? setViewing(attachment) : downloadLogged(attachment))}
+              >
+                <Paperclip aria-hidden className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{attachment.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{formatSize(attachment.size)}</span>
+              </button>
+              {markdown && (
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  label={m.chat.downloadFile(attachment.name)}
+                  icon={<Download />}
+                  onClick={() => downloadLogged(attachment)}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {viewing !== null && <MarkdownAttachmentViewer file={viewing} onClose={() => setViewing(null)} />}
+    </>
   );
 }
 
