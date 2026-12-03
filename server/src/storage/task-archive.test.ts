@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { DependencyError, isReady } from "../domain/dag.ts";
 import { workspaceId } from "../domain/model.ts";
-import { commit, expectFailure, memoryStorage, newTask, seedCommits, stored, workspace } from "./storage-fixtures.ts";
+import { expectFailure, memoryStorage, newTask, stored, workspace } from "./storage-fixtures.ts";
 
 test("Archived tasks leave the DAG until restored and purge explicitly", () => {
   const storage = memoryStorage();
@@ -74,11 +74,9 @@ test("Deleting a task releases its dependents", () => {
   const ws = workspace(storage);
   const [a, b] = ["A", "B"].map((title) => storage.createTask(newTask(ws, title)).id);
   storage.addDependency(b, a);
-  seedCommits(storage, [commit(a, "aaa", 1)]);
   storage.deleteTask(a);
   storage.ensureReady(b);
   expect(storage.getTask(a)).toBeNull();
   expect(stored(storage, b).dependsOn).toEqual(new Set());
-  expect(storage.listCommitRecords(a)).toEqual([]);
   expectFailure(() => storage.deleteTask(a), { kind: "task_not_found", task: a });
 });

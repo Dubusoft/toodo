@@ -49,7 +49,6 @@ test("complete records reason refs and releases dependents", async () => {
   expect(done.resolution).toBe("completed");
   expect(done.refs).toEqual(["lane:test", "pr:123"]);
   expect(done.timeline.at(-1)?.reason).toBe("Finished");
-  expect(storage.listCommitRecords(id)).toEqual([]);
 });
 
 test("a blank note is refused before anything is recorded", async () => {

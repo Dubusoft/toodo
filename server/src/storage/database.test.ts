@@ -476,6 +476,83 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 71 drops the Rust server's records and keeps every chat message and status change of a version 70 database", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 14));
+    expect(schemaVersion(old)).toBe(70);
+    old.run("INSERT INTO workspaces (id, name) VALUES (1, 'Toodo')");
+    old.run(`INSERT INTO tasks (id, workspace_id, type, title, status, resolution) VALUES
+      (1, 1, 'feat', 'Merged work', 'done', 'merged'),
+      (2, 1, 'feat', 'Reopened work', 'planned', NULL),
+      (3, 1, 'feat', 'Cancelled work', 'done', 'completed')`);
+    old.run(`INSERT INTO task_results (id, task_id, kind, pull_request_number, at) VALUES (5, 1, 'merged', 7, 14)`);
+    old.run(`INSERT INTO chat_messages (id, author, body, at, result_id) VALUES
+      (7, 'system', 'Task #1 merged', 14, 5), (8, 'lead', 'Noted', 15, NULL)`);
+    old.run("INSERT INTO chat_actions (message_id, position, key, label) VALUES (7, 0, 'open', 'Open')");
+    old.run(`INSERT INTO task_events (id, task_id, status, at, for_lead, taken_at, request_id, report_id, reason) VALUES
+      (10, 1, 'planned', 10, 0, NULL, NULL, NULL, NULL),
+      (11, 1, 'ready', 11, 1, 11, NULL, NULL, NULL),
+      (12, 1, 'in_progress', 12, 0, NULL, 'event-12/start-1', NULL, 'Started'),
+      (13, 1, 'done', 13, 0, NULL, NULL, 7, NULL),
+      (14, 1, 'done', 14, 1, NULL, NULL, NULL, 'Merged'),
+      (20, 2, 'planned', 20, 0, NULL, NULL, NULL, NULL),
+      (21, 2, 'cancelled', 21, 0, NULL, NULL, NULL, 'Dropped'),
+      (30, 3, 'cancelled', 30, 0, NULL, NULL, NULL, NULL)`);
+    old.run(`INSERT INTO commit_records (task_id, position, sha, message, author, committed_at)
+      VALUES (1, 0, 'abc', 'Add login', 'Ada', 12)`);
+    old.run(`INSERT INTO pull_request_snapshots (task_id, number, title, additions, deletions, changed_files,
+      review_count, reviewer_count) VALUES (1, 7, 'Historical pull request', 10, 2, 3, 1, 1)`);
+    old.run(`INSERT INTO task_activity (task_id, dedup_key, kind, source, external_ref, title, occurred_at,
+      received_at, confirmed_at) VALUES (1, 'abc', 'commit', 'git_poll', 'abc', 'Add login', 12, 12, 12)`);
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      const tables = db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name);
+      for (const gone of ["commit_records", "pull_request_snapshots", "task_activity", "task_results"]) {
+        expect(tables).not.toContain(gone);
+      }
+      expect(db.query("SELECT id, author, body FROM chat_messages ORDER BY id").all()).toEqual([
+        { id: 7, author: "system", body: "Task #1 merged" },
+        { id: 8, author: "lead", body: "Noted" },
+      ]);
+      expect(db.query("SELECT name FROM pragma_table_info('chat_messages') WHERE name = 'result_id'").all()).toEqual([]);
+      expect(db.query("SELECT message_id, key FROM chat_actions").all()).toEqual([{ message_id: 7, key: "open" }]);
+      expect(db.query("SELECT id, task_id, status, resolution, at, reason FROM task_events ORDER BY id").all()).toEqual([
+        { id: 10, task_id: 1, status: "planned", resolution: null, at: 10, reason: null },
+        { id: 11, task_id: 1, status: "planned", resolution: null, at: 11, reason: null },
+        { id: 12, task_id: 1, status: "in_progress", resolution: null, at: 12, reason: "Started" },
+        { id: 13, task_id: 1, status: "done", resolution: null, at: 13, reason: null },
+        { id: 14, task_id: 1, status: "done", resolution: "merged", at: 14, reason: "Merged" },
+        { id: 20, task_id: 2, status: "planned", resolution: null, at: 20, reason: null },
+        { id: 21, task_id: 2, status: "done", resolution: "not_adopted", at: 21, reason: "Dropped" },
+        { id: 30, task_id: 3, status: "done", resolution: "completed", at: 30, reason: null },
+      ]);
+      expect(db.query("SELECT name FROM pragma_table_info('task_events') ORDER BY cid").all().map((row) => (row as { name: string }).name))
+        .toEqual(["id", "task_id", "status", "resolution", "at", "reason"]);
+      expect(() => db.run("INSERT INTO task_events (task_id, status, at) VALUES (1, 'ready', 40)")).toThrow();
+      expect(() => db.run("INSERT INTO task_events (task_id, status, resolution, at) VALUES (1, 'planned', 'merged', 40)")).toThrow();
+
+      // Ids go on after the highest one handed out, and the chat search follows new messages.
+      expect(db.run("INSERT INTO task_events (task_id, status, at) VALUES (2, 'in_progress', 40)").lastInsertRowid).toBe(31);
+      expect(db.run("INSERT INTO chat_messages (author, body, at) VALUES ('lead', 'Fresh reply', 41)").lastInsertRowid).toBe(9);
+      expect(db.query("SELECT rowid FROM chat_search WHERE chat_search MATCH 'Fresh'").all()).toEqual([{ rowid: 9 }]);
+
+      // The search index keeps every task, without pull request titles, and follows changes.
+      expect(db.query("SELECT rowid, title, pull_request FROM task_search ORDER BY rowid").all()).toEqual([
+        { rowid: 1, title: "Merged work", pull_request: "" },
+        { rowid: 2, title: "Reopened work", pull_request: "" },
+        { rowid: 3, title: "Cancelled work", pull_request: "" },
+      ]);
+      db.run("UPDATE tasks SET title = 'Renamed work' WHERE id = 2");
+      expect(db.query("SELECT rowid FROM task_search WHERE task_search MATCH 'Renamed'").all()).toEqual([{ rowid: 2 }]);
+      expect(integrityCheck(db)).toEqual(["ok"]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

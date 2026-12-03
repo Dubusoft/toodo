@@ -138,6 +138,9 @@ export const present = <T>(decode: Decoder<T>): Field<T | null | undefined> => (
   missing: () => undefined,
 });
 
+/** A field that is accepted and dropped, so older clients that still send it keep working. */
+export const ignored: Field<undefined> = { decode: () => undefined, missing: () => undefined };
+
 /** `field` also read under the name `alias`. */
 export const aliased = <T>(field: Field<T>, alias: string): Field<T> => ({ ...field, alias });
 

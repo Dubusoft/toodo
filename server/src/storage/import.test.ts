@@ -144,48 +144,6 @@ test("into an empty database tasks keep their numbers", () => {
   ]);
 });
 
-test("imported history keeps records and remaps task ids", () => {
-  const server = openMemoryDatabase();
-  const existing = insertTask(server, insertWorkspace(server, "Existing"), "Existing work");
-
-  const summary = importBackup(
-    server,
-    staged((other) => {
-      const task = insertTask(other, insertWorkspace(other, "History"), "Recorded work");
-      other.run(
-        `INSERT INTO commit_records (task_id, position, sha, message, author, committed_at)
-         VALUES (?1, 0, 'recorded', 'Recorded commit', 'Ada', 120)`,
-        [task],
-      );
-      other.run(
-        `INSERT INTO pull_request_snapshots (task_id, number, title, additions, deletions,
-         changed_files, review_count, reviewer_count)
-         VALUES (?1, 7, 'Historical PR', 10, 2, 3, 1, 1)`,
-        [task],
-      );
-      other.run(
-        `INSERT INTO task_activity (task_id, dedup_key, kind, source, external_ref, title,
-         author, occurred_at, received_at, confirmed_at)
-         VALUES (?1, 'historical', 'commit', 'git_poll', 'polled', 'Polled commit',
-         'Grace', 150, 160, 160)`,
-        [task],
-      );
-    }),
-  );
-
-  expect(summary.taskIdOffset).toBe(existing);
-  const imported = summary.taskIdOffset + 1;
-  expect(server.query("SELECT task_id, sha FROM commit_records").all()).toEqual([
-    { task_id: imported, sha: "recorded" },
-  ]);
-  expect(server.query("SELECT task_id, title FROM pull_request_snapshots").all()).toEqual([
-    { task_id: imported, title: "Historical PR" },
-  ]);
-  expect(server.query("SELECT task_id, external_ref FROM task_activity").all()).toEqual([
-    { task_id: imported, external_ref: "polled" },
-  ]);
-});
-
 test("shipped-with refs point at the imported task", () => {
   const server = openMemoryDatabase();
   const workspace = insertWorkspace(server, "Existing");

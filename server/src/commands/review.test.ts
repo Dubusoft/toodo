@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { TaskId } from "../domain/model.ts";
 import type { Storage } from "../storage/storage.ts";
-import { commit, memoryStorage, newTask, seedCommits, workspace } from "../storage/storage-fixtures.ts";
+import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import type { ReportFormat } from "../../../src/lib/api.ts";
 import { commandFailure } from "./command-fixtures.ts";
 import { getReviewTimeZone, reviewEntries, reviewPeriod, reviewReport, setReviewTimeZone } from "./review.ts";
@@ -19,26 +19,24 @@ function storageWithTask(): [Storage, TaskId] {
 test("reviews tasks of every workspace and rejects an empty period", () => {
   const storage = memoryStorage(500);
   const started = storage.createTask(newTask(workspace(storage, "toodo"), "Work on toodo")).id;
-  const committed = storage.createTask(newTask(workspace(storage, "search"), "Work on search")).id;
+  const planned = storage.createTask(newTask(workspace(storage, "search"), "Work on search")).id;
   storage.setTaskStatus(started, "in_progress");
-  const record = { ...commit(committed, "abc", 1500), message: "Add search", author: "Dev <dev@example.com>" };
-  seedCommits(storage, [record]);
 
-  let entries = reviewEntries(storage, 1000, 2000);
-  expect(entries.map((entry) => [entry.task.title, entry.outcome, entry.at])).toEqual([["Work on search", "worked_on", 1500]]);
-  expect(entries[0]?.commits).toEqual([record]);
-
-  entries = reviewEntries(storage, 0, 1000);
-  expect(entries.map((entry) => [entry.task.title, entry.outcome])).toEqual([
-    ["Work on toodo", "started"],
-    ["Work on search", "planned"],
+  const entries = reviewEntries(storage, 0, 1000);
+  expect(entries.map((entry) => [entry.task.title, entry.outcome, entry.pullRequest, entry.commits])).toEqual([
+    ["Work on toodo", "started", null, []],
+    ["Work on search", "planned", null, []],
   ]);
+  expect(reviewEntries(storage, 1000, 2000)).toEqual([]);
 
   // Deleting archives the task; its work still counts and is marked archived.
-  storage.archiveTask(committed);
-  expect(reviewEntries(storage, 1000, 2000).map((entry) => [entry.task.title, entry.archived])).toEqual([["Work on search", true]]);
-  storage.purgeTask(committed);
-  expect(reviewEntries(storage, 1000, 2000)).toEqual([]);
+  storage.archiveTask(planned);
+  expect(reviewEntries(storage, 0, 1000).map((entry) => [entry.task.title, entry.archived])).toEqual([
+    ["Work on toodo", false],
+    ["Work on search", true],
+  ]);
+  storage.purgeTask(planned);
+  expect(reviewEntries(storage, 0, 1000).map((entry) => entry.task.title)).toEqual(["Work on toodo"]);
 
   expect(commandFailure(() => reviewEntries(storage, 10, 10)).kind).toBe("invalidInput");
 });

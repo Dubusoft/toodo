@@ -9,13 +9,15 @@ import { createPlan, createTask } from "./create.ts";
 import * as R from "./requests.ts";
 import { createTaskIn, storageWithWorkspace, toolFailure } from "./tool-fixtures.ts";
 
-test("Create and start accept a legacy request ID", () => {
+test("Create and start accept and drop a legacy request ID", () => {
   const create = R.createTask({
     workspace_id: 1, task_type: "feat", title: "Add login", request_id: "chat-12/create-1",
   });
   expect(create.title).toBe("Add login");
+  expect(create.request_id).toBeUndefined();
   const start = R.startTask({ id: 7, request_id: "event-40/start-7" });
   expect(start.id).toBe(7);
+  expect(start.request_id).toBeUndefined();
 });
 
 test("A task is created with its dependencies", () => {

@@ -127,7 +127,7 @@ export function updateChatChannel(db: Database, id: ChatChannelId, edit: Channel
 /**
  * Deletes a channel other than the default room with everything said in it: its threads, its
  * own messages and those of its threads, with their actions, choices, and attachments. A
- * message elsewhere that named one of them as its reply or report keeps nothing of it.
+ * message elsewhere that named one of them as its reply keeps nothing of it.
  * Returns the keys the deleted attachments' bytes are stored under, for removing them.
  */
 export function deleteChatChannel(db: Database, id: ChatChannelId): string[] {
@@ -143,7 +143,6 @@ export function deleteChatChannel(db: Database, id: ChatChannelId): string[] {
       .all(id)
       .map((row) => row.file_key);
     db.run(`UPDATE chat_messages SET handled_reply_id = NULL WHERE handled_reply_id IN (${gone})`, [id]);
-    db.run(`UPDATE task_events SET report_id = NULL WHERE report_id IN (${gone})`, [id]);
     db.run(`DELETE FROM chat_messages WHERE id IN (${gone})`, [id]);
     db.run("DELETE FROM chat_threads WHERE channel_id = ?1", [id]);
     db.run("DELETE FROM chat_channels WHERE id = ?1", [id]);

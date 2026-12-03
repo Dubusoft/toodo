@@ -2,7 +2,7 @@
 // are in `snapshots.ts`.
 
 import type * as B from "../../../src/lib/api.ts";
-import type { CommitRecord, PullRequestSnapshot, Task } from "../domain/model.ts";
+import type { Task } from "../domain/model.ts";
 import { EmptyPeriod, Period, review, type TaskReview } from "../domain/review.ts";
 import { debugString, trim } from "../domain/rust.ts";
 import { StorageError } from "../storage/errors.ts";
@@ -16,31 +16,15 @@ import { ReportPeriod } from "./report/period.ts";
 import { Report } from "./report/report.ts";
 import { task, type Command } from "./types.ts";
 
-function pullRequest(snapshot: PullRequestSnapshot): B.PullRequestSnapshot {
+/** A reviewed task as the API carries it. Only reviews saved while the Rust server recorded
+ * pull requests and commits have them; a review now has neither. */
+function reviewEntry(reviewed: TaskReview, reviewedTask: Task, archived: boolean): B.ReviewEntry {
   return {
-    number: snapshot.number,
-    title: snapshot.title,
-    additions: snapshot.additions,
-    deletions: snapshot.deletions,
-    changedFiles: snapshot.changedFiles,
-    mergeCommitSha: snapshot.mergeCommitSha,
-    reviewCount: snapshot.reviewCount,
-    reviewerCount: snapshot.reviewerCount,
-    firstReviewedAt: snapshot.firstReviewedAt,
-  };
-}
-
-export function commitRecord(record: CommitRecord): B.CommitRecord {
-  return { taskId: record.taskId, sha: record.sha, message: record.message, author: record.author, committedAt: record.committedAt };
-}
-
-function reviewEntry(reviewed: TaskReview, reviewedTask: Task, snapshot: PullRequestSnapshot | null, archived: boolean): B.ReviewEntry {
-  return {
-    pullRequest: snapshot === null ? null : pullRequest(snapshot),
+    pullRequest: null,
     task: task(reviewedTask),
     outcome: reviewed.outcome,
     at: reviewed.at,
-    commits: reviewed.commits.map(commitRecord),
+    commits: [],
     archived,
   };
 }
@@ -89,8 +73,8 @@ function reviewTimeZone(storage: Storage): B.ReviewTimeZone {
   return { timeZone: effectiveTimeZone(storage)[1], configured: reviews.reviewTimeZone(storage.db) };
 }
 
-/** Every task that reached a milestone or got a commit in `[start, end)`, archived ones
- * included, ordered by outcome, then by time. */
+/** Every task that reached a milestone in `[start, end)`, archived ones included, ordered
+ * by outcome, then by time. */
 export function reviewEntries(storage: Storage, start: number, end: number): B.ReviewEntry[] {
   let period: Period;
   try {
@@ -101,10 +85,10 @@ export function reviewEntries(storage: Storage, start: number, end: number): B.R
   const tasks = storage.reviewTasks();
   const live = new Set(storage.listAllTasks().map((t) => t.id));
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  return review(period, tasks, storage.listCommitRecordsIn(period)).map((reviewed) => {
+  return review(period, tasks).map((reviewed) => {
     const reviewedTask = byId.get(reviewed.taskId);
     if (reviewedTask === undefined) throw new Error("a review entry belongs to a reviewed task");
-    return reviewEntry(reviewed, reviewedTask, storage.historicalPullRequest(reviewedTask.id), !live.has(reviewedTask.id));
+    return reviewEntry(reviewed, reviewedTask, !live.has(reviewedTask.id));
   });
 }
 
@@ -156,8 +140,7 @@ export function reviewed(storage: Storage, request: B.ReviewReportRequest): Revi
   return { report: new Report(period, entries, names, timeZone, now), timeZoneName, label };
 }
 
-/** Tasks of every workspace that reached a milestone or got a commit from midnight of the
- * day `from` to midnight after the day `to` (both `YYYY-MM-DD`) in the review time zone of
+/** Tasks of every workspace that reached a milestone from midnight of the day `from` to midnight after the day `to` (both `YYYY-MM-DD`) in the review time zone of
  * the server, archived ones included, ordered by outcome, then by time. */
 export const reviewPeriod: Command<"reviewPeriod"> = command((storage, from, to) => {
   const [timeZone, timeZoneName] = effectiveTimeZone(storage);

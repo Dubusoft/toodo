@@ -4,7 +4,7 @@ import type * as B from "../../../../src/lib/api.ts";
 import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
-import { commitRecord, reviewReport as renderReport } from "../../commands/review.ts";
+import { reviewReport as renderReport } from "../../commands/review.ts";
 import { task as taskShape, taskPageLimit } from "../../commands/types.ts";
 import type { Task, TaskId } from "../../domain/model.ts";
 import type { TaskStatus } from "../../domain/status.ts";
@@ -205,8 +205,6 @@ export type TaskDetails = {
   task: B.Task;
   /** The name of the task's workspace. */
   workspace: string;
-  /** The commits recorded for the task, from its branch or its merged pull request. */
-  commits: B.CommitRecord[];
   /** Tasks this task waits on. */
   dependsOn: TaskLink[];
   /** Whether the task is planned, does not wait until a time, and every task it depends on
@@ -333,7 +331,7 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
   return ids.map((id) => links.hit(id));
 }
 
-/** A task with its history, commits, and the tasks it is linked to. */
+/** A task with its history and the tasks it is linked to. */
 export function taskDetails(storage: Storage, id: number): TaskDetails {
   const links = new Links(storage);
   const task = links.task(taskId(id));
@@ -341,7 +339,6 @@ export function taskDetails(storage: Storage, id: number): TaskDetails {
   return {
     task: taskShape(task),
     workspace: links.workspace(task),
-    commits: storage.listCommitRecords(task.id).map(commitRecord),
     dependsOn: links.links(task.dependsOn),
     ready: isReady(task, blockedBy),
     blockedBy,

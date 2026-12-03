@@ -237,10 +237,9 @@ The task details list these under Timeline.
 ### Historic Records
 
 Before the tracker-only model, Toodo recorded the commits of each task branch and a
-snapshot of each merged pull request (size, reviews, merge time). Those rows stay in
-storage and still appear in reviews of past periods, read-only. New work records no
-commits or pull request snapshots, so reviews of new periods have no commit counts or
-changed lines.
+snapshot of each merged pull request (size, reviews, merge time). Schema version 71
+dropped those rows, so no review has commit counts or changed lines any more; only
+reviews saved before then still carry them.
 
 ### Sticky Notes
 

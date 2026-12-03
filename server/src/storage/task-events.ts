@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { isReady } from "../domain/dag.ts";
 import { taskId, workspaceId } from "../domain/model.ts";
-import type { TaskId, WorkspaceId } from "../domain/model.ts";
+import type { TaskId, TaskResolution, WorkspaceId } from "../domain/model.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import type { Storage } from "./storage.ts";
 import { allTasks, requireTask, withDependencyErrors } from "./task-query.ts";
@@ -23,11 +23,13 @@ export function minStatusCursor(a: StatusCursor, b: StatusCursor): StatusCursor 
   return { statusChange: Math.min(a.statusChange, b.statusChange), adoption: Math.min(a.adoption, b.adoption) };
 }
 
+/** Records a move of a task to `status`; a move to done records the resolution it ended with. */
 export function recordEvent(db: Database, event: {
   readonly task: TaskId; readonly status: TaskStatus; readonly at: number; readonly reason?: string | null;
+  readonly resolution?: TaskResolution;
 }): void {
-  db.run("INSERT INTO task_events (task_id, status, at, reason) VALUES (?1, ?2, ?3, ?4)",
-    [event.task, event.status, event.at, event.reason ?? null]);
+  db.run("INSERT INTO task_events (task_id, status, resolution, at, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+    [event.task, event.status, event.resolution ?? null, event.at, event.reason ?? null]);
   db.run("UPDATE tasks SET wait_until = NULL, wait_status = NULL WHERE id = ?1 AND wait_until IS NOT NULL",
     [event.task]);
 }

@@ -1,5 +1,5 @@
 import { expect, onTestFinished } from "bun:test";
-import type { CommitRecord, Task, TaskId, Workspace } from "../domain/model.ts";
+import type { Task, TaskId, Workspace } from "../domain/model.ts";
 import { StorageError } from "./errors.ts";
 import type { StorageFailure } from "./errors.ts";
 import { Storage } from "./storage.ts";
@@ -38,17 +38,6 @@ export function expectFailure(operation: () => unknown, failure: StorageFailure)
     return;
   }
   throw new Error(`Expected ${failure.kind}`);
-}
-
-export function commit(taskId: TaskId, sha: string, committedAt: number): CommitRecord {
-  return { taskId, sha, committedAt, author: "Author", message: `Commit ${sha}` };
-}
-
-export function seedCommits(storage: Storage, records: readonly CommitRecord[]): void {
-  for (const [position, record] of records.entries()) {
-    storage.db.run(`INSERT INTO commit_records (task_id, position, sha, message, author, committed_at)
-      VALUES (?, ?, ?, ?, ?, ?)`, [record.taskId, position, record.sha, record.message, record.author, record.committedAt]);
-  }
 }
 
 export function finish(storage: Storage, id: TaskId): void {
