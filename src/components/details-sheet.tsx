@@ -119,6 +119,7 @@ export function DetailsSheet({
         <IconButton
           size="sm"
           variant="ghost"
+          className="max-md:min-h-11 max-md:min-w-11"
           label={m.details.sheet.close}
           tooltip={m.details.sheet.closeTooltip}
           icon={<XIcon />}

@@ -739,8 +739,8 @@ export function EmptyState({
       <span aria-hidden className="mb-1 text-muted-foreground [&_svg]:size-6">
         {icon ?? <Inbox />}
       </span>
-      <p className="text-sm font-medium">{title}</p>
-      {hint && <p className="max-w-sm text-xs text-muted-foreground">{hint}</p>}
+      <p className="text-sm font-medium break-words-keep">{title}</p>
+      {hint && <p className="max-w-sm text-xs text-muted-foreground break-words-keep">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

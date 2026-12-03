@@ -345,7 +345,7 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread(1, 10), thread(2, 20), thread(3, null)] as never });
     renderApp();
 
-    expect(await screen.findByRole("button", { name: "2 threads need your answer" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Needs answer: 2 threads" })).toBeInTheDocument();
   });
 
   it("opens the phone menu as a modal drawer and returns focus when it closes", async () => {
