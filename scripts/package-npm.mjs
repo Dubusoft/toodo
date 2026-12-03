@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs, SEMVER } from './npm-args.mjs';
 
-const PLATFORMS = ['linux-x86_64', 'linux-aarch64', 'linux-x86_64-musl', 'linux-aarch64-musl', 'darwin-x86_64', 'darwin-aarch64'];
+const PLATFORMS = ['linux-x86_64', 'linux-aarch64', 'linux-x86_64-musl', 'linux-aarch64-musl', 'darwin-x86_64', 'darwin-aarch64', 'windows-x86_64'];
 const HOMEPAGE = 'https://github.com/Dubusoft/toodo';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const templateDir = path.resolve(here, '..', 'npm', 'toodo');
@@ -30,7 +30,9 @@ if (!SEMVER.test(args.version)) {
 
 const sha256 = {};
 for (const platform of PLATFORMS) {
-  const asset = `toodo-v${args.version}-${platform}.tar.gz`;
+  // The name assetName() in npm/toodo/lib/platform.js downloads; that file is CommonJS only
+  // once staged, so it cannot be imported from here.
+  const asset = `toodo-v${args.version}-${platform}.${platform.startsWith('windows-') ? 'zip' : 'tar.gz'}`;
   const file = path.join(path.resolve(args.assets), `${asset}.sha256`);
   if (!existsSync(file)) fail(`${file} not found; package every platform with scripts/package-release.sh first.`);
   const [digest, name] = readFileSync(file, 'utf8').trim().split(/\s+\*?/);
@@ -62,7 +64,7 @@ writeFileSync(
       scripts: { postinstall: 'node install.js' },
       files: ['bin', 'lib', 'install.js', 'checksums.json'],
       engines: { node: '>=18' },
-      os: ['darwin', 'linux'],
+      os: ['darwin', 'linux', 'win32'],
       cpu: ['x64', 'arm64'],
     },
     null,

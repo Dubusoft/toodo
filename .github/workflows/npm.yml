@@ -1,8 +1,8 @@
 name: npm
 
 # Builds the `toodo` binary of every platform with Bun (scripts/build-binary.sh), uploads
-# each as the release asset toodo-v<version>-<platform>.tar.gz with its .sha256
-# (scripts/package-release.sh) and scripts/install.sh as install.sh, then publishes
+# each as the release asset toodo-v<version>-<platform>.tar.gz (.zip for windows-x86_64) with
+# its .sha256 (scripts/package-release.sh) and scripts/install.sh as install.sh, then publishes
 # @dubusoft/toodo, the npm launcher that fetches the asset of its platform and checks it
 # against the SHA-256 it was published with (scripts/package-npm.mjs).
 #
@@ -111,10 +111,10 @@ jobs:
       fail-fast: true
       matrix:
         include:
-          # Bun cross-compiles the Linux binaries; the macOS ones are built on macOS, which
-          # signs them as Apple silicon requires.
+          # Bun cross-compiles the Linux and Windows binaries; the macOS ones are built on
+          # macOS, which signs them as Apple silicon requires.
           - runner: ubuntu-latest
-            platforms: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl
+            platforms: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl windows-x86_64
           - runner: macos-15
             platforms: darwin-x86_64 darwin-aarch64
     runs-on: ${{ matrix.runner }}
@@ -146,7 +146,9 @@ jobs:
         run: |
           for platform in $PLATFORMS; do
             scripts/build-binary.sh "$platform" "dist-bin/$platform"
-            scripts/package-release.sh "dist-bin/$platform/toodo" dist-web dist-release "$platform"
+            binary=dist-bin/$platform/toodo
+            [ "$platform" = windows-x86_64 ] && binary=$binary.exe
+            scripts/package-release.sh "$binary" dist-web dist-release "$platform"
           done
           ls -l dist-release
 
@@ -176,8 +178,17 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
           DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+          PLATFORMS: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl darwin-x86_64 darwin-aarch64 windows-x86_64
         run: |
           tag="v$VERSION"
+          # Every platform's asset and checksum must be here before any goes up.
+          for platform in $PLATFORMS; do
+            ext=tar.gz
+            [ "$platform" = windows-x86_64 ] && ext=zip
+            for file in "toodo-$tag-$platform.$ext" "toodo-$tag-$platform.$ext.sha256"; do
+              [ -f "dist-release/$file" ] || { echo "::error::the build left no $file"; exit 1; }
+            done
+          done
           cp scripts/install.sh dist-release/install.sh
           if ! gh release view "$tag" >/dev/null 2>&1; then
             if [ "$DIST_TAG" = latest ]; then
@@ -192,9 +203,9 @@ jobs:
             fi
           fi
           assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
-          # Each tarball goes before its checksum, and install.sh last: an installer only
+          # Each archive goes before its checksum, and install.sh last: an installer only
           # takes an asset that has both.
-          for file in dist-release/*.tar.gz dist-release/*.tar.gz.sha256 dist-release/install.sh; do
+          for file in dist-release/*.tar.gz dist-release/*.zip dist-release/*.tar.gz.sha256 dist-release/*.zip.sha256 dist-release/install.sh; do
             if grep -qxF "$(basename "$file")" <<<"$assets"; then
               echo "$(basename "$file") is already on $tag; skipping"
             else
