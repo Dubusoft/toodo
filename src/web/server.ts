@@ -25,6 +25,9 @@ const HOST_KEY = "toodo-relay-host";
 /** How long opening a session may take before the host counts as unreachable. */
 const CONNECT_TIMEOUT_MS = 15_000;
 
+/** How long a session must take to answer a ping when the app returns before it is replaced. */
+const RESUME_CHECK_MS = 5_000;
+
 /** The host id a link's `hash` names (`#host=<id>`, also after a pairing code: `#pair=<code>&host=<id>`), if any. */
 export function hostIn(hash: string): string | null {
   const id = new URLSearchParams(hash.replace(/^#/, "")).get("host");
@@ -70,7 +73,10 @@ function failure(error: unknown): TypeError {
  * The host `hostId` through `relay`: one session at a time, opened on the first request and again after it closed.
  * In the mobile shell the session closes when the app goes to the background, so the first request after it returns
  * opens a new one with a new handshake instead of waiting on a socket the OS may have cut (docs/relay.md: a reconnect
- * is a new session). A browser tab keeps its session while hidden: the browser does not cut it.
+ * is a new session). The OS can also cut a socket without a close reaching the app, such as the one a request opened
+ * while the app was in the background, so when the app returns its session must answer a ping within
+ * {@link RESUME_CHECK_MS}; one that does not is closed, failing what waits on it, and the next request opens a new one.
+ * A browser tab keeps its session while hidden: the browser does not cut it.
  * A request that cannot reach the host rejects with a TypeError; an aborted one with its signal's reason.
  */
 export function relayedServer(
@@ -78,9 +84,11 @@ export function relayedServer(
   hostId: string,
   connect: (options: ConnectOptions) => Promise<ClientSession> = connectSession,
   onPause: Platform["onPause"] = (cb) => (platform.kind === "capacitor" ? platform.onPause(cb) : () => undefined),
+  onResume: Platform["onResume"] = (cb) => (platform.kind === "capacitor" ? platform.onResume(cb) : () => undefined),
 ): Server {
   let session: Promise<ClientSession> | null = null;
   onPause(() => void session?.then((opened) => opened.close(), () => undefined));
+  onResume(() => void session?.then((opened) => opened.verify(RESUME_CHECK_MS), () => undefined));
   const open = (): Promise<ClientSession> => {
     if (session !== null) return session;
     const opening = new Promise<ClientSession>((resolve, reject) => {
