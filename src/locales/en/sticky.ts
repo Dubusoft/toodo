@@ -39,6 +39,6 @@ export const sticky = {
   discardNewQuestion: "Discard the note you wrote?",
   past: "Past notes",
   pastEmpty: "No past notes.",
-  earlier: "Show earlier notes",
+  loadingEarlier: "Loading earlier notes...",
   task: (id: number) => `#${id}`,
 };

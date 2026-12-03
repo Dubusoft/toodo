@@ -1,5 +1,5 @@
-import { Suspense, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { History, Pencil, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
+import { Suspense, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { Pencil, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -106,7 +106,7 @@ export function StickyNotes({
   );
 }
 
-/** The board: a form that posts a note, the open notes, and the past ones on request. */
+/** The board: a form that posts a note, the open notes, and below them the past ones, loaded as they scroll near. */
 function Board({
   onClose,
   onShowThread,
@@ -121,7 +121,7 @@ function Board({
   const notes = useStickyNotes();
   const workspaces = (useWorkspaces().data ?? []).filter((workspace) => workspace.archivedAt === null);
   const threads = useChatThreads({});
-  const [showPast, setShowPast] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
   const title = useId();
   const openNotes = notes.data ?? [];
 
@@ -145,48 +145,34 @@ function Board({
         <h2 id={title} className="text-sm font-semibold">
           {t.title}
         </h2>
-        <IconButton
-          variant="ghost"
-          size="sm"
-          className="ml-auto"
-          label={t.past}
-          icon={<History />}
-          aria-pressed={showPast}
-          onClick={() => setShowPast(!showPast)}
-        />
-        <IconButton variant="ghost" size="sm" label={t.close} icon={<X />} onClick={onClose} />
+        <IconButton variant="ghost" size="sm" className="ml-auto" label={t.close} icon={<X />} onClick={onClose} />
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3">
-        {showPast ? (
-          <PastNotes workspaces={workspaces} onShowTask={onShowTask} />
-        ) : (
-          <>
-            <p className="text-xs text-muted-foreground">{t.intro}</p>
-            <NoteForm label={t.post} workspaces={workspaces} />
-            {notes.isError && (
-              <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-                <p>{t.loadFailed(errorMessage(notes.error, m))}</p>
-                <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void notes.refetch()} />
-              </div>
-            )}
-            {notes.isPending && <p className="text-xs text-muted-foreground">{t.loading}</p>}
-            {notes.isSuccess && openNotes.length === 0 && <p className="text-xs text-muted-foreground">{t.empty}</p>}
-            {openNotes.length > 0 && (
-              <ul aria-label={t.notes} className="flex flex-col gap-2">
-                {openNotes.map((note) => (
-                  <OpenNote
-                    key={note.id}
-                    note={note}
-                    workspaces={workspaces}
-                    thread={threads.data?.find((thread) => thread.id === note.threadId)}
-                    onShowThread={onShowThread}
-                    onShowTask={onShowTask}
-                  />
-                ))}
-              </ul>
-            )}
-          </>
+      <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3">
+        <p className="text-xs text-muted-foreground">{t.intro}</p>
+        <NoteForm label={t.post} workspaces={workspaces} />
+        {notes.isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <p>{t.loadFailed(errorMessage(notes.error, m))}</p>
+            <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void notes.refetch()} />
+          </div>
         )}
+        {notes.isPending && <p className="text-xs text-muted-foreground">{t.loading}</p>}
+        {notes.isSuccess && openNotes.length === 0 && <p className="text-xs text-muted-foreground">{t.empty}</p>}
+        {openNotes.length > 0 && (
+          <ul aria-label={t.notes} className="flex flex-col gap-2">
+            {openNotes.map((note) => (
+              <OpenNote
+                key={note.id}
+                note={note}
+                workspaces={workspaces}
+                thread={threads.data?.find((thread) => thread.id === note.threadId)}
+                onShowThread={onShowThread}
+                onShowTask={onShowTask}
+              />
+            ))}
+          </ul>
+        )}
+        <PastNotes workspaces={workspaces} scroller={scroller} onShowTask={onShowTask} />
       </div>
     </section>
   );
@@ -484,15 +470,48 @@ function NoteForm({
   );
 }
 
-/** The registered and dismissed notes, the latest first, with the tasks each became. */
-function PastNotes({ workspaces, onShowTask }: { workspaces: Workspace[]; onShowTask: (id: TaskId) => void }) {
+/** How far below the board's visible end the next page of past notes starts loading. */
+const pastPrefetchMargin = "0px 0px 400px 0px";
+
+/**
+ * The registered and dismissed notes, the latest first, with the tasks each became, set apart
+ * below the open ones. The next page loads once the end of the list comes within
+ * `pastPrefetchMargin` of the board's visible end (`scroller`), before the owner reaches it.
+ */
+function PastNotes({
+  workspaces,
+  scroller,
+  onShowTask,
+}: {
+  workspaces: Workspace[];
+  scroller: RefObject<HTMLDivElement | null>;
+  onShowTask: (id: TaskId) => void;
+}) {
   const m = useMessages();
   const t = m.sticky;
   const closed = useClosedStickyNotes(true);
   const notes = closed.data?.pages.flat() ?? [];
+  const pages = closed.data?.pages.length ?? 0;
+  const end = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = closed;
+  const watching = hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
+
+  // Watched again after each page, so an end still within reach loads the next one too.
+  useEffect(() => {
+    const element = end.current;
+    if (!watching || element === null) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
+      },
+      { root: scroller.current, rootMargin: pastPrefetchMargin },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [watching, pages, fetchNextPage, scroller]);
 
   return (
-    <section aria-label={t.past} className="flex flex-col gap-2">
+    <section aria-label={t.past} className="mt-2 flex flex-col gap-2 border-t pt-4">
       <h3 className="text-xs font-medium text-muted-foreground">{t.past}</h3>
       {closed.isError && (
         <p role="alert" className="text-xs text-destructive">
@@ -518,15 +537,17 @@ function PastNotes({ workspaces, onShowTask }: { workspaces: Workspace[]; onShow
           ))}
         </ul>
       )}
-      {closed.hasNextPage && (
-        <Button
-          size="sm"
-          variant="secondary"
-          className="self-center"
-          label={t.earlier}
-          isDisabled={closed.isFetchingNextPage}
-          onClick={() => void closed.fetchNextPage()}
-        />
+      {watching && <div ref={end} aria-hidden className="h-px" />}
+      {isFetchingNextPage && (
+        <p role="status" className="text-center text-xs text-muted-foreground">
+          {t.loadingEarlier}
+        </p>
+      )}
+      {isFetchNextPageError && (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-2 text-xs text-destructive">
+          <p>{t.loadFailed(errorMessage(closed.error, m))}</p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void fetchNextPage()} />
+        </div>
       )}
     </section>
   );

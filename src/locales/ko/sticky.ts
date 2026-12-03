@@ -40,5 +40,5 @@ export const sticky: Partial<Messages["sticky"]> = {
   discardNewQuestion: "작성한 메모를 버릴까요?",
   past: "지난 메모",
   pastEmpty: "지난 메모가 없습니다.",
-  earlier: "이전 메모 더 보기",
+  loadingEarlier: "이전 메모를 불러오는 중...",
 };
