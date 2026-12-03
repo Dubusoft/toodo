@@ -326,6 +326,8 @@ export const MIGRATIONS: readonly string[] = [
         INSERT INTO task_search (rowid, title, description, notes, branch, pull_request)
             SELECT * FROM task_search_source WHERE id = OLD.task_id;
     END;`,
+  // 73: the chat thread list counts unread messages and finds each thread's latest message by thread.
+  "CREATE INDEX chat_messages_thread ON chat_messages (thread_id, id)",
 ];
 
 /** The schema version this server reads and writes. */

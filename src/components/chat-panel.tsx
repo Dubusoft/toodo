@@ -1,5 +1,6 @@
 import {
   createContext,
+  memo,
   Suspense,
   useDeferredValue,
   useEffect,
@@ -520,6 +521,83 @@ function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRef: Ref<
 }
 
 /**
+ * One message. It is memoized, so a render of the conversation that changes nothing of this message,
+ * such as a keystroke in the draft or a new message after it, does not render it, nor parse its Markdown, again.
+ * `growReply` is given to the reply alone, so the other messages' props stay the same.
+ */
+const ConversationMessage = memo(function ConversationMessage({
+  message,
+  agent,
+  growReply,
+  onShowTask,
+}: {
+  message: ChatMessage;
+  agent: ChatAgent;
+  growReply?: Ref<HTMLDivElement>;
+  onShowTask?: (id: TaskId) => void;
+}) {
+  const m = useMessages();
+  switch (message.author) {
+    case "system":
+      return (
+        <ChatSystemMessage>
+          <PlainTaskText text={message.body} onShowTask={onShowTask} />
+        </ChatSystemMessage>
+      );
+    case "agent":
+      return (
+        <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
+          <Bubbles
+            content={
+              (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+                <>
+                  {!photosAlone(message) && (
+                    <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
+                      <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
+                    </Suspense>
+                  )}
+                  <Actions message={message} />
+                </>
+              )
+            }
+            attachments={message.attachments}
+            metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}
+            firstRef={growReply}
+          />
+        </Message>
+      );
+    case "user": {
+      const { status, note } = receipt(message, m);
+      return (
+        <Message sender="user">
+          <Bubbles
+            content={
+              message.choiceOf !== null ? (
+                <span className="whitespace-pre-wrap break-words-keep">
+                  {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
+                </span>
+              ) : message.body === "" || photosAlone(message) ? null : (
+                <span className="whitespace-pre-wrap break-words-keep">
+                  <PlainTaskText text={message.body} onShowTask={onShowTask} />
+                </span>
+              )
+            }
+            attachments={message.attachments}
+            metadata={
+              <ChatMessageMetadata
+                timestamp={<Time at={message.at} />}
+                status={status}
+                footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
+              />
+            }
+          />
+        </Message>
+      );
+    }
+  }
+});
+
+/**
  * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
  * With `onShowTask`, the task numbers in their text link to their tasks.
  */
@@ -536,67 +614,15 @@ function Messages({
   growReply: Ref<HTMLDivElement>;
   onShowTask?: (id: TaskId) => void;
 }) {
-  const m = useMessages();
-  return messages.map((message) => {
-    switch (message.author) {
-      case "system":
-        return (
-          <ChatSystemMessage key={message.id}>
-            <PlainTaskText text={message.body} onShowTask={onShowTask} />
-          </ChatSystemMessage>
-        );
-      case "agent":
-        return (
-          <Message key={message.id} sender="assistant" avatar={<AgentAvatar agent={agent} />}>
-            <Bubbles
-              content={
-                (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
-                  <>
-                    {!photosAlone(message) && (
-                      <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
-                        <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
-                      </Suspense>
-                    )}
-                    <Actions message={message} />
-                  </>
-                )
-              }
-              attachments={message.attachments}
-              metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}
-              firstRef={message.id === reply ? growReply : undefined}
-            />
-          </Message>
-        );
-      case "user": {
-        const { status, note } = receipt(message, m);
-        return (
-          <Message key={message.id} sender="user">
-            <Bubbles
-              content={
-                message.choiceOf !== null ? (
-                  <span className="whitespace-pre-wrap break-words-keep">
-                    {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
-                  </span>
-                ) : message.body === "" || photosAlone(message) ? null : (
-                  <span className="whitespace-pre-wrap break-words-keep">
-                    <PlainTaskText text={message.body} onShowTask={onShowTask} />
-                  </span>
-                )
-              }
-              attachments={message.attachments}
-              metadata={
-                <ChatMessageMetadata
-                  timestamp={<Time at={message.at} />}
-                  status={status}
-                  footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
-                />
-              }
-            />
-          </Message>
-        );
-      }
-    }
-  });
+  return messages.map((message) => (
+    <ConversationMessage
+      key={message.id}
+      message={message}
+      agent={agent}
+      growReply={message.id === reply ? growReply : undefined}
+      onShowTask={onShowTask}
+    />
+  ));
 }
 
 /**
@@ -908,7 +934,7 @@ export function Conversation({
   useEffect(() => {
     if (focused) input.current?.focus();
   }, []);
-  const messages = chat.data === undefined ? [] : chatMessages(chat.data);
+  const messages = useMemo(() => (chat.data === undefined ? [] : chatMessages(chat.data)), [chat.data]);
   const storedClientIds = new Set(messages.map((message) => message.clientId));
   const outgoing = outbox.filter((message) => samePlace(message.place, place) && !storedClientIds.has(message.clientId));
   const latest = chat.data?.pages[0];
