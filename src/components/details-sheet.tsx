@@ -5,7 +5,6 @@ import { ErrorBoundary } from "@/components/error-boundary";
 import { IconButton } from "@/components/button";
 import { ResizeHandle } from "@/components/resize-handle";
 import { bringToFront } from "@/lib/front-panel";
-import { useSwipeClose } from "@/lib/swipe-close";
 import { cn } from "@/lib/utils";
 
 /** Matches an open task details sheet. */
@@ -13,16 +12,17 @@ export const detailsSheet = "[data-details-sheet]";
 
 /**
  * The frame of a task details sheet. From `md` up, a panel floating over the window's right side,
- * `width` wide. Below it, a bottom sheet sized to its content up to 90% of the screen, with a
- * grabber: dragging the grabber or the header down closes it.
+ * `width` wide. Below it, a page of its own filling the screen inside its safe-area insets, as the
+ * chat is there.
  *
  * From `md` up it keeps its place and width with the chat open, and the chat popup floats over it
  * like a sticky note (see `src/index.css`): opening leaves the chat on top, even when the sheet takes
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
- * A lane working on the task floats in a panel of its own left of the sheet, layered with it
- * (`TaskLaneDialog` in `lane-view.tsx`); on a phone a button in the sheet opens it over the sheet.
+ * A lane working on the task shows with it (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
+ * panel of its own left of the sheet, layered with it, and below `lg` in a Lane tab beside the
+ * Task tab in the sheet.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.
@@ -55,7 +55,6 @@ export function DetailsSheet({
   const opening = useRef(false);
   const restore = useRef(returnFocus);
   restore.current = returnFocus;
-  const drag = useSwipeClose(onClose);
 
   useLayoutEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -89,8 +88,6 @@ export function DetailsSheet({
   // Closed, it leaves the chat on top again.
   useLayoutEffect(() => () => bringToFront("chat"), []);
 
-  const dragHandlers = drag.handlers;
-
   return (
     <aside
       ref={(element) => {
@@ -103,31 +100,19 @@ export function DetailsSheet({
       }}
       aria-label={title ?? m.details.sheet.title}
       data-details-sheet=""
-      data-dragging={drag.dragging ? "" : undefined}
       onPointerDown={() => bringToFront("details")}
       onFocus={() => {
         if (!opening.current) bringToFront("details");
       }}
       className={cn(
         "fixed z-40 flex flex-col overflow-hidden border bg-card shadow-xl",
-        "max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[90dvh] max-md:rounded-t-2xl max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)] max-md:transition-transform max-md:data-dragging:transition-none motion-reduce:transition-none",
+        "max-md:inset-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
         "md:inset-y-4 md:right-4 md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
       )}
-      style={
-        {
-          "--sheet-width": width,
-          transform: drag.offset === 0 ? undefined : `translateY(${drag.offset}px)`,
-        } as CSSProperties
-      }
+      style={{ "--sheet-width": width } as CSSProperties}
     >
       <ResizeHandle label={m.details.sheet.resize} width="details-width" />
-      <div className="flex shrink-0 justify-center pt-2 pb-1 md:hidden touch-none" {...dragHandlers}>
-        <span data-grabber aria-hidden className="h-1 w-9 rounded-full bg-muted-foreground/40" />
-      </div>
-      <div
-        className="flex shrink-0 items-center justify-between border-b px-4 py-2 max-md:touch-none max-md:pt-0"
-        {...dragHandlers}
-      >
+      <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
         <h3 ref={heading} tabIndex={-1} className="text-xs font-medium text-muted-foreground outline-none">
           {title ?? m.details.sheet.title}
         </h3>

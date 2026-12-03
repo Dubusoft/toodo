@@ -35,7 +35,7 @@ import {
   type TaskContext,
 } from "@/components/task-common";
 import { TaskRow } from "@/components/task-row";
-import { TaskLaneDialog } from "@/components/lane-view";
+import { TaskWithLane } from "@/components/lane-view";
 import { WorkspaceDetails } from "@/components/workspace-settings";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
@@ -407,16 +407,16 @@ export function TaskList({
               {detailsOpen && (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.tasks.loadingDetails}</p>}>
                   <TaskDetailsSheet onClose={() => setDetailId(null)}>
-                    <TaskLaneDialog key={`lane-${detailId}`} task={detailId} />
-                    <TaskRow
-                      key={detailId}
-                      task={context.byId.get(detailId)!}
-                      tasks={allTasks.data}
-                      context={context}
-                      showWorkspace
-                      detailed
-                      navigation={{ open: setDetailId, canOpen: (id) => context.byId.has(id) }}
-                    />
+                    <TaskWithLane key={detailId} task={detailId}>
+                      <TaskRow
+                        task={context.byId.get(detailId)!}
+                        tasks={allTasks.data}
+                        context={context}
+                        showWorkspace
+                        detailed
+                        navigation={{ open: setDetailId, canOpen: (id) => context.byId.has(id) }}
+                      />
+                    </TaskWithLane>
                   </TaskDetailsSheet>
                 </Suspense>
               )}
@@ -443,10 +443,8 @@ export function TaskList({
                   onTaskShown={() => onTaskShown?.()}
                   onNearPast={allTasks.isFetchingNextPage || allTasks.isFetchNextPageError ? undefined : loadOlder}
                   renderDetail={(selected, navigation) => (
-                    <>
-                      <TaskLaneDialog key={`lane-${selected.id}`} task={selected.id} />
+                    <TaskWithLane key={selected.id} task={selected.id}>
                       <TaskRow
-                        key={selected.id}
                         task={selected}
                         tasks={allTasks.data ?? []}
                         context={context}
@@ -454,7 +452,7 @@ export function TaskList({
                         detailed
                         navigation={navigation}
                       />
-                    </>
+                    </TaskWithLane>
                   )}
                 />
               </Suspense>

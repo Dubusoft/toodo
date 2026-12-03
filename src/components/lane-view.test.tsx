@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LoneLane, TaskLaneDialog } from "@/components/lane-view";
+import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import type { TaskId } from "@/lib/bindings";
+import { belowLg } from "@/lib/narrow";
 import type { SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
 function streamOf(snapshot: SupervisorStatusSnapshot): Response {
@@ -52,10 +53,20 @@ function followStatusRecordingPaths(screen?: SupervisorScreen): string[] {
 function Details({ task }: { task: number }) {
   return (
     <ul>
-      <TaskLaneDialog task={task as TaskId} />
-      <li>task details</li>
+      <TaskWithLane task={task as TaskId}>
+        <li>task details</li>
+      </TaskWithLane>
     </ul>
   );
+}
+
+/** Lays the window out below `lg`, where a working lane shows in a tab of the task's details. */
+function narrowWindow() {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query === belowLg,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
 }
 
 afterEach(() => {
@@ -63,7 +74,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe("TaskLaneDialog", () => {
+describe("TaskWithLane", () => {
   it("shows nothing beside a task no lane works on, following the status without watching", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     const paths = followStatusRecordingPaths();
@@ -79,8 +90,12 @@ describe("TaskLaneDialog", () => {
     followStatusRecordingPaths();
     render(
       <ul>
-        <TaskLaneDialog task={9 as TaskId} />
-        <TaskLaneDialog task={7 as TaskId} />
+        <TaskWithLane task={9 as TaskId}>
+          <li>task 9 details</li>
+        </TaskWithLane>
+        <TaskWithLane task={7 as TaskId}>
+          <li>task 7 details</li>
+        </TaskWithLane>
       </ul>,
     );
     // Task 7's working lane shows once the snapshot is in, by when task 9's closed lane has been seen.
@@ -88,6 +103,8 @@ describe("TaskLaneDialog", () => {
     expect(screen.getAllByRole("complementary")).toHaveLength(1);
     expect(screen.queryByRole("complementary", { name: "Lane ap-9-1" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.getByText("task 9 details")).toBeVisible();
+    expect(screen.getByText("task 7 details")).toBeVisible();
   });
 
   it("floats the working lane beside the task, watching the status until it is closed", async () => {
@@ -112,28 +129,57 @@ describe("TaskLaneDialog", () => {
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status?watch=0"));
   });
 
-  it("on a phone opens the working lane from a button in the details, over them", async () => {
+  it("below lg opens on the Task tab and shows the working lane in a Lane tab, watching only while it shows", async () => {
     localStorage.setItem("toodo-server-token", "secret");
-    vi.stubGlobal("matchMedia", (query: string) => ({
-      matches: query === "(max-width: 63.99rem)",
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }));
+    narrowWindow();
     const paths = followStatusRecordingPaths();
     render(<Details task={7} />);
-    const open = await screen.findByRole("button", { name: "Lane working - view" });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    const laneTab = await screen.findByRole("tab", { name: "Lane" });
+    const taskTab = screen.getByRole("tab", { name: "Task" });
+    expect(taskTab).toHaveAttribute("aria-selected", "true");
+    const details = screen.getByText("task details");
+    expect(screen.getByRole("tabpanel", { name: "Task" })).toContainElement(details);
+    expect(details).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
     expect(paths).toEqual(["/api/supervisor/status?watch=0"]);
 
-    fireEvent.click(open);
-    const sheet = screen.getByRole("dialog", { name: "Lane ap-7-1" });
-    expect(within(sheet).getByRole("region", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    fireEvent.click(laneTab);
+    expect(laneTab).toHaveAttribute("aria-selected", "true");
+    const lane = within(screen.getByRole("tabpanel", { name: "Lane" })).getByRole("region", { name: "Lane ap-7-1" });
+    expect(within(lane).getByText("writing the view")).toBeInTheDocument();
+    expect(await within(lane).findByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
+    // The task stays mounted behind the Lane tab, so an edit in progress survives a look at the lane.
+    expect(details).toBeInTheDocument();
+    expect(details).not.toBeVisible();
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status"));
 
-    fireEvent.click(within(sheet).getByRole("button", { name: "Close lane" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Lane working - view" })).toBeInTheDocument();
+    fireEvent.click(taskTab);
+    expect(screen.getByText("task details")).toBe(details);
+    expect(details).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Lane ap-7-1" })).not.toBeInTheDocument();
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status?watch=0"));
+  });
+
+  it("below lg shows a task whose lane is closed without tabs", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    narrowWindow();
+    followStatusRecordingPaths();
+    render(
+      <ul>
+        <TaskWithLane task={9 as TaskId}>
+          <li>task 9 details</li>
+        </TaskWithLane>
+        <TaskWithLane task={7 as TaskId}>
+          <li>task 7 details</li>
+        </TaskWithLane>
+      </ul>,
+    );
+    // Task 7's tabs show once the snapshot is in, by when task 9's closed lane has been seen.
+    await screen.findByRole("tablist");
+    expect(screen.getAllByRole("tablist")).toHaveLength(1);
+    expect(screen.getByRole("tabpanel", { name: "Task" })).toHaveTextContent("task 7 details");
+    expect(screen.getByText("task 9 details")).toBeVisible();
   });
 });
 

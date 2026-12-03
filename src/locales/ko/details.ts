@@ -159,7 +159,8 @@ export const details: Partial<Messages["details"]> = {
   lane: {
     label: (key) => `레인 ${key}`,
     close: "레인 닫기",
-    workingView: "레인 작업 중 - 보기",
+    taskTab: "태스크",
+    laneTab: "레인",
     machine: "머신",
     model: "모델",
     opened: "시작",
