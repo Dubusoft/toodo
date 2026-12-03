@@ -121,10 +121,12 @@ const selection = (lines: readonly string[]): ScreenQuestion | null => {
  * Whether `q` is omo's `external_directory` permission prompt with "Allow once" selected. omo raises it even under
  * `full-access` and against every `--permission` rule for a path whose metadata the lane sandbox hides (EPERM): it
  * cannot resolve the path, so it asks. Answering "Allow once" lets the call run into the sandbox, which refuses it
- * with an error the agent reads; "Deny" and cancel abort the agent's whole turn instead.
+ * with an error the agent reads; "Deny" and cancel abort the agent's whole turn instead. A subagent's prompt (a task
+ * child or workflow node) reaches the lane's pane through omo's task relay, which puts `<label>: ` (the child's name,
+ * summary, description or id) before its title.
  */
 export const sandboxOutsidePrompt = (q: ScreenQuestion): boolean =>
-  /^Permission required: external_directory\b/.test(q.question) && q.selected !== undefined && q.options[q.selected] === "Allow once";
+  /^(?:.*?: )?Permission required: external_directory\b/.test(q.question) && q.selected !== undefined && q.options[q.selected] === "Allow once";
 
 /** The prompt waiting at the bottom of `screen` (a question or a selection list), or null when there is none. */
 export const screenQuestion = (screen: string): ScreenQuestion | null => {
