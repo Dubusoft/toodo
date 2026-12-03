@@ -58,9 +58,12 @@ const question: ChatThread = {
   stickyNoteId: 3,
 };
 
-/** Renders the button with the board open on `notes`, and the callbacks it reports to. */
-function renderBoard(notes: StickyNote[], open = true) {
-  mocked.listStickyNotes.mockImplementation((filter) => Promise.resolve(ok(filter.open ? notes : [])));
+/** Renders the button with the board open on `notes`, and the past notes `closed` answers for
+ * each page, and the callbacks it reports to. */
+function renderBoard(notes: StickyNote[], open = true, closed: (before: number | null) => StickyNote[] = () => []) {
+  mocked.listStickyNotes.mockImplementation((filter) =>
+    Promise.resolve(ok(filter.open ? notes : closed(filter.before ?? null))),
+  );
   const onOpenChange = vi.fn();
   const onShowThread = vi.fn();
   const onShowTask = vi.fn();
@@ -204,6 +207,71 @@ describe("StickyNotes", () => {
     const [posted] = mocked.createStickyNote.mock.calls[0];
     expect(posted).toEqual({ workspaceId: null, body: "Write release notes", clientId: expect.any(String), autopilot: true });
     await waitFor(() => expect(field).toHaveValue(""));
+  });
+
+  it("lists the past notes below the open ones and loads earlier ones as the board scrolls near their end", async () => {
+    type Watch = { callback: IntersectionObserverCallback; options?: IntersectionObserverInit; live: boolean };
+    const watches: Watch[] = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        readonly watch: Watch;
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          this.watch = { callback, options, live: true };
+          watches.push(this.watch);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {
+          this.watch.live = false;
+        }
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    try {
+      const past = (id: number) => note(id, `Past note ${id}`, { status: "dismissed", closedAt: 1 });
+      const pages = new Map<number | null, StickyNote[]>([
+        [null, [past(20), past(19)]],
+        [19, [past(18), past(17)]],
+        [17, []],
+      ]);
+      renderBoard([note(1, "Fix the login page")], true, (before) => pages.get(before) ?? []);
+
+      const list = await screen.findByRole("list", { name: "Past notes" });
+      const open = screen.getByRole("list", { name: "Open notes" });
+      expect(open.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Past notes" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Show earlier notes" })).not.toBeInTheDocument();
+
+      // The end of the list comes into reach of the board's scroll area, ahead of its visible end.
+      const reachEnd = async () => {
+        const watch = await waitFor(() => {
+          const live = watches.filter((candidate) => candidate.live);
+          expect(live).toHaveLength(1);
+          return live[0];
+        });
+        expect(watch.options?.root).toBeInstanceOf(HTMLElement);
+        expect(watch.options?.rootMargin).toBe("0px 0px 400px 0px");
+        watch.callback([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      };
+      await reachEnd();
+      await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(4));
+      await reachEnd();
+      await waitFor(() => expect(watches.filter((watch) => watch.live)).toHaveLength(0));
+
+      expect(within(list).getAllByRole("listitem").map((item) => item.getAttribute("aria-label"))).toEqual([
+        "Note #20",
+        "Note #19",
+        "Note #18",
+        "Note #17",
+      ]);
+      const requested = mocked.listStickyNotes.mock.calls.filter(([filter]) => !filter.open).map(([filter]) => filter.before);
+      expect(requested).toEqual([null, 19, 17]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("opens the thread the lead asks about a note in", async () => {

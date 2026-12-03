@@ -74,8 +74,7 @@ test("posts a note from the board, then edits and removes it while it waits for 
     { body: "Add a dark theme everywhere", status: "dismissed" },
   ]);
 
-  await board.getByRole("button", { name: "Past notes" }).click();
-  await expect(board.getByRole("listitem", { name }).getByText("Dismissed")).toBeVisible();
+  await expect(board.getByRole("list", { name: "Past notes" }).getByRole("listitem", { name }).getByText("Dismissed")).toBeVisible();
 });
 
 test("hands the edit of a note the lead has to the lead as a new note, and removes one the lead has", async ({ app, server }) => {
@@ -84,7 +83,8 @@ test("hands the edit of a note the lead has to the lead as a new note, and remov
 
   await app.getByRole("button", { name: /^Open sticky notes/ }).click();
   const board = app.getByRole("dialog", { name: "Sticky notes" });
-  const taken = board.getByRole("listitem", { name: `Note #${note.id}` });
+  const openNotes = board.getByRole("list", { name: "Open notes" });
+  const taken = openNotes.getByRole("listitem", { name: `Note #${note.id}` });
   await expect(taken).toContainText("Delivered");
   await taken.getByRole("button", { name: `Edit Note #${note.id}` }).click();
   const edit = taken.getByRole("form", { name: `Edit Note #${note.id}` });
@@ -93,7 +93,7 @@ test("hands the edit of a note the lead has to the lead as a new note, and remov
   await edit.getByRole("button", { name: "Save" }).click();
 
   await expect(taken).toHaveCount(0);
-  const replacement = board.getByRole("listitem", { name: /^Note #\d+$/ });
+  const replacement = openNotes.getByRole("listitem", { name: /^Note #\d+$/ });
   await expect(replacement).toContainText("Make the CSV export faster");
   await expect(replacement).toContainText("Waiting");
   const [closed] = await server.rpc<StickyNote[]>("list_sticky_notes", { filter: { open: false } });
