@@ -5,7 +5,7 @@ import { basename, join, resolve } from "node:path";
 
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { claimGate } from "./ci-follow.ts";
-import type { DoriConfig } from "./config.ts";
+import { type DoriConfig, laneModel } from "./config.ts";
 import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
 import { ghJson } from "./gh-json.ts";
 import type { OpenPull } from "./github-events.ts";
@@ -551,7 +551,7 @@ export class ReviewGate {
     const job: ReviewJob = {
       jobId: `rv-${repoName(s.repo)}-${s.prNumber}-${short(s.headSha)}-${io.randomHex(3)}`,
       snapshot: s, authorLaneKey: lane.key, reviewerLaneKey, round, diffSha256: sha256(""),
-      authorModel: { id: lane.model || this.deps.config.defaultModel }, tokenHash: sha256(token), createdAt: now,
+      authorModel: { id: laneModel(this.deps.config, lane.model) }, tokenHash: sha256(token), createdAt: now,
       ...(answer ? { responseSha256: answer.sha256, previousJobId: answer.prior.job.jobId } : {}),
     };
     // The diff is read before the job is recorded, so its digest is part of the job.

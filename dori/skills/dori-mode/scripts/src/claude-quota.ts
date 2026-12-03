@@ -1,8 +1,11 @@
 import { tmpdir } from "node:os";
 
+import type { DoriConfig } from "./config.ts";
 import { displayTime } from "./display-time.ts";
 import type { SupervisorQuotaAccount, SupervisorQuotaWindow } from "../../../../../src/lib/supervisor-status.ts";
 import { cacheNoteLines, providerName, type QuotaCacheNote } from "./quota-presentation.ts";
+import { autopilotQuotaProviders, autopilotQuotaProviderText, QUOTA_PROVIDER_OF, quotaProvidersFor, type AutopilotQuotaProviders } from "./quota-providers.ts";
+export { autopilotQuotaProviders, autopilotQuotaProviderText, QUOTA_PROVIDER_IDS, quotaProvidersFor, type AutopilotQuotaProviders } from "./quota-providers.ts";
 
 /** One account's quota read (see quotaResultsOf). */
 export type QuotaResult = {
@@ -28,21 +31,6 @@ export type ClaudeAccount = { readonly name: string; readonly fiveHour?: ClaudeW
 export type ClaudeUsage = { readonly at: number; readonly accounts: readonly ClaudeAccount[] };
 
 const CLAUDE_PROVIDERS: ReadonlySet<string> = new Set(["anthropic", "claude-sdk-oauth"]);
-
-/** The quota provider id of each omo provider id. */
-const QUOTA_PROVIDER_OF: Readonly<Record<string, string>> = {
-  "anthropic-subscription": "claude-sdk-oauth", "claude-sdk-oauth": "claude-sdk-oauth", anthropic: "anthropic",
-  "chatgpt-subscription": "openai-codex", "openai-codex": "openai-codex",
-};
-
-/**
- * The quota provider that serves `model` ("anthropic-subscription/claude-opus-5-5"): one id, or none when the
- * model names no provider or no quota is read for it.
- */
-export const quotaProvidersFor = (model: string): ReadonlySet<string> => {
-  const provider = model.includes("/") ? QUOTA_PROVIDER_OF[model.slice(0, model.indexOf("/"))] : undefined;
-  return new Set(provider ? [provider] : []);
-};
 
 const windowOf = (w: NonNullable<QuotaResult["windows"]>[number]): ClaudeWindow => {
   const usedPct = Math.round(Math.min(100, Math.max(0, 100 - (Number.isFinite(w.remainingPercent) ? w.remainingPercent : 0))));

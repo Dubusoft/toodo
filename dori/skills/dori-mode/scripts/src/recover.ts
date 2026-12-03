@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Database, SQLiteError } from "bun:sqlite";
 
-import { fillHook } from "./config.ts";
+import { fillHook, laneModel } from "./config.ts";
 import { laneOutcomeEventId } from "./autopilot.ts";
 import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
@@ -201,7 +201,7 @@ const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, sess
   const cwd = lane.machine ? lane.remoteCwd : runnerChosen ? undefined : lane.cwd;
   const launched = await launchLane(deps, {
     key: lane.key, title: lane.title, brief: lane.brief, done: lane.done, thread: lane.thread,
-    model: lane.model ?? deps.config.defaultModel,
+    model: laneModel(deps.config, lane.model),
     ...(lane.mode ? { mode: lane.mode } : {}),
     ...(cwd ? { cwd } : {}), ...(lane.machine ? { machine: lane.machine } : {}),
     ...(lane.sandbox ? { sandbox: true as const } : {}),
@@ -267,7 +267,7 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
       if (!agentGoneFrom(deps, lane, old, live)) return [];
       reason = "agent-gone";
     } else {
-    const expected = lane.model ?? deps.config.defaultModel;
+    const expected = laneModel(deps.config, lane.model);
     // argv without a model (a restored session) still runs the expected model when its status bar shows it.
     const model = live.model ?? (barShowsModel(await view.screen({ ...lane, pane: old.pane_id }, SWEEP_SCREEN_LINES), expected) ? expected : undefined);
     if (model && sameModel(model, expected)) {

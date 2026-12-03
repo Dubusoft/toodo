@@ -7,7 +7,7 @@ import {
   LAUNCH_ACTION, laneKeyOf, ledgerRows, ledgerState, pendingReservations, type QuotaAccount, quotaAccountText, quotaSplit,
   type QuotaSummary, REARM_ACTION, rearmedThrough, type ToodoTask,
 } from "./autopilot.ts";
-import { type ClaudeSkip, type ClaudeUsage, quotaProvidersFor, readUsage } from "./claude-quota.ts";
+import { autopilotQuotaProviders, type ClaudeSkip, type ClaudeUsage, readUsage } from "./claude-quota.ts";
 import { sharedQuotaLookup } from "./quota-cache.ts";
 import { ageText, type QuotaCacheNote } from "./quota-presentation.ts";
 import type { FlowDeps } from "./done-flow.ts";
@@ -179,7 +179,7 @@ export const liveJudgeDeps = (flow: Pick<FlowDeps, "ops" | "config" | "registry"
   openLanes: async () => new Set((await flow.registry.open()).map((l) => l.key)),
   laneTasks: async () => new Map((await flow.registry.open()).flatMap((l) => l.task === undefined ? [] : [[l.key, l.task] as const])),
   quota: () => within(PROBE_MS, async () => {
-    const read = await readUsage(sharedQuotaLookup(flow.config), flow.clock.now(), AbortSignal.timeout(PROBE_MS), quotaProvidersFor(flow.config.defaultModel));
+    const read = await readUsage(sharedQuotaLookup(flow.config), flow.clock.now(), AbortSignal.timeout(PROBE_MS), autopilotQuotaProviders(flow.config).providers);
     return quotaSummary(read.usage, read.skipped, read.cache, flow.clock.now());
   }, () => ({ readable: false })),
   hosts: async (tasks) => {

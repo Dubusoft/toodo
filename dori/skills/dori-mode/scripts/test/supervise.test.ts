@@ -9,6 +9,7 @@ import { eventPriority, LEAD_SKILL, RetryingDelivery, Supervisor } from "../src/
 import { leadPermissionArgs, plainShell, UNCONFIRMED_LIMIT } from "../src/lead-process.ts";
 import { SOFT_RELEASE_GRACE_MS, SOFT_SESSION_SETTLE_MS } from "../src/lead-soft-restart.ts";
 import { acquireSupervisor } from "../src/supervise-loop.ts";
+import { applyConfigPatch, configReloader } from "../src/config-watch.ts";
 import { childWork } from "../src/supervise-lead-lifecycle.ts";
 import { BUILT_IN } from "../src/tunables.ts";
 import { Waits } from "../src/waits.ts";
@@ -301,10 +302,12 @@ test.each(["working", "blocked", "unknown"])("a forced restart waits for a %s le
   expect(pendingLeadRestart(f.state.dir)).toBeUndefined();
 });
 
-test("a forced restart captures edited config and preserves a newer request arriving at startup", async () => {
+test("a bare forced restart takes the supervisor's reloaded config and preserves a newer request arriving at startup", async () => {
   const f = fixture();
   const supervisor = new Supervisor(f.deps);
-  requestLeadRestart({ ...f.deps.config, leadModel: "edited/model", leadThinking: "medium" }, f.clock.now());
+  // config.json was edited and reloaded: a request without --model or --thinking restarts on the live config.
+  Object.assign(f.deps.config, { leadModel: "edited/model", leadThinking: "medium" });
+  requestLeadRestart(f.deps.config, f.clock.now());
   f.onWait(async () => {
     f.onWait(async () => {});
     requestLeadRestart(f.deps.config, f.clock.now(), "newer/model", "high");
@@ -881,6 +884,86 @@ test("a bare lead-restart model is stored with the configured provider", () => {
   const config = { ...defaultConfig(state.dir), leadModel: "anthropic-subscription/claude-opus-5-5" };
   expect(requestLeadRestart(config, 1, "claude-opus-5-6", "low").models).toEqual([{ model: "anthropic-subscription/claude-opus-5-6", thinking: "low" }]);
   expect(requestLeadRestart(config, 2, "openai/gpt-6").models).toEqual([{ model: "openai/gpt-6" }]);
+});
+
+test("a lead-restart request is explicit only when it names a model or thinking", () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const config = { ...defaultConfig(state.dir), leadModel: "config/lead" };
+  const bare = requestLeadRestart(config, 1);
+  expect(bare).toMatchObject({ explicit: false, models: [{ model: "config/lead" }] });
+  expect(pendingLeadRestart(config.stateDir)?.explicit).toBe(false);
+  expect(requestLeadRestart(config, 2, "other/model").explicit).toBe(true);
+  expect(requestLeadRestart(config, 3, undefined, "high").explicit).toBe(true);
+});
+
+const pinned = (f: ReturnType<typeof fixture>): void => { writeJournal(f.state.dir, { events: [], models: [{ model: "pinned/model", thinking: "high" }] }); };
+const typedTexts = (f: ReturnType<typeof fixture>): (string | undefined)[] => f.calls.filter((call) => isTyped(call)).map((call) => call[5]);
+
+test("a lead-restart without --model or --thinking clears a pinned model and restarts on the configured one", async () => {
+  const f = fixture({ leadModel: "config/lead" });
+  pinned(f);
+  const supervisor = new Supervisor(f.deps);
+  requestLeadRestart(f.deps.config, f.clock.now());
+  await quiet(() => supervisor.flush());
+  expect(typedTexts(f)).toContain("/model config/lead");
+  expect(typedTexts(f).some((text) => text?.includes("pinned/model"))).toBe(false);
+  expect(readJournal(f.state.dir).models).toBeUndefined();
+});
+
+test("an explicit lead-restart replaces a pinned model with its own", async () => {
+  const f = fixture({ leadModel: "config/lead" });
+  pinned(f);
+  const supervisor = new Supervisor(f.deps);
+  requestLeadRestart(f.deps.config, f.clock.now(), "test/forced", "low");
+  await quiet(() => supervisor.flush());
+  expect(typedTexts(f)).toContain("/model test/forced");
+  expect(readJournal(f.state.dir).models).toEqual([{ model: "test/forced", thinking: "low" }]);
+});
+
+test("a restart begun by an older version, whose request has no explicit, keeps pinning its model", async () => {
+  const f = fixture({ leadModel: "config/lead" });
+  writeFileSync(join(f.state.dir, "lead-restart.json"), JSON.stringify({ id: "legacy", at: f.clock.now(), models: [{ model: "legacy/model" }] }));
+  const supervisor = new Supervisor(f.deps);
+  await quiet(() => supervisor.flush());
+  expect(typedTexts(f)).toContain("/model legacy/model");
+  expect(readJournal(f.state.dir).models).toEqual([{ model: "legacy/model" }]);
+});
+
+test("a config.json lead model change clears a pinned model, so the next restart uses the new config whatever restarted the lead before", async () => {
+  // Given a lead pinned to a model by an earlier explicit lead-restart.
+  const f = fixture({ leadModel: "config/lead" });
+  pinned(f);
+  const supervisor = new Supervisor(f.deps);
+  const path = join(f.state.dir, "config.json");
+  writeFileSync(path, "{}");
+  const reload = configReloader({
+    path, current: () => f.deps.config,
+    // As the supervisor loop wires it.
+    apply: (patch) => { applyConfigPatch([f.deps.config, supervisor.config], patch); supervisor.configChanged(Object.keys(patch)); },
+    enqueue: () => {}, log: () => {},
+    load: async () => ({ ...f.deps.config, leadModel: "edited/lead" }),
+  });
+  // When config.json's leadModel is edited.
+  const lines = await quiet(async () => { expect(await reload()).toEqual({ state: "applied", live: ["leadModel"], restart: [] }); });
+  // Then the pin is gone at once, and the next cold restart takes the edited model.
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toStartWith("LEAD_MODEL_OVERRIDE_CLEARED leadModel ");
+  expect(readJournal(f.state.dir).models).toBeUndefined();
+  f.cold();
+  supervisor.enqueue("after-edit", "INBOUND after edit");
+  await quiet(() => supervisor.flush());
+  expect(typedTexts(f)).toContain("/model edited/lead");
+  expect(typedTexts(f).some((text) => text?.includes("pinned/model"))).toBe(false);
+});
+
+test("a config reload that leaves the lead model alone keeps a pinned model", async () => {
+  const f = fixture({ leadModel: "config/lead" });
+  pinned(f);
+  const supervisor = new Supervisor(f.deps);
+  const lines = await quiet(async () => { supervisor.configChanged(["ignorePanes"]); });
+  expect(lines).toEqual([]);
+  expect(readJournal(f.state.dir).models).toEqual([{ model: "pinned/model", thinking: "high" }]);
 });
 
 test("a soft restart waits out the agent release gap while omo switches to the /new session", async () => {

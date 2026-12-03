@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 
-import { classifyClaude, NO_CLAUDE, quotaReportText, quotaResultsOf, quotaText, readUsage, resetIn, usageLine, type OmoLimits, type QuotaResult, type UsageLookup } from "../src/claude-quota.ts";
+import { DEFAULT_AUTOPILOT } from "../src/autopilot.ts";
+import { autopilotQuotaProviders, autopilotQuotaProviderText, classifyClaude, NO_CLAUDE, quotaReportText, quotaResultsOf, quotaText, readUsage, resetIn, usageLine, type OmoLimits, type QuotaResult, type UsageLookup } from "../src/claude-quota.ts";
 
 const NOW = Date.parse("2026-10-22T03:00:00.000Z");
 const RESET_5H = Date.parse("2026-10-22T06:10:00.000Z"); // 15:10 KST
@@ -87,6 +88,18 @@ test("the time to a reset counts like the Usage panel: the two largest whole uni
   expect(resetIn(NOW + 59 * 60_000, NOW)).toBe("59m");
   expect(resetIn(NOW + 59_000, NOW)).toBe("now");
   expect(resetIn(NOW - 60_000, NOW)).toBe("now");
+});
+
+test("autopilot judges autopilot.quotaProvider when set, else the provider serving defaultModel", () => {
+  const subscription = "anthropic-subscription/claude-opus-5-5";
+  const derived = autopilotQuotaProviders({ defaultModel: subscription, autopilot: DEFAULT_AUTOPILOT });
+  expect(derived).toEqual({ providers: new Set(["claude-sdk-oauth"]), source: "defaultModel" });
+  expect(autopilotQuotaProviderText(derived, subscription)).toBe(`claude-sdk-oauth (from defaultModel ${subscription})`);
+  const pinned = autopilotQuotaProviders({ defaultModel: subscription, autopilot: { ...DEFAULT_AUTOPILOT, quotaProvider: "openai-codex" } });
+  expect(pinned).toEqual({ providers: new Set(["openai-codex"]), source: "autopilot.quotaProvider" });
+  expect(autopilotQuotaProviderText(pinned, subscription)).toBe("openai-codex (autopilot.quotaProvider)");
+  const none = autopilotQuotaProviders({ defaultModel: "bare-model", autopilot: DEFAULT_AUTOPILOT });
+  expect(autopilotQuotaProviderText(none, "bare-model")).toBe("none (from defaultModel bare-model)");
 });
 
 test("the dori quota line says a window resets now in its last minute, not in 0m", () => {

@@ -2,7 +2,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, sta
 import { join } from "node:path";
 
 import type { FlowDeps } from "./done-flow.ts";
-import type { LeadRestartRequest } from "./lead-restart.ts";
+import type { LeadRestartRequest, StoredLeadRestartRequest } from "./lead-restart.ts";
 import { appendFileDurable } from "./durable-write.ts";
 import { eventClass, forLead } from "./event-policy.ts";
 import { WakeMeter } from "./lead-wakes.ts";
@@ -32,7 +32,8 @@ export type Restart = {
   readonly unconfirmed?: number;
   /** Why the lead restarts, told to the new lead. */
   readonly reason?: string;
-  readonly request?: LeadRestartRequest;
+  /** Journaled across versions: a restart begun by an older one has a request without `explicit`. */
+  readonly request?: StoredLeadRestartRequest;
   /** Stop the lead even while it is working/blocked (a stuck lead). */
   readonly force?: true;
 };

@@ -173,16 +173,28 @@ test("status --json shape round-trips and an empty state dir needs no files and 
   expect(f.calls.every((c) => c.startsWith("hc --json ") || c.startsWith("systemctl --user is-"))).toBe(true);
 });
 
-test("status exposes a pending lead restart when requested and leaves it queued", async () => {
+test("status exposes a pending lead restart when requested and leaves it queued; a request without explicit reads as explicit", async () => {
   const f = await fixture();
   const request = { id: "restart-status-177", at: NOW, models: [{ model: "qa/lead", thinking: "high" }, { model: "qa/fallback" }] };
   writeFileSync(join(f.dir, "lead-restart.json"), JSON.stringify(request));
   const s = await collectStatus(f.deps);
-  expect(s.lead.pendingRestart).toEqual(request);
-  expect(JSON.parse(JSON.stringify(s)).lead.pendingRestart).toEqual(request);
+  expect(s.lead.pendingRestart).toEqual({ ...request, explicit: true });
+  expect(JSON.parse(JSON.stringify(s)).lead.pendingRestart).toEqual({ ...request, explicit: true });
   for (const value of [request.id, "qa/lead", "high", "qa/fallback"]) expect(renderStatus(s)).toContain(value);
-  expect(pendingLeadRestart(f.dir)).toEqual(request);
+  expect(pendingLeadRestart(f.dir)).toEqual({ ...request, explicit: true });
   expect(f.calls.every((c) => c.startsWith("hc --json ") || c.startsWith("systemctl --user is-"))).toBe(true);
+});
+
+test("status shows the lead model a lead-restart pinned, and nothing once it is cleared", async () => {
+  const f = await fixture();
+  writeJournal(f.dir, { events: [], models: [{ model: "qa/pinned", thinking: "high" }] });
+  const s = await collectStatus(f.deps);
+  expect(s.lead.modelOverride).toEqual([{ model: "qa/pinned", thinking: "high" }]);
+  expect(renderStatus(s)).toContain("- 리드 모델 override: qa/pinned (thinking high) - lead-restart로 지정됨, config 변경 시 해제");
+  writeJournal(f.dir, { events: [] });
+  const cleared = await collectStatus(f.deps);
+  expect(cleared.lead).not.toHaveProperty("modelOverride");
+  expect(renderStatus(cleared)).not.toContain("override");
 });
 
 test("the status text stays under STATUS_MAX_CHARS even with many lanes", async () => {

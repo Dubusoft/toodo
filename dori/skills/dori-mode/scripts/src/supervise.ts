@@ -65,6 +65,9 @@ export class Supervisor {
   /** Releases the store (tests and shutdown); the supervisor must not be used afterwards. */
   close(): void { this.core.close(); }
 
+  /** A config.json reload applied `keys`: a lead model change clears the model a lead-restart pinned. */
+  configChanged(keys: readonly string[]): void { this.lead.configChanged(keys); }
+
   private enqueuing = false;
 
   /**

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CONFIG_FILE_KEYS, defaultConfig, fill, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
+import { CONFIG_FILE_KEYS, defaultConfig, fill, laneModel, leadCommand, leadModels, loadConfig, providerOf } from "../src/config.ts";
 import { CONFIG_SCHEMA_VERSION, migrateConfigSchema } from "../src/config-schema.ts";
 import { reviewEnabledFor } from "../src/review-gate.ts";
 import { withState } from "./fakes.ts";
@@ -231,6 +231,14 @@ test("a lead context cap in the file is ignored: the built-in default holds", as
     expect("leadContextCapTokens" in await loadConfig(path, "/home/ana")).toBe(false);
     expect(BUILT_IN.leadContextCapTokens).toBe(250_000);
   } finally { local.done(); }
+});
+
+test("laneModel: an explicit model wins trimmed; absent or blank falls back to defaultModel", () => {
+  const config = { defaultModel: "m/lane" };
+  expect(laneModel(config)).toBe("m/lane");
+  expect(laneModel(config, "")).toBe("m/lane");
+  expect(laneModel(config, "  ")).toBe("m/lane");
+  expect(laneModel(config, " m/explicit ")).toBe("m/explicit");
 });
 
 test("a single lead model uses its own thinking before the shared default", () => {
