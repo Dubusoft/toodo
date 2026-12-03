@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import platform from "./lib/platform.js";
 
-const { platformSuffix } = platform;
+const { assetName, platformSuffix } = platform;
 const original = {
   platform: Object.getOwnPropertyDescriptor(process, "platform")!,
   arch: Object.getOwnPropertyDescriptor(process, "arch")!,
@@ -53,10 +53,24 @@ describe("platformSuffix", () => {
     expect(platformSuffix()).toBe("linux-x86_64");
   });
 
+  it("names the Windows asset for x64 only", () => {
+    runOn("win32", "x64");
+    expect(platformSuffix()).toBe("windows-x86_64");
+    runOn("win32", "arm64");
+    expect(platformSuffix()).toBeNull();
+  });
+
   it("has no asset for other systems or architectures", () => {
-    for (const [os, arch] of [["win32", "x64"], ["freebsd", "x64"], ["linux", "ia32"], ["darwin", "ppc64"]]) {
+    for (const [os, arch] of [["freebsd", "x64"], ["linux", "ia32"], ["darwin", "ppc64"]]) {
       runOn(os, arch);
       expect(platformSuffix(), `${os}/${arch}`).toBeNull();
     }
+  });
+});
+
+describe("assetName", () => {
+  it("is a zip on Windows and a gzipped tarball elsewhere", () => {
+    expect(assetName("2.1.0-dev.5", "windows-x86_64")).toBe("toodo-v2.1.0-dev.5-windows-x86_64.zip");
+    expect(assetName("2.1.0", "linux-x86_64-musl")).toBe("toodo-v2.1.0-linux-x86_64-musl.tar.gz");
   });
 });

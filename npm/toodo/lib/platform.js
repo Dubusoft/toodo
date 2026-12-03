@@ -1,8 +1,9 @@
 'use strict';
 
 // Fetches the toodo binary of this package's version from its GitHub release on first use:
-// the asset toodo-v<version>-<platform>.tar.gz is checked against the SHA-256 this package
-// was published with (checksums.json) and unpacked into vendor/ (bin/toodo and web/), the
+// the asset toodo-v<version>-<platform>.tar.gz (.zip on Windows) is checked against the
+// SHA-256 this package was published with (checksums.json) and unpacked into vendor/
+// (bin/toodo, or bin/toodo.exe on Windows, and web/), the
 // same files scripts/install.sh installs. Shared by the launcher (bin/toodo.js) and the
 // install step (install.js).
 
@@ -11,11 +12,11 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const SUPPORTED = 'macOS x86_64 and arm64, and Linux x86_64 and aarch64 (glibc or musl)';
+const SUPPORTED = 'macOS x86_64 and arm64, Linux x86_64 and aarch64 (glibc or musl), and Windows x86_64';
 const REINSTALL = 'npm install -g @dubusoft/toodo';
 const ROOT = path.join(__dirname, '..');
 const VENDOR = path.join(ROOT, 'vendor');
-const BINARY = path.join(VENDOR, 'bin', 'toodo');
+const BINARY = path.join(VENDOR, 'bin', process.platform === 'win32' ? 'toodo.exe' : 'toodo');
 
 // Whether this Linux runs on musl (Alpine and others) rather than glibc.
 function isMusl() {
@@ -41,7 +42,24 @@ function platformSuffix() {
   if (!arch) return null;
   if (process.platform === 'darwin') return `darwin-${arch}`;
   if (process.platform === 'linux') return `linux-${arch}${isMusl() ? '-musl' : ''}`;
+  if (process.platform === 'win32' && arch === 'x86_64') return 'windows-x86_64';
   return null;
+}
+
+// The release asset of a platform: a zip on Windows, a gzipped tarball elsewhere.
+function assetName(version, platform) {
+  return `toodo-v${version}-${platform}.${platform.startsWith('windows-') ? 'zip' : 'tar.gz'}`;
+}
+
+// The command that unpacks an asset into a directory. Windows 10 and later ship bsdtar as
+// System32\tar.exe, which reads zip; it is named by path so a GNU tar earlier on PATH (Git
+// for Windows) does not take the archive.
+function unpackCommand(archive, dir) {
+  if (process.platform === 'win32') {
+    const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+    return [tar, ['-xf', archive, '-C', dir]];
+  }
+  return ['tar', ['-xzf', archive, '-C', dir]];
 }
 
 function checksums() {
@@ -58,7 +76,7 @@ async function ensureBinary() {
   const { version, sha256 } = checksums();
   const expected = sha256[platform];
   if (!expected) throw new Error(`@dubusoft/toodo@${version} was published without a ${platform} build.`);
-  const asset = `toodo-v${version}-${platform}.tar.gz`;
+  const asset = assetName(version, platform);
   const base = process.env.TOODO_RELEASE_URL || 'https://github.com/Dubusoft/toodo/releases';
   const url = `${base}/download/v${version}/${asset}`;
   const response = await fetch(url);
@@ -70,14 +88,15 @@ async function ensureBinary() {
   const staged = `${VENDOR}.${process.pid}`;
   fs.rmSync(staged, { recursive: true, force: true });
   fs.mkdirSync(staged, { recursive: true });
-  const tarball = path.join(staged, asset);
-  fs.writeFileSync(tarball, bytes);
-  const tar = spawnSync('tar', ['-xzf', tarball, '-C', staged], { encoding: 'utf8' });
-  if (tar.error || tar.status !== 0) {
+  const archive = path.join(staged, asset);
+  fs.writeFileSync(archive, bytes);
+  const [command, args] = unpackCommand(archive, staged);
+  const unpack = spawnSync(command, args, { encoding: 'utf8' });
+  if (unpack.error || unpack.status !== 0) {
     fs.rmSync(staged, { recursive: true, force: true });
-    throw new Error(`unpacking ${asset} failed: ${tar.error ? tar.error.message : tar.stderr}`);
+    throw new Error(`unpacking ${asset} failed: ${unpack.error ? unpack.error.message : unpack.stderr}`);
   }
-  fs.rmSync(tarball);
+  fs.rmSync(archive);
   try {
     fs.renameSync(staged, VENDOR);
   } catch (error) {
@@ -88,4 +107,4 @@ async function ensureBinary() {
   return BINARY;
 }
 
-module.exports = { ensureBinary, platformSuffix, REINSTALL };
+module.exports = { assetName, ensureBinary, platformSuffix, REINSTALL };

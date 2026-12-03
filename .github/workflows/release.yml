@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PLATFORMS: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl darwin-x86_64 darwin-aarch64
+  PLATFORMS: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl darwin-x86_64 darwin-aarch64 windows-x86_64
 
 jobs:
   version:
@@ -47,7 +47,9 @@ jobs:
           done=true
           [ "$draft" = false ] || done=false
           for platform in $PLATFORMS; do
-            grep -qxF "toodo-$tag-$platform.tar.gz.sha256" <<<"$assets" || done=false
+            ext=tar.gz
+            [ "$platform" = windows-x86_64 ] && ext=zip
+            grep -qxF "toodo-$tag-$platform.$ext.sha256" <<<"$assets" || done=false
           done
           grep -qxF install.sh <<<"$assets" || done=false
           [ "$(npm view "@dubusoft/toodo@$version" version 2>/dev/null)" = "$version" ] || done=false

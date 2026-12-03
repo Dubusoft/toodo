@@ -3,7 +3,7 @@
 
 export const USAGE =
   'Usage: node scripts/package-npm.mjs --version <semver> --assets <dir> --out <out dir>, where <dir> holds ' +
-  'the toodo-v<version>-<platform>.tar.gz.sha256 files of the release (scripts/package-release.sh)';
+  'the toodo-v<version>-<platform>.tar.gz.sha256 (.zip.sha256 on Windows) files of the release (scripts/package-release.sh)';
 export const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
