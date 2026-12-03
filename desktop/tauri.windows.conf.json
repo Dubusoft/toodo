@@ -3,8 +3,15 @@
     "beforeBuildCommand": "node scripts/web.mjs build && node scripts/server-archives.mjs"
   },
   "bundle": {
+    "targets": ["nsis"],
     "resources": {
       "server/": "server/"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
     }
   }
 }
