@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         // Plugins must be registered before the bridge starts in super.onCreate.
         registerPlugin(SecureStoragePlugin.class);
         registerPlugin(BarcodeScannerPlugin.class);
+        registerPlugin(PushKeyPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

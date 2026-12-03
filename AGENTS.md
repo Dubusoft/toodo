@@ -310,12 +310,13 @@ Run from the repository root unless noted. Package manager is npm.
   build:web+sync` (`build:shell`, then `cap sync`); open with `npx cap open ios` or
   `npx cap open android` in `mobile/`. The UI is always the bundled `dist-web` (no
   `server.url`). Android handles App Links of `app.toodo.dev` and `dev.toodo.dev`
-  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage` and `BarcodeScanner`
+  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
   environment. iOS push needs APNs signing for the app and its `NotificationService`
   extension, which share a keychain group (`docs/push-gateway.md`, The iOS App); Android push
-  needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.
+  opens envelopes in `ToodoMessagingService` with the key `ToodoPushKey` creates (`docs/push-gateway.md`,
+  The Android App) and needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.
 - Dev / build (desktop shell, in `desktop/`): `npm run tauri dev`, `npm run tauri build`
 - Test (frontend): `npm test`
 - Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`

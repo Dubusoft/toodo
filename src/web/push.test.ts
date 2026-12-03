@@ -343,7 +343,7 @@ describe("push in the mobile app", () => {
   const devicePublicKey = "3p7bfXt9wbTTW2HC7OQ1Nz-DQ8hbeGdNrfx-FG-IK08";
   const native = { platform: "apns", createdAt: 1_760_000_000, settings, lastFailure: null };
 
-  /** The Capacitor shell on `os`, whose push plugin hands out `apns-token` once registered. */
+  /** The Capacitor shell on `os`, whose push plugin hands out `apns-token` once registered; only iOS names an environment. */
   function installApp(os: "ios" | "android" = "ios") {
     const listeners: Record<string, (data: { value: string }) => void> = {};
     const PushNotifications = {
@@ -354,7 +354,9 @@ describe("push in the mobile app", () => {
       }),
       register: vi.fn(async () => listeners.registration?.({ value: "apns-token" })),
     };
-    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: devicePublicKey, environment: "sandbox" })) };
+    const ToodoPushKey = {
+      get: vi.fn(async () => (os === "ios" ? { publicKey: devicePublicKey, environment: "sandbox" } : { publicKey: devicePublicKey })),
+    };
     vi.stubGlobal("Capacitor", { isNativePlatform: () => true, getPlatform: () => os, Plugins: { PushNotifications, ToodoPushKey } });
     return { PushNotifications, ToodoPushKey };
   }
@@ -425,15 +427,15 @@ describe("push in the mobile app", () => {
     expect(push.pushActive()).toBe(false);
   });
 
-  it("registers nothing in the Android app, which has no device key yet", async () => {
-    const { PushNotifications } = installApp("android");
-    const fetch = serve({});
+  it("registers the Android app with its FCM token and device key, without an environment", async () => {
+    installApp("android");
+    const fetch = serve({ "PUT /api/push/native": () => json({ publicKey, device: true, subscription: null, native }) });
     const push = await freshPush();
 
-    await expect(push.enablePush(push.askPermission(), publicKey)).rejects.toMatchObject({ name: "PlatformError", code: "unsupported" });
+    await push.enablePush(push.askPermission(), publicKey);
 
-    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
-    expect(requests(fetch)).toEqual([]);
+    expect(requests(fetch)).toEqual(["PUT /api/push/native"]);
+    expect(body(fetch, 0)).toStrictEqual({ platform: "fcm", token: "apns-token", publicKey: devicePublicKey });
   });
 
   it("forgets the registration when turned off", async () => {

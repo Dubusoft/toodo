@@ -1,7 +1,7 @@
 # Push Gateway and Native Push
 
-The iOS app of Toodo receives native notifications, and the Android app is planned; the server already registers
-both kinds of device and sends them notifications. Apple and Google deliver only to apps whose publisher holds the
+The iOS and Android apps of Toodo receive native notifications; the server registers both kinds of device and sends
+them notifications. Apple and Google deliver only to apps whose publisher holds the
 APNs auth key or the Firebase service account, and those keys can't ship inside a self-hosted server. So every Toodo server sends native notifications
 through one gateway that Dubusoft runs, `push.toodo.dev`. Servers never hold an APNs or FCM key, need no account, and
 pay nothing. The gateway, in turn, never sees what a notification says.
@@ -180,8 +180,8 @@ the generic alert shows.
 Registration starts from Settings > Notifications. Enable calls `ToodoPushKey.get()`, then asks for permission and
 gets the APNs token through the Capacitor push plugin, and finally sends `PUT /api/push/native` with the token, the
 public key, and the environment ([`src/platform/capacitor.ts`](../src/platform/capacitor.ts),
-[`src/web/push.ts`](../src/web/push.ts)). Disable sends `DELETE /api/push/native`. In the Android app Enable says
-notifications aren't available yet. Tapping a notification doesn't open its task yet, and the token is sent again
+[`src/web/push.ts`](../src/web/push.ts)). Disable sends `DELETE /api/push/native`. The Android app registers the same
+way (see [The Android App](#the-android-app)). Tapping a notification doesn't open its task yet, and the token is sent again
 only when Enable is used.
 
 The environment comes from the build configuration: Debug builds say `sandbox`, every other build `production`. The
@@ -197,6 +197,30 @@ To run it on a device, the Apple Developer account needs:
 
 None of this delivers anything until the gateway has its `APNS_*` secrets (see
 [Gateway Configuration](#gateway-configuration)).
+
+## The Android App
+
+The gateway sends FCM a data-only message, `data = { "e": "<envelope>" }`, with `android.priority` `HIGH` for
+urgent alerts, so no notification is shown until the app's own code opens the envelope.
+
+- [`ToodoMessagingService.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/ToodoMessagingService.java)
+  replaces the push plugin's `FirebaseMessagingService` through a `tools:node="remove"` manifest entry. It opens `e`
+  even when the app process isn't running, because FCM starts the service for high-priority data messages, and posts
+  the notification on the channel `toodo`. A notification with the same tag replaces the earlier one. When the
+  envelope can't be opened it posts a generic "Toodo" / "New notification". Tapping a notification opens the app,
+  not the task yet.
+- [`PushEnvelope.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushEnvelope.java) opens the
+  envelope. X25519 and HKDF come from Tink, since Android below API 31 has no XDH; AES-GCM comes from
+  `javax.crypto`. A JVM test vector made with `src/lib/push-gateway/envelope.ts` covers it.
+- [`PushKeyStore.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushKeyStore.java) keeps the device
+  key, a 32-byte raw X25519 private key, encrypted under an Android Keystore AES key in the private preferences
+  file `toodo_push_key`. The file is excluded from backup and device transfer, so a new phone makes a new key.
+- [`PushKeyPlugin.java`](../mobile/android/app/src/main/java/com/dubusoft/toodo/PushKeyPlugin.java) is the
+  `ToodoPushKey` Capacitor plugin: `get()` creates the key on first call and answers `{ publicKey }` only. The
+  server rejects an `environment` for `fcm`, so registration sends `{ platform: "fcm", token, publicKey }`.
+
+Delivery needs a Firebase project: `google-services.json` in `mobile/android/app/` and the gateway's
+`FCM_SERVICE_ACCOUNT_JSON` secret. Neither exists yet.
 
 ## Delivery
 

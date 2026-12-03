@@ -168,13 +168,24 @@ describe("capacitor platform", () => {
     expect(registration).toEqual({ kind: "native", platform: "apns", token: "apns-token", publicKey: "key", environment: "production" });
   });
 
-  it("refuses pushes on Android until it has a device key, without asking for permission", async () => {
-    const PushNotifications = { requestPermissions: vi.fn(), addListener: vi.fn(), register: vi.fn() };
+  it("registers for pushes on Android with the device's envelope key and no environment", async () => {
+    let registered: (data: { value: string }) => void = () => {};
+    const PushNotifications = {
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
+        if (event === "registration") registered = cb;
+        return { remove: async () => {} };
+      }),
+      register: vi.fn(async () => registered({ value: "fcm-token" })),
+    };
+    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: "key" })) };
 
-    const registering = createCapacitorPlatform({ getPlatform: () => "android", Plugins: { PushNotifications } }).pushRegister();
+    const registration = await createCapacitorPlatform({
+      getPlatform: () => "android",
+      Plugins: { PushNotifications, ToodoPushKey },
+    }).pushRegister();
 
-    await expect(registering).rejects.toMatchObject({ name: "PlatformError", code: "unsupported" });
-    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+    expect(registration).toStrictEqual({ kind: "native", platform: "fcm", token: "fcm-token", publicKey: "key" });
   });
 
   it("takes the listener handle the injected plugins return without a promise", async () => {

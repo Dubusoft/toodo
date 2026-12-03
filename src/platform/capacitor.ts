@@ -20,8 +20,9 @@ export const SECURE_STORAGE_PLUGIN = "ToodoSecureStorage";
 export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
 
 /**
- * The plugin `pushRegister` takes the device's envelope key from, which the iOS shell provides:
- * `get() -> { publicKey, environment }`, creating the X25519 key on the first call.
+ * The plugin `pushRegister` takes the device's envelope key from, which both shells provide:
+ * `get() -> { publicKey, environment? }`, creating the X25519 key on the first call. Only iOS answers an
+ * environment: the server rejects one for FCM.
  */
 export const PUSH_KEY_PLUGIN = "ToodoPushKey";
 
@@ -62,7 +63,7 @@ type SecureStoragePlugin = {
   remove(options: { key: string }): Promise<void>;
 };
 type PushKeyPlugin = {
-  get(): Promise<{ publicKey: string; environment: "sandbox" | "production" }>;
+  get(): Promise<{ publicKey: string; environment?: "sandbox" | "production" }>;
 };
 type BarcodeScannerPlugin = {
   isSupported(): Promise<{ supported: boolean }>;
@@ -115,10 +116,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
   }
 
   async function pushRegister() {
-    // The server seals every notification to the device's key; Android has no key plugin yet (#2123).
-    if (capacitor.getPlatform?.() !== "ios") {
-      throw new PlatformError("unsupported", "Push notifications are not available in the Android app yet.");
-    }
+    const ios = capacitor.getPlatform?.() === "ios";
+    // The server seals every notification to the device's key, so it is read before anything is asked.
     const { publicKey, environment } = await plugin(PUSH_KEY_PLUGIN).get();
     const push = plugin("PushNotifications");
     const { receive } = await push.requestPermissions();
@@ -134,7 +133,9 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
         );
         push.register().catch(reject);
       });
-      return { kind: "native", platform: "apns", token, publicKey, environment } as const;
+      return ios
+        ? ({ kind: "native", platform: "apns", token, publicKey, environment } as const)
+        : ({ kind: "native", platform: "fcm", token, publicKey } as const);
     } finally {
       handles.forEach((handle) => void Promise.resolve(handle).then((h) => h.remove()));
     }
