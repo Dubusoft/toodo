@@ -55,6 +55,10 @@ jobs:
           VITE_TOODO_RELAY: wss://relay.toodo.dev
         run: npx vite build
 
+      # The Android app's App Links on this origin are verified by its assetlinks.json (app/README.md).
+      - name: Add the app's .well-known files
+        run: cp -R app/.well-known dist-web/
+
       - name: Deploy to Cloudflare Workers
         working-directory: app
         env:

@@ -18,6 +18,14 @@ A link `https://<app>/#host=<hostId>` names the host, at the app of its channel 
 shows it and its QR code while remote access is on, `toodo remote status` prints it, and a sign-in on toodo.dev opens
 the one of the account's primary machine: the host names its app to toodo.dev when it turns remote access on.
 
+## Android App Links
+
+The Android app (`mobile/android`) handles links on both origins: Android opens such a link in the app, which takes
+the host from its `#host=<hostId>` and reconnects. Android verifies that claim with
+[`.well-known/assetlinks.json`](.well-known/assetlinks.json), which the `App` workflow copies into the built files
+before it deploys. The file lists the SHA-256 fingerprints of the certificates the app is signed with: the upload
+key's now, and Google Play's app signing key once the app is on Play.
+
 ## Build, test, and run locally
 
 ```sh

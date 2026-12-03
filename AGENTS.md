@@ -309,9 +309,12 @@ Run from the repository root unless noted. Package manager is npm.
 - Mobile shell (Capacitor 8.6, iOS and Android, in `mobile/`): `npm --prefix mobile run
   build:web+sync` (`build:shell`, then `cap sync`); open with `npx cap open ios` or
   `npx cap open android` in `mobile/`. The UI is always the bundled `dist-web` (no
-  `server.url`). `ToodoSecureStorage` and `BarcodeScanner` are not installed yet (the adapter
-  reports them unsupported); push needs APNs signing and `google-services.json`, supplied
-  later. See `docs/architecture.md`, Native shells.
+  `server.url`). Android handles App Links of `app.toodo.dev` and `dev.toodo.dev`
+  (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage` and `BarcodeScanner`
+  as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
+  `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
+  environment. Push needs APNs signing and `google-services.json`, supplied later. See
+  `docs/architecture.md`, Native shells.
 - Dev / build (desktop shell, in `desktop/`): `npm run tauri dev`, `npm run tauri build`
 - Test (frontend): `npm test`
 - Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`

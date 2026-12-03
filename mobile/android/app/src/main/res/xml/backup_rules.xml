@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keeps the Keystore-encrypted secure storage out of backups: its key never leaves the device, so a restored copy cannot be decrypted. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="toodo_secure_storage.xml" />
+</full-backup-content>
