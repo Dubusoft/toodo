@@ -10,7 +10,7 @@ import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtim
 import { sessionRuntime } from "../runtime/index.ts";
 import { procTable, resolveSession } from "../session-id.ts";
 import { checkDone, type SignalIo } from "../signals.ts";
-import { toolVersions } from "../tool-versions.ts";
+import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
@@ -139,7 +139,7 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
 /**
  * `q.machine.observe`: this host's guard sample (its `panes` filled from the pane list, -1 when unreadable), pane list,
  * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
- * hc's and omo's versions when the query asks for `tools` (Settings > Machines & accounts), with `toolJobs` and the
+ * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Machines & accounts), with `toolJobs` and the
  * providers omo signs in with their sign-ins (`accounts`) when this runner can install, update and sign in through
  * `tool.job`.
  */
@@ -149,9 +149,11 @@ export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.obse
   const listed = panes;
   const sample: HostSample = await sampleHost(deps.run, deps.dataPath ?? "/", async () => listed?.length ?? -1, deps.readMemInfo);
   const guard = deps.guard && Object.keys(deps.guard).length > 0 ? { guard: deps.guard } : {};
-  const tools = body.tools
+  const [versions, git] = body.tools ? await Promise.all([toolVersions(deps.run), gitTools(deps.run)]) : [];
+  const tools = versions
     ? {
-      tools: await toolVersions(deps.run),
+      tools: versions,
+      git,
       ...(deps.toolJobs ? { toolJobs: true as const, accounts: await readProviderAccounts(deps.run) } : {}),
     }
     : {};

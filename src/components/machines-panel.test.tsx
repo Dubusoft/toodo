@@ -3,18 +3,20 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
-import type { MachineAccount, MachineJob, MachineRequest, MachineRow } from "@/lib/machines";
+import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow } from "@/lib/machines";
 
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
-  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, jobsUnavailable: null,
+  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null,
   accounts: null, config: true,
 };
 const mini: MachineRow = {
   label: "mac-mini", name: null, state: "connected", version: "1e37e35", os: "darwin", tools: null,
-  toolsError: "the runner does not report tool versions yet; update it (dori update)", jobsUnavailable: null, accounts: null, config: false,
+  toolsError: "the runner does not report tool versions yet; update it (dori update)", git: null, jobsUnavailable: null, accounts: null, config: false,
 };
+/** A connected runner on `os` with hc alone, and git and gh as `git` says. */
+const runner = (label: string, os: string, git: MachineGit): MachineRow => ({ ...mini, label, os, tools: { hc: "0.1.22", omo: null }, toolsError: null, git });
 const account = (id: string, name: string, authType: MachineAccount["authType"], more: Partial<MachineAccount> = {}): MachineAccount => ({
   id, name, authType, configured: false, source: null, envName: null, accounts: null, blocked: null, ...more,
 });
@@ -58,13 +60,13 @@ function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = []
   return posted;
 }
 
-function renderPanel() {
+function renderPanel({ setup = false } = {}) {
   localStorage.setItem("toodo-locale", "en");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <MachinesPanel active />
+        <MachinesPanel setup={setup} active />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -193,5 +195,51 @@ describe("MachinesPanel", () => {
       { op: "login-answer", job: "job-1", value: "Outside mainland China (kimi.ai)" },
       { op: "login-answer", job: "job-3", value: "sk-test" },
     ]));
+  });
+
+  it("shows git's and gh's versions and whether gh is signed in to GitHub, with gh auth login where it is not", async () => {
+    serve([host, mini, runner("studio", "darwin", { git: "2.39.5", gh: "2.63.0", ghAuth: false })]);
+    renderPanel();
+
+    const server = await screen.findByRole("listitem", { name: "Machine This server" });
+    expect(within(server).getByText("git 2.47.1")).toBeInTheDocument();
+    expect(within(server).getByText("gh 2.63.0")).toBeInTheDocument();
+    expect(within(server).getByText("Signed in to GitHub")).toBeInTheDocument();
+    expect(within(server).queryByText("gh auth login")).not.toBeInTheDocument();
+    const signedOut = screen.getByRole("listitem", { name: "Machine studio" });
+    expect(within(signedOut).getByText("Not signed in to GitHub")).toBeInTheDocument();
+    expect(within(signedOut).getByText("gh auth login").closest("p")).toHaveTextContent("studio");
+    // A runner that does not report git and gh shows nothing for them.
+    const outdated = screen.getByRole("listitem", { name: "Machine mac-mini" });
+    expect(within(outdated).queryByText(/^(git|gh) /)).not.toBeInTheDocument();
+    expect(within(outdated).queryByText(/GitHub/)).not.toBeInTheDocument();
+  });
+
+  it("says how to install git and gh on a machine that lacks them, for its OS", async () => {
+    const none: MachineGit = { git: null, gh: null, ghAuth: null };
+    serve([runner("air", "darwin", { git: "2.39.5", gh: null, ghAuth: null }), runner("box", "linux", none), runner("pc", "windows", none)]);
+    renderPanel();
+
+    const air = await screen.findByRole("listitem", { name: "Machine air" });
+    expect(within(air).getByText("gh not installed")).toBeInTheDocument();
+    expect(within(air).getByText("brew install gh").closest("p")).toHaveTextContent("air");
+    expect(within(air).queryByText(/signed in to GitHub/i)).not.toBeInTheDocument();
+    expect(within(air).queryByText("xcode-select --install")).not.toBeInTheDocument();
+    const box = screen.getByRole("listitem", { name: "Machine box" });
+    expect(within(box).getByText("git not installed")).toBeInTheDocument();
+    expect(within(box).getByText("sudo apt install git")).toBeInTheDocument();
+    expect(within(box).getByRole("link", { name: "the Linux install guide" }))
+      .toHaveAttribute("href", "https://github.com/cli/cli/blob/trunk/docs/install_linux.md");
+    const pc = screen.getByRole("listitem", { name: "Machine pc" });
+    expect(within(pc).getByRole("link", { name: "git-scm.com/downloads" })).toHaveAttribute("href", "https://git-scm.com/downloads");
+    expect(within(pc).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
+  });
+
+  it("names git and gh signed in to GitHub as prerequisites on the Set up Dori screen", () => {
+    renderPanel({ setup: true });
+
+    expect(screen.getByText("gh auth login").closest("p")).toHaveTextContent(/\bgit\b/);
+    expect(screen.getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
+    expect(screen.getByText("dori doctor")).toBeInTheDocument();
   });
 });

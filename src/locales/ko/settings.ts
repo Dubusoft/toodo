@@ -533,6 +533,9 @@ export const settings: Partial<Messages["settings"]> = {
     intro: "Toodo 서버가 실행 중인 컴퓨터와 Dori가 에이전트를 돌리는 각 컴퓨터입니다. 그곳의 hc와 omo를 업데이트하고 omo가 로그인하는 구독을 관리합니다.",
     setupIntro: "Dori는 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. Toodo와 함께 설치되지만 이 서버에서는 아직 설정이 끝나지 않았습니다.",
     how: "Toodo 서버가 실행 중인 컴퓨터에서 {init}를 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup}를 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner}를 실행하세요.",
+    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
+    setupPrerequisites:
+      "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
     addMachine: "컴퓨터 추가하기",
     noToken: "Toodo 서버 접근 토큰이 없습니다.",
     requestFailed: (status: number, detail: string) => `머신 요청이 실패했습니다: HTTP ${status}${detail}`,
@@ -546,6 +549,28 @@ export const settings: Partial<Messages["settings"]> = {
     runnerVersion: (version: string) => `러너 ${version}`,
     notInstalled: (tool: string) => `${tool} 설치 안 됨`,
     toolsUnknown: (reason: string) => `도구 버전을 알 수 없습니다: ${reason}`,
+    /**
+     * git and gh on a machine card. A hint names where to run its command ({machine}: "this server" or a runner's label)
+     * and fills in the command ({command}, {xcode}, {brew}: gh auth login, brew install gh, xcode-select --install, ...)
+     * or a download page ({link}).
+     */
+    github: {
+      why: "레인은 git과 gh로 커밋하고 푸시하고 풀 리퀘스트를 엽니다.",
+      signedIn: "GitHub에 로그인됨",
+      signedOut: "GitHub에 로그인 안 됨",
+      installGit: {
+        darwin: "{machine}에서 {xcode} 또는 {brew} 명령으로 git을 설치하세요.",
+        linux: "{machine}에서 {command} 명령이나 배포판의 패키지 관리자로 git을 설치하세요.",
+        other: "{link}에서 git을 내려받아 {machine}에 설치하세요.",
+      },
+      installGh: {
+        darwin: "{machine}에서 {command} 명령으로 gh를 설치하세요.",
+        linux: "{link}를 따라 {machine}에 gh를 설치하세요.",
+        other: "{link}에서 gh를 내려받아 {machine}에 설치하세요.",
+      },
+      linuxGuide: "Linux 설치 안내",
+      login: "{machine}에서 {command} 명령을 실행해 gh를 GitHub에 로그인하세요. 이 화면은 저절로 업데이트되고, 다음에 열 때도 반영됩니다.",
+    },
     install: (tool: string) => `${tool} 설치`,
     update: (tool: string) => `${tool} 업데이트`,
     confirmInstall: (tool: string, machine: string) => `${machine}에 ${tool}을(를) 설치할까요? 실행하는 동안 로그가 여기에 표시됩니다.`,

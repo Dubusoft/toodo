@@ -12,6 +12,7 @@ import {
   HOST_MACHINE,
   MACHINE_TOOLS,
   type MachineAccount,
+  type MachineGit,
   type MachineJob,
   type MachineRow,
   type MachineTool,
@@ -24,6 +25,12 @@ import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useS
 type Texts = Messages["settings"]["machines"];
 
 const JOB_VARIANTS = { running: toneBadges.info, succeeded: toneBadges.success, failed: toneBadges.danger, cancelled: toneBadges.neutral };
+
+/** Where git and gh are downloaded on an OS whose install command the hints do not name, and gh's Linux install steps. */
+const GIT_DOWNLOADS = "https://git-scm.com/downloads";
+const GH_SITE = "https://cli.github.com";
+const GH_LINUX_INSTALL = "https://github.com/cli/cli/blob/trunk/docs/install_linux.md";
+const GH_LOGIN = "gh auth login";
 
 const machineName = (row: MachineRow, t: Texts) => row.name ?? (row.label === HOST_MACHINE ? t.host : row.label);
 /** The machine inside a sentence: "this server" or the runner's label. */
@@ -40,6 +47,49 @@ function ToolVersions({ row, t }: { row: MachineRow; t: Texts }) {
         </span>
       ))}
     </p>
+  );
+}
+
+/** A web page inside a sentence, opened in a new tab; it reads as its address unless `label` names it. */
+function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { href: string; label?: string }) {
+  return <a href={href} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2">{label}</a>;
+}
+
+/**
+ * git and gh on a machine, which lanes commit, push and open pull requests with: their versions and whether gh is
+ * signed in to GitHub; for what is missing, why it matters and the command (or the page) that installs it or signs gh
+ * in on that machine.
+ */
+function GitHubTools({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
+  const g = t.github;
+  const where = machineHere(machine, t);
+  const signedIn = git.ghAuth === true;
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {(["git", "gh"] as const).map((tool) => (
+          <span key={tool} className={git[tool] === null ? "text-muted-foreground" : "font-mono text-xs leading-5"}>
+            {git[tool] === null ? t.notInstalled(tool) : `${tool} ${git[tool]}`}
+          </span>
+        ))}
+        {git.gh !== null && <Badge variant={signedIn ? "success" : "error"} label={signedIn ? g.signedIn : g.signedOut} />}
+      </div>
+      {(git.git === null || !signedIn) && <p className="text-muted-foreground">{g.why}</p>}
+      {git.git === null && (
+        <p className="text-muted-foreground">
+          {os === "darwin" ? fill(g.installGit.darwin, { machine: where, xcode: <code>xcode-select --install</code>, brew: <code>brew install git</code> })
+            : os === "linux" ? fill(g.installGit.linux, { machine: where, command: <code>sudo apt install git</code> })
+            : fill(g.installGit.other, { machine: where, link: <PageLink href={GIT_DOWNLOADS} /> })}
+        </p>
+      )}
+      {git.gh === null ? (
+        <p className="text-muted-foreground">
+          {os === "darwin" ? fill(g.installGh.darwin, { machine: where, command: <code>brew install gh</code> })
+            : os === "linux" ? fill(g.installGh.linux, { machine: where, link: <PageLink href={GH_LINUX_INSTALL} label={g.linuxGuide} /> })
+            : fill(g.installGh.other, { machine: where, link: <PageLink href={GH_SITE} /> })}
+        </p>
+      ) : !signedIn && <p className="text-muted-foreground">{fill(g.login, { command: <code>{GH_LOGIN}</code>, machine: where })}</p>}
+    </div>
   );
 }
 
@@ -234,6 +284,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
       </div>
       {meta && <p className="text-muted-foreground">{meta}</p>}
       <ToolVersions row={row} t={t} />
+      {row.git !== null && <GitHubTools git={row.git} os={row.os} machine={row.label} t={t} />}
       {row.tools && row.jobsUnavailable === null && (
         <div className="flex flex-wrap gap-2">
           {MACHINE_TOOLS.map((tool) => (
@@ -401,6 +452,9 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
         <details open>
           <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
           <p className="pt-2">{fill(t.how, { init: <code>toodo init</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
+          <p className="pt-2">
+            {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code>{GH_LOGIN}</code>, doctor: <code>dori doctor</code> })}
+          </p>
         </details>
       )}
     </section>

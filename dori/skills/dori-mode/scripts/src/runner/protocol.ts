@@ -289,6 +289,8 @@ export type MachineObservation = {
   readonly profiles?: readonly string[];
   /** hc's and omo's versions on the host (`null`: not installed), when the query asked for `tools`; absent from an older runner. */
   readonly tools?: { readonly hc: string | null; readonly omo: string | null };
+  /** With `tools`: git's and gh's versions and whether gh is signed in; absent from an older runner. */
+  readonly git?: { readonly git: string | null; readonly gh: string | null; readonly ghAuth: boolean | null };
   /** With `tools`: `true` from a runner that installs and updates hc and omo (`tool.job`); absent from an older one. */
   readonly toolJobs?: true;
   /**

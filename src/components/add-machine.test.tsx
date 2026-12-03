@@ -9,7 +9,7 @@ import type { RemoteAccessView } from "@/lib/remote-access";
 const TOKEN_KEY = "toodo-server-token";
 
 const host: MachineRow = {
-  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, jobsUnavailable: null,
+  label: "local", name: null, state: "connected", version: "137aa4c", os: "linux", tools: { hc: "0.1.22", omo: null }, toolsError: null, git: { git: "2.47.1", gh: "2.63.0", ghAuth: true }, jobsUnavailable: null,
   accounts: null, config: true,
 };
 

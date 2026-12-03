@@ -37,7 +37,7 @@ const happyRun: Record<string, Ran> = {
   "systemctl --user show dori-supervisor.service --property=WorkingDirectory --value": ok("/work"),
   "hc --json ls": ok(terminals),
   "hc --json get t1": ok(JSON.stringify({ address: "t1", state: "live" })),
-  "gh --version": ok("gh 2"), "gh auth status": ok(), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
+  "git --version": ok("git version 2.47.1"), "gh --version": ok("gh 2"), "gh auth status": ok(), "jq --version": ok("jq-1.7"), "bun --version": ok("1.4"),
 };
 type Patch = { run?: Record<string, Ran>; gateway?: "live" | "none" | "stale"; free?: number; deps?: Partial<DoctorDeps> };
 const fixture = (patch: Patch = {}) => {
@@ -507,9 +507,10 @@ test("the Toodo chat is checked: reachable is OK with the owner messages waiting
   expect(find(await runDoctor({ ...f.deps, toodoChat: async () => { throw new Error("connection refused"); } }), "toodo chat").level).toBe("FAIL");
 });
 
-test("tools and disk: missing gh auth, jq or bun are FAIL; free space under the guard is WARN", async () => {
-  const f = fixture({ run: { "gh auth status": no("", 1), "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
+test("tools and disk: missing git, gh auth, jq or bun are FAIL; free space under the guard is WARN", async () => {
+  const f = fixture({ run: { "git --version": { code: 127, out: "", err: "" }, "gh auth status": no("", 1), "jq --version": { code: 127, out: "", err: "" }, "bun --version": { code: 127, out: "", err: "" } } });
   const checks = await runDoctor(f.deps);
+  expect(find(checks, "git").level).toBe("FAIL");
   expect(find(checks, "gh")).toMatchObject({ level: "FAIL", fix: "gh auth login" });
   expect(find(checks, "jq").level).toBe("FAIL");
   expect(find(checks, "bun").level).toBe("FAIL");
