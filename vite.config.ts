@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import tailwindcss from "@tailwindcss/vite";
@@ -8,6 +9,11 @@ import { pwa } from "./vite-pwa.ts";
 
 /** Where `npm run dev` forwards API and MCP requests: a running `toodo-server`. */
 const server = process.env.TOODO_SERVER ?? "http://127.0.0.1:47616";
+
+/** The app's version: `TOODO_VERSION` when CI sets it for the channel, else the `version` of `package.json`. */
+const version =
+  process.env.TOODO_VERSION ||
+  (JSON.parse(readFileSync(path.resolve(import.meta.dirname, "package.json"), "utf8")) as { version: string }).version;
 
 /**
  * `vite build --mode shell` (`npm run build:shell`) builds the app the native shells bundle (Tauri 2 desktop,
@@ -19,6 +25,7 @@ const server = process.env.TOODO_SERVER ?? "http://127.0.0.1:47616";
  */
 export default defineConfig(({ mode }) => ({
   ...(mode === "shell" ? { base: "./" } : {}),
+  define: { __TOODO_VERSION__: JSON.stringify(version) },
   plugins: [react(), tailwindcss(), pwa()],
   resolve: {
     alias: [{ find: "@", replacement: path.resolve(import.meta.dirname, "./src") }],

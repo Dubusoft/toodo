@@ -12,8 +12,22 @@ import { accountSignInInBrowser, openAccountSignIn } from "@/web/devices";
 import { openUrl } from "@/web/opener";
 import { accountSignInError, chooseRelayHost, enterDemo, hostIn } from "@/web/server";
 
-const INSTALL_SH = "curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash";
-const INSTALL_PS1 = "irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex";
+/**
+ * The one-line install commands of the app's own release channel. GitHub's `releases/latest` is not a 2.x release
+ * (it holds no install script), and dev prereleases are pruned within hours, so a dev build uses the toodo.dev scripts,
+ * which resolve the newest 2.x release, and a stable build pins the install script and `--version` of its own release.
+ */
+export function installCommands(version: string): { posix: string; windows: string } {
+  if (version.includes("-dev.")) {
+    return { posix: "curl -fsSL https://toodo.dev/install.sh | bash", windows: "irm https://toodo.dev/install.ps1 | iex" };
+  }
+  const tag = `v${version}`;
+  const base = `https://github.com/Dubusoft/toodo/releases/download/${tag}`;
+  return {
+    posix: `curl -fsSL ${base}/install.sh | bash -s -- --version ${tag}`,
+    windows: `& ([scriptblock]::Create((irm ${base}/install.ps1))) -Version ${tag}`,
+  };
+}
 
 /** The host id in what was pasted: a link that names one with `#host=`, or the id itself. */
 export function pastedHost(value: string): string | null {
@@ -215,14 +229,15 @@ function InstallCommand({ label, command }: { label: string; command: string }) 
 function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
   const m = useMessages();
   const t = m.settings.serverAccess;
+  const commands = installCommands(__TOODO_VERSION__);
   return (
     <section aria-label={t.installElsewhere} className="flex flex-col gap-3">
       <Heading level={2} weight="semibold">{t.installElsewhere}</Heading>
       <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm">
         <li className="flex flex-col gap-2">
           {t.installElsewhereRun}
-          <InstallCommand label={t.installCommandPosix} command={INSTALL_SH} />
-          <InstallCommand label={t.platforms.windows} command={INSTALL_PS1} />
+          <InstallCommand label={t.installCommandPosix} command={commands.posix} />
+          <InstallCommand label={t.platforms.windows} command={commands.windows} />
         </li>
         <li>{t.installElsewhereSetup(m.settings.setup.useLink)}</li>
         <li>{t.installElsewhereConnect}</li>
