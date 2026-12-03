@@ -256,7 +256,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     async () => ({ ok: true, detail: "contract prepared" }), async () => "done");
 
   const reserved = await perform(deps.store, deps.now, step(row, "reserve", { taskId: data.taskId, laneKey: data.laneKey, version: data.contract.version, base: data.contract.base }),
-    async () => ({ ok: (await reserveAutopilot(deps, data.taskId)) === 0, detail: "reserve judged" }),
+    async () => ({ ok: (await reserveAutopilot(deps, data.taskId, Number(row.target))) === 0, detail: "reserve judged" }),
     async () => deps.store.get(`${row.lane}/${LAUNCH_ACTION}/${row.target}`) ? "done" : "not-done");
   if (reserved.op.state !== "verified") {
     if (reserved.op.state === "ambiguous") return stop(deps, row, "ambiguous", [reserved.op.detail]);
@@ -342,6 +342,8 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
 
 /**
  * Execute LAUNCH candidates serially under the same lock as the CLI. Existing executions resume their original key.
+ * A settled execution is never run again, except one that stopped with review before any reservation row existed: it had
+ * no effect, so it does not use up the attempt and the next one takes the number after the highest execution (its ids stay taken).
  * A task that throws (an unreadable Toodo) gets its own error result; earlier results stand and later tasks still run.
  */
 export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]): Promise<ExecutorResult[]> => {
@@ -360,11 +362,12 @@ export const runExecutor = async (deps: ExecutorDeps, taskIds: readonly number[]
       const rearmed = ledgerState(ledger, taskId, new Set());
       const task = rearmed.attempts > 0 ? await deps.toodo().task(taskId) : undefined;
       const state = task ? ledgerState(ledger, taskId, new Set(), task) : rearmed;
-      const existing = executions.find((op) => Number(op.target) > state.through);
+      const effectFree = (op: Operation) => op.state === "failed" && dataOf(op).outcome === "review" && !deps.store.get(`${op.lane}/${LAUNCH_ACTION}/${op.target}`);
+      const existing = executions.find((op) => Number(op.target) > state.through && !effectFree(op));
       if (existing) { results.push(resultOf(dataOf(existing), dataOf(existing).outcome!)); continue; }
       if (readPause(deps.pauseFile)) { results.push({ taskId, kind: "paused" }); continue; }
       if (state.attempts > 0) { results.push({ taskId, kind: "refused" }); continue; }
-      const attempt = state.through + 1;
+      const attempt = Math.max(state.through, ...executions.map((op) => Number(op.target))) + 1;
       const ready = await prepare(deps, taskId, attempt);
       if (ready.kind === "review") {
         deps.out(`AUTOPILOT_EXECUTOR_REVIEW #${taskId} ${ready.reasons.join(", ")}`);
