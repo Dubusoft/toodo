@@ -79,6 +79,14 @@ export type Lane = {
    * so it stands for the lane alone and the lane's close completes it even with no PR (done-flow.ts finishClosedTask).
    */
   readonly taskCreated?: true;
+  /**
+   * A web-manual lane (manual-start.ts startManualLane): the owner started its task from the web app and drives the lane
+   * from its web terminal. It runs no goal or prompt, takes no automatic steering, nudge, notice or goal resume, and the
+   * owner completes its task in Toodo. Set only by that launch, kept by recovery, never inferred from anything else.
+   */
+  readonly webManual?: true;
+  /** The ManualLaneStage request id that staged (or last reused) the web-manual lane. */
+  readonly manualRequest?: string;
   readonly recoveryPending?: boolean;
   readonly recoveryPreviousPane?: string;
   /**

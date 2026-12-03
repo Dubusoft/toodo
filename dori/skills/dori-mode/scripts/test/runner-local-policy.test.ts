@@ -3,12 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultConfig } from "../src/config.ts";
+import { laneOps } from "../src/lane-ops.ts";
 import type { Ran } from "../src/run.ts";
+import { RunnerCalls, type RunnerCall } from "../src/runner/call.ts";
+import { manualAgentArgv } from "../src/runner/lane-launch.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { localPolicy, localRunnerPolicy } from "../src/runner/local-policy.ts";
 import { checkCommand, POLICY_FILE } from "../src/runner/policy.ts";
+import { queryWebTerminal } from "../src/runner/queries.ts";
 import { workspaceReport } from "../src/runner/workspaces.ts";
-import { hcAnswer, launchLines, newHcWorld } from "./runner-hc-world.ts";
+import { hcAnswer, launchLines, newHcWorld, sentTo } from "./runner-hc-world.ts";
 import { fakeClock } from "./fakes.ts";
 
 const FILES = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, tree: { directories: [], files: [] }, references: [] };
@@ -128,4 +132,139 @@ test("a local runner-config.json with reposRoot/worktreeRoot layers them and add
   expect(localRunnerPolicy(dir, cfg, env)).toEqual({ ...local, reposRoot: "/home/u/src", worktreeRoot: "/home/u/src/worktrees", allowedRoots: [...local.allowedRoots, "/home/u/src", "/home/u/src/worktrees"] });
   writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ reposRoot: "/srv/src", worktreeRoot: "/data/wt" }));
   expect(localRunnerPolicy(dir, cfg, env)).toEqual({ ...local, reposRoot: "/srv/src", worktreeRoot: "/data/wt", allowedRoots: [...local.allowedRoots, "/srv/src"] });
+});
+
+/** A local RunnerLanes over the scripted hc world, with the sandboxed profile and a web-manual start body for it. */
+const manualSetup = () => {
+  const home = scratch();
+  const repo = join(home, "repo");
+  mkdirSync(repo, { recursive: true });
+  const runnerDir = join(home, ".dori", "runner");
+  mkdirSync(runnerDir, { recursive: true, mode: 0o700 });
+  const policy = localPolicy({ ...defaultConfig(home), leadCwd: repo, worktreeRoot: "", laneThinking: "medium" }, { home, tmp: home });
+  const world = newHcWorld();
+  const calls: string[][] = [];
+  const published: [string, unknown][] = [];
+  const lanes = new RunnerLanes({
+    runnerDir, clock: fakeClock(0), policy, token: () => "tok", publish: (type, body) => { published.push([type, body]); }, procs: async () => [],
+    run: async (argv) => {
+      calls.push([...argv]);
+      if (argv[0] === "lane-sandbox") return { code: 0, out: "DORI_LANE_FILES=1\n", err: "" } as Ran;
+      return hcAnswer(world, argv) ?? ({ code: 0, out: "", err: "" } as Ran);
+    },
+  });
+  const start = {
+    cmdId: "lane-start:wm-1:1", key: "wm-1", briefText: "# brief\n", done: "", thread: "none", cwd: repo, agentProfile: "sandboxed",
+    mode: "ulw", model: "m1", sandbox: true, expectedLaneGen: 0, files: FILES, webManual: true,
+  };
+  return { runnerDir, policy, world, calls, published, lanes, start };
+};
+/** The launch line `exec` turned the terminal's shell (pid 100) into: the wrapper script under its interpreter. */
+const EXECED = { pid: 100, argv: ["/bin/bash", "/opt/bin/lane-sandbox", "omo", "--model", "m1"] };
+
+test("a web-manual lane.start leaves out the prompt, checks the secret env loader and execs the sandbox wrapper; ok means an idle agent and its own process", async () => {
+  const t = manualSetup();
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  t.world.proc.t1 = EXECED;
+  const started = await t.lanes.start(t.start);
+  expect(started.result.startup).toEqual({ verdict: "ok", detail: "idle" });
+  expect(launchLines(t.calls)).toEqual([
+    `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")}; `
+      + `__dori_secret_env="$(DORI_SECRET_ENV_LOAD=1 dori secret env)" || exit 1; eval "$__dori_secret_env"; unset __dori_secret_env; `
+      + "exec lane-sandbox omo --model m1 --thinking medium",
+  ]);
+  expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 1, sandbox: true });
+  expect(t.lanes.records()["wm-1"]).not.toHaveProperty("keywords");
+});
+
+test("a web-manual start fails closed: unproven process, a working agent, unsandboxed or steered bodies, prompt-typing templates, and runners below proto 13", async () => {
+  const shell = manualSetup();
+  shell.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  shell.world.proc.t1 = { pid: 100, argv: ["-zsh"] };
+  expect((await shell.lanes.start(shell.start)).result.startup).toMatchObject({ verdict: "unconfirmed", detail: expect.stringContaining("lane process was not proven") });
+  const working = manualSetup();
+  working.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "working" }];
+  working.world.proc.t1 = EXECED;
+  expect((await working.lanes.start(working.start)).result.startup).toMatchObject({ verdict: "unconfirmed", detail: expect.stringContaining("seen working") });
+
+  const frame = (body: object) => ({ v: 1, runner: "local", gen: 1, epoch: 1, cmdSeq: 1, type: "lane.start", body });
+  const { policy, start } = manualSetup();
+  expect(checkCommand(policy, frame(start), realpathSync).ok).toBe(true);
+  expect(checkCommand(policy, frame({ ...start, sandbox: false, agentProfile: "default" }), realpathSync)).toMatchObject({ ok: false, rule: "web-manual-unsandboxed" });
+  expect(checkCommand(policy, frame({ ...start, keywords: "ulw" }), realpathSync)).toMatchObject({ ok: false, rule: "web-manual-steered" });
+  expect(checkCommand(policy, frame({ ...start, session: "s1" }), realpathSync)).toMatchObject({ ok: false, rule: "web-manual-steered" });
+
+  const values = { model: "m1", brief: "/b.md" };
+  const agents = (argv: string[]) => ({ ...policy, agents: { p: argv } });
+  expect(manualAgentArgv(agents(["omo", "--model", "{model}", "{prompt}"]), "p", values)).toEqual(["omo", "--model", "m1"]);
+  for (const argv of [["omo", "say {prompt}"], ["omo", "{prompt}", "{prompt}"], ["omo"], ["omo", "--no-ask-user=true", "{prompt}"], ["omo", "--permission-preset", "full-access", "{prompt}"], ["omo", "--resume", "{prompt}"]]) {
+    expect(() => manualAgentArgv(agents(argv), "p", values)).toThrow("RUNNER_LANE_MANUAL_TEMPLATE");
+  }
+
+  const sent: string[] = [];
+  const calls = new RunnerCalls({
+    accept: { command: (_label, type) => { sent.push(type); return undefined; }, control: (_label, type) => { sent.push(type); return true; }, connected: () => true },
+    proto: () => 12, now: () => 0, timers: { set: () => 0, clear: () => {} }, log: () => {},
+  });
+  const { cmdId: _id, ...body } = start;
+  await expect(calls.call("local", "lane.start", body)).rejects.toMatchObject({ code: "RUNNER_UNAVAILABLE", why: "outdated" });
+  await expect(calls.query("local", "q.lane.web-terminal", { key: "wm-1" })).rejects.toMatchObject({ why: "outdated" });
+  expect(sent).toEqual([]);
+});
+
+test("the runner never steers a web-manual lane: send, pause and resume are refused, its question gets no Enter, and a relaunch keeps the mark without a session", async () => {
+  const t = manualSetup();
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  t.world.proc.t1 = EXECED;
+  await t.lanes.start(t.start);
+  const typed = t.calls.length;
+  expect((await t.lanes.send("wm-1", "hello", true)).result).toEqual({ delivery: "failed", refusal: expect.stringMatching(/^RUNNER_WEB_MANUAL wm-1 /) });
+  await expect(t.lanes.pause("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
+  await expect(t.lanes.resume("wm-1")).rejects.toThrow("RUNNER_WEB_MANUAL wm-1");
+  const rule = "─".repeat(40);
+  t.world.screen = [rule, "", " Permission required: external_directory", "", " Directory: /home/u/x", "", " Patterns:", "   - /home/u/x", "",
+    " → Allow once", "   Allow always", "   Deny", "   Deny with feedback", "", " ↑↓ navigate  enter select  esc/ctrl+c cancel", "", rule, "~/repo"].join("\n");
+  expect(await t.lanes.askTick()).toEqual(["wm-1"]);
+  expect(t.calls.slice(typed).filter((a) => a[0] === "hc" && (a[2] === "send" || a[2] === "keys"))).toEqual([]);
+
+  t.world.panes = [];
+  t.world.proc = {};
+  const recovered = await t.lanes.recover("wm-1", "sess-1", "# brief\n", FILES);
+  expect(recovered.result).toMatchObject({ relaunched: true, resumed: false });
+  const line = sentTo(t.calls, "hc:t2")[0] ?? "";
+  expect(line).toEndWith("; exec lane-sandbox omo --model m1 --thinking medium");
+  expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 2, pane: "hc:t2" });
+});
+
+test("q.lane.web-terminal attests only a web-manual lane's generation and live terminal, and LaneOps rejects any other answer shape", async () => {
+  const t = manualSetup();
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  t.world.proc.t1 = EXECED;
+  await t.lanes.start(t.start);
+  await t.lanes.start({ ...t.start, cmdId: "c2", key: "ap-1", webManual: undefined, keywords: "ulw" });
+  const deps = {
+    run: async (argv: readonly string[]) => hcAnswer(t.world, argv) ?? ({ code: 0, out: "", err: "" } as Ran),
+    lane: (key: string) => {
+      const r = t.lanes.records()[key];
+      return r ? { pane: r.pane, cwd: r.cwd, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}) } : undefined;
+    },
+    currentPane: async (key: string, panes: Parameters<RunnerLanes["currentPane"]>[1]) => {
+      const r = t.lanes.records()[key];
+      return r ? t.lanes.currentPane(r, panes) : undefined;
+    },
+  };
+  t.world.panes = [{ pane_id: "hc:t1" }, { pane_id: "hc:t2" }];
+  expect(await queryWebTerminal(deps, { key: "wm-1" })).toEqual({ gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" });
+  await expect(queryWebTerminal(deps, { key: "ap-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED ap-1 is not a web-manual lane");
+  t.world.panes = [{ pane_id: "hc:t2" }];
+  await expect(queryWebTerminal(deps, { key: "wm-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED wm-1 has no live terminal");
+
+  let answer: unknown = { gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" };
+  const call: RunnerCall = { call: async () => { throw new Error("unused"); }, query: async () => answer as never, connected: () => true };
+  const ops = laneOps(call, { now: () => 0 });
+  expect(await ops.webTerminal({ key: "wm-1" })).toEqual({ gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" });
+  for (const bad of [{ gen: 1, pane: "hc:t1", terminalId: "hc:t1@0", extra: 1 }, { gen: -1, pane: "hc:t1", terminalId: "x" }, { gen: 1, pane: "", terminalId: "x" }]) {
+    answer = bad;
+    await expect(ops.webTerminal({ key: "wm-1" })).rejects.toThrow("malformed q.result q.lane.web-terminal");
+  }
 });

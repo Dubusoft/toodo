@@ -52,6 +52,8 @@ const TOOL_JOB = {
   exitCode: null, version: null,
 };
 
+const WEB_TERMINAL = { gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" };
+
 const clock = () => { const c = { at: 1_000_000, now: () => c.at }; return c; };
 
 /** Runs one facade method against a recording RunnerCall answering every type. */
@@ -83,6 +85,7 @@ const ALL = {
     "q.machine.observe": () => OBSERVATION,
     "q.lane.files": () => ({}),
     "q.tool.job": () => TOOL_JOB,
+    "q.lane.web-terminal": () => WEB_TERMINAL,
   },
 };
 
@@ -145,6 +148,7 @@ describe("laneOps: one runner call per method", () => {
     ["toolJob", (o) => o.toolJob("box", { job: "job-1", tool: "omo", kind: "install" }),
       { fn: "call", label: "box", type: "tool.job", body: { job: "job-1", tool: "omo", kind: "install" } }, { command: "omo update" }],
     ["toolJobState", (o) => o.toolJobState("box", "job-1"), { fn: "query", label: "box", type: "q.tool.job", body: { job: "job-1" } }, TOOL_JOB],
+    ["webTerminal", (o) => o.webTerminal({ key: "lane-a", runner: "box" }), { fn: "query", label: "box", type: "q.lane.web-terminal", body: { key: "lane-a" } }, WEB_TERMINAL],
     ["toolAnswer", (o) => o.toolAnswer("box", "job-1", "code"), { fn: "call", label: "box", type: "tool.answer", body: { job: "job-1", value: "code" } }, undefined],
     ["toolCancel", (o) => o.toolCancel("box", "job-1"), { fn: "call", label: "box", type: "tool.cancel", body: { job: "job-1" } }, undefined],
     ["runnerUpgrade", (o) => o.runnerUpgrade("box", { sha256: "a".repeat(64), offset: 0, total: 6, data: "YnVuZGxl" }),

@@ -1,3 +1,4 @@
+import { errorMessage } from "@/lib/error-messages";
 import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
 import { lazy, Suspense, useState } from "react";
@@ -155,7 +156,7 @@ export function TaskRow({
               ? m.tasks.startNotAdopted
               : m.tasks.startBlocked,
           disabled: !startable || startTask.isPending,
-          onSelect: () => startTask.mutate(task.id),
+          onSelect: () => startTask.mutate({ id: task.id, paused }),
         }
       : null;
   const complete: Action | null =
@@ -564,7 +565,12 @@ export function TaskRow({
       )}
       {actionError && (
         <p role="alert" className="text-xs text-destructive">
-          {actionError.message}
+          {errorMessage(actionError, m)}
+        </p>
+      )}
+      {!actionError && startTask.data?.withoutLane && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {m.tasks.startedWithoutLane}
         </p>
       )}
       {concluding && !editing && (

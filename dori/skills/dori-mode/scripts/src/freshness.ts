@@ -72,7 +72,8 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
   const open = await deps.registry.open();
   for (const lane of open) {
     try {
-      if (!admitted(lane.machine)) continue;
+      // A web-manual lane waits for its owner: never nudged, escalated or interrupted.
+      if (!admitted(lane.machine) || lane.webManual) continue;
       if (statusOf(lane) === "paused") {
         const checked = view ? await checkPausedLane(deps, lane, view) : await checkPausedLane(deps, lane);
         if (checked && checked.lane.lastFreshnessNote !== "working-while-paused") {

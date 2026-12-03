@@ -1,17 +1,17 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { Proc } from "../lane-memory.ts";
 import { ASK_SCREEN_LINES, askingLine, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
-import { agentArgv, argvModel, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
+import { agentArgv, argvModel, manualAgentArgv, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
-import { sessionRuntime } from "../runtime/index.ts";
+import { infoOf, sessionRuntime } from "../runtime/index.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
 import { checkLaneFilesBody, LaneFileError, treeDigest } from "../lane-file-contract.ts";
 import { laneProcessAlive, turnStop } from "./observe.ts";
@@ -102,6 +102,11 @@ export type LaneRecord = {
   readonly turnRunning?: true;
   /** The last stopped turn of this generation; a launch starts a record without it. */
   readonly turnStop?: TurnEvidence;
+  /**
+   * The owner started the lane from the web app (`lane.start` `webManual`): its agent opened with no prompt or session
+   * and waits for the owner. Kept by a relaunch; the runner never types, pauses, resumes or answers into such a lane.
+   */
+  readonly webManual?: true;
 };
 
 export type RunnerLanesDeps = {
@@ -148,6 +153,7 @@ type LaunchInput = {
   readonly keywords?: string; readonly session?: string;
   readonly heavySlots?: number; readonly heavyMaxLoad?: number;
   readonly grants?: readonly string[];
+  readonly webManual?: true;
 };
 type LaunchOptions = Pick<LaunchInput, "keywords" | "session" | "heavySlots" | "heavyMaxLoad" | "grants">;
 /** The optional `LaunchInput` fields a start body or a lane record carries, each set only when present (no explicit undefined). */
@@ -156,6 +162,14 @@ const launchOptions = (o: { [K in keyof LaunchOptions]?: LaunchOptions[K] | unde
   ...(o.heavySlots !== undefined ? { heavySlots: o.heavySlots } : {}), ...(o.heavyMaxLoad !== undefined ? { heavyMaxLoad: o.heavyMaxLoad } : {}),
   ...(o.grants?.length ? { grants: o.grants } : {}),
 });
+/** A login or plain shell as a process's program name: the shell a lane's terminal opens with, before the launch line `exec`s. */
+const SHELL_PROGRAM = /^-?(?:sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh)$/;
+/** The shell variable a web-manual launch line holds the secret env loader's output in, until it is evaluated. */
+const SECRET_ENV_VAR = "__dori_secret_env";
+
+/** `RUNNER_WEB_MANUAL <key> ...`: what the runner answers an automated `send`, `pause` or `resume` of a web-manual lane. */
+const webManualRefusal = (key: string, what: string): string => `RUNNER_WEB_MANUAL ${key} is driven by its owner from the web app; ${what} refused`;
+
 /** `model`: the model the agent argv names (a profile may pin its own over the requested one). */
 type Launched = { readonly pane: string; readonly resumed: boolean; readonly startup: StartupVerdict; readonly cwd: string; readonly model?: string };
 
@@ -324,6 +338,7 @@ export class RunnerLanes {
         fileRun: body.files.run, mayStart: (value) => { mayStart = value; },
         key: body.key, cwd, profile: body.agentProfile, mode: body.mode, model: body.model,
         ...launchOptions(body),
+        ...(body.webManual === true ? { webManual: true as const } : {}),
       });
       return { detail: `started pane=${launched.pane}`, result: {
         pane: launched.pane, tab: "", startup: launched.startup, cwd: launched.cwd, ...(launched.model ? { model: launched.model } : {}),
@@ -350,8 +365,11 @@ export class RunnerLanes {
       })
       : undefined;
     const outside = sandboxedLane(input.profile, input.sandbox) ? undefined : this.outsideRules(cwd);
-    const argv = agentArgv(this.deps.policy, input.profile, agentValues, input.session, outside);
-    const resumed = input.session !== undefined && resumeArgv(this.deps.policy.agents[input.profile] ?? [], input.session) !== undefined;
+    // A web-manual lane opens with no prompt and resumes no session, whatever the start or record carries.
+    const argv = input.webManual
+      ? manualAgentArgv(this.deps.policy, input.profile, { model: input.model, brief })
+      : agentArgv(this.deps.policy, input.profile, agentValues, input.session, outside);
+    const resumed = !input.webManual && input.session !== undefined && resumeArgv(this.deps.policy.agents[input.profile] ?? [], input.session) !== undefined;
     const runtime = sessionRuntime(this.deps.run);
     const { pane, terminalId, shellPid } = await runtime.open({ key, cwd });
     await (this.deps.legacyMcp ?? removeLegacyLaneMcp)(cwd);
@@ -390,29 +408,54 @@ export class RunnerLanes {
         ...(input.keywords !== undefined ? { keywords: input.keywords } : {}),
         ...(input.heavySlots !== undefined ? { heavySlots: input.heavySlots } : {}), ...(input.heavyMaxLoad !== undefined ? { heavyMaxLoad: input.heavyMaxLoad } : {}),
         ...(input.grants?.length ? { grants: input.grants } : {}),
+        ...(input.webManual ? { webManual: true as const } : {}),
       },
     });
     // The replaced generation's token is forgotten (its hash went with the old record) and its file deleted.
     if (previous) rmSync(this.tokenFileOf(key, previous.gen), { force: true });
     this.deps.publish("lane.started", { key, pane, tab: "", session: "", ...(input.fileRun ? { fileRun: input.fileRun } : {}) });
-    const startup = await (this.deps.startup?.(pane) ?? startupPoll(
-      { run: this.deps.run, clock: this.deps.clock }, pane,
-      !resumed && argv.includes(prompt) ? (run) => laneProcessAlive(run, pane, key) : undefined,
-    ));
+    const startup = await (this.deps.startup?.(pane) ?? (input.webManual
+      ? startupPoll({ run: this.deps.run, clock: this.deps.clock }, pane, (run) => this.manualProcess(run, pane, key, argv), true)
+      : startupPoll(
+        { run: this.deps.run, clock: this.deps.clock }, pane,
+        !resumed && argv.includes(prompt) ? (run) => laneProcessAlive(run, pane, key) : undefined,
+      )));
     const model = argvModel(argv);
     return { pane, resumed, startup, cwd, ...(model ? { model } : {}) };
   }
 
   /**
+   * Positive proof that a web-manual lane's own process runs in `pane`: the lane's agent process as `laneProcessAlive`
+   * finds it (its environment, where readable), or else the terminal's root process, the shell the launch line was typed
+   * into, now runs one of the programs of the launched `argv` (the wrapper, the agent): only the line's `exec` turns that
+   * shell into them. The agent's argv names no brief, so the argv match `laneProcessAlive` uses cannot see it.
+   */
+  private async manualProcess(run: Runner, pane: string, key: string, argv: readonly string[]): Promise<boolean> {
+    if (await laneProcessAlive(run, pane, key, this.deps.procs)) return true;
+    const programs = new Set(argv.filter((arg) => !arg.startsWith("-")).slice(0, 3).map((arg) => basename(arg)).filter((name) => !SHELL_PROGRAM.test(name)));
+    const info = infoOf(await sessionRuntime(run).processInfo(pane));
+    const root = info?.shell_pid === undefined ? undefined : info.foreground_processes?.find((p) => p.pid === info.shell_pid);
+    return (root?.argv ?? []).some((arg) => programs.has(basename(arg)));
+  }
+
+  /**
    * Builds the launch line and the sandbox wrapper argv for commands running with the same lane permissions: on a
    * Windows host (no lane sandbox) the PowerShell line, which refuses a review lane (it runs only sandboxed); else the
-   * POSIX line.
+   * POSIX line. A web-manual lane runs only sandboxed on POSIX: its line checks the secret env loader's exit status
+   * before evaluating its assignments (a failed loader ends the terminal) and `exec`s the agent argv, so the agent's exit
+   * closes the terminal rather than leaving the owner a shell outside the lane's agent.
    */
   private buildLaunchCommand(
     input: LaunchInput, argv: readonly string[], tokenFile: string, granted: ReturnType<typeof resolveGrants> | undefined,
   ): { readonly command: string; readonly sandboxPrefix: string | undefined } {
     const { key } = input;
     const review = input.profile === REVIEW_PROFILE;
+    if (input.webManual && (review || !sandboxedLane(input.profile, input.sandbox))) {
+      throw new Error(`RUNNER_LANE_MANUAL_UNSANDBOXED ${key}: a web-manual lane runs only in the lane sandbox`);
+    }
+    if (input.webManual && (this.deps.platform ?? process.platform) === "win32") {
+      throw new Error(`RUNNER_LANE_MANUAL_UNSUPPORTED ${key}: a Windows runner has no lane sandbox for a web-manual lane`);
+    }
     if ((this.deps.platform ?? process.platform) === "win32") {
       if (review) throw new Error(`RUNNER_LANE_REVIEW_UNSANDBOXED ${key}: a review lane runs only in the lane sandbox, which a Windows runner does not have`);
       return {
@@ -452,7 +495,10 @@ export class RunnerLanes {
       : undefined;
     // Only the value of each assignment is quoted, so /bin/sh still reads KEY=value as an assignment.
     // The load marker prefixes only the one secret env call, so the agent's environment never carries it.
-    const command = `export ${env.join(" ")}; eval "$(${SECRET_ENV_LOAD}=1 ${quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori")} secret env)"; ${argv.map(quote).join(" ")}`;
+    const loader = `${SECRET_ENV_LOAD}=1 ${quote(this.deps.remote ? join(this.deps.runnerDir, "bin", "dori") : "dori")} secret env`;
+    const command = input.webManual
+      ? `export ${env.join(" ")}; ${SECRET_ENV_VAR}="$(${loader})" || exit 1; eval "$${SECRET_ENV_VAR}"; unset ${SECRET_ENV_VAR}; exec ${argv.map(quote).join(" ")}`
+      : `export ${env.join(" ")}; eval "$(${loader})"; ${argv.map(quote).join(" ")}`;
     return { command, sandboxPrefix };
   }
 
@@ -544,6 +590,7 @@ export class RunnerLanes {
    */
   async send(key: string, text: string, verify: boolean, opts: { readonly mode?: "verified" | "guarded"; readonly refuseWhileAsking?: boolean } = {}): Promise<Effect<"lane.send">> {
     const record = this.record(key);
+    if (record.webManual) return { detail: "refused web-manual", result: { delivery: "failed", refusal: webManualRefusal(key, "typing") } };
     if (opts.refuseWhileAsking && record.lastAsk) {
       return { detail: `refused asking`, result: { delivery: "failed", refusal: `RUNNER_LANE_ASKING ${key} shows a question prompt; not typed` } };
     }
@@ -558,6 +605,7 @@ export class RunnerLanes {
 
   /** `lane.pause` on the lane's pane (lane-control.ts `pause`). */
   async pause(key: string, step: PauseStep = "both"): Promise<Effect<"lane.pause">> {
+    if (this.record(key).webManual) throw new Error(webManualRefusal(key, "pause"));
     await this.requirePane(this.record(key));
     const result = await pause({ run: this.deps.run, clock: this.deps.clock }, this.record(key).pane, step);
     return { detail: `paused ${step} goal=${result.goal ?? "-"} working=${result.working ?? "-"} stopped=${result.stopped ?? "-"}`, result };
@@ -565,6 +613,7 @@ export class RunnerLanes {
 
   /** `lane.resume` on the lane's pane (lane-control.ts `resume`). */
   async resume(key: string): Promise<Effect<"lane.resume">> {
+    if (this.record(key).webManual) throw new Error(webManualRefusal(key, "resume"));
     await this.requirePane(this.record(key));
     const result = await resume({ run: this.deps.run, clock: this.deps.clock }, this.record(key).pane);
     return { detail: `resumed goal=${result.goal}`, result };
@@ -621,7 +670,8 @@ export class RunnerLanes {
    * Starts the lane again from its brief when its pane or agent is gone (`paneAlive`); a live lane is left alone. The old
    * record stays until the relaunch has a new pane, so a failed relaunch throws and a later recover can retry it. A live
    * lane publishes `lane.started` for its current record, which completes the supervisor's pending recovery. `session`
-   * resumes that agent session when the profile allows (`resumed` says whether it did).
+   * resumes that agent session when the profile allows (`resumed` says whether it did); a web-manual lane keeps its mark
+   * and relaunches idle, with no prompt and no session.
    */
   async recover(key: string, session?: string, briefText?: string, files?: LaneBriefFiles): Promise<Effect<"lane.recover">> {
     const record = this.record(key);
@@ -645,7 +695,7 @@ export class RunnerLanes {
       sandbox: record.sandbox,
       fileRun: files.run,
       key, cwd: record.cwd, profile: record.profile, mode: record.mode, model: record.model,
-      ...launchOptions({ ...record, session }),
+      ...(record.webManual ? { ...launchOptions({ ...record, keywords: undefined }), webManual: true as const } : launchOptions({ ...record, session })),
     });
     // The relaunch replaced the record; a notice the supervisor pushed stays with the lane.
     if (record.notice) this.update(key, (r) => ({ ...r, notice: record.notice as LaneNotice }));
@@ -665,6 +715,7 @@ export class RunnerLanes {
    * published: the sandbox, not the prompt, refuses the path, and the agent goes on with that error. It is remembered as
    * answered (`auto:` key), so the same prompt still showing on the next pass (the answer did not take) goes out as
    * `lane.asking` after all. An unsandboxed lane's prompt is always published: nothing else bounds what Allow reaches.
+   * A web-manual lane's prompt is never answered: its owner answers at the terminal.
    */
   async askTick(panes?: readonly Pane[], instance?: string): Promise<string[]> {
     const asked: string[] = [];
@@ -677,7 +728,7 @@ export class RunnerLanes {
       const q = screenQuestion(screen);
       const seen = q ? questionKey(q) : undefined;
       if (seen === record.lastAsk) continue;
-      if (q && seen && record.lastAsk !== `auto:${seen}` && sandboxedLane(record.profile, record.sandbox) && sandboxOutsidePrompt(q)
+      if (q && seen && !record.webManual && record.lastAsk !== `auto:${seen}` && sandboxedLane(record.profile, record.sandbox) && sandboxOutsidePrompt(q)
         && await sessionRuntime(this.deps.run).key(record.pane, "enter").catch(() => false)) {
         this.update(record.key, (r) => ({ ...r, lastAsk: `auto:${seen}` }));
         continue;

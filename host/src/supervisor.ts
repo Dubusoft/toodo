@@ -1,3 +1,6 @@
+import type {
+  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+} from "../../src/lib/api.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type WorkerToHost } from "./protocol.ts";
@@ -47,6 +50,12 @@ export type SupervisorTunables = {
   readonly requestTimeoutMs: number;
   /** How long a machines request waits: it may ask every runner, or read a worker's file over ssh. */
   readonly machinesTimeoutMs: number;
+  /** A manual start waits for placement and an idle agent: the runner's 90 s `lane.start` plus the brief. */
+  readonly manualStartTimeoutMs: number;
+  /** A manual discard waits for the runner's 60 s `lane.close`. */
+  readonly manualDiscardTimeoutMs: number;
+  /** A terminal operation may ask the runner (15 s) and verify the hc terminal. */
+  readonly terminalTimeoutMs: number;
 };
 
 export const DEFAULT_TUNABLES: SupervisorTunables = {
@@ -62,6 +71,9 @@ export const DEFAULT_TUNABLES: SupervisorTunables = {
   stopDeadlineMs: 20_000,
   requestTimeoutMs: 10_000,
   machinesTimeoutMs: 60_000,
+  manualStartTimeoutMs: 150_000,
+  manualDiscardTimeoutMs: 90_000,
+  terminalTimeoutMs: 20_000,
 };
 
 export type SupervisorState = "idle" | "starting" | "running" | "backoff" | "open" | "stopping" | "stopped";
@@ -93,6 +105,9 @@ export class SupervisorHost {
   readonly #tune: SupervisorTunables;
   readonly #listeners = new Set<(event: SupervisorEvent) => void>();
   readonly #jobListeners = new Set<(job: MachineJob) => void>();
+  readonly #outputListeners = new Set<(output: LaneTerminalOutput) => void>();
+  /** Leases whose `attach` the Worker accepted and whose `end` it has not sent: the ones a Worker loss must end. */
+  readonly #leases = new Set<string>();
 
   #state: SupervisorState = "idle";
   #worker: WorkerHandle | undefined;
@@ -108,7 +123,13 @@ export class SupervisorHost {
   #nextStartAt: number | undefined;
   #stopping: { readonly done: Promise<void>; readonly finish: (forced: boolean) => void } | undefined;
   #lastRequest = 0;
-  readonly #requests = new Map<number, { readonly resolve: (reply: never) => void; readonly reject: (error: Error) => void; readonly timer: unknown }>();
+  readonly #requests = new Map<number, {
+    readonly resolve: (reply: never) => void;
+    readonly reject: (error: Error) => void;
+    readonly timer: unknown;
+    /** The lease an `attach` request asks for. */
+    readonly attach: string | undefined;
+  }>();
 
   constructor(spawn: Spawn, options: { timers?: Timers; tunables?: Partial<SupervisorTunables> } = {}) {
     this.#spawn = spawn;
@@ -146,7 +167,32 @@ export class SupervisorHost {
     return this.#request<MachineReply>((id) => ({ type: "machines", id, request }), this.#tune.machinesTimeoutMs);
   }
 
-  #request<Reply>(message: (id: number) => HostToWorker, timeoutMs: number): Promise<Reply> {
+  /** Hands a manual-lane start to the running Worker; the lane is staged idle and not yet linked to the task. */
+  manualStart(request: ManualLaneStage): Promise<ManualLaneStageReply> {
+    return this.#request<ManualLaneStageReply>((id) => ({ type: "manual-start", id, request }), this.#tune.manualStartTimeoutMs);
+  }
+
+  /** Has the running Worker close a lane that `manualStart` staged but the core could not commit. */
+  manualDiscard(request: ManualLaneDiscard): Promise<ManualLaneDiscardReply> {
+    return this.#request<ManualLaneDiscardReply>((id) => ({ type: "manual-discard", id, request }), this.#tune.manualDiscardTimeoutMs);
+  }
+
+  /** Hands a web terminal operation to the running Worker, like `schedules`. */
+  terminal(request: LaneTerminalRequest): Promise<LaneTerminalReply> {
+    return this.#request<LaneTerminalReply>(
+      (id) => ({ type: "lane-terminal", id, request }),
+      this.#tune.terminalTimeoutMs,
+      request.op === "attach" ? request.lease : undefined,
+    );
+  }
+
+  /** Follows the output and end of every attached web terminal lease, as the Worker sends them. */
+  onTerminalOutput(listener: (output: LaneTerminalOutput) => void): () => void {
+    this.#outputListeners.add(listener);
+    return () => { this.#outputListeners.delete(listener); };
+  }
+
+  #request<Reply>(message: (id: number) => HostToWorker, timeoutMs: number, attach?: string): Promise<Reply> {
     const worker = this.#worker;
     if (worker === undefined || this.#state !== "running") return Promise.reject(new Error(`the supervisor is ${this.#state}`));
     const id = ++this.#lastRequest;
@@ -155,7 +201,7 @@ export class SupervisorHost {
         this.#requests.delete(id);
         reject(new Error(`the supervisor did not answer within ${timeoutMs} ms`));
       }, timeoutMs);
-      this.#requests.set(id, { resolve: resolve as (reply: never) => void, reject, timer });
+      this.#requests.set(id, { resolve: resolve as (reply: never) => void, reject, timer, attach });
       worker.post(message(id));
     });
   }
@@ -214,15 +260,24 @@ export class SupervisorHost {
       this.#emit({ kind: "ready", start });
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
-    } else if (message.type === "schedules" || message.type === "machines") {
+    } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
+      || message.type === "manual-discard" || message.type === "lane-terminal") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);
       this.#timers.clearTimeout(request.timer);
+      if (message.type === "lane-terminal" && message.reply.ok && request.attach !== undefined) this.#leases.add(request.attach);
       request.resolve(message.reply as never);
     } else if (message.type === "machine-job") {
       for (const listener of this.#jobListeners) listener(message.job);
+    } else if (message.type === "lane-terminal-output") {
+      if (message.output.type === "end") this.#leases.delete(message.output.lease);
+      this.#emitOutput(message.output);
     }
+  }
+
+  #emitOutput(output: LaneTerminalOutput): void {
+    for (const listener of this.#outputListeners) listener(output);
   }
 
   #armWatchdog(start: number): void {
@@ -301,6 +356,10 @@ export class SupervisorHost {
       request.reject(new Error("the supervisor stopped before it answered"));
     }
     this.#requests.clear();
+    // The Worker's hc connections died with it: every lease it held is over, and the core must say so to its browser.
+    const leases = [...this.#leases];
+    this.#leases.clear();
+    for (const lease of leases) this.#emitOutput({ type: "end", lease, reason: "lost" });
   }
 
   async #stopWorker(): Promise<void> {

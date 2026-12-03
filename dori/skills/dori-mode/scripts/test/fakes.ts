@@ -222,6 +222,7 @@ export const fakeLaneOps = (w: World): LaneOps => {
   const statusOf = (lane: LaneRef) => laneStatus(paneOf(lane.pane) as Pane | undefined);
   return {
     files: async (lane) => { record("files", lane.key, {}); down(runnerOf(lane)); return w.files; },
+    webTerminal: async (lane) => { record("webTerminal", lane.key, {}); down(runnerOf(lane)); throw new LaneOpsError("LANE_OP_FAILED", runnerOf(lane), "no web terminal in the fake World"); },
     panes: async (machine) => { record("panes", undefined, { machine }); down(machineRunner(machine)); return w.panes.map((p) => ({ ...p })); },
     screen: async (ref, lines) => {
       record("screen", undefined, { ...ref, lines }); down(machineRunner(ref.machine));

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { SecretStoreError } from "../src/secret-store.ts";
 import { RunnerAuth, SupervisorAuth, type Session } from "../src/runner/auth.ts";
 import { RunnerHub } from "../src/runner/hub.ts";
-import { decodeFrame, encodeFrame, runnerControl, type SupervisorControl, type SupervisorControlBodies } from "../src/runner/protocol.ts";
+import { decodeFrame, encodeFrame, MIN_PROTO, runnerControl, type SupervisorControl, type SupervisorControlBodies } from "../src/runner/protocol.ts";
 import { supervisorCommandRunner, supervisorGranter, supervisorSecretHandler, type SupervisorSecretDeps } from "../src/runner/secret-serve.ts";
 import { acceptRunners, type SecretFrame, type SecretReplyContext } from "../src/runner/serve.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
@@ -244,7 +244,7 @@ describe("acceptRunners secret frames", () => {
     const transport = await network.connect();
     const received: SupervisorControl[] = [];
     transport.onLine((line) => { received.push(decodeFrame(line, "supervisor") as SupervisorControl); });
-    transport.send(encodeFrame(runnerControl(HEAD, "hello", { label: LABEL, hostId: HOST, gen: HEAD.gen, proto: 11, cmdAck: 0 })));
+    transport.send(encodeFrame(runnerControl(HEAD, "hello", { label: LABEL, hostId: HOST, gen: HEAD.gen, proto: MIN_PROTO, cmdAck: 0 })));
     network.pairs[0]!.pump();
     expect(received.map((f) => f.type)).toEqual(["hello.ok"]);
     const send = (frame: SecretFrame): void => { transport.send(encodeFrame(frame)); network.pairs[0]!.pump(); };
@@ -267,7 +267,7 @@ describe("acceptRunners secret frames", () => {
       ctx.reply("secret.value", { rid: frame.body.rid, ok: false, code: "RUNNER_SECRET_DENIED", detail: "test" });
     });
     send(getFrame("lane-a", ["API_TOKEN"]));
-    expect(seen).toEqual([{ label: LABEL, key: "lane-a", session: undefined, proto: 11, head: { ...HEAD, epoch: 2 } }]);
+    expect(seen).toEqual([{ label: LABEL, key: "lane-a", session: undefined, proto: MIN_PROTO, head: { ...HEAD, epoch: 2 } }]);
     expect(received.slice(1)).toMatchObject([{ type: "secret.value", body: { rid: RID, code: "RUNNER_SECRET_DENIED" } }]);
     expect(logs.join("\n")).not.toContain("API_TOKEN");
   });

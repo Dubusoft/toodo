@@ -1,21 +1,31 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { XIcon } from "lucide-react";
+import { SquareTerminal, XIcon } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Button, IconButton } from "@/components/button";
+import type { TerminalEnding } from "@/components/manual-terminal";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { TaskId } from "@/lib/bindings";
+import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
 import type { Tone } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
 import { openUrl } from "@/web/opener";
 import { useSupervisorStatus } from "@/web/supervisor-status";
+
+// xterm.js loads with the first terminal the owner takes control of.
+const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
+
+/** The live terminal's height: the share of the window a lane's recent screen may take (`terminal-screen.tsx`). */
+const LIVE_TERMINAL_HEIGHT = "60dvh";
 
 export const laneTones: Record<SupervisorLaneStatus, Tone> = {
   working: "info",
@@ -52,6 +62,80 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
     <div className="flex min-w-0 gap-2">
       <dt className="w-20 shrink-0 text-muted-foreground">{label}</dt>
       <dd className="min-w-0 flex-1 break-words-keep">{children}</dd>
+    </div>
+  );
+}
+
+function controlEndedText(ending: TerminalEnding, m: Messages): string {
+  const t = m.details.lane;
+  if (ending.kind === "closed") return t.controlEnded[ending.reason];
+  const reason = ending.error instanceof TypeError ? m.app.connection.disconnected : errorMessage(ending.error, m);
+  return ending.kind === "refused" ? t.controlRefused(reason) : t.controlBroken(reason);
+}
+
+/**
+ * The screen of a lane the owner started from the web app (`webManual`): its recent screen as every lane shows it, and
+ * Take control, which puts the lane's live terminal in its place to type into. Only that click takes control, never a
+ * render, a reconnect or a view that does not show, and the server decides each attempt. Release, closing the lane's
+ * view, or the server ending control brings the recent screen back, saying why control ended.
+ */
+function ManualLaneScreen({ laneKey, children }: { laneKey: string; children: ReactNode }) {
+  const m = useMessages();
+  const t = m.details.lane;
+  const [control, setControl] = useState<"connecting" | "live" | null>(null);
+  const [ending, setEnding] = useState<TerminalEnding | null>(null);
+  if (control === null) {
+    return (
+      <div className="flex min-w-0 flex-col gap-2">
+        {children}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            label={t.takeControl}
+            icon={<SquareTerminal />}
+            changesData
+            onClick={() => {
+              setEnding(null);
+              setControl("connecting");
+            }}
+          />
+          <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">{t.takeControlHint}</p>
+        </div>
+        {ending !== null && (
+          <p
+            role={ending.kind === "closed" ? "status" : "alert"}
+            className={cn("text-xs break-words-keep", ending.kind === "closed" ? "text-muted-foreground" : "text-destructive")}
+          >
+            {controlEndedText(ending, m)}
+          </p>
+        )}
+      </div>
+    );
+  }
+  const live = control === "live";
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <h5 className="text-xs font-medium text-muted-foreground">{t.terminal}</h5>
+          <Badge variant={toneBadges[live ? "success" : "neutral"]} label={live ? t.inControl : t.connecting} />
+        </div>
+        <Button size="sm" variant="secondary" label={t.releaseControl} onClick={() => setControl(null)} />
+      </div>
+      <div className="overflow-hidden rounded-md px-2 py-1.5" style={{ backgroundColor: TERMINAL_BACKGROUND, height: LIVE_TERMINAL_HEIGHT }}>
+        <Suspense fallback={null}>
+          <ManualTerminal
+            laneKey={laneKey}
+            label={t.terminalOf(laneKey)}
+            onReady={() => setControl("live")}
+            onEnd={(next) => {
+              setEnding(next);
+              setControl(null);
+            }}
+          />
+        </Suspense>
+      </div>
     </div>
   );
 }
@@ -100,6 +184,28 @@ export function LaneView({
   const stale = now - snapshot.at > STALE_AFTER_MS;
   const panel = m.settings.supervisorPanel;
   const working = laneStatus(lane) === "working";
+  const screen = (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <h5 className="text-xs font-medium text-muted-foreground">{t.screen}</h5>
+        <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
+          {(stale ? panel.stale : panel.updated)(age(now - snapshot.at, panel))}
+          {error !== null && ` ${error}`}
+        </p>
+      </div>
+      {!working ? (
+        <p className="text-muted-foreground">{t.noScreen}</p>
+      ) : lane.screen === null ? (
+        <p className="text-muted-foreground">{panel.readingScreen}</p>
+      ) : "error" in lane.screen ? (
+        <p role="alert" className="break-words-keep text-destructive">
+          {panel.screenFailure(lane.screen.error)}
+        </p>
+      ) : (
+        <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
+      )}
+    </div>
+  );
   return (
     <section role="region" aria-label={t.label(lane.key)} className="flex flex-col gap-4 text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -122,26 +228,13 @@ export function LaneView({
           </Fact>
         )}
       </dl>
-      <div className="flex min-w-0 flex-col gap-2">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-          <h5 className="text-xs font-medium text-muted-foreground">{t.screen}</h5>
-          <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
-            {(stale ? panel.stale : panel.updated)(age(now - snapshot.at, panel))}
-            {error !== null && ` ${error}`}
-          </p>
-        </div>
-        {!working ? (
-          <p className="text-muted-foreground">{t.noScreen}</p>
-        ) : lane.screen === null ? (
-          <p className="text-muted-foreground">{panel.readingScreen}</p>
-        ) : "error" in lane.screen ? (
-          <p role="alert" className="break-words-keep text-destructive">
-            {panel.screenFailure(lane.screen.error)}
-          </p>
-        ) : (
-          <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
-        )}
-      </div>
+      {working && lane.webManual === true ? (
+        <ManualLaneScreen key={lane.key} laneKey={lane.key}>
+          {screen}
+        </ManualLaneScreen>
+      ) : (
+        screen
+      )}
     </section>
   );
 }

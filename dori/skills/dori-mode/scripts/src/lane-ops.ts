@@ -5,7 +5,7 @@ import type { Ran } from "./run.ts";
 import type { RunnerCall } from "./runner/call.ts";
 import type {
   CommandResults, DurableCommandType, JsonValue, LaneInspection, LaneStatus, MachineObservation, QueryBodies, QueryResults, QueryType,
-  SupervisorCommandBodies, ToolJobView, TurnEvidence,
+  SupervisorCommandBodies, ToolJobView, TurnEvidence, WebTerminalAttestation,
 } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
@@ -41,6 +41,11 @@ export type StartInput = {
   readonly heavySlots?: number; readonly heavyMaxLoad?: number; readonly cmdId?: string;
   /** Names in the runner's runner-config `grants` (`dori launch --grant`); sent only when non-empty. */
   readonly grants?: readonly string[];
+  /**
+   * The owner started the lane from the web app: sent as `webManual: true` without `keywords` or `session`, so the agent
+   * opens idle; a runner older than WEB_MANUAL_PROTO is refused RUNNER_OUTDATED rather than sent an automated start.
+   */
+  readonly webManual?: true;
 };
 export type AdoptInput = { readonly key: string; readonly machine?: string; readonly pane: string; readonly cwd?: string; readonly mode: string; readonly model: string };
 export type GitOp =
@@ -89,6 +94,11 @@ export type LaneOps = {
   readonly observeMachine: (machine?: string, opts?: { readonly tools?: boolean }) => Promise<MachineObservation>;
   /** The state and log so far of tool job `job` on that machine's runner. */
   readonly toolJobState: (machine: string, job: string) => Promise<ToolJobView>;
+  /**
+   * A web-manual lane's generation and live hc terminal as its runner verifies them now (`q.lane.web-terminal`);
+   * RUNNER_OUTDATED below WEB_MANUAL_PROTO, LANE_OP_FAILED with the runner's detail for any other lane.
+   */
+  readonly webTerminal: (lane: LaneRef) => Promise<WebTerminalAttestation>;
   // effects (durable commands)
   /** Starts tool job `body.job` on that machine's runner; throws like `start` (an older runner: RUNNER_CMD_REJECTED unknown-type). */
   readonly toolJob: (machine: string, body: Omit<SupervisorCommandBodies["tool.job"], "cmdId">) => Promise<CommandResults["tool.job"]>;
@@ -179,6 +189,8 @@ const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
   "q.tool.job": (v) => isObj(v) && oneOf(["running", "succeeded", "failed", "cancelled"])(v.state) && isStr(v.log)
     && (v.exitCode === null || isNum(v.exitCode)) && (v.version === null || isStr(v.version))
     && (v.signIn === null || isSignIn(v.signIn)),
+  "q.lane.web-terminal": (v) => isObj(v) && Object.keys(v).every((k) => k === "gen" || k === "pane" || k === "terminalId")
+    && Number.isSafeInteger(v.gen) && (v.gen as number) >= 0 && isStr(v.pane) && v.pane !== "" && isStr(v.terminalId) && v.terminalId !== "",
 };
 
 export const RESULT_GUARDS: { readonly [T in DurableCommandType]: (v: unknown) => boolean } = {
@@ -333,6 +345,7 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     },
     observeMachine: (machine, opts = {}) => query(machineRunner(machine), "q.machine.observe", opts.tools ? { tools: true } : {}),
     toolJobState: (machine, job) => query(machine, "q.tool.job", { job }),
+    webTerminal: (lane) => query(runnerOf(lane), "q.lane.web-terminal", { key: lane.key }),
     toolJob: (machine, body) => effect(machine, "tool.job", body),
     runnerUpgrade: (machine, body) => effect(machine, "runner.upgrade", body),
     toolAnswer: async (machine, job, value) => { await effect(machine, "tool.answer", { job, value }); },
@@ -365,9 +378,10 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     start: (input) => effect(machineRunner(input.machine), "lane.start", {
       key: input.key, briefText: input.briefText, done: input.done, thread: input.thread, ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
       agentProfile: input.review ? REVIEW_PROFILE : input.sandbox ? SANDBOXED_PROFILE : AGENT_PROFILE, mode: input.mode, model: input.model, sandbox: input.sandbox,
-      expectedLaneGen: 0, keywords: input.keywords,
+      expectedLaneGen: 0,
+      // A web-manual start types no keywords and resumes no session (the runner refuses either with the mark).
+      ...(input.webManual ? { webManual: true } : { keywords: input.keywords, ...(input.session !== undefined ? { session: input.session } : {}) }),
       ...(input.files !== undefined ? { files: input.files } : {}),
-      ...(input.session !== undefined ? { session: input.session } : {}),
       ...(input.heavySlots !== undefined ? { heavySlots: input.heavySlots } : {}),
       ...(input.heavyMaxLoad !== undefined ? { heavyMaxLoad: input.heavyMaxLoad } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),

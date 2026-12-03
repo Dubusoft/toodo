@@ -206,6 +206,7 @@ const startAgain = async (deps: FlowDeps, lane: Lane, stored: RecoveryLane, sess
     ...(cwd ? { cwd } : {}), ...(lane.machine ? { machine: lane.machine } : {}),
     ...(lane.sandbox ? { sandbox: true as const } : {}),
     ...(lane.grants?.length ? { grants: lane.grants } : {}),
+    ...(lane.webManual ? { webManual: true as const, manualRequest: lane.manualRequest, task: lane.task } : {}),
     ...(session !== undefined ? { session } : {}),
   }, stored);
   return { lane: launched.lane, startup: launched.startup, ok: launched.startup.startsWith("STARTUP_OK "), resumed: session !== undefined,
@@ -318,7 +319,8 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   }
   const now = deps.clock.now();
   // Resume the lane's own session when the registry has one, so it continues its work instead of restarting from the brief.
-  const session = current.recoveryResumeFailed !== current.session && resumeArgv(deps.config.agentCommand, current.session) ? current.session : undefined;
+  // A web-manual lane never resumes one: it comes back idle, waiting for its owner.
+  const session = !current.webManual && current.recoveryResumeFailed !== current.session && resumeArgv(deps.config.agentCommand, current.session) ? current.session : undefined;
   const prepared = await prepareLeadLaneBrief(deps, current, undefined, true);
   const cmdId = `recover:${lane.key}:${now}`;
   checkLaneFilesBody(lane.key, { cmdId, key: lane.key, briefText: prepared.briefText, files: prepared.files, ...(session ? { session } : {}) });
@@ -402,6 +404,8 @@ export const recoverLanes = async (deps: FlowDeps, key?: string, enqueue?: Recov
       if (key && statusOf(lane) === "working") events.push(runnerHeld(lane, runner));
       continue;
     }
+    // A web-manual lane is its owner's: the sweep never relaunches it, only a recovery asked for by key does.
+    if (!key && lane.webManual) continue;
     // A paused lane is the owner's to resume; `dori resume` relaunches one whose agent is gone (pause.ts resumeLane).
     if (key && statusOf(lane) === "paused") {
       events.push(`LANE_PAUSED_NOT_RECOVERED ${lane.key} is paused; dori resume ${lane.key} resumes it and relaunches its agent if it is gone`);

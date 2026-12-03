@@ -1,7 +1,7 @@
 import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
-import { STYLED_SCREEN_PROTO } from "./protocol.ts";
+import { STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 
@@ -13,8 +13,10 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  */
 
 /**
- * `outdated`: a file operation for a label whose hello proto is not known yet, or a `styled` screen for a runner
- * older than STYLED_SCREEN_PROTO (which would drop the query unanswered). `lost`: the CLI relay
+ * `outdated`: a file operation for a label whose hello proto is not known yet, a `styled` screen for a runner
+ * older than STYLED_SCREEN_PROTO (which would drop the query unanswered), or a web-manual `lane.start` or
+ * `q.lane.web-terminal` for a runner older than WEB_MANUAL_PROTO (which would start an automated lane or drop the
+ * query). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
  */
 export type CallWhy = "disconnected" | "timeout" | "outdated" | "lost";
@@ -145,10 +147,20 @@ export class RunnerCalls implements RunnerCall {
     }
   }
 
+  /** Refuses `what` (a web-manual start or terminal attestation) to a runner older than WEB_MANUAL_PROTO, or of unknown proto. */
+  private gateWebManual(label: string, what: string): void {
+    const proto = this.deps.proto(label);
+    if ((proto ?? 0) < WEB_MANUAL_PROTO) {
+      throw new RunnerUnavailable(label, "outdated", `${what} needs proto ${WEB_MANUAL_PROTO}, the runner speaks ${proto ?? "an unknown one"}`);
+    }
+  }
+
   async call<T extends DurableCommandType>(
     label: string, type: T, body: Omit<SupervisorCommandBodies[T], "cmdId">, opts: CallOptions = {},
   ): Promise<CallResult<CommandResults[T]>> {
     this.gate(label, type);
+    // Never downgrade: an older runner would drop the mark and start an automated lane.
+    if (type === "lane.start" && (body as Omit<SupervisorCommandBodies["lane.start"], "cmdId">).webManual === true) this.gateWebManual(label, "a web-manual lane.start");
     this.n += 1;
     const cmdId = opts.cmdId ?? newCmdId(type, (body as { key?: string }).key, this.deps.now(), this.n);
     if (type === "lane.start" || type === "lane.recover") checkLaneFilesBody((body as { key?: string }).key!, { ...body, cmdId });
@@ -181,6 +193,7 @@ export class RunnerCalls implements RunnerCall {
     if (type === "q.screen" && (body as Omit<QueryBodies["q.screen"], "qid">).source === "styled" && (this.deps.proto(label) ?? 0) < STYLED_SCREEN_PROTO) {
       throw new RunnerUnavailable(label, "outdated", `a styled screen needs proto ${STYLED_SCREEN_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
     }
+    if (type === "q.lane.web-terminal") this.gateWebManual(label, "q.lane.web-terminal");
     this.n += 1;
     const qid = `q:${this.deps.now()}:${this.n}`;
     const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUT_MS;

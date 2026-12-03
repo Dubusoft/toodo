@@ -1,0 +1,578 @@
+// Manual lanes from the web app: `POST /api/tasks/:id/manual-start` opens a lane whose agent waits for the owner and
+// starts the task in it, and the owner-only web terminal of such a lane: `POST /api/lanes/:key/terminal` reserves the
+// lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
+// streams the terminal's output as server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input,
+// resizes, credits rendered output, or closes. The core runs no lane and no terminal itself: the host hands each
+// request to the supervisor Worker (`LaneBridge`), which checks the lane is a web-manual one before anything attaches.
+//
+// Only the owner gets through: the shared web token or an active full device, from this machine, or over the relay
+// for a full device the host allows (`laneControlDevices`). Read-only devices are refused on every route, the stream
+// included. Nothing here logs a body, terminal bytes, a ticket, or the environment; an audit line holds the caller,
+// lease, lane, time, decision and byte counts.
+
+import { createHash, randomBytes } from "node:crypto";
+import {
+  LANE_TERMINAL_INPUT_MAX_BYTES,
+  LANE_TERMINAL_MAX_SIZE,
+  LANE_TERMINAL_MIN_SIZE,
+  LANE_TERMINAL_TICKET_HEADER,
+  LANE_TERMINAL_WINDOW_BYTES,
+  type LaneTerminalAction,
+  type LaneTerminalCloseReason,
+  type LaneTerminalEvent,
+  type LaneTerminalLease,
+  type LaneTerminalOutput,
+  type LaneTerminalRefusal,
+  type LaneTerminalReply,
+  type LaneTerminalRequest,
+  MANUAL_START_REQUEST_ID,
+  type ManualLaneDiscard,
+  type ManualLaneDiscardReply,
+  type ManualLaneStage,
+  type ManualLaneStageReply,
+  type ManualLaneStartNoLane,
+  type ManualLaneStartReply,
+} from "../../../src/lib/api.ts";
+import { commandError } from "../commands/errors.ts";
+import { startTask } from "../commands/tasks.ts";
+import { task as taskView } from "../commands/types.ts";
+import { isExpiredAt } from "../domain/device.ts";
+import { milestones } from "../domain/timeline.ts";
+import { type Task, taskId, workspaceId, type WorkspaceId } from "../domain/model.ts";
+import { listDevices } from "../storage/devices.ts";
+import { requireTask } from "../storage/task-query.ts";
+import type { Caller } from "./auth.ts";
+import type { Services } from "./services.ts";
+
+/** What the core asks the supervisor for manual lanes (the host's `SupervisorHost`); each call rejects when it cannot answer. */
+export type LaneBridge = {
+  readonly stage: (request: ManualLaneStage) => Promise<ManualLaneStageReply>;
+  readonly discard: (request: ManualLaneDiscard) => Promise<ManualLaneDiscardReply>;
+  readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
+  /** Every lease's output; the returned function stops listening. */
+  readonly onOutput: (listener: (output: LaneTerminalOutput) => void) => () => void;
+};
+
+/** What a connection tells the caller rule: from this machine, or forwarded by the relay uplink. */
+type Reach = { readonly local: boolean; readonly relayed: boolean };
+
+/** The largest body of a manual start or a terminal open. */
+export const LANE_OPEN_BODY_LIMIT = 1024;
+/** The largest body of a terminal action: base64 of `LANE_TERMINAL_INPUT_MAX_BYTES` and its fields. */
+export const LANE_ACTION_BODY_LIMIT = 8 * 1024;
+
+/** How long a reserved writer's ticket opens its stream. */
+const TICKET_MS = 30_000;
+/** How often an open stream checks again that its caller may control the lane and the task still names it. */
+const RECHECK_MS = 30_000;
+/** How often an idle stream gets a comment, so proxies and browsers keep it open. */
+const KEEP_ALIVE_MS = 15_000;
+
+/** A manual lane's key: `wm-<task>-<first 10 hex of sha256(requestId)>`, as the supervisor names it. */
+export function manualLaneKey(task: number, requestId: string): string {
+  return `wm-${task}-${createHash("sha256").update(requestId).digest("hex").slice(0, 10)}`;
+}
+
+/** The task a manual lane key names, or `null` for a key that is not a manual lane's. */
+function keyTask(key: string): number | null {
+  const match = /^wm-(\d{1,15})-[0-9a-f]{10}$/.exec(key);
+  return match === null ? null : Number(match[1]);
+}
+
+const NO_STORE = { "cache-control": "no-store" } as const;
+
+function text(status: number, body: string): Response {
+  return new Response(`${body}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8", ...NO_STORE } });
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...NO_STORE } });
+}
+
+/**
+ * A 5xx the server itself decided. The web app takes a non-JSON 502/503/504 for a failing gateway in front of the server
+ * (`isGatewayFailure`) and starts its reachability probe, so these carry a JSON `message` instead of text.
+ */
+const serverFailure = (status: 502 | 503, message: string): Response => json(status, { message });
+
+/** A manual start that can open no lane though nothing failed (`ManualLaneStartNoLane`): the web app starts the task without one. */
+const noLane = (status: 422 | 503, code: ManualLaneStartNoLane["code"], message: string): Response =>
+  json(status, { code, message } satisfies ManualLaneStartNoLane);
+
+const UNAVAILABLE = (): Response => serverFailure(503, "Toodo API: the Dori supervisor does not run in this server or cannot answer now; retry once it runs.");
+
+const REFUSAL_STATUS: Record<LaneTerminalRefusal, number> = {
+  "not-eligible": 404,
+  busy: 409,
+  stale: 409,
+  sequence: 409,
+  unavailable: 503,
+};
+
+const refused = (reply: Extract<LaneTerminalReply, { ok: false }>): Response => {
+  const message = `Toodo API: the lane terminal refused (${reply.code}): ${reply.detail}`;
+  return reply.code === "unavailable" ? serverFailure(503, message) : text(REFUSAL_STATUS[reply.code], message);
+};
+
+const isSize = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= LANE_TERMINAL_MIN_SIZE && (value as number) <= LANE_TERMINAL_MAX_SIZE;
+
+const isSeq = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function parseJson(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The bytes of strict base64, or `null`. */
+function base64(value: unknown): Uint8Array | null {
+  if (typeof value !== "string" || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return null;
+  return new Uint8Array(Buffer.from(value, "base64"));
+}
+
+/** A terminal action body, or why it is refused: `400` for its shape, `413` for input past the limit. */
+function parseAction(body: string): { action: LaneTerminalAction; bytes: Uint8Array | null } | 400 | 413 {
+  const value = parseJson(body);
+  if (!isObject(value)) return 400;
+  switch (value.type) {
+    case "input": {
+      if (!isSeq(value.seq)) return 400;
+      const bytes = base64(value.bytesB64);
+      if (bytes === null) return 400;
+      if (bytes.length > LANE_TERMINAL_INPUT_MAX_BYTES) return 413;
+      return { action: { type: "input", seq: value.seq, bytesB64: value.bytesB64 as string }, bytes };
+    }
+    case "resize":
+      return isSeq(value.seq) && isSize(value.cols) && isSize(value.rows)
+        ? { action: { type: "resize", seq: value.seq, cols: value.cols, rows: value.rows }, bytes: null }
+        : 400;
+    case "credit":
+      return Number.isSafeInteger(value.through) && (value.through as number) >= 0
+        ? { action: { type: "credit", through: value.through as number }, bytes: null }
+        : 400;
+    case "close":
+      return { action: { type: "close" }, bytes: null };
+    default:
+      return 400;
+  }
+}
+
+/** A caller as the audit line and the bindings name it. */
+const callerName = (caller: Caller): string => (caller.kind === "shared" ? "web" : `device:${caller.id}`);
+
+function audit(decision: string, fields: Record<string, string | number>): void {
+  const detail = Object.entries(fields).map(([key, value]) => `${key}=${value}`).join(" ");
+  console.log(`toodo-server: lane terminal ${decision} at=${new Date().toISOString()} ${detail}`);
+}
+
+type Ticket = {
+  readonly ticket: string;
+  readonly lease: string;
+  readonly laneKey: string;
+  readonly caller: string;
+  readonly gen: number;
+  readonly cols: number;
+  readonly rows: number;
+  readonly expiresAt: number;
+};
+
+type Lease = {
+  readonly id: string;
+  readonly laneKey: string;
+  readonly caller: Caller;
+  readonly reach: Reach;
+  attached: boolean;
+  closed: boolean;
+  /** The offset just past the last output byte sent, and past the last one the browser rendered. */
+  sent: number;
+  credited: number;
+  bytesIn: number;
+  /** Output that came before the attach answered, sent after `ready`. */
+  readonly early: LaneTerminalOutput[];
+  controller: ReadableStreamDefaultController<Uint8Array> | null;
+  readonly stops: Array<() => void>;
+};
+
+const encoder = new TextEncoder();
+const event = (sent: LaneTerminalEvent): Uint8Array => encoder.encode(`event: ${sent.type}\ndata: ${JSON.stringify(sent)}\n\n`);
+
+export class LaneRoutes {
+  readonly #services: Services;
+  readonly #bridge: LaneBridge | null;
+  readonly #controlDevices: ReadonlySet<string>;
+  readonly #now: () => number;
+  /** Tasks with a manual start in flight. */
+  readonly #starting = new Set<number>();
+  readonly #tickets = new Map<string, Ticket>();
+  readonly #leases = new Map<string, Lease>();
+
+  constructor(services: Services, bridge: LaneBridge | null, controlDevices: readonly string[], now: () => number = Date.now) {
+    this.#services = services;
+    this.#bridge = bridge;
+    this.#controlDevices = new Set(controlDevices);
+    this.#now = now;
+    // A task change can end a lane's link at once: a finished or paused task closes its terminal.
+    services.onChange(() => {
+      for (const lease of this.#leases.values()) if (lease.attached) this.#recheck(lease);
+    });
+  }
+
+  /** Why `caller` may not start or control manual lanes over this connection, or `null` when it may. */
+  #refusal(caller: Caller, reach: Reach): { status: 401 | 403; reason: LaneTerminalCloseReason; message: string } | null {
+    if (caller.kind === "device") {
+      const { reader } = this.#services;
+      const device = listDevices(reader.db).find((found) => found.id === caller.id);
+      if (device === undefined || device.revokedAt !== null) {
+        return { status: 401, reason: "revoked", message: "this device's token was revoked; sign in again" };
+      }
+      if (isExpiredAt(device, reader.now())) return { status: 401, reason: "expired", message: "this device's token has expired; sign in again" };
+      if (device.scope !== "full") {
+        return { status: 403, reason: "revoked", message: "this device signed in read-only, so it cannot start or control lanes" };
+      }
+    }
+    if (reach.local) return null;
+    if (caller.kind === "device" && reach.relayed && this.#controlDevices.has(String(caller.id))) return null;
+    return {
+      status: 403,
+      reason: "revoked",
+      message: "manual lanes are started and controlled from this machine only, or over the relay from a full device the host allows (TOODO_LANE_CONTROL_DEVICES)",
+    };
+  }
+
+  #refuse(caller: Caller, reach: Reach): Response | null {
+    const refusal = this.#refusal(caller, reach);
+    return refusal === null ? null : text(refusal.status, `Toodo API: ${refusal.message}.`);
+  }
+
+  /** The task whose start linked lane `key`: in progress with the ref `lane:<key>`; `null` for any other lane. */
+  #linkedTask(key: string): Task | null {
+    const id = keyTask(key);
+    if (id === null) return null;
+    const found = this.#services.reader.getTask(taskId(id));
+    return found !== null && found.status === "in_progress" && found.refs.includes(`lane:${key}`) ? found : null;
+  }
+
+  /** `POST /api/tasks/:id/manual-start`. */
+  async manualStart(caller: Caller, reach: Reach, id: number, body: string | null): Promise<Response> {
+    const refusal = this.#refuse(caller, reach);
+    if (refusal !== null) return refusal;
+    if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    const parsed = parseJson(body);
+    const requestId = isObject(parsed) ? parsed.requestId : undefined;
+    if (typeof requestId !== "string" || !MANUAL_START_REQUEST_ID.test(requestId)) {
+      return text(400, "Toodo API: the body is not a manual start: send { \"requestId\": <8 to 64 of A-Z a-z 0-9 _ -> }.");
+    }
+    const bridge = this.#bridge;
+    if (bridge === null) {
+      return noLane(503, "no-supervisor", "Toodo API: this server runs no Dori supervisor, so no lane can open; start the task without one.");
+    }
+    const { storage } = this.#services;
+    const current = storage.getTask(taskId(id));
+    if (current === null) return text(404, `Toodo API: there is no task ${id}.`);
+    const laneKey = manualLaneKey(id, requestId);
+    if (current.status === "in_progress" && current.refs.includes(`lane:${laneKey}`)) {
+      return json(200, { outcome: "started", task: taskView(current), laneKey } satisfies ManualLaneStartReply);
+    }
+    if (this.#starting.has(id)) return text(409, `Toodo API: task ${id} is being started already.`);
+    const preflight = this.#startable(current, current.workspaceId);
+    if (preflight !== null) return text(409, `Toodo API: ${preflight}.`);
+    const workspace = storage.getWorkspace(current.workspaceId);
+    if (!workspace?.repository?.trim() || workspace.machine === null) {
+      return noLane(422, "no-lane-target", `Toodo API: the workspace of task ${id} names no repository or no machine, so no lane can open; start the task without one.`);
+    }
+    this.#starting.add(id);
+    try {
+      let staged: ManualLaneStageReply;
+      try {
+        staged = await bridge.stage({ task: id, requestId });
+      } catch {
+        audit("start unavailable", { caller: callerName(caller), task: id });
+        return UNAVAILABLE();
+      }
+      audit(`start ${staged.outcome}`, { caller: callerName(caller), task: id, ...(staged.outcome === "staged" || staged.outcome === "unconfirmed" ? { lane: staged.laneKey } : {}) });
+      switch (staged.outcome) {
+        case "held":
+          return json(200, staged satisfies ManualLaneStartReply);
+        case "unconfirmed":
+          return json(200, staged satisfies ManualLaneStartReply);
+        case "failed":
+          return serverFailure(502, `Toodo API: the lane did not start: ${staged.detail}`);
+        case "staged":
+          return await this.#commit(bridge, id, requestId, staged.laneKey, current.workspaceId, workspace?.machine ?? null);
+      }
+    } finally {
+      this.#starting.delete(id);
+    }
+  }
+
+  /** Why `found` cannot be started by a manual start now, or `null` when it can. */
+  #startable(found: Task, workspace: WorkspaceId, machine?: string | null): string | null {
+    if (found.status !== "planned") return `task ${found.id} is ${found.status}, not planned`;
+    // A paused task resumes where it was worked on; only a task never started opens a manual lane.
+    if (milestones(found.timeline).startedAt !== null) return `task ${found.id} is paused; resume it instead`;
+    if (found.workspaceId !== workspace) return `task ${found.id} moved to another workspace`;
+    const space = this.#services.storage.getWorkspace(found.workspaceId);
+    if (space === null || space.archivedAt !== null) return `the workspace of task ${found.id} is archived`;
+    if (machine !== undefined && space.machine !== machine) return `the workspace of task ${found.id} moved to another machine`;
+    try {
+      this.#services.storage.ensureReady(found.id);
+    } catch (error) {
+      return commandError(error).message;
+    }
+    return null;
+  }
+
+  /** Starts task `id` in lane `laneKey` after one more check of the task and its workspace; on losing it, discards the lane. */
+  async #commit(
+    bridge: LaneBridge, id: number, requestId: string, laneKey: string, workspace: WorkspaceId, machine: string | null,
+  ): Promise<Response> {
+    const { storage } = this.#services;
+    const reason = `Started from the web app in lane ${laneKey}`;
+    let started: ReturnType<typeof startTask> | null = null;
+    try {
+      started = storage.transaction(() => {
+        const found = requireTask(storage.db, taskId(id));
+        if (this.#startable(found, workspace, machine) !== null) return null;
+        return startTask(storage, id, reason, [`lane:${laneKey}`]);
+      }, "immediate");
+    } catch {
+      started = null;
+    }
+    if (started !== null) {
+      this.#services.tasksChanged(workspaceId(started.workspaceId));
+      this.#services.pushWorker?.tasksSeen();
+      return json(200, { outcome: "started", task: started, laneKey } satisfies ManualLaneStartReply);
+    }
+    const now = storage.getTask(taskId(id));
+    if (now !== null && now.status === "in_progress" && now.refs.includes(`lane:${laneKey}`)) {
+      return json(200, { outcome: "started", task: taskView(now), laneKey } satisfies ManualLaneStartReply);
+    }
+    let discarded: ManualLaneDiscardReply;
+    try {
+      discarded = await bridge.discard({ laneKey, requestId });
+    } catch (error) {
+      discarded = { outcome: "unconfirmed", detail: error instanceof Error ? error.message : String(error) };
+    }
+    audit(`start lost, lane ${discarded.outcome}`, { task: id, lane: laneKey });
+    if (discarded.outcome === "unconfirmed") {
+      return json(200, { outcome: "unconfirmed", laneKey, detail: discarded.detail } satisfies ManualLaneStartReply);
+    }
+    return text(409, `Toodo API: task ${id} changed or was started elsewhere while its lane opened; the lane was closed.`);
+  }
+
+  #dropExpiredTickets(): void {
+    const now = this.#now();
+    for (const [ticket, held] of this.#tickets) if (held.expiresAt <= now) this.#tickets.delete(ticket);
+  }
+
+  #attachedLease(key: string): Lease | undefined {
+    for (const lease of this.#leases.values()) if (lease.laneKey === key) return lease;
+    return undefined;
+  }
+
+  /** `POST /api/lanes/:key/terminal`: reserves the lane's writer without attaching it. */
+  async open(caller: Caller, reach: Reach, key: string, body: string | null): Promise<Response> {
+    const refusal = this.#refuse(caller, reach);
+    if (refusal !== null) return refusal;
+    if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    const size = parseJson(body);
+    if (!isObject(size) || !isSize(size.cols) || !isSize(size.rows)) {
+      return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.`);
+    }
+    const bridge = this.#bridge;
+    if (bridge === null) return UNAVAILABLE();
+    if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.");
+    this.#dropExpiredTickets();
+    const name = callerName(caller);
+    if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
+    for (const [ticket, held] of this.#tickets) {
+      if (held.laneKey !== key) continue;
+      if (held.caller !== name) return text(409, "Toodo API: someone is taking control of this lane's terminal.");
+      this.#tickets.delete(ticket);
+    }
+    let checked: LaneTerminalReply;
+    try {
+      checked = await bridge.terminal({ op: "check", laneKey: key });
+    } catch {
+      return UNAVAILABLE();
+    }
+    if (!checked.ok) {
+      audit(`open refused ${checked.code}`, { caller: name, lane: key });
+      return refused(checked);
+    }
+    if (checked.gen === undefined) return UNAVAILABLE();
+    const lease: LaneTerminalLease = {
+      id: randomBytes(16).toString("hex"),
+      ticket: randomBytes(32).toString("base64url"),
+      expiresAt: this.#now() + TICKET_MS,
+    };
+    this.#tickets.set(lease.ticket, {
+      ticket: lease.ticket, lease: lease.id, laneKey: key, caller: name, gen: checked.gen, cols: size.cols, rows: size.rows, expiresAt: lease.expiresAt,
+    });
+    audit("reserved", { caller: name, lane: key, lease: lease.id });
+    return json(200, lease);
+  }
+
+  /** `GET /api/lanes/:key/terminal`: attaches the ticket's lease and streams the terminal. */
+  async stream(request: Request, caller: Caller, reach: Reach & { readonly keepOpen: () => void }, key: string): Promise<Response> {
+    const refusal = this.#refuse(caller, reach);
+    if (refusal !== null) return refusal;
+    const presented = request.headers.get(LANE_TERMINAL_TICKET_HEADER);
+    if (presented === null) return text(400, `Toodo API: send the lease's ticket in ${LANE_TERMINAL_TICKET_HEADER}.`);
+    const bridge = this.#bridge;
+    if (bridge === null) return UNAVAILABLE();
+    this.#dropExpiredTickets();
+    const name = callerName(caller);
+    const held = this.#tickets.get(presented);
+    if (held === undefined || held.caller !== name || held.laneKey !== key) {
+      return text(409, "Toodo API: the ticket is unknown, used, expired, or not this lane's; take control again.");
+    }
+    this.#tickets.delete(presented);
+    if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.");
+    if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
+
+    const lease: Lease = {
+      id: held.lease, laneKey: key, caller, reach: { local: reach.local, relayed: reach.relayed },
+      attached: false, closed: false, sent: 0, credited: 0, bytesIn: 0, early: [], controller: null, stops: [],
+    };
+    this.#leases.set(lease.id, lease);
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => { lease.controller = controller; },
+      cancel: () => this.#end(lease, "closed", true),
+    });
+    // Listen before attaching: the first paint may come before the attach answers.
+    lease.stops.push(bridge.onOutput((output) => {
+      if (output.lease !== lease.id || lease.closed) return;
+      if (lease.attached) this.#deliver(lease, output);
+      else lease.early.push(output);
+    }));
+    let attached: LaneTerminalReply;
+    try {
+      attached = await bridge.terminal({ op: "attach", lease: lease.id, laneKey: key, gen: held.gen, cols: held.cols, rows: held.rows });
+    } catch {
+      this.#forget(lease);
+      return UNAVAILABLE();
+    }
+    if (!attached.ok) {
+      this.#forget(lease);
+      audit(`attach refused ${attached.code}`, { caller: name, lane: key, lease: lease.id });
+      return refused(attached);
+    }
+    if (lease.closed) return UNAVAILABLE();
+    reach.keepOpen();
+    lease.attached = true;
+    lease.controller?.enqueue(event({ type: "ready" }));
+    for (const output of lease.early.splice(0)) this.#deliver(lease, output);
+    const keepAlive = setInterval(() => lease.controller?.enqueue(encoder.encode(":\n\n")), KEEP_ALIVE_MS);
+    const recheck = setInterval(() => this.#recheck(lease), RECHECK_MS);
+    lease.stops.push(() => clearInterval(keepAlive), () => clearInterval(recheck));
+    audit("attached", { caller: name, lane: key, lease: lease.id });
+    return new Response(body, { headers: { "content-type": "text/event-stream", ...NO_STORE } });
+  }
+
+  /** `POST /api/lanes/:key/terminal/:id/actions`. */
+  async action(caller: Caller, reach: Reach, key: string, id: string, body: string | null): Promise<Response> {
+    const refusal = this.#refuse(caller, reach);
+    if (refusal !== null) return refusal;
+    if (body === null) return text(413, `Toodo API: a terminal action is at most ${LANE_ACTION_BODY_LIMIT} bytes.`);
+    const parsed = parseAction(body);
+    if (parsed === 413) return text(413, `Toodo API: one input carries at most ${LANE_TERMINAL_INPUT_MAX_BYTES} bytes.`);
+    if (parsed === 400) return text(400, "Toodo API: the body is not a terminal action.");
+    const bridge = this.#bridge;
+    if (bridge === null) return UNAVAILABLE();
+    const lease = this.#leases.get(id);
+    if (lease === undefined || !lease.attached || lease.closed || lease.laneKey !== key || callerName(lease.caller) !== callerName(caller)) {
+      return text(404, "Toodo API: no such terminal lease of yours on this lane.");
+    }
+    if (this.#linkedTask(key) === null) {
+      this.#end(lease, "lane", true);
+      return text(404, "Toodo API: the task no longer runs in this lane.");
+    }
+    const { action, bytes } = parsed;
+    let request: LaneTerminalRequest;
+    switch (action.type) {
+      case "input":
+        request = { op: "input", lease: id, seq: action.seq, bytes: bytes! };
+        break;
+      case "resize":
+        request = { op: "resize", lease: id, seq: action.seq, cols: action.cols, rows: action.rows };
+        break;
+      case "credit":
+        if (action.through > lease.sent) return text(400, "Toodo API: the credit is past the output sent.");
+        request = { op: "credit", lease: id, through: action.through };
+        break;
+      case "close":
+        request = { op: "close", lease: id };
+        break;
+    }
+    let reply: LaneTerminalReply;
+    try {
+      reply = await bridge.terminal(request);
+    } catch {
+      return UNAVAILABLE();
+    }
+    if (action.type === "close") {
+      this.#end(lease, "closed", false);
+      return reply.ok ? new Response(null, { status: 204, headers: NO_STORE }) : refused(reply);
+    }
+    if (!reply.ok) return refused(reply);
+    if (action.type === "input") lease.bytesIn += bytes!.length;
+    if (action.type === "credit") lease.credited = Math.max(lease.credited, action.through);
+    return new Response(null, { status: 204, headers: NO_STORE });
+  }
+
+  #deliver(lease: Lease, output: LaneTerminalOutput): void {
+    if (output.type === "end") {
+      this.#end(lease, output.reason, false);
+      return;
+    }
+    lease.sent = output.offset + output.bytes.length;
+    if (lease.sent - lease.credited > LANE_TERMINAL_WINDOW_BYTES) {
+      this.#end(lease, "overflow", true);
+      return;
+    }
+    lease.controller?.enqueue(event({ type: "data", offset: output.offset, bytesB64: Buffer.from(output.bytes).toString("base64") }));
+  }
+
+  /** Ends an attached lease whose caller lost access or whose task no longer names its lane. */
+  #recheck(lease: Lease): void {
+    if (lease.closed) return;
+    const refusal = this.#refusal(lease.caller, lease.reach);
+    if (refusal !== null) this.#end(lease, refusal.reason, true);
+    else if (this.#linkedTask(lease.laneKey) === null) this.#end(lease, "lane", true);
+  }
+
+  /** Drops a lease that never attached. */
+  #forget(lease: Lease): void {
+    lease.closed = true;
+    for (const stop of lease.stops) stop();
+    this.#leases.delete(lease.id);
+    try {
+      lease.controller?.close();
+    } catch {
+      // The browser went away first.
+    }
+  }
+
+  /** Sends `closed` and ends the stream, once; `tellBridge` when the core decided it, so the supervisor detaches. */
+  #end(lease: Lease, reason: LaneTerminalCloseReason, tellBridge: boolean): void {
+    if (lease.closed) return;
+    lease.closed = true;
+    for (const stop of lease.stops) stop();
+    this.#leases.delete(lease.id);
+    try {
+      lease.controller?.enqueue(event({ type: "closed", reason }));
+      lease.controller?.close();
+    } catch {
+      // The browser went away first.
+    }
+    if (tellBridge && lease.attached) this.#bridge?.terminal({ op: "close", lease: lease.id }).catch(() => {});
+    audit(`closed ${reason}`, { caller: callerName(lease.caller), lane: lease.laneKey, lease: lease.id, bytesIn: lease.bytesIn, bytesOut: lease.sent });
+  }
+}

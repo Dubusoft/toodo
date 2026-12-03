@@ -493,9 +493,11 @@ const closeSequence = async (
   const cancelled = opts.cancelled;
   const notAdopted = opts.notAdopted;
   const reported = opts.reported;
+  // A web-manual lane has no Done line: its owner completes the task in Toodo, so nothing is checked here.
+  const ownerDone = lane.webManual === true && !lane.done.trim();
   let read: LaneRead;
   try {
-    read = await readLane(deps, lane, { done: !cancelled && !opts.pre });
+    read = await readLane(deps, lane, { done: !cancelled && !opts.pre && !ownerDone });
   } catch (e) {
     // Fail closed (D7): with the lane's runner away nothing is checked, removed or closed.
     if (e instanceof LaneOpsError) return { closed: false, lines: [`REFUSED ${lane.key}: ${e.message}; the lane is left open`] };
@@ -506,6 +508,7 @@ const closeSequence = async (
   const lines = [
     ...(fallback ? [fallback] : []),
     ...(cancelled ? [`SIGNAL SKIPPED ${lane.key}: cancelled by the lead: ${cancelled.reason}`] : []),
+    ...(ownerDone && !cancelled ? [`SIGNAL SKIPPED ${lane.key}: web-manual lane, its owner completes the task`] : []),
     ...checks.map((c) => `SIGNAL ${c.ok ? "OK " : "NOT"} ${c.signal} -> ${c.detail}`),
     ...(notAdopted ? [`SIGNAL SKIPPED ${lane.key}: not adopted, no PR needed: ${notAdopted.conclusion}`] : []),
     ...(reported ? [`SIGNAL SKIPPED ${lane.key}: completed with no PR, on its report: ${reported.report}`] : []),
@@ -903,8 +906,9 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   let lane = listed;
   let claim = lane.claim;
   if (statusOf(lane) !== "done-claimed" || !claim) return;
-  // A review lane's claim is the review gate's to take in and close (D7); the done watcher never settles it.
-  if (lane.review) return;
+  // A review lane's claim is the review gate's to take in and close (D7); the done watcher never settles it. Nor a
+  // web-manual lane's: its owner drives it and completes its task.
+  if (lane.review || lane.webManual) return;
   const machine = machineClose(lane);
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it
@@ -1037,7 +1041,8 @@ const laneReport = (deps: FlowDeps, lane: Lane): LaneMergeRead => {
 
 /** The supervisor's task follow-up of a lane it closed (deps.finishTask), or undefined when it has none to run. */
 export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<TaskFinish | undefined> => {
-  if (!deps.finishTask) return undefined;
+  // A web-manual lane's task is its owner's to complete: the supervisor never finishes it.
+  if (!deps.finishTask || lane.webManual) return undefined;
   // The lane is already closed: a throw here would lose its close line, so any failure is the lead's to finish.
   let attempt: Operation | undefined;
   try {
@@ -1117,6 +1122,8 @@ export const mergeConfirmed = async (deps: FlowDeps, lane: Lane): Promise<string
 
 /** Why a lane's work is already finished (every Done signal reads back live, or its PR is confirmed merged), or undefined. */
 export const finishedReason = async (deps: FlowDeps, lane: Lane): Promise<string | undefined> => {
+  // A web-manual lane is finished only when its owner closes it.
+  if (lane.webManual) return undefined;
   const checks = (await readLane(deps, lane, { done: true })).checks ?? [];
   if (checks.length > 0 && checks.every((c) => c.ok)) return "every Done signal holds";
   return mergeConfirmed(deps, lane);

@@ -25,10 +25,10 @@ import type { Check } from "../signals.ts";
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
- * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, so the supervisor must be upgraded
- * before its runners.
+ * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, proto 13 the web-manual lane
+ * (`lane.start` `webManual`, `q.lane.web-terminal`), so the supervisor must be upgraded before its runners.
  */
-export const PROTO = 12;
+export const PROTO = 13;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
 export const MIN_PROTO = PROTO - 1;
 /** The first protocol version with `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). */
@@ -37,6 +37,8 @@ export const CLOSED_LANES_PROTO = 9;
 export const TOODO_READ_PROTO = 10;
 /** The first protocol version whose `q.screen` takes the `styled` source (the screen with its colors, runtime/hc.ts). */
 export const STYLED_SCREEN_PROTO = 12;
+/** The first protocol version with `lane.start` `webManual` and the `q.lane.web-terminal` query; an older runner gets neither. */
+export const WEB_MANUAL_PROTO = 13;
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -325,7 +327,16 @@ export type QueryResults = {
   /** `files` is absent for a lane without a file run (a legacy lane). */
   readonly "q.lane.files": { readonly files?: LaneOutputFiles };
   readonly "q.tool.job": ToolJobView;
+  /** Since proto 13 (WEB_MANUAL_PROTO); its `QUERY_SCHEMAS` row is `query({ key: req("string") })`. */
+  readonly "q.lane.web-terminal": WebTerminalAttestation;
 };
+
+/**
+ * A web-manual lane's terminal as its runner verified it now (`q.lane.web-terminal` on lane `key`): `gen` the lane's
+ * launch generation, `pane` its hc terminal and `terminalId` that terminal's hc identity. Any other lane is refused
+ * (`ok: false`), and the query never types into, resizes or attaches to the pane.
+ */
+export type WebTerminalAttestation = { readonly gen: number; readonly pane: string; readonly terminalId: string };
 
 export type RunnerEventType = keyof RunnerEventBodies;
 export type SupervisorCommandType = keyof SupervisorCommandBodies;
@@ -505,6 +516,11 @@ const COMMAND_SCHEMAS = {
      * no proto bump: a runner without it refuses such a start `RUNNER_CMD_REJECTED unknown-field`.
      */
     grants: opt("string[]"),
+    /**
+     * Since proto 13, sent only as `true`: the owner started the lane from the web app. It opens with no goal, prompt
+     * or session and its agent waits idle for the owner; the runner keeps the mark and steers it never.
+     */
+    webManual: opt("bool"),
   }),
   /** Since proto 3: take the existing pane `pane` as lane `key`; issues a token file. */
   "lane.adopt": cmd({ key: req("string"), pane: req("string"), cwd: opt("string"), mode: req("string"), model: req("string") }),
@@ -647,6 +663,8 @@ const QUERY_SCHEMAS = {
   "q.lane.files": query({ key: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
+  /** Since proto 13: lane `key`'s generation and live hc terminal, attested only for a web-manual lane (`WebTerminalAttestation`). */
+  "q.lane.web-terminal": query({ key: req("string") }),
 } satisfies Readonly<Record<string, Shape>>;
 
 const SUPERVISOR_CONTROL_SCHEMAS = {

@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import type { Task } from "@/lib/bindings";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MANUAL_START_REQUEST_ID } from "@/lib/api";
+import type { ManualLaneStartReply, Task } from "@/lib/bindings";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import {
   chooseAction,
@@ -20,8 +21,40 @@ import {
   toodo,
 } from "@/test/app";
 
+const TOKEN_KEY = "toodo-server-token";
+
+/**
+ * Signs the app in and answers its web Starts (`POST /api/tasks/:id/manual-start`) with `answers` in turn, a thrown
+ * error standing for a request that got no answer; returns the Starts asked for.
+ */
+function answerStarts(...answers: (Response | Error)[]) {
+  localStorage.setItem(TOKEN_KEY, "secret");
+  const starts: { path: string; authorization: string | null; requestId: string }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      if (!path.endsWith("/manual-start")) return new Response("Not found", { status: 404 });
+      const { requestId } = JSON.parse(String(init.body)) as { requestId: string };
+      starts.push({ path, authorization: new Headers(init.headers).get("authorization"), requestId });
+      const answer = answers.shift() ?? new Error("no answer left");
+      if (answer instanceof Error) throw answer;
+      return answer;
+    }),
+  );
+  return starts;
+}
+
+const lanePlanned = task(1, 1, "Add login");
+const laneStarted: Task = { ...lanePlanned, status: "in_progress", refs: ["lane:wm-1-0a1b2c3d4e"] };
+const startedReply = () => Response.json({ outcome: "started", task: laneStarted, laneKey: "wm-1-0a1b2c3d4e" } satisfies ManualLaneStartReply);
+
 describe("App: task status and completion", () => {
   setUpApp();
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.removeItem(TOKEN_KEY);
+  });
 
   it("shows command errors returned by the backend", async () => {
     mocked.listWorkspaces.mockResolvedValue({
@@ -33,21 +66,104 @@ describe("App: task status and completion", () => {
     expect(await findAlert()).toHaveTextContent("database is locked");
   });
 
-  it("shows why a task could not be started", async () => {
+  it("starts a task in a lane whose agent waits for the owner, then shows it in progress", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
-    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add login")] });
-    mocked.startTask.mockResolvedValue({
-      status: "error",
-      error: { kind: "invalidInput", code: "invalidInput", message: "worktree root is not set for machine local" },
-    });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
+    const starts = answerStarts(startedReply());
+    await renderWorkspace();
+
+    const start = await screen.findByRole("button", { name: "Start #1" });
+    await waitFor(() => expect(isDisabled(start)).toBe(false));
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [laneStarted] });
+    fireEvent.click(start);
+
+    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
+    expect(starts).toEqual([
+      { path: "/api/tasks/1/manual-start", authorization: "Bearer secret", requestId: expect.stringMatching(MANUAL_START_REQUEST_ID) },
+    ]);
+    expect(mocked.startTask).not.toHaveBeenCalled();
+  });
+
+  it("shows why a task could not be started, and starts afresh the next time", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
+    const starts = answerStarts(
+      new Response("Toodo API: workspace toodo runs on mac-mini, which is not connected.\n", { status: 409 }),
+      Response.json({ outcome: "held", detail: "3 of 3 lanes busy" } satisfies ManualLaneStartReply),
+    );
+    await renderWorkspace();
+
+    const start = await screen.findByRole("button", { name: "Start #1" });
+    await waitFor(() => expect(isDisabled(start)).toBe(false));
+    fireEvent.click(start);
+    expect(await findAlert()).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected.");
+    expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
+
+    // No machine has room: nothing started and nothing was queued.
+    fireEvent.click(screen.getByRole("button", { name: "Start #1" }));
+    await waitFor(() => expect(within(row("Add login")).getByRole("alert")).toHaveTextContent("3 of 3 lanes busy"));
+    expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
+    expect(starts).toHaveLength(2);
+    expect(starts[1].requestId).not.toBe(starts[0].requestId);
+  });
+
+  it("asks for the same lane again after a start that got no answer", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
+    const starts = answerStarts(new TypeError("Failed to fetch"), startedReply());
+    await renderWorkspace();
+
+    const start = await screen.findByRole("button", { name: "Start #1" });
+    await waitFor(() => expect(isDisabled(start)).toBe(false));
+    fireEvent.click(start);
+    await waitFor(() => expect(within(row("Add login")).getByRole("alert")).toBeInTheDocument());
+
+    // The lost request may have opened a lane, so the retry names the same attempt.
+    const again = screen.getByRole("button", { name: "Start #1" });
+    await waitFor(() => expect(isDisabled(again)).toBe(false));
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [laneStarted] });
+    fireEvent.click(again);
+
+    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
+    expect(starts.map((asked) => asked.requestId)).toEqual([starts[0].requestId, starts[0].requestId]);
+  });
+
+  it("resumes a paused task where it was worked on, without opening a lane", async () => {
+    const paused: Task = {
+      ...lanePlanned,
+      milestones: { ...lanePlanned.milestones, startedAt: 1760100000, pausedAt: 1760200000 },
+    };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [paused] });
+    mocked.startTask.mockResolvedValue({ status: "ok", data: { ...paused, status: "in_progress" } });
+    const starts = answerStarts();
+    await renderWorkspace();
+
+    const resume = await screen.findByRole("button", { name: "Resume #1" });
+    await waitFor(() => expect(isDisabled(resume)).toBe(false));
+    fireEvent.click(resume);
+
+    await waitFor(() => expect(mocked.startTask).toHaveBeenCalledWith(1, null, null));
+    expect(starts).toEqual([]);
+  });
+
+  it.each([
+    ["the server runs no supervisor", 503, "no-supervisor"],
+    ["the workspace names no repository or machine", 422, "no-lane-target"],
+  ])("starts a task without a lane when %s, and says so", async (_, status, code) => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
+    mocked.startTask.mockResolvedValue({ status: "ok", data: { ...lanePlanned, status: "in_progress" } });
+    const starts = answerStarts(Response.json({ code, message: "Toodo API: no lane can open." }, { status }));
     await renderWorkspace();
 
     const start = await screen.findByRole("button", { name: "Start #1" });
     await waitFor(() => expect(isDisabled(start)).toBe(false));
     fireEvent.click(start);
 
-    expect(await findAlert()).toHaveTextContent("worktree root is not set for machine local");
-    expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
+    expect(await within(row("Add login")).findByText(/^Started without a lane/)).toHaveAttribute("role", "status");
+    expect(mocked.startTask).toHaveBeenCalledWith(1, null, null);
+    expect(starts).toHaveLength(1);
   });
 
   it("shows why a task could not be completed", async () => {
@@ -252,6 +368,7 @@ describe("App: task status and completion", () => {
     const idea = task(2, 1, "Try a second cache", { dependsOn: [1] });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [prerequisite, idea] });
+    const starts = answerStarts();
     await renderWorkspace();
 
     await chooseAction(2, "Conclude #2 without completing");
@@ -263,7 +380,7 @@ describe("App: task status and completion", () => {
 
     fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
     expect(mocked.concludeTask).toHaveBeenCalledWith(2, "Not needed", "not_adopted", null);
-    expect(mocked.startTask).not.toHaveBeenCalled();
+    expect(starts).toEqual([]);
     expect(within(row("Try a second cache")).getByText("Not adopted")).toBeInTheDocument();
   });
 

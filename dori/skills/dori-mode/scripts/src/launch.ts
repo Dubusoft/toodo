@@ -59,6 +59,13 @@ export type LaunchInput = {
   readonly workspace?: number;
   /** `--grant NAME` (repeatable): names in the lane's runner's runner-config `grants`, recorded on the lane as `grants`. */
   readonly grants?: readonly string[];
+  /**
+   * A web-manual lane (manual-start.ts): sandboxed, with no opening keywords, prompt or session, its Done line empty (the
+   * owner completes its task), never linked to its task by the launch. Recorded on the lane with `manualRequest`.
+   */
+  readonly webManual?: true;
+  /** The ManualLaneStage request id of a web-manual launch. */
+  readonly manualRequest?: string;
 };
 
 /** A `--task` value: a positive integer in decimal, else undefined. Toodo itself is not asked whether the task exists. */
@@ -86,7 +93,12 @@ export const validateLaunch = async (deps: FlowDeps, input: LaunchInput): Promis
   if (input.workspace !== undefined && !(Number.isSafeInteger(input.workspace) && input.workspace > 0)) throw new LaunchError(`--workspace must be a positive integer (a Toodo workspace id), got ${input.workspace}`);
   if (input.workspace !== undefined && input.task !== undefined) throw new LaunchError("--workspace places the task a lane without one gets; a lane with --task (or an autopilot task) takes no --workspace");
   if (await deps.registry.read(input.key)) throw new LaunchError(`lane ${input.key} is already registered`);
-  const errors = doneSyntaxErrors(input.done);
+  if (input.webManual) {
+    if (input.task === undefined || !input.manualRequest) throw new LaunchError(`web-manual lane ${input.key} needs its task and its manual request id`);
+    if (input.session !== undefined || input.review || input.done.trim()) throw new LaunchError(`web-manual lane ${input.key} takes no session, review profile or Done line`);
+  }
+  // A web-manual lane has no Done line: its owner completes the task (done-flow.ts closeSequence).
+  const errors = input.webManual ? [] : doneSyntaxErrors(input.done);
   if (errors.length) throw new LaunchError(`Done line is not checkable: ${errors.join("; ")}`);
   if (input.mode === "mass-ulw") {
     // omo binds mass-ulw only when the message starts with /mass-ulw and has no "?" after it.
@@ -420,6 +432,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
   const os = input.machine ? (deps.runnerOs ?? ((label) => runnerOs(deps.config.stateDir, label)))(machineRunner(input.machine)) : undefined;
   const choice = sandboxChoice(deps.config, input, deps.which ?? Bun.which, existing, os);
   const sandbox = choice.on;
+  // A web-manual lane runs only inside the lane sandbox: an unsandboxed profile is refused, never run.
+  if (input.webManual && !sandbox) throw new LaunchError(`LAUNCH_MANUAL_UNSANDBOXED ${input.key}: a web-manual lane runs only sandboxed (${choice.skipped ?? "no sandbox"})`);
+  if (input.webManual && input.session !== undefined) throw new LaunchError(`LAUNCH_MANUAL_SESSION ${input.key}: a web-manual lane never resumes a saved session`);
   if (input.grants?.length && !sandbox) throw new LaunchError(`LAUNCH_GRANT_REFUSED ${input.key}: --grant needs a sandboxed lane (${choice.skipped ?? "no sandbox"})`);
   // All attachment reads and declaration validation precede reservations and brief writes.
   const prepared = await prepareLeadLaneBrief(deps, {
@@ -438,6 +453,7 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     ...baseDraft(deps, input, dir, existing), autoClose: prepared.autoClose, ghIssue: prepared.ghIssue,
     ...(input.task !== undefined ? { task: input.task } : {}),
     ...(input.review ? { review: true as const } : {}),
+    ...(input.webManual ? { webManual: true as const, manualRequest: input.manualRequest } : {}),
     ...(!existing ? { fileRun: prepared.files.run } : {}),
     reportVia: "cli" as const, // every lane reports through its runner; an old-footer lane moves onto dori report when recovery relaunches it
     ...(sandbox ? { sandbox: true as const } : {}), ...(input.grants?.length ? { grants: input.grants } : {}), model, mode,
@@ -456,7 +472,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     const start: StartInput = {
       key: input.key, cmdId, briefText: brief, files: prepared.files, done: input.done, thread: draft.thread, ...(dir !== undefined ? { cwd: dir } : {}), sandbox, mode, model,
       ...((input.review ?? existing?.review) ? { review: true as const } : {}),
-      keywords: mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
+      // A web-manual lane opens on no keywords: nothing is typed, the agent waits for its owner.
+      keywords: input.webManual ? "" : mode === "mass-ulw" ? deps.tunables.massLaunchKeywords : deps.tunables.launchKeywords,
+      ...(input.webManual ? { webManual: true as const } : {}),
       ...(input.machine ? { machine: input.machine } : { heavySlots: deps.config.heavySlots, heavyMaxLoad: deps.config.heavyMaxLoad }),
       ...(input.session !== undefined ? { session: input.session } : {}),
       ...(input.grants?.length ? { grants: input.grants } : {}),
@@ -471,8 +489,9 @@ export const launchLane = async (deps: FlowDeps, input: LaunchInput, existing?: 
     // A runner profile that pins its own model runs that one instead of `model`: recovery judges the lane against it.
     const lane: Lane = { ...draft, ...(result.model ? { model: result.model } : {}), ...(!dir && result.cwd ? (input.machine ? { remoteCwd: result.cwd } : { cwd: result.cwd, cwdOrigin: "runner" as const }) : {}), fileRun: prepared.files.run, pendingFileRun: undefined, pane: result.pane, ...(result.tab ? { tab: result.tab } : {}) };
     const committed = await commitLaunched(deps, lane, existing, token, prepared);
-    // A fresh lane on the Toodo chat is linked to its task (made when it has none); a relaunch keeps its link.
-    const linked = existing ? undefined : await linkLaneTask(deps, committed, input.workspace);
+    // A fresh lane on the Toodo chat is linked to its task (made when it has none); a relaunch keeps its link. A
+    // web-manual lane is linked by the core once its idle start is confirmed (manual-start.ts), never here.
+    const linked = existing || input.webManual ? undefined : await linkLaneTask(deps, committed, input.workspace);
     return {
       lane: linked ? (await deps.registry.read(committed.key)) ?? committed : committed,
       notes: linked ? [...notes, linked] : notes, startup: startupLine(input.key, result.pane, result.startup),

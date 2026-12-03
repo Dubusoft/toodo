@@ -144,6 +144,14 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, linked({ prUrl: "http://example.com" }))).status).toBe(400);
   });
 
+  test("a lane may be marked webManual, only as true", async () => {
+    const server = await start();
+    const marked = (webManual: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, webManual }] });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(true))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(false))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked("yes"))).status).toBe(400);
+  });
+
   test("a stream with watch=0 gets every snapshot but is not counted as a panel", async () => {
     const server = await start();
     await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(1));

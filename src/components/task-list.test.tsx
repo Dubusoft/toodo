@@ -193,14 +193,19 @@ describe("TaskList of a workspace", () => {
     expect(alert).not.toHaveTextContent("iterable");
   });
 
-  it("starts a ready task with no reason or references", async () => {
-    mocked.startTask.mockResolvedValue(ok(task(3, app, "Write outline", { status: "in_progress" })));
+  it("starts a ready task in a lane whose agent waits for the owner", async () => {
+    vi.mocked(apiRequest).mockResolvedValue(
+      Response.json({ outcome: "started", task: task(3, app, "Write outline", { status: "in_progress" }), laneKey: "wm-3-0a1b2c3d4e" }),
+    );
     renderTasks(app, [task(3, app, "Write outline")]);
 
     const start = await screen.findByRole("button", { name: "Start #3" });
     expect(start).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(start);
-    await waitFor(() => expect(mocked.startTask).toHaveBeenCalledWith(3, null, null));
+    await waitFor(() =>
+      expect(apiRequest).toHaveBeenCalledWith("/api/tasks/3/manual-start", expect.objectContaining({ method: "POST" })),
+    );
+    expect(mocked.startTask).not.toHaveBeenCalled();
   });
 
   it("announces when the tasks finish loading and how many a search leaves in one live region", async () => {

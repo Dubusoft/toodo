@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import type { LaneTerminalOutput } from "../../src/lib/api.ts";
 import type { HostToWorker } from "./protocol.ts";
 import { type Spawn, type SupervisorEvent, SupervisorHost, type SupervisorTunables, type Timers, type WorkerEvents } from "./supervisor.ts";
 
@@ -121,6 +122,61 @@ describe("SupervisorHost", () => {
     const pending = host.schedules({ op: "list" });
     latest().events.exit(1);
     await expect(pending).rejects.toThrow("the supervisor stopped before it answered");
+  });
+
+  test("answers manual-lane and terminal requests by id, each with its own deadline", async () => {
+    const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
+    host.start();
+    latest().events.message({ type: "ready" });
+    const start = host.manualStart({ task: 7 as never, requestId: "req-1" });
+    const discard = host.manualDiscard({ laneKey: "wm-7-abc", requestId: "req-1" });
+    const terminal = host.terminal({ op: "check", laneKey: "wm-7-abc" });
+    expect(latest().posted).toEqual([
+      { type: "manual-start", id: 1, request: { task: 7, requestId: "req-1" } },
+      { type: "manual-discard", id: 2, request: { laneKey: "wm-7-abc", requestId: "req-1" } },
+      { type: "lane-terminal", id: 3, request: { op: "check", laneKey: "wm-7-abc" } },
+    ]);
+    latest().events.message({ type: "lane-terminal", id: 3, reply: { ok: true, gen: 2 } });
+    latest().events.message({ type: "manual-discard", id: 2, reply: { outcome: "closed" } });
+    latest().events.message({ type: "manual-start", id: 1, reply: { outcome: "staged", laneKey: "wm-7-abc" } });
+    expect(await start).toEqual({ outcome: "staged", laneKey: "wm-7-abc" });
+    expect(await discard).toEqual({ outcome: "closed" });
+    expect(await terminal).toEqual({ ok: true, gen: 2 });
+    const silent = host.terminal({ op: "close", lease: "l1" });
+    timers.advance(5_000);
+    await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");
+  });
+
+  test("hands on the terminal output the Worker sends and ends each attached lease as lost when the Worker dies", async () => {
+    const { host, timers, latest } = setup();
+    const seen: LaneTerminalOutput[] = [];
+    const stop = host.onTerminalOutput((output) => { seen.push(output); });
+    host.start();
+    latest().events.message({ type: "ready" });
+    const attach = (lease: string, id: number) => {
+      const reply = host.terminal({ op: "attach", lease, laneKey: "wm-7-abc", gen: 1, cols: 80, rows: 24 });
+      latest().events.message({ type: "lane-terminal", id, reply: { ok: true } });
+      return reply;
+    };
+    await attach("l1", 1);
+    await attach("l2", 2);
+    // A refused attach holds no lease.
+    const refused = host.terminal({ op: "attach", lease: "l3", laneKey: "wm-7-abc", gen: 1, cols: 80, rows: 24 });
+    latest().events.message({ type: "lane-terminal", id: 3, reply: { ok: false, code: "busy", detail: "another lease writes" } });
+    await refused;
+    const data: LaneTerminalOutput = { type: "data", lease: "l1", offset: 0, bytes: new Uint8Array([104, 105]) };
+    latest().events.message({ type: "lane-terminal-output", output: data });
+    latest().events.message({ type: "lane-terminal-output", output: { type: "end", lease: "l2", reason: "closed" } });
+    latest().events.exit(1);
+    expect(seen).toEqual([data, { type: "end", lease: "l2", reason: "closed" }, { type: "end", lease: "l1", reason: "lost" }]);
+    // A replacement Worker owes nothing for leases the old one held.
+    timers.advance(1_000);
+    latest().events.message({ type: "ready" });
+    latest().events.exit(1);
+    expect(seen).toHaveLength(3);
+    stop();
+    latest().events.message({ type: "lane-terminal-output", output: data });
+    expect(seen).toHaveLength(3);
   });
 
   test("treats a Worker with no heartbeat for the timeout as hung and replaces it", () => {

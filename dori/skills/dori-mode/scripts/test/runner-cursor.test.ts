@@ -10,7 +10,7 @@ import { Outbox, OUTBOX_FILE, TRUNCATION_MARKER } from "../src/runner/outbox.ts"
 import { RunnerState } from "../src/runner/state.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import {
-  decodeFrame, encodeFrame, isQueryType, journalId, PROTO, QUERY_TYPES, runnerControl, runnerEvent, SUPERVISOR_CONTROL_TYPES, supervisorControl,
+  decodeFrame, encodeFrame, isQueryType, journalId, MIN_PROTO, PROTO, QUERY_TYPES, runnerControl, runnerEvent, SUPERVISOR_CONTROL_TYPES, supervisorControl,
 } from "../src/runner/protocol.ts";
 import { fakeClock, withState } from "./fakes.ts";
 
@@ -209,7 +209,7 @@ describe("event cursor over a lossy in-memory link", () => {
 });
 
 describe("hub commit-then-ack", () => {
-  const hello = (hub: RunnerHub) => hub.hello(runnerControl(HEAD, "hello", { proto: 11, gen: 1, label: LABEL, hostId: "h", cmdAck: 0, version: "v" }));
+  const hello = (hub: RunnerHub) => hub.hello(runnerControl(HEAD, "hello", { proto: MIN_PROTO, gen: 1, label: LABEL, hostId: "h", cmdAck: 0, version: "v" }));
 
   test("a throwing commit leaves eventAck unchanged and sends no ack; a retry commits", () => {
     let fail = true;
@@ -247,7 +247,7 @@ describe("hub commit-then-ack", () => {
       expect(hub.receive(runnerEvent(HEAD, 1, "lane.state", stateBody))).toMatchObject({ result: "duplicate", eventAck: 1 });
       expect(ids).toEqual([journalId(LABEL, 1)]);
       const reply = hello(hub);
-      expect(reply.ok && reply.reply.body).toEqual({ proto: 12, epoch: 1, eventAck: 1 });
+      expect(reply.ok && reply.reply.body).toEqual({ proto: 13, epoch: 1, eventAck: 1 });
     } finally {
       hub.close();
     }
@@ -260,7 +260,7 @@ describe("hub commit-then-ack", () => {
     try {
       hello(hub);
       expect(forgetRunner(stateDir, LABEL)).toBe(true);
-      expect(hub.hello(runnerControl(HEAD, "hello", { proto: 11, gen: 1, label: LABEL, hostId: "h", cmdAck: 40, version: "v" })).ok).toBe(true);
+      expect(hub.hello(runnerControl(HEAD, "hello", { proto: MIN_PROTO, gen: 1, label: LABEL, hostId: "h", cmdAck: 40, version: "v" })).ok).toBe(true);
       expect(hub.receive(runnerEvent(HEAD, 70, "lane.state", stateBody))).toMatchObject({ result: "committed", eventAck: 70 });
       expect(hub.receive(runnerEvent(HEAD, 72, "lane.state", stateBody))).toMatchObject({ result: "gap", eventAck: 70 });
       expect(ids).toEqual([journalId(LABEL, 70)]);
@@ -273,7 +273,7 @@ describe("hub commit-then-ack", () => {
   test("a hello raises a stored cmdSeq left below its cmdAck and never lowers one above it", () => {
     const hub = new RunnerHub({ stateDir: join(tmp.dir, "sup"), now: () => 1, monotonic: () => 1, epoch: 1, commit: () => true });
     const helloAt = (gen: number, cmdAck: number) =>
-      hub.hello(runnerControl({ ...HEAD, gen }, "hello", { proto: 11, gen, label: LABEL, hostId: "h", cmdAck, version: "v" })).ok;
+      hub.hello(runnerControl({ ...HEAD, gen }, "hello", { proto: MIN_PROTO, gen, label: LABEL, hostId: "h", cmdAck, version: "v" })).ok;
     try {
       // A row created while new rows still started at cmdSeq 0, then fed a few commands: it sits far below the runner.
       expect(helloAt(1, 0)).toBe(true);
@@ -305,24 +305,24 @@ describe("hub commit-then-ack", () => {
     let mono = 0;
     const hub = new RunnerHub({ stateDir: join(tmp.dir, "sup"), now: () => 5, monotonic: () => mono, epoch: 1, commit: () => true });
     try {
-      // The supervisor speaks proto 12 and accepts 12 and 11 (N and N-1).
-      const body = { proto: 11, gen: 2, label: LABEL, hostId: "h", cmdAck: 0 };
+      // The supervisor speaks proto 13 and accepts 13 and 12 (N and N-1).
+      const body = { proto: 12, gen: 2, label: LABEL, hostId: "h", cmdAck: 0 };
       const rejectCode = (b: typeof body) => {
         const out = hub.hello(runnerControl(HEAD, "hello", b));
         return out.ok ? "ok" : out.reply.body.code;
       };
+      expect(rejectCode({ ...body, proto: 15 })).toBe("RUNNER_PROTO_MISMATCH");
       expect(rejectCode({ ...body, proto: 14 })).toBe("RUNNER_PROTO_MISMATCH");
-      expect(rejectCode({ ...body, proto: 13 })).toBe("RUNNER_PROTO_MISMATCH");
-      expect(rejectCode({ ...body, proto: 10 })).toBe("RUNNER_PROTO_MISMATCH");
+      expect(rejectCode({ ...body, proto: 11 })).toBe("RUNNER_PROTO_MISMATCH");
       expect(rejectCode({ ...body, proto: 1 })).toBe("RUNNER_PROTO_MISMATCH");
-      const tooOld = hub.hello(runnerControl(HEAD, "hello", { ...body, proto: 10 }));
+      const tooOld = hub.hello(runnerControl(HEAD, "hello", { ...body, proto: 11 }));
       expect(tooOld.ok ? undefined : tooOld.reply.body).toEqual({
-        code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 10 is too old for the supervisor (accepts 11..12); run dori runner update",
+        code: "RUNNER_PROTO_MISMATCH", detail: "runner proto 11 is too old for the supervisor (accepts 12..13); run dori runner update",
       });
       expect(rejectCode(body)).toBe("ok");
       expect(rejectCode({ ...body, hostId: "other" })).toBe("RUNNER_CONFLICT");
       expect(rejectCode({ ...body, gen: 1 })).toBe("RUNNER_CONFLICT");
-      expect(formatRunnerStatus(hub.status()[0] as never)).toBe("RUNNER r1 connected proto=11 version=- gen=2 hb=- outbox=-");
+      expect(formatRunnerStatus(hub.status()[0] as never)).toBe("RUNNER r1 connected proto=12 version=- gen=2 hb=- outbox=-");
       mono = 61_000;
       expect(hub.status()[0]?.state).toBe("stale");
       hub.disconnected(LABEL);
@@ -351,7 +351,7 @@ describe("proto 3 frames", () => {
   const roundTrip = (frame: Parameters<typeof encodeFrame>[0], from: "runner" | "supervisor") => decodeFrame(encodeFrame(frame), from);
 
   test("the new event fields and lane.ack validate; cmd.result.result takes any JSON value", () => {
-    expect(PROTO).toBe(12);
+    expect(PROTO).toBe(13);
     expect(roundTrip(runnerEvent(HEAD, 1, "lane.ack", { key: "lane-a", id: "m-1" }), "runner").type).toBe("lane.ack");
     expect(roundTrip(runnerEvent(HEAD, 2, "lane.state", { key: "lane-a", status: "dead", reason: "agent-gone" }), "runner").body)
       .toEqual({ key: "lane-a", status: "dead", reason: "agent-gone" });
@@ -374,7 +374,7 @@ describe("proto 3 frames", () => {
   });
 
   test("queries are supervisor control frames without cmdSeq, answered by the runner's q.result", () => {
-    expect(QUERY_TYPES).toEqual(["q.panes", "q.screen", "q.process", "q.stat", "q.lane.inspect", "q.machine.observe", "q.lane.files", "q.tool.job"]);
+    expect(QUERY_TYPES).toEqual(["q.panes", "q.screen", "q.process", "q.stat", "q.lane.inspect", "q.machine.observe", "q.lane.files", "q.tool.job", "q.lane.web-terminal"]);
     for (const type of QUERY_TYPES) expect(SUPERVISOR_CONTROL_TYPES).toContain(type);
     expect(isQueryType("q.panes")).toBe(true);
     expect(isQueryType("ack")).toBe(false);

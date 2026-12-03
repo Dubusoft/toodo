@@ -12,6 +12,7 @@ import { ChatState } from "./commands/chat.ts";
 import { storageMessage } from "./commands/errors.ts";
 import { type Config, configFromEnv, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "./http/config.ts";
 import { EventLog } from "./http/event-log.ts";
+import type { LaneBridge } from "./http/lane-terminal.ts";
 import { mainPortClient, remoteClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed, serverAddresses } from "./http/machines.ts";
 import { createHandler } from "./http/server.ts";
@@ -141,12 +142,15 @@ export async function stopServing(server: Server<undefined>, name: string): Prom
 }
 
 /**
- * What the host adds to the core it serves: the supervisor's scheduled jobs and its Machines & accounts requests,
- * Dori's config file and secret store for the Settings page, and remote access through toodo.dev.
+ * What the host adds to the core it serves: the supervisor's scheduled jobs, its Machines & accounts requests and its
+ * manual lanes, Dori's config file and secret store for the Settings page, and remote access through toodo.dev.
  */
 export type CoreOptions = {
   readonly schedules?: ScheduleBridge;
   readonly machines?: MachineBridge;
+  readonly lanes?: LaneBridge;
+  /** Full device ids allowed to start and control manual lanes over a relayed connection; default none. */
+  readonly laneControlDevices?: readonly string[];
   readonly doriConfig?: DoriConfigStore;
   readonly doriSecrets?: DoriSecretStore;
   readonly remote?: RemoteBridge;
@@ -210,6 +214,8 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.doriConfig ? { doriConfig: options.doriConfig } : {}),
     ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
+    ...(options.lanes ? { lanes: options.lanes } : {}),
+    ...(options.laneControlDevices ? { laneControlDevices: options.laneControlDevices } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: {

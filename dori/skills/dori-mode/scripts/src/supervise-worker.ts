@@ -1,18 +1,23 @@
 // The supervisor as the host's Worker (host/src/main.ts): the same run as `dori supervise`, stopped by the host's
 // `stop` message instead of a signal, with a heartbeat the host's watchdog reads.
 import { homedir } from "node:os";
+import { join } from "node:path";
 
-import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type WorkerToHost } from "../../../../../host/src/protocol.ts";
+import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type LaneHostToWorker, type WorkerToHost } from "../../../../../host/src/protocol.ts";
 import { leadContext } from "./commands/context.ts";
 import { envFilePath, loadEnvFile } from "./credentials.ts";
 import { runSupervisor } from "./commands/supervise.ts";
 import { loadConfig } from "./config.ts";
 import { MachineAdmin } from "./machine-admin.ts";
+import { discardManualLane, startManualLane } from "./manual-start.ts";
 import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
 import { realClock, run, setDefaultRunTimeout } from "./run.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
+import { hcExecutable } from "./runtime/hc.ts";
+import { HcTerminalConnection } from "./runtime/hc-terminal.ts";
 import { convertJsonState } from "./store-convert.ts";
+import { WebTerminals } from "./web-terminal.ts";
 
 declare const self: Worker;
 
@@ -23,11 +28,36 @@ const configured = loadConfig();
 // Settings > Machines & accounts, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
 // thread. Built once the supervisor's lane operations exist, which reach the workers' runners for their tools.
 const machinesReady = Promise.withResolvers<MachineAdmin>();
-self.addEventListener("message", (event: MessageEvent<HostToWorker>) => {
+const lanesReady = Promise.withResolvers<{
+  readonly deps: Parameters<typeof startManualLane>[0];
+  readonly terminals: WebTerminals;
+}>();
+const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
+  const { deps, terminals } = await lanesReady.promise;
+  const { id, type } = message;
+  switch (type) {
+    case "manual-start":
+      try { post({ type, id, reply: await startManualLane(deps, message.request) }); }
+      catch { post({ type, id, reply: { outcome: "failed", detail: "Manual lane start failed" } }); }
+      return;
+    case "manual-discard":
+      try { post({ type, id, reply: await discardManualLane(deps, message.request) }); }
+      catch { post({ type, id, reply: { outcome: "unconfirmed", detail: "Manual lane discard could not be confirmed" } }); }
+      return;
+    case "lane-terminal":
+      try { post({ type, id, reply: await terminals.handle(message.request) }); }
+      catch { post({ type, id, reply: { ok: false, code: "unavailable", detail: "The terminal is unavailable" } }); }
+  }
+};
+self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToWorker>) => {
   const message = event.data;
-  if (message.type === "stop") controller.abort();
+  if (message.type === "stop") {
+    controller.abort();
+    void lanesReady.promise.then(({ terminals }) => terminals.closeAll());
+  }
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
+  else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "lane-terminal") void handleLaneRequest(message);
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
 });
 
@@ -43,6 +73,22 @@ await convertJsonState(config.stateDir);
 setDefaultRunTimeout(config.runTimeoutMs);
 const registry = new Registry(config.stateDir);
 const { deps } = leadContext(config, registry, "supervise", [], { values: {}, positionals: [] });
+const terminalsConfig: unknown = await Bun.file(join(config.stateDir, "web-terminal.json")).json().catch(() => undefined);
+const hcMachines = new Map<string, string>();
+if (terminalsConfig && typeof terminalsConfig === "object" && "hcMachines" in terminalsConfig &&
+    terminalsConfig.hcMachines && typeof terminalsConfig.hcMachines === "object" && !Array.isArray(terminalsConfig.hcMachines)) {
+  for (const [runner, machine] of Object.entries(terminalsConfig.hcMachines)) {
+    if (typeof machine === "string") hcMachines.set(runner, machine);
+  }
+}
+const terminals = new WebTerminals({
+  registry, ops: deps.ops, hcMachine: (runner) => hcMachines.get(runner),
+  // hc routes remote attachments through this same local core using machine/tN.
+  connect: () => HcTerminalConnection.open({ hcPath: hcExecutable(), env: process.env }),
+  post: (output) => { post({ type: "lane-terminal-output", output }); }, now: realClock.now,
+});
+if (controller.signal.aborted) terminals.closeAll();
+lanesReady.resolve({ deps, terminals });
 machinesReady.resolve(new MachineAdmin({
   stateDir: config.stateDir, guardMachines: config.guardMachines, runnerDir: defaultRunnerDir(), home: process.env.HOME || homedir(),
   env: process.env, run, now: realClock.now, agentCommand: config.agentCommand,
@@ -51,7 +97,8 @@ machinesReady.resolve(new MachineAdmin({
   publish: (job) => { post({ type: "machine-job", job }); },
 }));
 post({ type: "ready" });
-await runSupervisor(deps, controller.signal);
+try { await runSupervisor(deps, controller.signal); }
+finally { terminals.closeAll(); }
 clearInterval(heartbeat);
 console.log("SUPERVISOR_STOPPED");
 post({ type: "stopped" });
