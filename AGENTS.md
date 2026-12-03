@@ -57,7 +57,9 @@ See [`docs/architecture.md`](docs/architecture.md) for the domain model and
 ## Platform and Stack
 
 - **Target**: `toodo-server` on Linux, used through the web app (PWA) it serves to
-  browsers on any device; see `docs/server.md`. There is no native app.
+  browsers on any device; see `docs/server.md`. Native shells (Tauri 2 desktop, Capacitor
+  mobile) load the same bundled build (`npm run build:shell`) through `src/platform/`; they
+  are not part of this repository.
 - **Prerequisite**: none beyond the server itself, which calls no other program. Dori is
   part of every install: `toodo init` sets it up with the server (`host/src/dori-install.ts`).
 - **Backend**: TypeScript on Bun (`server/`): commands over HTTP, events over server-sent
@@ -117,6 +119,13 @@ Layout:
     the Korean text with each new key.
   - `src/lib/astryx-theme.ts`: the Astryx theme (defaults with the brand accent);
     `src/index.css` points the app's Tailwind color names at its tokens.
+  - `src/platform/`: the adapter (`platform`, `types.ts`) between the app and its runtime:
+    `detectPlatformKind` picks Tauri (`window.__TAURI_INTERNALS__`), Capacitor
+    (`window.Capacitor.isNativePlatform()`), or web, and each runtime reaches its shell through
+    those injected globals, with no npm dependency. `server-compat.ts` checks that the server
+    the app talks to is a Toodo server this build supports. `src/main.tsx` registers the
+    service worker and the install offer only on the web. `npm run build:shell` builds
+    `dist-web` with relative asset URLs for the shells; the default build is unchanged.
   - `src/web/`: browser modules the bindings and the app use to talk to `toodo-server`:
     commands (`core.ts`), events over SSE (`event.ts`), server access and devices,
     connection state, Web Push, and install prompts. PWA artwork is in `src/web/pwa/`.
@@ -280,6 +289,8 @@ Run from the repository root unless noted. Package manager is npm.
 - Dev (web app): `npm run dev` (Vite dev server; forwards `/api` and `/mcp` to a running
   server at `TOODO_SERVER`, default `http://127.0.0.1:47616`)
 - Build (web app): `npm run build` (typecheck, then build into `dist-web/`)
+- Build (web app for the native shells): `npm run build:shell` (the same, with relative
+  asset URLs)
 - Test (frontend): `npm test`
 - Typecheck (frontend, `server/`, `host/`, `site/`, and `relay/`): `npm run typecheck`
 - Test (TypeScript server): `npm run test:server`

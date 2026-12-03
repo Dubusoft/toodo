@@ -1,0 +1,126 @@
+/** The Capacitor 8 mobile shell (iOS and Android), reached through the `Capacitor` global it injects. */
+import {
+  deferUnsubscribe,
+  PlatformError,
+  type CapacitorListenerHandle,
+  type Platform,
+  type Unsubscribe,
+} from "@/platform/types";
+
+type CapacitorGlobal = NonNullable<Window["Capacitor"]>;
+
+/**
+ * The plugin `secureStore` uses, which the shell provides over the iOS Keychain and the
+ * Android Keystore: `get({ key }) -> { value: string | null }`, `set({ key, value })`,
+ * `remove({ key })`.
+ */
+export const SECURE_STORAGE_PLUGIN = "ToodoSecureStorage";
+
+/** The plugin `scanQr` uses: `@capacitor-mlkit/barcode-scanning`. */
+export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
+
+/** Every plugin the shell must install, by the name it registers under. */
+export const CAPACITOR_PLUGINS = [
+  "App",
+  "Network",
+  "Browser",
+  "PushNotifications",
+  SECURE_STORAGE_PLUGIN,
+  BARCODE_SCANNER_PLUGIN,
+] as const;
+
+type Listen<Events> = {
+  addListener<E extends keyof Events & string>(
+    event: E,
+    cb: (data: Events[E]) => void,
+  ): Promise<CapacitorListenerHandle>;
+};
+
+type AppPlugin = Listen<{ appStateChange: { isActive: boolean } }>;
+type NetworkPlugin = Listen<{ networkStatusChange: { connected: boolean } }>;
+type BrowserPlugin = { open(options: { url: string }): Promise<void> };
+type PushPlugin = Listen<{ registration: { value: string }; registrationError: { error: string } }> & {
+  requestPermissions(): Promise<{ receive: string }>;
+  register(): Promise<void>;
+};
+type SecureStoragePlugin = {
+  get(options: { key: string }): Promise<{ value: string | null }>;
+  set(options: { key: string; value: string }): Promise<void>;
+  remove(options: { key: string }): Promise<void>;
+};
+type BarcodeScannerPlugin = {
+  isSupported(): Promise<{ supported: boolean }>;
+  requestPermissions(): Promise<{ camera: string }>;
+  scan(options: { formats: string[] }): Promise<{ barcodes: { rawValue: string }[] }>;
+};
+
+type Plugins = {
+  App: AppPlugin;
+  Network: NetworkPlugin;
+  Browser: BrowserPlugin;
+  PushNotifications: PushPlugin;
+  [SECURE_STORAGE_PLUGIN]: SecureStoragePlugin;
+  [BARCODE_SCANNER_PLUGIN]: BarcodeScannerPlugin;
+};
+
+export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
+  function plugin<N extends keyof Plugins>(name: N): Plugins[N] {
+    const found = capacitor.Plugins[name];
+    if (found === undefined) {
+      throw new PlatformError("unsupported", `The Capacitor plugin ${name} is not installed.`);
+    }
+    return found as Plugins[N];
+  }
+
+  const listen = (pending: Promise<CapacitorListenerHandle>): Unsubscribe =>
+    deferUnsubscribe(pending.then((handle) => () => handle.remove()));
+
+  const onAppState = (active: boolean, cb: () => void) =>
+    listen(plugin("App").addListener("appStateChange", ({ isActive }) => isActive === active && cb()));
+
+  async function pushRegister() {
+    const push = plugin("PushNotifications");
+    const { receive } = await push.requestPermissions();
+    if (receive !== "granted") {
+      throw new PlatformError("denied", "Push notifications were not allowed.");
+    }
+    const handles: Promise<CapacitorListenerHandle>[] = [];
+    try {
+      const token = await new Promise<string>((resolve, reject) => {
+        handles.push(
+          push.addListener("registration", ({ value }) => resolve(value)),
+          push.addListener("registrationError", ({ error }) => reject(new PlatformError("failed", error))),
+        );
+        push.register().catch(reject);
+      });
+      return { kind: "native", platform: capacitor.getPlatform?.() === "ios" ? "apns" : "fcm", token } as const;
+    } finally {
+      handles.forEach((handle) => void handle.then((h) => h.remove()));
+    }
+  }
+
+  async function scanQr() {
+    const scanner = plugin(BARCODE_SCANNER_PLUGIN);
+    if (!(await scanner.isSupported()).supported) return null;
+    if ((await scanner.requestPermissions()).camera !== "granted") return null;
+    const { barcodes } = await scanner.scan({ formats: ["QR_CODE"] });
+    return barcodes[0]?.rawValue ?? null;
+  }
+
+  return {
+    kind: "capacitor",
+    onResume: (cb) => onAppState(true, cb),
+    onPause: (cb) => onAppState(false, cb),
+    onNetwork: (cb) =>
+      listen(plugin("Network").addListener("networkStatusChange", ({ connected }) => cb(connected))),
+    secureStore: {
+      get: async (key) => (await plugin(SECURE_STORAGE_PLUGIN).get({ key })).value,
+      set: (key, value) => plugin(SECURE_STORAGE_PLUGIN).set({ key, value }),
+      remove: (key) => plugin(SECURE_STORAGE_PLUGIN).remove({ key }),
+    },
+    pushRegister,
+    openUrl: (url) => plugin("Browser").open({ url }),
+    scanQr,
+    server: null,
+  };
+}
