@@ -280,7 +280,7 @@ const TASK_TN = psq(`${TASK_PATH}${TASK_NAME}`);
  * Gives `dir` a protected DACL, full control for the user, SYSTEM, and Administrators only, before the server writes its
  * tokens there: the Windows counterpart of mode 700, which Windows ignores.
  */
-const protectWindowsDir = (d: Deps, dir: string): Promise<void> =>
+export const protectWindowsDir = (d: Deps, dir: string): Promise<void> =>
   mustPowershell(d, `protecting ${dir} with icacls`, [
     "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
     `& icacls.exe ${psq(dir)} /inheritance:r /grant:r ('*' + $Sid + ':(OI)(CI)F') '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null`,

@@ -6,14 +6,16 @@
 // - Dori's dependencies in dori-src, the `dori` command in ~/.local/bin and the dori-mode skill in ~/.agents/skills
 // - this server's MCP endpoint in omo's mcp.json, so the lead and the lanes reach Toodo with no setup of their own
 // On Windows the home is %USERPROFILE%, hc and omo come from their install.ps1, `dori` is a dori.cmd (an unsigned
-// .ps1 is refused under an AllSigned policy), the links are junctions, and the local runner's host sampler goes to
-// <runner dir>\bin\runner-sample.ps1.
+// .ps1 is refused under an AllSigned policy), and the local runner's host sampler goes to <runner dir>\bin\runner-sample.ps1.
+// No link is made there: a junction a standard user creates can be refused as an untrusted mount point, and a symlink
+// needs a privilege. Dori's dependencies are moved to dori-src\node_modules instead, which every file in dori-src
+// resolves from, and the skill is not linked (the lead reads it from the release, LEAD_SKILL in its prompt).
 // `toodo uninstall` takes these out again with removeDori and unregisterMcp, except hc and omo, which other programs use too.
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 
 import { resolveToodoHome } from "../../server/src/home/root.ts";
-import { type Deps, homeOf } from "./install.ts";
+import { type Deps, homeOf, protectWindowsDir } from "./install.ts";
 
 /** The directory of a release bundle that holds Dori's source, laid out as in the repository. */
 export const DORI_SRC = "dori-src";
@@ -47,13 +49,7 @@ const toolPath = (d: Deps, home: string, name: string): string => {
   if (name !== "hc") return join(home, ".local", "bin", `${name}.exe`);
   return ["hc.exe", "herdr-core.exe"].map((exe) => join(hcDir(d, home), exe)).find(existsSync) ?? join(hcDir(d, home), "hc.exe");
 };
-/** A directory link: a junction on Windows, which needs no developer mode or admin rights. */
-const linkDir = (d: Deps, target: string, path: string): void => symlinkSync(target, path, windowsOf(d) ? "junction" : "dir");
-/** Whether the link `link` points at `target`; a junction reads back with a `\\?\` prefix and a trailing separator. */
-const linksTo = (link: string, target: string): boolean => {
-  const plain = (path: string): string => resolve(path.replace(/^\\\\\?\\/, "")).replace(/[\\/]+$/, "");
-  return plain(readlinkSync(link)) === plain(target);
-};
+
 const skillLink = (home: string): string => join(home, ".agents", "skills", "dori-mode");
 const mcpFile = (home: string): string => join(home, ".omo", "agent", "mcp.json");
 
@@ -194,30 +190,34 @@ export const installDori = async (d: Deps, lib: string): Promise<DoriSetup> => {
   await installTool(d, home, "omo", OMO_VERSION, windows
     ? powershell(`irm ${OMO_WINDOWS_INSTALL_URL} | iex`)
     : ["sh", "-c", `curl -fsSL ${OMO_INSTALL_URL} | bash -s -- ${OMO_VERSION}`]);
-  d.log("Installing Dori's dependencies");
-  await must(d, [bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"], "bun install of Dori's dependencies");
   // The files from outside dori/ that Dori runs (the relay's src/lib/relay) import its dependencies too, from here.
   const modules = join(lib, DORI_SRC, "node_modules");
-  if (!lstatSync(modules, { throwIfNoEntry: false })) linkDir(d, join(scripts, "node_modules"), modules);
+  const present = lstatSync(modules, { throwIfNoEntry: false });
+  if (windows && present) rmSync(modules, { recursive: !present.isSymbolicLink(), force: true });
+  d.log("Installing Dori's dependencies");
+  await must(d, [bun, "install", "--cwd", scripts, "--frozen-lockfile", "--production"], "bun install of Dori's dependencies");
+  if (windows) renameSync(join(scripts, "node_modules"), modules);
+  else if (!present) symlinkSync(join(scripts, "node_modules"), modules);
   const cli = join(scripts, "src", "cli.ts");
   const command = doriCommand(home, windows);
   if (writeOwned(d, command, doriCommandText(windows, bun, cli), 0o755)) d.log(`Linked ${command}`);
   if (!windows) unlinkCheckoutDori(d, home, command);
   const skill = skillLink(home);
-  const skills = dirname(skill);
-  if (existsSync(skill) && !lstatSync(skill).isSymbolicLink()) {
+  if (!windows && existsSync(skill) && !lstatSync(skill).isSymbolicLink()) {
     d.log(`${skill} exists and is not a link; left it as it is`);
-  } else {
-    mkdirSync(skills, { recursive: true });
+  } else if (!windows) {
+    mkdirSync(dirname(skill), { recursive: true });
     rmSync(skill, { force: true });
-    linkDir(d, skillDir(lib), skill);
+    symlinkSync(skillDir(lib), skill);
   }
-  // The supervisor runs the local runner, whose host guard samples this machine on Windows with the runner's sampler
-  // (dori-mode host-guard.ts), which a runner install would otherwise place.
+  // The supervisor runs the local runner, which refuses a runner directory others can reach (RUNNER_DIR_UNSAFE: on
+  // Windows a DACL that is not protected and limited to the user, SYSTEM and Administrators), and whose host guard
+  // samples this machine with the runner's sampler (dori-mode host-guard.ts); a runner install would do both.
   if (windows) {
-    const sampler = join(resolveToodoHome(home, (name) => d.env[name]).runner, "bin", "runner-sample.ps1");
-    mkdirSync(dirname(sampler), { recursive: true });
-    copyFileSync(join(scripts, "templates", "runner-sample.ps1"), sampler);
+    const runner = resolveToodoHome(home, (name) => d.env[name]).runner;
+    mkdirSync(join(runner, "bin"), { recursive: true });
+    await protectWindowsDir(d, runner);
+    copyFileSync(join(scripts, "templates", "runner-sample.ps1"), join(runner, "bin", "runner-sample.ps1"));
   }
   const separator = windows ? ";" : ":";
   const inherited = d.env.PATH ?? (windows ? "" : "/usr/local/bin:/usr/bin:/bin");
@@ -299,7 +299,7 @@ export const removeDori = (home: string, lib: string): string[] => {
     }
   }
   const skill = skillLink(home);
-  if (lstatSync(skill, { throwIfNoEntry: false })?.isSymbolicLink() && linksTo(skill, skillDir(lib))) {
+  if (lstatSync(skill, { throwIfNoEntry: false })?.isSymbolicLink() && readlinkSync(skill) === skillDir(lib)) {
     rmSync(skill);
     removed.push(skill);
   }
