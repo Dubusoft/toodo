@@ -313,7 +313,10 @@ Run from the repository root unless noted. Package manager is npm.
   (`app/.well-known/assetlinks.json`) and provides `ToodoSecureStorage`, `ToodoPushKey`, and `BarcodeScanner`
   as local plugins; a release build is signed from the `TOODO_ANDROID_KEYSTORE_FILE`,
   `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and `TOODO_ANDROID_KEY_PASSWORD`
-  environment. iOS push needs APNs signing for the app and its `NotificationService`
+  environment. The `Android` workflow (`.github/workflows/android.yml`) builds the signed AAB from the
+  `ANDROID_UPLOAD_*` secrets and, on a push to `dev` once the `PLAY_UPLOAD` variable is `true`, uploads it to
+  Play's internal testing track (`PLAY_RELEASE_STATUS`, default `completed`); the first AAB is uploaded by hand
+  in Play Console. iOS push needs APNs signing for the app and its `NotificationService`
   extension, which share a keychain group (`docs/push-gateway.md`, The iOS App); Android push
   opens envelopes in `ToodoMessagingService` with the key `ToodoPushKey` creates (`docs/push-gateway.md`,
   The Android App) and needs `google-services.json`, supplied later. See `docs/architecture.md`, Native shells.
