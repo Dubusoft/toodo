@@ -121,10 +121,10 @@ one** below the sign-in opens the same choice):
     runs, the screen says it is installing and starting it; when the install failed, it
     shows why, with **Retry installing the server**.
   - **2) Install on another server**: run the one-line install on that machine
-    (`curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash`
-    on macOS or Linux,
-    `irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex` in
-    Windows PowerShell), finish its first-run setup in a browser with **Link to your
+    (`curl -fsSL https://toodo.dev/install.sh | bash` on macOS or Linux,
+    `irm https://toodo.dev/install.ps1 | iex` in Windows PowerShell; a dev build shows these,
+    which install the newest 2.x release, while a release build shows the install script of its own
+    release, pinned to it with `--version`), finish its first-run setup in a browser with **Link to your
     toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
     then choose **Connect to the server** to go on as below.
 - **2. Connect to a server** goes back to the sign-in and the relay link or host ID field.

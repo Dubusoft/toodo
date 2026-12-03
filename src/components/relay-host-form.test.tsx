@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RelayHostForm } from "@/components/relay-host-form";
+import { installCommands, RelayHostForm } from "@/components/relay-host-form";
 import type { RemoteAccessView, RemoteOp } from "@/lib/remote-access";
 import { en } from "@/locales/en";
 import type { DesktopServerStatus } from "@/platform";
@@ -333,10 +333,9 @@ describe("RelayHostForm", () => {
     render(<RelayHostForm />);
     choose(t.startOther, t.startInstall, t.installElsewhere);
 
-    expect(screen.getByLabelText(t.installCommandPosix)).toHaveTextContent(
-      "curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash",
-    );
-    const windows = "irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex";
+    const commands = installCommands(__TOODO_VERSION__);
+    expect(screen.getByLabelText(t.installCommandPosix)).toHaveTextContent(commands.posix);
+    const windows = commands.windows;
     expect(screen.getByLabelText(t.platforms.windows)).toHaveTextContent(windows);
     await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: t.copy })[1]!); });
     expect(writeText).toHaveBeenCalledWith(windows);
@@ -347,6 +346,19 @@ describe("RelayHostForm", () => {
     expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
     choose(t.startOther);
     expect(screen.getByRole("button", { name: t.startConnect })).toBeInTheDocument();
+  });
+
+  it("points the install commands at the toodo.dev scripts on the dev channel and at the release's own on stable", () => {
+    expect(installCommands("2.0.1-dev.470")).toEqual({
+      posix: "curl -fsSL https://toodo.dev/install.sh | bash",
+      windows: "irm https://toodo.dev/install.ps1 | iex",
+    });
+    expect(installCommands("2.1.0")).toEqual({
+      posix:
+        "curl -fsSL https://github.com/Dubusoft/toodo/releases/download/v2.1.0/install.sh | bash -s -- --version v2.1.0",
+      windows:
+        "& ([scriptblock]::Create((irm https://github.com/Dubusoft/toodo/releases/download/v2.1.0/install.ps1))) -Version v2.1.0",
+    });
   });
 
   it("opens the desktop shell on the install-or-connect choice when the account has no server, and goes back to the sign-in", () => {
