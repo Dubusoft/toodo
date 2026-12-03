@@ -17,8 +17,9 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | `desktop/tauri.conf.json` | product `Toodo`, identifier `dev.toodo.app`, `"version": "../package.json"`, window, CSP, bundle, deep-link and updater config |
 | `desktop/capabilities/default.json` | what the `main` window may call: `core:default`, `notification:default`, `deep-link:default`, and `opener:allow-open-url` for `http://*` and `https://*` |
 | `desktop/tauri.macos.conf.json` | macOS override: stages the server archives before the build and bundles `server/` as a resource |
+| `desktop/tauri.windows.conf.json` | Windows override: stages the server archive before the build and bundles `server/` as a resource |
 | `desktop/scripts/web.mjs` | runs the root web scripts for `beforeDevCommand` and `beforeBuildCommand` |
-| `desktop/scripts/server-archives.mjs` | fetches and checks the server release archives a macOS build bundles |
+| `desktop/scripts/server-archives.mjs` | fetches and checks the server release archives a macOS or Windows build bundles |
 | `desktop/server/` | the staged archives; its `.gitignore` keeps them out of git |
 | `desktop/src/lib.rs` | plugins, window close to tray, deep links, command registration |
 | `desktop/src/tray.rs` | the tray icon and menu |
@@ -53,6 +54,9 @@ npm run tauri build   # or: npm run build
   follows `TAURI_ENV_TARGET_TRIPLE`, else the host's, and a universal build stages both
   `darwin-aarch64` and `darwin-x86_64`. The build needs network and a published release of
   that version, and fails without them.
+- On Windows, `tauri.windows.conf.json` runs the same script, which stages
+  `toodo-v<version>-windows-x86_64.zip`, checked against its `.sha256`, in `desktop/server/`.
+  It needs the same network and published release.
 - Lint: `cargo clippy --all-targets -- -D warnings` in `desktop/`. It needs a built
   `../dist-web`.
 - Test: `cargo test` in `desktop/` covers `ensure_server`, archive extraction, and version
@@ -246,17 +250,27 @@ when there is one, else the GitHub release of the app's own version, so the app 
 it installs move together.
 
 - **Verification**: a downloaded release must be a published version (`X.Y.Z` or
-  `X.Y.Z-dev.N`), comes with its `.sha256`, and must match it. A bundled archive is covered by
-  the app's code signature and needs no checksum. Extraction refuses entries and links that
-  would land outside the staging directory, and the staged `toodo --version` must report the
-  expected version.
+  `X.Y.Z-dev.N`), comes with its `.sha256`, and must match it; on Windows that's
+  `toodo-v<version>-windows-x86_64.zip` and `.zip.sha256`. A bundled archive is checked when
+  the build stages it and then ships inside the app, covered by its code signature (the
+  Windows app isn't Authenticode-signed yet), so it needs no checksum. Server release
+  archives carry no signature of their own: the `.sha256` fetched over HTTPS from GitHub is
+  the check. Extraction refuses entries and links that would land outside the staging
+  directory, and the staged `toodo --version` must report the expected version.
 - **Downgrade guard**: `server_install` refuses a staged version older than the installed one
   and runs the same version again to repair the install. `server_update` leaves an installed
   server of the same or a newer version alone, since the server also updates itself on its
   channel.
 - **Install**: the staged release's own `toodo init` copies it to `~/.local/lib/toodo` and
-  registers the per-user service (`host/src/install.ts`). The staging directory is removed
-  however it ends. Only one install or update runs at a time.
+  registers the per-user service (`host/src/install.ts`). On Windows it copies it to
+  `%LOCALAPPDATA%\Programs\toodo` (fallback `<home>\AppData\Local\Programs\toodo`), writes
+  `install.json` to `%APPDATA%\toodo` (fallback `<home>\AppData\Roaming\toodo`), registers
+  the logon task `\toodo\toodo-server` (`"manager": "task"`), and starts it. Home is `HOME`,
+  else `USERPROFILE`, else the OS home.
+- **Update**: the staged release's own `toodo init` does it. On Windows it stops the
+  `\toodo\toodo-server` task and its server processes, replaces the release, and starts the
+  task again. The staging directory is removed however it ends. Only one install or update
+  runs at a time.
 
 At startup the app looks for a bundled archive and, without blocking the window, installs
 its server when nothing is installed and updates it when the bundled version is newer than
@@ -267,9 +281,9 @@ server stopped with `toodo stop` is back at the next launch; a failed start is r
 notification, and no start runs while an install or update does.
 
 `server_status` reads `install.json` under `$XDG_CONFIG_HOME/toodo` (default
-`~/.config/toodo`), runs the installed `toodo --version`, and treats `toodo status` exiting 0
-as running. Its `service` is `systemd`, `launchd`, or `process`, or `null` when the server
-isn't installed or its manager isn't recorded; `linger` is `true` or `false` for a Linux
+`~/.config/toodo`), or `%APPDATA%\toodo` on Windows, runs the installed `toodo --version`,
+and treats `toodo status` exiting 0 as running. Its `service` is `systemd`, `launchd`, `task`
+(the Windows logon task), or `process`, or `null` when the server isn't installed or its manager isn't recorded; `linger` is `true` or `false` for a Linux
 systemd user service, and `null` otherwise.
 
 On Linux, `toodo init` registers the `toodo.service` systemd user unit when the host selects
@@ -289,8 +303,8 @@ This crate is the shared core. Each platform's packaging comes later:
 
 - **macOS**: CI builds the signed, notarized DMG and the updater artifacts (see
   [macOS Release](#macos-release)). A universal build isn't released.
-- **Windows**: the NSIS installer, Authenticode signing, and the Scheduled Task that runs the
-  server.
+- **Windows**: the shell installs and updates the server and its logon task. The NSIS
+  installer, Authenticode signing, and Windows CI remain.
 - **Linux**: CI builds the AppImage, deb, and rpm (see [Linux Release](#linux-release)).
   Repository hosting for deb and rpm isn't set up.
 - CI builds the macOS and Linux apps. Windows CI, store releases, and a push gateway are
