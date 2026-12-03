@@ -98,6 +98,8 @@ export type StatusLane = {
   readonly recovery?: "pending" | "exhausted";
   /** The lane's latest `dori report` row (highest seq), routed or not. */
   readonly report?: LaneReport;
+  /** The owner started the lane from the web app (Lane.webManual); absent on every other lane. */
+  readonly webManual?: true;
 };
 
 /** One runner's working lanes as `dori status` groups them. `state` is absent for a machine no runner row names. */
@@ -399,6 +401,7 @@ export const collectStatus = async (d: StatusDeps): Promise<Status> => {
     ...(l.lastProgressPost ? { progress: l.lastProgressPost } : {}),
     ...(l.recoveryPending ? { recovery: (l as RecoveryLane).recoveryExhausted ? "exhausted" as const : "pending" as const } : {}),
     ...(reports.has(l.key) ? { report: reports.get(l.key) } : {}),
+    ...(l.webManual ? { webManual: true as const } : {}),
     // The same owner rule as runnerLaneCount: the owning runner, else the unowned lane's machine, else local.
     machine: l.runner ?? (l.machine || LOCAL_RUNNER),
   });

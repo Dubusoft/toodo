@@ -89,6 +89,7 @@ const isLane = (value: unknown): boolean =>
   Number.isFinite(value.ageMin) &&
   isNullableText(value.progress) &&
   isOptionalLink(value.prUrl) &&
+  (value.webManual === undefined || value.webManual === true) &&
   isScreen(value.screen);
 
 /** Whether a pushed body is a snapshot the panel can show. */

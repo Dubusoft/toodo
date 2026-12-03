@@ -42,7 +42,8 @@ const laneSends = (deps: FlowDeps, lanes: readonly Lane[]): Send[] => {
 };
 
 export const resumeAnsweredGoals = async (deps: FlowDeps, view?: SweepView, admitted: (machine?: string) => boolean = () => true): Promise<string[]> => {
-  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && admitted(l.machine));
+  // A web-manual lane runs no goal to resume: its owner drives it.
+  const lanes = (await deps.registry.open()).filter((l) => statusOf(l) === "working" && l.pane && !l.recoveryPending && !l.webManual && admitted(l.machine));
   const decisions = readDecisions(deps.config.stateDir).decisions;
   const asksOf = (lane: Lane) => decisions.filter((d) => d.source === "lane" && d.blocking && d.lane === lane.key && d.goalResume === undefined && askedThisSession(d, lane));
   const asking = lanes.filter((l) => asksOf(l).length);

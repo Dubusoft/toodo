@@ -21,6 +21,7 @@ import { DoriConfigRoutes } from "./dori-config.ts";
 import { DORI_SECRETS_BODY_LIMIT, DoriSecretsRoutes } from "./dori-secrets.ts";
 import { serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
+import { LANE_ACTION_BODY_LIMIT, LANE_OPEN_BODY_LIMIT, type LaneBridge, LaneRoutes } from "./lane-terminal.ts";
 import * as machines from "./machines.ts";
 import * as remote from "./remote.ts";
 import * as runnerEnroll from "./runner-enroll.ts";
@@ -54,6 +55,10 @@ export type RouterOptions = {
   readonly machineJobs?: machines.MachineJobFeed;
   /** This server's addresses for a pasted command (`machines.serverAddresses`), known once it listens; none without it. */
   readonly serverAddresses?: () => readonly string[];
+  /** Manual lanes and their web terminals, when the supervisor runs beside the core (the host); without it those routes are 503. */
+  readonly lanes?: LaneBridge;
+  /** Full device ids allowed to start and control manual lanes over a relayed connection; default none. */
+  readonly laneControlDevices?: readonly string[];
   /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
   readonly remote?: remote.RemoteBridge;
   /** The host's status for `/api/host` behind the gate, where relayed requests reach it: the host's
@@ -193,6 +198,11 @@ export function createHandler(options: RouterOptions): Handler {
   const machineJobs = options.machineJobs ?? new machines.MachineJobFeed();
   const remoteBridge = options.remote ?? null;
   const hostStatus = options.hostStatus ?? null;
+  const lanes = new LaneRoutes(services, options.lanes ?? null, options.laneControlDevices ?? []);
+  const laneKey = (raw: string, run: (key: string) => Promise<Response>) => {
+    const key = segment(raw);
+    return key === null ? NOT_FOUND() : run(key);
+  };
 
   // Routes behind the gate, by method and path pattern.
   const routes: Array<[string, RegExp, ApiRoute]> = [
@@ -243,6 +253,17 @@ export function createHandler(options: RouterOptions): Handler {
       doriSecrets ? secretName(name!, async (decoded) => doriSecrets.replace(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
     ["DELETE", /^\/api\/dori\/secrets\/([^/]+)$/, (request, caller, [name], connection) =>
       doriSecrets ? secretName(name!, async (decoded) => doriSecrets.remove(caller, connection, decoded, await secretsBody(request))) : NOT_FOUND()],
+    ["POST", /^\/api\/tasks\/([^/]+)\/manual-start$/, (request, caller, [id], connection) =>
+      int(id!, async (value) => lanes.manualStart(caller, connection, value, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["POST", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>
+      laneKey(key!, async (decoded) => lanes.open(caller, connection, decoded, await smallBody(request, LANE_OPEN_BODY_LIMIT)))],
+    ["GET", /^\/api\/lanes\/([^/]+)\/terminal$/, (request, caller, [key], connection) =>
+      laneKey(key!, (decoded) => lanes.stream(request, caller, connection, decoded))],
+    ["POST", /^\/api\/lanes\/([^/]+)\/terminal\/([^/]+)\/actions$/, (request, caller, [key, id], connection) =>
+      laneKey(key!, async (decoded) => {
+        const lease = segment(id!);
+        return lease === null ? NOT_FOUND() : lanes.action(caller, connection, decoded, lease, await smallBody(request, LANE_ACTION_BODY_LIMIT));
+      })],
     ["GET", /^\/api\/backups\/export$/, () => files.exportDatabase(services)],
     ["POST", /^\/api\/backups\/restore$/, (request) => files.restore(services, request)],
     ["GET", /^\/api\/backups\/([^/]+)$/, (_request, _caller, [name]) => {

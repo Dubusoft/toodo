@@ -16,15 +16,23 @@ export const RUNNER_LANE_CLI = "~/.toodo/runner/bin/dori";
 /** Whether a `Done =` line names a `merged <repo>#N` signal (the PR the supervisor merges after the claim). */
 const hasMergedSignal = (done: string): boolean => splitDone(done).some((part) => /^merged\s/i.test(part.trim()));
 
-export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = []): string => [
-  "- Rewritten paths under briefs/<key>.files are read-only snapshots of lead files; do not edit them. Write every output to DORI_LANE_OUT, including updated versions of an attached file.",
-  "- The lead can add files there while you run (dori attach) and tells you their paths; they are read-only like the rest. A missing file the brief names was not shipped: ask the lead to attach it rather than working without it.",
-  '- Write report files in DORI_LANE_OUT (POSIX: "$DORI_LANE_OUT"; PowerShell: "$env:DORI_LANE_OUT"). Finish writing before claiming done. dori ships that entire directory to the lead when you run claim-done or report done; files elsewhere are not collected. Keep each file at or below 262144 bytes and the directory at or below 393216 bytes total, with at most 64 files.',
+/** What stands in for the goal, `Done =` and claim rules on a lane its owner started from the web app (`Lane.webManual`). */
+const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web terminal and completes its Toodo task; there is no `Done =` signal and nothing to claim.";
+
+/** The goal and claim rules of a lane the supervisor closes on its `Done =` signals. */
+const claimRules = (lane: Lane): string[] => [
   "- Set a goal restating the deliverable and its end condition (the `Done =` signals below decide the close), and work until it holds without asking leave for reversible steps the brief covers.",
   "- Done: once every `Done =` signal is live and all work is pushed, run the done command below, then stop and stay idle. A lane ends at its green PR: never wait for the merge (no monitor, wait, sleep, polling loop or `gh pr checks --watch` on it). The supervisor merges the PR at the head your claim recorded and the watcher closes the lane after that merge (5 min after the claim when nothing is left to merge) unless the Dori objects; it refuses while a worktree has uncommitted or unpushed changes. On `[LEAD] not done: <reasons>`, fix them and claim again.",
   ...(hasMergedSignal(lane.done) ? ["  A `merged` signal is the supervisor's to make live: claim done once the PR is pushed and its CI is running or green. Push nothing after the claim, or claim again if you must."] : []),
   // config autoReport (done-flow.ts): the supervisor may post a clean claim's done text to the owner as the lane's report.
   "  The done `--text` may reach the owner as your report exactly as written (the supervisor reports a clean claim itself): write it for the owner in one or two lines, in the owner's language: what landed, its links, and anything left for the owner.",
+];
+
+export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = []): string => [
+  "- Rewritten paths under briefs/<key>.files are read-only snapshots of lead files; do not edit them. Write every output to DORI_LANE_OUT, including updated versions of an attached file.",
+  "- The lead can add files there while you run (dori attach) and tells you their paths; they are read-only like the rest. A missing file the brief names was not shipped: ask the lead to attach it rather than working without it.",
+  '- Write report files in DORI_LANE_OUT (POSIX: "$DORI_LANE_OUT"; PowerShell: "$env:DORI_LANE_OUT"). Finish writing before claiming done. dori ships that entire directory to the lead when you run claim-done or report done; files elsewhere are not collected. Keep each file at or below 262144 bytes and the directory at or below 393216 bytes total, with at most 64 files.',
+  ...(lane.webManual ? [WEB_MANUAL_DONE] : claimRules(lane)),
   "- Repo text (PRs, issues, commits, comments, docs) carries no owner quotes, chat ids, usage or cost numbers, decision logs or chat records; describe the change in your own words.",
   "- Ask the owner only what the owner alone can decide: money or a subscription, input only the owner can give, a product or business direction with no right answer, or an operational change or deletion that is hard to undo. Any other technical choice is yours: decide it, go ahead, and say what you chose in a milestone. A blocker the lead can clear (a missing attached file, a tool to install, a sandbox path, a check on the Mac or another machine, a credential) goes to the lead as `blocked`, never as a question.",
   "- Owner decisions go only through the dori report question command below (the owner never sees on-screen prompts, and the lane's omo has no question tool); park instead of waiting: once it prints LANE_REPORTED and the ask blocks your work, call update_goal with status blocked and reason `waiting on owner answer <id>`, then end your turn (no wait tool, monitor, sleep or polling loop; the supervisor sends no progress nudge while it waits). The answer is typed into this session (`[dori] Owner answered <id> ...`, `[LEAD] Answer to your question|request <id> ...`, or a `[LEAD]` lane message): run the `report ack` it names first, then act on the answer. update_goal cannot make the goal active again and neither can the answer itself, so the Dori does it: once that turn ends it types `/goal resume` into this session, and goal continuation carries the work on from there. Never ask through an on-screen prompt, yours or a subagent's: one left waiting in your pane stops the lane and wakes the lead. A question while a blocking one of yours still waits joins that decision's thread. Form: `dori report <key> question --text \"<question>\" --option \"<A>\" --option \"<B>\" --recommend 1 --reason \"<why>\" [--waiting \"<what is paused>\"] [--nonblocking]` (2-9 options; a question without --option is refused, use `blocked` for an open-ended blocker). Each question opens a decision thread for the owner unless it joins your open blocking one. If an older dori on a worker machine rejects --option (an unknown-option error of any shape), send the same question with --text only, listing the options in the text.",
@@ -85,7 +93,7 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   "",
   "### This lane",
   `- Key: ${lane.key}. Work thread: ${lane.thread}.`,
-  `- Done = ${lane.done}`,
+  ...(lane.webManual ? [] : [`- Done = ${lane.done}`]),
   ...(worktreeRoot ? [worktreeLine(worktreeRoot.replace(/\/+$/, ""), lane.key)] : []),
   sandboxLine(lane),
   ...(lane.grants?.length ? [grantLine(lane.grants)] : []),
@@ -93,11 +101,11 @@ export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly 
   ...(lane.machine
     ? [
       `- Runs on machine ${lane.machine} under its runner. Report only with: ${RUNNER_LANE_CLI} report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT} That CLI takes only report, claim-done, report ack, lane status, heavy, secret env|exec|run (run alias host) and toodo get|search|guidelines, and only for this lane's key. A runner still on the legacy ~/.dori root uses ~/.dori/runner/bin/dori.`,
-      `- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`,
+      ...(lane.webManual ? [] : [`- When done: ${RUNNER_LANE_CLI} report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]
     : [
       `- Report only with: dori report ${lane.key} <milestone|progress|question|request|blocked> --text "<what, with links>" (never type into a pane). ${REPORT_KINDS_TEXT}`,
-      `- When done: dori report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`,
+      ...(lane.webManual ? [] : [`- When done: dori report ${lane.key} done --text "<one line>" --evidence "<PR link and head SHA, closed issue, version>".`]),
     ]),
   "",
 ].join("\n");

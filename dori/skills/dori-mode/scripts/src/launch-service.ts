@@ -161,8 +161,8 @@ export type LaunchOutcome =
   | { readonly kind: "launched"; readonly lane: Lane; readonly startup: string; readonly notes: readonly string[]; readonly notices: readonly string[] };
 
 /**
- * Admits a placed launch: a held machine queues it in launch-hold.json; otherwise it launches there and leaves the
- * queue. A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
+ * Admits a placed launch: a held machine queues it in launch-hold.json (a web-manual launch is answered held and never
+ * queued: its owner starts it again); otherwise it launches there and leaves the queue. A sandbox refusal reaches the owner (its notice lines go to `err`) before it is rethrown.
  */
 export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, err: (line: string) => void): Promise<LaunchOutcome> => {
   const { stateDir } = deps.config;
@@ -170,6 +170,7 @@ export const admitLaunch = async (deps: FlowDeps, input: LaunchInput, placed: Pl
     ? claimSlot(stateDir, placed.plan.check, input.key, deps.clock.now())
     : placed.plan.check.verdict;
   if (!verdict.ok) {
+    if (input.webManual) return { kind: "held", target: placed.target, verdict, queued: 0 };
     const repos = doneRepos(input.done);
     const queue = enqueueLaunch(stateDir, {
       key: input.key, title: input.title, done: input.done, brief: input.brief, queuedAt: new Date().toISOString(), reasons: [verdict.reasons.join(" | ")],

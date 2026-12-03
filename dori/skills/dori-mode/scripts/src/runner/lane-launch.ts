@@ -108,3 +108,25 @@ export const agentArgv = (
   const parts = resumeArgv(template, session) ?? template;
   return parts.map((part) => part.replaceAll("{prompt}", values.prompt).replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
 };
+
+/** Template parts a web-manual lane refuses: an unattended permission preset, the no-ask flag, or a session resume. */
+const UNATTENDED_PART = /^--(?:permission-preset|permission|no-ask-user|session|session-id|resume|continue|fork)(?:=|$)|^-[rc]$/;
+
+/**
+ * The agent argv of a web-manual lane (`lane.start` `webManual`): `profile`'s template with its one standalone `{prompt}`
+ * part left out entirely (not filled with ""), `{model}` and `{brief}` filled in, and none of the lane permission or
+ * no-ask flags `lanePermissionArgv` adds, so the agent opens idle and waits for the owner at its keyboard. Throws
+ * `RUNNER_LANE_MANUAL_TEMPLATE` for a template that cannot keep that contract: no standalone `{prompt}` part, `{prompt}`
+ * inside another part or more than once, or a preset, no-ask or session flag of its own.
+ */
+export const manualAgentArgv = (policy: RunnerPolicy, profile: string, values: { readonly model: string; readonly brief: string }): string[] => {
+  const configured = policy.agents[profile];
+  if (!configured?.length) throw new Error(`RUNNER_LANE_PROFILE_UNKNOWN ${profile}`);
+  const slots = configured.filter((part) => part.includes("{prompt}"));
+  if (slots.length !== 1 || slots[0] !== "{prompt}") {
+    throw new Error(`RUNNER_LANE_MANUAL_TEMPLATE ${profile}: a web-manual lane needs exactly one standalone {prompt} part to leave out`);
+  }
+  const unattended = configured.find((part) => UNATTENDED_PART.test(part));
+  if (unattended) throw new Error(`RUNNER_LANE_MANUAL_TEMPLATE ${profile}: ${unattended} does not fit a lane its owner drives`);
+  return configured.filter((part) => part !== "{prompt}").map((part) => part.replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
+};

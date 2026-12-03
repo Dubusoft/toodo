@@ -14,7 +14,7 @@ import { gitTools, toolVersions } from "../tool-versions.ts";
 import { gitFacts } from "./lane-git.ts";
 import { checkQuery, type RunnerPolicy } from "./policy.ts";
 import type {
-  AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies,
+  AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies, WebTerminalAttestation,
 } from "./protocol.ts";
 import { laneStatus } from "./serve.ts";
 import type { RunnerToolJobs } from "./tool-jobs.ts";
@@ -30,8 +30,11 @@ import type { LaneOutputFiles } from "./protocol.ts";
 /** The most screen lines one `q.screen` returns, so a `q.result` stays inside one frame. */
 export const SCREEN_MAX_LINES = 400;
 
-/** What the runner knows of one of its lanes (its `lanes.json` record). */
-export type QueryLane = { readonly pane?: string; readonly cwd?: string };
+/**
+ * What the runner knows of one of its lanes (its `lanes.json` record): `webManual` and `gen` are what
+ * `q.lane.web-terminal` attests.
+ */
+export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
 
 export type QueryDeps = {
   readonly files?: (key: string) => LaneOutputFiles | undefined;
@@ -137,6 +140,20 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
 };
 
 /**
+ * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
+ * terminal identity), only for a lane this runner started web-manual; every other lane, and one with no live terminal,
+ * is refused. Reads the pane list only: it never attaches to, types into or resizes the terminal.
+ */
+export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "currentPane">, body: Body<"q.lane.web-terminal">): Promise<WebTerminalAttestation> => {
+  const record = deps.lane(body.key);
+  if (!record?.webManual || record.gen === undefined || !record.pane) throw new Error(`RUNNER_WEB_TERMINAL_REFUSED ${body.key} is not a web-manual lane of this runner`);
+  if (!deps.currentPane) throw new Error("RUNNER_QUERY_UNSUPPORTED q.lane.web-terminal");
+  const pane = await deps.currentPane(body.key, await listPanes(deps.run));
+  if (!pane?.terminal_id) throw new Error(`RUNNER_WEB_TERMINAL_REFUSED ${body.key} has no live terminal`);
+  return { gen: record.gen, pane: pane.pane_id, terminalId: pane.terminal_id };
+};
+
+/**
  * `q.machine.observe`: this host's guard sample (its `panes` filled from the pane list, -1 when unreadable), pane list,
  * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
  * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Machines & accounts), with `toolJobs` and the
@@ -180,6 +197,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
         if (!deps.toolJobs) throw new Error("RUNNER_QUERY_UNSUPPORTED q.tool.job");
         return deps.toolJobs.read((body as Body<"q.tool.job">).job);
       }
+      case "q.lane.web-terminal": return queryWebTerminal(deps, body as Body<"q.lane.web-terminal">);
       default: throw new Error(`RUNNER_QUERY_UNSUPPORTED ${query.type}`);
     }
   })();

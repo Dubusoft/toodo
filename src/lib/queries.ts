@@ -53,8 +53,11 @@ import {
 } from "@/lib/bindings";
 import { commandErrorMessage, LocalizedError } from "@/lib/error-messages";
 import { appLanguageKey, useMessages } from "@/lib/i18n";
+import { randomId } from "@/lib/random-id";
 import { downloadBackup, downloadExport, uploadRestore } from "@/web/files";
-import { apiRequest } from "@/web/session";
+import type { ManualLaneStartNoLane } from "@/lib/api";
+import { ApiFailure, apiRequest } from "@/web/session";
+import { startManualLane } from "@/web/lane-terminal";
 import { notify, taskStatusAlerts } from "@/lib/task-alerts";
 
 type CommandResult<T> = { status: "ok"; data: T } | { status: "error"; error: CommandError };
@@ -871,10 +874,53 @@ export function useServerEvents() {
   }, [queryClient, alerts]);
 }
 
+/**
+ * The request id of each web Start the server has not answered yet, by task: a retry after a lost answer, or after an
+ * answer that the lane could not be confirmed, repeats it, so the server answers with the lane that try opened instead
+ * of opening another.
+ */
+const unansweredStarts = new Map<TaskId, string>();
+
+/** The codes of a manual start that can open no lane though nothing failed: the task then starts without one. */
+const NO_LANE: ReadonlySet<string> = new Set<ManualLaneStartNoLane["code"]>(["no-supervisor", "no-lane-target"]);
+
+/** A web Start's task, and whether it started without a lane because none could open. */
+export type StartedTask = { readonly task: Task; readonly withoutLane: boolean };
+
+/**
+ * Starts a planned task from the web app: the server opens a lane for it whose agent waits for the owner, then puts
+ * the task in progress in that lane (`startManualLane`). When no machine has room (`held`), or the lane's start could
+ * not be confirmed, the task stays as it was and the start fails with that. When no lane can open at all (the server
+ * runs no supervisor, or the workspace names no repository or machine), the task starts without one. A `paused` task
+ * resumes where it was worked on and never opens a lane.
+ */
 export function useStartTask() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: TaskId) => unwrap(commands.startTask(id, null, null)),
+    mutationFn: async ({ id, paused }: { id: TaskId; paused: boolean }): Promise<StartedTask> => {
+      if (paused) return { task: await unwrap(commands.startTask(id, null, null)), withoutLane: false };
+      const requestId = unansweredStarts.get(id) ?? randomId();
+      unansweredStarts.set(id, requestId);
+      const reply = await startManualLane(id, requestId).catch((error: unknown) => {
+        if (error instanceof ApiFailure && error.code !== null && NO_LANE.has(error.code)) {
+          unansweredStarts.delete(id);
+          return null;
+        }
+        // Only a request that got no answer at all (a network error) may have opened a lane.
+        if (!(error instanceof TypeError)) {
+          unansweredStarts.delete(id);
+          throw error;
+        }
+        throw new LocalizedError((m) => m.app.connection.disconnected);
+      });
+      if (reply === null) return { task: await unwrap(commands.startTask(id, null, null)), withoutLane: true };
+      if (reply.outcome === "unconfirmed") {
+        throw new LocalizedError((m) => m.tasks.startUnconfirmed(reply.laneKey, reply.detail));
+      }
+      unansweredStarts.delete(id);
+      if (reply.outcome === "held") throw new LocalizedError((m) => m.tasks.startHeld(reply.detail));
+      return { task: reply.task, withoutLane: false };
+    },
     onSuccess: () => invalidateTasks(queryClient),
   });
 }

@@ -142,19 +142,38 @@ export async function apiRequest(path: string, init: RequestInit = {}): Promise<
     throw new LocalizedError((m) => m.app.connection.tokenRejected);
   }
   if (!response.ok) {
-    throw new Error(await failureMessage(response));
+    const { message, code } = await failure(response);
+    throw new ApiFailure(response.status, message, code);
   }
   return response;
 }
 
+/** A request the server refused: its status, its message, and the `code` its JSON body names, if any. */
+export class ApiFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly code: string | null,
+  ) {
+    super(message);
+  }
+}
+
 /** The message of a failed response: the `CommandError` message, or the body as text. */
 export async function failureMessage(response: Response): Promise<string> {
+  return (await failure(response)).message;
+}
+
+async function failure(response: Response): Promise<{ message: string; code: string | null }> {
   const text = await response.text();
   let message = text || `${response.status} ${response.statusText}`;
+  let code: string | null = null;
   try {
-    message = (JSON.parse(text) as CommandError).message ?? message;
+    const body = JSON.parse(text) as Partial<CommandError>;
+    message = body.message ?? message;
+    code = typeof body.code === "string" ? body.code : null;
   } catch {
     // Not JSON: the server's own message, e.g. an upload over the size limit.
   }
-  return message;
+  return { message, code };
 }

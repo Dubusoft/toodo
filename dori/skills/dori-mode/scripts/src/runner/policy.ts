@@ -107,7 +107,8 @@ export const DEFAULT_POLICY: RunnerPolicy = { agents: {}, allowedRoots: [], sand
 /** Rules beyond the protocol schema rules (which pass through under their own names, e.g. `unknown-field`). */
 export type PolicyRule =
   | "not-a-command" | "agent-profile" | "cwd-outside-roots" | "cwd-missing" | "sandbox-required" | "sandbox-unavailable" | "command-not-argv" | "jobs-denied"
-  | "grant-unknown" | "grant-unsandboxed" | "grant-path" | "cwd-root-subtree" | "cwd-root-ancestor" | "write-target";
+  | "grant-unknown" | "grant-unsandboxed" | "grant-path" | "cwd-root-subtree" | "cwd-root-ancestor" | "write-target"
+  | "web-manual-unsandboxed" | "web-manual-steered";
 
 export type CheckResult = { readonly ok: true; readonly command: AnySupervisorCommand } | { readonly ok: false; readonly rule: string; readonly detail: string };
 
@@ -504,6 +505,11 @@ export function checkCommand(
     for (const name of grants) if (!policy.grants || !Object.hasOwn(policy.grants, name)) return reject("grant-unknown", name);
     // A grant widens what the wrapper binds; an unsandboxed lane has no wrapper to narrow it to those paths.
     if (grants.length && body.sandbox !== true) return reject("grant-unsandboxed", grants.join(","));
+    // A web-manual lane opens sandboxed and idle: no goal keywords to type, no agent session to resume.
+    if (body.webManual === true && body.sandbox !== true) return reject("web-manual-unsandboxed", String(body.key));
+    if (body.webManual === true && (body.keywords !== undefined || body.session !== undefined)) {
+      return reject("web-manual-steered", body.keywords !== undefined ? "keywords" : "session");
+    }
   }
   const paths = [body.cwd, frame.type === "lane.git" ? body.root : undefined].filter((p): p is string => typeof p === "string");
   for (const path of paths) {

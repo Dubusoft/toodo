@@ -30,7 +30,7 @@ import { readRunnerRows } from "./runner/hub.ts";
 import { readRunnerEndpoints } from "./runner/endpoints.ts";
 import { RESTART_CIRCUIT_MAX, RESTART_CIRCUIT_WINDOW_MS } from "./runner/liveness.ts";
 import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
-import { LABEL_PATTERN, MIN_PROTO, PROTO } from "./runner/protocol.ts";
+import { LABEL_PATTERN, MIN_PROTO, PROTO, WEB_MANUAL_PROTO } from "./runner/protocol.ts";
 import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
@@ -607,8 +607,8 @@ export const runnerChecks = (d: Pick<DoctorDeps, "config" | "clock" | "home" | "
     const id = `runner ${row.label}`;
     const problems: string[] = [];
     if (row.proto !== undefined && row.proto !== PROTO && row.proto !== MIN_PROTO) problems.push(`proto ${row.proto} is not ${PROTO} or ${MIN_PROTO}`);
-    // Proto 12 adds the styled screen: the previous proto still runs everything but its lanes' screens come without colors.
-    else if (row.proto === MIN_PROTO) problems.push(`proto ${row.proto} shows lane screens without their colors (a styled screen needs proto ${PROTO})`);
+    // Proto 13 adds web-manual lanes: the previous proto still runs everything but cannot start a lane from the web app.
+    else if (row.proto === MIN_PROTO) problems.push(`proto ${row.proto} cannot start web-manual lanes (they need proto ${WEB_MANUAL_PROTO})`);
     if (row.outbox && (row.outbox.unacked >= OUTBOX_LARGE_ROWS || row.outbox.oldestAgeMs >= OUTBOX_LARGE_AGE_MS)) problems.push(`outbox ${row.outbox.unacked} unacked, oldest ${Math.floor(row.outbox.oldestAgeMs / 3_600_000)} h`);
     if (restarts(row.label) >= RESTART_CIRCUIT_MAX) problems.push(`restart circuit open (${restarts(row.label)} restarts in the last hour)`);
     checks.push(problems.length

@@ -817,10 +817,95 @@ export type GuidelinesChanged = {
 	workspaceId: WorkspaceId | null,
 };
 
+/**
+ *  An input or resize sent on a web terminal lease
+ *  (`POST /api/lanes/:key/terminal/:id/actions`), or the browser's `credit` for output it
+ *  rendered, or `close`. `input` and `resize` share one sequence: the first is `seq` 1 and
+ *  each next one adds 1; the one just applied may come again (answered without applying it
+ *  twice), any other number closes the lease. `bytesB64` is base64 of at most
+ *  `LANE_TERMINAL_INPUT_MAX_BYTES` bytes; `through` is the offset just past the last
+ *  output byte rendered (see `LaneTerminalEvent` `data`).
+ */
+export type LaneTerminalAction =
+	| { type: "input", seq: number, bytesB64: string }
+	| { type: "resize", seq: number, cols: number, rows: number }
+	| { type: "credit", through: number }
+	| { type: "close" };
+
+/**
+ *  Why a web terminal stream ended: `closed` by the browser, the lease `expired`, the
+ *  caller's access was `revoked`, the lane or its task changed (`lane`), the terminal
+ *  connection was `lost` (hc EOF or the supervisor restarted), or output `overflow`ed the
+ *  credit window. Nothing is replayed after any of them: control starts afresh.
+ */
+export type LaneTerminalCloseReason = "closed" | "expired" | "revoked" | "lane" | "lost" | "overflow";
+
+/**
+ *  An event of a web terminal stream (`GET /api/lanes/:key/terminal`, server-sent events
+ *  whose event name is `type` and whose data is the JSON of the whole event). `ready`
+ *  comes once, when the terminal is attached; `data` carries output bytes in order, `offset`
+ *  counting from 0 on this lease, the first ones repainting the screen; `closed` comes
+ *  last.
+ */
+export type LaneTerminalEvent =
+	| { type: "ready" }
+	| { type: "data", offset: number, bytesB64: string }
+	| { type: "closed", reason: LaneTerminalCloseReason };
+
+/**
+ *  A reserved web terminal writer (`POST /api/lanes/:key/terminal`): `id` names the lease
+ *  in its action route; `ticket`, sent once in the `LANE_TERMINAL_TICKET_HEADER` of the
+ *  stream request, opens it, before `expiresAt` (epoch milliseconds).
+ */
+export type LaneTerminalLease = {
+	id: string,
+	ticket: string,
+	expiresAt: number,
+};
+
+/**  The body of `POST /api/lanes/:key/terminal`: the terminal size the browser fits. */
+export type LaneTerminalOpen = {
+	cols: number,
+	rows: number,
+};
+
 /**  A GitHub issue of the workspace repository linked to a task. */
 export type LinkedIssue = {
 	number: number,
 	url: string,
+};
+
+/**
+ *  The answer to `POST /api/tasks/:id/manual-start`: `started` once the lane's agent waits
+ *  idle and the task is in progress with the ref `lane:<laneKey>` (the same answer for a
+ *  retry with the same request); `held` when no runner has room now (nothing was queued and
+ *  the task is unchanged); `unconfirmed` when the launch or its cleanup could not be
+ *  confirmed, so another start waits until lane `laneKey` is settled.
+ */
+export type ManualLaneStartReply =
+	| { outcome: "started", task: Task, laneKey: string }
+	| { outcome: "held", detail: string }
+	| { outcome: "unconfirmed", laneKey: string, detail: string };
+
+/**
+ *  The body of `POST /api/tasks/:id/manual-start`, the web app's Start of a planned task:
+ *  a lane opens for it with its agent waiting for the owner. `requestId` names this attempt
+ *  (`MANUAL_START_REQUEST_ID`); a retry after a lost answer sends the same one.
+ */
+export type ManualLaneStartRequest = {
+	requestId: string,
+};
+
+/**
+ *  Why `POST /api/tasks/:id/manual-start` can open no lane at all, though nothing failed: the
+ *  JSON body of a `503` when the server runs no Dori supervisor (`no-supervisor`), or of a
+ *  `422` when the task's workspace names no repository or no machine to launch in
+ *  (`no-lane-target`). The web app then starts the task without a lane. Any other refusal
+ *  carries no such code.
+ */
+export type ManualLaneStartNoLane = {
+	code: "no-supervisor" | "no-lane-target",
+	message: string,
 };
 
 export type McpRejection = {
@@ -1416,6 +1501,84 @@ export type WorkspacesChanged = null;
 
 /** The App language was set or unset, from any device or agent: the language now set. */
 export type AppLanguageChanged = AppLanguage | null;
+
+/** What a `ManualLaneStartRequest`'s `requestId` must match. */
+export const MANUAL_START_REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** The smallest and largest `cols` and `rows` of a web terminal. */
+export const LANE_TERMINAL_MIN_SIZE = 2;
+export const LANE_TERMINAL_MAX_SIZE = 300;
+
+/** The most bytes one `input` action carries, decoded. */
+export const LANE_TERMINAL_INPUT_MAX_BYTES = 4096;
+
+/** The most output bytes a web terminal stream sends past the browser's last `credit`. */
+export const LANE_TERMINAL_WINDOW_BYTES = 64 * 1024;
+
+/** The request header that carries a `LaneTerminalLease` ticket to `GET /api/lanes/:key/terminal`. */
+export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
+
+// What the core asks the supervisor for manual lanes and their web terminals, and what it answers (the host carries
+// them to its Worker, host/src/protocol.ts). They never reach the web app.
+
+/**
+ * Open a manual lane for planned task `task` (no goal, its agent waiting idle), preflighted by the core; or find the
+ * one an earlier attempt with the same `requestId` opened.
+ */
+export type ManualLaneStage = { task: TaskId, requestId: string };
+
+/**
+ * `staged`: lane `laneKey` runs idle and is not linked to the task yet, so the core commits the task next; `held`: no
+ * runner has room (nothing queued); `unconfirmed`: the launch or its cleanup could not be confirmed; `failed`: nothing
+ * runs. `detail` names no secret.
+ */
+export type ManualLaneStageReply =
+	| { outcome: "staged", laneKey: string }
+	| { outcome: "held", detail: string }
+	| { outcome: "unconfirmed", laneKey: string, detail: string }
+	| { outcome: "failed", detail: string };
+
+/** Close the lane a `ManualLaneStage` with `requestId` staged, after the core lost the task to another start. */
+export type ManualLaneDiscard = { laneKey: string, requestId: string };
+
+export type ManualLaneDiscardReply = { outcome: "closed" } | { outcome: "unconfirmed", detail: string };
+
+/**
+ * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc
+ * terminal verified now) without attaching, and names its generation; `attach` makes lease `lease` the lane's one
+ * writer at generation `gen`, after which its output comes as `LaneTerminalOutput`; `input`, `resize`, `credit` and
+ * `close` act on an attached lease as `LaneTerminalAction` says, `bytes` decoded.
+ */
+export type LaneTerminalRequest =
+	| { op: "check", laneKey: string }
+	| { op: "attach", lease: string, laneKey: string, gen: number, cols: number, rows: number }
+	| { op: "input", lease: string, seq: number, bytes: Uint8Array }
+	| { op: "resize", lease: string, seq: number, cols: number, rows: number }
+	| { op: "credit", lease: string, through: number }
+	| { op: "close", lease: string };
+
+/**
+ * Why a terminal operation was refused: `not-eligible` (no such lane, or not a web-manual one), `busy` (another lease
+ * writes), `stale` (the lane's generation or terminal changed, or the lease is gone), `sequence` (a `seq` out of order;
+ * the lease is closed), `unavailable` (the runner or hc cannot be reached or verified).
+ */
+export type LaneTerminalRefusal = "not-eligible" | "busy" | "stale" | "sequence" | "unavailable";
+
+/** `gen` answers `check` only. */
+export type LaneTerminalReply =
+	| { ok: true, gen?: number }
+	| { ok: false, code: LaneTerminalRefusal, detail: string };
+
+/**
+ * An attached lease's output, unasked: `data` at most LANE_TERMINAL_DATA_MAX_BYTES, `offset` counting from 0 per
+ * lease; `end` once, last (`closed`, `lane`, `lost` or `overflow`).
+ */
+export type LaneTerminalOutput =
+	| { type: "data", lease: string, offset: number, bytes: Uint8Array }
+	| { type: "end", lease: string, reason: LaneTerminalCloseReason };
+
+/** The most output bytes one `LaneTerminalOutput` `data` carries. */
+export const LANE_TERMINAL_DATA_MAX_BYTES = 16 * 1024;
 
 async function typedError<T, E>(result: Promise<T>): Promise<{ status: "ok"; data: T } | { status: "error"; error: E }> {
     try {

@@ -303,7 +303,10 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const onQuery = queryDispatcher({
       files: (key) => runnerLanes.reportFiles(key),
       run, clock: realClock, policy, log, dataPath, os: process.platform, toolJobs,
-      lane: (key) => { const r = runnerLanes.records()[key]; return r ? { pane: r.pane, cwd: r.cwd } : undefined; },
+      lane: (key) => {
+        const r = runnerLanes.records()[key];
+        return r ? { pane: r.pane, cwd: r.cwd, ...(r.webManual ? { webManual: r.webManual } : {}), ...(r.gen !== undefined ? { gen: r.gen } : {}) } : undefined;
+      },
       currentPane: async (key, panes) => { const r = runnerLanes.records()[key]; return r ? runnerLanes.currentPane(r, panes) : undefined; },
       reply: (body) => { client?.control("q.result", body); },
     });

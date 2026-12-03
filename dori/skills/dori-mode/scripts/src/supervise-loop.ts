@@ -478,9 +478,12 @@ export type SecretWatchDeps = {
   readonly schedule?: (rescan: () => Promise<void>, ms: number) => () => void;
 };
 
-/** A lane the notice reaches: open, not paused, with a pane, started by a launch (an adopted pane has no `dori report` footer), not a review. */
+/**
+ * A lane the notice reaches: open, not paused, with a pane, started by a launch (an adopted pane has no `dori report`
+ * footer), not a review, and not web-manual (nothing is typed into a lane its owner drives).
+ */
 const takesSecretNotice = (lane: Lane): boolean =>
-  !lane.review && lane.reportVia === "cli" && lane.pane !== undefined && statusOf(lane) !== "closed" && statusOf(lane) !== "paused";
+  !lane.review && !lane.webManual && lane.reportVia === "cli" && lane.pane !== undefined && statusOf(lane) !== "closed" && statusOf(lane) !== "paused";
 
 const storeErrorCode = (e: unknown): string => (e instanceof SecretStoreError ? e.code : "SECRET_STORE_FAILED");
 
@@ -1061,6 +1064,7 @@ export const supervise = async (
     // (this loop's and the supervisor core's), so in-flight events, waits and lanes are untouched.
     const tellLanesLanguage = async (language: string | undefined): Promise<void> => {
       for (const lane of await deps.registry.open()) {
+        if (lane.webManual) continue;
         try {
           console.error(`LANE_LANGUAGE_SENT ${lane.key} ${await deps.ops.send(lane, laneLanguageChange(language), { refuseWhileAsking: true })}`);
         } catch (e) {

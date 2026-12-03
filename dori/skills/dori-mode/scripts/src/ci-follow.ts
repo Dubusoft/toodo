@@ -229,7 +229,8 @@ const deliver = async (
   deps: FlowDeps, ops: OperationStore, messages: LaneMessageStore, lane: Lane, message: LaneMessage, panesOf: (lane: Lane) => Promise<Pane[] | Error>,
 ): Promise<LaneMessage> => {
   const now = deps.clock.now();
-  const refusal = message.whileWorking ? steeringRefusal(lane) : paneRefusal(lane, await panesOf(lane));
+  // A web-manual lane is human-driven: no queued message (steering, notice, CI or rebase) is ever typed into it.
+  const refusal = lane.webManual ? "web-manual lane, driven by its owner" : message.whileWorking ? steeringRefusal(lane) : paneRefusal(lane, await panesOf(lane));
   if (refusal) return refusal === message.blocked ? message : updateLaneMessage(messages, message, { blocked: refusal }, now);
   const spec: OperationSpec = { lane: lane.key, action: "lane-message", target: message.id };
   const inFlight = ops.get(operationId(spec));
@@ -402,7 +403,8 @@ export class CiFollowUp {
     const owner = new Map<string, Lane>();
     if (!pulls.length) return owner;
     // Oldest lane first: the lane that opened the PR keeps its operations even after a merge lane joins it.
-    const lanes = (await this.deps.registry.open()).filter((l) => statusOf(l) !== "closed").sort((a, b) => a.openedAt.localeCompare(b.openedAt) || a.key.localeCompare(b.key));
+    // A web-manual lane owns no PR: the supervisor never CI-follows, merges or messages for it.
+    const lanes = (await this.deps.registry.open()).filter((l) => statusOf(l) !== "closed" && !l.webManual).sort((a, b) => a.openedAt.localeCompare(b.openedAt) || a.key.localeCompare(b.key));
     for (const lane of lanes) {
       for (const [repo, targets] of await githubTargets([lane], this.deps.ops, unresolved)) {
         for (const pull of pulls) {

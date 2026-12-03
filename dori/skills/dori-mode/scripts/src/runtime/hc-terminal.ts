@@ -1,0 +1,247 @@
+// One framed hc connection per lease: the verified target, attach channel and
+// pending paint all die together. Nothing from the browser is an hc RPC.
+import type { ReadableStreamDefaultReader } from "node:stream/web";
+
+const Kind = { DATA: 0, CREDIT: 1, CLOSE: 2, RESIZE: 3 } as const;
+const HEADER_BYTES = 9;
+const MAX_FRAME_BYTES = 1024 * 1024;
+const RPC_TIMEOUT_MS = 3000;
+export const HC_INITIAL_CREDIT = 256 * 1024;
+const MAX_EARLY_BYTES = HC_INITIAL_CREDIT * 2;
+
+type Frame = { readonly channel: number; readonly kind: number; readonly bytes: Uint8Array };
+type Size = { readonly cols: number; readonly rows: number };
+type Identity = { readonly terminalId: string; readonly laneKey: string };
+
+export type HcAttachment = {
+  write(bytes: Uint8Array): void;
+  resize(cols: number, rows: number): void;
+  credit(bytes: number): void;
+  detach(): void;
+  onData(fn: (bytes: Uint8Array) => void): void;
+  onClose(fn: () => void): void;
+};
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? { ...value } : undefined;
+
+const message = (bytes: Uint8Array) => record(JSON.parse(new TextDecoder().decode(bytes)));
+
+const spawnHc = (hcPath: string, env: Record<string, string | undefined>) =>
+  Bun.spawn([hcPath, "connect"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+
+const encode = (channel: number, kind: number, bytes: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(HEADER_BYTES + bytes.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, channel, true);
+  view.setUint8(4, kind);
+  view.setUint32(5, bytes.length, true);
+  out.set(bytes, HEADER_BYTES);
+  return out;
+};
+
+class HcTerminalError extends Error {}
+
+export class HcTerminalConnection {
+  private readonly reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>;
+  private readonly ended = Promise.withResolvers<void>();
+  private readonly endHandlers = new Set<() => void>();
+  private closed = false;
+  private nextId = 1;
+  private pending?: { readonly id: number; readonly reply: PromiseWithResolvers<unknown> };
+  private verified?: { readonly target: string; readonly identity: Identity };
+  private attaching = false;
+  private channel?: number;
+  private early: Frame[] = [];
+  private earlyBytes = 0;
+  private onFrame?: (frame: Frame) => void;
+
+  private constructor(private readonly proc: ReturnType<typeof spawnHc>) {
+    this.reader = proc.stdout.getReader();
+  }
+
+  static async open(opts: { hcPath: string; env: Record<string, string | undefined> }): Promise<HcTerminalConnection> {
+    const hc = new HcTerminalConnection(spawnHc(opts.hcPath, opts.env));
+    try {
+      await hc.deadline(hc.hello());
+      return hc;
+    } catch (e) {
+      hc.close();
+      throw e;
+    }
+  }
+
+  private async deadline<T>(operation: Promise<T>): Promise<T> {
+    const timer = setTimeout(() => this.close(), RPC_TIMEOUT_MS);
+    try {
+      return await Promise.race([operation, this.ended.promise.then(() => { throw new HcTerminalError("hc connection ended"); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private send(bytes: Uint8Array | string): void {
+    if (this.closed) throw new HcTerminalError("hc connection ended");
+    try {
+      this.proc.stdin.write(bytes);
+      const flushed = this.proc.stdin.flush();
+      if (typeof flushed !== "number") void flushed.catch(() => this.close());
+    } catch {
+      this.close();
+      throw new HcTerminalError("hc write failed");
+    }
+  }
+
+  private async hello(): Promise<void> {
+    this.send(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "hello", params: { generation: 1, framed: true } }) + "\n");
+    let head = Buffer.alloc(0);
+    for (;;) {
+      const { done, value } = await this.reader.read();
+      if (done) throw new HcTerminalError("hc closed before hello");
+      head = Buffer.concat([head, value]);
+      const nl = head.indexOf(10);
+      if ((nl < 0 ? head.length : nl) > MAX_FRAME_BYTES) throw new HcTerminalError("Oversize hc hello");
+      if (nl < 0) continue;
+      const reply = message(head.subarray(0, nl));
+      if (reply?.id !== 0 || record(reply.result)?.framed !== true) throw new HcTerminalError("hc did not negotiate framing");
+      void this.pump(head.subarray(nl + 1)).then(() => this.close(), () => this.close());
+      return;
+    }
+  }
+
+  private async pump(initial: Uint8Array): Promise<void> {
+    let buf = Buffer.from(initial);
+    while (!this.closed) {
+      let offset = 0;
+      while (!this.closed && buf.length - offset >= HEADER_BYTES) {
+        const length = buf.readUInt32LE(offset + 5);
+        if (length > MAX_FRAME_BYTES) throw new HcTerminalError("Oversize hc frame");
+        const end = offset + HEADER_BYTES + length;
+        if (end > buf.length) break;
+        this.receive({
+          channel: buf.readUInt32LE(offset), kind: buf.readUInt8(offset + 4),
+          bytes: buf.subarray(offset + HEADER_BYTES, end),
+        });
+        offset = end;
+      }
+      if (this.closed) break;
+      const { done, value } = await this.reader.read();
+      if (done) return;
+      buf = Buffer.concat([buf.subarray(offset), value]);
+    }
+  }
+
+  private receive(frame: Frame): void {
+    if (frame.channel === 0) {
+      if (frame.kind !== Kind.DATA) throw new HcTerminalError("Invalid hc RPC frame");
+      const reply = message(frame.bytes);
+      if (this.pending && reply?.id === this.pending.id) {
+        if (reply.error || !Object.hasOwn(reply, "result")) this.pending.reply.reject(new HcTerminalError("hc RPC refused"));
+        else this.pending.reply.resolve(reply.result);
+      }
+    } else if (this.channel === frame.channel && this.onFrame) {
+      this.onFrame(frame);
+    } else if (this.attaching && (frame.kind === Kind.DATA || frame.kind === Kind.CLOSE)) {
+      // The reply and paint can share a read, or paint may appear first.
+      this.earlyBytes += HEADER_BYTES + frame.bytes.length;
+      if (this.earlyBytes > MAX_EARLY_BYTES) throw new HcTerminalError("Oversize hc opening paint");
+      this.early.push({ ...frame, bytes: Uint8Array.from(frame.bytes) });
+    }
+  }
+
+  private async call(method: "terminal.get" | "terminal.attach", params: Record<string, unknown>): Promise<unknown> {
+    if (this.pending) throw new HcTerminalError("An hc RPC is already pending");
+    const id = this.nextId++;
+    const reply = Promise.withResolvers<unknown>();
+    this.pending = { id, reply };
+    try {
+      this.send(encode(0, Kind.DATA, new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id, method, params }))));
+      return await this.deadline(reply.promise);
+    } finally {
+      this.pending = undefined;
+    }
+  }
+
+  private matches(value: unknown, target: string, identity: Identity): boolean {
+    const terminal = record(value);
+    if (!terminal || terminal.address !== target || terminal.state !== "live" ||
+        typeof terminal.created_ms !== "number" || !Number.isSafeInteger(terminal.created_ms) || terminal.created_ms <= 0) return false;
+    const pane = target.slice(target.lastIndexOf("/") + 1);
+    return `hc:${pane}@${terminal.created_ms}` === identity.terminalId && record(terminal.labels)?.["dori.lane"] === identity.laneKey;
+  }
+
+  async verify(target: string, identity: Identity): Promise<boolean> {
+    this.verified = undefined;
+    if (!this.matches(await this.call("terminal.get", { terminal: target }), target, identity)) return false;
+    this.verified = { target, identity };
+    return true;
+  }
+
+  async attach(target: string, size: Size): Promise<HcAttachment> {
+    if (this.attaching || this.channel !== undefined || this.verified?.target !== target)
+      throw new HcTerminalError("hc attach needs a verified target");
+    const { identity } = this.verified;
+    this.attaching = true;
+    // Do not activate the viewer's size until the returned terminal is also verified.
+    const result = record(await this.call("terminal.attach", { terminal: target, ...size, observe: false, resumed: true }));
+    const channel = result?.channel;
+    if (typeof channel !== "number" || !Number.isInteger(channel) || channel <= 0 || channel > 0xffffffff)
+      throw new HcTerminalError("Invalid hc attach channel");
+    this.channel = channel;
+    const send = (kind: number, bytes = new Uint8Array()): void => this.send(encode(channel, kind, bytes));
+    if (!this.matches(result?.terminal, target, identity)) {
+      send(Kind.CLOSE);
+      throw new HcTerminalError("hc terminal changed during attach");
+    }
+    let data: ((bytes: Uint8Array) => void) | undefined;
+    let end: (() => void) | undefined;
+    let channelClosed = false;
+    const onFrame = (frame: Frame): void => {
+      if (frame.kind === Kind.CLOSE && !channelClosed) {
+        channelClosed = true;
+        end?.();
+      } else if (frame.kind === Kind.DATA && !channelClosed) data?.(frame.bytes);
+    };
+    return {
+      write: (bytes) => send(Kind.DATA, Uint8Array.from(bytes)),
+      resize: (cols, rows) => {
+        const bytes = new Uint8Array(4);
+        const view = new DataView(bytes.buffer);
+        view.setUint16(0, cols, true);
+        view.setUint16(2, rows, true);
+        send(Kind.RESIZE, bytes);
+      },
+      credit: (count) => {
+        const bytes = new Uint8Array(4);
+        new DataView(bytes.buffer).setUint32(0, count, true);
+        send(Kind.CREDIT, bytes);
+      },
+      detach: () => { if (!this.closed && !channelClosed) send(Kind.CLOSE); },
+      onClose: (fn) => { end = fn; if (channelClosed) fn(); },
+      onData: (fn) => {
+        data = fn;
+        this.onFrame = onFrame;
+        this.attaching = false;
+        const early = this.early;
+        this.early = [];
+        for (const frame of early) if (!this.closed && frame.channel === channel) onFrame(frame);
+      },
+    };
+  }
+
+  onEnd(fn: () => void): void {
+    if (this.closed) fn();
+    else this.endHandlers.add(fn);
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.ended.resolve();
+    this.early = [];
+    void this.reader.cancel().catch(() => undefined);
+    this.proc.kill();
+    for (const fn of this.endHandlers) fn();
+    this.endHandlers.clear();
+  }
+}

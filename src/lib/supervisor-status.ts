@@ -29,6 +29,11 @@ export type SupervisorLane = {
   /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
   readonly prUrl?: string;
   /**
+   * The owner started the lane from the web app with its agent waiting for them: only such a lane offers its terminal for
+   * input (the core decides each attempt). Absent on every other lane, and from an older supervisor.
+   */
+  readonly webManual?: true;
+  /**
    * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
    * nobody was watching the panel then, an error when the screen could not be read.
    */

@@ -1,5 +1,8 @@
 // Messages between the host (main thread) and the supervisor Worker. Both sides import this file, so it holds types
 // and constants only: the Worker entry lives in dori/ and must not pull host code onto its thread.
+import type {
+  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+} from "../../src/lib/api.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 
@@ -7,19 +10,33 @@ import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-sc
 export const HEARTBEAT_INTERVAL_MS = 30_000;
 
 /**
- * Host to Worker: shut down and post `stopped` once done; or apply a scheduled-jobs or machines request and answer with
- * its `id`.
+ * Host to Worker: shut down and post `stopped` once done; or apply a scheduled-jobs, machines, manual-lane or web terminal
+ * request and answer with its `id`.
  */
 export type HostToWorker =
   | { readonly type: "stop" }
   | { readonly type: "schedules"; readonly id: number; readonly request: ScheduleRequest }
-  | { readonly type: "machines"; readonly id: number; readonly request: MachineRequest };
+  | { readonly type: "machines"; readonly id: number; readonly request: MachineRequest }
+  | LaneHostToWorker;
 
-/** Worker to host; `machine-job` is unasked: a machines job's latest state, sent while it runs and once it ends. */
+/** Host to Worker for manual lanes and their web terminals, each answered with its `id` under the same `type`. */
+export type LaneHostToWorker =
+  | { readonly type: "manual-start"; readonly id: number; readonly request: ManualLaneStage }
+  | { readonly type: "manual-discard"; readonly id: number; readonly request: ManualLaneDiscard }
+  | { readonly type: "lane-terminal"; readonly id: number; readonly request: LaneTerminalRequest };
+
+/**
+ * Worker to host; `machine-job` is unasked: a machines job's latest state, sent while it runs and once it ends.
+ * `lane-terminal-output` is unasked too: an attached web terminal lease's output, then its end.
+ */
 export type WorkerToHost =
   | { readonly type: "ready" }
   | { readonly type: "heartbeat" }
   | { readonly type: "stopped" }
   | { readonly type: "schedules"; readonly id: number; readonly reply: ScheduleReply }
   | { readonly type: "machines"; readonly id: number; readonly reply: MachineReply }
-  | { readonly type: "machine-job"; readonly job: MachineJob };
+  | { readonly type: "machine-job"; readonly job: MachineJob }
+  | { readonly type: "manual-start"; readonly id: number; readonly reply: ManualLaneStageReply }
+  | { readonly type: "manual-discard"; readonly id: number; readonly reply: ManualLaneDiscardReply }
+  | { readonly type: "lane-terminal"; readonly id: number; readonly reply: LaneTerminalReply }
+  | { readonly type: "lane-terminal-output"; readonly output: LaneTerminalOutput };

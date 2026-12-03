@@ -161,8 +161,12 @@ export const lastLines = (screen: string): string =>
 /**
  * Polls a just-started agent, scanning non-working screens for startup errors. A process probe marks a fresh
  * argv-prompt launch: require evidence of work, and use process ownership only to explain an unconfirmed start.
+ * `idle` (a web-manual lane, launched with no prompt) inverts that: only an agent hc reports idle counts as ready, and
+ * `ok` also needs `processAlive` to prove the lane's own process runs in the pane; a working agent is never ready.
  */
-export const startupPoll = async (deps: ControlDeps, pane: string, processAlive?: (run: Runner) => Promise<boolean>): Promise<StartupVerdict> => {
+export const startupPoll = async (
+  deps: ControlDeps, pane: string, processAlive?: (run: Runner) => Promise<boolean>, idle = false,
+): Promise<StartupVerdict> => {
   const deadline = deps.clock.now() + STARTUP_BUDGET_MS;
   let until = deadline - (processAlive ? STARTUP_PROCESS_PROBE_MS : 0);
   const remaining = () => until - deps.clock.now();
@@ -187,12 +191,24 @@ export const startupPoll = async (deps: ControlDeps, pane: string, processAlive?
       const bad = startupFailure(screen);
       if (bad) return { verdict: "error", detail: bad };
     }
+    if (idle) {
+      ready = status === "idle" ? ready + 1 : 0;
+      if (ready >= STARTUP_READY_READS && processAlive && await processAlive(run).catch(() => false)) return { verdict: "ok", detail: "idle" };
+      continue;
+    }
     ready = status === "working" || status === "idle" ? ready + 1 : 0;
     if (ready >= STARTUP_READY_READS && (!processAlive || sawWorking)) {
       return { verdict: "ok", detail: "ready" };
     }
   }
   until = deadline;
+  if (idle) {
+    if (!screen && remaining() > RUN_KILL_GRACE_MS) screen = await readScreen(run, pane, STARTUP_SCREEN_LINES);
+    const why = sawWorking ? "the agent was seen working, though it was given no prompt"
+      : ready >= STARTUP_READY_READS ? "the agent is idle but its lane process was not proven in the pane"
+      : error ? `status lookup failed: ${error}` : `no idle agent status (${status ?? "none"})`;
+    return { verdict: "unconfirmed", detail: `${why}; last lines: ${lastLines(screen)}` };
+  }
   // An idle or unreported process may still be loading; never infer that its argv prompt was lost.
   const alive = !sawWorking && processAlive && remaining() > RUN_KILL_GRACE_MS
     && await processAlive(run).catch(() => false);

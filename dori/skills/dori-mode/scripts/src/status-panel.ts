@@ -93,6 +93,7 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
     progress: lane.progress ?? null,
     // A repo guessed from a worktree directory is no owner/name, so it makes no link.
     ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
+    ...(lane.webManual ? { webManual: true as const } : {}),
     screen: !watched || lane.status !== "working" ? null : await deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })),
   })));
   return { at, status: statusPages(status), quota: await quota, lanes: await lanes, machines: (status.runners ?? []).map(panelMachine) };
