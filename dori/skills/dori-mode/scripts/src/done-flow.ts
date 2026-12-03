@@ -23,7 +23,7 @@ import type { LaneFileReceipt, WorkspaceEntry } from "./runner/protocol.ts";
 import type { Tunables } from "./tunables.ts";
 import { type Act, actRecorded, type LaneRead, probeWorktree, readLane, type Step, withOperations } from "./flow-io.ts";
 import { type CleanupQueue, cleanupPending, closedWorktreeSweep, type PendingCleanup, QUEUED_WORKTREE, remoteWorktrees } from "./closed-cleanup.ts";
-import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
+import { isLaneOutcomeLine, LANE_FAILED_EVENT, laneAttempt, laneOutcomeEventId, markLaneToodo, settledDoneOutcome, settleLaneOutcome, toodoMarkOf } from "./autopilot.ts";
 import { OUTCOME_LINE_MAX, recordReported } from "./lane-outcomes.ts";
 import { type AutoReportPost, openAsks, QUIET_REPORT, writtenIn } from "./auto-report.ts";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
@@ -302,6 +302,8 @@ export type CloseOptions = {
    * of its `report.md`; the close is recorded with it and the task is completed on that report (task-finish.ts).
    */
   readonly reported?: { readonly report: string };
+  /** A supervisor close stays planned through its task follow-up and event handoff. */
+  readonly finishTask?: boolean;
   /**
    * Done checks the caller read just before (a claim's settlement): reused instead of read again. The worktrees are
    * still re-read under the close lock. Never persisted: a resumed close reads afresh.
@@ -312,6 +314,9 @@ export type CloseOptions = {
 /** The close sequence's own operation (its intent and resume data); its effects are separate operations of the lane. */
 export const CLOSE_ACTION = "close";
 const closeId = (key: string): string => operationId({ lane: key, action: CLOSE_ACTION, target: key });
+type ClosePlan = Omit<CloseOptions, "pre"> & { readonly note?: string };
+const closePlan = (op?: Operation): ClosePlan => JSON.parse(op?.data ?? "{}") as ClosePlan;
+const pendingTaskFinish = (op?: Operation): boolean => op?.state === "planned" && closePlan(op).finishTask === true;
 /** Held for a whole close of one lane; a killed holder releases it, so a resumer can tell a live close. */
 const closeLockPath = (deps: FlowDeps, key: string): string => join(deps.registry.dir, `${key}.close.lock.sqlite`);
 
@@ -360,21 +365,26 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
   try {
     const closed = await withOperations(deps, async (store) => {
       const id = closeId(lane.key);
+      const prior = store.get(id);
       // A close that finished while this one waited for the lock (the CLI and the supervisor resuming the same lane).
       const fresh = (await deps.registry.read(lane.key)) ?? lane;
       if (statusOf(fresh) === "closed") {
-        if (store.get(id)?.state === "planned") settleOperation(store, deps.clock.now(), id, "verified", "lane recorded closed");
+        if (pendingTaskFinish(prior)) return { closed: true, lines: [`CLOSED ${lane.key} already closed`] };
+        if (prior?.state === "planned") settleOperation(store, deps.clock.now(), id, "verified", "lane recorded closed");
         return { closed: true, lines: [`CLOSED ${lane.key} already closed`, ...autopilotOutcome(deps, store, fresh)] };
       }
-      const data = JSON.stringify({ note, force: Boolean(opts.force), ...(opts.cancelled ? { cancelled: opts.cancelled } : {}), ...(opts.notAdopted ? { notAdopted: opts.notAdopted } : {}), ...(opts.reported ? { reported: opts.reported } : {}) });
-      const prior = store.get(id);
+      const { force, cancelled, notAdopted, reported } = opts;
+      const finishTask = !cancelled && (opts.finishTask || pendingTaskFinish(prior));
+      const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, ...(finishTask ? { finishTask } : {}) });
       if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
       else store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
       const result = await closeSequence(deps, lane, note, opts, actRecorded(deps, store, lane), store);
       const now = deps.clock.now();
       if (result.closed) {
-        settleOperation(store, now, id, "verified", "lane recorded closed");
-        return { closed: true, lines: [...result.lines, ...autopilotOutcome(deps, store, lane, opts.cancelled?.reason ?? null)] };
+        if (!finishTask) settleOperation(store, now, id, "verified", "lane recorded closed");
+        const outcomes = autopilotOutcome(deps, store, lane, cancelled?.reason ?? null);
+        // A pending finish emits the settled outcome only after its task follow-up rewrites it.
+        return { closed: true, lines: [...result.lines, ...(finishTask ? [] : outcomes)] };
       }
       if (store.get(id)?.state === "planned") settleOperation(store, now, id, "failed", result.lines.at(-1) ?? "refused");
       return result;
@@ -593,10 +603,9 @@ const closeSequence = async (
 };
 
 /**
- * Supervisor and `dori watch`: finishes every close a crash interrupted. A close whose lock is held
- * is still running and is left alone. A lane already recorded closed only settles the row; otherwise the close runs
- * again with its recorded note and force flag, and its operations skip what is verified, reconcile what was in flight
- * and stop at anything ambiguous. Each outcome is one line: LANE_CLOSED, OPERATION_AMBIGUOUS or OPERATION_FAILED.
+ * Supervisor and `dori watch`: resumes a close a crash interrupted, leaving live closes alone. A lane not yet closed
+ * retries with its recorded plan; verified effects are skipped and ambiguous ones stop the close. A supervisor close
+ * also resumes its pending task follow-up, even when the registry already records the lane closed.
  */
 export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void> => {
   const open = await withOperations(deps, async (store) => store.list({ states: OPEN_STATES }).filter((op) => op.action === CLOSE_ACTION));
@@ -605,6 +614,12 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
     if (!release) continue;
     release();
     const lane = await deps.registry.read(op.lane);
+    const { note, ...opts } = closePlan(op);
+    if (lane && statusOf(lane) === "closed" && pendingTaskFinish(op)) {
+      await finishSupervisorClose(deps, lane, [], (closed, finish, outcomes) =>
+        pushClaimClose(deps, push, closed, closedEvent(closed.key, closeNote(closed) ?? note ?? "", []), finish, outcomes));
+      continue;
+    }
     if (!lane || statusOf(lane) === "closed") {
       const outcome = await withOperations(deps, async (store) => {
         settleOperation(store, deps.clock.now(), op.id, lane ? "verified" : "failed", lane ? "lane recorded closed" : "lane not registered");
@@ -613,12 +628,17 @@ export const resumeOperations = async (deps: FlowDeps, push: Emit): Promise<void
       if (lane) await pushOutcomes(push, lane, outcome);
       continue;
     }
-    const { note, force, cancelled, notAdopted, reported } = JSON.parse(op.data ?? "{}") as { note?: string; force?: boolean; cancelled?: { reason: string }; notAdopted?: { conclusion: string }; reported?: { report: string } };
-    const result = await closeLane(deps, lane, note ?? "closed after an interrupted close", { force: Boolean(force), ...(cancelled ? { cancelled } : {}), ...(notAdopted ? { notAdopted } : {}), ...(reported ? { reported } : {}) });
+    const result = await closeLane(deps, lane, note ?? "closed after an interrupted close", opts);
     const last = result.lines.at(-1) ?? "";
     if (result.closed) {
-      await push(closedEvent(lane.key, note ?? "", result.lines), undefined, laneMeta(lane));
-      await pushOutcomes(push, lane, result.lines);
+      const line = closedEvent(lane.key, note ?? "", result.lines);
+      if (opts.finishTask) {
+        await finishSupervisorClose(deps, lane, result.lines, (closed, finish, outcomes) =>
+          pushClaimClose(deps, push, closed, line, finish, outcomes));
+      } else {
+        await push(line, undefined, laneMeta(lane));
+        await pushOutcomes(push, lane, result.lines);
+      }
     } else {
       const ambiguousLines = result.lines.filter((line) => line.startsWith("OPERATION_AMBIGUOUS "));
       for (const line of ambiguousLines.length ? ambiguousLines : [`OPERATION_FAILED ${op.id} the interrupted close was not finished: ${last}`]) await push(line, undefined, laneMeta(lane));
@@ -835,7 +855,7 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
   // The close's intent is durable before the lane reads verified-done: a crash from here on resumes it.
   await withOperations(deps, async (store) => {
     const prior = store.get(closeId(lane.key));
-    const data = JSON.stringify({ note: `Done: ${evidence}`, force: false, ...noPr });
+    const data = JSON.stringify({ note: `Done: ${evidence}`, force: false, ...noPr, ...(deps.finishTask ? { finishTask: true } : {}) });
     if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
     else if (prior.state !== "planned") store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
   });
@@ -852,7 +872,7 @@ const settle = async (deps: FlowDeps, lane: Lane, evidence: string, start: numbe
     await withOperations(deps, async (store) => settleOperation(store, deps.clock.now(), closeId(lane.key), "failed", `superseded: lane is ${superseded.status}`));
     return { line: `LANE_SETTLE_SKIPPED ${lane.key} is now ${superseded.status}; the done claim being settled was superseded, not closed` };
   }
-  const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr });
+  const result = await closeLane(deps, verified, `Done: ${evidence}`, { pre: { checks }, ...noPr, finishTask: Boolean(deps.finishTask) });
   if (!result.closed) {
     const signals = result.lines.filter((l) => l.startsWith("SIGNAL NOT"));
     return { line: await objectDone(deps, (await deps.registry.read(lane.key)) ?? verified, signals.length ? signals : result.lines.filter((l) => l.startsWith("REFUSED"))) };
@@ -921,19 +941,60 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   if (deps.reviewHold && (await deps.reviewHold(lane)) && "why" in (await laneMerges(deps, lane))) return;
   const settled = await settle(deps, lane, evidence, start ?? deps.clock.now());
   if (settled === undefined) return;
-  const line = settled.line;
+  if (!settled.outcomes) {
+    await push(settled.line, undefined, laneMeta(lane));
+    return;
+  }
+  await finishSupervisorClose(deps, lane, settled.outcomes, (closed, finish, outcomes) =>
+    pushClaimClose(deps, push, closed, settled.line, finish, outcomes));
+};
+
+const pushClaimClose = async (
+  deps: FlowDeps, push: Emit, lane: Lane, line: string, finish: TaskFinish | undefined, outcomes: readonly string[],
+): Promise<void> => {
   // A close whose claim announcement already reached the lead, or whose claim the supervisor reported to the owner, is
   // marked seen-claim. It wakes the lead unless the supervisor finished the lane's task itself or it has none
   // (`seen-claim toodo=done` / `toodo=no-task`, digest).
-  const event = claim.event;
-  const seen = claim.autoReported !== undefined || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
+  const event = lane.claim?.event;
+  const seen = lane.claim?.autoReported !== undefined || (event !== undefined && (!deps.leadDelivered || deps.leadDelivered(event)));
   const marked = seen ? line.replace(/^(LANE_CLOSED \S+ closed)(?= |$)/, "$1 seen-claim") : line;
-  // The task follow-up runs before the close is handed over: its tag decides whether the close wakes the lead.
-  const finish = marked.startsWith("LANE_CLOSED ") ? await finishClosedTask(deps, lane) : undefined;
   const closed = finish ? marked.replace(/^(LANE_CLOSED \S+ closed(?: seen-claim)?)(?= |$)/, `$1 toodo=${finish.tag}`) : marked;
-  await push(machine && closed.startsWith("LANE_CLOSED ") ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, undefined, laneMeta(lane));
+  await push(machineClose(lane) ? `LANE_AUTO_CLOSED ${closed.slice("LANE_CLOSED ".length)}` : closed, finish ? `lane-closed:${lane.key}` : undefined, laneMeta(lane));
   for (const extra of finish?.lines ?? []) await push(extra, undefined, laneMeta(lane));
-  await pushOutcomes(push, lane, (settled.outcomes ?? []).map((l) => finishedOutcome(l, finish)));
+  await pushOutcomes(push, lane, outcomes);
+};
+
+/**
+ * Handoff shared by claim settlement, close replay and dead-pane recovery. The per-lane close lock serializes this
+ * with another closer, but neither the task RPCs nor event delivery run inside the operation store. Verify the close
+ * row only after delivery so a crash can still replay it by lane key after the lane enters the archive.
+ */
+export const finishSupervisorClose = async (
+  deps: FlowDeps, lane: Lane, lines: readonly string[],
+  handoff: (closed: Lane, finish: TaskFinish | undefined, outcomes: readonly string[]) => Promise<void>,
+): Promise<void> => {
+  const release = tryStateLock(closeLockPath(deps, lane.key));
+  if (!release) return;
+  try {
+    const closed = await deps.registry.read(lane.key);
+    if (!closed || statusOf(closed) !== "closed") return;
+    const id = closeId(lane.key);
+    const op = await withOperations(deps, async (store) => store.get(id));
+    if (!pendingTaskFinish(op)) {
+      if (!closePlan(op).finishTask) await handoff(closed, undefined, lines.filter(isLaneOutcomeLine));
+      return;
+    }
+    // A standalone watcher can replay the mechanical close, but it cannot consume the supervisor's task intent.
+    if (!deps.finishTask) return;
+    const outcomes = await withOperations(deps, async (store) => {
+      const ready = autopilotOutcome(deps, store, closed);
+      const settled = ready.length ? undefined : settledDoneOutcome(store, lane.key);
+      return settled ? [settled] : ready;
+    });
+    const finish = await finishClosedTask(deps, closed);
+    await handoff(closed, finish, outcomes.map((line) => finishedOutcome(line, finish)));
+    await withOperations(deps, async (store) => settleOperation(store, deps.clock.now(), id, "verified", "lane recorded closed; task follow-up handed over"));
+  } finally { release(); }
 };
 
 const PR_SUBJECT = /^([\w.-]+\/[\w.-]+)#(\d+)(?:@\S+)?$/;

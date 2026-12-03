@@ -3,9 +3,8 @@ import { join } from "node:path";
 import { Database, SQLiteError } from "bun:sqlite";
 
 import { fillHook } from "./config.ts";
-import { isLaneOutcomeLine, laneOutcomeEventId } from "./autopilot.ts";
-import { finishedOutcome } from "./task-finish.ts";
-import { closeLane, closeRunning, finishClosedTask, type FlowDeps, finishedReason } from "./done-flow.ts";
+import { laneOutcomeEventId } from "./autopilot.ts";
+import { closeLane, closeRunning, finishSupervisorClose, type FlowDeps, finishedReason } from "./done-flow.ts";
 import { LaunchError, launchLane, prepareLeadLaneBrief, recoveryFields, restoreFileProposal, SandboxRefusal, startupLine } from "./launch.ts";
 import { runnerJournalHead } from "./runner/lanes-hub.ts";
 import { resumeArgv } from "./runner/lane-control.ts";
@@ -292,20 +291,19 @@ const recoverOne = async (deps: FlowDeps, lane: Lane, enqueue: RecoveryEnqueue |
   // A lane whose work is finished (Done signals hold, PR merged) is never relaunched: close it, or leave it for the close.
   const finished = await finishedReason(deps, current);
   if (finished) {
-    const closed = await closeLane(deps, current, `recovery: ${finished}; not relaunched`);
+    const closed = await closeLane(deps, current, `recovery: ${finished}; not relaunched`, { finishTask: Boolean(deps.finishTask) });
     const event = `LANE_RECOVERY_SKIPPED ${lane.key} ${lane.pane ?? "-"} ${reason}: ${finished}; ${closed.closed ? "lane closed" : `not relaunched, left for dori close (${closed.lines.at(-1) ?? "refused"})`}`;
-    // An autopilot lane's close also settles its launch attempt (AUTOPILOT_LANE_DONE).
-    // The supervisor finishes the closed lane's Toodo task as after a done claim (TOODO_TASK_COMPLETED / _NOT_COMPLETED);
-    // an AUTOPILOT_LANE_DONE whose task it completed is then digest (toodo=done).
-    const finish = closed.closed ? await finishClosedTask(deps, current) : undefined;
-    const outcomes = closed.lines.filter(isLaneOutcomeLine).map((line) => finishedOutcome(line, finish));
-    const taskLines = finish?.lines ?? [];
-    if (!enqueue) return [event, ...outcomes, ...taskLines];
     // A refused close leaves the lane for the next sweep: the same lane, generation and reason is said once.
-    await enqueue(event, `recovery-skipped:${JSON.stringify([lane.key, lane.openedAt, current.lastRecoveryAt ?? null, reason, finished, closed.closed])}`);
-    for (const line of outcomes) await enqueue(line, laneOutcomeEventId(lane.key));
-    for (const line of taskLines) await enqueue(line, `task-finish:${lane.key}:${lane.openedAt}`);
-    return [];
+    const events: string[] = [];
+    const emit: RecoveryEnqueue = enqueue ?? (async (line) => { events.push(line); });
+    const skipped = () => emit(event, `recovery-skipped:${JSON.stringify([lane.key, lane.openedAt, current.lastRecoveryAt ?? null, reason, finished, closed.closed])}`);
+    if (!closed.closed) await skipped();
+    else await finishSupervisorClose(deps, current, closed.lines, async (_, finish, outcomes) => {
+      await skipped();
+      for (const line of outcomes) await emit(line, laneOutcomeEventId(lane.key));
+      for (const line of finish?.lines ?? []) await emit(line, `task-finish:${lane.key}:${lane.openedAt}`);
+    });
+    return events;
   }
   const noticeId = (kind: string, detail = ""): string =>
     `recovery:${JSON.stringify([lane.key, lane.openedAt, lane.pane, lane.model, current.recoveryAttempts ?? 0, current.lastRecoveryAt, kind, detail])}`;
