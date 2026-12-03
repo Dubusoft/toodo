@@ -88,6 +88,9 @@ const toMessages = (raw: unknown, tool: string): ToodoChatMessage[] => {
 
 const TITLE_MAX = 100;
 
+/** A chat thread as the server holds it: `awaiting` is its waiting mark (`awaitingAt` set). */
+export type ToodoThreadState = { readonly id: number; readonly status: string; readonly awaiting: boolean };
+
 /** The chat tools Dori calls, over one MCP connection; tests give the connection a fake fetch. */
 export class ToodoChat {
   constructor(private readonly mcp: Pick<ToodoMcp, "call" | "uploadAttachment" | "attachment">) {}
@@ -144,6 +147,25 @@ export class ToodoChat {
     await this.mcp.call("set_typing", { typing: on, ...placeArgs(place) });
   }
 
+  /** Every chat thread's state as the server holds it (one `list_threads` read): its status and whether it waits on an answer. */
+  async threads(): Promise<ToodoThreadState[]> {
+    const threads = await this.mcp.call("list_threads", {});
+    if (!Array.isArray(threads)) throw new ToodoChatError("toodo-server list_threads did not answer a thread list");
+    return threads.filter((t): t is Record<string, unknown> => isRecord(t) && isId(t.id))
+      .map((t) => ({ id: t.id as number, status: String(t.status), awaiting: t.awaitingAt !== null && t.awaitingAt !== undefined }));
+  }
+
+  /** Reopens thread `thread` unless it is open, so a card posted there is not left in a closed thread. */
+  async ensureOpen(thread: number): Promise<void> {
+    const found = (await this.threads()).find((t) => t.id === thread);
+    if (!found) throw new ToodoChatError(`toodo-server has no thread ${thread}`);
+    await this.reopen(thread, found.status);
+  }
+
+  private async reopen(thread: number, status: unknown): Promise<void> {
+    if (status !== "open") await this.mcp.call("update_thread", { id: thread, status: "open" });
+  }
+
   /**
    * The thread of task `taskId`: its existing thread (reopened when closed), else a new one titled `title`. A task has
    * one thread (toodo-server refuses a second), so the existing one is looked up first.
@@ -153,7 +175,7 @@ export class ToodoChat {
     if (!Array.isArray(threads)) throw new ToodoChatError("toodo-server list_threads did not answer a thread list");
     const found = threads.find((t): t is Record<string, unknown> => isRecord(t) && isId(t.id) && t.taskId === taskId);
     if (found) {
-      if (found.status !== "open") await this.mcp.call("update_thread", { id: found.id, status: "open" });
+      await this.reopen(found.id as number, found.status);
       return { kind: "thread", id: found.id as number };
     }
     const created = await this.mcp.call("create_thread", { task_id: taskId, title: (title.trim() || `#${taskId}`).slice(0, TITLE_MAX) });

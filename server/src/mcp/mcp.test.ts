@@ -359,6 +359,19 @@ test("Thread tools set, list, and clear the waiting mark and announce both chang
   expect(chat).toEqual(["changed", "awaiting in Deploy after nothing", "changed", "changed", "changed"]);
 });
 
+test("update_thread leaves a waiting thread open and reopens a closed one marked waiting", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  const created = await value(served, "create_thread", { title: "Deploy", task_id: task.id });
+  await value(served, "update_thread", { id: created.id, awaiting: true });
+  const kept = await value(served, "update_thread", { id: created.id, status: "closed" });
+  expect([kept.status, kept.closedAt]).toEqual(["open", null]);
+  const closed = await value(served, "update_thread", { id: created.id, status: "closed", awaiting: false });
+  expect(closed.status).toBe("closed");
+  const reopened = await value(served, "update_thread", { id: created.id, awaiting: true });
+  expect([reopened.status, reopened.closedAt]).toEqual(["open", null]);
+});
+
 test("Sticky note tools take each note once, ask about one in its thread, and close them", async () => {
   const [storage, task] = storageWithTask();
   const { served, chat, stickyNotes } = endpoint(storage);

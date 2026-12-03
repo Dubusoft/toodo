@@ -1238,6 +1238,59 @@ describe("Chat", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
+  it("keeps a done task's thread taking messages while it waits on an answer, and shuts it again once it does not", async () => {
+    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
+    mocked.listTasks.mockImplementation(async (filter) => ({
+      status: "ok",
+      data: filter?.ids?.includes(7) ? [task(7, "done")] : [],
+    }));
+    serve([message(3, "agent", "Which plan?", { threadId: 5 })], undefined, [
+      thread(5, "Pick a plan", { taskId: 7, awaitingAt: 10 }),
+    ]);
+    mocked.sendChatMessage.mockResolvedValue({ status: "ok", data: message(4, "user", "Plan B", { threadId: 5 }) });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const input = await screen.findByRole("combobox");
+    fireEvent.input(input, { target: { textContent: "Plan B" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(mocked.sendChatMessage).toHaveBeenCalledOnce());
+    expect(mocked.sendChatMessage.mock.calls[0][0]).toEqual({ thread: 5 });
+    expect(mocked.sendChatMessage.mock.calls[0][1]).toBe("Plan B");
+  });
+
+  it("takes no messages in a done task's thread that waits on nothing", async () => {
+    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
+    mocked.listTasks.mockImplementation(async (filter) => ({
+      status: "ok",
+      data: filter?.ids?.includes(7) ? [task(7, "done")] : [],
+    }));
+    serve([message(3, "agent", "Merged", { threadId: 5 })], undefined, [thread(5, "Ship", { taskId: 7 })]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
+    await waitFor(() => expect(mocked.listTasks).toHaveBeenCalledWith(expect.objectContaining({ ids: [7] })));
+    await waitFor(() => expect(screen.queryByRole("combobox")).not.toBeInTheDocument());
+  });
+
+  it("offers no close button on a thread waiting on an answer", async () => {
+    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
+    serve([message(3, "agent", "Which plan?", { threadId: 5 })], undefined, [thread(5, "Pick a plan", { awaitingAt: 10 })]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findByRole("combobox");
+    expect(screen.queryByRole("button", { name: "Close thread" })).not.toBeInTheDocument();
+  });
+
+  it("offers the close button on an open thread that waits on nothing", async () => {
+    localStorage.setItem("toodo-chat-place", JSON.stringify({ channel: 1, thread: 5 }));
+    serve([message(3, "agent", "Which plan?", { threadId: 5 })], undefined, [thread(5, "Pick a plan")]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    expect(await screen.findByRole("button", { name: "Close thread" })).toBeInTheDocument();
+  });
+
   it("opens the task a message names by its number, in agent, owner, and system messages alike", async () => {
     serveTasks([task(12, "in_progress")]);
     serve([

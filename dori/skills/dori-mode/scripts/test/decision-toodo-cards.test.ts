@@ -18,7 +18,9 @@ type Posted = { id: number; threadId: number | null; body: string; actions: { ke
 
 /** toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks, receipts. */
 const fakeToodo = () => {
-  const threads: { id: number; taskId: number; status: string }[] = [];
+  const threads: { id: number; taskId: number; status: string; awaitingAt: number | null }[] = [];
+  const events: string[] = [];
+  const fail = { mark: false };
   const posts: Posted[] = [];
   const awaiting = new Map<number, boolean>();
   const receipts: string[] = [];
@@ -26,14 +28,26 @@ const fakeToodo = () => {
   const chat = new ToodoChat({
     call: async (name: string, args: Record<string, unknown> = {}) => {
       switch (name) {
-        case "list_threads": return threads.filter((t) => t.taskId === args.task_id);
-        case "create_thread": { const t = { id: threads.length + 1, taskId: args.task_id as number, status: "open" }; threads.push(t); return t; }
+        case "list_threads": return args.task_id === undefined ? threads : threads.filter((t) => t.taskId === args.task_id);
+        case "create_thread": { const t = { id: threads.length + 1, taskId: args.task_id as number, status: "open", awaitingAt: null }; threads.push(t); return t; }
         case "reply_in_chat": {
           const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[] };
           posts.push(post);
+          events.push("reply");
           return { id: post.id, channelId: 1, threadId: post.threadId, author: "agent", body: post.body, attachments: [] };
         }
-        case "update_thread": awaiting.set(args.id as number, args.awaiting as boolean); return {};
+        case "update_thread": {
+          // As toodo-server does: a waiting thread is open, and marking one waiting reopens it.
+          const t = threads.find((x) => x.id === args.id);
+          if (args.status !== undefined) { events.push(`status ${String(args.status)}`); if (t) t.status = args.status as string; }
+          if (args.awaiting !== undefined) {
+            if (fail.mark) throw new Error("mark failed");
+            events.push(`awaiting ${String(args.awaiting)}`);
+            awaiting.set(args.id as number, args.awaiting as boolean);
+            if (t) { t.awaitingAt = args.awaiting ? 1 : null; if (args.awaiting) t.status = "open"; }
+          }
+          return {};
+        }
         case "ack_chat": receipts.push(`ack ${String(args.ids)}`); return [];
         case "mark_chat_handled": receipts.push(`handled ${String(args.id)} reply ${String(args.reply_id)}`); return {};
         default: throw new Error(`unexpected tool ${name}`);
@@ -42,7 +56,7 @@ const fakeToodo = () => {
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
   });
-  return { chat, threads, posts, awaiting, receipts };
+  return { chat, threads, posts, awaiting, receipts, events, fail };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
@@ -109,6 +123,7 @@ test("a request card names its file as written, outside the supervisor's home to
 
 test("a decision without a task gets its card in the Toodo thread it was asked from, and only one with neither goes to the default room", async () => {
   const w = world();
+  w.toodo.threads.push({ id: 7, taskId: 0, status: "open", awaitingAt: null });
   await openOwnerDecision(w.ctx, { ...choices, source: "lead", origin: "toodo:thread/7" });
   await openOwnerDecision(w.ctx, { ...choices, question: "Which name?", source: "lead" });
   await w.tick();
@@ -249,4 +264,64 @@ test("a Toodo card choice on a lead decision raises the answer without queueing 
   expect(w.emitted).toHaveLength(1);
   expect(w.emitted[0]).toContain('choice=2 "Replace" via button');
   expect(w.emitted[0]).toContain(`dori decision close ${decision.id} --choice 2`);
+});
+
+test("a card for a closed origin thread reopens it first and marks it waiting right after the post", async () => {
+  const w = world();
+  w.toodo.threads.push({ id: 7, taskId: 0, status: "closed", awaitingAt: null });
+  const { decision } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", origin: "toodo:thread/7" });
+  expect(w.toodo.events).toEqual(["status open", "reply", "awaiting true"]);
+  expect(w.toodo.threads[0]).toMatchObject({ status: "open", awaitingAt: 1 });
+  expect(w.decision(decision.id)?.toodo?.awaiting).toBe(true);
+});
+
+test("a failed waiting mark after the post keeps the decision and the next tick sets the mark", async () => {
+  const w = world();
+  w.toodo.fail.mark = true;
+  const d = await w.ask("ap-1731-1", 1731);
+  expect(w.decision(d.id)).toMatchObject({ state: "open", toodo: { place: "toodo:thread/1" } });
+  expect(w.decision(d.id)?.toodo?.awaiting).toBeUndefined();
+  await w.tick();
+  expect(w.logs.some((l) => l.startsWith("TOODO_DECISION_AWAITING_FAILED"))).toBe(true);
+  w.toodo.fail.mark = false;
+  await w.tick();
+  expect(w.toodo.threads[0]?.awaitingAt).toBe(1);
+  expect(w.decision(d.id)?.toodo?.awaiting).toBe(true);
+});
+
+test("the tick sets a waiting mark the server lost even though the cache says it is on", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731);
+  expect(w.decision(d.id)?.toodo?.awaiting).toBe(true);
+  const thread = w.toodo.threads[0];
+  if (!thread) throw new Error("missing thread");
+  thread.awaitingAt = null;
+  await w.tick();
+  expect(w.toodo.threads[0]?.awaitingAt).toBe(1);
+  expect(w.logs).toContain("TOODO_DECISION_AWAITING toodo:thread/1 on");
+});
+
+test("the tick reopens a waiting thread that was closed", async () => {
+  const w = world();
+  await w.ask("ap-1731-1", 1731);
+  const thread = w.toodo.threads[0];
+  if (!thread) throw new Error("missing thread");
+  thread.status = "closed";
+  await w.tick();
+  expect(thread).toMatchObject({ status: "open", awaitingAt: 1 });
+});
+
+test("the tick clears a server mark when no decision in the thread waits any more", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731);
+  const card = w.toodo.posts[0];
+  if (!card) throw new Error("missing decision card");
+  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  const thread = w.toodo.threads[0];
+  if (!thread) throw new Error("missing thread");
+  // The cache already says off after one tick; a mark set again on the server is still cleared.
+  await w.tick();
+  thread.awaitingAt = 1;
+  await w.tick();
+  expect(thread.awaitingAt).toBeNull();
 });

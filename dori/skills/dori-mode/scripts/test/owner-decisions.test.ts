@@ -47,12 +47,13 @@ const choices: DecisionChoices = {
 /** A Toodo chat that keeps what Dori posts; task 77's thread is thread 42. */
 const fakeChat = () => {
   const posts: { place: ToodoPlace; body: string; buttons: string[] }[] = [];
-  const chat: Pick<ToodoChat, "reply" | "taskThread"> = {
+  const chat: Pick<ToodoChat, "reply" | "taskThread" | "ensureOpen" | "awaiting"> = {
     reply: async (place, body, _handles, _attachments, actions = []) => {
       posts.push({ place, body, buttons: actions.map((a) => a.key) });
       return { id: 900 + posts.length, place, author: "agent", body, attachments: [] };
     },
     taskThread: async (task) => ({ kind: "thread", id: task === 77 ? 42 : 1 }),
+    ensureOpen: async () => {}, awaiting: async () => {},
   };
   return { chat, posts };
 };

@@ -56,6 +56,7 @@ const context = (dir: string): DecisionContext => ({
   toodo: () => ({
     reply: async (place, body) => ({ id: 901, place, author: "agent", body, attachments: [] }),
     taskThread: async () => ({ kind: "thread", id: 1 }),
+    ensureOpen: async () => {}, awaiting: async () => {},
   }),
 });
 

@@ -3,7 +3,7 @@ import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionCl
 import { directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
 import { TOODO_CHOICE_KEY } from "./decision-toodo.ts";
 import {
-  parseToodoRef, type ToodoChat, type ToodoChatMessage, toodoErrorText, toodoRef,
+  parseToodoRef, type ToodoChat, type ToodoChatMessage, type ToodoThreadState, toodoErrorText, toodoRef,
 } from "./messenger/toodo-chat.ts";
 import { answeredLine } from "./owner-decisions.ts";
 
@@ -19,16 +19,27 @@ export type ToodoDecisionDeps = {
   readonly log: (line: string) => void;
 };
 
-/** Keeps each card thread's waiting mark in sync with its decisions. */
+/**
+ * Keeps each card thread's waiting mark in sync with its decisions, judged on the thread's real state from the server
+ * (one read per round): a mark wiped there, or a waiting thread closed there, is set again (the server reopens it).
+ */
 export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> => {
   const chat = deps.chat();
   const threads = new Map<string, OwnerDecision[]>();
   for (const d of readDecisions(deps.stateDir).decisions) {
     if (d.toodo?.place.startsWith("toodo:thread/")) threads.set(d.toodo.place, [...(threads.get(d.toodo.place) ?? []), d]);
   }
+  if (!threads.size) return;
+  let real: Map<number, ToodoThreadState>;
+  try { real = new Map((await chat.threads()).map((t) => [t.id, t])); }
+  catch (e) { deps.log(`TOODO_DECISION_AWAITING_FAILED cannot read the threads: ${toodoErrorText(e)}; retried next round`); return; }
   for (const [place, decisions] of threads) {
     const want = decisions.some(waitsOnOwner);
-    if (want === decisions.some((d) => d.toodo?.awaiting === true)) continue;
+    const state = real.get(parseToodoRef(place).id);
+    const differs = state
+      ? want ? !state.awaiting || state.status !== "open" : state.awaiting
+      : want !== decisions.some((d) => d.toodo?.awaiting === true);
+    if (!differs) continue;
     try {
       await chat.awaiting(parseToodoRef(place).id, want);
       for (const d of decisions) patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, awaiting: want } } : x));

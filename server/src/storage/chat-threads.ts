@@ -142,7 +142,10 @@ export function createChatThread(db: Database, created: NewChatThread, at: numbe
 
 /**
  * Edits a thread's title, linked task, status, or waiting state. A task it links must have
- * no other thread. Closing keeps the first closed time, and reopening clears it. Marking a thread as waiting keeps its first waiting time until the mark is cleared.
+ * no other thread. Closing keeps the first closed time, and reopening clears it. Marking a
+ * thread as waiting keeps its first waiting time until the mark is cleared. A waiting thread
+ * is always open: asking to close it leaves it open (unless the same edit clears the wait),
+ * and marking a closed thread waiting reopens it. The other edits still apply.
  */
 export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdit, at: number): ChatThread {
   return db.transaction(() => {
@@ -157,6 +160,12 @@ export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdi
     if (edit.task !== undefined) {
       db.run("UPDATE chat_threads SET task_id = ?2 WHERE id = ?1", [id, edit.task]);
     }
+    if (edit.awaiting !== undefined) {
+      db.run(
+        "UPDATE chat_threads SET awaiting_at = CASE WHEN ?2 THEN coalesce(awaiting_at, ?3) END WHERE id = ?1",
+        [id, edit.awaiting, at],
+      );
+    }
     if (edit.status !== undefined) {
       db.run(
         `UPDATE chat_threads SET status = ?2,
@@ -165,12 +174,11 @@ export function updateChatThread(db: Database, id: ChatThreadId, edit: ThreadEdi
         [id, edit.status, edit.status === "open", at],
       );
     }
-    if (edit.awaiting !== undefined) {
-      db.run(
-        "UPDATE chat_threads SET awaiting_at = CASE WHEN ?2 THEN coalesce(awaiting_at, ?3) END WHERE id = ?1",
-        [id, edit.awaiting, at],
-      );
-    }
+    // A waiting thread is always open, whichever edit above closed it or left it closed.
+    db.run(
+      "UPDATE chat_threads SET status = 'open', closed_at = NULL WHERE id = ?1 AND awaiting_at IS NOT NULL",
+      [id],
+    );
     return findThread(db, id);
   })();
 }

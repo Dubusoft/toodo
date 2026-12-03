@@ -22,7 +22,7 @@ export type DecisionContext = {
   readonly now: () => number;
   readonly home: string;
   readonly receipts?: DecisionReceipts;
-  readonly toodo: () => Pick<ToodoChat, "taskThread" | "reply">;
+  readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
 };
 
 /** The Toodo task number in an autopilot lane key `ap-<task>-<attempt>`. */
@@ -74,9 +74,12 @@ export const openOwnerDecision = async (ctx: DecisionContext, spec: DecisionSpec
   try {
     const chat = ctx.toodo();
     const place = d.thread ? parseToodoRef(d.thread) : await toodoDecisionPlace(chat, d);
+    if (d.thread && place.kind === "thread") await chat.ensureOpen(place.id);
     const card = await postToodoCard(chat, place, d, ctx.home);
     const thread = toodoRef(place);
-    const posted = { state: "open", thread, message: String(card.id), toodo: { place: thread, message: card.id } } as const;
+    // A card in a thread marks it waiting at once; a failed mark leaves awaiting unset and the tick retries it.
+    const awaiting = place.kind === "thread" ? await chat.awaiting(place.id, true).then(() => true, () => false) : false;
+    const posted = { state: "open", thread, message: String(card.id), toodo: { place: thread, message: card.id, ...(awaiting ? { awaiting } : {}) } } as const;
     return { decision: patchOne(stateDir, d.id, (x) => ({ ...x, ...posted })) ?? { ...d, ...posted } };
   } catch (e) {
     removeOne(stateDir, d.id);

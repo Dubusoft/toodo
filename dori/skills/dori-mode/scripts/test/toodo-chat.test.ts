@@ -148,3 +148,18 @@ test("Toodo chat refs name a channel, a thread or the default room", () => {
   expect(() => parseToodoRef("toodo:thread/0")).toThrow(ToodoChatError);
   expect(() => parseToodoRef("discord:1/2")).toThrow(ToodoChatError);
 });
+
+test("ensureOpen reopens a closed thread and leaves an open one alone", async () => {
+  const calls: Record<string, unknown>[] = [];
+  const chat = new ToodoChat(mcp(async (name: string, args: Record<string, unknown> = {}) => {
+    if (name === "list_threads") return [{ id: 3, status: "closed", awaitingAt: null }, { id: 4, status: "open", awaitingAt: "2026-12-03T00:00:00Z" }];
+    calls.push({ name, ...args });
+    return {};
+  }));
+  await chat.ensureOpen(4);
+  expect(calls).toEqual([]);
+  await chat.ensureOpen(3);
+  expect(calls).toEqual([{ name: "update_thread", id: 3, status: "open" }]);
+  await expect(chat.ensureOpen(9)).rejects.toBeInstanceOf(ToodoChatError);
+  expect(await chat.threads()).toEqual([{ id: 3, status: "closed", awaiting: false }, { id: 4, status: "open", awaiting: true }]);
+});
