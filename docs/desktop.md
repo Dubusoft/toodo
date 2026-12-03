@@ -389,12 +389,34 @@ does not point into the AppImage mount.
 The server is an independent service. The app never runs it as its child; it only runs
 one-shot `toodo` commands, and quitting the app leaves the server running.
 
+## Downloads on toodo.dev
+
+The Install section of [toodo.dev](https://toodo.dev/#install) offers the app for each OS,
+so people who don't use a terminal get the server through the app's
+[Local Server](#local-server) install. The site Worker (`site/src/downloads.ts`) serves:
+
+- `GET /download/<target>`: a `302` to the GitHub release asset of the target's newest build,
+  or a plain-text `404` while no release carries it (or the target is unknown), and `502` when
+  GitHub can't be read.
+- `GET /api/v1/downloads`: one entry per target, `{ target, available: true, version,
+  prerelease, asset, size, url }` or `{ target, available: false }`, where `url` is the
+  `https://toodo.dev/download/<target>` link.
+
+Both are cached for five minutes. The newest non-draft stable release carrying the asset wins;
+without one, the newest prerelease carrying it does. The page shows only available targets and
+highlights the visitor's OS.
+
+Target ids: `windows-x86_64`, `macos-aarch64`, `macos-x86_64`, `linux-x86_64-appimage`,
+`linux-x86_64-deb`, `linux-x86_64-rpm`, `linux-aarch64-appimage`, `linux-aarch64-deb`, and
+`linux-aarch64-rpm`. The macOS targets stay unavailable until a signed DMG is published.
+
 ## Per-OS Follow-ups
 
 This crate is the shared core. Each platform's packaging comes later:
 
 - **macOS**: CI builds the signed, notarized DMG and the updater artifacts (see
-  [macOS Release](#macos-release)). A universal build isn't released.
+  [macOS Release](#macos-release)). No signed DMG is published yet, so toodo.dev lists macOS
+  as not released. A universal build isn't released.
 - **Windows**: the shell installs and updates the server and its logon task, and CI builds
   and smoke-tests the per-user NSIS installer and its updater artifact (see
   [Windows Release](#windows-release)). Authenticode signing remains.

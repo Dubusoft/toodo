@@ -266,6 +266,30 @@
           </div>
           <p class="install-meta">Linux (x86_64, aarch64), macOS, or Windows 10 1809 or later and Windows 11 (x64). npx needs Node.js 18 or later; the script needs only curl, and the Windows command runs in Windows PowerShell or PowerShell 7. Toodo 2 is on the dev channel until its release, so all three install its newest build. Toodo runs as a systemd user service, a launchd agent, or on Windows a task that starts when you sign in. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
         </div>
+        <div class="desktop rise" id="desktop" aria-labelledby="desktop-title" role="group">
+          <h3 id="desktop-title" class="desktop-title">Or get the desktop app</h3>
+          <p class="install-meta">The native Toodo app for Windows, macOS, and Linux installs the Toodo server on that computer and starts it by itself, then links the computer to your toodo.dev account when you sign in.</p>
+          <ul class="desktop-list">
+            <li data-os="windows"><span class="desktop-os">Windows</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="windows-x86_64" href="/download/windows-x86_64" hidden>x64 installer</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+            <li data-os="macos"><span class="desktop-os">macOS</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="macos-aarch64" href="/download/macos-aarch64" hidden>Apple silicon</a>
+              <a class="btn btn--ghost btn--sm" data-target="macos-x86_64" href="/download/macos-x86_64" hidden>Intel</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+            <li data-os="linux"><span class="desktop-os">Linux x86_64</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="linux-x86_64-appimage" href="/download/linux-x86_64-appimage" hidden>AppImage</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-x86_64-deb" href="/download/linux-x86_64-deb" hidden>deb</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-x86_64-rpm" href="/download/linux-x86_64-rpm" hidden>rpm</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+            <li data-os="linux"><span class="desktop-os">Linux aarch64</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="linux-aarch64-appimage" href="/download/linux-aarch64-appimage" hidden>AppImage</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-aarch64-deb" href="/download/linux-aarch64-deb" hidden>deb</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-aarch64-rpm" href="/download/linux-aarch64-rpm" hidden>rpm</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+          </ul>
+          <p class="install-meta"><span id="desktop-version"></span>Every build is also on <a href="https://github.com/Dubusoft/toodo/releases">GitHub Releases</a>, each with its SHA-256 checksum.</p>
+        </div>
         <div class="hero-cta closing-cta rise">
           <a class="btn btn--primary" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Read the quickstart</a>
           <a class="btn btn--ghost" href="https://github.com/Dubusoft/toodo"><svg class="icon" aria-hidden="true"><use href="#icon-github"/></svg>Star on GitHub</a>
@@ -335,6 +359,35 @@
           next.focus();
         });
       }
+
+      (async () => {
+        const desktop = document.getElementById("desktop");
+        const version = document.getElementById("desktop-version");
+        const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+        const os = /win/i.test(platform) ? "windows" : /mac/i.test(platform) ? "macos"
+          : /linux|x11/i.test(platform) && !/android/i.test(navigator.userAgent) ? "linux" : null;
+        const rows = [...desktop.querySelectorAll("[data-os]")];
+        for (const row of rows) row.toggleAttribute("data-current", row.dataset.os === os);
+        try {
+          const response = await fetch("/api/v1/downloads");
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const { downloads } = await response.json();
+          const builds = new Map(downloads.filter((d) => d.available).map((d) => [d.target, d]));
+          for (const link of desktop.querySelectorAll("[data-target]")) {
+            const build = builds.get(link.dataset.target);
+            if (!build) continue;
+            link.href = build.url;
+            link.title = `${build.asset}, ${Math.round(build.size / 1048576)} MB`;
+            if (link.closest("[data-current]")) link.classList.replace("btn--ghost", "btn--primary");
+            link.hidden = false;
+          }
+          for (const row of rows) row.querySelector(".desktop-none").hidden = row.querySelector("[data-target]:not([hidden])") !== null;
+          const versions = [...new Set([...builds.values()].map((b) => b.version + (b.prerelease ? " (dev build)" : "")))];
+          if (versions.length) version.textContent = `Version ${versions.join(", ")}. `;
+        } catch {
+          version.textContent = "The download list could not be loaded. ";
+        }
+      })();
 
       const items = document.querySelectorAll(".rise");
       if (!("IntersectionObserver" in window)) {

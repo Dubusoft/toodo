@@ -160,6 +160,11 @@ export function fixture() {
     return request(path, { method: "POST", input, ...(headers && { headers }) });
   }
 
+  /** Gets a path outside the API, as a browser following a link does. */
+  function page(path: string) {
+    return service.fetch(new Request(`${origin}${path}`), env);
+  }
+
   /** Posts a URL-encoded form, as a sign-in button or Apple's callback does. */
   function form(path: string, fields: Record<string, string>, headers: Record<string, string> = {}) {
     return service.fetch(new Request(`${origin}/api/v1${path}`, {
@@ -220,7 +225,7 @@ export function fixture() {
     return cookie;
   }
 
-  return { db, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, post,
+  return { db, providers, now: () => time, advance: (seconds: number) => { time += seconds; }, request, post, page,
     form, begin, callback, grant, signIn, signUp, [Symbol.dispose]: () => db.close(),
   };
 }

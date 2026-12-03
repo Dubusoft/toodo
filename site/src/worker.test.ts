@@ -3,6 +3,7 @@ import { expect, spyOn, test } from "bun:test";
 import { HANDLE_PATTERN, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import type { AccountReply, AccountSessionReply, ConnectApproveReply, ConnectPollReply, ConnectRequest, LinkCodeReply } from "../../src/lib/remote-access.ts";
 import { hash } from "./crypto.ts";
+import type { Download, DownloadsReply, DownloadTarget } from "./downloads.ts";
 import { handleBase } from "./handles.ts";
 import { admin, fixture, migrations, origin } from "./test-fixture.ts";
 
@@ -871,4 +872,115 @@ test("deleting an account needs its session and the service origin", async () =>
   expect((await f.request("/account", { method: "DELETE", headers: cookie, input: { confirm: true } })).status).toBe(400);
   expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
   expect((await f.request("/account", { headers: cookie })).status).toBe(200);
+});
+
+type GitHubRelease = { readonly tag: string; readonly published: string; readonly prerelease?: boolean; readonly draft?: boolean;
+  readonly assets: string[] };
+
+const assetUrl = (tag: string, name: string) => `https://github.com/Dubusoft/toodo/releases/download/${tag}/${name}`;
+
+/**
+ * Answers the GitHub REST API's release list with these releases, newest first, and `releases/latest` with the newest
+ * stable one unless `latest` names another (one that has fallen off the list). Records the requests' headers.
+ */
+function githubReleases(releases: GitHubRelease[], latest?: GitHubRelease) {
+  const shape = (release: GitHubRelease) => ({
+    tag_name: release.tag, draft: release.draft ?? false, prerelease: release.prerelease ?? false,
+    published_at: release.draft ? null : release.published,
+    assets: release.assets.map(name => ({ name, size: name.length * 1000, browser_download_url: assetUrl(release.tag, name) })),
+  });
+  const agents: (string | null)[] = [];
+  const github = spyOn(globalThis, "fetch");
+  github.mockImplementation(Object.assign(async (...[input, init]: Parameters<typeof fetch>) => {
+    const url = String(input);
+    agents.push(new Headers(init?.headers).get("User-Agent"));
+    if (url === "https://api.github.com/repos/Dubusoft/toodo/releases?per_page=100") return Response.json(releases.map(shape));
+    if (url === "https://api.github.com/repos/Dubusoft/toodo/releases/latest") {
+      const stable = latest ?? releases.find(release => !release.draft && !release.prerelease);
+      return stable ? Response.json(shape(stable)) : Response.json({ message: "Not Found" }, { status: 404 });
+    }
+    throw new TypeError(`Unexpected request: ${url}`);
+  }, { preconnect: fetch.preconnect }));
+  return { agents, [Symbol.dispose]: () => github.mockRestore() };
+}
+
+const windows = (version: string) => `toodo-desktop-v${version}-windows-x86_64-setup.exe`;
+const appImage = (version: string) => `toodo-desktop-v${version}-linux-x86_64.AppImage`;
+const desktopAssets = (version: string) => [windows(version), `${windows(version)}.sha256`, appImage(version), `${appImage(version)}.sha256`];
+
+test("a download goes to the newest stable release with the asset before a newer prerelease", async () => {
+  using f = fixture();
+  {
+    using github = githubReleases([
+      { tag: "v2.0.1-dev.3", published: "2026-12-03T00:00:00Z", prerelease: true, assets: desktopAssets("2.0.1-dev.3") },
+      { tag: "v2.0.0", published: "2026-12-01T00:00:00Z", assets: desktopAssets("2.0.0") },
+      { tag: "v1.11.0", published: "2026-10-01T00:00:00Z", assets: ["toodo-linux-x86_64.tar.gz"] },
+    ]);
+    const response = await f.page("/download/windows-x86_64");
+    expect(response.status).toBe(302);
+    expect(response.headers.get("Location")).toBe(assetUrl("v2.0.0", windows("2.0.0")));
+    expect(new Set(github.agents)).toEqual(new Set(["toodo.dev"]));
+  }
+  // A stable release that dev prereleases pushed off the list still comes first.
+  using github = githubReleases([
+    { tag: "v2.0.1-dev.3", published: "2026-12-03T00:00:00Z", prerelease: true, assets: desktopAssets("2.0.1-dev.3") },
+  ], { tag: "v2.0.0", published: "2026-12-01T00:00:00Z", assets: desktopAssets("2.0.0") });
+  expect((await f.page("/download/linux-x86_64-appimage")).headers.get("Location")).toBe(assetUrl("v2.0.0", appImage("2.0.0")));
+  expect(github.agents).toHaveLength(2);
+});
+
+test("a download falls back to the newest prerelease with the asset while no stable release has it", async () => {
+  using f = fixture();
+  using _github = githubReleases([
+    { tag: "v2.0.1-dev.4", published: "2026-12-04T00:00:00Z", prerelease: true, assets: [windows("2.0.1-dev.4")] },
+    { tag: "v2.0.1-dev.3", published: "2026-12-03T00:00:00Z", prerelease: true, assets: desktopAssets("2.0.1-dev.3") },
+    { tag: "v1.11.0", published: "2026-10-01T00:00:00Z", assets: ["toodo-linux-x86_64.tar.gz"] },
+  ]);
+  expect((await f.page("/download/windows-x86_64")).headers.get("Location")).toBe(assetUrl("v2.0.1-dev.4", windows("2.0.1-dev.4")));
+  expect((await f.page("/download/linux-x86_64-appimage")).headers.get("Location"))
+    .toBe(assetUrl("v2.0.1-dev.3", appImage("2.0.1-dev.3")));
+});
+
+test("draft releases are never offered", async () => {
+  using f = fixture();
+  using _github = githubReleases([
+    { tag: "v2.1.0", published: "2026-12-05T00:00:00Z", draft: true, assets: desktopAssets("2.1.0") },
+    { tag: "v2.0.1-dev.3", published: "2026-12-03T00:00:00Z", prerelease: true, assets: desktopAssets("2.0.1-dev.3") },
+  ]);
+  expect((await f.page("/download/windows-x86_64")).headers.get("Location")).toBe(assetUrl("v2.0.1-dev.3", windows("2.0.1-dev.3")));
+});
+
+test("a target no release carries, or no target at all, answers 404 in plain text", async () => {
+  using f = fixture();
+  using _github = githubReleases([
+    { tag: "v2.0.1-dev.3", published: "2026-12-03T00:00:00Z", prerelease: true, assets: desktopAssets("2.0.1-dev.3") },
+  ]);
+  for (const path of ["/download/macos-aarch64", "/download/macos-x86_64", "/download/plan9-mips"]) {
+    const response = await f.page(path);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Content-Type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("Location")).toBeNull();
+    expect((await response.text()).length).toBeGreaterThan(0);
+  }
+});
+
+test("the downloads list gives each target's newest build and its toodo.dev link", async () => {
+  using f = fixture();
+  using _github = githubReleases([
+    { tag: "v2.0.1-dev.3", published: "2026-12-03T00:00:00Z", prerelease: true, assets: desktopAssets("2.0.1-dev.3") },
+    { tag: "v2.0.0", published: "2026-12-01T00:00:00Z", assets: [windows("2.0.0")] },
+  ]);
+  const response = await f.request("/downloads");
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("public, max-age=300");
+  const unavailable = (["macos-aarch64", "macos-x86_64", "linux-x86_64-deb", "linux-x86_64-rpm", "linux-aarch64-appimage",
+    "linux-aarch64-deb", "linux-aarch64-rpm"] satisfies DownloadTarget[]).map((target): Download => ({ target, available: false }));
+  expect(await response.json<DownloadsReply>()).toEqual({ downloads: [
+    { target: "windows-x86_64", available: true, version: "2.0.0", prerelease: false, asset: windows("2.0.0"),
+      size: windows("2.0.0").length * 1000, url: `${origin}/download/windows-x86_64` },
+    ...unavailable.slice(0, 2),
+    { target: "linux-x86_64-appimage", available: true, version: "2.0.1-dev.3", prerelease: true, asset: appImage("2.0.1-dev.3"),
+      size: appImage("2.0.1-dev.3").length * 1000, url: `${origin}/download/linux-x86_64-appimage` },
+    ...unavailable.slice(2),
+  ] });
 });

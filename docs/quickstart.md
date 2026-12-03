@@ -15,6 +15,18 @@ app. Node.js is needed only to install through npm instead.
 
 ## 2. Install and Start the Server
 
+### Desktop App
+
+Don't want a terminal? Download the desktop app for your system from
+[toodo.dev](https://toodo.dev/#install) and open it. On first launch it installs the server
+and starts it, then shows Link this computer and sign in: approve the machine with your
+toodo.dev account and you're signed in. macOS DMGs show up on that page once signed builds
+are published. See [Downloads on toodo.dev](desktop.md#downloads-on-toododev) and
+[Local Server](desktop.md#local-server) in `docs/desktop.md`, then skip to
+[4. Create a Workspace](#4-create-a-workspace).
+
+### Install Script
+
 ```sh
 curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
 ```

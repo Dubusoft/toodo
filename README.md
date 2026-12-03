@@ -111,7 +111,12 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 - git, for Dori: the install script sets Dori up with Toodo, with omo and hc (see
   [dori/README.md](dori/README.md))
 
-Install the latest release:
+Without a terminal, get the desktop app for your system from
+[toodo.dev](https://toodo.dev/#install): it installs and starts the server for you (see
+[docs/desktop.md](docs/desktop.md#downloads-on-toododev)). macOS builds appear there once
+signed builds are published.
+
+From a terminal, install the latest release:
 
 ```sh
 curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
