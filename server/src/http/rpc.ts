@@ -245,6 +245,10 @@ const ENTRIES: readonly Entry[] = [
     if (chosen !== null) s.actionChosen(chosen);
     return choice;
   }),
+  def("deleteChatMessage", ["id:int"], (s, id) => {
+    removeAttachmentFiles(s, chat.deleteChatMessage(s.storage, id));
+    return chatChanged(s, null);
+  }),
   def("searchChat", ["query:string", "place:object:ChatPlace?"], (s, query, place) => chat.searchChat(s.reader, query, place)),
   def("markChatRead", ["place:object:ChatPlace", "upTo:int"], (s, place, upTo) =>
     chatChanged(s, chat.markChatRead(s.storage, place, upTo))),

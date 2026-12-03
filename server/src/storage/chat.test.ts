@@ -36,7 +36,9 @@ import {
   type AgentPost,
   ackChatMessages,
   chooseChatAction,
+  deleteUserMessage,
   markChatHandled,
+  pendingChatDeletions,
   pendingChatMessages,
   postAgentMessage,
   postUserMessage,
@@ -165,6 +167,49 @@ describe("chat messages", () => {
     db.run("INSERT INTO chat_messages (author, body, at) VALUES ('lead', 'Earlier', 1)");
     db.run("INSERT INTO chat_messages (author, body, at) VALUES ('system', 'Task #1 done', 2)");
     expect(allMessages(db, GENERAL).map((m) => m.author)).toEqual(["agent", "system"]);
+  });
+});
+
+describe("deleting chat messages", () => {
+  test("a person deletes their own message with its attachments, and the deletion is recorded", () => {
+    const db = openMemoryDatabase();
+    const thread = createChatThread(db, { channel: FIRST_CHANNEL, title: "Deploy", task: null }, 100);
+    const file = createChatAttachment(db, { fileKey: "k-shot", uploader: "user", name: "shot.png", contentType: "image/png", size: 3 }, 100);
+    const shot = postUserMessage(db, { place: { kind: "thread", id: thread.id }, body: "Look", clientId: "c1", attachments: [file.id] }, 100);
+    const asked = say(db, GENERAL, "Status?", "c2");
+    const answer = reply(db, { body: "Fine", handles: [asked.id] });
+
+    expect(deleteUserMessage(db, shot.id, 300)).toEqual(["k-shot"]);
+    expect(deleteUserMessage(db, asked.id, 200)).toEqual([]);
+
+    expect(allMessages(db).map((m) => m.id)).toEqual([answer.id]);
+    expect(chatAttachment(db, file.id)).toBeNull();
+    expect(db.query("SELECT rowid FROM chat_search WHERE chat_search MATCH 'Look'").all()).toEqual([]);
+    expect(failure(() => deleteUserMessage(db, shot.id, 400))).toEqual({ kind: "chat_message_not_found", message: shot.id });
+    // Oldest deletion first; peeking leaves them, taking marks them so only newer ones follow.
+    const recorded = [
+      { id: asked.id, channelId: FIRST_CHANNEL, threadId: null, deletedAt: 200 },
+      { id: shot.id, channelId: FIRST_CHANNEL, threadId: thread.id, deletedAt: 300 },
+    ];
+    expect(pendingChatDeletions(db, false, 500)).toEqual(recorded);
+    expect(pendingChatDeletions(db, true, 500)).toEqual(recorded);
+    expect(pendingChatDeletions(db, true, 500)).toEqual([]);
+    const later = say(db, GENERAL, "Again", "c3");
+    deleteUserMessage(db, later.id, 600);
+    expect(pendingChatDeletions(db, false, 700).map((d) => d.id)).toEqual([later.id]);
+  });
+
+  test("the agent's and the system's messages and a choice stay", () => {
+    const db = openMemoryDatabase();
+    const asked = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo() });
+    const { choice } = chooseChatAction(db, { message: asked.id, key: "yes", clientId: "k1" }, 100);
+    const system = chatMessageId(Number(db.run("INSERT INTO chat_messages (author, body, at) VALUES ('system', 'Done', 100)").lastInsertRowid));
+
+    expect(failure(() => deleteUserMessage(db, asked.id, 200))).toEqual({ kind: "chat_message_not_deletable", message: asked.id, why: "agent" });
+    expect(failure(() => deleteUserMessage(db, choice.id, 200))).toEqual({ kind: "chat_message_not_deletable", message: choice.id, why: "choice" });
+    expect(failure(() => deleteUserMessage(db, system, 200))).toEqual({ kind: "chat_message_not_deletable", message: system, why: "system" });
+    expect(allMessages(db).map((m) => m.id)).toEqual([asked.id, choice.id, system]);
+    expect(pendingChatDeletions(db, false, 200)).toEqual([]);
   });
 });
 

@@ -333,6 +333,15 @@ export const MIGRATIONS: readonly string[] = [
   `CREATE INDEX chat_messages_thread_cover ON chat_messages (thread_id, id, author, at);
   DROP INDEX chat_messages_thread;
   CREATE INDEX chat_messages_untaken ON chat_messages (id) WHERE author = 'user' AND taken_at IS NULL;`,
+  // 75: a person may delete their own message; each deletion is kept for the agent to take, so it
+  // forgets the message too. The row names a message that no longer exists, so it refers to nothing.
+  `CREATE TABLE chat_deleted_messages (
+        message_id INTEGER PRIMARY KEY,
+        channel_id INTEGER NOT NULL,
+        thread_id INTEGER,
+        deleted_at INTEGER NOT NULL,
+        taken_at INTEGER
+    );`,
 ];
 
 /** The schema version this server reads and writes. */

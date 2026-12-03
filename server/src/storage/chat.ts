@@ -11,16 +11,20 @@ import {
   type ChatAction,
   type ChatAttachmentId,
   type ChatAuthor,
+  type ChatChannelId,
   type ChatMessage,
   type ChatMessageId,
   type ChatPlace,
+  type ChatThreadId,
   FIRST_CHANNEL,
   chatAuthorAsStr,
+  chatChannelId,
   chatMessageId,
+  chatThreadId,
 } from "../domain/chat.ts";
 import type { TaskId } from "../domain/model.ts";
 import { attach } from "./chat-attachments.ts";
-import { agentMessage, personMessage, storedMessage } from "./chat-messages.ts";
+import { agentMessage, findMessage, personMessage, storedMessage } from "./chat-messages.ts";
 import { type Located, messagePlace, openPlace, taskExists } from "./chat-places.ts";
 import { debugString } from "../domain/rust.ts";
 import { StorageError } from "./errors.ts";
@@ -238,6 +242,71 @@ export function pendingChatMessages(db: Database, take: boolean, at: number): Ch
       }
     }
     return ids.map((id) => storedMessage(db, id));
+  })();
+}
+
+/**
+ * Deletes a person's own message for good with its attachments, and records the deletion
+ * for the agent to take (`pendingChatDeletions`). The agent's and the system's messages
+ * stay, and so does a person's message that records a choice, which its question shows.
+ * Returns the keys the deleted attachments' bytes are stored under, for removing them.
+ */
+export function deleteUserMessage(db: Database, id: ChatMessageId, at: number): string[] {
+  return db.transaction(() => {
+    const found = findMessage(db, id);
+    if (found === null) {
+      throw new StorageError({ kind: "chat_message_not_found", message: id });
+    }
+    if (found.author !== "user") {
+      throw new StorageError({ kind: "chat_message_not_deletable", message: id, why: found.author });
+    }
+    if (found.choiceOf !== null) {
+      throw new StorageError({ kind: "chat_message_not_deletable", message: id, why: "choice" });
+    }
+    const files = db
+      .query<{ file_key: string }, [number]>("SELECT file_key FROM chat_attachments WHERE message_id = ?1")
+      .all(id)
+      .map((row) => row.file_key);
+    // Its attachments go with it (ON DELETE CASCADE), and the search forgets it (trigger).
+    db.run("DELETE FROM chat_messages WHERE id = ?1", [id]);
+    db.run(
+      `INSERT INTO chat_deleted_messages (message_id, channel_id, thread_id, deleted_at)
+       VALUES (?1, ?2, ?3, ?4)`,
+      [id, found.channelId, found.threadId, at],
+    );
+    return files;
+  })();
+}
+
+/** A person's message deleted from the place it was in, at `deletedAt`. */
+export interface ChatDeletion {
+  id: ChatMessageId;
+  channelId: ChatChannelId;
+  threadId: ChatThreadId | null;
+  deletedAt: number;
+}
+
+/**
+ * The person's messages deleted since the agent last took the deletions, oldest first.
+ * `take` marks them taken, so the next call returns only newer ones.
+ */
+export function pendingChatDeletions(db: Database, take: boolean, at: number): ChatDeletion[] {
+  return db.transaction(() => {
+    const rows = db
+      .query<{ message_id: number; channel_id: number; thread_id: number | null; deleted_at: number }, []>(
+        `SELECT message_id, channel_id, thread_id, deleted_at FROM chat_deleted_messages
+         WHERE taken_at IS NULL ORDER BY deleted_at, message_id`,
+      )
+      .all();
+    if (take) {
+      db.run("UPDATE chat_deleted_messages SET taken_at = ?1 WHERE taken_at IS NULL", [at]);
+    }
+    return rows.map((row) => ({
+      id: chatMessageId(row.message_id),
+      channelId: chatChannelId(row.channel_id),
+      threadId: row.thread_id === null ? null : chatThreadId(row.thread_id),
+      deletedAt: row.deleted_at,
+    }));
   })();
 }
 

@@ -4,7 +4,7 @@ import { FIRST_CHANNEL, chatMessageId } from "../domain/chat.ts";
 import type { Task } from "../domain/model.ts";
 import { POSTED_HOLD } from "../domain/sticky.ts";
 import { createChatAttachment } from "../storage/chat-attachments.ts";
-import { chooseChatAction, postUserMessage } from "../storage/chat.ts";
+import { chooseChatAction, deleteUserMessage, postUserMessage } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { VERSION } from "../http/version.ts";
@@ -110,7 +110,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(56);
+  expect(listed).toHaveLength(58);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -274,6 +274,25 @@ test("The agent offers actions, receives the choice, and searches the chat", asy
   const hits = await value(served, "search_chat", { query: "release BUILD" });
   expect(hits).toHaveLength(1);
   expect([hits[0].message.id, hits[0].channelName]).toEqual([asked.id, "general"]);
+});
+
+test("The agent peeks and takes the messages people deleted", async () => {
+  const storage = memoryStorage();
+  const general = { kind: "channel", id: FIRST_CHANNEL } as const;
+  const first = postUserMessage(storage.db, { place: general, body: "Oops", clientId: "c1", attachments: [] }, storage.now());
+  const second = postUserMessage(storage.db, { place: general, body: "Typo", clientId: "c2", attachments: [] }, storage.now());
+  deleteUserMessage(storage.db, first.id, 100);
+  deleteUserMessage(storage.db, second.id, 200);
+  const { served } = endpoint(storage);
+  const recorded = [
+    { id: first.id, channelId: FIRST_CHANNEL, threadId: null, deletedAt: 100 },
+    { id: second.id, channelId: FIRST_CHANNEL, threadId: null, deletedAt: 200 },
+  ];
+  expect(await value(served, "peek_deleted_chat")).toEqual(recorded);
+  expect(await value(served, "peek_deleted_chat")).toEqual(recorded);
+  expect(await value(served, "take_deleted_chat")).toEqual(recorded);
+  expect(await value(served, "take_deleted_chat")).toEqual([]);
+  expect(await value(served, "peek_deleted_chat")).toEqual([]);
 });
 
 test("Chat tools take, acknowledge, and answer messages and announce each step", async () => {

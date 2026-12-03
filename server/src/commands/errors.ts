@@ -38,6 +38,7 @@ export function codeKind(code: CommandErrorCode): CommandErrorKind {
     case "dependenciesNotDone":
     case "notPermitted":
     case "stickyNoteClosed":
+    case "chatMessageNotDeletable":
       return "rejected";
     case "external":
       return "external";
@@ -109,6 +110,8 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
       return "guidelineNotFound";
     case "chat_message_not_found":
       return "chatMessageNotFound";
+    case "chat_message_not_deletable":
+      return "chatMessageNotDeletable";
     case "chat_channel_not_found":
       return "chatChannelNotFound";
     case "chat_thread_not_found":

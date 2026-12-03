@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type ToodoAttachment, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, ToodoWriteFailed, toAttachment } from "../toodo-client.ts";
+import {
+  type ToodoAttachment, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
+} from "../toodo-client.ts";
 import { guardText } from "./http.ts";
 
 /*
@@ -86,6 +88,20 @@ const toMessages = (raw: unknown, tool: string): ToodoChatMessage[] => {
   return raw.map((m) => toMessage(m, tool));
 };
 
+/** A chat message the owner deleted: the place it was in and its id. */
+export type ToodoChatDeletion = { readonly id: number; readonly place: ToodoPlace };
+
+const toDeletions = (raw: unknown, tool: string): ToodoChatDeletion[] => {
+  if (!Array.isArray(raw)) throw new ToodoChatError(`toodo-server ${tool} did not answer a deletion list`);
+  return raw.map((d): ToodoChatDeletion => {
+    const bad = (what: string): never => { throw new ToodoChatError(`toodo-server ${tool} returned a deletion with ${what}`); };
+    if (!isRecord(d) || !isId(d.id)) return bad("no id");
+    if (!isId(d.channelId)) return bad(`no channelId (${d.id})`);
+    if (d.threadId !== null && d.threadId !== undefined && !isId(d.threadId)) return bad(`an unreadable threadId (${d.id})`);
+    return { id: d.id, place: isId(d.threadId) ? { kind: "thread", id: d.threadId } : { kind: "channel", id: d.channelId } };
+  });
+};
+
 const TITLE_MAX = 100;
 
 /** A chat thread as the server holds it: `awaiting` is its waiting mark (`awaitingAt` set). */
@@ -99,6 +115,12 @@ export class ToodoChat {
   async pending(take: boolean): Promise<ToodoChatMessage[]> {
     const tool = take ? "take_pending" : "peek_pending";
     return toMessages(await this.mcp.call(tool, {}), tool);
+  }
+
+  /** The owner's chat messages deleted and not taken yet, oldest first; `take` also marks them taken. */
+  async deletions(take: boolean): Promise<ToodoChatDeletion[]> {
+    const tool = take ? "take_deleted_chat" : "peek_deleted_chat";
+    return toDeletions(await this.mcp.call(tool, {}), tool);
   }
 
   /**
@@ -248,6 +270,13 @@ export const toodoInbound = (m: ToodoChatMessage, files: readonly ToodoSavedFile
   return { id: toodoChatEventId(m.id), line: `INBOUND ${toodoRef(m.place)} ${m.id} owner ${text || "(no text)"}${inboundFiles(files)}` };
 };
 
+/** The journal id of a chat message's INBOUND_DELETE event. */
+export const toodoDeleteEventId = (message: number): string => `${toodoChatEventId(message)}:delete`;
+
+/** The journal event of an owner's deleted chat message: `INBOUND_DELETE <ref> <id> owner`. */
+export const toodoDelete = (d: ToodoChatDeletion): { readonly id: string; readonly line: string } =>
+  ({ id: toodoDeleteEventId(d.id), line: `INBOUND_DELETE ${toodoRef(d.place)} ${d.id} owner` });
+
 /** How often the pending messages are read without an event, for a `chat-changed` event the stream missed. */
 export const TOODO_CHAT_POLL_MS = 60_000;
 /** Event stream events that start a pass: a chat change, and a (re)connect or resync after which changes may be unseen. */
@@ -277,7 +306,8 @@ const ROUTED_MAX = 1_000;
  * The owner's chat messages into the journal. A pass peeks the pending messages, journals each, and only then takes
  * them, so a crash before the take leaves them pending and the next pass's repeats are dropped by the journal. The take
  * marks every pending message, one posted after the peek included, so the taken ones are journaled again at once (the
- * journal drops those it already has). A pass runs on every `chat-changed` event (`wake`) and on the safety poll (`tick`).
+ * journal drops those it already has). The owner's deleted messages go the same way (peek, journal, take) as
+ * INBOUND_DELETE events; a toodo-server without the deleted-chat tools counts as no deletions, logged once. A pass runs on every `chat-changed` event (`wake`) and on the safety poll (`tick`).
  */
 export const supervisorToodoChat = (deps: ToodoChatInboundDeps) => {
   let running: Promise<void> | undefined;
@@ -299,6 +329,20 @@ export const supervisorToodoChat = (deps: ToodoChatInboundDeps) => {
       deps.enqueue(event.id, event.line);
     }
   };
+  let skewLogged = false;
+  const deletions = async (chat: ToodoChat, take: boolean): Promise<ToodoChatDeletion[]> => {
+    try { return await chat.deletions(take); } catch (e) {
+      if (!(e instanceof ToodoWriteFailed && e.code === TOODO_TOOL_NOT_FOUND)) throw e;
+      if (!skewLogged) { skewLogged = true; deps.log("TOODO_CHAT_DELETIONS_UNSUPPORTED toodo-server has no deleted-chat tools; deleted messages are not journaled"); }
+      return [];
+    }
+  };
+  const journalDeletions = (list: readonly ToodoChatDeletion[]): void => {
+    for (const d of list) {
+      const event = toodoDelete(d);
+      deps.enqueue(event.id, event.line);
+    }
+  };
   const pass = (): Promise<void> => {
     again = true;
     if (running) return running;
@@ -308,9 +352,15 @@ export const supervisorToodoChat = (deps: ToodoChatInboundDeps) => {
         lastPass = deps.now();
         const chat = deps.chat();
         const peeked = await chat.pending(false);
-        if (!peeked.length) continue;
-        await journal(chat, peeked);
-        await journal(chat, await chat.pending(true));
+        if (peeked.length) {
+          await journal(chat, peeked);
+          await journal(chat, await chat.pending(true));
+        }
+        const deleted = await deletions(chat, false);
+        if (deleted.length) {
+          journalDeletions(deleted);
+          journalDeletions(await deletions(chat, true));
+        }
       }
     })().finally(() => { running = undefined; });
     return running;

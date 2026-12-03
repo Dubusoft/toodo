@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { parseToodoRef, supervisorToodoChat, ToodoChat, ToodoChatError, toodoInbound } from "../src/messenger/toodo-chat.ts";
+import { parseToodoRef, supervisorToodoChat, ToodoChat, ToodoChatError, toodoDelete, toodoInbound } from "../src/messenger/toodo-chat.ts";
 import { replaceKnownSecrets } from "../src/redact.ts";
-import type { ToodoAttachment, ToodoFile, ToodoMcp } from "../src/toodo-client.ts";
+import { TOODO_TOOL_NOT_FOUND, type ToodoAttachment, type ToodoFile, type ToodoMcp, ToodoWriteFailed } from "../src/toodo-client.ts";
 
 const message = (id: number, body: string, thread: number | null = null, attachments: ToodoAttachment[] = []) => ({
   id, channelId: 1, threadId: thread, author: "user", body, attachments,
@@ -26,6 +26,7 @@ const fakeChat = (pending: ReturnType<typeof message>[], calls: string[], files:
     calls.push(name);
     if (name === "peek_pending") return taken ? [] : pending;
     if (name === "take_pending") { taken = true; return pending; }
+    if (name === "peek_deleted_chat" || name === "take_deleted_chat") return [];
     throw new Error(`unexpected tool ${name}`);
   }, files));
 };
@@ -47,6 +48,7 @@ test("a message posted between the peek and the take is journaled from the take"
   let peeks = 0;
   const chat = new ToodoChat(mcp(async (name: string) => {
     if (name === "peek_pending") return ++peeks === 1 ? [message(4, "first")] : [];
+    if (name.endsWith("_deleted_chat")) return [];
     return [message(4, "first"), message(5, "late")];
   }));
   const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id, line) => { if (!journal.has(id)) journal.set(id, line); }, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} });
@@ -64,10 +66,70 @@ test("the typing dots are set at the place the reply goes", async () => {
 
 test("nothing is taken when journaling fails, so the messages stay pending", async () => {
   const calls: string[] = [];
-  const chat = new ToodoChat(mcp(async (name: string) => { calls.push(name); return [message(4, "hello")]; }));
+  const chat = new ToodoChat(mcp(async (name: string) => { calls.push(name); return name.endsWith("_deleted_chat") ? [] : [message(4, "hello")]; }));
   const inbound = supervisorToodoChat({ chat: () => chat, enqueue: () => { throw new Error("journal unavailable"); }, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} });
   await expect(inbound.tick()).rejects.toThrow("journal unavailable");
   expect(calls).toEqual(["peek_pending"]);
+});
+
+const deletion = (id: number, thread: number | null, channelId = 1) => ({ id, channelId, threadId: thread, deletedAt: 100 + id });
+
+/** A chat with no pending messages whose deletions are `deleted` until taken; `calls` records the tools used. */
+const deletionChat = (deleted: ReturnType<typeof deletion>[], calls: string[]) => {
+  let taken = false;
+  return new ToodoChat(mcp(async (name: string) => {
+    calls.push(name);
+    if (name === "peek_pending" || name === "take_pending") return [];
+    if (name === "peek_deleted_chat") return taken ? [] : deleted;
+    if (name === "take_deleted_chat") { taken = true; return deleted; }
+    throw new Error(`unexpected tool ${name}`);
+  }));
+};
+
+test("a deleted owner message is journaled with its exact id and line, in a thread and in a channel", async () => {
+  const calls: string[] = [];
+  const journal: [string, string][] = [];
+  const chat = deletionChat([deletion(7, 3), deletion(8, null, 2)], calls);
+  const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id, line) => { calls.push(`enqueue ${id}`); journal.push([id, line]); }, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} });
+  await inbound.tick();
+  expect(journal.slice(0, 2)).toEqual([
+    ["toodo-chat:7:delete", "INBOUND_DELETE toodo:thread/3 7 owner"],
+    ["toodo-chat:8:delete", "INBOUND_DELETE toodo:channel/2 8 owner"],
+  ]);
+  expect(calls).toEqual(["peek_pending", "peek_deleted_chat", "enqueue toodo-chat:7:delete", "enqueue toodo-chat:8:delete", "take_deleted_chat", "enqueue toodo-chat:7:delete", "enqueue toodo-chat:8:delete"]);
+  expect(toodoDelete({ id: 7, place: { kind: "thread", id: 3 } })).toEqual({ id: "toodo-chat:7:delete", line: "INBOUND_DELETE toodo:thread/3 7 owner" });
+});
+
+test("a pass with deletions and no pending messages still journals and takes them", async () => {
+  const calls: string[] = [];
+  const chat = deletionChat([deletion(5, null)], calls);
+  const inbound = supervisorToodoChat({ chat: () => chat, enqueue: () => {}, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} });
+  await inbound.tick();
+  expect(calls).toContain("take_deleted_chat");
+  expect(calls).not.toContain("take_pending");
+});
+
+test("a toodo-server without the deleted-chat tools is read as no deletions, logged once", async () => {
+  const logs: string[] = [];
+  const journal: string[] = [];
+  const chat = new ToodoChat(mcp(async (name: string) => {
+    if (name === "peek_pending" || name === "take_pending") return [message(4, "hi")];
+    throw new ToodoWriteFailed(`toodo-server ${name} failed: tool not found`, TOODO_TOOL_NOT_FOUND);
+  }));
+  const inbound = supervisorToodoChat({ chat: () => chat, enqueue: (id) => { journal.push(id); }, attachmentDir: dir(), now: () => 0, pollMs: 1, log: (l) => { logs.push(l); } });
+  await inbound.tick();
+  await inbound.tick();
+  expect(journal).toContain("toodo-chat:4");
+  expect(logs).toHaveLength(1);
+});
+
+test("another failure of the deletion tools fails the pass", async () => {
+  const chat = new ToodoChat(mcp(async (name: string) => {
+    if (name === "peek_pending") return [];
+    throw new ToodoWriteFailed(`toodo-server ${name} answered HTTP 500`);
+  }));
+  const inbound = supervisorToodoChat({ chat: () => chat, enqueue: () => {}, attachmentDir: dir(), now: () => 0, pollMs: 1, log: () => {} });
+  await expect(inbound.tick()).rejects.toThrow("HTTP 500");
 });
 
 test("an owner's attached file is saved for the lead and its INBOUND line names the saved path", async () => {

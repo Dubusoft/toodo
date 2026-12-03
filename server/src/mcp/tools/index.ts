@@ -199,6 +199,8 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const taken = chat.pendingChat(context.storage, true);
     return taken.length > 0 ? chatChanged(context, taken) : taken;
   }),
+  peek_deleted_chat: plain(({ storage }) => chat.deletedChat(storage, false)),
+  take_deleted_chat: plain(({ storage }) => chat.deletedChat(storage, true)),
   reply_in_chat: tool(R.replyInChat, (context, args) => {
     const { message, notice } = chat.replyInChat(context.storage, args);
     context.notifier.agentPosted(message, notice);

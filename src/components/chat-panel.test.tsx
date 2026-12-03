@@ -31,6 +31,7 @@ vi.mock("@/lib/bindings", () => ({
     createChatChannel: vi.fn(),
     updateChatChannel: vi.fn(),
     deleteChatChannel: vi.fn(),
+    deleteChatMessage: vi.fn(),
     createChatThread: vi.fn(),
     updateChatThread: vi.fn(),
     listTasks: vi.fn(),
@@ -574,6 +575,62 @@ describe("Chat", () => {
     expect(body).toBe("Thanks");
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
     expect(attachments).toEqual([]);
+  });
+
+  it("deletes a message the person sent once they confirm it", async () => {
+    serve([message(1, "agent", "Which report?"), message(2, "user", "Rename the weekly report")]);
+    mocked.deleteChatMessage.mockResolvedValue({ status: "ok", data: null });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete message" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete this message?" });
+    expect(within(confirm).getByText("Rename the weekly report")).toBeInTheDocument();
+    expect(mocked.deleteChatMessage).not.toHaveBeenCalled();
+
+    serve([message(1, "agent", "Which report?")]);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete message" }));
+
+    await waitFor(() => expect(screen.queryAllByText("Rename the weekly report")).toHaveLength(0));
+    expect(screen.queryByRole("dialog", { name: "Delete this message?" })).not.toBeInTheDocument();
+    expect(mocked.deleteChatMessage.mock.calls).toEqual([[2]]);
+  });
+
+  it("offers the delete on the person's own message alone, not on the agent's, Toodo's, or one recording a choice", async () => {
+    serve([
+      message(1, "agent", "Which week?", {
+        actions: [{ key: "this", label: "This week" }],
+        chosen: { key: "this", at: 1700000002, choiceId: 2 },
+      }),
+      message(2, "user", "This week", { choiceOf: { messageId: 1, key: "this" } }),
+      message(3, "system", "The thread was closed."),
+      message(4, "user", "Thanks"),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    expect(await screen.findByText("Thanks")).toBeInTheDocument();
+    expect(screen.getByText("The thread was closed.")).toBeInTheDocument();
+    // One button alone: getByRole throws on a second.
+    const remove = screen.getByRole("button", { name: "Delete message" });
+    expect(screen.getByText("Thanks").closest("article")).toContainElement(remove);
+  });
+
+  it("keeps the confirmation open with the reason when the server refuses the deletion", async () => {
+    serve([message(2, "user", "Rename the weekly report")]);
+    mocked.deleteChatMessage.mockResolvedValue({
+      status: "error",
+      error: { kind: "rejected", code: "chatMessageNotDeletable", message: "Only a person's own message can be deleted." },
+    });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete message" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete this message?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Delete message" }));
+
+    expect(await within(confirm).findByRole("alert")).toHaveTextContent("Only your own messages can be deleted, and not one that answered a question.");
+    expect(screen.getByRole("dialog", { name: "Delete this message?" })).toBeInTheDocument();
   });
 
   it("attaches a pasted screenshot under the time it was pasted and sends it with the message", async () => {

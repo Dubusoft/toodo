@@ -705,8 +705,8 @@ The MCP server has 44 tools:
   `workspace_id`, and `update_guideline` or `remove_guideline` on a global guideline's id
   is refused with code `rejected`. The owner edits them in Settings > Global guidelines.
 - Review: `review_report`.
-- Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `ack_chat`, `reply_in_chat`,
-  `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
+- Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
+  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
 - Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
   `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `close_sticky_note`.
