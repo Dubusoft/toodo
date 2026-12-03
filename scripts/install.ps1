@@ -1,4 +1,4 @@
-# Installs Toodo for the current Windows user from a GitHub release and runs it as the logon task \toodo\toodo-server:
+# Installs Toodo for the current Windows user from a GitHub release and runs it as the logon task \toodo\toodo-server-<user>:
 #   irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
 # With parameters (irm | iex passes none), run it as a script block:
 #   & ([scriptblock]::Create((irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1))) -ServerOnly

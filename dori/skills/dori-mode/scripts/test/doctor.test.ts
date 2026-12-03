@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync, s
 import { dirname, join } from "node:path";
 
 import { defaultConfig, loadConfig } from "../src/config.ts";
-import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, renderDoctor, runDoctor, runnerChecks } from "../src/doctor.ts";
+import { type Check, configSources, type DoctorDeps, doctorExit, doctorSupervisorUnit, renderDoctor, runDoctor, runnerChecks, windowsTaskName } from "../src/doctor.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-sandbox-install.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "../src/runner/fs-safety.ts";
 import { gatewayView, writeGatewayStatus } from "../src/gateway-status.ts";
@@ -364,6 +364,29 @@ test("on a macOS worker runner host doctor checks the seatbelt wrapper in the ru
   // The Linux wrapper on a Mac is outdated, not current.
   copyFileSync(LANE_SANDBOX_TEMPLATE, wrapper);
   expect(find(await runDoctor({ ...f.deps, run }), "lane sandbox")).toMatchObject({ level: "WARN", detail: expect.stringContaining("templates/lane-sandbox-macos.sh (LANE_SANDBOX_OUTDATED)"), fix: expect.stringContaining("dori runner install") });
+});
+
+test("the Windows logon task is named per user, with the characters a task name cannot hold replaced", () => {
+  expect(windowsTaskName({ USERNAME: "alice" })).toBe("\\toodo\\toodo-server-alice");
+  expect(windowsTaskName({ USERNAME: "Jane Doe" })).toBe("\\toodo\\toodo-server-Jane_Doe");
+  expect(windowsTaskName({ USERNAME: "Ζωή" })).toBe("\\toodo\\toodo-server-___");
+  expect(windowsTaskName({ USERNAME: "a😀b" })).toBe("\\toodo\\toodo-server-a_b");
+  expect(windowsTaskName({})).toMatch(/^\\toodo\\toodo-server-[A-Za-z0-9._-]+$/);
+});
+
+test("doctor on a Windows host checks the logon task of the user running it", async () => {
+  const f = fixture({ deps: { platform: "win32", which: () => undefined } });
+  const queried: string[] = [];
+  const run = async (argv: readonly string[]): Promise<Ran> => {
+    if (argv[0] !== "schtasks.exe") return f.deps.run(argv, {});
+    queried.push(argv[3] ?? "");
+    return argv[3] === "\\toodo\\toodo-server-Jane_Doe" ? ok(`"\\toodo\\toodo-server-Jane_Doe","N/A","Running"\r\n`) : no("ERROR: The system cannot find the file specified.");
+  };
+  const deps = { ...f.deps, env: { ...f.deps.env, USERNAME: "Jane Doe" }, run };
+  expect(find(await runDoctor(deps), "logon task toodo-server")).toMatchObject({ level: "OK", detail: "\\toodo\\toodo-server-Jane_Doe Running (it runs at each sign-in to Windows)" });
+  expect(queried).toEqual(["\\toodo\\toodo-server-Jane_Doe"]);
+  const other = { ...deps, env: { ...deps.env, USERNAME: "someone" } };
+  expect(find(await runDoctor(other), "logon task toodo-server")).toMatchObject({ level: "FAIL", detail: "\\toodo\\toodo-server-someone is not registered", fix: "toodo init" });
 });
 
 test("doctor warns, without failing, that a Windows host's lanes run without a sandbox", async () => {
