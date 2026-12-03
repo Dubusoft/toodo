@@ -136,6 +136,13 @@ export const chooseChatAction: Command<"chooseChatAction"> = command((storage, m
   return message(choice, storage.now());
 });
 
+/** Deletes a person's own message for good with its attachments; the agent learns of it
+ * from `take_deleted_chat`. Returns the keys of the deleted attachments' bytes, which the
+ * caller removes. */
+export const deleteChatMessage: (storage: Storage, ...args: Args<"deleteChatMessage">) => string[] = command(
+  (storage, id) => posts.deleteUserMessage(storage.db, chatMessageId(id), storage.now()),
+);
+
 /** The event announcing `choice`, a person's message that records a choice. */
 export function chosenEvent(choice: B.ChatMessage): B.ChatActionChosen | null {
   if (choice.choiceOf === null) return null;

@@ -245,6 +245,9 @@ export class ToodoClient {
   }
 }
 
+/** The `code` of a ToodoWriteFailed for a tool the toodo-server lacks (an older server answers JSON-RPC -32602 "tool not found"). */
+export const TOODO_TOOL_NOT_FOUND = "toolNotFound";
+
 /** A refused, unanswered or unconfirmed toodo write; `code` is toodo's error code when the server gave one (e.g. `taskNotFound`). */
 export class ToodoWriteFailed extends Error {
   constructor(message: string, readonly code?: string) {
@@ -392,7 +395,10 @@ export class ToodoMcp {
     let reply: unknown;
     try { reply = JSON.parse(text); } catch { throw new ToodoWriteFailed(`toodo-server ${name} answered non-JSON`); }
     if (!isRecord(reply)) throw new ToodoWriteFailed(`toodo-server ${name} answered no JSON-RPC reply`);
-    if (isRecord(reply.error)) throw new ToodoWriteFailed(`toodo-server ${name} failed: ${String(reply.error.message)}`);
+    if (isRecord(reply.error)) {
+      const unknownTool = reply.error.code === -32602 && reply.error.message === "tool not found";
+      throw new ToodoWriteFailed(`toodo-server ${name} failed: ${String(reply.error.message)}`, unknownTool ? TOODO_TOOL_NOT_FOUND : undefined);
+    }
     const result = reply.result;
     const content = isRecord(result) && Array.isArray(result.content) ? result.content[0] : undefined;
     const body = isRecord(content) && typeof content.text === "string" ? content.text : undefined;

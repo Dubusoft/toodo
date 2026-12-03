@@ -42,6 +42,12 @@ export function pendingChat(storage: Storage, take: boolean): B.ChatMessage[] {
   return posts.pendingChatMessages(storage.db, take, now).map((m) => message(m, now));
 }
 
+/** The person's messages deleted since the agent last took the deletions, oldest first;
+ * `take` marks them taken. */
+export function deletedChat(storage: Storage, take: boolean): posts.ChatDeletion[] {
+  return posts.pendingChatDeletions(storage.db, take, storage.now());
+}
+
 /** Posts the agent's reply and returns it with how its notification names where it is, or
  * `null` when that channel's notifications are off. */
 export function replyInChat(

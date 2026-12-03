@@ -42,6 +42,9 @@ export type StorageFailure =
   | { readonly kind: "automatic_criterion"; readonly task: number; readonly criterion: number; readonly checkKind: CheckKind }
   | { readonly kind: "guideline_not_found"; readonly guideline: number }
   | { readonly kind: "chat_message_not_found"; readonly message: number }
+  /** Only a person's own message is deleted, not the agent's or the system's, nor one that
+   * records a choice. */
+  | { readonly kind: "chat_message_not_deletable"; readonly message: number; readonly why: "agent" | "system" | "choice" }
   /** Only a person's message gets receipts. */
   | { readonly kind: "not_a_persons_message"; readonly message: number }
   /** Only the agent's message can be the reply that handled a person's message. */
@@ -145,6 +148,10 @@ function describe(failure: StorageFailure): string {
       return `guideline ${failure.guideline} does not exist; call list_effective_guidelines with the workspace id, or without one for the global guidelines, and take the guideline id from its result`;
     case "chat_message_not_found":
       return `chat message ${failure.message} does not exist; take message ids from peek_pending, take_pending or list_chat`;
+    case "chat_message_not_deletable":
+      return failure.why === "choice"
+        ? `chat message ${failure.message} records a choice on an action, which stays; only a person's own messages can be deleted`
+        : `chat message ${failure.message} was written by the ${failure.why}; only a person's own messages can be deleted`;
     case "not_a_persons_message":
       return `chat message ${failure.message} was not written by a person; only people's messages are acknowledged and handled`;
     case "not_an_agents_message":

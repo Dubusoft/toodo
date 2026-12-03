@@ -1553,6 +1553,14 @@
     }
   },
   {
+    "name": "peek_deleted_chat",
+    "description": "Read the chat messages people deleted in the Toodo app since you last took the deletions, oldest first, without marking them taken; take_deleted_chat marks them. Each is {id, channelId, threadId, deletedAt}: forget the message with that id, which no longer exists.",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
     "name": "peek_pending",
     "description": "Read the chat messages people sent in the Toodo app that you have not received yet, oldest first, without marking them received; take_pending marks them.",
     "inputSchema": {
@@ -2196,6 +2204,14 @@
       "required": [
         "id"
       ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "take_deleted_chat",
+    "description": "Take the chat messages people deleted in the Toodo app since you last took the deletions, oldest first, and mark them taken, so the next call returns only newer ones. Each is {id, channelId, threadId, deletedAt}: forget the message with that id, which no longer exists, and drop any work it asked for that has not started.",
+    "inputSchema": {
+      "properties": {},
       "type": "object"
     }
   },

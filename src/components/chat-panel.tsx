@@ -94,6 +94,7 @@ import {
   subscribeChatOutbox,
   type OutboxMessage,
 } from "@/lib/chat-outbox";
+import { errorMessage } from "@/lib/error-messages";
 import { randomId } from "@/lib/random-id";
 import {
   chatMessages,
@@ -108,6 +109,7 @@ import {
   useCreateChatChannel,
   useCreateChatThread,
   useDeleteChatChannel,
+  useDeleteChatMessage,
   useMarkChatPlacesRead,
   useMarkChatRead,
   showChatRead,
@@ -530,11 +532,14 @@ const ConversationMessage = memo(function ConversationMessage({
   agent,
   growReply,
   onShowTask,
+  onDelete,
 }: {
   message: ChatMessage;
   agent: ChatAgent;
   growReply?: Ref<HTMLDivElement>;
   onShowTask?: (id: TaskId) => void;
+  /** Asks before deleting the person's own message. */
+  onDelete: (message: ChatMessage) => void;
 }) {
   const m = useMessages();
   switch (message.author) {
@@ -568,8 +573,15 @@ const ConversationMessage = memo(function ConversationMessage({
       );
     case "user": {
       const { status, note } = receipt(message, m);
+      const metadata = (
+        <ChatMessageMetadata
+          timestamp={<Time at={message.at} />}
+          status={status}
+          footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
+        />
+      );
       return (
-        <Message sender="user">
+        <Message sender="user" className="group/message">
           <Bubbles
             content={
               message.choiceOf !== null ? (
@@ -584,11 +596,24 @@ const ConversationMessage = memo(function ConversationMessage({
             }
             attachments={message.attachments}
             metadata={
-              <ChatMessageMetadata
-                timestamp={<Time at={message.at} />}
-                status={status}
-                footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
-              />
+              // A message that records a choice stays, as the agent's message shows it chosen.
+              message.choiceOf !== null ? (
+                metadata
+              ) : (
+                <span className="flex items-center justify-end gap-1">
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    label={m.chat.deleteMessage}
+                    icon={<Trash2 />}
+                    changesData
+                    // Shown while the pointer is on the message or the focus in it, and always on a touch screen.
+                    className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100"
+                    onClick={() => onDelete(message)}
+                  />
+                  {metadata}
+                </span>
+              )
             }
           />
         </Message>
@@ -599,7 +624,8 @@ const ConversationMessage = memo(function ConversationMessage({
 
 /**
  * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
- * With `onShowTask`, the task numbers in their text link to their tasks.
+ * With `onShowTask`, the task numbers in their text link to their tasks. `onDelete` asks before deleting
+ * one of the person's own messages.
  */
 function Messages({
   agent,
@@ -607,12 +633,14 @@ function Messages({
   reply,
   growReply,
   onShowTask,
+  onDelete,
 }: {
   agent: ChatAgent;
   messages: readonly ChatMessage[];
   reply: number | null;
   growReply: Ref<HTMLDivElement>;
   onShowTask?: (id: TaskId) => void;
+  onDelete: (message: ChatMessage) => void;
 }) {
   return messages.map((message) => (
     <ConversationMessage
@@ -621,6 +649,7 @@ function Messages({
       agent={agent}
       growReply={message.id === reply ? growReply : undefined}
       onShowTask={onShowTask}
+      onDelete={onDelete}
     />
   ));
 }
@@ -910,6 +939,8 @@ export function Conversation({
   const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
   const markRead = useMarkChatRead();
   const outbox = useSyncExternalStore(subscribeChatOutbox, chatOutbox);
+  // The person's own message whose deletion waits on their confirmation.
+  const [deleting, setDeleting] = useState<ChatMessage | null>(null);
   // What was typed here and not sent stays for when the place opens again; an empty draft is not kept.
   const [draft, setDraft] = useState(() => localStorage.getItem(draftKey(place)) ?? "");
   useEffect(() => {
@@ -1066,7 +1097,14 @@ export function Conversation({
           // New messages start at the bottom, as in other chats.
           <div className="mt-auto">
             <ChatMessageList density="compact">
-              <Messages agent={agent} messages={messages} reply={reply} growReply={growReply} onShowTask={onShowTask} />
+              <Messages
+                agent={agent}
+                messages={messages}
+                reply={reply}
+                growReply={growReply}
+                onShowTask={onShowTask}
+                onDelete={setDeleting}
+              />
               {outgoing.map((item) => (
                 <Message key={item.clientId} sender="user">
                   <ChatMessageBubble
@@ -1225,6 +1263,7 @@ export function Conversation({
           </p>
         )}
       </div>
+      {deleting !== null && <DeleteMessageDialog message={deleting} onClose={() => setDeleting(null)} />}
     </div>
   );
   return (
@@ -1840,36 +1879,53 @@ export function ThreadActions({ thread }: { thread: ChatThread }) {
   );
 }
 
-/** Asks before deleting a channel, saying that its threads and messages go with it for good. */
-function DeleteChannelDialog({ channel, onClose }: { channel: ChatChannel; onClose: () => void }) {
+/**
+ * Asks before deleting something of the chat for good: `title` asks it, `children` say what goes with
+ * it, and `onConfirm` deletes it while `pending`. Back, Cancel, and the close button close the dialog
+ * without deleting anything, except while the deletion is on its way.
+ */
+function ConfirmDeleteDialog({
+  title,
+  confirmLabel,
+  pending,
+  error,
+  onConfirm,
+  onClose,
+  children,
+}: {
+  title: string;
+  confirmLabel: string;
+  pending: boolean;
+  error: Error | null;
+  onConfirm: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const { locale, m } = useI18n();
-  const remove = useDeleteChatChannel();
   useCloseOnBack(true, () => close());
   const close = () => {
-    if (!remove.isPending) onClose();
+    if (!pending) onClose();
   };
   const dialog = (
     <Dialog isOpen onOpenChange={(open) => !open && close()} width={420}>
-      <DialogHeader title={m.chat.confirmDeleteChannel(channel.name)} onOpenChange={(open) => !open && close()} />
+      <DialogHeader title={title} onOpenChange={(open) => !open && close()} />
       <div className="flex flex-col gap-2 py-3 text-sm">
-        <p>
-          {m.chat.deleteChannelExplanation(channel.name)}
-        </p>
-        {remove.isError && (
+        {children}
+        {error !== null && (
           <p role="alert" className="text-xs break-words-keep text-destructive">
-            {remove.error.message}
+            {errorMessage(error, m)}
           </p>
         )}
       </div>
       <div className="flex items-center gap-2 border-t pt-3">
-        <Button variant="ghost" label={m.common.cancel} isDisabled={remove.isPending} onClick={close} />
+        <Button variant="ghost" label={m.common.cancel} isDisabled={pending} onClick={close} />
         <Button
           variant="destructive"
           className="ml-auto"
-          label={remove.isPending ? m.chat.deleting : m.chat.deleteChannel}
+          label={pending ? m.chat.deleting : confirmLabel}
           changesData
-          isDisabled={remove.isPending}
-          onClick={() => remove.mutate(channel.id, { onSuccess: onClose })}
+          isDisabled={pending}
+          onClick={onConfirm}
         />
       </div>
     </Dialog>
@@ -1878,6 +1934,47 @@ function DeleteChannelDialog({ channel, onClose }: { channel: ChatChannel; onClo
     <InternationalizationProvider locale={locale} overrides={{ [locale]: { "@astryx.dialog.close": m.common.close } }}>
       {dialog}
     </InternationalizationProvider>
+  );
+}
+
+/** Asks before deleting a channel, saying that its threads and messages go with it for good. */
+function DeleteChannelDialog({ channel, onClose }: { channel: ChatChannel; onClose: () => void }) {
+  const m = useMessages();
+  const remove = useDeleteChatChannel();
+  return (
+    <ConfirmDeleteDialog
+      title={m.chat.confirmDeleteChannel(channel.name)}
+      confirmLabel={m.chat.deleteChannel}
+      pending={remove.isPending}
+      error={remove.error}
+      onConfirm={() => remove.mutate(channel.id, { onSuccess: onClose })}
+      onClose={onClose}
+    >
+      <p>{m.chat.deleteChannelExplanation(channel.name)}</p>
+    </ConfirmDeleteDialog>
+  );
+}
+
+/** Asks before deleting one of the person's own messages, quoting it, since it goes for good with its attachments. */
+function DeleteMessageDialog({ message, onClose }: { message: ChatMessage; onClose: () => void }) {
+  const m = useMessages();
+  const remove = useDeleteChatMessage();
+  return (
+    <ConfirmDeleteDialog
+      title={m.chat.confirmDeleteMessage}
+      confirmLabel={m.chat.deleteMessage}
+      pending={remove.isPending}
+      error={remove.error}
+      onConfirm={() => remove.mutate(message.id, { onSuccess: onClose })}
+      onClose={onClose}
+    >
+      {message.body !== "" && (
+        <blockquote className="line-clamp-3 border-l-2 pl-2 whitespace-pre-wrap break-words-keep text-muted-foreground">
+          {message.body}
+        </blockquote>
+      )}
+      <p>{m.chat.deleteMessageExplanation}</p>
+    </ConfirmDeleteDialog>
   );
 }
 

@@ -281,6 +281,12 @@ export function makeCommands(invoke: Invoke) {
 		 *  messages, and their attachments.
 		 */
 		deleteChatChannel: (id: ChatChannelId) => typedError<null, CommandError>(invoke("delete_chat_channel", { id })),
+		/**
+		 *  Deletes a person's own message for good, with its attachments. The agent's and the
+		 *  system's messages, and a message that records a choice, are refused
+		 *  (`chatMessageNotDeletable`).
+		 */
+		deleteChatMessage: (id: ChatMessageId) => typedError<null, CommandError>(invoke("delete_chat_message", { id })),
 		/**  The threads `filter` selects, the latest active first. */
 		listChatThreads: (filter: ChatThreadFilter) => typedError<ChatThread[], CommandError>(invoke("list_chat_threads", { filter })),
 		/**  Opens a thread under a channel, following a task if one is given. */
@@ -642,6 +648,11 @@ export type CommandErrorCode =
 "rejected" | 
 /**  The sticky note is closed already, so it can no longer be edited or removed. */
 "stickyNoteClosed" | 
+/**
+ *  Only a person's own chat message can be deleted, not the agent's or the system's, nor
+ *  one that records a choice.
+ */
+"chatMessageNotDeletable" | 
 /**  The dependency would make the task DAG cyclic or make a task depend on itself. */
 "dependencyCycle" | 
 /**  The task cannot move to the requested status from its current one. */

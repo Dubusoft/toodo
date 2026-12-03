@@ -39,6 +39,8 @@ export function commandErrorMessage(error: CommandError, m: Messages): string {
       return copy.guidelineMissing;
     case "stickyNoteClosed":
       return copy.stickyNoteClosed;
+    case "chatMessageNotDeletable":
+      return copy.chatMessageNotDeletable;
     case "storageFailed":
       return copy.storageFailed(error.message);
     case "notFound":
