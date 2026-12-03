@@ -386,6 +386,7 @@ function NoteForm({
   const changed = workspaceId !== initialWorkspace || body !== initialBody || autopilot !== initialAutopilot;
   const pending = updateNote.isPending;
   const guard = useDiscardGuard(changed, onClose ?? (() => {}), pending);
+  const asking = note !== undefined && guard.asking;
   const empty = body.trim() === "";
   const error = updateNote.error ?? holdNote.error;
 
@@ -441,18 +442,7 @@ function NoteForm({
   }
 
   return (
-    <form aria-label={label} className="flex flex-col gap-1.5" onSubmit={submit} onKeyDown={onKeyDown}>
-      <Selector
-        size="sm"
-        label={t.workspace}
-        isLabelHidden
-        options={[
-          { value: "", label: t.noWorkspace },
-          ...workspaces.map((workspace) => ({ value: String(workspace.id), label: workspace.name })),
-        ]}
-        value={workspaceId === null ? "" : String(workspaceId)}
-        onChange={(value) => setWorkspaceId(value === null || value === "" ? null : Number(value))}
-      />
+    <form aria-label={label} className="flex flex-col gap-1.5 max-md:gap-3" onSubmit={submit} onKeyDown={onKeyDown}>
       <TextArea
         size="sm"
         label={t.note}
@@ -465,9 +455,56 @@ function NoteForm({
         hasAutoFocus
         onChange={edit}
       />
-      <CheckboxInput size="sm" label={t.autopilot} aria-label={t.autopilotField} value={autopilot} onChange={setAutopilot} />
       {note && note.status !== "posted" && <p className="text-xs text-muted-foreground">{t.editDelivered}</p>}
-      {note && guard.asking ? (
+      {/*
+        One line at every width: the workspace takes the room the checkbox and the buttons leave and cuts a long name
+        short. On a phone the selector and the buttons are 44px tall, and the form's wider gap leaves the checkbox's
+        touch band room to grow to 44px as well, since it stops halfway to the note above.
+      */}
+      <div className="flex items-center gap-2">
+        <Selector
+          size="sm"
+          label={t.workspace}
+          isLabelHidden
+          containerClassName="min-w-0 flex-1"
+          controlClassName="max-md:min-h-11"
+          options={[
+            { value: "", label: t.noWorkspace },
+            ...workspaces.map((workspace) => ({ value: String(workspace.id), label: workspace.name })),
+          ]}
+          value={workspaceId === null ? "" : String(workspaceId)}
+          onChange={(value) => setWorkspaceId(value === null || value === "" ? null : Number(value))}
+        />
+        <CheckboxInput
+          size="sm"
+          className="shrink-0"
+          label={t.autopilot}
+          aria-label={t.autopilotField}
+          value={autopilot}
+          onChange={setAutopilot}
+        />
+        {!asking && (
+          <Button
+            type="submit"
+            size="sm"
+            className="shrink-0 max-md:min-h-11"
+            variant={note ? "secondary" : "primary"}
+            label={note ? m.common.save : t.post}
+            isDisabled={pending || empty}
+          />
+        )}
+        {note && !asking && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="shrink-0 max-md:min-h-11"
+            label={m.app.discard}
+            onClick={guard.request}
+          />
+        )}
+      </div>
+      {asking ? (
         <DiscardConfirm
           label={t.discardEditLabel}
           question={t.discardEditQuestion}
@@ -475,21 +512,9 @@ function NoteForm({
           onDiscard={guard.discard}
         />
       ) : (
-        <div className="flex items-center gap-2">
-          <Button
-            type="submit"
-            size="sm"
-            variant={note ? "secondary" : "primary"}
-            label={note ? m.common.save : t.post}
-            isDisabled={pending || empty}
-          />
-          {note && (
-            <Button type="button" size="sm" variant="ghost" label={m.app.discard} onClick={guard.request} />
-          )}
-          <span id={hint} className="ml-auto text-xs text-muted-foreground max-md:hidden">
-            {t.postHint}
-          </span>
-        </div>
+        <span id={hint} className="self-end text-xs text-muted-foreground max-md:hidden">
+          {t.postHint}
+        </span>
       )}
       {error && (
         <p role="alert" className="text-xs text-destructive">
