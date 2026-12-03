@@ -198,7 +198,9 @@ The app learns the host from its link, `#host=<hostId>`, and keeps it. While rem
 Settings > Devices & sign-in > Remote access shows `https://app.toodo.dev/#host=<hostId>` and the QR code a phone
 scans opens it: the phone reaches the host from anywhere, the host id in the link is the one its identity check pins,
 and the phone signs in with the command its screen shows. A build without a host asks for the link and starts nothing
-else.
+else. The Capacitor shell (`mobile/`, whose `build:web` sets `VITE_TOODO_RELAY`) bundles this build: a link the OS
+opens it with (`https://app.toodo.dev/#host=<hostId>` or `toodo://...#host=<hostId>`) reloads it with the link's hash,
+and going to the background closes its session, so the first request after it returns opens a new one.
 
 `toodo remote status` prints the same link. A sign-in on toodo.dev, and toodo.dev's `/` for a signed-in account, open
 the link of the account's primary machine while remote access is on there and that machine has uplinked

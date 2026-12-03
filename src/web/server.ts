@@ -3,10 +3,12 @@
  * for the relay (`VITE_TOODO_RELAY` names the relay; the origins in `RELAY_APPS` serve it) reaches a host through an
  * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
  * (the pairing QR code, the link Settings shows while remote access is on, or the one a sign-in on toodo.dev opens),
- * kept in local storage, and the app's local storage keys are that host's own.
+ * kept in local storage, and the app's local storage keys are that host's own. In a native shell the OS hands the app
+ * such a link (`followOpenedLinks`).
  */
 import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/relay/session";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
+import { platform, type Platform } from "@/platform";
 
 export interface Server {
   /** The local storage key of `name` for this server. */
@@ -27,6 +29,34 @@ export function hostIn(hash: string): string | null {
   return id !== null && HOST_ID_PATTERN.test(id) ? id : null;
 }
 
+/**
+ * The hash of a link the OS opened the app with (`https://app.toodo.dev/#host=<id>`, or `toodo://<anything>#host=<id>`)
+ * when it names a host, else null.
+ */
+export function hostLinkHash(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const { hash } = new URL(url);
+  return hostIn(hash) === null ? null : hash;
+}
+
+/** The session storage key of the last link the app followed, kept across the reload that follows it. */
+const FOLLOWED_LINK_KEY = "toodo-followed-link";
+
+/**
+ * Follows each link naming a host that the OS opens the app with as if the page had been opened with it: the page
+ * reloads with the link's hash, so the host, its grant, and its pairing code are taken as on any start. The shell's
+ * launch link outlives that reload, so the same link is followed once.
+ */
+export function followOpenedLinks(onOpenUrl: Platform["onOpenUrl"]): void {
+  onOpenUrl((url) => {
+    const hash = hostLinkHash(url);
+    if (hash === null || sessionStorage.getItem(FOLLOWED_LINK_KEY) === url) return;
+    sessionStorage.setItem(FOLLOWED_LINK_KEY, url);
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${hash}`);
+    location.reload();
+  });
+}
+
 function failure(error: unknown): TypeError {
   // `connection.ts` takes a TypeError for an unreachable server, as `fetch` throws it.
   return new TypeError(`could not reach the host through the relay: ${error instanceof Error ? error.message : String(error)}`, {
@@ -36,14 +66,19 @@ function failure(error: unknown): TypeError {
 
 /**
  * The host `hostId` through `relay`: one session at a time, opened on the first request and again after it closed.
+ * In the mobile shell the session closes when the app goes to the background, so the first request after it returns
+ * opens a new one with a new handshake instead of waiting on a socket the OS may have cut (docs/relay.md: a reconnect
+ * is a new session). A browser tab keeps its session while hidden: the browser does not cut it.
  * A request that cannot reach the host rejects with a TypeError; an aborted one with its signal's reason.
  */
 export function relayedServer(
   relay: string,
   hostId: string,
   connect: (options: ConnectOptions) => Promise<ClientSession> = connectSession,
+  onPause: Platform["onPause"] = (cb) => (platform.kind === "capacitor" ? platform.onPause(cb) : () => undefined),
 ): Server {
   let session: Promise<ClientSession> | null = null;
+  onPause(() => void session?.then((opened) => opened.close(), () => undefined));
   const open = (): Promise<ClientSession> => {
     if (session !== null) return session;
     const opening = new Promise<ClientSession>((resolve, reject) => {
