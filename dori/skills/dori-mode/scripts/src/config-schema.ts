@@ -6,7 +6,7 @@ type Json = Record<string, unknown>;
 /** The top-level key that holds a file's schema version; absent means version 0 (written before versions existed). */
 export const CONFIG_SCHEMA_KEY = "schemaVersion";
 /** The version this dori writes. Raise it together with a new CONFIG_MIGRATIONS entry. */
-export const CONFIG_SCHEMA_VERSION = 10;
+export const CONFIG_SCHEMA_VERSION = 11;
 
 export type ConfigMigration = {
   /** The version a file has after this step. */
@@ -25,7 +25,15 @@ export type ConfigMigration = {
    * written, so a changed default never changes what an existing install does.
    */
   readonly fills?: Readonly<Record<string, unknown>>;
+  /**
+   * Removes the values that change nothing: equal to the built-in default, or with no effect. What the defaults are
+   * depends on the home directory, which this module does not know, so the caller supplies the check (NoOpValues).
+   */
+  readonly dropsNoOps?: true;
 };
+
+/** `config` without its values that change nothing, each removed key (top-level or a dotted path) with why. */
+export type NoOpValues = (config: Json) => { readonly next: Json; readonly dropped: readonly (readonly [string, string])[] };
 
 /** Every change to config.json's keys, oldest first; never edit a published step, add a new one. */
 export const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
@@ -71,6 +79,9 @@ export const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
       "autopilot.threadChannel": "autopilot lanes start with no Discord thread",
     },
   },
+  // stateDir, leadCwd and worktreeRoot became code defaults: a value equal to the default, and a value with no effect
+  // (an empty review or repo list, leadModel = defaultModel, the --thinking agentCommand already has), is removed.
+  { to: 11, dropsNoOps: true },
 ];
 
 export class ConfigSchemaError extends Error {}
@@ -107,19 +118,20 @@ const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null 
 
 /**
  * Applies every CONFIG_MIGRATIONS step newer than `raw`'s version. Removals are left to the caller (they are not in
- * CONFIG_FILE_KEYS, so pruning finds them). Throws ConfigSchemaError when `raw` was written by a newer dori: its keys may
- * be ones this version does not know, and pruning them would lose them.
+ * CONFIG_FILE_KEYS, so pruning finds them). A `dropsNoOps` step runs `noOps`; without it the step removes nothing.
+ * Throws ConfigSchemaError when `raw` was written by a newer dori: its keys may be ones this version does not know,
+ * and pruning them would lose them.
  */
-export const migrateConfigSchema = (raw: Json): SchemaMigrated => {
+export const migrateConfigSchema = (raw: Json, noOps?: NoOpValues): SchemaMigrated => {
   const from = configSchemaVersion(raw);
   if (from > CONFIG_SCHEMA_VERSION) {
     throw new ConfigSchemaError(`config.json has ${CONFIG_SCHEMA_KEY} ${from}, newer than this dori's ${CONFIG_SCHEMA_VERSION}; update dori first (dori update), nothing was changed`);
   }
-  const next: Json = { ...raw };
+  let next: Json = { ...raw };
   delete next[CONFIG_SCHEMA_KEY];
   const renamed: [string, string][] = [];
   const filled: string[] = [];
-  const dropped: [string, string][] = [];
+  const dropped: (readonly [string, string])[] = [];
   for (const m of CONFIG_MIGRATIONS) {
     if (m.to <= from) continue;
     for (const [key, value] of Object.entries(m.fills ?? {})) {
@@ -149,6 +161,11 @@ export const migrateConfigSchema = (raw: Json): SchemaMigrated => {
         next[top] = rest;
       }
       dropped.push([key, why]);
+    }
+    if (m.dropsNoOps && noOps) {
+      const found = noOps(next);
+      next = { ...found.next };
+      dropped.push(...found.dropped);
     }
   }
   return { next, from, renamed, filled, dropped };

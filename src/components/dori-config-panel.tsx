@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ComponentProps, useState } from "react";
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
@@ -7,16 +7,20 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import {
   DORI_LANGUAGE_KEY,
+  DORI_MODEL_KEYS,
+  DORI_THINKING_KEY,
+  DORI_THINKING_LEVELS,
   DORI_TIME_ZONE_KEY,
   type DoriConfigEdit,
   type DoriConfigEntry,
   type DoriConfigSaved,
   type DoriConfigView,
+  type DoriModelList,
 } from "@/lib/dori-config";
 import { commands } from "@/lib/bindings";
 import { appLanguageKey, doriConfigKey, fill, useAppLanguage, useI18n, useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
-import { fetchDoriConfig, saveDoriConfig } from "@/web/dori-config";
+import { fetchDoriConfig, fetchDoriModels, saveDoriConfig } from "@/web/dori-config";
 
 /** The languages the account menu offers for Dori, beside leaving it unset. */
 const LANGUAGES = ["Korean", "English"] as const;
@@ -71,7 +75,8 @@ export type ChoiceOption = { readonly value: string; readonly label: string };
 
 /**
  * One Dori config key picked from `options` and saved as soon as it is picked. A value the
- * options do not name (set on the host) is offered as it is, so picking leaves nothing unseen.
+ * options do not name (set on the host) is offered as it is, so picking leaves nothing unseen;
+ * an unset key no option stands for shows `placeholder`.
  */
 export function ChoiceSetting({
   entry,
@@ -79,6 +84,9 @@ export function ChoiceSetting({
   description,
   options,
   searchable = false,
+  placeholder,
+  loading,
+  warning,
   beforeSave,
 }: {
   entry: DoriConfigEntry;
@@ -86,6 +94,11 @@ export function ChoiceSetting({
   description: string;
   options: readonly ChoiceOption[];
   searchable?: boolean;
+  placeholder?: string;
+  /** Says what is loading while the options load; the value shows meanwhile and can still be picked. */
+  loading?: string;
+  /** Why the options may be incomplete; the value still shows and can be picked. */
+  warning?: string;
   /** Runs before each save; a failure stops the save and shows. */
   beforeSave?: () => Promise<unknown>;
 }) {
@@ -94,20 +107,25 @@ export function ChoiceSetting({
   const [notice, setNotice] = useState<DoriConfigSaved | null>(null);
   const save = useSave(setNotice, beforeSave);
   const listed = options.some((option) => option.value === entry.value);
+  const unset = !listed && entry.value === UNSET;
   return (
     <div className="flex flex-col gap-1">
       <Selector
         label={label}
         description={description}
-        options={listed ? [...options] : [...options, { value: entry.value, label: entry.value }]}
+        options={listed || unset ? [...options] : [...options, { value: entry.value, label: entry.value }]}
         hasSearch={searchable}
-        value={entry.value}
+        value={unset ? undefined : entry.value}
+        placeholder={placeholder}
+        isLoading={loading !== undefined}
+        status={warning === undefined ? undefined : { type: "warning", message: warning }}
         isDisabled={save.isPending || entry.access !== "edit"}
         onChange={(value) => {
           setNotice(null);
           save.mutate({ key: entry.key, value: value ?? UNSET });
         }}
       />
+      {loading !== undefined && <p role="status" className="text-muted-foreground">{loading}</p>}
       {notice && <p role="status" className="text-muted-foreground">{savedNotice(notice, m)}</p>}
       {save.error && <p role="alert" className="break-words text-destructive">{save.error.message}</p>}
     </div>
@@ -154,16 +172,26 @@ export function TimeZoneSettingField() {
   const entry = useDoriConfig().data?.entries.find((e) => e.key === DORI_TIME_ZONE_KEY);
   if (!entry) return null;
   const zones = Intl.supportedValuesOf("timeZone").map((zone) => ({ value: zone, label: zone.replaceAll("_", " ") }));
+  const text = m.settings.doriConfig.keys.displayTimeZone;
   return (
     <ChoiceSetting
       entry={entry}
-      label={m.settings.timeZone}
-      description={m.settings.timeZoneDescription}
+      label={text.label}
+      description={text.description}
       options={[{ value: UNSET, label: m.settings.timeZoneUnset }, ...zones]}
       searchable
     />
   );
 }
+
+type KeyText = { readonly label: string; readonly description: string };
+
+function keyText(key: string, m: Messages): KeyText | undefined {
+  const keys: Readonly<Record<string, KeyText>> = m.settings.doriConfig.keys;
+  return Object.hasOwn(keys, key) ? keys[key] : undefined;
+}
+
+const asSentence = (text: string) => (/[.)]$/.test(text) ? text : `${text}.`);
 
 function hint(entry: DoriConfigEntry, m: Messages): string {
   if (entry.kind === "list") return m.settings.hintList;
@@ -173,24 +201,30 @@ function hint(entry: DoriConfigEntry, m: Messages): string {
   return "";
 }
 
-function EntryRow({ entry }: { entry: DoriConfigEntry }) {
+const ROW = "flex flex-col gap-1 border-b pb-3 last:border-b-0";
+
+function EntryMeta({ entry, showKey }: { entry: DoriConfigEntry; showKey: boolean }) {
   const m = useMessages();
-  const queryClient = useQueryClient();
-  const save = async (value: string) => {
-    const saved = await saveDoriConfig({ key: entry.key, value });
-    queryClient.setQueryData<DoriConfigView>(doriConfigKey, saved.view);
-    return savedNotice(saved, m);
-  };
-  return <ConfigEntryRow entry={entry} readOnlyNote={m.settings.hostOnly} save={save} />;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {showKey && <code className="font-mono text-xs text-muted-foreground">{entry.key}</code>}
+      {entry.access === "masked" && <Badge variant="warning" label={m.settings.hidden} />}
+      {entry.access === "readOnly" && <Badge label={m.settings.readOnly} />}
+      {entry.restart && <Badge variant="info" label={m.settings.restartToApply} />}
+    </div>
+  );
 }
 
 /**
  * One config key with its value, editable when its access allows: `save` stores a new value ("" to
  * unset it) and answers with the notice to show. Dori's config and a runner's runner-config.json
  * both show their keys with it; `readOnlyNote` says where a key that is not editable is changed.
+ * With `text` the key shows in those words, its name beside them; without it the key's name labels
+ * the row and the host's text describes it.
  */
-export function ConfigEntryRow({ entry, save: store, readOnlyNote }: {
+export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   entry: DoriConfigEntry;
+  text?: KeyText;
   save: (value: string) => Promise<string>;
   readOnlyNote: string;
 }) {
@@ -206,21 +240,17 @@ export function ConfigEntryRow({ entry, save: store, readOnlyNote }: {
   const save = useMutation({ mutationFn: store, onSuccess: setNotice });
   const editable = entry.access === "edit";
   const changed = draft !== entry.value;
-  const describe = /[.)]$/.test(entry.describe) ? entry.describe : `${entry.describe}.`;
-  const description = [describe, editable ? hint(entry, m) : readOnlyNote].filter(Boolean).join(" ");
-  const field = { label: entry.key, description, value: draft, isReadOnly: !editable, isRequired: entry.required };
+  const label = text?.label ?? entry.key;
+  const description = [text?.description ?? asSentence(entry.describe), editable ? hint(entry, m) : readOnlyNote].filter(Boolean).join(" ");
+  const field = { label, description, value: draft, isReadOnly: !editable, isRequired: entry.required };
   const onChange = (value: string) => {
     setDraft(value);
     setNotice(null);
     save.reset();
   };
   return (
-    <li aria-label={`Config ${entry.key}`} className="flex flex-col gap-1 border-b pb-3 last:border-b-0">
-      <div className="flex flex-wrap gap-1">
-        {entry.access === "masked" && <Badge variant="warning" label={m.settings.hidden} />}
-        {entry.access === "readOnly" && <Badge label={m.settings.readOnly} />}
-        {entry.restart && <Badge variant="info" label={m.settings.restartToApply} />}
-      </div>
+    <li aria-label={label} className={ROW}>
+      <EntryMeta entry={entry} showKey={text !== undefined} />
       {entry.kind === "json" ? <TextArea {...field} onChange={onChange} /> : <TextInput {...field} size="sm" onChange={onChange} />}
       {editable && changed && (
         <div className="flex gap-1">
@@ -228,13 +258,13 @@ export function ConfigEntryRow({ entry, save: store, readOnlyNote }: {
             changesData
             size="sm"
             variant="primary"
-            label={m.settings.saveKey(entry.key)}
+            label={m.settings.saveKey(label)}
             isDisabled={save.isPending}
             onClick={() => save.mutate(draft)}
           >
             {m.common.save}
           </Button>
-          <Button size="sm" variant="ghost" label={m.settings.revertKey(entry.key)} onClick={() => onChange(entry.value)}>
+          <Button size="sm" variant="ghost" label={m.settings.revertKey(label)} onClick={() => onChange(entry.value)}>
             {m.settings.revert}
           </Button>
         </div>
@@ -245,33 +275,127 @@ export function ConfigEntryRow({ entry, save: store, readOnlyNote }: {
   );
 }
 
+const doriModelsKey = ["dori-models"];
+
+type Models = UseQueryResult<DoriModelList>;
+
+/** The model key that may be left unset: the lead then runs on the default model. */
+const LEAD_MODEL_KEY = "leadModel";
+
+type Choice = Pick<ComponentProps<typeof ChoiceSetting>, "options" | "searchable" | "placeholder" | "loading" | "warning">;
+
+function choiceOf(entry: DoriConfigEntry, models: Models, m: Messages): Choice | null {
+  const t = m.settings.doriConfig;
+  if (DORI_MODEL_KEYS.includes(entry.key)) {
+    const problem = models.error?.message ?? models.data?.error ?? undefined;
+    return {
+      options: [
+        ...(entry.key === LEAD_MODEL_KEY ? [{ value: UNSET, label: t.sameAsDefaultModel }] : []),
+        ...(models.data?.models ?? []).map((model) => ({ value: model, label: model })),
+      ],
+      searchable: true,
+      placeholder: t.builtInDefault,
+      loading: models.isLoading ? t.loadingModels : undefined,
+      warning: problem === undefined ? undefined : t.modelsIncomplete(problem),
+    };
+  }
+  if (entry.key === DORI_THINKING_KEY) {
+    return {
+      options: [
+        { value: UNSET, label: t.agentCommandLevel },
+        ...DORI_THINKING_LEVELS.map((level) => ({ value: level, label: t.thinkingLevels[level] })),
+      ],
+    };
+  }
+  const unset = entry.required ? [] : [{ value: UNSET, label: t.notSet }];
+  if (entry.kind === "enum") return { options: [...unset, ...(entry.values ?? []).map((value) => ({ value, label: value }))] };
+  if (entry.kind === "bool") return { options: [...unset, { value: "true", label: t.on }, { value: "false", label: t.off }] };
+  return null;
+}
+
+function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Models }) {
+  const m = useMessages();
+  const queryClient = useQueryClient();
+  const text = keyText(entry.key, m);
+  const choice = choiceOf(entry, models, m);
+  if (choice === null) {
+    const save = async (value: string) => {
+      const saved = await saveDoriConfig({ key: entry.key, value });
+      queryClient.setQueryData<DoriConfigView>(doriConfigKey, saved.view);
+      return savedNotice(saved, m);
+    };
+    return <ConfigEntryRow entry={entry} text={text} readOnlyNote={m.settings.hostOnly} save={save} />;
+  }
+  const label = text?.label ?? entry.key;
+  const description = [text?.description ?? asSentence(entry.describe), entry.access === "edit" ? "" : m.settings.hostOnly]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <li aria-label={label} className={ROW}>
+      <EntryMeta entry={entry} showKey={text !== undefined} />
+      <ChoiceSetting entry={entry} label={label} description={description} {...choice} />
+    </li>
+  );
+}
+
 /**
- * The keys other settings show in plain words: the language and time zone in General, how Dori
- * works in the Dori section. The raw config leaves them out.
+ * The keys other settings show in plain words: the language in the account menu, the time zone in
+ * General, how Dori works in the Dori section. The Dori config panel leaves them out.
  */
 export const DORI_KEYS_SHOWN_ELSEWHERE: readonly string[] = [DORI_LANGUAGE_KEY, DORI_TIME_ZONE_KEY, "autoReport"];
 
-function EntryList({ label, entries }: { label: string; entries: readonly DoriConfigEntry[] }) {
+/** The headed groups of the panel, each with its keys in the order shown. A key no group names goes last in the last one. */
+const GROUPS = {
+  models: ["defaultModel", "leadModel", "leadThinking", "agentCommand", "leadArgs"],
+  lanes: ["laneRules", "reportQuietLanes", "ignorePanes", "leadCwd", "worktreeRoot"],
+  github: ["githubIssueAuthors", "ciMergeBase", "review", "autopilot"],
+  advanced: ["placement", "memoryLimits", "laneSandbox", "runners", "guardMachines", "hooks", "secretCommands", "stateDir"],
+} satisfies Record<keyof Messages["settings"]["doriConfig"]["groups"], readonly string[]>;
+
+type Group = keyof typeof GROUPS;
+
+const GROUP_ORDER = Object.keys(GROUPS) as Group[];
+const LISTED: readonly string[] = Object.values(GROUPS).flat();
+
+const groupOf = (key: string): Group => GROUP_ORDER.find((group) => GROUPS[group].includes(key)) ?? "advanced";
+
+function position(key: string): number {
+  const at = LISTED.indexOf(key);
+  return at < 0 ? LISTED.length : at;
+}
+
+function EntryList({ label, entries, models }: { label: string; entries: readonly DoriConfigEntry[]; models: Models }) {
   return (
     <ul aria-label={label} className="flex flex-col gap-3">
       {entries.map((entry) => (
-        <EntryRow key={entry.key} entry={entry} />
+        <DoriEntryRow key={entry.key} entry={entry} models={models} />
       ))}
     </ul>
   );
 }
 
 /**
- * The Dori config of the server's host (`~/.dori/config.json`), key by key: every key Dori reads
- * but those other settings show, with the keys only the host changes folded away. It asks the
- * server only while shown (`active`).
+ * The Dori config of the server's host (`~/.dori/config.json`), key by key in plain words: every key
+ * Dori reads but those other settings show, in headed groups, with the keys only the host changes
+ * folded away. The model keys are picked from the models omo can run there, the lead's thinking
+ * effort from its levels. It asks the server only while shown (`active`).
  */
 export function DoriConfigPanel({ active }: { active: boolean }) {
   const m = useMessages();
   const config = useQuery({ queryKey: doriConfigKey, queryFn: fetchDoriConfig, enabled: active });
   const view = config.data;
-  const entries = view?.entries.filter((e) => !DORI_KEYS_SHOWN_ELSEWHERE.includes(e.key)) ?? [];
+  const entries = (view?.entries ?? [])
+    .filter((e) => !DORI_KEYS_SHOWN_ELSEWHERE.includes(e.key))
+    .sort((a, b) => position(a.key) - position(b.key));
+  const editable = entries.filter((e) => e.access === "edit");
   const hostOnly = entries.filter((e) => e.access !== "edit");
+  const models = useQuery({
+    queryKey: doriModelsKey,
+    queryFn: fetchDoriModels,
+    // A list that cannot be read says why at once rather than after retries; the pickers offer the saved models meanwhile.
+    retry: false,
+    enabled: active && editable.some((e) => DORI_MODEL_KEYS.includes(e.key)),
+  });
   return (
     <section aria-label={m.settings.advanced.doriConfig} className="flex flex-col gap-4 text-sm">
       {config.error && <p role="alert" className="break-words text-destructive">{config.error.message}</p>}
@@ -282,12 +406,22 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
           </p>
           {view.error && <p role="alert" className="break-words text-destructive">{view.error}</p>}
           {!view.present && <p role="alert">{fill(m.settings.configMissing, { command: <code>dori setup</code> })}</p>}
-          <EntryList label="Dori config keys" entries={entries.filter((e) => e.access === "edit")} />
+          {GROUP_ORDER.map((group) => {
+            const rows = editable.filter((e) => groupOf(e.key) === group);
+            if (rows.length === 0) return null;
+            const title = m.settings.doriConfig.groups[group];
+            return (
+              <div key={group} className="flex flex-col gap-2">
+                <h5 className="text-xs font-medium uppercase text-muted-foreground">{title}</h5>
+                <EntryList label={title} entries={rows} models={models} />
+              </div>
+            );
+          })}
           {hostOnly.length > 0 && (
             <details>
               <summary className="cursor-pointer text-muted-foreground">{m.settings.advanced.hostOnlyKeys(hostOnly.length)}</summary>
               <div className="pt-3">
-                <EntryList label="Dori config keys changed only on the host" entries={hostOnly} />
+                <EntryList label={m.settings.advanced.hostOnlyKeys(hostOnly.length)} entries={hostOnly} models={models} />
               </div>
             </details>
           )}

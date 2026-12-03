@@ -1,8 +1,8 @@
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 
-import { configureKeys, DORI_CONFIG_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
-import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, removalReason } from "./config-schema.ts";
+import { configureKeys, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
+import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, type NoOpValues, removalReason } from "./config-schema.ts";
 import { defaultConfig, expandHome } from "./config.ts";
 import { hostServices, pruneLocalRunnerConfig } from "./host-runtimes.ts";
 import { LEGACY_PANE_KEYS, resolveManagedPanes } from "./managed-panes.ts";
@@ -68,7 +68,7 @@ type Json = Record<string, unknown>;
 
 /** In `<stateDir>`: the config keys setup has already shown, so a later run asks only new ones. */
 export const SETUP_KEYS_FILE = "setup-keys.json";
-/** The config keys the core setup questions own; the generic key pass skips them. */
+/** The config keys the core setup flow owns (asks, or takes from flags); the generic key pass skips them. */
 export const SETUP_CORE_KEYS = ["defaultModel", "leadModel", "leadCwd", "stateDir", "githubIssueAuthors", "ignorePanes"] as const;
 
 const labelOf = (key: string): string => {
@@ -96,16 +96,59 @@ const keepPending = (source: Json, pruned: Json, pending: readonly string[]): Js
 };
 
 /**
+ * Schema step 11's check (a `dropsNoOps` step): the values of a config.json that leave what loadConfig resolves, and the
+ * lead's argv, unchanged when removed, against `home`'s built-in defaults. A value that makes any difference is kept.
+ */
+export const noOpValues = (home: string): NoOpValues => (config) => {
+  const base = defaultConfig(home);
+  const defaults = base as unknown as Json;
+  const next: Json = { ...config };
+  const dropped: [string, string][] = [];
+  const drop = (key: string, why: string): void => {
+    delete next[key];
+    dropped.push([key, why]);
+  };
+  for (const key of DORI_FIXED_KEYS) {
+    const value = next[key];
+    // loadConfig expands ~ in stateDir and leadCwd; worktreeRoot is read as written.
+    if (typeof value === "string" && (key === "worktreeRoot" ? value : expandHome(value, home)) === defaults[key]) drop(key, "the built-in default is the same path");
+  }
+  const review = next.review;
+  if (isRecord(review) && (Object.keys(review).length === 0 || (Object.keys(review).length === 1 && Array.isArray(review.repos) && review.repos.length === 0))) {
+    drop("review", "no repo is reviewed, the same as no review key");
+  }
+  const ops = next.secretCommands;
+  if (isRecord(ops)) {
+    next.secretCommands = Object.fromEntries(Object.entries(ops).map(([op, rule]) => {
+      if (!isRecord(rule) || !Array.isArray(rule.repos) || rule.repos.length) return [op, rule];
+      dropped.push([`secretCommands.${op}.repos`, "an empty repo list is the same as none"]);
+      return [op, Object.fromEntries(Object.entries(rule).filter(([field]) => field !== "repos"))];
+    }));
+  }
+  const defaultModel = "defaultModel" in next ? next.defaultModel : base.defaultModel;
+  const leadModel = typeof next.leadModel === "string" ? next.leadModel.trim() : "";
+  if (leadModel && leadModel === defaultModel) drop("leadModel", "the same as defaultModel, which the lead runs on without it");
+  const template = "agentCommand" in next ? next.agentCommand : base.agentCommand;
+  const thinking = typeof next.leadThinking === "string" ? next.leadThinking.trim() : "";
+  if (thinking && Array.isArray(template)) {
+    const at = template.findIndex((part) => part === "--thinking" || (typeof part === "string" && part.startsWith("--thinking=")));
+    const carried: unknown = at < 0 ? undefined : template[at] === "--thinking" ? template[at + 1] : String(template[at]).slice("--thinking=".length);
+    if (carried === thinking) drop("leadThinking", "agentCommand already passes the same --thinking value");
+  }
+  return { next, dropped };
+};
+
+/**
  * `config` stamped with the current schema version after the CONFIG_MIGRATIONS steps it has not had, without the keys
  * config.json no longer reads. Legacy pane keys are migrated into `stateDir` and dropped at once. Any other key is first
  * kept and warned about (`SETUP_KEY_REMOVAL_PENDING`, recorded in `<stateDir>/config-removals.json`); a later run that
  * still finds it removes it (`SETUP_KEY_REMOVED`). A config written by a newer dori throws SetupError before anything is
  * written. saveConfig keeps a timestamped copy of the file it replaces.
  */
-export const pruneObsolete = (d: Pick<SetupDeps, "log">, stateDir: string, config: Json): Json => {
+export const pruneObsolete = (d: Pick<SetupDeps, "log" | "home">, stateDir: string, config: Json): Json => {
   let migrated: ReturnType<typeof migrateConfigSchema>;
   try {
-    migrated = migrateConfigSchema(config);
+    migrated = migrateConfigSchema(config, noOpValues(d.home));
   } catch (e) {
     throw e instanceof ConfigSchemaError ? new SetupError(e.message) : e;
   }
@@ -289,7 +332,7 @@ const runMigrate = async (d: SetupDeps, input: SetupInput): Promise<number> => {
   const seen = readSeenKeys(seenPath);
   const configured = await configureKeys({
     specs: DORI_CONFIG_KEYS, current: pruneObsolete(d, stateDir, raw), patch: input.patch ?? {}, unset: input.unset ?? [],
-    prompt: d.prompt, interactive: d.interactive, seen, mode: "new", defaults: doriConfigDefault(d.home), log: d.log,
+    prompt: d.prompt, interactive: d.interactive, seen, mode: "new", skip: DORI_FIXED_KEYS, defaults: doriConfigDefault(d.home), log: d.log,
   });
   d.log(`SETUP config ${saveConfig(d.configPath, raw, configured.next, d.log) ? "written" : "unchanged"}: ${d.configPath}`);
   await pruneLocalRunnerConfig(d.home, d.log);
@@ -352,8 +395,14 @@ export const runSetup = async (d: SetupDeps, input: SetupInput = {}): Promise<nu
   // A file not yet migrated keeps its lead directory under the old defaultCwd name; pruneObsolete then drops that key.
   // An existing file written before schema step 4 with neither key ran the lead in the home directory and keeps it.
   const leadFallback = existsSync(d.configPath) && !(typeof raw[CONFIG_SCHEMA_KEY] === "number" && raw[CONFIG_SCHEMA_KEY] >= 4) ? "~" : tilde(base.leadCwd);
-  const leadCwd = (input.cwd ?? given("leadCwd") ?? await askAdvanced("leadCwd", "Working directory of the lead session (local lanes started without --cwd start here too)", str(raw.leadCwd) || str(raw.defaultCwd) || leadFallback)).trim() || leadFallback;
-  const stateDir = (input.stateDir ?? given("stateDir") ?? await askAdvanced("stateDir", "State directory", str(raw.stateDir) || stateFallback)).trim() || stateFallback;
+  // The fixed keys (DORI_FIXED_KEYS) are never asked; a value is written only when given or already in the file, so an
+  // install without one follows the built-in default.
+  const fixed = (key: string, flag: string | undefined, stored: string): string | undefined =>
+    flag ?? given(key) ?? (unset.includes(key) || !stored ? undefined : stored);
+  const leadCwdSet = fixed("leadCwd", input.cwd, str(raw.leadCwd) || str(raw.defaultCwd));
+  const stateDirSet = fixed("stateDir", input.stateDir, str(raw.stateDir));
+  const leadCwd = leadCwdSet?.trim() || leadFallback;
+  const stateDir = stateDirSet?.trim() || stateFallback;
   const repos = new Repos(expandHome(stateDir, d.home));
   const givenAuthors = input.issueAuthors ?? givenList("githubIssueAuthors");
   const storedAuthors = strings(raw.githubIssueAuthors);
@@ -376,7 +425,8 @@ export const runSetup = async (d: SetupDeps, input: SetupInput = {}): Promise<nu
   repos.replace(watchedRepos);
 
   const merged = mergeConfig(raw, {
-    defaultModel, leadModel: chain ?? (leadModel || undefined), leadCwd, stateDir,
+    defaultModel, leadModel: chain ?? (leadModel || undefined),
+    leadCwd: leadCwdSet === undefined ? undefined : leadCwd, stateDir: stateDirSet === undefined ? undefined : stateDir,
     // Keep configs that never set it byte-identical.
     githubIssueAuthors: issueAuthors.length || Array.isArray(raw.githubIssueAuthors) ? issueAuthors : undefined,
   });
@@ -388,7 +438,7 @@ export const runSetup = async (d: SetupDeps, input: SetupInput = {}): Promise<nu
     // A new file is written at the current version: no migration step, so no old default is filled in.
     specs: DORI_CONFIG_KEYS, current: pruneObsolete(d, stateAbs, existsSync(d.configPath) ? merged : { [CONFIG_SCHEMA_KEY]: CONFIG_SCHEMA_VERSION, ...merged }),
     patch: Object.fromEntries(Object.entries(patch).filter(([key]) => !consumed.includes(key))), unset,
-    prompt: d.prompt, interactive: d.interactive && advanced, seen, mode: "full", skip: SETUP_CORE_KEYS, defaults: doriConfigDefault(d.home), hinted: true, log: d.log,
+    prompt: d.prompt, interactive: d.interactive && advanced, seen, mode: "full", skip: [...SETUP_CORE_KEYS, ...DORI_FIXED_KEYS], defaults: doriConfigDefault(d.home), hinted: true, log: d.log,
   });
   d.log(`SETUP config ${saveConfig(d.configPath, raw, configured.next, d.log) ? "written" : "unchanged"}: ${d.configPath}`);
   // The default flow settles every key it does not ask with its value or default, so a later --migrate asks only keys added after it.

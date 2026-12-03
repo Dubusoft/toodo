@@ -56,7 +56,25 @@ export type DoriConfigRefusal = { readonly status: 400 | 403 | 409; readonly mes
 export type DoriConfigStore = {
   readonly view: () => DoriConfigView;
   readonly save: (edit: DoriConfigEdit) => Promise<DoriConfigSaved | DoriConfigRefusal>;
+  /** The models omo on the host can run now (`GET /api/dori/models`). */
+  readonly models: () => Promise<DoriModelList>;
 };
+
+/**
+ * `GET /api/dori/models`: the `provider/model` ids omo on the host lists for the providers it has
+ * credentials for, sorted. `error` says why the list is empty or partial; the picker then still
+ * offers the saved value.
+ */
+export type DoriModelList = { readonly models: readonly string[]; readonly error: string | null };
+
+/** The keys whose value is one model id, picked from the DoriModelList. */
+export const DORI_MODEL_KEYS: readonly string[] = ["defaultModel", "leadModel"];
+
+/** The key whose value is one thinking (effort) level, picked from DORI_THINKING_LEVELS. */
+export const DORI_THINKING_KEY = "leadThinking";
+
+/** omo's `--thinking` levels, lowest first. */
+export const DORI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** The key the Language setting edits: the language Dori writes to its owner in. */
 export const DORI_LANGUAGE_KEY = "ownerLanguage";

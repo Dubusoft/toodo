@@ -225,6 +225,7 @@ export function createHandler(options: RouterOptions): Handler {
     ["POST", /^\/api\/remote$/, (request, caller, _params, connection) => remote.change(remoteBridge, caller, connection.local, request)],
     ["GET", /^\/api\/dori\/config$/, () => doriConfig?.get() ?? NOT_FOUND()],
     ["PUT", /^\/api\/dori\/config$/, async (request) => doriConfig ? doriConfig.put(await request.text()) : NOT_FOUND()],
+    ["GET", /^\/api\/dori\/models$/, () => doriConfig?.models() ?? NOT_FOUND()],
     ["GET", /^\/api\/backups\/export$/, () => files.exportDatabase(services)],
     ["POST", /^\/api\/backups\/restore$/, (request) => files.restore(services, request)],
     ["GET", /^\/api\/backups\/([^/]+)$/, (_request, _caller, [name]) => {

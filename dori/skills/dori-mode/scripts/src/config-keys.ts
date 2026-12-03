@@ -16,11 +16,11 @@ const spec = (key: string, kind: KeyKind, describe: string, extra: { readonly re
 
 /** One entry per CONFIG_FILE_KEYS member, same order. */
 export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
-  spec("stateDir", "string", "Where dori keeps its state", { required: true }),
-  spec("leadCwd", "string", "Working directory of the lead session; local lanes started without --cwd start here too", { required: true }),
+  spec("stateDir", "string", "Where dori keeps its state"),
+  spec("leadCwd", "string", "Working directory of the lead session; local lanes started without --cwd start here too"),
   spec("worktreeRoot", "string", "Only worktrees under this directory are removed by the closed-lane cleanup; empty uses the local runner's reported root, and with none the cleanup is off"),
   spec("agentCommand", "list", "Argv template that starts an agent session"),
-  spec("defaultModel", "string", "Model lanes (and the lead, unless leadModel is set) run on", { required: true }),
+  spec("defaultModel", "string", "Model lanes (and the lead, unless leadModel is set) run on"),
   spec("leadModel", "string", "Model for the lead only; blank means defaultModel"),
   spec("leadThinking", "string", "--thinking level for the lead session only"),
   spec("leadArgs", "list", "Extra argv for the lead session only"),
@@ -42,6 +42,12 @@ export const DORI_CONFIG_KEYS: readonly KeySpec[] = [
   spec("autoReport", "enum", "Whose clean done claims the supervisor reports to the owner itself instead of waking the lead (off restores the lead's report)", { values: [...AUTO_REPORT_SCOPES] }),
   spec("reportQuietLanes", "list", "Lane key patterns (* wildcard) whose lanes post their own results: their done claims are recorded reported with no post and no lead report"),
 ];
+
+/**
+ * Keys whose built-in default is the only sensible value (the Toodo root's own paths): `dori setup` never asks them,
+ * the Settings page does not show them while unset, and a value equal to the default is dropped on migration.
+ */
+export const DORI_FIXED_KEYS: readonly string[] = ["stateDir", "leadCwd", "worktreeRoot"];
 
 /** Runner-config keys `dori runner setup` never asks; `--set`/`--unset` still take them. */
 export const RUNNER_UNASKED_KEYS: readonly string[] = ["detectWorkspaces", "grants", "hostCommands"];

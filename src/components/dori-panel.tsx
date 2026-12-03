@@ -92,13 +92,14 @@ function BehaviorSettings() {
   const entry = (key: string) => entries.find((e) => e.key === key);
   const autoReport = entry("autoReport");
   if (!autoReport) return null;
+  const text = m.settings.doriConfig.keys.autoReport;
   return (
     <div className="flex flex-col gap-3">
       <h4 className="font-medium">{t.behavior}</h4>
       <ChoiceSetting
         entry={autoReport}
-        label={t.autoReport}
-        description={t.autoReportDescription}
+        label={text.label}
+        description={text.description}
         options={[
           { value: "off", label: t.autoReportOptions.off },
           { value: "autopilot", label: t.autoReportOptions.autopilot },

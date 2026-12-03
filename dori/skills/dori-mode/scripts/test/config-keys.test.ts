@@ -18,7 +18,8 @@ const runner = (key: string) => specOf(RUNNER_CONFIG_KEYS, key);
 test("the spec lists match the keys each file reads, in order", () => {
   expect(DORI_CONFIG_KEYS.map((s) => s.key)).toEqual([...CONFIG_FILE_KEYS]);
   expect(RUNNER_CONFIG_KEYS.map((s) => s.key)).toEqual([...RUNNER_POLICY_KEYS]);
-  expect(DORI_CONFIG_KEYS.filter((s) => s.required).map((s) => s.key).sort()).toEqual(["defaultModel", "leadCwd", "stateDir"]);
+  // Every config.json key has a built-in default, so none is required.
+  expect(DORI_CONFIG_KEYS.filter((s) => s.required).map((s) => s.key)).toEqual([]);
   expect(RUNNER_CONFIG_KEYS.filter((s) => s.required).map((s) => s.key)).toEqual(["agents"]);
 });
 

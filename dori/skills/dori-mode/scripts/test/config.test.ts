@@ -15,7 +15,7 @@ afterEach(() => {
 
 test("the shipped example config loads, with ~ paths expanded and unset fields defaulted", async () => {
   const c = await loadConfig(join(import.meta.dir, "../../references/config.example.json"), "/home/ana");
-  expect(c.stateDir).toBe("/home/ana/.dori/state");
+  expect(c.stateDir).toBe("/home/ana/.toodo/state");
   expect(c.leadCwd).toBe("/home/ana/code/my-project");
   expect(c.guard.diskFreeMinGb).toBe(50);
 });
