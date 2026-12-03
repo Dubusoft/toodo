@@ -111,7 +111,7 @@
         <p class="lede rise">Group tasks in workspaces and point each one at the tasks it depends on. Toodo keeps the graph acyclic, marks a task ready the moment its last prerequisite is done, and links related work that is worth reading together without blocking anything.</p>
       </div>
       <div class="card graph-card rise" style="--delay: 80ms">
-        <img class="card-shot" src="/assets/dependencies.webp" width="446" height="607" loading="lazy" decoding="async" alt="Three tasks in the web-shop list: Add the API endpoints awaiting completion with 2 of 3 criteria met, Build the web screens in progress, and Ship the release, marked for autopilot, blocked and waiting on #4 and #5.">
+        <img class="card-shot" src="/assets/dependencies.webp" width="446" height="559" loading="lazy" decoding="async" alt="Three tasks in the web-shop list: Add the API endpoints awaiting completion with 2 of 3 criteria met, Build the web screens in progress, and Ship the release, marked for autopilot, blocked and waiting on #4 and #5.">
         <div class="g-reject">
           <code>add_dependency</code><span>Write the cart migration → Ship the release</span>
           <p><span class="x" aria-hidden="true">×</span> Rejected: dependency cycle: 3 -&gt; 7 -&gt; 5 -&gt; 3; task 5 already depends on 3.</p>
@@ -157,7 +157,7 @@
         <p class="lede rise">Flag a task for autopilot and an executor of your choice may take it up on its own as soon as its dependencies are done. Toodo only keeps the mark and the list of marked tasks; who does the work, and where, stays up to you.</p>
       </div>
       <div class="card auto-card rise" style="--delay: 80ms">
-        <img class="card-shot" src="/assets/autopilot.webp" width="446" height="411" loading="lazy" decoding="async" alt="The task list filtered to autopilot: Ship the release in web-shop and Announce the release in billing-api, both blocked until the tasks they wait on are done.">
+        <img class="card-shot" src="/assets/autopilot.webp" width="446" height="387" loading="lazy" decoding="async" alt="The task list filtered to autopilot: Ship the release in web-shop and Announce the release in billing-api, both blocked until the tasks they wait on are done.">
         <p class="auto-foot"><code>list_tasks { autopilot: true }</code> returns the marked tasks; the ready ones are fair game.</p>
       </div>
     </section>
@@ -222,7 +222,7 @@
           <figcaption>Task list: a workspace with status, criteria, and what each task waits on.</figcaption>
         </figure>
         <figure class="shot rise" style="--delay: 80ms">
-          <img src="/assets/task-details.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Task details of Add the API endpoints open beside the timeline: criteria with evidence, dependencies, the pull request ref, when it was planned, started, and sent for review, and a decision note.">
+          <img src="/assets/task-details.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Task details of Add the API endpoints open beside the timeline: criteria with evidence, dependencies, the pull request ref, when it was planned, started, and marked awaiting completion, and a decision note.">
           <figcaption>Task details: criteria, refs, notes, and each status change with its reason.</figcaption>
         </figure>
       </div>

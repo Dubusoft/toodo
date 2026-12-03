@@ -608,7 +608,7 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--term-bg);
 }
 
 /* Dependencies card */
