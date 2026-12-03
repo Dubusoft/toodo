@@ -2,10 +2,10 @@ name: Release
 
 # A push to main releases the version in package.json: it starts the npm workflow on main
 # for the latest channel, which builds every platform, uploads the assets to the release
-# v<version> (a draft until every asset is there), publishes it, and publishes
-# @dubusoft/toodo under the npm dist-tag latest. It is skipped when the release is
-# published with every asset and npm has the version, so a re-run completes a half-done
-# release. Release notes come from docs/releases/v<version>.md when it exists.
+# v<version> (a draft until every asset is there), publishes it, publishes @dubusoft/toodo
+# under the npm dist-tag latest, and uploads the desktop apps (macOS, Linux, and Windows).
+# It is skipped when the release is published with every asset and npm has the version, so a
+# re-run completes a half-done release. Release notes come from docs/releases/v<version>.md when it exists.
 on:
   push:
     branches:
@@ -38,9 +38,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          # npm.yml always uploads the Linux desktop packages and their checksums. With the
-          # updater key pair set (and every Apple signing secret for macOS), it also uploads
-          # latest.json last, so the release is done only once it is there.
+          # npm.yml always uploads the Linux desktop packages and the Windows installer with
+          # their checksums. With the updater key pair set (and every Apple signing secret for
+          # macOS), it also uploads latest.json last, so the release is done only once it is
+          # there.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -69,6 +70,7 @@ jobs:
               grep -qxF "toodo-desktop-$tag-linux-$arch.$ext.sha256" <<<"$assets" || done=false
             done
           done
+          grep -qxF "toodo-desktop-$tag-windows-x86_64-setup.exe.sha256" <<<"$assets" || done=false
           updater=true
           for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBKEY; do
             [ -n "${!name}" ] || updater=false

@@ -176,7 +176,8 @@ The jobs live in `.github/workflows/npm.yml`:
 
 ```
 plan -> build -> release -> publish          (npm; never waits on desktop)
-  |                     \-> desktop [aarch64, x86_64] (macos-15) --\
+  |                     |-> desktop [aarch64, x86_64] (macos-15) --\
+  |                     \-> desktop-windows (windows-latest) ------+
   \-> desktop-linux [x86_64, aarch64] (ubuntu-22.04, ubuntu-22.04-arm) -> desktop-release (ubuntu)
 ```
 
@@ -197,11 +198,13 @@ Both channels run it. Every push to `dev` builds a prerelease `<next patch>-dev.
 gets its own `latest.json`. A push to `main` makes `release.yml` dispatch `npm.yml` with
 `dist-tag=latest`. The updater endpoint is `releases/latest/download/latest.json`, so only the
 latest channel reaches installed apps. When every secret below is set, `release.yml` counts a
-release as done only once `latest.json` is on it.
+release as done only once `latest.json` is on it, along with the Linux and Windows `.sha256`
+files.
 
 Until all nine values are set, `plan` sets `desktop=false` and prints one `::notice::` that
 lists the missing ones. The macOS `desktop` job is skipped, the server release, npm publish,
-and Linux packages go ahead, and `release.yml` doesn't wait for a macOS `latest.json`.
+Linux packages, and Windows installer go ahead, and `release.yml` doesn't wait for a macOS
+`latest.json`.
 
 Secrets go under Settings > Secrets and variables > Actions > Secrets; the variable goes under
 the Variables tab.
@@ -239,9 +242,40 @@ join the one `latest.json` that `desktop-release` uploads last, beside any darwi
 Without them, `plan` prints a `::notice::`, the packages are built unsigned, and they get no
 `latest.json` entry. When neither OS has a signed artifact, no `latest.json` is uploaded.
 
-`desktop-release` waits for `desktop-linux` and runs whether `desktop` succeeded or was
-skipped. `release.yml` counts a release as done only once all six Linux `.sha256` files are
-on it, and also `latest.json` when the macOS secrets or the three updater values are set.
+`desktop-release` waits for `desktop-linux` and `desktop-windows` and runs whether `desktop`
+succeeded or was skipped. `release.yml` counts a release as done only once all six Linux
+`.sha256` files and `toodo-desktop-v<version>-windows-x86_64-setup.exe.sha256` are on it, and
+also `latest.json` when the macOS secrets or the three updater values are set.
+
+## Windows Release
+
+`desktop-windows` builds the NSIS installer natively on `windows-latest` for `x86_64`
+(`x86_64-pc-windows-msvc`). It runs after `release`, like the macOS build, because the
+installer bundles `toodo-v<version>-windows-x86_64.zip` from the published release. It runs
+on both channels without any secret. `desktop-release` uploads to the release `v<version>`:
+
+- `toodo-desktop-v<version>-windows-x86_64-setup.exe` with its
+  `toodo-desktop-v<version>-windows-x86_64-setup.exe.sha256` (the same line format as the
+  server assets).
+- `toodo-desktop-v<version>-windows-x86_64-setup.exe.sig`, only when signed.
+
+The setup exe is the Windows updater artifact. Signing needs the same three values as the
+AppImage: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and
+`TAURI_UPDATER_PUBKEY`. With all three, `plan` sets `updater=true`, Tauri writes the `.sig`,
+and `windows-x86_64` joins the one `latest.json` beside the darwin and Linux entries. The job
+fails if the `.sig` is missing then. Without them, the build sets
+`bundle.createUpdaterArtifacts` to `false`, so the installer is unsigned and gets no
+`latest.json` entry.
+
+Before the upload, the job smoke-tests the installer without starting the app. It runs the
+setup exe with `/S` (a silent per-user install) and requires exit code 0, then checks that
+`%LOCALAPPDATA%\Toodo\toodo-desktop.exe` exists and that exactly one uninstall entry named
+`Toodo` sits under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall`. It runs that
+entry's uninstaller with `/S`, requires exit code 0, and waits up to 60 seconds for both the
+exe and the entry to go, since the NSIS uninstaller finishes from a temporary copy. Any
+failure fails the job.
+
+Neither the installer nor the app exe is Authenticode-signed yet.
 
 ## Windows Installer
 
@@ -260,7 +294,8 @@ the service, logon task, and release go, and the data directory stays, as with
 `server_uninstall`. A failure is written to the uninstall log and the app's uninstall goes
 on.
 
-The Windows app is cross-built on macOS with `cargo-xwin`:
+CI builds the installer natively on `windows-latest` (see [Windows Release](#windows-release)).
+Locally, the Windows app can be cross-built on macOS with `cargo-xwin`:
 
 ```sh
 brew install nsis llvm
@@ -335,10 +370,10 @@ This crate is the shared core. Each platform's packaging comes later:
 
 - **macOS**: CI builds the signed, notarized DMG and the updater artifacts (see
   [macOS Release](#macos-release)). A universal build isn't released.
-- **Windows**: the shell installs and updates the server and its logon task, and a macOS
-  cross-build makes the per-user NSIS installer (see [Windows Installer](#windows-installer)).
-  Authenticode signing, updater artifacts, and Windows CI remain.
+- **Windows**: the shell installs and updates the server and its logon task, and CI builds
+  and smoke-tests the per-user NSIS installer and its updater artifact (see
+  [Windows Release](#windows-release)). Authenticode signing remains.
 - **Linux**: CI builds the AppImage, deb, and rpm (see [Linux Release](#linux-release)).
   Repository hosting for deb and rpm isn't set up.
-- CI builds the macOS and Linux apps. Windows CI, store releases, and a push gateway are
-  not part of the shell yet.
+- CI builds the macOS, Linux, and Windows apps. Authenticode signing, store releases, and a
+  push gateway aren't part of the shell yet.
