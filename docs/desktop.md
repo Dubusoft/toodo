@@ -107,12 +107,17 @@ grant as a page opened with the link would. Other links are ignored.
 
 ### Account Sign-in
 
-On Windows, macOS, and Linux, an app that knows no host yet first asks what to do, in this
-order:
+On Windows, macOS, and Linux, an app that knows no host yet opens on **Sign in with your
+toodo.dev account**, with the relay link or host ID field as the other way in. When the account
+has a server, the sign-in opens it directly. When toodo.dev answers that the account has no
+server online, the app says so and asks what to do, in this order (**No server yet? Install
+one** below the sign-in opens the same choice):
 
 - **1. Install a server** offers two ways:
-  - **1) Install on this computer**: the app installs and starts the Toodo server here (it
-    already began at startup), then links it to your toodo.dev account. Until the server
+  - **1) Install on this computer**: the app installs and starts the Toodo server here when
+    you choose this option, then links it to your toodo.dev account. An already installed
+    server is updated at startup when the bundled version is newer and started if it is
+    down. Until the server
     runs, the screen says it is installing and starting it; when the install failed, it
     shows why, with **Retry installing the server**.
   - **2) Install on another server**: run the one-line install on that machine
@@ -122,12 +127,10 @@ order:
     Windows PowerShell), finish its first-run setup in a browser with **Link to your
     toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
     then choose **Connect to the server** to go on as below.
-- **2. Connect to a server** shows **Sign in with your toodo.dev account** and, as the other
-  way in, the relay link or host ID field.
+- **2. Connect to a server** goes back to the sign-in and the relay link or host ID field.
 
 Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
-the card. When toodo.dev answered a sign-in with no machine of the account online, the app opens
-on **2. Connect to a server**, which says so.
+the card.
 
 To use this computer as your first Toodo machine, choose **1. Install a server**, then
 **1) Install on this computer**, and wait until **Use this computer** offers linking:
@@ -382,13 +385,14 @@ it installs move together.
   task again. The staging directory is removed however it ends. Only one install or update
   runs at a time.
 
-At startup the app looks for a bundled archive and, without blocking the window, installs
-its server when nothing is installed and updates it when the bundled version is newer than
-the installed one. A notification reports the installed version or the failure. A build
-with no bundled archive, or an install that is current or newer, is left alone, except that
-an installed server that does not answer `toodo status` is started with `toodo start`, so a
-server stopped with `toodo stop` is back at the next launch; a failed start is reported by a
-notification, and no start runs while an install or update does.
+At startup the app looks for a bundled archive and, without blocking the window, updates an
+already installed server when the bundled version is newer. A notification reports the
+installed version or the failure. A build with no bundled archive, or an installed server
+that is current or newer, is left alone, except that an installed server that does not
+answer `toodo status` is started with `toodo start`, so a server stopped with `toodo stop`
+is back at the next launch; a failed start is reported by a notification, and no start runs
+while an update does. The local server is installed only when the user chooses **1) Install
+on this computer**.
 
 A failed install, update, or start is also kept, with the tail of the `toodo` output, until the
 next one succeeds, and `server_status` returns it as `error`. While `error` is set and the server
