@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-
 import { resumeAnsweredGoals } from "../src/decision-resume.ts";
-import { DECISIONS_FILE, type OwnerDecision, readDecisions } from "../src/decision-store.ts";
+import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { ackLaneMessage, openLaneMessages, queueLaneMessage } from "../src/lane-messages.ts";
 import type { Lane } from "../src/registry.ts";
 import type { TurnEvidence } from "../src/runner/protocol.ts";
@@ -26,7 +23,7 @@ const decision = (patch: Partial<OwnerDecision> = {}): OwnerDecision => ({
   id: "d1", state: "open", source: "lane", lane: "ask-lane", blocking: true, channel: "decisions", openedAt: T0 + MIN,
   question: "which way", options: ["a", "b"], recommend: 1, reason: "r", waiting: "the plan", target, ...patch,
 } as OwnerDecision);
-const decisions = (...list: OwnerDecision[]) => writeFileSync(join(state.dir, DECISIONS_FILE), JSON.stringify({ nextSeq: list.length + 1, decisions: list }));
+const decisions = (...list: OwnerDecision[]) => updateDecisions(state.dir, () => ({ file: { nextSeq: list.length + 1, decisions: list }, result: undefined }));
 const relayed = decision({ state: "closed", closedAt: T0 + 30 * MIN, relay: { state: "relayed", lane: "ask-lane", at: T0 + 30 * MIN } });
 const answer = (state: "queued" | "acked"): OwnerDecision => decision({
   state: "answered", revisions: [{ rev: 1, channel: "c", message: "m", edit: 0, hash: "h", choice: 1, target, at: T0 + 20 * MIN, delivery: { id: "decision-d1-r1", state, updatedAt: T0 + 20 * MIN } }],

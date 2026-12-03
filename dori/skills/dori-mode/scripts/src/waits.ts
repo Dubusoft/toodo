@@ -1,7 +1,7 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, openSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 
 import { fetchHttp } from "./messenger/http.ts";
 import type { Runner } from "./run.ts";
@@ -9,17 +9,19 @@ import type { EventMeta } from "./supervise-journal.ts";
 import { checkSignal, parseSignal, type Check } from "./signals.ts";
 import { machineLabel, REMOTE_MARGIN_MS, remoteWaitCheck } from "./remote-jobs.ts";
 import { type RunnerCall, RunnerUnavailable } from "./runner/call.ts";
-import { replaceFileDurable } from "./durable-write.ts";
+import { immediate, openStateDb } from "./store.ts";
 
 export class WaitError extends Error {}
 export const WAIT_CHECK_MS = 10_000;
 export const WAIT_MAX_FAILURES = 30;
+/** The retired JSON file; the conversion imports it into the waits table. */
+export const WAITS_FILE = "waits.json";
 
-/** Durable quarantine notices, including those created by a different CLI process. */
+/** Quarantine notices of a retired waits.json, including those created by a different CLI process. */
 export const unreportedCorruptWaits = (stateDir: string): string[] => {
   if (!existsSync(stateDir)) return [];
   return readdirSync(stateDir)
-    .filter((name) => name.startsWith("waits.json.corrupt-") && !name.endsWith(".reported"))
+    .filter((name) => name.startsWith(`${WAITS_FILE}.corrupt-`) && !name.endsWith(".reported"))
     .map((name) => join(stateDir, name))
     .filter((path) => !existsSync(`${path}.reported`))
     .sort();
@@ -81,7 +83,8 @@ const positive = (value: string, name: string): number => {
   return n;
 };
 
-const decode = (value: unknown): Wait => {
+/** A stored wait, validated field by field; anything else throws WaitError. */
+export const decodeWait = (value: unknown): Wait => {
   if (typeof value !== "object" || value === null ||
       !("id" in value) || typeof value.id !== "string" ||
       !("key" in value) || typeof value.key !== "string" ||
@@ -110,41 +113,46 @@ const decode = (value: unknown): Wait => {
   };
 };
 
-/** CLI mutations and sweep commits serialize; checks never hold this lock. */
-export class Waits {
-  private readonly path: string;
-  /** `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. */
-  constructor(private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall) {
-    this.path = join(stateDir, "waits.json");
-  }
+const CORRUPT_KEY = "waits.corrupt:";
 
-  private locked<T>(act: (waits: Wait[]) => T): T {
-    mkdirSync(this.stateDir, { recursive: true });
-    const db = new Database(join(this.stateDir, "waits-lock.sqlite"));
+/** Replaces the table contents with `waits`, in list order. */
+export const importWaits = (db: Database, waits: readonly Wait[]): void => {
+  db.exec("DELETE FROM waits");
+  const insert = db.query("INSERT INTO waits (id, key, pos, record) VALUES (?, ?, ?, ?)");
+  waits.forEach((wait, pos) => insert.run(wait.id, wait.key, pos, JSON.stringify(wait)));
+};
+
+/** The waits table in list order; a row that does not decode throws. */
+export const readWaitRows = (db: Database): Wait[] =>
+  (db.query("SELECT record FROM waits ORDER BY pos").all() as { record: string }[]).map((row) => decodeWait(JSON.parse(row.record)));
+
+/** CLI mutations and sweep commits serialize on one IMMEDIATE transaction; checks never hold it. */
+export class Waits {
+  /** `remote` checks the waits that name a machine; without it such a check fails as RUNNER_UNAVAILABLE. */
+  constructor(private readonly stateDir: string, private readonly maxFailures = WAIT_MAX_FAILURES, private readonly remote?: RunnerCall) {}
+
+  private locked<T>(act: (waits: Wait[], save: (waits: readonly Wait[]) => void, db: Database) => T): T {
+    const db = openStateDb(this.stateDir);
     try {
-      db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
-      return act(this.load());
+      return immediate(db, () => act(this.load(db), (waits) => importWaits(db, waits), db));
     } finally { db.close(); }
   }
 
-  /** A waits.json that does not parse is renamed to waits.json.corrupt-<ms> and the store continues empty. */
-  private load(): Wait[] {
-    if (!existsSync(this.path)) return [];
-    try {
-      const raw: unknown = JSON.parse(readFileSync(this.path, "utf8"));
-      if (!Array.isArray(raw)) throw new WaitError("invalid wait list");
-      return raw.map(decode);
-    } catch (e) {
-      const aside = `${this.path}.corrupt-${Date.now()}-${randomUUID()}`;
-      renameSync(this.path, aside);
-      this.syncDir();
-      console.error(`WAITS_CORRUPT moved ${this.path} to ${aside}: ${e instanceof Error ? e.message : String(e)}; continuing with no waits`);
-      return [];
+  /** A row that does not decode is deleted and left as a WAITS_CORRUPT notice for reportCorruptWaits; the rest load. */
+  private load(db: Database): Wait[] {
+    const waits: Wait[] = [];
+    for (const row of db.query("SELECT id, record FROM waits ORDER BY pos").all() as { id: string; record: string }[]) {
+      try {
+        waits.push(decodeWait(JSON.parse(row.record)));
+      } catch (e) {
+        const why = e instanceof Error ? e.message : String(e);
+        db.query("DELETE FROM waits WHERE id = ?").run(row.id);
+        db.query("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)").run(`${CORRUPT_KEY}${row.id}`,
+          `WAITS_CORRUPT wait ${row.id} did not decode (${why}) and was dropped; register it again`);
+        console.error(`WAITS_CORRUPT dropped wait ${row.id}: ${why}`);
+      }
     }
-  }
-
-  private save(waits: readonly Wait[]): void {
-    replaceFileDurable(this.path, JSON.stringify(waits), 0o600);
+    return waits;
   }
 
   private syncDir(): void {
@@ -154,18 +162,26 @@ export class Waits {
 
   /** Emit before marking reported, so enqueue failures/restarts retry the same stable ID. */
   reportCorruptWaits(emit: (id: string, line: string) => void): void {
-    this.locked(() => {
-      for (const aside of unreportedCorruptWaits(this.stateDir)) {
-        try {
-          emit(`waits-corrupt:${aside}`, `WAITS_CORRUPT waits.json did not parse and was moved to ${aside}; every wait in it is dropped, register them again`);
-          const fd = openSync(`${aside}.reported`, "w", 0o600);
-          try { fsyncSync(fd); } finally { closeSync(fd); }
-          this.syncDir();
-        } catch (e) {
-          console.error(`WAITS_CORRUPT_REPORT_ERROR ${aside} ${e instanceof Error ? e.message : String(e)}`);
-        }
+    const notices = this.locked((_waits, _save, db) =>
+      db.query("SELECT key, value FROM kv WHERE key LIKE ? ORDER BY key").all(`${CORRUPT_KEY}%`) as { key: string; value: string }[]);
+    for (const row of notices) {
+      try {
+        emit(`waits-corrupt:${row.key.slice(CORRUPT_KEY.length)}`, row.value);
+        this.locked((_waits, _save, db) => { db.query("DELETE FROM kv WHERE key = ?").run(row.key); });
+      } catch (e) {
+        console.error(`WAITS_CORRUPT_REPORT_ERROR ${row.key} ${e instanceof Error ? e.message : String(e)}`);
       }
-    });
+    }
+    for (const aside of unreportedCorruptWaits(this.stateDir)) {
+      try {
+        emit(`waits-corrupt:${aside}`, `WAITS_CORRUPT ${WAITS_FILE} did not parse and was moved to ${aside}; every wait in it is dropped, register them again`);
+        const fd = openSync(`${aside}.reported`, "w", 0o600);
+        try { fsyncSync(fd); } finally { closeSync(fd); }
+        this.syncDir();
+      } catch (e) {
+        console.error(`WAITS_CORRUPT_REPORT_ERROR ${aside} ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   }
 
   list(): Wait[] { return this.locked((waits) => waits); }
@@ -187,18 +203,18 @@ export class Waits {
       ...(machine ? { machine } : {}),
       ...(onSuccess === "wake" ? {} : { onSuccess }),
     };
-    return this.locked((waits) => {
+    return this.locked((waits, save) => {
       if (waits.some((w) => w.key === wait.key)) throw new WaitError(`wait ${wait.key} already exists; cancel it first`);
-      this.save([...waits, wait]);
+      save([...waits, wait]);
       return wait;
     });
   }
 
   cancel(key: string): boolean {
-    return this.locked((waits) => {
+    return this.locked((waits, save) => {
       const remaining = waits.filter((w) => w.key !== key);
       if (remaining.length === waits.length) return false;
-      this.save(remaining);
+      save(remaining);
       return true;
     });
   }
@@ -213,10 +229,10 @@ export class Waits {
       }),
   ): Promise<void> {
     this.reportCorruptWaits(emit);
-    const due = this.locked((waits) => {
+    const due = this.locked((waits, save) => {
       const at = now();
       const due = waits.filter((w) => w.outcome || w.nextAt <= at || (w.deadline !== undefined && w.deadline <= at));
-      if (due.length) this.save(waits.map((w) => due.includes(w) ? { ...w, nextAt: at + w.everyMs } : w));
+      if (due.length) save(waits.map((w) => due.includes(w) ? { ...w, nextAt: at + w.everyMs } : w));
       return due;
     });
     await Promise.all(due.map(async (wait) => {
@@ -255,27 +271,19 @@ export class Waits {
         if (!outcome) {
           if (failure !== undefined) console.error(`WAIT_ERROR ${wait.key} ${failure}`);
           if (failure === undefined && !wait.failures) return;
-          const failed = this.locked((waits) => {
+          const failed = this.locked((waits, save) => {
             const current = waits.find((w) => w.id === wait.id);
             if (!current) return false; // cancelled/replaced during the check
             const failures = failure === undefined ? 0 : (current.failures ?? 0) + 1;
             const capped = current.deadline === undefined && failures >= this.maxFailures;
             const { failures: _, ...rest } = current;
-            this.save(waits.map((w) => w.id === wait.id ? { ...rest, ...(failures ? { failures } : {}), ...(capped ? { outcome: "WAIT_FAILED" as const } : {}) } : w));
+            save(waits.map((w) => w.id === wait.id ? { ...rest, ...(failures ? { failures } : {}), ...(capped ? { outcome: "WAIT_FAILED" as const } : {}) } : w));
             return capped;
           });
           if (!failed) return;
           outcome = "WAIT_FAILED";
         }
-        const terminal = outcome;
-        this.locked((waits) => {
-          const current = waits.find((w) => w.id === wait.id);
-          if (!current) return; // cancelled/replaced during the check
-          this.save(waits.map((w) => w.id === wait.id ? { ...w, outcome: terminal } : w));
-          const why = terminal === "WAIT_FAILED" ? ` (${current.failures ?? 0} checks in a row failed; no --timeout set)` : "";
-          emit(`wait:${wait.id}`, outcomeLine(current, terminal, why), wait.key ? { lane: wait.key } : undefined);
-          this.save(waits.filter((w) => w.id !== wait.id));
-        });
+        this.settle(wait.id, outcome, emit);
       } catch (e) {
         console.error(`WAIT_ERROR ${wait.key} ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -287,12 +295,24 @@ export class Waits {
    * does (same event id and line). Anything else (another runner's wait, an unknown or settled one) is ignored.
    */
   settleRemote(label: string, waitId: string, emit: (id: string, line: string, meta?: EventMeta) => void): void {
-    this.locked((waits) => {
-      const wait = waits.find((w) => w.id === waitId);
-      if (!wait || wait.machine !== label || wait.outcome) return;
-      this.save(waits.map((w) => w.id === waitId ? { ...w, outcome: "WAIT_DONE" as const } : w));
-      emit(`wait:${wait.id}`, outcomeLine(wait, "WAIT_DONE"), wait.key ? { lane: wait.key } : undefined);
-      this.save(waits.filter((w) => w.id !== waitId));
+    this.settle(waitId, "WAIT_DONE", emit, (wait) => wait.machine === label && !wait.outcome);
+  }
+
+  /**
+   * Marks the wait `id` with `outcome` and commits, emits outside any transaction (the emit may write the same
+   * database through another connection), then removes the wait: an emit that throws leaves the outcome stored, so the
+   * next tick replays the same event id. A wait that is gone or that `accept` refuses is ignored.
+   */
+  private settle(id: string, outcome: Outcome, emit: (id: string, line: string, meta?: EventMeta) => void, accept: (wait: Wait) => boolean = () => true): void {
+    const wait = this.locked((waits, save) => {
+      const found = waits.find((w) => w.id === id);
+      if (!found || !accept(found)) return undefined; // cancelled/replaced during the check
+      save(waits.map((w) => w.id === id ? { ...w, outcome } : w));
+      return found;
     });
+    if (!wait) return;
+    const why = outcome === "WAIT_FAILED" ? ` (${wait.failures ?? 0} checks in a row failed; no --timeout set)` : "";
+    emit(`wait:${id}`, outcomeLine(wait, outcome, why), wait.key ? { lane: wait.key } : undefined);
+    this.locked((waits, save) => save(waits.filter((w) => w.id !== id)));
   }
 }

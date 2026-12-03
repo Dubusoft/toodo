@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { DECISIONS_FILE } from "../src/decision-store.ts";
+import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 
 // Each case spawns `bun src/cli.ts`; process startup under a loaded full run outgrows bun's default 5 s.
 setDefaultTimeout(30_000);
@@ -20,19 +20,22 @@ const cli = async (args: string[], env: Record<string, string> = {}) => {
   return { out, err, code };
 };
 
+/** Stores `decisions` in the state dir the CLI reads. */
+const seed = (nextSeq: number, decisions: OwnerDecision[]) => updateDecisions(dir, () => ({ file: { nextSeq, decisions }, result: undefined }));
+
 const decision = (id: string, state: string, openedAt: number, extra: Record<string, unknown> = {}) => ({
   id, state, question: `question ${id}`, options: ["a", "b"], recommend: 1, reason: "r", waiting: "w", blocking: true,
   source: "lead", channel: "900", thread: `90${id.slice(1)}`, openedAt, ...extra,
-});
+}) as OwnerDecision;
 
 test("decision list: DECISION_NONE with no decisions; open ones oldest first; --all adds recently closed; --json", async () => {
   const none = await cli(["decision", "list"]);
   expect(none).toMatchObject({ code: 0, out: "DECISION_NONE\n" });
   const now = Date.now();
-  writeFileSync(join(dir, DECISIONS_FILE), JSON.stringify({ nextSeq: 4, decisions: [
+  seed(4, [
     decision("d2", "answered", now - 60_000), decision("d1", "open", now - 120_000, { lane: "ap-7-1", task: 7 }),
     decision("d3", "closed", now - 180_000, { closedAt: now - 1_000 }),
-  ] }));
+  ]);
   const open = await cli(["decision", "list"]);
   expect(open.code).toBe(0);
   expect(open.out.trim().split("\n").map((line) => line.split(" ")[0])).toEqual(["d1", "d2"]);
@@ -50,10 +53,10 @@ test("decision list shows a direct answer's newest revision and where its delive
     rev, channel: "901", message: "7", edit: rev - 1, hash: "h", ...(choice !== undefined ? { choice } : {}), target, at: now,
     delivery: { id: `decision-d1-r${rev}`, state, updatedAt: now },
   });
-  writeFileSync(join(dir, DECISIONS_FILE), JSON.stringify({ nextSeq: 3, decisions: [
+  seed(3, [
     decision("d1", "open", now - 60_000, { source: "lane", lane: "ap-7-1", target, revisions: [revision(1, 1, "superseded"), revision(2, 2, "queued")] }),
     decision("d2", "open", now - 30_000, { source: "lane", lane: "ap-7-1", target, revisions: [revision(1, undefined, "cancelled")] }),
-  ] }));
+  ]);
   const r = await cli(["decision", "list"]);
   expect(r.code).toBe(0);
   expect(r.out).toContain("d1 open blocking lane=ap-7-1 answer=r2:2 delivery=queued age=");
@@ -102,9 +105,9 @@ test("decision open --request refuses options and a long-lived secret without --
 });
 
 test("decision close: unknown, already closed and out-of-range choice exit 2 before posting anything", async () => {
-  writeFileSync(join(dir, DECISIONS_FILE), JSON.stringify({ nextSeq: 3, decisions: [
+  seed(3, [
     decision("d1", "open", Date.now()), decision("d2", "closed", Date.now(), { closedAt: Date.now() }),
-  ] }));
+  ]);
   expect(await cli(["decision", "close", "d9", "--text", "x"])).toMatchObject({ code: 2, err: "DECISION_UNKNOWN d9\n" });
   expect(await cli(["decision", "close", "d2", "--text", "x"])).toMatchObject({ code: 2, err: "DECISION_ALREADY_CLOSED d2\n" });
   expect((await cli(["decision", "close", "d1", "--text", "x", "--choice", "3"])).err).toStartWith("DECISION_BAD_CHOICE d1");

@@ -169,9 +169,8 @@ const harness = async (nums: readonly number[] = [7]) => {
     .map((e) => (e.args as { objection: { reasons: string[] } }).objection.reasons);
   /** Texts typed into the author's pane that tell it it is not done. */
   const notDoneSteers = (): string[] => sent(world).filter((t) => t.startsWith("[LEAD] not done"));
-  /** The stored history, read from disk. */
-  const storedJobs = (): ReviewJobRecord[] => Object.values((JSON.parse(readFileSync(gate.jobs.path, "utf8")) as { jobs: Record<string, ReviewJobRecord> }).jobs)
-    .sort((a, b) => a.job.createdAt - b.job.createdAt || a.job.jobId.localeCompare(b.job.jobId));
+  /** The stored history, read from the store, oldest first. */
+  const storedJobs = (): ReviewJobRecord[] => gate.jobs.list();
   const storedMerges = (): ReviewMerge[] => (existsSync(gate.merges.path) ? (JSON.parse(readFileSync(gate.merges.path, "utf8")) as { merges: ReviewMerge[] }).merges : []);
   return { dir, clock, world, deps, prs, views, gh, merges, launches, gate, ci, events, lines, author, pull, claim, poll, running, submit, push, respond, objections, notDoneSteers, storedJobs, storedMerges };
 };

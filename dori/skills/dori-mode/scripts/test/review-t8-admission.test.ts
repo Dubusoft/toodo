@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { autopilotLaneKey, DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
 import { type ExecutorDeps, liveExecutorDeps, runExecutor } from "../src/autopilot-executor.ts";
 import { defaultConfig } from "../src/config.ts";
-import { type LaunchSlot, precheckSlots } from "../src/launch-admission.ts";
+import { type LaunchSlot, precheckSlots, readLaunchSlotRows } from "../src/launch-admission.ts";
 import type { LaunchInput } from "../src/launch.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
 import { admitLaunch, type LaunchOutcome, placeLaunch } from "../src/launch-service.ts";
@@ -14,8 +14,9 @@ import { openOperations } from "../src/operations.ts";
 import { checkMachine } from "../src/placement.ts";
 import { launchReviewLane } from "../src/review-lane.ts";
 import { launchQueue } from "../src/routing.ts";
+import { openStateDb } from "../src/store.ts";
 import type { ToodoTaskRecord } from "../src/toodo-client.ts";
-import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
+import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
 
 /**
  * T8 admission faults: reviews and authors share one free-slot count (no reserved review slot), manual `dori launch`
@@ -29,14 +30,15 @@ const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
 const slots = (stateDir: string): LaunchSlot[] => {
-  const path = join(stateDir, "launch-slots.json");
-  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).slots : [];
+  const db = openStateDb(stateDir);
+  try { return readLaunchSlotRows(db); } finally { db.close(); }
 };
 
 /** A machine with pane cap `cap` and one pane that is not a lane ("p0"). */
 const world = (cap: number) => {
   const state = withState();
   cleanups.push(state.done);
+  storePath(state.dir);
   const w = newWorld(), clock = fakeClock(T0);
   w.panes = [{ pane_id: "p0", workspace_id: "w" }];
   w.inspection = { git: undefined };

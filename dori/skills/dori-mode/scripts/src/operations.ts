@@ -1,9 +1,7 @@
-import { existsSync } from "node:fs";
-import { redactSecrets } from "./redact.ts";
-import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 
-import { RETENTION, SQLITE_FILE, StoreError, storeFile } from "./store.ts";
+import { redactSecrets } from "./redact.ts";
+import { openStateDbFile, RETENTION, storeFile } from "./store.ts";
 
 /**
  * The operation contract (design 4.1): every mechanical effect the engine or a CLI command performs on a lane's world
@@ -90,17 +88,6 @@ export const byAt = (a: Operation, b: Operation): number => a.at - b.at || (a.id
 const matches = (op: Operation, filter: { readonly lane?: string; readonly states?: readonly OperationState[] }): boolean =>
   (filter.lane === undefined || op.lane === filter.lane) && (filter.states === undefined || filter.states.includes(op.state));
 
-/**
- * The table lives in supervisor.sqlite but is created on first use, not by a schema migration: until the first close
- * the database is exactly what an older release reads, so a rollback needs no export of it.
- */
-export const OPERATIONS_DDL = `
-CREATE TABLE IF NOT EXISTS operations (
-  id TEXT PRIMARY KEY, lane TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
-  data TEXT, attempts INTEGER NOT NULL, at INTEGER NOT NULL, updated_at INTEGER NOT NULL) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS operations_open ON operations (state, lane);
-`;
-
 type OpRow = { id: string; lane: string; action: string; target: string; state: string; detail: string; data: string | null; attempts: number; at: number; updated_at: number };
 
 const fromRow = (row: OpRow): Operation => ({
@@ -121,22 +108,13 @@ export const readRows = (db: Database): Operation[] => {
   return (db.query("SELECT * FROM operations ORDER BY at, id").all() as OpRow[]).map(fromRow);
 };
 
-/** The `operations` table of supervisor.sqlite, on its own connection (WAL: the supervisor's connection keeps writing). */
+/**
+ * The `operations` table of supervisor.sqlite (store migration 10), on its own connection (WAL: the supervisor's connection
+ * keeps writing). Its FULL synchronous commits make each row survive power loss: a row may precede an effect.
+ */
 export class SqliteOperations implements OperationStore {
   private readonly db: Database;
-  constructor(path: string) {
-    if (!existsSync(path)) throw new StoreError(`STORE_MISSING ${path}; the operation table lives in the sqlite store`);
-    this.db = new Database(path, { strict: true });
-    try {
-      this.db.exec("PRAGMA busy_timeout = 5000");
-      // Each row may precede an effect: it must survive power loss, not only a crash.
-      this.db.exec("PRAGMA synchronous = FULL");
-      this.db.exec(OPERATIONS_DDL);
-    } catch (e) {
-      this.db.close();
-      throw e;
-    }
-  }
+  constructor(path: string) { this.db = openStateDbFile(path); }
   get(id: string): Operation | undefined {
     const row = this.db.query("SELECT * FROM operations WHERE id = ?").get(id) as OpRow | null;
     return row ? fromRow(row) : undefined;

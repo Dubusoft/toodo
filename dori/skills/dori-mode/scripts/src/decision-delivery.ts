@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   type AnswerDelivery, type AnswerRevision, type DecisionTarget, type DecisionsFile, decisionTargetOf, type DeliveryState, type OwnerDecision,
-  OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions,
+  OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions, updateDecisionsIn,
 } from "./decision-store.ts";
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
@@ -13,8 +13,8 @@ import { errLine } from "./line-text.ts";
 /*
  * Decision answers straight to the lane (references/messaging.md): the store side. Each direct answer is an answer
  * revision pinned to the target the decision recorded when it opened, carrying its delivery intent; the lane message
- * `decision-d<ID>-r<n>` is queued under DECISIONS_LOCK right after the intent is recorded. The two stores are not one
- * transaction: reconcileDecisionDeliveries compares intent, queue, ack and close after a restart and repairs the gap
+ * `decision-d<ID>-r<n>` is queued in the same transaction that records the intent as queued (queueDecisionAnswer). The
+ * intent itself is recorded before the message exists: reconcileDecisionDeliveries compares intent, queue, ack and close after a restart and repairs the gap
  * without typing anything twice. Classifying an inbound owner message and calling recordAnswerRevision, typing the
  * message into the pane, and closing the decision on the lane's ack belong to their callers.
  */
@@ -45,7 +45,7 @@ export type RevisionResult =
 
 /**
  * Records one direct answer revision and its delivery intent (`intended`, lane message `decision-d<ID>-r<n>`) under
- * DECISIONS_LOCK. The same owner message at an edit already recorded, or unchanged text, is a duplicate (gateway and
+ * one decisions transaction. The same owner message at an edit already recorded, or unchanged text, is a duplicate (gateway and
  * REST catch-up both see it). Refused, recording nothing: an unknown, closed or lead decision, a request, a decision
  * opened before targets were recorded, a choice out of range, a target that is no longer the decision's, a withdrawal
  * with no live answer from that message. A new revision supersedes the intents of older ones not yet acked; the queue
@@ -106,16 +106,16 @@ const withDelivery = (d: OwnerDecision, rev: number, patch: Omit<AnswerDelivery,
 });
 
 /**
- * Queues the newest revision's lane message when its intent is still `intended`, under DECISIONS_LOCK (the lane message
- * store takes its own lock inside it; nothing takes them the other way round). Older revisions' messages still queued
+ * Queues the newest revision's lane message when its intent is still `intended`, in one IMMEDIATE transaction with the
+ * decision's change when the lane message store is a table of supervisor.sqlite (its connection). Older revisions' messages still queued
  * are superseded first; when one may have reached the lane, the new message is a correction (or a withdrawal) naming
  * it. A withdrawal nothing reached is cancelled with no message. A closed decision supersedes the intent. The lane
  * message id is fixed per revision, so a repeat after a crash finds the queued message instead of adding one. Like a
  * lead steering message it is sent while the lane works (a lane that asked and kept working gets it mid-turn, so it
  * never waits for an idle pane and acks it by hand), but never while the lane shows a question prompt.
  */
-export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, id: string, now: number): QueueOutcome =>
-  updateDecisions(stateDir, (file): { file?: DecisionsFile; result: QueueOutcome } => {
+export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, id: string, now: number): QueueOutcome => {
+  const act = (file: DecisionsFile): { file?: DecisionsFile; result: QueueOutcome } => {
     const d = file.decisions.find((x) => x.id === id);
     const r = d?.revisions?.at(-1);
     if (!d || !r || r.delivery.state !== "intended") return { result: { kind: "none" } };
@@ -138,7 +138,9 @@ export const queueDecisionAnswer = (stateDir: string, store: LaneMessageStore, i
       id: r.delivery.id, lane: r.target.lane, subject: `decision:${d.id}`, text: decisionAnswerText(d, r, replaces), whileWorking: true, refuseWhileAsking: true,
     });
     return { file: save(withDelivery(d, r.rev, { state: "queued", updatedAt: now })), result: { kind: "queued", message, ...(replaces !== undefined ? { replaces } : {}) } };
-  });
+  };
+  return store.database ? updateDecisionsIn(store.database, act) : updateDecisions(stateDir, act);
+};
 
 export type ReconcileAction = {
   readonly decision: string;
@@ -159,7 +161,7 @@ export const undeliveredLine = (a: ReconcileAction): string =>
   `DECISION_ANSWER_UNDELIVERED ${a.lane} ${a.decision} r${a.rev} ${a.message}: ${a.reason ?? "not delivered"}; take the answer over with dori decision close ${a.decision}`;
 
 /**
- * Repairs the gap between decisions.json and the lane message store after a restart: for every revision whose intent
+ * Repairs the gap between the recorded intents and the lane message store after a restart: for every revision whose intent
  * is not final, an acked lane message marks it acked; a closed decision supersedes it (and its queued message); a target
  * missing from `lanes` (the open lanes' current targets) or no longer equal marks it undelivered and supersedes a queued
  * message; an `intended` newest revision is queued (queueDecisionAnswer), or recorded as queued when its message already

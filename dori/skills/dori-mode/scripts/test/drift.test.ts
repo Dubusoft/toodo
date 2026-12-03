@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DEFAULT_DRIFT, defaultConfig, loadConfig } from "../src/config.ts";
-import { DECISIONS_FILE, type OwnerDecision } from "../src/decision-store.ts";
+import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { ciDrift, DRIFT_STATE_FILE, driftTick, type DriftDeps, loadDriftState, milestoneDrift, type PullOwners } from "../src/drift.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { OpenPull } from "../src/github-events.ts";
@@ -140,7 +140,7 @@ test("the supervisor's drift sweep emits LANE_DRIFT with a stable id from the re
 
 test("a lane waiting on its blocking request gets no milestone drift, and its stretch restarts when the request closes", async () => {
   const request = (patch: Partial<OwnerDecision>) => ({ id: "d1", kind: "request", state: "open", source: "lane", lane: "lane-a", blocking: true, channel: "c", openedAt: T0 + MIN, question: "code", options: [], recommend: 0, reason: "r", ...patch }) as OwnerDecision;
-  const write = (d: OwnerDecision) => writeFileSync(join(state.dir, DECISIONS_FILE), JSON.stringify({ nextSeq: 2, decisions: [d] }));
+  const write = (d: OwnerDecision) => updateDecisions(state.dir, () => ({ file: { nextSeq: 2, decisions: [d] }, result: undefined }));
   const lanes = [lane("lane-a")];
   write(request({}));
   expect(await tick(T0 + 90 * MIN, lanes, [])).toEqual([]);
@@ -156,6 +156,6 @@ test("a lane whose answer was withdrawn after it reached the lane still gets no 
     { rev: 1, channel: "c", message: "m", edit: 0, hash: "h1", choice: 1, target, at: T0 + 10 * MIN, delivery: { id: "decision-d1-r1", state: "superseded", updatedAt: T0 + 20 * MIN } },
     { rev: 2, channel: "c", message: "m", edit: 1, hash: "h2", target, at: T0 + 20 * MIN, delivery: { id: "decision-d1-r2", state: "acked", updatedAt: T0 + 21 * MIN } },
   ] } as OwnerDecision;
-  writeFileSync(join(state.dir, DECISIONS_FILE), JSON.stringify({ nextSeq: 2, decisions: [d] }));
+  updateDecisions(state.dir, () => ({ file: { nextSeq: 2, decisions: [d] }, result: undefined }));
   expect(await tick(T0 + 120 * MIN, [lane("lane-a")], [])).toEqual([]);
 });

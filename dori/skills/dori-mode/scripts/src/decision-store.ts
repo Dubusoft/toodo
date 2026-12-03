@@ -1,14 +1,18 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 
 import { runnerOf } from "./lane-ops.ts";
 import { type DecisionChoices } from "./runner/decision-text.ts";
-import { withStateLockSync } from "./state-lock.ts";
-import { saveJsonFile } from "./store.ts";
+import { immediate, openStateDb, openStoreReader, SQLITE_FILE } from "./store.ts";
 
-/** Owner decision cards and their answer deliveries are stored under DECISIONS_LOCK. */
+/**
+ * Owner decision cards and their answer deliveries are rows of supervisor.sqlite's `decisions` table (record = the
+ * OwnerDecision's JSON), with the next id's number in kv `decisions.next_seq`. DECISIONS_FILE is the retired json file a
+ * state dir is converted from once (store-import.ts).
+ */
 export const DECISIONS_FILE = "decisions.json";
-export const DECISIONS_LOCK = "decisions.lock.sqlite";
+const NEXT_SEQ = "decisions.next_seq";
 /** Closed decisions are dropped this long after they closed; `dori decision list --all` shows the last DECISION_LIST_CLOSED_MS. */
 export const DECISION_KEEP_CLOSED_MS = 30 * 24 * 60 * 60_000;
 export const DECISION_LIST_CLOSED_MS = 7 * 24 * 60 * 60_000;
@@ -115,7 +119,7 @@ export type ReviewCapDecision = { readonly jobId: string; readonly repo: string;
 export type DecisionTarget = { readonly lane: string; readonly runner: string; readonly generation: number; readonly openedAt?: string };
 
 /**
- * Where a revision's lane message stands, as decisions.json records it: `intended` (recorded, the lane message may not
+ * Where a revision's lane message stands, as the decision records it: `intended` (recorded, the lane message may not
  * be queued yet), `queued` (the lane message `decision-d<ID>-r<n>` exists), `acked` (the lane confirmed it), `superseded`
  * (a newer revision or a close replaced it), `cancelled` (a withdrawal before anything reached the lane: nothing to send),
  * `undelivered` (its lane session is gone or its queue entry was lost; the lead takes the answer over).
@@ -158,43 +162,91 @@ const warnOnce = (line: string): void => {
   console.error(line);
 };
 
-/** A decision entry that is not an object is dropped, named in one DECISIONS_ENTRY_DROPPED line, instead of failing the whole file. */
-const parseFile = (path: string, text: string): DecisionsFile => {
-  const value = JSON.parse(text) as Partial<DecisionsFile>;
-  if (typeof value !== "object" || value === null || !Array.isArray(value.decisions) || typeof value.nextSeq !== "number") throw new Error("decisions.json is malformed");
-  const entries = value.decisions as readonly unknown[];
-  const dropped = entries.flatMap((d, i) => (typeof d === "object" && d !== null && !Array.isArray(d) ? [] : [i]));
-  if (dropped.length) warnOnce(`DECISIONS_ENTRY_DROPPED ${path}: entries ${dropped.join(", ")} are not objects and are ignored`);
-  const decisions = entries.filter((_, i) => !dropped.includes(i)) as OwnerDecision[];
-  // Retired credential requests must not resume or block ordinary owner decisions.
-  return { nextSeq: value.nextSeq, decisions: decisions.filter((d) => !("secretRequest" in d) && !d.sourceRef?.startsWith("secret:")) };
+const record = (text: string): OwnerDecision | undefined => {
+  try {
+    const value = JSON.parse(text) as unknown;
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value as OwnerDecision : undefined;
+  } catch { return undefined; }
 };
 
 /**
- * decisions.json as it is now, for readers (status, inbox, list). No file reads as no decisions; a file that cannot be read
- * or parsed also reads as none, but is named in one DECISIONS_UNREADABLE line per path and error (writers refuse it).
+ * Every decision row by seq (the order they were opened) and the next seq. A row whose record is not a JSON object is
+ * dropped, named in one DECISIONS_ROW_DROPPED line, instead of failing the whole table; it is left in place.
+ */
+export const readDecisionRows = (db: Database): DecisionsFile => {
+  const rows = db.query("SELECT id, record FROM decisions ORDER BY seq").all() as { id: string; record: string }[];
+  const decisions = rows.flatMap((row) => {
+    const d = record(row.record);
+    if (!d) warnOnce(`DECISIONS_ROW_DROPPED ${db.filename}: decision ${row.id} is not a JSON object and is ignored`);
+    return d ? [d] : [];
+  });
+  const next = db.query("SELECT value FROM kv WHERE key = ?").get(NEXT_SEQ) as { value: string } | null;
+  return { nextSeq: next ? Number(next.value) : EMPTY.nextSeq, decisions };
+};
+
+/** Retired credential requests must not resume or block ordinary owner decisions. */
+const current = (file: DecisionsFile): DecisionsFile =>
+  ({ ...file, decisions: file.decisions.filter((d) => !("secretRequest" in d) && !d.sourceRef?.startsWith("secret:")) });
+
+const putRow = (db: Database, d: OwnerDecision): void => {
+  db.query("INSERT OR REPLACE INTO decisions (id, seq, state, lane, record) VALUES (?, ?, ?, ?, ?)")
+    .run(d.id, Number(d.id.slice(1)), d.state, d.lane ?? null, JSON.stringify(d));
+};
+
+const putNextSeq = (db: Database, nextSeq: number): void => {
+  db.query("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)").run(NEXT_SEQ, String(nextSeq));
+};
+
+/** Writes every decision of `file` and its next seq (the one-time conversion, inside its transaction). */
+export const importDecisions = (db: Database, file: DecisionsFile): void => {
+  for (const d of file.decisions) putRow(db, d);
+  putNextSeq(db, file.nextSeq);
+};
+
+/**
+ * The decisions as they are now, for readers (status, inbox, list). No database or table reads as no decisions; a database
+ * that cannot be read also reads as none, but is named in one DECISIONS_UNREADABLE line per path and error.
  */
 export const readDecisions = (stateDir: string): DecisionsFile => {
-  const path = join(stateDir, DECISIONS_FILE);
-  try { return parseFile(path, readFileSync(path, "utf8")); } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return EMPTY;
+  const path = join(stateDir, SQLITE_FILE);
+  if (!existsSync(path)) return EMPTY;
+  try {
+    const db = openStoreReader(stateDir);
+    try {
+      if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'decisions'").get()) return EMPTY;
+      return current(readDecisionRows(db));
+    } finally { db.close(); }
+  } catch (e) {
     warnOnce(`DECISIONS_UNREADABLE ${path}: ${e instanceof Error ? e.message : String(e)}; reading as no decisions until it is fixed`);
     return EMPTY;
   }
 };
 
+type DecisionsUpdate<T> = (file: DecisionsFile) => { readonly file?: DecisionsFile; readonly result: T };
+
 /**
- * Reads decisions.json under DECISIONS_LOCK, lets `act` change it, and writes it back when it changed. A malformed file
- * throws instead of being overwritten.
+ * Reads the decisions in one IMMEDIATE transaction on `db`, lets `act` change them, and writes back only the rows that
+ * changed (and the next seq when it changed). Other stores on the same connection may write inside `act`: they commit
+ * or roll back with the decisions.
  */
-export const updateDecisions = <T>(stateDir: string, act: (file: DecisionsFile) => { readonly file?: DecisionsFile; readonly result: T }): T =>
-  withStateLockSync(join(stateDir, DECISIONS_LOCK), () => {
-    const path = join(stateDir, DECISIONS_FILE);
-    const file = existsSync(path) ? parseFile(path, readFileSync(path, "utf8")) : EMPTY;
+export const updateDecisionsIn = <T>(db: Database, act: DecisionsUpdate<T>): T =>
+  immediate(db, () => {
+    const file = current(readDecisionRows(db));
     const { file: next, result } = act(file);
-    if (next && next !== file) saveJsonFile(path, next);
+    if (!next || next === file) return result;
+    const before = new Map(file.decisions.map((d) => [d.id, JSON.stringify(d)]));
+    const kept = new Set(next.decisions.map((d) => d.id));
+    for (const d of next.decisions) if (before.get(d.id) !== JSON.stringify(d)) putRow(db, d);
+    for (const id of before.keys()) if (!kept.has(id)) db.query("DELETE FROM decisions WHERE id = ?").run(id);
+    if (next.nextSeq !== file.nextSeq) putNextSeq(db, next.nextSeq);
     return result;
   });
+
+/** updateDecisionsIn on a connection of its own to `stateDir`'s store. */
+export const updateDecisions = <T>(stateDir: string, act: DecisionsUpdate<T>): T => {
+  const db = openStateDb(stateDir);
+  try { return updateDecisionsIn(db, act); } finally { db.close(); }
+};
 
 export const patchOne = (stateDir: string, id: string, patch: (d: OwnerDecision) => OwnerDecision | undefined): OwnerDecision | undefined =>
   updateDecisions(stateDir, (file) => {

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { run, RUN_KILL_GRACE_MS, type Ran, type Runner } from "../src/run.ts";
 import { checkSignal } from "../src/signals.ts";
+import { openStateDb } from "../src/store.ts";
 import { unreportedCorruptWaits, Waits } from "../src/waits.ts";
 import { fakeClock, withState } from "./fakes.ts";
 
@@ -131,9 +132,15 @@ test("ordinary unmet signals reset rather than increment operational failures", 
   expect(waits.list()[0]?.failures).toBeUndefined();
 });
 
+/** A waits row whose record does not decode. */
+const seedBrokenWait = (dir: string): void => {
+  const db = openStateDb(dir);
+  try { db.query("INSERT INTO waits (id, key, pos, record) VALUES ('broken-1', 'broken', 0, '{broken')").run(); } finally { db.close(); }
+};
+
 test("CLI quarantine is reported once by a reconstructed waits store", async () => {
   const dir = state();
-  writeFileSync(join(dir, "waits.json"), "{broken");
+  seedBrokenWait(dir);
   const child = Bun.spawn([process.execPath, fileURLToPath(new URL("../src/cli.ts", import.meta.url)), "wait", "--list"], {
     env: { ...process.env, DORI_STATE_DIR: dir, DORI_CONFIG: join(dir, "missing.json") },
     stdout: "pipe", stderr: "pipe",
@@ -144,12 +151,13 @@ test("CLI quarantine is reported once by a reconstructed waits store", async () 
   await new Waits(dir).tick(() => 0, run, (id, line) => { events.push({ id, line }); });
   await new Waits(dir).tick(() => 0, run, (id, line) => { events.push({ id, line }); });
   expect(events).toHaveLength(1);
+  expect(events[0]?.id).toBe("waits-corrupt:broken-1");
   expect(events[0]?.line.split(" ")[0]).toBe("WAITS_CORRUPT");
 });
 
 test("a failed corruption emit is retried after store reconstruction", async () => {
   const dir = state();
-  writeFileSync(join(dir, "waits.json"), "{broken");
+  seedBrokenWait(dir);
   const waits = new Waits(dir);
   waits.list();
   const ids: string[] = [];
@@ -162,7 +170,7 @@ test("a failed corruption emit is retried after store reconstruction", async () 
 test("quarantine discovery persists until successful reporting and also runs on the first sweep", async () => {
   const dir = state();
   expect(unreportedCorruptWaits(join(dir, "missing"))).toEqual([]);
-  writeFileSync(join(dir, "waits.json"), "{broken");
+  writeFileSync(join(dir, "waits.json.corrupt-1-legacy"), "{broken");
   const events: string[] = [];
   await new Waits(dir).tick(() => 0, run, (id) => { events.push(id); throw new Error("offline"); });
   const pending = unreportedCorruptWaits(dir);

@@ -73,12 +73,12 @@ test.each(STORES)("%s store preserves receipts across reopen and SQLite export/i
   cleanups.push(() => reopened.close());
   expect(reopened.pending()[0]).toEqual(row);
   expect(Object.keys(row.fileReceipt!)).toEqual(["run", "revision", "sha256"]);
-  const db = new Database(":memory:");
+  const exported = new SqliteStore(join(stateDir(), SQLITE_FILE), { create: true }), db = exported.database;
   try {
     putReportRows(db, reopened.list());
     expect(readReportRows(db)).toEqual([row]);
     expect((db.query("SELECT file_receipt FROM lane_reports").get() as { file_receipt: string }).file_receipt).toBe(JSON.stringify(fileReceipt));
-  } finally { db.close(); }
+  } finally { exported.close(); }
 });
 
 test("pre-feature SQLite report layouts gain a nullable receipt column and preserve legacy rows", () => {

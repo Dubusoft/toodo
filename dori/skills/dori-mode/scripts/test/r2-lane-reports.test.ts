@@ -61,7 +61,9 @@ test("sqlite: a lane_reports table made before event_id existed still loads, and
   const dir = stateDir();
   new SqliteStore(join(dir, SQLITE_FILE), { create: true }).close();
   const db = new Database(join(dir, SQLITE_FILE));
-  db.exec(`CREATE TABLE lane_reports (id TEXT PRIMARY KEY, lane TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL,
+  // A version 9 store whose lane_reports was made on first use before event_id existed.
+  db.exec(`DROP TABLE lane_reports; UPDATE meta SET value = '9' WHERE key = 'schema_version';
+    CREATE TABLE lane_reports (id TEXT PRIMARY KEY, lane TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL,
     text TEXT NOT NULL, evidence TEXT, at INTEGER NOT NULL, consumed_at INTEGER, route TEXT, UNIQUE (lane, seq))`);
   db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, at, consumed_at, route) VALUES ('a:0:1', 'a', 0, 1, 'progress', 'old', ?, ?, 'thread')").run(T0, T0 + 1);
   db.close();

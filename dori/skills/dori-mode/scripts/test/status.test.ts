@@ -11,6 +11,9 @@ import type { Ran } from "../src/run.ts";
 import { resolveEventPolicy } from "../src/event-policy.ts";
 import { SqliteLaneReports } from "../src/lane-report-store.ts";
 import { convertJsonStore } from "../src/store-import.ts";
+import { importDecisions, type OwnerDecision } from "../src/decision-store.ts";
+import { openStateDb } from "../src/store.ts";
+import { importWaits } from "../src/waits.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
 import { healthPath } from "../src/runner/health.ts";
 import { displayTime } from "../src/display-time.ts";
@@ -110,10 +113,11 @@ test("status lists hc-core and the supervisor, and never reads a herdr unit", as
 
 test("status shows services, pending waits, watched repos with poll time and failures, and the supervisor heartbeat", async () => {
   const f = await fixture();
-  writeFileSync(join(f.dir, "waits.json"), JSON.stringify([{ key: "ci-pr-7", until: "merged o/r#7", note: "n", deadline: NOW + 1 }]));
   writeFileSync(join(f.dir, "github-repos.json"), JSON.stringify(["o/r"]));
   writeFileSync(join(f.dir, "github-events.json"), JSON.stringify({ repos: { "o/r": { cache: {}, pulls: {}, issues: {} } }, failures: { "o/r": NOW - 20 * 60_000 }, polledAt: NOW - 2 * 60_000 }));
   convertJsonStore(f.dir, NOW, () => () => {});
+  const db = openStateDb(f.dir);
+  try { importWaits(db, [{ id: "w1", key: "ci-pr-7", until: "merged o/r#7", note: "n", cwd: f.dir, everyMs: 60_000, nextAt: NOW, deadline: NOW + 1 }]); } finally { db.close(); }
   writeGatewayStatus(f.dir, { pid: 1, at: NOW - 4_000 });
   const s = await collectStatus(f.deps);
   const text = renderStatus(s);
@@ -141,10 +145,13 @@ test("a stale or missing heartbeat is a problem: the supervisor stopped", async 
 
 test("status shows open owner decisions and answered decisions awaiting close", async () => {
   const f = await fixture();
-  writeFileSync(join(f.dir, "decisions.json"), JSON.stringify({ nextSeq: 3, decisions: [
-    { id: "d1", state: "open", blocking: true, task: 889, openedAt: NOW - 2 * 86_400_000 },
-    { id: "d2", state: "answered", blocking: false, lane: "alpha", openedAt: NOW - 60_000 },
-  ] }));
+  const db = openStateDb(f.dir);
+  try {
+    importDecisions(db, { nextSeq: 3, decisions: [
+      { id: "d1", state: "open", blocking: true, task: 889, openedAt: NOW - 2 * 86_400_000 },
+      { id: "d2", state: "answered", blocking: false, lane: "alpha", openedAt: NOW - 60_000 },
+    ] as unknown as OwnerDecision[] });
+  } finally { db.close(); }
   const s = await collectStatus(f.deps);
   expect(s.decisions).toEqual([
     { id: "d1", state: "open", blocking: true, task: 889, since: new Date(NOW - 2 * 86_400_000).toISOString() },
@@ -250,14 +257,14 @@ test("status --json carries each lane's latest report row", async () => {
   expect(JSON.parse(JSON.stringify(on))).toEqual(on);
 });
 
-test("status with no reports yet shows none and creates no table or file", async () => {
+test("status with no reports yet shows none and writes no row or file", async () => {
   const f = await fixture();
   await f.registry.write(lane("alpha"));
   const s = await collectStatus({ ...f.deps, config: { ...f.deps.config } });
   expect(s.lanes[0]).not.toHaveProperty("report");
   expect(await Bun.file(join(f.dir, "lane-reports.json")).exists()).toBe(false);
   const db = new Database(storePath(f.dir), { readonly: true });
-  try { expect(db.query("SELECT name FROM sqlite_master WHERE name = 'lane_reports'").all()).toEqual([]); } finally { db.close(); }
+  try { expect(db.query("SELECT count(*) AS n FROM lane_reports").get()).toEqual({ n: 0 }); } finally { db.close(); }
 });
 
 test("status shows per-kind event counts over 24h, the wakes each kind triggered and calls per wake", async () => {

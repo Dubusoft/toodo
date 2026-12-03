@@ -2,11 +2,18 @@ import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import { Database } from "bun:sqlite";
+import { DECISIONS_FILE, type DecisionsFile, importDecisions, type OwnerDecision, readDecisionRows } from "./decision-store.ts";
+import { isRecord } from "./durable-write.ts";
+import { importLaunchSlots, LAUNCH_SLOTS_FILE, type LaunchSlot, readLaunchSlotRows } from "./launch-admission.ts";
+import { importReviewJobs, readReviewJobRows, REVIEW_JOBS_FILE, type ReviewJobRecord } from "./review-jobs.ts";
+import { snapshotKey } from "./review-receipt.ts";
+import { decodeWait, importWaits, readWaitRows, WAITS_FILE, WaitError } from "./waits.ts";
 import { GITHUB_FILE, importGithub, retireGithubFile } from "./github-events.ts";
 import { acquireSupervisor } from "./supervise-loop.ts";
-import { JOURNAL_FIELDS, JOURNAL_FILE, jsonStorePending, PRE_SQLITE_FILE, RETIRED_TRACKING_FIELDS, SQLITE_FILE, SqliteStore, StoreError } from "./store.ts";
+import { immediate, JOURNAL_FIELDS, JOURNAL_FILE, jsonStorePending, openStateDb, PRE_SQLITE_FILE, RETIRED_TRACKING_FIELDS, SQLITE_FILE, SqliteStore, StoreError } from "./store.ts";
 import type { Journal } from "./supervise.ts";
-import { byAt, OPERATIONS_DDL, OPERATIONS_FILE, type Operation, putRows, readRows } from "./operations.ts";
+import { byAt, OPERATIONS_FILE, type Operation, putRows, readRows } from "./operations.ts";
 import { LANE_REPORTS_FILE, LANE_REPORTS_LOCK, type LaneReport, putReportRows, readReportRows, reportOrder } from "./lane-report-store.ts";
 import { LANE_MESSAGES_FILE, LANE_MESSAGES_LOCK, type LaneMessage, messageOrder, putMessageRows, readMessageRows } from "./lane-messages.ts";
 import { withStateLockSync } from "./state-lock.ts";
@@ -130,7 +137,7 @@ const convertLocked = (stateDir: string, now: number, lock: (stateDir: string) =
       // Operation rows move from operations.json into the database's operations table.
       const ops = readJsonRows(join(stateDir, OPERATIONS_FILE), (file: { ops: Record<string, Operation> }) => Object.values(file.ops), byAt);
       if (ops.length) {
-        store.transaction("full", () => { store.database.exec(OPERATIONS_DDL); putRows(store.database, ops); });
+        store.transaction("full", () => putRows(store.database, ops));
         if (!Bun.deepEquals(readRows(store.database), ops)) {
           throw new StoreError(`STORE_IMPORT_MISMATCH operations differ from ${OPERATIONS_FILE}; nothing imported`);
         }
@@ -172,3 +179,136 @@ const convertLocked = (stateDir: string, now: number, lock: (stateDir: string) =
  */
 export const convertJsonStore = (stateDir: string, now: number, lock: (stateDir: string) => () => void = acquireSupervisor): boolean =>
   jsonStorePending(stateDir) && withStateLockSync(join(stateDir, LANE_REPORTS_LOCK), () => withStateLockSync(join(stateDir, LANE_MESSAGES_LOCK), () => convertLocked(stateDir, now, lock)));
+
+const warned = new Set<string>();
+const warnOnce = (line: string): void => {
+  if (warned.has(line)) return;
+  warned.add(line);
+  console.error(line);
+};
+
+/** A parsed state file: the value its old reader returned, and how to write it into its table. */
+type Parsed = { readonly expected: unknown; readonly put: (db: Database) => void };
+
+/**
+ * One json state file that moved into a table of supervisor.sqlite: the lock its old writers held, its old reader's parse
+ * and validation (throws when the file does not parse), and the table's read function for the read-back check.
+ */
+type StateFile = {
+  readonly file: string;
+  readonly lock: (stateDir: string, act: () => boolean) => boolean;
+  /** The old reader's warning tag and what it continued with. */
+  readonly tag: string;
+  readonly empty: string;
+  readonly parse: (path: string, text: string) => Parsed;
+  readonly read: (db: Database) => unknown;
+};
+
+const fileLock = (name: string) => (stateDir: string, act: () => boolean): boolean => withStateLockSync(join(stateDir, name), act);
+
+/** waits.json's writers serialized on a plain IMMEDIATE transaction of waits-lock.sqlite. */
+const waitsLock = (stateDir: string, act: () => boolean): boolean => {
+  const db = new Database(join(stateDir, "waits-lock.sqlite"));
+  try {
+    db.exec("PRAGMA busy_timeout=5000; BEGIN IMMEDIATE");
+    return act();
+  } finally { db.close(); }
+};
+
+/** decisions.json as its reader returned it: entries that are not objects (named once) and retired credential requests dropped, by seq. */
+const parseDecisions = (path: string, text: string): DecisionsFile => {
+  const value = JSON.parse(text) as unknown;
+  if (!isRecord(value) || !Array.isArray(value.decisions) || typeof value.nextSeq !== "number") throw new Error("decisions.json is malformed");
+  const entries = value.decisions as readonly unknown[];
+  const dropped = entries.flatMap((d, i) => (isRecord(d) ? [] : [i]));
+  if (dropped.length) warnOnce(`DECISIONS_ENTRY_DROPPED ${path}: entries ${dropped.join(", ")} are not objects and are ignored`);
+  const decisions = (entries.filter(isRecord) as OwnerDecision[])
+    .filter((d) => !("secretRequest" in d) && !d.sourceRef?.startsWith("secret:"))
+    .sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
+  return { nextSeq: value.nextSeq, decisions };
+};
+
+const isJobsFile = (v: unknown): v is { readonly jobs: Record<string, ReviewJobRecord> } =>
+  isRecord(v) && isRecord(v.jobs) && Object.values(v.jobs).every((r) => isRecord(r) && isRecord(r.job) && isRecord(r.job.snapshot) && isRecord(r.execution));
+
+const isSlotsFile = (v: unknown): v is { readonly slots: LaunchSlot[] } =>
+  isRecord(v) && Array.isArray(v.slots) && v.slots.every((s) => isRecord(s) && typeof s.key === "string");
+
+const STATE_FILES: readonly StateFile[] = [
+  {
+    file: DECISIONS_FILE, lock: fileLock("decisions.lock.sqlite"), tag: "DECISIONS_UNREADABLE", empty: "no decisions until it is fixed",
+    parse: (path, text) => {
+      const file = parseDecisions(path, text);
+      return { expected: file, put: (db) => importDecisions(db, file) };
+    },
+    read: readDecisionRows,
+  },
+  {
+    file: WAITS_FILE, lock: waitsLock, tag: "WAITS_CORRUPT", empty: "no waits",
+    parse: (_path, text) => {
+      const raw: unknown = JSON.parse(text);
+      if (!Array.isArray(raw)) throw new WaitError("invalid wait list");
+      const waits = raw.map(decodeWait);
+      return { expected: waits, put: (db) => importWaits(db, waits) };
+    },
+    read: readWaitRows,
+  },
+  {
+    file: REVIEW_JOBS_FILE, lock: fileLock("review-jobs.lock.sqlite"), tag: "REVIEW_JOBS_CORRUPT", empty: "no review jobs; open PRs are reviewed again",
+    parse: (_path, text) => {
+      const value: unknown = JSON.parse(text);
+      if (!isJobsFile(value)) throw new Error("unexpected shape");
+      const jobs = Object.fromEntries(Object.entries(value.jobs).map(([id, r]) => [id, { ...r, key: snapshotKey(r.job.snapshot) }]));
+      return { expected: jobs, put: (db) => importReviewJobs(db, jobs) };
+    },
+    read: readReviewJobRows,
+  },
+  {
+    file: LAUNCH_SLOTS_FILE, lock: fileLock("launch-slots.lock.sqlite"), tag: "LAUNCH_SLOTS_CORRUPT", empty: "no launch slots",
+    parse: (_path, text) => {
+      const value: unknown = JSON.parse(text);
+      if (!isSlotsFile(value)) throw new Error("unexpected shape");
+      return { expected: value.slots, put: (db) => importLaunchSlots(db, value.slots) };
+    },
+    read: readLaunchSlotRows,
+  },
+];
+
+/**
+ * Imports one state file under its old lock in one IMMEDIATE transaction, refusing (rolled back, file kept) unless the
+ * table reads back equal to what the old reader returned, then retires the file. The kv marker `import.<file>` commits
+ * with the rows, so a crash before the retirement retires the file next time instead of importing it over newer rows.
+ * A file that does not parse is left as it is with its old reader's warning.
+ */
+const convertStateFile = (stateDir: string, path: string, spec: StateFile, now: number): boolean => {
+  let parsed: Parsed;
+  try { parsed = spec.parse(path, readFileSync(path, "utf8")); } catch (e) {
+    warnOnce(`${spec.tag} ${path} was not converted: ${e instanceof Error ? e.message : String(e)}; continuing with ${spec.empty}`);
+    return false;
+  }
+  const marker = `import.${spec.file}`;
+  const db = openStateDb(stateDir);
+  try {
+    immediate(db, () => {
+      if (db.query("SELECT 1 FROM kv WHERE key = ?").get(marker)) return;
+      parsed.put(db);
+      if (!Bun.deepEquals(spec.read(db), parsed.expected)) throw new StoreError(`STORE_IMPORT_MISMATCH ${spec.file} reads back differently from ${path}; nothing imported`);
+      db.query("INSERT INTO kv (key, value) VALUES (?, ?)").run(marker, String(now));
+    });
+  } finally { db.close(); }
+  retire(path);
+  fsyncPath(stateDir);
+  return true;
+};
+
+/**
+ * Moves decisions.json, waits.json, review-jobs.json and launch-slots.json into their supervisor.sqlite tables, once:
+ * each one present without a `<file>.pre-sqlite` beside it (convertStateFile). Returns the names converted by this call.
+ * Needs the journal converted first (convertJsonStore): it opens the store.
+ */
+export const convertStateFiles = (stateDir: string, now: number): string[] =>
+  STATE_FILES.filter((spec) => {
+    const path = join(stateDir, spec.file);
+    const pending = (): boolean => existsSync(path) && !existsSync(`${path}.pre-sqlite`);
+    return pending() && spec.lock(stateDir, () => pending() && convertStateFile(stateDir, path, spec, now));
+  }).map((spec) => spec.file);
