@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RelayHostForm } from "@/components/relay-host-form";
 import type { RemoteAccessView, RemoteOp } from "@/lib/remote-access";
+import { en } from "@/locales/en";
 import type { DesktopServerStatus } from "@/platform";
 
 const openUrl = vi.hoisted(() => vi.fn(() => Promise.resolve()));
@@ -31,6 +32,9 @@ vi.mock("@/platform", async (original) => {
     }),
   };
 });
+
+/** The English messages the form shows here, rendered without a language provider. */
+const t = en.settings.serverAccess;
 
 describe("RelayHostForm", () => {
   afterEach(() => {
@@ -87,6 +91,19 @@ describe("RelayHostForm", () => {
     expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
   });
 
+  it("leads with the toodo.dev sign-in in the mobile shell, above the relay link as the other way in", () => {
+    shell.kind = "capacitor";
+    render(<RelayHostForm />);
+
+    const signIn = screen.getByRole("button", { name: "Sign in with your toodo.dev account" });
+    const or = screen.getByText(t.relayHostOr);
+    const host = screen.getByLabelText("Relay link or host ID");
+    expect(screen.getByText(t.accountHint)).toBeInTheDocument();
+    expect(signIn.compareDocumentPosition(or)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(or.compareDocumentPosition(host)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "secondary");
+  });
+
   it("offers local linking as soon as the first-start server is running", async () => {
     vi.useFakeTimers();
     shell.kind = "tauri";
@@ -130,5 +147,8 @@ describe("RelayHostForm", () => {
 
     expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in with your toodo.dev account" })).toBeNull();
+    expect(screen.queryByText(t.accountHint)).toBeNull();
+    expect(screen.queryByText(t.relayHostOr)).toBeNull();
+    expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "primary");
   });
 });
