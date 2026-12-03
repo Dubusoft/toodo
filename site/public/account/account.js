@@ -176,6 +176,8 @@ function showSetup(remote) {
 async function newLink() {
   link = await api("/account/link-code", "POST");
   element("install-command").textContent = `curl -fsSL ${location.origin}/install.sh | bash -s -- --link ${link.linkCode}`;
+  // `irm | iex` passes no parameters, so the Windows command runs install.ps1 as a script block to hand it the code.
+  element("install-command-windows").textContent = `& ([scriptblock]::Create((irm ${location.origin}/install.ps1))) -Link ${link.linkCode}`;
   element("install-expiry").textContent = `The command works once, until ${new Date(link.expiresAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
   notice(refusal, Boolean(refusal));
 }
@@ -223,7 +225,30 @@ element("delete-account").addEventListener("click", () => {
     notice("Your account was deleted.");
   });
 });
+// The install command's system tabs; a Windows browser starts on the Windows one.
+const systemTabs = [...element("setup").querySelectorAll("[role=tab]")];
+function selectSystem(tab) {
+  for (const other of systemTabs) {
+    const on = other === tab;
+    other.setAttribute("aria-selected", String(on));
+    other.tabIndex = on ? 0 : -1;
+    element(other.getAttribute("aria-controls")).hidden = !on;
+  }
+}
+if (/Windows/.test(navigator.userAgent)) selectSystem(element("tab-windows"));
+element("setup").addEventListener("keydown", event => {
+  const index = systemTabs.indexOf(document.activeElement);
+  if (index < 0 || (event.key !== "ArrowRight" && event.key !== "ArrowLeft")) return;
+  const next = systemTabs[(index + (event.key === "ArrowRight" ? 1 : systemTabs.length - 1)) % systemTabs.length];
+  selectSystem(next);
+  next.focus();
+});
 element("setup").addEventListener("click", async event => {
+  const tab = event.target.closest("[role=tab]");
+  if (tab) {
+    selectSystem(tab);
+    return;
+  }
   const button = event.target.closest("[data-copy-target]");
   if (!button) return;
   const source = element(button.dataset.copyTarget);

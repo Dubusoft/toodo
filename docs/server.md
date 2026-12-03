@@ -177,19 +177,24 @@ On Linux a systemd user service stops when its user logs out unless lingering is
 ### Windows
 
 On Windows 10 1809 or later and Windows 11 (x64), `scripts/install.ps1` is the counterpart of
-`install.sh`, for Windows PowerShell 5.1 and PowerShell 7. Dori does not run on Windows yet,
-so the Windows install is the server alone:
+`install.sh`, for Windows PowerShell 5.1 and PowerShell 7. It installs Toodo with Dori, as
+on the other systems:
 
 ```powershell
-& ([scriptblock]::Create((irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1))) -ServerOnly
+irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
 ```
 
-`irm ... | iex` passes no parameters, so parameters need the script-block form. It takes
+`irm ... | iex` passes no parameters, so parameters need the script-block form, such as
+`& ([scriptblock]::Create((irm <same URL>))) -ServerOnly` for the server alone. It takes
 `-Version`, `-Link CODE`, `-FromFile ZIP` (a `toodo-vX.Y.Z-windows-x86_64.zip` with its
 `.sha256` beside it), and the `toodo init` options `-Listen`, `-Port`, `-DataDir`,
 `-ServerOnly` (`--no-dori`), `-NoService`, and `-NoMcp`. It never calls `exit`, so a
 failure does not close the window it runs in; it ends in an error instead.
-`https://toodo.dev/install.ps1` runs the script of the newest Toodo 2 release.
+`https://toodo.dev/install.ps1` runs the script of the newest Toodo 2 release; the Windows
+command of a toodo.dev account page is
+`& ([scriptblock]::Create((irm https://toodo.dev/install.ps1))) -Link CODE`. The release is
+not code-signed, so antivirus or Windows Defender SmartScreen may warn about `toodo.exe`.
+npx installs on Windows too (`npx @dubusoft/toodo init`).
 
 `toodo init` on Windows copies the release to `%LOCALAPPDATA%\Programs\toodo`, keeps
 `install.json` and `data-dir` in `%APPDATA%\toodo`, and keeps the data in
@@ -232,6 +237,11 @@ out. Setting Dori up needs git and:
   `toodo`, so the Dori lead and its lanes reach Toodo with no setup of their own;
 - runs the service with `DORI_BUN` and a `PATH` that has those tools, and the host starts
   the supervisor from `dori-src/`.
+
+On Windows (x64 only) `~` is `%USERPROFILE%`, the commands are `bun.exe`, `omo.exe`, and
+`dori.cmd`, and hc goes to `%LOCALAPPDATA%\Programs\herdr-core`. The lead and the lanes it
+opens on the same machine run in PowerShell hc terminals; Windows has no lane sandbox, so
+those lanes run without one and each launch says `SANDBOX_SKIPPED`.
 
 Dori talks to the server on `127.0.0.1:47616` with the tokens of the default data directory,
 so keep both. Sign in an AI account in Settings > Machines & accounts, then write to Dori

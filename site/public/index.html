@@ -250,6 +250,7 @@
           <div class="install-tabs" role="tablist" aria-label="Install method">
             <button type="button" role="tab" id="tab-npx" aria-controls="panel-npx" aria-selected="true">npx</button>
             <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="false" tabindex="-1">Install script</button>
+            <button type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows</button>
           </div>
           <div class="install-panel" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx">
             <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo@dev init</code></pre>
@@ -259,7 +260,11 @@
             <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://toodo.dev/install.sh | bash</code></pre>
             <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
-          <p class="install-meta">Linux (x86_64, aarch64) or macOS; Toodo does not run on Windows. npx needs Node.js 18 or later; the script needs only curl. Toodo 2 is on the dev channel until its release, so both install its newest build. Toodo runs as a systemd user service or a launchd agent. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
+          <div class="install-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" hidden>
+            <pre><code id="install-windows"><span class="p" aria-hidden="true">PS> </span>irm https://toodo.dev/install.ps1 | iex</code></pre>
+            <button class="copy" type="button" data-copy-target="install-windows" aria-label="Copy the Windows install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          </div>
+          <p class="install-meta">Linux (x86_64, aarch64), macOS, or Windows 10 1809 or later and Windows 11 (x64). npx needs Node.js 18 or later; the script needs only curl, and the Windows command runs in Windows PowerShell or PowerShell 7. Toodo 2 is on the dev channel until its release, so all three install its newest build. Toodo runs as a systemd user service, a launchd agent, or on Windows a task that starts when you sign in. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
         </div>
         <div class="hero-cta closing-cta rise">
           <a class="btn btn--primary" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Read the quickstart</a>
