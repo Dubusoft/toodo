@@ -18,7 +18,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::async_runtime::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_notification::NotificationExt;
 use tempfile::TempDir;
 
 pub use version::Version;
@@ -321,6 +322,32 @@ pub fn bundled_archive(resource_dir: &Path) -> Option<PathBuf> {
         })
 }
 
+/// The version in the file name of a bundled archive, `toodo-v<version>-<platform>.<ext>`.
+fn bundled_version(archive: &Path) -> Option<Version> {
+    let platform = platform().ok()?;
+    let suffix = format!("-{platform}.{}", archive_ext(platform));
+    archive
+        .file_name()?
+        .to_str()?
+        .strip_prefix("toodo-v")?
+        .strip_suffix(&suffix)
+        .and_then(Version::parse)
+}
+
+/// What the app does at startup about the server it bundles: install it when none is
+/// installed, update it when the installed one is older, else leave it alone. An install record
+/// without a readable version is left alone too: that server is broken, not missing.
+fn startup_mode(
+    bundled: &Version,
+    installed: Option<&Version>,
+    has_install_record: bool,
+) -> Option<Mode> {
+    match installed {
+        None => (!has_install_record).then_some(Mode::Install),
+        Some(installed) => (installed < bundled).then_some(Mode::Update),
+    }
+}
+
 /// The bundled archive, else the release of the app's own version: the app and the server it
 /// installs move together.
 fn source_for(app: &AppHandle) -> ServerSource {
@@ -510,30 +537,96 @@ pub struct ServerStatus {
     pub linger: Option<bool>,
 }
 
+/// Runs `ensure_server` for `mode` from the app's source, one install or update at a time, and
+/// logs the outcome.
 async fn install_or_update(
-    app: AppHandle,
-    state: State<'_, ServerState>,
+    app: &AppHandle,
+    state: &ServerState,
     mode: Mode,
-) -> Result<(), String> {
+) -> Result<Outcome, ServerError> {
     let Ok(_running) = state.running.try_lock() else {
-        return Err(ServerError::Busy.to_string());
+        return Err(ServerError::Busy);
     };
-    let source = source_for(&app);
+    let source = source_for(app);
     let host = System::new(&app.package_info().version.to_string());
     log::info!("server: {mode:?} from {source:?}");
-    let outcome =
-        tauri::async_runtime::spawn_blocking(move || ensure_server(&source, mode, &host))
-            .await
-            .map_err(|err| err.to_string())?;
-    match outcome {
+    let outcome = tauri::async_runtime::spawn_blocking(move || ensure_server(&source, mode, &host))
+        .await
+        .map_err(|err| io_error("the server install task failed", io::Error::other(err)))
+        .and_then(|outcome| outcome);
+    match &outcome {
         Ok(Outcome::Installed(version)) => log::info!("server: installed {version}"),
         Ok(Outcome::AlreadyCurrent(version)) => log::info!("server: {version} is current"),
-        Err(err) => {
-            log::warn!("server: {mode:?} failed: {err}");
-            return Err(err.to_string());
-        }
+        Err(err) => log::warn!("server: {mode:?} failed: {err}"),
     }
-    Ok(())
+    outcome
+}
+
+/// Installs the server the app bundles when none is installed, and updates it when the app
+/// bundles a newer one, without blocking the setup. Builds without a bundled archive do nothing.
+pub fn ensure_on_startup(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let Some(archive) = app
+            .path()
+            .resource_dir()
+            .ok()
+            .and_then(|dir| bundled_archive(&dir))
+        else {
+            log::info!("server: no bundled server, leaving the installed one alone");
+            return;
+        };
+        let Some(bundled) = bundled_version(&archive) else {
+            log::warn!("server: {} names no version", archive.display());
+            return;
+        };
+        let app_version = app.package_info().version.to_string();
+        let found = tauri::async_runtime::spawn_blocking(move || {
+            let installed = System::new(&app_version).installed_version();
+            let has_record = install_record().is_some_and(|record| record.is_file());
+            (installed, has_record)
+        })
+        .await;
+        let (installed, has_record) = match found {
+            Ok(found) => found,
+            Err(err) => {
+                log::warn!("server: could not look for the installed server: {err}");
+                return;
+            }
+        };
+        let Some(mode) = startup_mode(&bundled, installed.as_ref(), has_record) else {
+            match &installed {
+                Some(installed) => log::info!(
+                    "server: installed {installed} needs no change for the bundled {bundled}"
+                ),
+                None => log::warn!("server: install.json exists but its toodo reports no version; leaving it alone"),
+            }
+            return;
+        };
+        let state = app.state::<ServerState>();
+        match install_or_update(&app, &state, mode).await {
+            Ok(Outcome::Installed(version)) => {
+                notify(&app, format!("Toodo server {version} installed"));
+            }
+            Ok(Outcome::AlreadyCurrent(_)) => {}
+            Err(err) => {
+                let action = format!("{mode:?}").to_lowercase();
+                notify(&app, format!("Toodo server {action} failed: {err}"));
+            }
+        }
+    });
+}
+
+/// Shows a desktop notification, logging when it cannot be shown.
+fn notify(app: &AppHandle, body: String) {
+    if let Err(err) = app
+        .notification()
+        .builder()
+        .title("Toodo")
+        .body(body)
+        .show()
+    {
+        log::warn!("server: could not show the notification: {err}");
+    }
 }
 
 fn status() -> ServerStatus {
@@ -566,7 +659,10 @@ pub async fn server_install(
     app: tauri::AppHandle,
     state: tauri::State<'_, ServerState>,
 ) -> Result<(), String> {
-    install_or_update(app, state, Mode::Install).await
+    install_or_update(&app, &state, Mode::Install)
+        .await
+        .map(drop)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -581,7 +677,10 @@ pub async fn server_update(
     app: tauri::AppHandle,
     state: tauri::State<'_, ServerState>,
 ) -> Result<(), String> {
-    install_or_update(app, state, Mode::Update).await
+    install_or_update(&app, &state, Mode::Update)
+        .await
+        .map(drop)
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]
@@ -870,6 +969,37 @@ mod tests {
         let ours = server.join(format!("toodo-v2.1.0-{platform}.{}", archive_ext(platform)));
         fs::write(&ours, "").unwrap();
         assert_eq!(bundled_archive(dir.path()), Some(ours));
+    }
+
+    #[test]
+    fn bundled_version_is_read_from_the_archive_name() {
+        let platform = platform().unwrap();
+        let ext = archive_ext(platform);
+        let named = |name: String| bundled_version(Path::new(&name));
+        assert_eq!(
+            named(format!("toodo-v2.0.1-dev.396-{platform}.{ext}")),
+            Version::parse("2.0.1-dev.396")
+        );
+        assert_eq!(
+            named(format!("toodo-v2.1.0-{platform}.{ext}")),
+            Version::parse("2.1.0")
+        );
+        assert_eq!(named(format!("toodo-v2.1.0-windows-arm64.{ext}")), None);
+        assert_eq!(named(format!("toodo-vnext-{platform}.{ext}")), None);
+    }
+
+    #[test]
+    fn startup_installs_updates_or_leaves_the_server_alone() {
+        let v = |text: &str| Version::parse(text).unwrap();
+        let bundled = v("2.1.0");
+        let decide = |installed: Option<&str>, record| {
+            startup_mode(&bundled, installed.map(v).as_ref(), record)
+        };
+        assert_eq!(decide(None, false), Some(Mode::Install));
+        assert_eq!(decide(None, true), None);
+        assert_eq!(decide(Some("2.0.1-dev.396"), true), Some(Mode::Update));
+        assert_eq!(decide(Some("2.1.0"), true), None);
+        assert_eq!(decide(Some("2.2.0"), true), None);
     }
 
     /// Stages a real release asset from GitHub, with no install:

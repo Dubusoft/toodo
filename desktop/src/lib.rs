@@ -44,6 +44,7 @@ pub fn run() {
             setup_deep_links(app)?;
             tray::build(app)?;
             updater::check_on_startup(app.clone());
+            server::ensure_on_startup(app.clone());
             Ok(())
         })
         .on_window_event(|window, event| {
