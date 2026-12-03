@@ -219,7 +219,7 @@ urgent alerts, so no notification is shown until the app's own code opens the en
   `ToodoPushKey` Capacitor plugin: `get()` creates the key on first call and answers `{ publicKey }` only. The
   server rejects an `environment` for `fcm`, so registration sends `{ platform: "fcm", token, publicKey }`.
 
-Delivery uses the Firebase project `toodo-516214`. The `google-services.json` file is gitignored and is not committed;
+Delivery uses the Firebase project `project-b2bc1fd7-a0aa-4a3e-ae3`. The `google-services.json` file is gitignored and is not committed;
 CI writes it from the `GOOGLE_SERVICES_JSON` repository secret, while local builds copy it into
 `mobile/android/app/`. The gateway's `FCM_SERVICE_ACCOUNT_JSON` secret comes from this project's service account.
 
@@ -247,8 +247,8 @@ npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON  # project_id, client_email, pr
 ```
 
 A platform with any of its secrets missing answers `503 unavailable`. `GET https://push.toodo.dev/healthz` reports
-`apns` and `fcm` as `true` once each is configured. Neither the APNs key nor a Firebase project for Toodo exists yet,
-so both platforms are unavailable until those secrets are set.
+`apns` and `fcm` as `true` once each is configured. FCM is configured; the APNs key doesn't exist yet, so `apns`
+stays `false` and iOS delivery answers `503 unavailable` until its secrets are set.
 
 ## Server Configuration
 
