@@ -117,7 +117,7 @@ import {
   useUpdateChatChannel,
   useUpdateChatThread,
 } from "@/lib/queries";
-import { awaitsAnswer, taskChats, waitingThreads, type TaskChat, type TaskChats } from "@/lib/task-chats";
+import { awaitsAnswer, awaitsMerge, taskChats, waitingThreads, type TaskChat, type TaskChats } from "@/lib/task-chats";
 import { fill, useI18n, useMessages, type Locale } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
 import { cn } from "@/lib/utils";
@@ -1406,7 +1406,8 @@ function PlaceButton({
 function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boolean; onOpen: () => void }) {
   const m = useMessages();
   const { task, thread } = chat;
-  const status = thread?.lastMessage ?? (task.status === "in_review" ? m.chat.inReview : "");
+  const mergeAwaited = task.status === "in_review" && (thread === null || !awaitsAnswer(thread)) && awaitsMerge(task, Date.now() / 1000);
+  const status = thread?.lastMessage ?? (task.status === "in_review" && !mergeAwaited ? m.chat.inReview : "");
   return (
     <li>
       <PlaceButton
@@ -1424,6 +1425,7 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
             <span data-place-title className="min-w-0 truncate">
               {task.title}
             </span>
+            {mergeAwaited && <span className="shrink-0 text-xs font-normal text-muted-foreground">{m.chat.awaitingMerge}</span>}
           </span>
           {status !== "" && <span className="truncate text-xs font-normal text-muted-foreground">{status}</span>}
         </span>
@@ -2152,7 +2154,7 @@ function ChatPanel({
   // The tasks of every thread are loaded, finished ones too, so past chats are named by their task.
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
   const createThread = useCreateChatThread();
-  const listed = taskChats(tasks.data ?? [], allThreads.data ?? []);
+  const listed = taskChats(tasks.data ?? [], allThreads.data ?? [], Date.now() / 1000);
   const past = pastThreads(allThreads.data ?? [], tasks.data ?? []);
   const waiting = waitingThreads(allThreads.data ?? []);
   // A narrow panel shows either the channels or one conversation.
@@ -2422,7 +2424,7 @@ export function Chat({
   const channels = useChatChannels();
   const threads = useChatThreads({});
   const tasks = useTasks();
-  const unread = open ? 0 : totalUnread(channels.data ?? [], taskChats(tasks.data ?? [], threads.data ?? []));
+  const unread = open ? 0 : totalUnread(channels.data ?? [], taskChats(tasks.data ?? [], threads.data ?? [], Date.now() / 1000));
   const decisions = open ? 0 : waitingThreads(threads.data ?? []).length;
   const button = useRef<HTMLButtonElement>(null);
   // On a phone the button is hidden while the chat is open, so closing the chat focuses it once it shows again.
