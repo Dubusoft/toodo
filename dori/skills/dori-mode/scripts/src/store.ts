@@ -28,7 +28,7 @@ const holdsJson = (stateDir: string): boolean => JSON_STORE_FILES.some((file) =>
 const holdsSqlite = (stateDir: string): boolean => existsSync(join(stateDir, SQLITE_FILE)) || existsSync(join(stateDir, PRE_SQLITE_FILE));
 /** Whether `stateDir` still holds the retired json store and has not been converted. */
 export const jsonStorePending = (stateDir: string): boolean => !holdsSqlite(stateDir) && holdsJson(stateDir);
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 /** Every row belongs to the single lead today; per-lead rows arrive with Phase 3. */
 export const DEFAULT_LEAD = "dori";
 
@@ -106,6 +106,8 @@ CREATE TABLE IF NOT EXISTS lead_state (
  * 6: event lane metadata (`events.meta`) and when and in which session the lead took each delivery (event-trace.ts).
  * 7: decision obligations (`pending`, decision-obligations.ts).
  * 8: the head repository of each polled PR (`gh_prs.head_repo`), so a fork PR is never taken for a lane's own.
+ * 10: the state that was json files beside the store (decisions, waits, review_jobs, launch_slots, kv), and the operations,
+ *   lane_reports and lane_messages tables their modules used to create on first use (guarded: older databases may have them).
  */
 const MIGRATIONS: readonly (readonly [number, string | ((db: Database) => void)])[] = [[2, `
 CREATE TABLE IF NOT EXISTS event_tombstones (id TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
@@ -129,7 +131,82 @@ CREATE INDEX IF NOT EXISTS lead_wakes_at ON lead_wakes (at);
   [6, (db) => { addColumns(db, "events", ["meta TEXT"]); addColumns(db, "deliveries", ["taken_at INTEGER", "taken_session TEXT"]); }],
   [7, (db) => addColumns(db, "lead_state", ["pending TEXT"])],
   [8, (db) => addColumns(db, "gh_prs", ["head_repo TEXT"])],
-  [9, () => {}]]; // Version 9 only extended a retired table.
+  [9, () => {}], // Version 9 only extended a retired table.
+  [10, (db) => {
+    db.exec(V10);
+    addColumns(db, "lane_reports", ["event_id TEXT", "source TEXT", "file_receipt TEXT"]);
+    db.exec(`CREATE INDEX IF NOT EXISTS lane_reports_pending ON lane_reports (consumed_at, at);
+      CREATE INDEX IF NOT EXISTS lane_messages_open ON lane_messages (state, lane);
+      CREATE INDEX IF NOT EXISTS operations_open ON operations (state, lane);`);
+  }]];
+
+/** Migration 10's tables; `record` is the JSON of the stored object, `seq`/`pos`/`created_at` keep its list order. */
+const V10 = `
+CREATE TABLE IF NOT EXISTS decisions (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL, lane TEXT, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS waits (id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, pos INTEGER NOT NULL, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS review_jobs (job_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS launch_slots (key TEXT PRIMARY KEY, pos INTEGER NOT NULL, record TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS operations (
+  id TEXT PRIMARY KEY, lane TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, state TEXT NOT NULL, detail TEXT NOT NULL,
+  data TEXT, attempts INTEGER NOT NULL, at INTEGER NOT NULL, updated_at INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lane_reports (
+  id TEXT PRIMARY KEY, lane TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+  evidence TEXT, at INTEGER NOT NULL, consumed_at INTEGER, route TEXT, event_id TEXT, source TEXT, file_receipt TEXT, UNIQUE (lane, seq));
+CREATE TABLE IF NOT EXISTS lane_messages (id TEXT PRIMARY KEY, lane TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
+`;
+
+/** One IMMEDIATE transaction on the shared database, so a read-modify-write never interleaves with another writer's. */
+export const immediate = <T>(db: Database, act: () => T): T => db.transaction(act).immediate();
+
+/** The stored schema version (undefined before one is stored); refuses an unreadable or newer one with STORE_SCHEMA. */
+const storedVersion = (db: Database, path: string): number | undefined => {
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get()) return undefined;
+  const stored = (db.query("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string } | null)?.value;
+  if (stored === undefined) return undefined;
+  // A version that is not a positive integer would pass the check below as NaN and silently skip every migration.
+  if (!/^[1-9][0-9]*$/.test(stored)) throw new StoreError(`STORE_SCHEMA ${path}: unreadable version ${JSON.stringify(stored)}`);
+  const version = Number(stored);
+  if (version > SCHEMA_VERSION) throw new StoreError(`STORE_SCHEMA ${path}: version ${version}, this code reads ${SCHEMA_VERSION}`);
+  return version;
+};
+
+/**
+ * Brings `db` to SCHEMA_VERSION. Each migration commits on its own IMMEDIATE transaction that re-reads the version first,
+ * so two processes opening the same old database never apply one twice, and a failed step keeps the steps before it.
+ */
+const migrate = (db: Database, path: string): void => {
+  if (storedVersion(db, path) === SCHEMA_VERSION) return;
+  db.exec(SCHEMA);
+  for (const [to, ddl] of MIGRATIONS) {
+    immediate(db, () => {
+      if (to <= (storedVersion(db, path) ?? 1)) return;
+      if (typeof ddl === "string") db.exec(ddl); else ddl(db);
+      db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)").run(String(to));
+    });
+  }
+};
+
+/**
+ * The database at `path` on its own connection (busy_timeout 5000, synchronous FULL: a row may precede an effect), migrated
+ * to SCHEMA_VERSION. A missing file is STORE_MISSING, a newer version STORE_SCHEMA. The caller closes it.
+ */
+export const openStateDbFile = (path: string): Database => {
+  if (!existsSync(path)) throw new StoreError(`STORE_MISSING ${path}`);
+  const db = new Database(path, { strict: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("PRAGMA synchronous = FULL");
+    migrate(db, path);
+  } catch (e) {
+    db.close();
+    throw e;
+  }
+  return db;
+};
+
+/** supervisor.sqlite of `stateDir` (storeFile), opened by openStateDbFile. The caller closes it. */
+export const openStateDb = (stateDir: string): Database => openStateDbFile(storeFile(stateDir));
 
 /** Whether `table` has `column`: a read-only reader of a store the supervisor has not migrated yet must not name it. */
 export const hasColumn = (db: Database, table: string, column: string): boolean =>
@@ -189,16 +266,7 @@ export class SqliteStore implements JournalStore {
       this.db.exec("PRAGMA wal_autocheckpoint = 4000");
       const check = this.db.query("PRAGMA quick_check").get() as { quick_check?: string } | null;
       if (check?.quick_check !== "ok") throw new StoreError(`STORE_CORRUPT ${path}: ${check?.quick_check ?? "no result"}`);
-      this.db.exec(SCHEMA);
-      // A version that is not a positive integer would pass both checks below as NaN and silently skip every migration.
-      const stored = this.meta("schema_version") ?? "1";
-      if (!/^[1-9][0-9]*$/.test(stored)) throw new StoreError(`STORE_SCHEMA ${path}: unreadable version ${JSON.stringify(stored)}`);
-      const version = Number(stored);
-      if (version > SCHEMA_VERSION) throw new StoreError(`STORE_SCHEMA ${path}: version ${version}, this code reads ${SCHEMA_VERSION}`);
-      for (const [to, ddl] of MIGRATIONS) {
-        if (to > version) this.db.transaction(() => { if (typeof ddl === "string") this.db.exec(ddl); else ddl(this.db); this.setMeta("schema_version", String(to)); })();
-      }
-      if (this.meta("schema_version") === undefined) this.setMeta("schema_version", String(SCHEMA_VERSION));
+      migrate(this.db, path);
     } catch (e) {
       this.db.close();
       throw e;
@@ -430,7 +498,8 @@ export class SqliteStore implements JournalStore {
 
   counts(): Record<string, number> {
     const tables = ["events", "deliveries", "outbox", "lead_restarts", "lead_state",
-      "event_tombstones", "gh_repos", "gh_prs", "gh_issues", "gh_cache", "lead_wakes"];
+      "event_tombstones", "gh_repos", "gh_prs", "gh_issues", "gh_cache", "lead_wakes",
+      "decisions", "waits", "review_jobs", "launch_slots", "kv", "operations", "lane_reports", "lane_messages"];
     return Object.fromEntries(tables.map((table) => [table, (this.db.query(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n]));
   }
 
@@ -448,10 +517,20 @@ const wakeOf = (row: Row): Wake => ({
   ...(row.closed ? { closed: true as const } : {}), ...(num(row.calls) !== undefined ? { calls: Number(row.calls) } : {}),
 });
 
+/**
+ * A read-only connection to `stateDir`'s supervisor.sqlite that waits out a writer's lock like the store's own connections
+ * (busy_timeout 5000) instead of failing at once. The caller closes it.
+ */
+export const openStoreReader = (stateDir: string): Database => {
+  const db = new Database(join(stateDir, SQLITE_FILE), { readonly: true });
+  try { db.exec("PRAGMA busy_timeout = 5000"); } catch (e) { db.close(); throw e; }
+  return db;
+};
+
 /** Wakes since `since` from this state dir's store on disk, oldest first (read-only; [] when none or unreadable). */
 export const readWakes = (stateDir: string, since: number): Wake[] => {
   try {
-    const db = new Database(join(stateDir, SQLITE_FILE), { readonly: true });
+    const db = openStoreReader(stateDir);
     try { return (db.query("SELECT * FROM lead_wakes WHERE at >= ? ORDER BY seq").all(since) as Row[]).map(wakeOf); } finally { db.close(); }
   } catch (e) {
     if (!(e instanceof Error)) throw e;
@@ -508,7 +587,7 @@ export const openStore = (stateDir: string, now: () => number = Date.now): Journ
  */
 export const readStoreView = <T>(stateDir: string, view: { readonly sqlite: (db: Database) => T }): T | undefined => {
   try {
-    const db = new Database(join(stateDir, SQLITE_FILE), { readonly: true });
+    const db = openStoreReader(stateDir);
     try { return view.sqlite(db); } finally { db.close(); }
   } catch {
     return undefined;

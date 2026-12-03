@@ -1,23 +1,38 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { Database } from "bun:sqlite";
 import type { MachineCheck } from "./placement.ts";
 import { type Lane, statusOf } from "./registry.ts";
 import type { LaunchVerdict } from "./routing.ts";
-import { withStateLockSync } from "./state-lock.ts";
-import { saveJsonFile } from "./store.ts";
+import { immediate, openStateDb } from "./store.ts";
 
 /** A launch whose pane has not been observed stops occupying admission after ten minutes, whether or not its lane has a pane. */
 export const LAUNCH_SLOT_TTL_MS = 10 * 60_000;
 /** A launch approved before its pane has appeared in an observation. */
-export type LaunchSlot = { readonly key: string; readonly machine: string; readonly at: number };
+export type LaunchSlot = { readonly key: string; readonly machine: string; readonly at: number; readonly [field: string]: unknown };
 /** Lanes the pane cap still admits after observed panes and pending launches; Infinity while the cap is off. */
 export const admissionSlots = (cap: number, panes: number, pending: number): number =>
   cap <= 0 ? Infinity : Math.max(0, cap - panes - pending);
 
-const readSlots = (stateDir: string): LaunchSlot[] => {
-  const path = join(stateDir, "launch-slots.json");
-  return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as { slots: LaunchSlot[] }).slots : [];
+export const LAUNCH_SLOTS_FILE = "launch-slots.json";
+
+/** Read stored slots in admission order. */
+export const readLaunchSlotRows = (db: Database): LaunchSlot[] =>
+  (db.query("SELECT record FROM launch_slots ORDER BY pos").all() as { record: string }[])
+    .map(({ record }) => JSON.parse(record) as LaunchSlot);
+
+/** Replaces the stored slots with `slots`, each object kept as it is, in order; the caller owns the transaction (also the import of the retired json list). */
+export const importLaunchSlots = (db: Database, slots: readonly LaunchSlot[]): void => {
+  db.exec("DELETE FROM launch_slots");
+  const insert = db.query("INSERT INTO launch_slots (key, pos, record) VALUES (?, ?, ?)");
+  slots.forEach((slot, pos) => insert.run(slot.key, pos, JSON.stringify(slot)));
+};
+
+/** Runs `act` on the slot ledger in one IMMEDIATE transaction of `stateDir`'s store. */
+const withLedger = <T>(stateDir: string, act: (db: Database) => T): T => {
+  const db = openStateDb(stateDir);
+  try { return immediate(db, () => act(db)); } finally { db.close(); }
 };
 const readLane = (path: string): Lane | undefined => {
   try { return JSON.parse(readFileSync(path, "utf8")) as Lane; } catch (e) {
@@ -41,9 +56,8 @@ const openLaneKeys = (stateDir: string, machine: string): string[] => {
  * machine's open lanes and pending launches (by key, never `key` itself) must stay below it.
  */
 const inspect = (stateDir: string, check: MachineCheck, now: number, key?: string, claim = false) =>
-  withStateLockSync(join(stateDir, "launch-slots.lock.sqlite"), () => {
-    const path = join(stateDir, "launch-slots.json");
-    const before = readSlots(stateDir), panes = new Set(check.paneIds);
+  withLedger(stateDir, (db) => {
+    const before = readLaunchSlotRows(db), panes = new Set(check.paneIds);
     const slots = before.filter((slot) => {
       const lane = readLane(join(stateDir, "lanes", `${slot.key}.json`)) ?? readLane(join(stateDir, "lanes-archive", `${slot.key}.json`));
       if (lane && statusOf(lane) === "closed") return false;
@@ -64,7 +78,7 @@ const inspect = (stateDir: string, check: MachineCheck, now: number, key?: strin
       if (previous >= 0) slots.splice(previous, 1);
       slots.push({ key, machine: check.machine, at: now });
     }
-    if (JSON.stringify(before) !== JSON.stringify(slots)) saveJsonFile(path, { slots });
+    if (JSON.stringify(before) !== JSON.stringify(slots)) importLaunchSlots(db, slots);
     return { verdict, free, reservedKeys: pending.map((s) => s.key) };
   });
 
@@ -78,7 +92,7 @@ export const claimSlot = (stateDir: string, check: MachineCheck, key: string, no
 
 /** Releases a failed launch's claim under the same ledger lock. */
 export const releaseSlot = (stateDir: string, key: string): void =>
-  withStateLockSync(join(stateDir, "launch-slots.lock.sqlite"), () => {
-    const before = readSlots(stateDir), slots = before.filter((s) => s.key !== key);
-    if (slots.length !== before.length) saveJsonFile(join(stateDir, "launch-slots.json"), { slots });
+  withLedger(stateDir, (db) => {
+    const before = readLaunchSlotRows(db), slots = before.filter((s) => s.key !== key);
+    if (slots.length !== before.length) importLaunchSlots(db, slots);
   });

@@ -1,9 +1,8 @@
-import { join } from "node:path";
+import type { Database } from "bun:sqlite";
 
-import { isRecord, readJsonState } from "./durable-write.ts";
+import { isRecord } from "./durable-write.ts";
 import { receiptSnapshot, SNAPSHOT_IDENTITY_FIELDS, snapshotKey, type ReviewErrorCode, type ReviewJob, type ReviewReceipt, type ReviewSnapshot } from "./review-receipt.ts";
-import { saveJsonFile } from "./store.ts";
-import { withStateLockSync } from "./state-lock.ts";
+import { immediate, openStateDb } from "./store.ts";
 
 /**
  * Durable review job store (design 5.4 with the T1 changes). One record per issued {@link ReviewJob}, keyed by job id and
@@ -120,8 +119,8 @@ export class ReviewJobError extends Error {
   }
 }
 
+/** The retired JSON file of the store; only the one-time conversion of an old state dir reads it. */
 export const REVIEW_JOBS_FILE = "review-jobs.json";
-const REVIEW_JOBS_LOCK = "review-jobs.lock.sqlite";
 
 /** States in which a job holds its snapshot: a new job for the same key is not started. */
 const LIVE_STATES: ReadonlySet<ReviewExecutionState> = new Set(["queued", "running", "completed"]);
@@ -138,28 +137,53 @@ const matches = (r: ReviewJobRecord, f: ReviewJobFilter): boolean =>
   (f.states === undefined || f.states.includes(r.execution.state));
 
 /** Oldest first, then by job id. */
-const byCreated = (a: ReviewJobRecord, b: ReviewJobRecord): number =>
+export const byCreated = (a: ReviewJobRecord, b: ReviewJobRecord): number =>
   a.job.createdAt - b.job.createdAt || (a.job.jobId < b.job.jobId ? -1 : a.job.jobId > b.job.jobId ? 1 : 0);
 
-type JobsFile = { readonly jobs: Record<string, ReviewJobRecord> };
-const isJobsFile = (v: unknown): v is JobsFile =>
-  isRecord(v) && isRecord(v.jobs) && Object.values(v.jobs).every((r) => isRecord(r) && isRecord(r.job) && isRecord(r.job.snapshot) && isRecord(r.execution));
+/** Inserts or replaces `records` in the review_jobs table; the caller owns the transaction. */
+const upsert = (db: Database, records: Iterable<ReviewJobRecord>): void => {
+  const stmt = db.query(
+    `INSERT INTO review_jobs (job_id, created_at, state, record) VALUES (?, ?, ?, ?)
+     ON CONFLICT(job_id) DO UPDATE SET created_at = excluded.created_at, state = excluded.state, record = excluded.record`,
+  );
+  for (const r of records) stmt.run(r.job.jobId, r.job.createdAt, r.execution.state, JSON.stringify(r));
+};
 
-/** `review-jobs.json`: rewritten whole under its own state lock; every mutation is one locked read-modify-write. */
+/** Writes `jobs` into the review_jobs table (the one-time conversion of review-jobs.json); the caller owns the transaction. */
+export const importReviewJobs = (db: Database, jobs: Record<string, ReviewJobRecord>): void => upsert(db, Object.values(jobs));
+
+const warned = new Set<string>();
+
+/** A stored record, or why it is not one (not JSON, or not shaped like a job record). */
+const parseRecord = (text: string): ReviewJobRecord | string => {
+  try {
+    const r: unknown = JSON.parse(text);
+    return isRecord(r) && isRecord(r.job) && isRecord(r.job.snapshot) && isRecord(r.execution) ? r as ReviewJobRecord : "unexpected shape";
+  } catch (e) { return e instanceof Error ? e.message : String(e); }
+};
+
+/**
+ * The stored records by job id, oldest first, each `key` derived again from its snapshot so a record stored under an older key format matches.
+ * A row that is not a job record is left in the table but read as absent, named in one REVIEW_JOBS_CORRUPT line: a PR
+ * without a record is only reviewed again, while an error would stop every merge each tick.
+ */
+export const readReviewJobRows = (db: Database): Record<string, ReviewJobRecord> => {
+  const jobs: Record<string, ReviewJobRecord> = {};
+  for (const row of db.query("SELECT job_id, record FROM review_jobs ORDER BY created_at, job_id").all() as { job_id: string; record: string }[]) {
+    const r = parseRecord(row.record);
+    if (typeof r === "string") {
+      const line = `REVIEW_JOBS_CORRUPT ${db.filename}: job ${row.job_id} is not a review job record (${r}); ignoring it, its PR is reviewed again`;
+      if (!warned.has(line)) { warned.add(line); console.error(line); }
+      continue;
+    }
+    jobs[r.job.jobId] = { ...r, key: snapshotKey(r.job.snapshot) };
+  }
+  return jobs;
+};
+
+/** The review_jobs table of supervisor.sqlite; every mutation is one IMMEDIATE transaction on a connection opened for it. */
 export class ReviewJobs {
-  readonly path: string;
-  private readonly lock: string;
-  constructor(stateDir: string) {
-    this.path = join(stateDir, REVIEW_JOBS_FILE);
-    this.lock = join(stateDir, REVIEW_JOBS_LOCK);
-  }
-  /** The stored records, each `key` derived again from its snapshot so a record stored under an older key format matches. */
-  private read(locked = false): Record<string, ReviewJobRecord> {
-    // Corrupt-file policy: move it aside and start empty, not an error: a PR without a record is only reviewed again, while an error would stop every merge each tick.
-    const jobs = readJsonState(this.path, "REVIEW_JOBS", isJobsFile, "no review jobs; open PRs are reviewed again", locked ? undefined : this.lock)?.jobs ?? {};
-    for (const [id, r] of Object.entries(jobs)) jobs[id] = { ...r, key: snapshotKey(r.job.snapshot) };
-    return jobs;
-  }
+  constructor(private readonly stateDir: string) {}
   get(jobId: string): ReviewJobRecord | undefined { return this.read()[jobId]; }
   /** Every record of one snapshot key, oldest first. */
   byKey(key: string): ReviewJobRecord[] { return this.list().filter((r) => r.key === key); }
@@ -167,17 +191,22 @@ export class ReviewJobs {
     return Object.values(this.read()).filter((r) => matches(r, filter)).sort(byCreated);
   }
   /**
-   * Runs `act` with the current records under the lock. `act` calls `put` for each record it changes; the file is
-   * rewritten once, only when something changed. A throw in `act` writes nothing.
+   * Runs `act` with the current records in one IMMEDIATE transaction. `act` calls `put` for each record it changes; only
+   * those rows are upserted. A throw in `act` writes nothing.
    */
   transact<T>(act: (records: Readonly<Record<string, ReviewJobRecord>>, put: (r: ReviewJobRecord) => void) => T): T {
-    return withStateLockSync(this.lock, () => {
-      const jobs = this.read(true);
-      let dirty = false;
-      const result = act(jobs, (r) => { jobs[r.job.jobId] = r; dirty = true; });
-      if (dirty) saveJsonFile(this.path, { jobs });
+    return this.withDb((db) => immediate(db, () => {
+      const jobs = readReviewJobRows(db);
+      const put = new Map<string, ReviewJobRecord>();
+      const result = act(jobs, (r) => { jobs[r.job.jobId] = r; put.set(r.job.jobId, r); });
+      upsert(db, put.values());
       return result;
-    });
+    }));
+  }
+  private read(): Record<string, ReviewJobRecord> { return this.withDb(readReviewJobRows); }
+  private withDb<T>(use: (db: Database) => T): T {
+    const db = openStateDb(this.stateDir);
+    try { return use(db); } finally { db.close(); }
   }
 }
 

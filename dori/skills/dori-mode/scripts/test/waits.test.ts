@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { openStateDb } from "../src/store.ts";
 import { Waits, WAIT_CHECK_MS, WAIT_MAX_FAILURES } from "../src/waits.ts";
 import { run } from "../src/run.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
@@ -10,6 +11,11 @@ import { Supervisor } from "../src/supervise.ts";
 
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
+/** A waits row as stored, whatever its record holds. */
+const seedRow = (dir: string, id: string, record: string): void => {
+  const db = openStateDb(dir);
+  try { db.query("INSERT INTO waits (id, key, pos, record) VALUES (?, ?, 0, ?)").run(id, id, record); } finally { db.close(); }
+};
 const fixture = () => {
   const state = withState();
   cleanups.push(state.done);
@@ -180,17 +186,15 @@ test("a hung check is bounded and does not hold back a healthy completion", asyn
   expect(f.events.map((e) => e.line)).toEqual(["WAIT_DONE healthy tell owner"]);
 });
 
-test.each(["{not json", JSON.stringify({ not: "a list" }), JSON.stringify([{ id: 1 }])])("a corrupt waits.json is quarantined, reported once, and the store keeps working: %s", async (bad) => {
+test.each(["{not json", JSON.stringify(["a list"]), JSON.stringify({ id: 1 })])("a corrupt wait row is dropped, reported once, and the store keeps working: %s", async (bad) => {
   const f = fixture();
-  writeFileSync(join(f.state.dir, "waits.json"), bad);
+  seedRow(f.state.dir, "bad-1", bad);
   expect(f.waits.list()).toEqual([]);
-  const aside = readdirSync(f.state.dir).filter((n) => n.startsWith("waits.json.corrupt-"));
-  expect(aside).toHaveLength(1);
-  expect(readFileSync(join(f.state.dir, aside[0] ?? ""), "utf8")).toBe(bad);
   f.waits.register(f.input, f.clock.now());
   await f.waits.tick(f.clock.now, run, f.emit, async () => ({ signal: "", ok: false, detail: "pending" }));
   await f.waits.tick(f.clock.now, run, f.emit, async () => ({ signal: "", ok: false, detail: "pending" }));
-  expect(f.events.map((e) => e.line)).toEqual([`WAITS_CORRUPT waits.json did not parse and was moved to ${join(f.state.dir, aside[0] ?? "")}; every wait in it is dropped, register them again`]);
+  expect(f.events.map((e) => e.id)).toEqual(["waits-corrupt:bad-1"]);
+  expect(f.events[0]?.line).toStartWith("WAITS_CORRUPT wait bad-1 did not decode");
   expect(f.waits.list()).toHaveLength(1);
 });
 
@@ -258,9 +262,12 @@ test("a runner's WAIT_DONE settles with the wait's --on-success line", () => {
 test("a stored onSuccess outside the allowed values is corrupt state", () => {
   const f = fixture();
   const wait = f.waits.register(f.input, f.clock.now());
-  writeFileSync(join(f.state.dir, "waits.json"), JSON.stringify([{ ...wait, onSuccess: "loud" }]));
+  f.waits.cancel(wait.key);
+  seedRow(f.state.dir, wait.id, JSON.stringify({ ...wait, onSuccess: "loud" }));
   expect(f.waits.list()).toEqual([]);
-  expect(readdirSync(f.state.dir).some((n) => n.startsWith("waits.json.corrupt-"))).toBe(true);
+  const reported: string[] = [];
+  f.waits.reportCorruptWaits((id) => { reported.push(id); });
+  expect(reported).toEqual([`waits-corrupt:${wait.id}`]);
 });
 
 test("a wait's event carries its key as the lane meta", async () => {

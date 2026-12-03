@@ -1,8 +1,6 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 
-import { SQLITE_FILE, StoreError, storeFile } from "./store.ts";
+import { openStateDbFile, storeFile } from "./store.ts";
 
 /**
  * Messages the supervisor owes a lane (design 4.5): each has an ID the lane confirms with `dori report ack <id>`.
@@ -51,6 +49,8 @@ export interface LaneMessageStore {
   put(message: LaneMessage): void;
   list(filter?: { readonly lane?: string; readonly states?: readonly LaneMessageState[] }): LaneMessage[];
   close(): void;
+  /** The supervisor.sqlite connection it writes through, so a caller can write another table in the same transaction. */
+  readonly database?: Database;
 }
 
 /** The retired json store's lane messages, converted once into the `lane_messages` table (store-import.ts). */
@@ -63,37 +63,23 @@ export const messageOrder = (a: LaneMessage, b: LaneMessage): number => a.at - b
 const matches = (m: LaneMessage, filter: { readonly lane?: string; readonly states?: readonly LaneMessageState[] }): boolean =>
   (filter.lane === undefined || m.lane === filter.lane) && (filter.states === undefined || filter.states.includes(m.state));
 
-/** Created on first use like the operations table, not by a schema migration. */
-const DDL = `CREATE TABLE IF NOT EXISTS lane_messages (id TEXT PRIMARY KEY, lane TEXT NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS lane_messages_open ON lane_messages (state, lane);`;
-
 /** Every message in `db`'s lane_messages table, in list() order; no table reads as no messages (the json conversion's read-back). */
 export const readMessageRows = (db: Database): LaneMessage[] =>
   db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lane_messages'").get()
     ? (db.query("SELECT body FROM lane_messages ORDER BY at, id").all() as { body: string }[]).map((row) => JSON.parse(row.body) as LaneMessage)
     : [];
 
-/** Inserts `messages` as they are (state and times kept), for the json conversion; an id already there throws. */
+/** Inserts `messages` as they are (state and times kept) into a migrated store, for the json conversion; an id already there throws. */
 export const putMessageRows = (db: Database, messages: readonly LaneMessage[]): void => {
-  db.exec(DDL);
   const insert = db.query("INSERT INTO lane_messages (id, lane, state, at, body) VALUES (?, ?, ?, ?, ?)");
   for (const m of messages) insert.run(m.id, m.lane, m.state, m.at, JSON.stringify(m));
 };
 
+/** The `lane_messages` table of supervisor.sqlite (store migration 10), on its own connection. */
 export class SqliteLaneMessages implements LaneMessageStore {
+  readonly database: Database;
   private readonly db: Database;
-  constructor(path: string) {
-    if (!existsSync(path)) throw new StoreError(`STORE_MISSING ${path}; lane messages live in the sqlite store`);
-    this.db = new Database(path, { strict: true });
-    try {
-      this.db.exec("PRAGMA busy_timeout = 5000");
-      this.db.exec("PRAGMA synchronous = FULL");
-      this.db.exec(DDL);
-    } catch (e) {
-      this.db.close();
-      throw e;
-    }
-  }
+  constructor(path: string) { this.db = this.database = openStateDbFile(path); }
   get(id: string): LaneMessage | undefined {
     const row = this.db.query("SELECT body FROM lane_messages WHERE id = ?").get(id) as { body: string } | null;
     return row ? (JSON.parse(row.body) as LaneMessage) : undefined;

@@ -4,7 +4,7 @@ import { Database } from "bun:sqlite";
 
 import { redactSecrets } from "./redact.ts";
 import type { Lane } from "./registry.ts";
-import { RETENTION, SQLITE_FILE, StoreError, storeFile } from "./store.ts";
+import { immediate, openStateDbFile, RETENTION, SQLITE_FILE, storeFile } from "./store.ts";
 import type { ReportKind } from "./runner/report-kinds.ts";
 import type { LaneFileReceipt } from "./runner/protocol.ts";
 
@@ -73,21 +73,6 @@ const withId = (report: NewReport, seq: number): LaneReport => ({
   ...(report.fileReceipt ? { fileReceipt: report.fileReceipt } : {}),
 });
 
-/** Created on first use like the lane_messages table, not by a schema migration. */
-const DDL = `CREATE TABLE IF NOT EXISTS lane_reports (
-  id TEXT PRIMARY KEY, lane TEXT NOT NULL, generation INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
-  evidence TEXT, at INTEGER NOT NULL, consumed_at INTEGER, route TEXT, event_id TEXT, source TEXT, UNIQUE (lane, seq));
-CREATE INDEX IF NOT EXISTS lane_reports_pending ON lane_reports (consumed_at, at);`;
-
-/** Creates the table, and adds event_id and source to a table made before they existed (older rows read them as unset). */
-const ensureSchema = (db: Database): void => {
-  db.exec(DDL);
-  const columns = db.query("PRAGMA table_info(lane_reports)").all() as { name: string }[];
-  if (!columns.some((c) => c.name === "event_id")) db.exec("ALTER TABLE lane_reports ADD COLUMN event_id TEXT");
-  if (!columns.some((c) => c.name === "source")) db.exec("ALTER TABLE lane_reports ADD COLUMN source TEXT");
-  if (!columns.some((c) => c.name === "file_receipt")) db.exec("ALTER TABLE lane_reports ADD COLUMN file_receipt TEXT");
-};
-
 type Row = { id: string; lane: string; generation: number; seq: number; kind: string; text: string; evidence: string | null; at: number; consumed_at: number | null; route: string | null; event_id?: string | null; source?: string | null; file_receipt?: string | null };
 const reportOf = (row: Row): LaneReport => ({
   id: row.id, lane: row.lane, generation: row.generation, seq: row.seq, kind: row.kind as ReportKind, text: row.text,
@@ -104,31 +89,19 @@ export const readReportRows = (db: Database): LaneReport[] =>
     ? (db.query("SELECT * FROM lane_reports ORDER BY at, lane, seq").all() as Row[]).map(reportOf)
     : [];
 
-/** Inserts `rows` with every column kept (id, seq, consumed_at, route), for the json conversion; an id already there throws. */
+/** Inserts `rows` with every column kept (id, seq, consumed_at, route) into a migrated store, for the json conversion; an id already there throws. */
 export const putReportRows = (db: Database, rows: readonly LaneReport[]): void => {
-  ensureSchema(db);
   const insert = db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, evidence, at, consumed_at, route, event_id, source, file_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   for (const r of rows) insert.run(r.id, r.lane, r.generation, r.seq, r.kind, r.text, r.evidence ?? null, r.at, r.consumedAt ?? null, r.route ?? null, r.eventId ?? null, r.source ?? null, r.fileReceipt ? JSON.stringify(r.fileReceipt) : null);
 };
 
-/** The `lane_reports` table of supervisor.sqlite, on its own connection (WAL: the supervisor's connection keeps writing). */
+/** The `lane_reports` table of supervisor.sqlite (store migration 10), on its own connection (WAL: the supervisor's connection keeps writing). */
 export class SqliteLaneReports implements LaneReportStore {
   private readonly db: Database;
-  constructor(path: string) {
-    if (!existsSync(path)) throw new StoreError(`STORE_MISSING ${path}; lane reports live in the sqlite store`);
-    this.db = new Database(path, { strict: true });
-    try {
-      this.db.exec("PRAGMA busy_timeout = 5000");
-      this.db.exec("PRAGMA synchronous = FULL");
-      ensureSchema(this.db);
-    } catch (e) {
-      this.db.close();
-      throw e;
-    }
-  }
+  constructor(path: string) { this.db = openStateDbFile(path); }
   append(report: NewReport): LaneReport {
     // IMMEDIATE: two lanes (or two reports of one lane) never read the same max seq.
-    return this.db.transaction(() => {
+    return immediate(this.db, () => {
       if (report.source) {
         const known = this.db.query("SELECT * FROM lane_reports WHERE source = ?").get(report.source) as Row | null;
         if (known) return reportOf(known);
@@ -138,7 +111,7 @@ export class SqliteLaneReports implements LaneReportStore {
       this.db.query("INSERT INTO lane_reports (id, lane, generation, seq, kind, text, evidence, at, source, file_receipt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(row.id, row.lane, row.generation, row.seq, row.kind, row.text, row.evidence ?? null, row.at, row.source ?? null, row.fileReceipt ? JSON.stringify(row.fileReceipt) : null);
       return row;
-    }).immediate();
+    });
   }
   pending(): LaneReport[] {
     return (this.db.query("SELECT * FROM lane_reports WHERE consumed_at IS NULL ORDER BY at, lane, seq").all() as Row[]).map(reportOf);

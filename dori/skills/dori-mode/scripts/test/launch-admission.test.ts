@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -7,13 +7,14 @@ import { Worker } from "node:worker_threads";
 import { type ToodoTask, LAUNCH_ACTION } from "../src/autopilot.ts";
 import { judgeCandidates, liveJudgeDeps } from "../src/autopilot-cli.ts";
 import { defaultConfig } from "../src/config.ts";
-import { admissionSlots, claimSlot, LAUNCH_SLOT_TTL_MS, type LaunchSlot, precheckSlots } from "../src/launch-admission.ts";
+import { admissionSlots, claimSlot, importLaunchSlots, LAUNCH_SLOT_TTL_MS, type LaunchSlot, precheckSlots, readLaunchSlotRows } from "../src/launch-admission.ts";
 import type { LaunchInput } from "../src/launch.ts";
 import { admitLaunch, hostSummary, placeLaunch } from "../src/launch-service.ts";
 import { SqliteOperations, plan } from "../src/operations.ts";
 import { checkMachine, type MachineCheck, verdictLine } from "../src/placement.ts";
 import type { Lane } from "../src/registry.ts";
 import { launchQueue } from "../src/routing.ts";
+import { openStateDb } from "../src/store.ts";
 import { depsFor, fakeClock, newWorld, withState, storePath } from "./fakes.ts";
 import { enrollRunners } from "./runner-guard-world.ts";
 
@@ -21,8 +22,8 @@ const T0 = Date.parse("2026-11-14T12:00:00Z");
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 const slots = (stateDir: string): LaunchSlot[] => {
-  const path = join(stateDir, "launch-slots.json");
-  return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).slots : [];
+  const db = openStateDb(stateDir);
+  try { return readLaunchSlotRows(db); } finally { db.close(); }
 };
 const check = (cap = 20, panes = 1, machine = "local"): MachineCheck => ({
   machine, verdict: { ok: true, reasons: [] }, summary: "", paneCap: cap, paneCount: panes,
@@ -32,6 +33,7 @@ const check = (cap = 20, panes = 1, machine = "local"): MachineCheck => ({
 const world = (cap = 20, maxLanes: Record<string, number> | null = { local: cap }) => {
   const state = withState();
   cleanups.push(state.done);
+  storePath(state.dir);
   const w = newWorld(), clock = fakeClock(T0);
   w.panes = [{ pane_id: "p0", workspace_id: "w" }];
   w.inspection = { git: undefined };
@@ -142,7 +144,8 @@ test("manual placeLaunch/admitLaunch holds while pending launches fill the cap a
 
 test("a persisted slot of the retired review kind parses and counts as an ordinary pending launch", async () => {
   const h = world(3);
-  writeFileSync(join(h.state.dir, "launch-slots.json"), JSON.stringify({ slots: [{ key: "old-review", machine: "local", kind: "review", at: T0 }] }));
+  const db = openStateDb(h.state.dir);
+  try { importLaunchSlots(db, [{ key: "old-review", machine: "local", kind: "review", at: T0 }]); } finally { db.close(); }
   const room = precheckSlots(h.state.dir, check(3), T0);
   expect([room.free, room.reservedKeys]).toEqual([1, ["old-review"]]);
   expect(claimSlot(h.state.dir, check(3), "next-1", T0).ok).toBe(true);

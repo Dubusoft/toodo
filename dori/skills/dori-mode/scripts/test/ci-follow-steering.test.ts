@@ -7,7 +7,7 @@ import { claimDone, type FlowDeps, objectDone } from "../src/done-flow.ts";
 import { laneOps } from "../src/lane-ops.ts";
 import { ackLaneMessage, openLaneMessages } from "../src/lane-messages.ts";
 import { openOperations, operationId, plan, settleOperation } from "../src/operations.ts";
-import { decisionTargetOf, DECISIONS_FILE, readDecisions } from "../src/decision-store.ts";
+import { decisionTargetOf, type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import { queueDecisionAnswer } from "../src/decision-delivery.ts";
 import { relayDecisionClose, relayLine, retryDecisionRelays } from "../src/decision-relay.ts";
 import { sendToLane } from "../src/lane-send.ts";
@@ -220,12 +220,16 @@ test("sendVerified names why a pane did not take the text: other text in its inp
   expect(t.world.calls.filter((c) => c[2] === "send-text")).toEqual([]);
 });
 
-/** decisions.json holding lane decision d1 of `key`, closed by the lead with choice 2, and an optional direct answer r1. */
+/** Stores `record` as the only decision, d1. */
+const seedDecision = (stateDir: string, record: Record<string, unknown>): void =>
+  updateDecisions(stateDir, () => ({ file: { nextSeq: 2, decisions: [record as OwnerDecision] }, result: undefined }));
+
+/** The store holding lane decision d1 of `key`, closed by the lead with choice 2, and an optional direct answer r1. */
 const closedDecision = (stateDir: string, key: string, extra: Record<string, unknown> = {}): void => {
-  writeFileSync(join(stateDir, DECISIONS_FILE), JSON.stringify({ nextSeq: 2, decisions: [{
+  seedDecision(stateDir, {
     id: "d1", state: "closed", source: "lane", lane: key, channel: "555", thread: "1000", question: "Which store?", options: ["sqlite", "json"], recommend: 1,
     reason: "r", waiting: "w", blocking: true, openedAt: T0, closedAt: T0, choice: 2, closeText: "Use json; keep the old file", ...extra,
-  }] }));
+  });
 };
 
 const tickDeps = (t: Awaited<ReturnType<typeof setup>>, enqueued: string[]): TickDeps => ({
@@ -396,13 +400,13 @@ test("OWNER_DECISION_ANSWERED says the same thing for a lane's decision and requ
   expect(tail(decision)).toContain("types --text into lane demo-lane");
 });
 
-/** decisions.json holding lane decision d1 whose answer r1 (decision-d1-r1) is queued (or only intended) for `target`. */
+/** The store holding lane decision d1 whose answer r1 (decision-d1-r1) is queued (or only intended) for `target`. */
 const queuedAnswer = (stateDir: string, target: ReturnType<typeof decisionTargetOf>, state: "queued" | "intended" = "queued"): void => {
   const revision = { rev: 1, channel: "1000", message: "m1", edit: 0, hash: "h", choice: 1, target, at: T0, delivery: { id: "decision-d1-r1", state, updatedAt: T0 } };
-  writeFileSync(join(stateDir, DECISIONS_FILE), JSON.stringify({ nextSeq: 2, decisions: [{
+  seedDecision(stateDir, {
     id: "d1", state: "open", source: "lane", lane: lane.key, channel: "555", thread: "1000", question: "Which?", options: ["a", "b"], recommend: 1,
     reason: "r", waiting: "w", blocking: true, openedAt: T0, target, revisions: [revision],
-  }] }));
+  });
 };
 
 test("a direct decision answer reaches a lane that kept working after it asked, but never while the lane shows a question prompt", async () => {

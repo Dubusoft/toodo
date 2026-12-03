@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  complete, enqueue, escalate, executionKey, fail, markRunning, markStale, recoverAfterRestart, ReviewJobError, ReviewJobs, type ReviewJobErrorCode,
+  complete, enqueue, escalate, executionKey, fail, importReviewJobs, markRunning, markStale, readReviewJobRows, recoverAfterRestart, ReviewJobError, ReviewJobs,
+  type ReviewJobErrorCode,
 } from "../src/review-jobs.ts";
+import { immediate, openStateDb } from "../src/store.ts";
 import { snapshotKey, type ReviewJob, type ReviewReceipt, type ReviewSnapshot } from "../src/review-receipt.ts";
 
 const sha = (c: string): string => c.repeat(40);
@@ -199,6 +201,41 @@ describe("review jobs", () => {
     expect(again.get("unknown")?.execution.state).toBe("running");
     expect(again.get("queued")?.execution.state).toBe("queued");
     expect(again.list()).toHaveLength(4);
+  });
+
+  test("importReviewJobs and readReviewJobRows round-trip records; a transaction upserts only what it put", () => {
+    const store = new ReviewJobs(dir);
+    const a = enqueue(store, 5, job("a", { prNumber: 1 })).record;
+    const b = enqueue(store, 6, job("b", { prNumber: 2 })).record;
+    const db = openStateDb(dir);
+    try {
+      db.exec("CREATE TABLE touched (job_id TEXT)");
+      db.exec("CREATE TRIGGER touch AFTER UPDATE ON review_jobs BEGIN INSERT INTO touched VALUES (new.job_id); END");
+      store.transact((_records, put) => put({ ...a, updatedAt: 9 }));
+      expect(db.query("SELECT job_id FROM touched").all()).toEqual([{ job_id: "a" }]);
+      immediate(db, () => importReviewJobs(db, { b }));
+      expect(Object.keys(readReviewJobRows(db))).toEqual(["a", "b"]);
+      expect(readReviewJobRows(db).a?.updatedAt).toBe(9);
+      expect(readReviewJobRows(db).b?.execution.state).toBe("queued");
+    } finally { db.close(); }
+  });
+
+  test("a row that is not a job record reads as absent with one warning, stays in the table, and the store keeps working", () => {
+    const store = new ReviewJobs(dir);
+    const db = openStateDb(dir);
+    try { db.query("INSERT INTO review_jobs (job_id, created_at, state, record) VALUES ('bad', 0, 'queued', '{not json')").run(); } finally { db.close(); }
+    const lines: string[] = [];
+    const error = spyOn(console, "error").mockImplementation((line: string) => { lines.push(line); });
+    try {
+      expect(store.list()).toEqual([]);
+      expect(enqueue(store, 1, job("j1")).created).toBe(true);
+      expect(store.list().map((r) => r.job.jobId)).toEqual(["j1"]);
+    } finally { error.mockRestore(); }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("REVIEW_JOBS_CORRUPT ");
+    expect(lines[0]).toContain("job bad is not a review job record");
+    const after = openStateDb(dir);
+    try { expect(after.query("SELECT record FROM review_jobs WHERE job_id = 'bad'").get()).toEqual({ record: "{not json" }); } finally { after.close(); }
   });
 
   test("two concurrent enqueue calls for one snapshot produce one record", async () => {

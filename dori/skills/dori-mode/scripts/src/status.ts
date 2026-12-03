@@ -31,6 +31,7 @@ import { openOperations } from "./operations.ts";
 import { openOwnerDecisions } from "./owner-decisions.ts";
 import type { Tunables } from "./tunables.ts";
 import { oneLine } from "./line-text.ts";
+import { readWaitRows } from "./waits.ts";
 
 export const LEGACY_PRESENCE = "dori-presence.service";
 
@@ -343,20 +344,13 @@ const leadState = async (d: StatusDeps): Promise<LeadState> => {
   }
 };
 
-const readWaits = (stateDir: string): Status["waits"] => {
-  try {
-    const raw: unknown = JSON.parse(readFileSync(join(stateDir, "waits.json"), "utf8"));
-    if (!Array.isArray(raw)) return [];
-    return raw.flatMap((w: unknown) => {
-      const r = w as { key?: unknown; until?: unknown; deadline?: unknown; note?: unknown; machine?: unknown };
-      return typeof r.key === "string" && typeof r.until === "string"
-        ? [{ key: r.key, until: r.until, ...(typeof r.deadline === "number" && Number.isFinite(r.deadline) ? { deadline: new Date(r.deadline).toISOString() } : {}), ...(typeof r.note === "string" && r.note.trim() ? { note: r.note } : {}), ...(typeof r.machine === "string" && r.machine ? { machine: r.machine } : {}) }]
-        : [];
-    });
-  } catch {
-    return [];
-  }
-};
+/** The waits table in list order; none when the store or the table is missing or a row does not decode. */
+const readWaits = (stateDir: string): Status["waits"] => readStoreView(stateDir, {
+  sqlite: (db) => readWaitRows(db).map((w) => ({
+    key: w.key, until: w.until, ...(w.deadline !== undefined ? { deadline: new Date(w.deadline).toISOString() } : {}),
+    ...(w.note.trim() ? { note: w.note } : {}), ...(w.machine ? { machine: w.machine } : {}),
+  })),
+}) ?? [];
 
 const readModelOverride = (stateDir: string): readonly LeadModel[] | undefined => readStoreView(stateDir, {
   sqlite: (db) => {

@@ -1,20 +1,21 @@
 import { EXEMPT_POLICY_VERSION, REVIEW_EXEMPT_FILE, ReviewExemptions } from "./review-exempt.ts";
-import { REVIEW_JOBS_FILE, type ReviewExecutionState, type ReviewJobRecord, ReviewJobs } from "./review-jobs.ts";
+import { byCreated, readReviewJobRows, type ReviewExecutionState, type ReviewJobRecord } from "./review-jobs.ts";
 import { snapshotKey, type ReviewErrorCode } from "./review-receipt.ts";
 import { REVIEW_STATUS_FILE, type ReviewMerge, ReviewStatusStore } from "./review-status.ts";
+import { readStoreView, SQLITE_FILE } from "./store.ts";
 
 /**
  * Read-only audit of the review gate's stored history: proves from the durable stores alone that no merge the supervisor
  * recorded skipped review, and measures the gate from stored timestamps. It never writes, locks or calls GitHub.
  *
- * Inputs (all under `stateDir`, read through their store classes):
- * - review-jobs.json   every job record; the receipt of a completed job is stored on its record (there is no other
+ * Inputs (all under `stateDir`; the jobs are read through a read-only view, the rest through their store classes):
+ * - supervisor.sqlite  the review_jobs table: every job record; the receipt of a completed job is stored on its record (there is no other
  *                      receipt store)
  * - review-exempt.json docs-only exemption decisions with their exempt receipts
  * - review-status.json the merges the supervisor recorded (`merges`)
  */
 
-export const REVIEW_AUDIT_FILES = [REVIEW_JOBS_FILE, REVIEW_EXEMPT_FILE, REVIEW_STATUS_FILE] as const;
+export const REVIEW_AUDIT_FILES = [SQLITE_FILE, REVIEW_EXEMPT_FILE, REVIEW_STATUS_FILE] as const;
 
 export type ReviewViolationKind =
   /** A merge whose PR head has neither a reviewer pass bound to its snapshot nor an exempt receipt. */
@@ -166,10 +167,9 @@ const auditMerge = (m: ReviewMerge, records: readonly ReviewJobRecord[], exempt:
 
 /** Audits the review history stored in `stateDir`; reads only, never writes. */
 export const auditReviewHistory = (stateDir: string): ReviewAudit => {
-  const jobsStore = new ReviewJobs(stateDir);
   const exempt = new ReviewExemptions(stateDir);
   const status = new ReviewStatusStore(stateDir);
-  const records = jobsStore.list();
+  const records = Object.values(readStoreView(stateDir, { sqlite: readReviewJobRows }) ?? {}).sort(byCreated);
   const merges = status.merges();
   const exemptions = exempt.list();
   const violations: ReviewViolation[] = [];

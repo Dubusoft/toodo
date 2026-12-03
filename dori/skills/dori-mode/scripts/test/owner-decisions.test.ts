@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { recordOwnerAnswer } from "../src/decision-inbound.ts";
-import { DECISIONS_FILE, readDecisions } from "../src/decision-store.ts";
+import { type OwnerDecision, readDecisions, updateDecisions } from "../src/decision-store.ts";
 import {
   answeredLine,
   answerOutcomeLines,
@@ -123,7 +123,7 @@ test("legacy records remain readable and closable without posting a card or send
   const fake = fakeChat();
   const record = { ...choices, id: "d1", source: "lead", channel: "555", thread: "1000", state: "posting", openedAt: 1, archivePending: true,
     answers: [{ channel: "1000", message: "41", at: 1 }] };
-  writeFileSync(join(dir, DECISIONS_FILE), JSON.stringify({ nextSeq: 2, decisions: [record] }));
+  updateDecisions(dir, () => ({ file: { nextSeq: 2, decisions: [record as OwnerDecision] }, result: undefined }));
   const calls: { method: string; args: unknown[] }[] = [];
   const receipts = fakeReceipts(calls);
   const ctx = { ...context(dir, fake.chat), receipts };

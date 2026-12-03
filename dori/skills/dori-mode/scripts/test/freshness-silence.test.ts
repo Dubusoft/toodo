@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
-import { DECISIONS_FILE, type OwnerDecision } from "../src/decision-store.ts";
+import { type OwnerDecision, updateDecisions } from "../src/decision-store.ts";
 import { freshnessTick, sweepActLine } from "../src/freshness.ts";
 import type { Lane } from "../src/registry.ts";
 import { depsFor, fakeClock, newWorld, sent, withState, type World } from "./fakes.ts";
@@ -88,7 +87,7 @@ const decision = (patch: Partial<OwnerDecision> = {}): OwnerDecision => ({
   id: "d1", state: "open", source: "lane", lane: "busy-lane", blocking: true, channel: "decisions", openedAt: T0 + MIN,
   question: "which way", options: ["a", "b"], recommend: 1, reason: "r", ...patch,
 } as OwnerDecision);
-const decisions = (...list: OwnerDecision[]) => writeFileSync(join(state.dir, DECISIONS_FILE), JSON.stringify({ nextSeq: list.length + 1, decisions: list }));
+const decisions = (...list: OwnerDecision[]) => updateDecisions(state.dir, () => ({ file: { nextSeq: list.length + 1, decisions: list }, result: undefined }));
 
 for (const agent_status of ["idle", "working"] as const) {
   test(`${agent_status === "idle" ? "an" : "a"} ${agent_status} lane waiting on its blocking question is not nudged, flagged or escalated, and its silence counts from the close`, async () => {

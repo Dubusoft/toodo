@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { AUTO_UPDATE_STATE, readAutoUpdateState } from "../src/auto-update.ts";
 import { pendingLeadRestart } from "../src/lead-restart.ts";
 import { REVIEW_EXEMPT_FILE, ReviewExemptions } from "../src/review-exempt.ts";
-import { REVIEW_JOBS_FILE, ReviewJobs } from "../src/review-jobs.ts";
 import { REVIEW_STATUS_FILE, ReviewStatusStore } from "../src/review-status.ts";
 
 let dir = "";
@@ -23,7 +22,6 @@ afterEach(() => {
 
 /** Each per-tick state file: its reader, what it reads as when empty, and whether `{}` is a valid (empty) file. */
 const stores = [
-  { file: REVIEW_JOBS_FILE, tag: "REVIEW_JOBS", read: () => new ReviewJobs(dir).list(), empty: [], emptyObjectValid: false },
   { file: REVIEW_EXEMPT_FILE, tag: "REVIEW_EXEMPT", read: () => new ReviewExemptions(dir).list(), empty: [], emptyObjectValid: false },
   { file: REVIEW_STATUS_FILE, tag: "REVIEW_STATUS", read: () => new ReviewStatusStore(dir).merges(), empty: [], emptyObjectValid: false },
   { file: AUTO_UPDATE_STATE, tag: "AUTO_UPDATE_STATE", read: () => readAutoUpdateState(dir), empty: {}, emptyObjectValid: true },
