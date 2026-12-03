@@ -23,7 +23,9 @@
 //
 // While the owner uses Toodo on one device (see `presence.ts`), a chat notification waits
 // on their other devices: it is sent there once no other device is active or its
-// `holdFor` time has passed, unless people read the message in the meantime.
+// `holdFor` time has passed, unless people read the message in the meantime. A device whose
+// app shows the very channel or thread of a chat notification while in use gets none of it:
+// the owner is reading that chat there already.
 
 import type { Database } from "bun:sqlite";
 import { join } from "node:path";
@@ -55,7 +57,7 @@ import {
   recordNativePushFailure,
   recordPushFailure,
 } from "../storage/push.ts";
-import { type Alert, type WatchedTask, Watch, alertPayload, testAlert } from "./alerts.ts";
+import { type Alert, type ChatTarget, type WatchedTask, Watch, alertPayload, testAlert } from "./alerts.ts";
 import { VapidKey, base64url, encrypt, fromBase64url, isValidPublicKey } from "./crypto.ts";
 import { GATEWAY_KEY_FILE, Gateway, GatewayKey } from "./gateway.ts";
 import { Presence } from "./presence.ts";
@@ -439,7 +441,7 @@ type Delivery = {
 export type DeliverOptions = {
   /** Only this device's target gets them. */
   readonly device?: DeviceId;
-  /** Takes an alert `target` would get now, to send it later; `true` when it did. */
+  /** Takes an alert `target` would get now, to send it later or not at all; `true` when it did. */
   readonly hold?: (target: PushTarget, alert: Alert) => boolean;
 };
 
@@ -609,9 +611,9 @@ export class PushWorker {
   }
 
   /** Records that `client` of `device` (`null`: a browser signed in without one) is
-   * active or not, and sends what that makes due. */
-  activity(client: string, device: DeviceId | null, active: boolean): void {
-    this.presence.report(client, device, active, this.#now());
+   * active or not, showing `chat` (`null`: no chat), and sends what that makes due. */
+  activity(client: string, device: DeviceId | null, active: boolean, chat: ChatTarget | null = null): void {
+    this.presence.report(client, device, active, this.#now(), chat);
     this.release();
   }
 
@@ -671,12 +673,14 @@ export class PushWorker {
     }
   }
 
-  /** Holds `alert` for `target` while a client on another device is active. A held
-   * notification with the same tag is replaced, as the device would replace it. */
+  /** Drops a chat `alert` for `target` while a client of that device shows its channel or
+   * thread, and holds it while a client on another device is active. A held notification
+   * with the same tag is replaced, as the device would replace it. */
   #hold(target: PushTarget, alert: Alert): boolean {
+    const now = this.#now();
+    if (alert.chat !== null && this.presence.viewing(target.device, alert.chat, now)) return true;
     const wait = holdFor(alert.kind);
     if (wait === null) return false;
-    const now = this.#now();
     if (!this.presence.activeElsewhere(target.device, now)) return false;
     const held = (this.#held.get(target.device) ?? []).filter((waiting) => waiting.alert.tag !== alert.tag);
     held.push({ alert, until: now + wait });

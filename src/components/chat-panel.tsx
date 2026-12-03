@@ -127,6 +127,7 @@ import { useCloseOnBack } from "@/lib/close-on-back";
 import { useNarrow } from "@/lib/narrow";
 import { bringToFront } from "@/lib/front-panel";
 import { useVoiceInput } from "@/lib/voice";
+import { showChat } from "@/web/activity";
 import { apiRequest } from "@/web/session";
 
 /** The channel and thread the chat shows, kept across starts. */
@@ -2288,6 +2289,14 @@ function ChatPanel({
   const channel = channelList.find((candidate) => candidate.id === selection.channel);
   const thread =
     selection.thread === null ? undefined : allThreads.data?.find((candidate) => candidate.id === selection.thread);
+
+  // The conversation on screen is told to the server, which sends this device no notification of
+  // its messages while the owner reads them here; a closed panel, the search, or the list alone shows none.
+  const conversationShown = open && !searching && (!listShown || columnShown);
+  useEffect(() => {
+    showChat(conversationShown ? { channel: selection.channel, thread: selection.thread } : null);
+  }, [conversationShown, selection.channel, selection.thread]);
+  useEffect(() => () => showChat(null), []);
 
   // A channel or thread that is gone falls back to the first channel.
   useEffect(() => {
