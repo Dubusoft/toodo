@@ -1,4 +1,4 @@
-import { rmSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { UpdateCheck } from "../../../../../src/lib/api.ts";
@@ -21,16 +21,21 @@ import { toodoVersion } from "./runner/version.ts";
  * the supervisor and the runners; lane CLI calls retry the lane socket through a restart and runner events replay from
  * the runner's outbox), so it does not wait for them.
  * The update restarts the supervisor, so it never runs inline: it runs outside the supervisor's service, as the
- * transient user unit dori-auto-update (`systemd-run --user`) on Linux and as the one-shot launchd job of that label on
- * macOS, and writes its exit code and log lines to <stateDir>/auto-update-result.json. The supervisor that reads that
+ * transient user unit dori-auto-update (`systemd-run --user`) on Linux, as the one-shot launchd job of that label on
+ * macOS, and as the one-shot scheduled task \toodo\toodo-update on Windows (which deletes itself once it ran), and
+ * writes its exit code and log lines to <stateDir>/auto-update-result.json. The supervisor that reads that
  * file (usually the restarted one) reports it: digest AUTO_UPDATE_DONE on exit 0, urgent AUTO_UPDATE_FAILED on anything
  * else, a unit that could not start, or one that ended without a result.
  */
 export const AUTO_UPDATE_UNIT = "dori-auto-update";
 export const AUTO_UPDATE_STATE = "auto-update.json";
 export const AUTO_UPDATE_RESULT = "auto-update-result.json";
-/** Where the macOS job's output goes (launchd keeps no journal of it). */
+/** Where the macOS job's and the Windows task's output goes (neither keeps a journal of it). */
 export const AUTO_UPDATE_LOG = "auto-update.log";
+/** The Windows task the update runs as, beside the logon task \toodo\toodo-server that `toodo init` stops. */
+export const AUTO_UPDATE_TASK = "\\toodo\\toodo-update";
+/** The script that task runs, in the state directory. */
+export const AUTO_UPDATE_SCRIPT = "auto-update.ps1";
 /** How often a release install asks npm for a newer version of its channel. */
 export const RELEASE_CHECK_MS = 5 * 60_000;
 /** The environment the unit gets from the supervisor (systemd's user manager has its own, which may lack these). */
@@ -125,7 +130,7 @@ export type AutoUpdateDeps = {
   readonly command: readonly string[];
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly log: (line: string) => void;
-  /** The platform the unit runs on: `darwin` starts a launchd job, anything else a systemd unit. */
+  /** The platform the unit runs on: `darwin` starts a launchd job, `win32` a scheduled task, anything else a systemd unit. */
   readonly platform: string;
   /** Set for a Toodo release install, which checks npm instead of waiting for merges. */
   readonly release?: ReleaseUpdates;
@@ -133,10 +138,13 @@ export type AutoUpdateDeps = {
   readonly alert?: (line: string) => void;
 };
 
-/** How the update runs outside the supervisor: whether it still runs, how to start it, and where its log is. */
+/** How the update runs outside the supervisor: whether it still runs, how to start it, what starts it, and where its log is. */
 type Launcher = {
   readonly running: () => Promise<boolean>;
   readonly start: (argv: readonly string[]) => Promise<Ran>;
+  readonly starter: string;
+  /** What runs the update, as the lead is told it ended without a result. */
+  readonly name: string;
   readonly log: string;
 };
 
@@ -148,6 +156,8 @@ const systemdLauncher = (d: AutoUpdateDeps): Launcher => ({
     ...AUTO_UPDATE_TOKEN_ENV.flatMap((name) => d.env[name] ? [`--setenv=${name}`] : []),
     "--", ...argv,
   ], { timeoutMs: 30_000 }),
+  starter: "systemd-run",
+  name: `unit ${AUTO_UPDATE_UNIT}`,
   log: `journalctl --user -u ${AUTO_UPDATE_UNIT}`,
 });
 
@@ -196,6 +206,92 @@ const launchdLauncher = (d: AutoUpdateDeps): Launcher => {
       await d.run(["launchctl", "bootout", `${target}/${AUTO_UPDATE_UNIT}`], { timeoutMs: 30_000 });
       return d.run(["launchctl", "bootstrap", target, plist], { timeoutMs: 30_000 });
     },
+    starter: "launchctl bootstrap",
+    name: `unit ${AUTO_UPDATE_UNIT}`,
+    log,
+  };
+};
+
+const psq = (value: string): string => `'${value.replace(/'/g, "''")}'`;
+
+/**
+ * The script the Windows task runs: the supervisor's environment, then `argv` through cmd so its output, stderr included,
+ * goes to `log` as written, then the deletion of the task itself. ASCII only: Windows PowerShell 5.1 reads a script
+ * without a BOM in the ANSI code page.
+ */
+export const renderAutoUpdateScript = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>, log: string): string => [
+  "$ErrorActionPreference = 'Continue'",
+  ...AUTO_UPDATE_ENV.flatMap((name) => env[name] !== undefined ? [`$env:${name} = ${psq(env[name])}`] : []),
+  `$Line = ${psq(`${argv.map((a) => `"${a}"`).join(" ")} >> "${log}" 2>&1`)}`,
+  "$Run = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c \"' + $Line + '\"') -NoNewWindow -Wait -PassThru",
+  `[IO.File]::AppendAllText(${psq(log)}, 'auto-update exited with ' + $Run.ExitCode + "\`r\`n")`,
+  `& schtasks.exe /Delete /TN ${psq(AUTO_UPDATE_TASK)} /F 2>&1 | Out-Null`,
+  "",
+].join("\r\n");
+
+/** The Windows task's definition: no trigger (it is started once), run as `@USER@` (the SID, filled in where it is registered) while signed in. */
+export const renderAutoUpdateTaskXml = (script: string, cwd: string): string => [
+  `<?xml version="1.0" encoding="UTF-16"?>`,
+  `<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">`,
+  `  <RegistrationInfo><Description>Dori: one automatic update of Toodo; ${xml(script)} deletes this task once it ran.</Description><URI>${AUTO_UPDATE_TASK}</URI></RegistrationInfo>`,
+  `  <Principals><Principal id="Author"><UserId>@USER@</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>`,
+  `  <Settings>`,
+  `    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>`,
+  `    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>`,
+  `    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>`,
+  `    <AllowHardTerminate>true</AllowHardTerminate>`,
+  `    <AllowStartOnDemand>true</AllowStartOnDemand>`,
+  `    <Enabled>true</Enabled>`,
+  `    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>`,
+  `    <Priority>7</Priority>`,
+  `  </Settings>`,
+  `  <Actions Context="Author">`,
+  `    <Exec>`,
+  `      <Command>conhost.exe</Command>`,
+  `      <Arguments>--headless powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${xml(script)}"</Arguments>`,
+  `      <WorkingDirectory>${xml(cwd)}</WorkingDirectory>`,
+  `    </Exec>`,
+  `  </Actions>`,
+  `</Task>`,
+  ``,
+].join("\r\n");
+
+/**
+ * The Windows task: registered for the signed-in user from a file in the state dir (schtasks rather than the
+ * ScheduledTasks cmdlets, which go through CIM) and started at once. It is not \toodo\toodo-server, whose processes
+ * `toodo init` ends, and runs dori's bun (outside the release it replaces) in the state dir, so the update outlives the
+ * supervisor it replaces; a new start replaces a task left behind.
+ */
+const taskLauncher = (d: AutoUpdateDeps): Launcher => {
+  const log = join(d.stateDir, AUTO_UPDATE_LOG);
+  return {
+    running: async () => {
+      const r = await d.run(["schtasks.exe", "/Query", "/TN", AUTO_UPDATE_TASK, "/FO", "CSV", "/NH"], { timeoutMs: 10_000 });
+      return r.code === 0 && r.out.includes('"Running"');
+    },
+    start: async (argv) => {
+      const script = join(d.stateDir, AUTO_UPDATE_SCRIPT);
+      replaceFileAtomic(script, renderAutoUpdateScript(argv, d.env, log), 0o600);
+      const file = join(d.stateDir, "auto-update-task.xml");
+      writeFileSync(file, `\ufeff${renderAutoUpdateTaskXml(script, d.stateDir)}`, "utf16le");
+      const register = [
+        "$ErrorActionPreference = 'Stop'",
+        "$Sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+        `$File = ${psq(file)}`,
+        "[IO.File]::WriteAllText($File, [IO.File]::ReadAllText($File).Replace('@USER@', $Sid), [Text.Encoding]::Unicode)",
+        `$Out = & schtasks.exe /Create /TN ${psq(AUTO_UPDATE_TASK)} /XML $File /F 2>&1`,
+        "$Code = $LASTEXITCODE",
+        "Remove-Item -LiteralPath $File -Force",
+        "if ($Code -ne 0) { Write-Output ('schtasks /Create exited with ' + $Code + ': ' + ($Out -join ' ')); exit $Code }",
+        `$Out = & schtasks.exe /Run /TN ${psq(AUTO_UPDATE_TASK)} 2>&1`,
+        "if ($LASTEXITCODE -ne 0) { Write-Output ('schtasks /Run exited with ' + $LASTEXITCODE + ': ' + ($Out -join ' ')); exit $LASTEXITCODE }",
+        "exit 0",
+      ].join("\n");
+      return d.run(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+        Buffer.from(register, "utf16le").toString("base64")], { timeoutMs: 60_000 });
+    },
+    starter: "schtasks",
+    name: `task ${AUTO_UPDATE_TASK}`,
     log,
   };
 };
@@ -228,7 +324,7 @@ export class AutoUpdate {
   private lastCheck = -Infinity;
 
   constructor(private readonly d: AutoUpdateDeps) {
-    this.launcher = d.platform === "darwin" ? launchdLauncher(d) : systemdLauncher(d);
+    this.launcher = d.platform === "darwin" ? launchdLauncher(d) : d.platform === "win32" ? taskLauncher(d) : systemdLauncher(d);
     this.hints = { log: this.launcher.log, hand: d.release ? "toodo update" : "dori update --dev" };
   }
 
@@ -285,7 +381,7 @@ export class AutoUpdate {
       // The unit may have written its result and exited since the first read.
       state = await this.report(state, emit);
       if (state.running) {
-        await emit(`AUTO_UPDATE_FAILED after ${state.running.merges.join(", ")}: unit ${AUTO_UPDATE_UNIT} ended without a result; log: ${this.hints.log}; run ${this.hints.hand} by hand`, `auto-update-lost:${state.running.at}`);
+        await emit(`AUTO_UPDATE_FAILED after ${state.running.merges.join(", ")}: ${this.launcher.name} ended without a result; log: ${this.hints.log}; run ${this.hints.hand} by hand`, `auto-update-lost:${state.running.at}`);
         state = this.save(idle);
       }
     }
@@ -304,7 +400,7 @@ export class AutoUpdate {
     const argv = [...d.command, ...(target !== undefined && channelOf(target) === "dev" ? ["--dev"] : []), "--result", this.resultPath];
     const started = await this.launcher.start(argv);
     if (started.code !== 0) {
-      await emit(oneLine(`AUTO_UPDATE_FAILED after ${merges.join(", ")}: ${d.platform === "darwin" ? "launchctl bootstrap" : "systemd-run"} exit ${started.code}: ${started.err || started.out}; run ${this.hints.hand} by hand`, 300), `auto-update-start:${at}`);
+      await emit(oneLine(`AUTO_UPDATE_FAILED after ${merges.join(", ")}: ${this.launcher.starter} exit ${started.code}: ${started.err || started.out}; run ${this.hints.hand} by hand`, 300), `auto-update-start:${at}`);
       this.save((s) => ({ ...idle(s), pending: rest(s, merges), ...tried }));
       return;
     }
