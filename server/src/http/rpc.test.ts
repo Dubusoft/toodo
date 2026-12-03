@@ -85,12 +85,15 @@ describe("arguments", () => {
     const announced = spyOn(server.services, "stickyNotesChanged");
     const workspace = (await rpc("create_workspace", { workspace: { name: "notes", description: null, repository: null } })).body;
     const note = (await rpc("create_sticky_note", { note: { workspaceId: null, body: " Fix login ", clientId: "n1" } })).body;
-    expect(note).toMatchObject({ workspaceId: null, body: "Fix login", status: "posted", threadId: null, taskIds: [], overdue: false });
+    expect(note).toMatchObject({ workspaceId: null, body: "Fix login", status: "posted", threadId: null, taskIds: [], overdue: false, autopilot: true });
     expect((await rpc("create_sticky_note", { note: { body: "Posted again", clientId: "n1" } })).body).toEqual(note);
     expect((await rpc("list_sticky_notes", { filter: { open: true } })).body).toEqual([note]);
 
     const edited = (await rpc("update_sticky_note", { id: note.id, edit: { workspaceId: workspace.id, body: "Fix sign-in" } })).body;
-    expect(edited).toMatchObject({ id: note.id, workspaceId: workspace.id, body: "Fix sign-in", status: "posted" });
+    expect(edited).toMatchObject({ id: note.id, workspaceId: workspace.id, body: "Fix sign-in", status: "posted", autopilot: true });
+    const manual = await rpc("update_sticky_note", { id: note.id, edit: { workspaceId: null, body: "Fix sign-in", autopilot: false } });
+    expect(manual.body).toMatchObject({ id: note.id, autopilot: false });
+    expect((await rpc("update_sticky_note", { id: note.id, edit: { body: "x", autopilot: "no" } })).body.message).toContain("expected a boolean");
     const removed = (await rpc("remove_sticky_note", { id: note.id })).body;
     expect(removed).toMatchObject({ id: note.id, status: "dismissed", closeNote: "removed by owner" });
     expect((await rpc("list_sticky_notes", { filter: { open: true } })).body).toEqual([]);
@@ -100,7 +103,8 @@ describe("arguments", () => {
     expect(refused.body).toMatchObject({ kind: "rejected", code: "stickyNoteClosed" });
     expect((await rpc("remove_sticky_note", { id: 999 })).body).toMatchObject({ kind: "notFound", code: "stickyNoteNotFound" });
     expect((await rpc("create_sticky_note", { note: { body: " ", clientId: "n2" } })).body).toMatchObject({ code: "invalidInput" });
-    expect(announced.mock.calls.length).toBe(4);
+    expect((await rpc("create_sticky_note", { note: { body: "By hand", clientId: "n3", autopilot: false } })).body.autopilot).toBe(false);
+    expect(announced.mock.calls.length).toBe(6);
     announced.mockRestore();
   });
 

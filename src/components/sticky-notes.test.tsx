@@ -38,6 +38,7 @@ function note(id: number, body: string, overrides: Partial<StickyNote> = {}): St
     closedAt: null,
     closeNote: null,
     overdue: false,
+    autopilot: true,
     ...overrides,
   };
 }
@@ -134,9 +135,12 @@ describe("StickyNotes", () => {
     fireEvent.click(within(posted).getByRole("button", { name: "Edit Note #1" }));
     const form = within(screen.getByRole("listitem", { name: "Note #1" })).getByRole("form", { name: "Edit Note #1" });
     fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "  Fix the sign-in page " } });
+    const autopilot = within(form).getByRole("checkbox", { name: "Create this note's tasks with autopilot" });
+    expect(autopilot).toBeChecked();
+    fireEvent.click(autopilot);
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(mocked.updateStickyNote).toHaveBeenCalledWith(1, { workspaceId: null, body: "Fix the sign-in page" }),
+      expect(mocked.updateStickyNote).toHaveBeenCalledWith(1, { workspaceId: null, body: "Fix the sign-in page", autopilot: false }),
     );
 
     fireEvent.click(await within(screen.getByRole("listitem", { name: "Note #1" })).findByRole("button", { name: "Remove Note #1" }));
@@ -160,7 +164,7 @@ describe("StickyNotes", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: "Note" }), { target: { value: "Speed up search everywhere" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(mocked.updateStickyNote).toHaveBeenCalledWith(4, { workspaceId: null, body: "Speed up search everywhere" }),
+      expect(mocked.updateStickyNote).toHaveBeenCalledWith(4, { workspaceId: null, body: "Speed up search everywhere", autopilot: true }),
     );
     expect(mocked.holdStickyNote).not.toHaveBeenCalled();
 
@@ -198,7 +202,7 @@ describe("StickyNotes", () => {
 
     await waitFor(() => expect(mocked.createStickyNote).toHaveBeenCalledTimes(1));
     const [posted] = mocked.createStickyNote.mock.calls[0];
-    expect(posted).toEqual({ workspaceId: null, body: "Write release notes", clientId: expect.any(String) });
+    expect(posted).toEqual({ workspaceId: null, body: "Write release notes", clientId: expect.any(String), autopilot: true });
     await waitFor(() => expect(field).toHaveValue(""));
   });
 

@@ -362,8 +362,9 @@ test("Thread tools set, list, and clear the waiting mark and announce both chang
 test("Sticky note tools take each note once, ask about one in its thread, and close them", async () => {
   const [storage, task] = storageWithTask();
   const { served, chat, stickyNotes } = endpoint(storage);
-  const post = (body: string) => storage.createStickyNote({ workspaceId: task.workspaceId, body, clientId: null });
-  const [clear, unclear, duplicate] = [post("Add a logout button"), post("Fix the thing"), post("Add logout")];
+  const post = (body: string, autopilot?: boolean) =>
+    storage.createStickyNote({ workspaceId: task.workspaceId, body, clientId: null, autopilot });
+  const [clear, unclear, duplicate] = [post("Add a logout button"), post("Fix the thing", false), post("Add logout")];
   const ids = (notes: { id: number }[]) => notes.map((note) => note.id);
 
   // The board holds a note for a while after it is posted.
@@ -374,6 +375,7 @@ test("Sticky note tools take each note once, ask about one in its thread, and cl
   // Peeking marks nothing; taking marks them once, so the next take and peek are empty.
   expect(ids(await value(served, "peek_sticky_notes"))).toEqual([clear.id, unclear.id, duplicate.id]);
   expect((await value(served, "peek_sticky_notes")).map((note: { status: string }) => note.status)).toEqual(["posted", "posted", "posted"]);
+  expect((await value(served, "peek_sticky_notes")).map((note: { autopilot: boolean }) => note.autopilot)).toEqual([true, false, true]);
   expect(stickyNotes()).toBe(0);
   const taken = await value(served, "take_sticky_notes");
   expect(taken.map((note: { id: number; status: string }) => [note.id, note.status])).toEqual([
@@ -406,7 +408,7 @@ test("Sticky note tools take each note once, ask about one in its thread, and cl
   }
   const asked = await value(served, "create_thread", { sticky_note_id: unclear.id, title: "Which thing?" });
   expect(asked).toMatchObject({ channelId: 1, taskId: null, stickyNoteId: unclear.id, status: "open" });
-  expect((await value(served, "get_sticky_note", { id: unclear.id })).status).toBe("asking");
+  expect(await value(served, "get_sticky_note", { id: unclear.id })).toMatchObject({ status: "asking", autopilot: false });
   expect((await value(served, "list_threads")).find((t: { id: number }) => t.id === asked.id).stickyNoteId).toBe(unclear.id);
   const twice = await call(served, "create_thread", { sticky_note_id: unclear.id, title: "Again" });
   expect([twice.isError, twice.structuredContent.error.code]).toEqual([true, "rejected"]);

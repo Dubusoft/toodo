@@ -181,7 +181,8 @@ agents only; chat apps connected over OAuth neither see nor call them.
    arriving as that new note); `close_sticky_note` then refuses it, so drop it and work on
    the new note.
 2. For a clear note, look for duplicates with `search_tasks`, create the tasks with
-   `refs: ["sticky:<id>"]`, then close the note with the tasks it became:
+   `refs: ["sticky:<id>"]` and the note's `autopilot` value (every note shows it, on by
+   default), then close the note with the tasks it became:
 
    ```json
    { "id": 7, "task_ids": [53, 54] }

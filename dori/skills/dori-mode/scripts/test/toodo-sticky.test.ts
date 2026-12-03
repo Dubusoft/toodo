@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { supervisorToodoSticky, toodoStickyEvent } from "../src/messenger/toodo-sticky.ts";
 import { ToodoWriteFailed } from "../src/toodo-client.ts";
 
-const note = (id: number, body: string, workspaceId: number | null = null) => ({ id, workspaceId, body, status: "posted" });
+const note = (id: number, body: string, workspaceId: number | null = null, autopilot: boolean | undefined = true) => ({ id, workspaceId, autopilot, body, status: "posted" });
 
 type Call = (name: string) => Promise<unknown>;
 
@@ -32,7 +32,19 @@ test("a pass journals the peeked notes before it takes them", async () => {
   });
   await sticky.tick();
   expect(calls.slice(0, 4)).toEqual(["peek_sticky_notes", "enqueue toodo-sticky:3", "enqueue toodo-sticky:4", "take_sticky_notes"]);
-  expect([...journal.values()]).toEqual(["STICKY_NOTE #3 workspace=2 owner fix the login page", "STICKY_NOTE #4 workspace=none owner (no text)"]);
+  expect([...journal.values()]).toEqual(["STICKY_NOTE #3 workspace=2 autopilot=on owner fix the login page", "STICKY_NOTE #4 workspace=none autopilot=on owner (no text)"]);
+});
+
+test("the journal line carries the note's autopilot value, and a server that omits it counts as on", async () => {
+  const journal = new Map<string, string>();
+  const notes = [note(5, "off note", null, false), note(6, "old server", 1, undefined)].map(({ autopilot, ...rest }) => (autopilot === undefined ? rest : { ...rest, autopilot }));
+  await inbound(async (name) => (name === "peek_sticky_notes" ? notes : []), journal).tick();
+  expect([...journal.values()]).toEqual(["STICKY_NOTE #5 workspace=none autopilot=off owner off note", "STICKY_NOTE #6 workspace=1 autopilot=on owner old server"]);
+});
+
+test("a note whose autopilot is not a boolean is unreadable", async () => {
+  const bad = { ...note(7, "x"), autopilot: "yes" };
+  await expect(inbound(async () => [bad], new Map()).tick()).rejects.toThrow("unreadable autopilot");
 });
 
 test("a note posted between the peek and the take is journaled from the take, the repeat once", async () => {
@@ -91,5 +103,5 @@ test("an unreadable note fails the pass instead of journaling it", async () => {
   const journal = new Map<string, string>();
   await expect(inbound(async () => [{ id: 0, workspaceId: null, body: "x" }], journal).tick()).rejects.toThrow("unreadable sticky note");
   expect(journal.size).toBe(0);
-  expect(toodoStickyEvent({ id: 9, workspaceId: null, body: "a\tb" })).toEqual({ id: "toodo-sticky:9", line: "STICKY_NOTE #9 workspace=none owner a b" });
+  expect(toodoStickyEvent({ id: 9, workspaceId: null, autopilot: true, body: "a\tb" })).toEqual({ id: "toodo-sticky:9", line: "STICKY_NOTE #9 workspace=none autopilot=on owner a b" });
 });

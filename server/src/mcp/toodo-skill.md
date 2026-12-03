@@ -25,7 +25,7 @@ Set autopilot true in create_task, create_plan, or update_task only when the use
 
 The owner posts sticky notes on the app's board for the lead to turn into tasks. take_sticky_notes returns the notes posted since the last take and marks them taken; peek_sticky_notes reads them without marking them. Reply to people's chat messages before working through notes, and leave long investigation to a task: a note only needs to be registered.
 
-For a clear note, check search_tasks for duplicates, create the tasks with refs ["sticky:<id>"], then call close_sticky_note with their task_ids. For an unclear note, call create_thread with sticky_note_id, ask in it with reply_in_chat thread_id, and set update_thread awaiting true; create no task until the owner answers there. get_sticky_note with thread_id finds the note an answer in that thread is about. A note with nothing to do is closed without task_ids and with a note saying why, such as a duplicate.
+For a clear note, check search_tasks for duplicates, create the tasks with refs ["sticky:<id>"] and autopilot set to the note's autopilot, then call close_sticky_note with their task_ids. For an unclear note, call create_thread with sticky_note_id, ask in it with reply_in_chat thread_id, and set update_thread awaiting true; create no task until the owner answers there. get_sticky_note with thread_id finds the note an answer in that thread is about. A note with nothing to do is closed without task_ids and with a note saying why, such as a duplicate.
 
 # Completion and review
 

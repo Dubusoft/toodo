@@ -460,6 +460,22 @@ describe("schema creation and migrations", () => {
     }
   });
 
+  test("version 69 keeps the sticky notes of a version 68 database with autopilot on", () => {
+    const old = new Database(path, { create: true, strict: true });
+    initializeSchema(old, 0, MIGRATIONS.slice(0, 12));
+    expect(schemaVersion(old)).toBe(68);
+    old.run("INSERT INTO sticky_notes (id, body, created_at, updated_at) VALUES (1, 'Fix login', 10, 10)");
+    old.close();
+
+    const db = openWriter(path);
+    try {
+      expect(schemaVersion(db)).toBe(SCHEMA_VERSION);
+      expect(db.query("SELECT id, autopilot FROM sticky_notes").all()).toEqual([{ id: 1, autopilot: 1 }]);
+    } finally {
+      db.close();
+    }
+  });
+
   test("a migration that leaves a dangling reference is rolled back", () => {
     const db = baseline();
     expect(() =>

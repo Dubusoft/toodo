@@ -14,7 +14,11 @@ test("a posted note is stored once per client id, for a live workspace or none",
   expect(posted).toEqual({
     id: posted.id, workspaceId: toodo.id, body: "Fix login", status: "posted", clientId: "c1", threadId: null,
     taskIds: [], createdAt: 100, updatedAt: 100, heldUntil: 100 + POSTED_HOLD, takenAt: null, closedAt: null, closeNote: null,
+    autopilot: true,
   });
+  const manual = storage.createStickyNote({ workspaceId: null, body: "By hand", clientId: "c0", autopilot: false });
+  expect(storage.getStickyNote(manual.id)?.autopilot).toBe(false);
+  storage.removeStickyNote(manual.id);
   storage.setClock(() => 200);
   expect(storage.createStickyNote({ workspaceId: null, body: "Again", clientId: "c1" })).toEqual(posted);
   expect(storage.createStickyNote({ workspaceId: null, body: "Loose", clientId: "c2" }).workspaceId).toBeNull();
@@ -34,8 +38,10 @@ test("the owner edits a posted note in place and removes it", () => {
   const note = storage.createStickyNote({ workspaceId: null, body: "Fix login", clientId: "c1" });
   storage.setClock(() => 150);
   expect(storage.updateStickyNote(note.id, { workspaceId: toodo.id, body: "Fix sign-in" })).toMatchObject({
-    workspaceId: toodo.id, body: "Fix sign-in", status: "posted", createdAt: 100, updatedAt: 150,
+    workspaceId: toodo.id, body: "Fix sign-in", status: "posted", createdAt: 100, updatedAt: 150, autopilot: true,
   });
+  expect(storage.updateStickyNote(note.id, { workspaceId: toodo.id, body: "Fix sign-in", autopilot: false }).autopilot).toBe(false);
+  expect(storage.updateStickyNote(note.id, { workspaceId: toodo.id, body: "Fix sign-in" }).autopilot).toBe(false);
   storage.setClock(() => 200);
   expect(storage.removeStickyNote(note.id)).toMatchObject({
     status: "dismissed", closedAt: 200, closeNote: REMOVED_BY_OWNER, updatedAt: 200,
@@ -52,7 +58,7 @@ test("the owner edits a posted note in place and removes it", () => {
 test("an edit of a note the lead has replaces it with a new posted note, which the next take hands over", () => {
   const storage = memoryStorage(100);
   const toodo = workspace(storage);
-  const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1" });
+  const note = storage.createStickyNote({ workspaceId: null, body: "Ship", clientId: "c1", autopilot: false });
   storage.setClock(() => 100 + POSTED_HOLD);
   expect(storage.pendingStickyNotes(true).map((n) => n.id)).toEqual([note.id]);
   const thread = storage.askAboutStickyNote(note.id, "Which build?");
@@ -61,7 +67,7 @@ test("an edit of a note the lead has replaces it with a new posted note, which t
   const replacement = storage.updateStickyNote(note.id, { workspaceId: toodo.id, body: "Ship the beta build" });
   expect(replacement).toMatchObject({
     workspaceId: toodo.id, body: "Ship the beta build", status: "posted", clientId: null, threadId: null,
-    createdAt: 150, takenAt: null, closedAt: null,
+    createdAt: 150, takenAt: null, closedAt: null, autopilot: false,
   });
   expect(replacement.id).not.toBe(note.id);
   expect(storage.getStickyNote(note.id)).toMatchObject({
@@ -74,6 +80,12 @@ test("an edit of a note the lead has replaces it with a new posted note, which t
   expectFailure(() => storage.closeStickyNote(note.id, { tasks: [], note: "done" }), {
     kind: "sticky_note_not_open", note: note.id, status: "dismissed", change: "close",
   });
+
+  // An edit that sets autopilot gives the replacement that value instead of the old note's.
+  storage.setClock(() => 150 + POSTED_HOLD);
+  storage.askAboutStickyNote(replacement.id, "Which beta?");
+  const switched = storage.updateStickyNote(replacement.id, { workspaceId: null, body: "Ship beta 2", autopilot: true });
+  expect([switched.body, switched.autopilot]).toEqual(["Ship beta 2", true]);
 });
 
 test("a posted note is held from the lead for a while after posting and while the owner edits it", () => {

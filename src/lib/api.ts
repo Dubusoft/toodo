@@ -884,6 +884,8 @@ export type NewStickyNote = {
 	body: string,
 	/**  Names the note, so posting it again stores it once. */
 	clientId: string,
+	/**  Whether the lead creates its tasks with autopilot on; omitted means on. */
+	autopilot?: boolean,
 };
 
 export type NewTask = {
@@ -1138,6 +1140,8 @@ export type StickyNote = {
 	closeNote: string | null,
 	/**  Whether it waited on the board for more than 10 minutes without reaching the lead. */
 	overdue: boolean,
+	/**  Whether the lead creates its tasks with autopilot on. */
+	autopilot: boolean,
 };
 
 /**  What the owner changes on an open note. */
@@ -1145,6 +1149,8 @@ export type StickyNoteEdit = {
 	workspaceId: WorkspaceId | null,
 	/**  Markdown, at most 4000 characters after trimming. */
 	body: string,
+	/**  Whether the lead creates its tasks with autopilot on; omitted keeps the note's value. */
+	autopilot?: boolean,
 };
 
 /**  Which sticky notes to list: the open ones, or a page of the closed ones. */
