@@ -3,8 +3,9 @@ import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { Bot, ChevronDown, ChevronRight, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { Button, IconButton } from "@/components/button";
+import { Collapse, CollapseChevron } from "@/components/collapse";
 import { MoreMenu } from "@/components/more-menu";
 import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
 import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
@@ -286,7 +287,6 @@ const ROW_BUTTON = "shrink-0 max-md:min-h-11 max-md:min-w-11";
 function CollapseButton({ label, name, collapsed, onToggle }: { label: string; name: string; collapsed: boolean; onToggle: (label: string) => void }) {
   const t = useMessages().app.machines;
   const text = collapsed ? t.expand(name) : t.collapse(name);
-  const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
     <button
       type="button"
@@ -297,7 +297,7 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
       className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 max-md:gap-0.5 max-md:px-0.5"
       onClick={() => onToggle(label)}
     >
-      <Chevron aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground" />
       <MachineIcon label={label} />
       <span className="min-w-0 truncate text-sm font-medium">{name}</span>
     </button>
@@ -486,7 +486,30 @@ export function MachineTree({
         {tree.machines.map((node) => {
           const name = machineName(node.label, node.machine);
           const folded = collapsed.has(node.label);
-          const shown = folded ? collapsedView(node) : node;
+          const list = (shown: Pick<MachineNode, "workspaces" | "loose">, isFolded: boolean) =>
+            shown.workspaces.length === 0 && shown.loose.length === 0 ? (
+              <p className="px-2.5 text-xs text-muted-foreground">
+                {isFolded && node.workspaces.length > 0 ? t.folded(node.workspaces.length) : t.noLanes}
+              </p>
+            ) : (
+              <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
+                {shown.workspaces.map(({ workspace, lanes }) => (
+                  <Fragment key={workspace.id}>
+                    {renderWorkspace(
+                      workspace,
+                      lanes.length > 0 ? <LaneList name={workspace.name} lanes={lanes} onShowLane={onShowLane} /> : null,
+                      workingCount(lanes),
+                    )}
+                  </Fragment>
+                ))}
+                {shown.loose.length > 0 && (
+                  <li className="flex flex-col">
+                    <span className="block w-full truncate px-2.5 py-1 text-sm text-muted-foreground">{t.noWorkspace}</span>
+                    <LaneList name={t.noWorkspace} lanes={shown.loose} onShowLane={onShowLane} />
+                  </li>
+                )}
+              </ul>
+            );
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
               <div className="group/machine flex min-w-0 items-center gap-1.5 pl-1 max-md:gap-1 max-md:pl-0">
@@ -511,30 +534,10 @@ export function MachineTree({
                   )}
                 </RowButtons>
               </div>
-              {snapshot !== null && !folded && <MachineFacts machine={node.machine} />}
-              {shown.workspaces.length === 0 && shown.loose.length === 0 ? (
-                <p className="px-2.5 text-xs text-muted-foreground">
-                  {folded && node.workspaces.length > 0 ? t.folded(node.workspaces.length) : t.noLanes}
-                </p>
-              ) : (
-                <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
-                  {shown.workspaces.map(({ workspace, lanes }) => (
-                    <Fragment key={workspace.id}>
-                      {renderWorkspace(
-                        workspace,
-                        lanes.length > 0 ? <LaneList name={workspace.name} lanes={lanes} onShowLane={onShowLane} /> : null,
-                        workingCount(lanes),
-                      )}
-                    </Fragment>
-                  ))}
-                  {shown.loose.length > 0 && (
-                    <li className="flex flex-col">
-                      <span className="block w-full truncate px-2.5 py-1 text-sm text-muted-foreground">{t.noWorkspace}</span>
-                      <LaneList name={t.noWorkspace} lanes={shown.loose} onShowLane={onShowLane} />
-                    </li>
-                  )}
-                </ul>
-              )}
+              <Collapse open={!folded} closed={list(collapsedView(node), true)} className="flex flex-col gap-1">
+                {snapshot !== null && <MachineFacts machine={node.machine} />}
+                {list(node, false)}
+              </Collapse>
             </li>
           );
         })}

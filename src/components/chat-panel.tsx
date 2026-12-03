@@ -22,7 +22,6 @@ import {
   Bell,
   BellOff,
   CheckCheck,
-  ChevronDown,
   Download,
   Flag,
   Lock,
@@ -60,6 +59,7 @@ import {
 } from "@astryxdesign/core/Chat";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
+import { Collapse, CollapseChevron } from "@/components/collapse";
 import { detailsSheet } from "@/components/details-sheet";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { settingsShown } from "@/components/settings-dialog";
@@ -1480,7 +1480,7 @@ function SectionHeading({
           className="-mx-1 flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1 text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           onClick={onToggle}
         >
-          <ChevronDown aria-hidden className={cn("size-3 transition-transform", !open && "-rotate-90")} />
+          <CollapseChevron open={open} className="size-3" />
           {label}
           <span className="tabular-nums font-normal">{count}</span>
         </button>
@@ -1545,7 +1545,7 @@ function TaskGroup({
           onToggle={onToggle}
         />
       )}
-      {open && (
+      <Collapse open={open}>
         <ul aria-label={label} className={sectionItems}>
           {chats.map((chat) => (
             <TaskPlace
@@ -1556,7 +1556,7 @@ function TaskGroup({
             />
           ))}
         </ul>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -1669,28 +1669,28 @@ function PlaceList({
           }}
         />
       </SectionHeading>
-      {showChannels && adding && (
-        <NameForm
-          label={m.chat.channelName}
-          submitLabel={m.chat.add}
-          pending={createChannel.isPending}
-          error={createChannel.error?.message ?? null}
-          onCancel={() => setAdding(false)}
-          onSubmit={(name) =>
-            createChannel.mutate(name, {
-              onSuccess: (channel) => {
-                setAdding(false);
-                onSelect({ channel: channel.id, thread: null });
-              },
-            })
-          }
-        />
-      )}
-      {showChannels && (
+      <Collapse open={showChannels} className="flex flex-col gap-0.5">
+        {adding && (
+          <NameForm
+            label={m.chat.channelName}
+            submitLabel={m.chat.add}
+            pending={createChannel.isPending}
+            error={createChannel.error?.message ?? null}
+            onCancel={() => setAdding(false)}
+            onSubmit={(name) =>
+              createChannel.mutate(name, {
+                onSuccess: (channel) => {
+                  setAdding(false);
+                  onSelect({ channel: channel.id, thread: null });
+                },
+              })
+            }
+          />
+        )}
         <ul ref={drag.listRef} aria-label={m.chat.channels} className={sectionItems}>
           {channels.map(place)}
         </ul>
-      )}
+      </Collapse>
       <span id={reorderHint} className="sr-only">
         {m.chat.reorderChannelsHint}
       </span>
@@ -1768,39 +1768,41 @@ function PastChats({
         unread={threadsUnread(threads)}
         open={open}
         onToggle={() => {
-          // Opening again starts with the latest few.
-          setLimit(recentPast);
+          // Opening again starts with the latest few; folding keeps the list it slides away.
+          if (!open) setLimit(recentPast);
           onToggle();
         }}
       />
-      {!open ? null : threads.length === 0 ? (
-        <p className="pl-7 pr-2 text-xs text-muted-foreground">{m.chat.noCompleted}</p>
-      ) : (
-        <ul aria-label={m.chat.completed} className={sectionItems}>
-          {listed.map((thread) => (
-            <li key={thread.id}>
-              <PlaceButton
-                title={nameOf(thread)}
-                className={placeItem(selection.thread === thread.id, { unread: threadUnread(thread) > 0 })}
-                current={selection.thread === thread.id}
-                onClick={() => onSelect({ channel: thread.channelId, thread: thread.id })}
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span data-place-title className="min-w-0 truncate">
-                    {nameOf(thread)}
+      <Collapse open={open} className="flex flex-col gap-0.5">
+        {threads.length === 0 ? (
+          <p className="pl-7 pr-2 text-xs text-muted-foreground">{m.chat.noCompleted}</p>
+        ) : (
+          <ul aria-label={m.chat.completed} className={sectionItems}>
+            {listed.map((thread) => (
+              <li key={thread.id}>
+                <PlaceButton
+                  title={nameOf(thread)}
+                  className={placeItem(selection.thread === thread.id, { unread: threadUnread(thread) > 0 })}
+                  current={selection.thread === thread.id}
+                  onClick={() => onSelect({ channel: thread.channelId, thread: thread.id })}
+                >
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span data-place-title className="min-w-0 truncate">
+                      {nameOf(thread)}
+                    </span>
+                    {thread.lastMessage !== null && (
+                      <span className="truncate text-xs font-normal text-muted-foreground">{thread.lastMessage}</span>
+                    )}
                   </span>
-                  {thread.lastMessage !== null && (
-                    <span className="truncate text-xs font-normal text-muted-foreground">{thread.lastMessage}</span>
-                  )}
-                </span>
-                <ThreadStatusBadge status={thread.status} />
-                <PlaceMarks thread={thread} />
-              </PlaceButton>
-            </li>
-          ))}
-        </ul>
-      )}
-      {open && hidden > 0 && <div ref={end} aria-hidden className="h-px" />}
+                  <ThreadStatusBadge status={thread.status} />
+                  <PlaceMarks thread={thread} />
+                </PlaceButton>
+              </li>
+            ))}
+          </ul>
+        )}
+        {open && hidden > 0 && <div ref={end} aria-hidden className="h-px" />}
+      </Collapse>
     </div>
   );
 }
