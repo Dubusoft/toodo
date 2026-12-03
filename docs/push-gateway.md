@@ -219,8 +219,9 @@ urgent alerts, so no notification is shown until the app's own code opens the en
   `ToodoPushKey` Capacitor plugin: `get()` creates the key on first call and answers `{ publicKey }` only. The
   server rejects an `environment` for `fcm`, so registration sends `{ platform: "fcm", token, publicKey }`.
 
-Delivery needs a Firebase project: `google-services.json` in `mobile/android/app/` and the gateway's
-`FCM_SERVICE_ACCOUNT_JSON` secret. Neither exists yet.
+Delivery uses the Firebase project `toodo-516214`. The `google-services.json` file is gitignored and is not committed;
+CI writes it from the `GOOGLE_SERVICES_JSON` repository secret, while local builds copy it into
+`mobile/android/app/`. The gateway's `FCM_SERVICE_ACCOUNT_JSON` secret comes from this project's service account.
 
 ## Delivery
 
