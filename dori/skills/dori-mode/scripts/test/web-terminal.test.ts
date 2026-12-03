@@ -1,19 +1,20 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LANE_TERMINAL_DATA_MAX_BYTES, type LaneTerminalOutput } from "../../../../../src/lib/api.ts";
+import {
+  LANE_TERMINAL_DATA_MAX_BYTES, LANE_WATCH_MAX, LANE_WATCH_MAX_PER_LANE, type LaneTerminalOutput,
+} from "../../../../../src/lib/api.ts";
 import { laneOps } from "../src/lane-ops.ts";
 import { Registry, type Lane } from "../src/registry.ts";
 import { HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
 import { WebTerminals } from "../src/web-terminal.ts";
 
-// Separate process speaking hc's captured wire contract. The first paint straddles
-// the attach reply, and its first header is split across writes.
+// Separate process speaking hc's captured wire contract, including paint before
+// the attach reply and multiple frames in the same write.
 const fakeHc = `
 const mode = process.env.MODE;
 const target = process.env.TARGET;
-const facts = {address: target, state: "live", created_ms: 1234, labels: {"dori.lane": "wm-42-test"}};
 const frame = (channel, kind, data = Buffer.alloc(0)) => {
   const header = Buffer.alloc(9);
   header.writeUInt32LE(channel, 0);
@@ -26,6 +27,8 @@ let hello = false;
 let buf = Buffer.alloc(0);
 let credit = 0;
 let size;
+let observe = false;
+let paintTail;
 for await (const bytes of Bun.stdin.stream()) {
   buf = Buffer.concat([buf, bytes]);
   if (!hello) {
@@ -44,22 +47,43 @@ for await (const bytes of Bun.stdin.stream()) {
     buf = buf.subarray(9 + length);
     if (ch === 0) {
       const rpc = JSON.parse(data);
-      if (rpc.params.terminal !== target) process.exit(3);
+      const address = rpc.params.terminal;
+      if (mode === "many-lanes" ? !/^t\\d+$/.test(address) : address !== target) process.exit(3);
+      const lane = mode === "many-lanes" && address !== "t7" ? "wm-42-test-" + address : "wm-42-test";
+      const facts = {address, state: "live", labels: {"dori.lane": lane},
+        ...(mode === "observe-only" ? {} : {created_ms: 1234})};
       const get = rpc.method === "terminal.get";
-      if (!get && (rpc.method !== "terminal.attach" || rpc.params.observe !== false)) process.exit(4);
+      if (!get) {
+        observe = rpc.params.observe;
+        if (rpc.method !== "terminal.attach" || typeof observe !== "boolean" ||
+            (mode === "observe-only" && !observe) ||
+            (observe && (rpc.params.resize_notifications !== true || rpc.params.resumed !== true ||
+              rpc.params.cols !== 80 || rpc.params.rows !== 24))) process.exit(4);
+      }
       const result = get ? (mode === "wrong-label" ? {...facts, labels: {}} : facts)
-        : {channel: 7, terminal: mode === "changed" ? {...facts, created_ms: 1235} : facts};
+        : {channel: 7, terminal: mode === "changed-label" ? {...facts, labels: {}} :
+          mode === "changed" ? {...facts, created_ms: 1235} :
+          observe ? {...facts, size: {cols: 99, rows: 29}} : facts, resize_notifications: observe};
       const reply = frame(0, 0, Buffer.from(JSON.stringify({jsonrpc: "2.0", id: rpc.id, result})));
       if (get) process.stdout.write(reply);
+      else if (observe) process.stdout.write(Buffer.concat([
+        paint, reply, frame(7, 3, Buffer.from([101, 0, 33, 0])), frame(7, 0, Buffer.from("replacement")),
+      ]));
       else {
-        process.stdout.write(paint.subarray(0, 4));
-        await Bun.sleep(5); // Force a partial header read even on a fast pipe.
-        process.stdout.write(Buffer.concat([paint.subarray(4), reply, frame(7, 0, Buffer.from(" paint"))]));
+        const secondPaint = frame(7, 0, Buffer.from(" paint"));
+        paintTail = secondPaint.subarray(4);
+        // Finish the partial header only after the writer's initial RESIZE.
+        process.stdout.write(Buffer.concat([paint, reply, secondPaint.subarray(0, 4)]));
       }
     } else if (ch === 7) {
       if (kind === 2) process.exit(0);
+      if (observe && (kind === 0 || kind === 3)) process.exit(5);
       if (kind === 1) credit += data.readUInt32LE();
-      if (kind === 3) size = [data.readUInt16LE(0), data.readUInt16LE(2)];
+      if (kind === 3) {
+        size = [data.readUInt16LE(0), data.readUInt16LE(2)];
+        if (paintTail) process.stdout.write(paintTail);
+        paintTail = undefined;
+      }
       if (kind !== 0) continue;
       const text = data.toString();
       if (text === "eof") process.exit(0);
@@ -76,6 +100,7 @@ const manual: Lane = {
   pane: "hc:t7", task: 42, webManual: true, manualRequest: "test",
 };
 const attach = { op: "attach", laneKey: manual.key, lease: "lease", gen: 9, cols: 80, rows: 24 } as const;
+const watch = { op: "watch", laneKey: manual.key, lease: "watch", cols: 80, rows: 24 } as const;
 const dirs: string[] = [];
 const active: WebTerminals[] = [];
 afterEach(() => {
@@ -97,14 +122,17 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string } =
   const listeners = new Set<(event: LaneTerminalOutput) => void>();
   let connects = 0;
   const unsupported = async (): Promise<never> => { throw new Error("Unexpected runner operation"); };
+  const machines: (string | undefined)[] = [];
   const ops = {
     ...laneOps({ call: unsupported, query: unsupported, connected: () => true }, { now: Date.now }),
-    webTerminal: async () => ({ gen: 9, pane: "hc:t7", terminalId: "hc:t7@1234" }),
+    webTerminal: options.mode === "observe-only" ? unsupported :
+      async () => ({ gen: 9, pane: "hc:t7", terminalId: "hc:t7@1234" }),
   };
   const terminals = new WebTerminals({
     registry, ops, now: Date.now, hcMachine: () => options.binding,
-    connect: () => {
+    connect: (machine) => {
       connects++;
+      machines.push(machine);
       return HcTerminalConnection.open({
         hcPath: command, env: { ...process.env, BUN_BIN: process.execPath, FAKE_HC: script,
           MODE: options.mode, TARGET: options.binding ? "mini/t7" : "t7" },
@@ -136,7 +164,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string } =
     expect(result.ok).toBe(true);
     return await next((event) => event.type === "data");
   };
-  return { terminals, registry, ops, output, next, open, input, connects: () => connects };
+  return { terminals, registry, ops, output, next, open, input, machines, connects: () => connects };
 };
 const text = (event: LaneTerminalOutput) => event.type === "data" ? new TextDecoder().decode(event.bytes) : "";
 
@@ -219,4 +247,91 @@ test("rejects a stale generation and invalidates an attached lease if the lane c
   await f.registry.write({ ...manual, task: 43 });
   expect(await f.input(1, "later")).toMatchObject({ ok: false, code: "stale" });
   expect(f.output.at(-1)).toEqual({ type: "end", lease: attach.lease, reason: "lane" });
+});
+
+test("watches an autopilot lane without attestation and emits sizes before their paints", async () => {
+  const f = await setup({ lane: { ...manual, webManual: undefined, task: undefined }, mode: "observe-only" });
+  const replacement = f.next((event) => text(event) === "replacement");
+  expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+  await replacement;
+  expect(f.output.map((event) => event.type === "data" ? [event.offset, text(event)] : event)).toEqual([
+    { type: "size", lease: watch.lease, cols: 99, rows: 29 },
+    [0, "€"],
+    { type: "size", lease: watch.lease, cols: 101, rows: 33 },
+    [3, "replacement"],
+  ]);
+  expect(await f.terminals.handle({ op: "credit", lease: watch.lease, through: 14 })).toEqual({ ok: true });
+  expect(await f.terminals.handle({ op: "input", lease: watch.lease, seq: 1, bytes: new Uint8Array([120]) }))
+    .toMatchObject({ ok: false, code: "stale" });
+  expect(await f.terminals.handle({ op: "resize", lease: watch.lease, seq: 1, cols: 90, rows: 30 }))
+    .toMatchObject({ ok: false, code: "stale" });
+  f.terminals.closeAll();
+  expect(f.output.at(-1)).toEqual({ type: "end", lease: watch.lease, reason: "lost" });
+});
+
+test("watches a remote autopilot lane through the bound hc machine", async () => {
+  const lane = { ...manual, runner: "remote", webManual: undefined };
+  const unbound = await setup({ lane, mode: "observe-only" });
+  expect(await unbound.terminals.handle(watch)).toMatchObject({ ok: false, code: "unavailable" });
+  const bound = await setup({ lane, mode: "observe-only", binding: "mini" });
+  const paint = bound.next((event) => text(event) === "replacement");
+  expect(await bound.terminals.handle(watch)).toEqual({ ok: true });
+  await paint;
+  expect(bound.machines).toEqual(["mini"]);
+});
+
+test.each(["wrong-label", "changed-label"])("refuses an observer when hc does not confirm the lane label (%s)", async (mode) => {
+  const f = await setup({ mode });
+  expect(await f.terminals.handle(watch)).toMatchObject({ ok: false, code: "unavailable" });
+  expect(f.output).toEqual([]);
+});
+
+test("reserves per-lane watch capacity without taking or releasing the writer slot", async () => {
+  const f = await setup();
+  const requests = Array.from({ length: LANE_WATCH_MAX_PER_LANE + 1 }, (_, i) => ({ ...watch, lease: `watch-${i}` }));
+  const replies = await Promise.all(requests.map((request) => f.terminals.handle(request)));
+  expect(replies.filter((reply) => reply.ok)).toHaveLength(LANE_WATCH_MAX_PER_LANE);
+  expect(replies.filter((reply) => !reply.ok)).toMatchObject([{ ok: false, code: "busy" }]);
+  expect(await f.terminals.handle(attach)).toEqual({ ok: true });
+  const accepted = requests.find((_, i) => replies[i]?.ok);
+  if (!accepted) throw new Error("No watch lease accepted");
+  expect(await f.terminals.handle({ op: "close", lease: accepted.lease })).toEqual({ ok: true });
+  expect(await f.terminals.handle(accepted)).toEqual({ ok: true });
+  expect(await f.terminals.handle({ ...attach, lease: "other-writer" })).toMatchObject({ ok: false, code: "busy" });
+});
+
+test("refuses new observers at the supervisor-wide watch cap across lanes", async () => {
+  const f = await setup({ mode: "many-lanes" });
+  const requests = await Promise.all(Array.from({ length: LANE_WATCH_MAX + 1 }, async (_, i) => {
+    const pane = `t${i + 8}`;
+    const laneKey = `${manual.key}-${pane}`;
+    await f.registry.write({ ...manual, key: laneKey, pane: `hc:${pane}` });
+    return { ...watch, laneKey, lease: `watch-${i}` };
+  }));
+  const replies = await Promise.all(requests.map((request) => f.terminals.handle(request)));
+  expect(replies.filter((reply) => reply.ok)).toHaveLength(LANE_WATCH_MAX);
+  expect(replies.filter((reply) => !reply.ok)).toMatchObject([{ ok: false, code: "busy" }]);
+});
+
+test("the periodic watch recheck ends the lease when the lane closes", async () => {
+  const f = await setup({ mode: "observe-only" });
+  const realSetTimeout = globalThis.setTimeout;
+  let recheck: (() => void) | undefined;
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(new Proxy(realSetTimeout, {
+    apply(target, receiver, args) {
+      const [fn, delay, ...rest] = args;
+      if (delay === 5000 && typeof fn === "function") recheck = () => Reflect.apply(fn, undefined, rest);
+      return Reflect.apply(target, receiver, args);
+    },
+  }));
+  try {
+    expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+    await f.registry.write({ ...manual, closedAt: "2026-12-03T01:00:00Z" });
+    if (!recheck) throw new Error("Watch did not schedule its periodic recheck");
+    const end = f.next((event) => event.type === "end");
+    recheck();
+    expect(await end).toEqual({ type: "end", lease: watch.lease, reason: "lane" });
+  } finally {
+    timer.mockRestore();
+  }
 });

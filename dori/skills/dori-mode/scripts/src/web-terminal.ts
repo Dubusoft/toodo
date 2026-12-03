@@ -1,13 +1,14 @@
 import {
   LANE_TERMINAL_DATA_MAX_BYTES, LANE_TERMINAL_INPUT_MAX_BYTES, LANE_TERMINAL_MAX_SIZE, LANE_TERMINAL_MIN_SIZE,
-  LANE_TERMINAL_WINDOW_BYTES, type LaneTerminalCloseReason, type LaneTerminalOutput, type LaneTerminalRefusal,
+  LANE_TERMINAL_WINDOW_BYTES, LANE_WATCH_MAX, LANE_WATCH_MAX_PER_LANE,
+  type LaneTerminalCloseReason, type LaneTerminalOutput, type LaneTerminalRefusal,
   type LaneTerminalReply, type LaneTerminalRequest,
 } from "../../../../../src/lib/api.ts";
 import { runnerOf, type LaneOps } from "./lane-ops.ts";
 import { statusOf, type Lane, type Registry } from "./registry.ts";
 import type { WebTerminalAttestation } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
-import { HC_INITIAL_CREDIT, type HcAttachment, type HcTerminalConnection } from "./runtime/hc-terminal.ts";
+import { HC_INITIAL_CREDIT, type HcAttachment, type HcObserver, type HcTerminalConnection } from "./runtime/hc-terminal.ts";
 
 export type WebTerminalDeps = {
   readonly registry: Registry;
@@ -18,10 +19,13 @@ export type WebTerminalDeps = {
   readonly now: () => number;
 };
 
-type Route = { readonly lane: Lane; readonly machine: string | undefined };
+type Mode = "writer" | "watch";
+type Route = { readonly lane: Lane; readonly machine: string | undefined; readonly mode: Mode };
+type Terminal =
+  | { readonly mode: "writer"; readonly channel: HcAttachment; readonly attested: WebTerminalAttestation }
+  | { readonly mode: "watch"; readonly channel: HcObserver };
 type Attached = {
-  readonly channel: HcAttachment;
-  readonly attested: WebTerminalAttestation;
+  readonly terminal: Terminal;
   readonly buffer: Uint8Array;
   used: number;
   sent: number;
@@ -42,7 +46,7 @@ type Lease = {
 
 const PAINT_BATCH_MS = 50;
 const RECHECK_MS = 5000;
-// A timed-out host request must not acquire a writer after the caller has left.
+// A timed-out host request must not acquire a lease after the caller has left.
 const ATTACH_TIMEOUT_MS = 18_000;
 const OK = { ok: true } as const;
 const refuse = (code: LaneTerminalRefusal, detail: string): LaneTerminalReply => ({ ok: false, code, detail });
@@ -52,20 +56,22 @@ const validSize = (value: number): boolean =>
   Number.isInteger(value) && value >= LANE_TERMINAL_MIN_SIZE && value <= LANE_TERMINAL_MAX_SIZE;
 const sameTerminal = (a: WebTerminalAttestation, b: WebTerminalAttestation): boolean =>
   a.gen === b.gen && a.pane === b.pane && a.terminalId === b.terminalId;
+const hcPane = (pane: string | undefined): string | undefined => /^hc:(t\d+)$/.exec(pane ?? "")?.[1];
 
 export class WebTerminals {
   private readonly byLane = new Map<string, Lease>();
   private readonly byId = new Map<string, Lease>();
+  private readonly watchers = new Map<string, Lease>();
   private closed = false;
 
   constructor(private readonly deps: WebTerminalDeps) {}
 
   async handle(request: LaneTerminalRequest): Promise<LaneTerminalReply> {
     if (this.closed) return unavailable();
-    if (request.op === "attach" || request.op === "check") {
+    if (request.op === "attach" || request.op === "check" || request.op === "watch") {
       try { return await this.open(request); } catch { return unavailable(); }
     }
-    const lease = this.byId.get(request.lease);
+    const lease = this.byId.get(request.lease) ?? this.watchers.get(request.lease);
     if (!lease) return stale();
     if (request.op === "close") {
       this.end(lease, "closed");
@@ -73,6 +79,8 @@ export class WebTerminals {
     }
     const attached = lease.attached;
     if (!attached) return stale();
+    const { terminal } = attached;
+    if (terminal.mode === "watch" && request.op !== "credit") return stale();
     try {
       if (!await this.current(lease.route)) {
         this.end(lease, "lane");
@@ -87,11 +95,12 @@ export class WebTerminals {
           // first; never grant fresh credit for unacknowledged output.
           const credit = (through: number) => Math.max(0, through + LANE_TERMINAL_WINDOW_BYTES - HC_INITIAL_CREDIT);
           const delta = credit(request.through) - credit(attached.through);
-          if (delta) attached.channel.credit(delta);
+          if (delta) terminal.channel.credit(delta);
           attached.through = request.through;
         }
         return OK;
       }
+      if (terminal.mode !== "writer") return stale();
       if (request.seq === attached.seq && attached.seq > 0) return OK;
       if (!Number.isSafeInteger(request.seq) || request.seq !== attached.seq + 1) {
         this.end(lease, "closed");
@@ -99,10 +108,10 @@ export class WebTerminals {
       }
       if (request.op === "input") {
         if (!(request.bytes instanceof Uint8Array) || request.bytes.length > LANE_TERMINAL_INPUT_MAX_BYTES) return unavailable();
-        attached.channel.write(request.bytes);
+        terminal.channel.write(request.bytes);
       } else {
         if (!validSize(request.cols) || !validSize(request.rows)) return unavailable();
-        attached.channel.resize(request.cols, request.rows);
+        terminal.channel.resize(request.cols, request.rows);
       }
       attached.seq = request.seq;
       return OK;
@@ -112,20 +121,23 @@ export class WebTerminals {
     }
   }
 
-  private async eligible(key: string): Promise<Lane | undefined> {
+  private async eligible(key: string, mode: Mode): Promise<Lane | undefined> {
     if (!/^[a-zA-Z0-9_-]+$/.test(key)) return undefined;
     const lane = await this.deps.registry.read(key);
-    return lane?.key === key && lane.webManual === true && statusOf(lane) !== "closed" &&
-      !lane.recoveryPending && !lane.launchUnconfirmed && typeof lane.task === "number" && Number.isSafeInteger(lane.task) &&
+    if (lane?.key !== key || statusOf(lane) === "closed" || lane.recoveryPending || lane.launchUnconfirmed)
+      return undefined;
+    if (mode === "watch") return hcPane(lane.pane) ? lane : undefined;
+    return lane.webManual === true && typeof lane.task === "number" && Number.isSafeInteger(lane.task) &&
       lane.task > 0 ? lane : undefined;
   }
 
   private async current(route: Route): Promise<Lane | undefined> {
-    const { lane, machine } = route;
-    const fresh = await this.eligible(lane.key);
-    return fresh && runnerOf(fresh) === runnerOf(lane) && this.machine(fresh) === machine &&
-      fresh.task === lane.task && fresh.manualRequest === lane.manualRequest && fresh.openedAt === lane.openedAt &&
-      fresh.pane === lane.pane ? fresh : undefined;
+    const { lane, machine, mode } = route;
+    const fresh = await this.eligible(lane.key, mode);
+    if (!fresh || runnerOf(fresh) !== runnerOf(lane) || this.machine(fresh) !== machine || fresh.pane !== lane.pane)
+      return undefined;
+    return mode === "watch" || (fresh.task === lane.task && fresh.manualRequest === lane.manualRequest &&
+      fresh.openedAt === lane.openedAt) ? fresh : undefined;
   }
 
   private machine(lane: Lane): string | undefined {
@@ -133,15 +145,16 @@ export class WebTerminals {
     return runner === LOCAL_RUNNER ? undefined : this.deps.hcMachine(runner);
   }
 
-  private async open(request: Extract<LaneTerminalRequest, { op: "attach" | "check" }>): Promise<LaneTerminalReply> {
-    const lane = await this.eligible(request.laneKey);
-    if (!lane) return refuse("not-eligible", "The lane is not open for manual control");
+  private async open(request: Extract<LaneTerminalRequest, { op: "attach" | "check" | "watch" }>): Promise<LaneTerminalReply> {
+    const mode = request.op === "watch" ? "watch" : "writer";
+    const lane = await this.eligible(request.laneKey, mode);
+    if (!lane) return refuse("not-eligible", mode === "watch" ? "The lane has no open hc terminal" : "The lane is not open for manual control");
     const machine = this.machine(lane);
     if (runnerOf(lane) !== LOCAL_RUNNER && (!machine || !/^[\w.-]+$/.test(machine) || machine === "." || machine === ".."))
       return unavailable();
     if (this.closed) return unavailable();
-    if (this.byLane.has(lane.key)) return refuse("busy", "The lane already has a terminal writer");
-    const route = { lane, machine };
+    if (mode === "writer" && this.byLane.has(lane.key)) return refuse("busy", "The lane already has a terminal writer");
+    const route: Route = { lane, machine, mode };
     if (request.op === "check") {
       const attested = await this.deps.ops.webTerminal(lane);
       const hc = await this.connectVerified(route, attested);
@@ -151,15 +164,22 @@ export class WebTerminals {
       return { ok: true, gen: attested.gen };
     }
     if (!validSize(request.cols) || !validSize(request.rows)) return unavailable();
-    if (this.byId.has(request.lease)) return refuse("busy", "The terminal lease is already in use");
-    // Reserve before querying or connecting so two attaches cannot fork writers.
+    if (this.byId.has(request.lease) || this.watchers.has(request.lease))
+      return refuse("busy", "The terminal lease is already in use");
+    if (mode === "watch" && (this.watchers.size >= LANE_WATCH_MAX ||
+        [...this.watchers.values()].filter((lease) => lease.route.lane.key === lane.key).length >= LANE_WATCH_MAX_PER_LANE))
+      return refuse("busy", "Too many terminal watchers");
+    // Reserve before querying or connecting so concurrent opens count against their respective limits.
     const lease: Lease = { id: request.lease, route, expires: this.deps.now() + ATTACH_TIMEOUT_MS };
-    this.byLane.set(lane.key, lease);
-    this.byId.set(lease.id, lease);
+    if (mode === "watch") this.watchers.set(lease.id, lease);
+    else {
+      this.byLane.set(lane.key, lease);
+      this.byId.set(lease.id, lease);
+    }
     lease.pending = setTimeout(() => this.end(lease, "lost"), ATTACH_TIMEOUT_MS);
     try {
-      const attested = await this.deps.ops.webTerminal(lane);
-      if (attested.gen !== request.gen) return stale();
+      const attested = request.op === "attach" ? await this.deps.ops.webTerminal(lane) : undefined;
+      if (request.op === "attach" && attested?.gen !== request.gen) return stale();
       if (!this.opening(lease)) return unavailable();
       const { connection, target } = await this.connectVerified(route, attested);
       if (!this.opening(lease)) {
@@ -169,37 +189,55 @@ export class WebTerminals {
       lease.hc = connection;
       connection.onEnd(() => this.end(lease, "lost"));
       if (!this.opening(lease)) return unavailable();
-      const channel = await connection.attach(target, { cols: request.cols, rows: request.rows });
+      const size = { cols: request.cols, rows: request.rows };
+      const terminal: Terminal = attested
+        ? { mode: "writer", attested, channel: await connection.attach(target, size) }
+        : { mode: "watch", channel: await connection.attach(target, size, { observe: true }) };
+      const { channel } = terminal;
       if (!this.opening(lease)) return unavailable();
       if (!await this.current(route) || !this.opening(lease)) {
         channel.detach();
         return stale();
       }
-      channel.resize(request.cols, request.rows);
+      if (terminal.mode === "writer") terminal.channel.resize(request.cols, request.rows);
       const attached: Attached = {
-        channel, attested, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), used: 0, sent: 0, through: 0, seq: 0,
+        terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), used: 0, sent: 0, through: 0, seq: 0,
       };
       clearTimeout(lease.pending);
       lease.attached = attached;
       channel.onClose(() => this.end(lease, "lost"));
       // Let the correlated attach reply reach the host before any initial paint.
-      attached.start = setTimeout(() => { channel.onData((bytes) => this.receive(lease, attached, bytes)); }, 0);
-      this.watch(lease, attached);
+      attached.start = setTimeout(() => {
+        if (terminal.mode === "watch") {
+          const postSize = ({ cols, rows }: { readonly cols: number; readonly rows: number }): void => {
+            // Bytes for the old dimensions must not be batched with the replacement paint.
+            this.flush(lease, attached);
+            if (this.active(lease)) this.deps.post({ type: "size", lease: lease.id, cols, rows });
+          };
+          if (terminal.channel.size) postSize(terminal.channel.size);
+          terminal.channel.onResize(postSize);
+        }
+        if (this.active(lease)) channel.onData((bytes) => this.receive(lease, attached, bytes));
+      }, 0);
+      this.recheck(lease, attached);
       return OK;
     } finally {
       if (!lease.attached) this.end(lease, "lost");
     }
   }
 
-  private async connectVerified(route: Route, identity: WebTerminalAttestation):
+  private async connectVerified(route: Route, identity?: WebTerminalAttestation):
       Promise<{ readonly connection: HcTerminalConnection; readonly target: string }> {
-    const pane = /^hc:(t\d+)$/.exec(identity.pane)?.[1];
+    const pane = hcPane(identity ? identity.pane : route.lane.pane);
     if (!pane || !await this.current(route)) throw new Error("Lane has no current hc terminal");
     const target = route.machine ? `${route.machine}/${pane}` : pane;
     const hc = await this.deps.connect(route.machine);
     try {
-      if (this.closed || !await hc.verify(target, { terminalId: identity.terminalId, laneKey: route.lane.key }) ||
-          !await this.current(route)) throw new Error("Could not verify hc terminal");
+      if (this.closed) throw new Error("Web terminals are closed");
+      const laneKey = route.lane.key;
+      const verified = identity ? await hc.verify(target, { terminalId: identity.terminalId, laneKey })
+        : await hc.verifyLabel(target, laneKey);
+      if (!verified || !await this.current(route)) throw new Error("Could not verify hc terminal");
       return { connection: hc, target };
     } catch (e) {
       hc.close();
@@ -208,7 +246,7 @@ export class WebTerminals {
   }
 
   private active(lease: Lease): boolean {
-    return this.byId.get(lease.id) === lease;
+    return (lease.route.mode === "watch" ? this.watchers : this.byId).get(lease.id) === lease;
   }
 
   private opening(lease: Lease): boolean {
@@ -243,28 +281,33 @@ export class WebTerminals {
     this.deps.post({ type: "data", lease: lease.id, offset, bytes });
   }
 
-  private watch(lease: Lease, attached: Attached): void {
+  private recheck(lease: Lease, attached: Attached): void {
     const check = async (): Promise<void> => {
       const lane = await this.current(lease.route);
       if (!this.active(lease)) return;
-      if (!lane || !sameTerminal(attached.attested, await this.deps.ops.webTerminal(lane)) || !await this.current(lease.route))
+      const { terminal } = attached;
+      if (!lane || (terminal.mode === "writer" &&
+          (!sameTerminal(terminal.attested, await this.deps.ops.webTerminal(lane)) || !await this.current(lease.route))))
         this.end(lease, "lane");
-      else if (this.active(lease)) this.watch(lease, attached);
+      else if (this.active(lease)) this.recheck(lease, attached);
     };
     attached.recheck = setTimeout(() => { void check().catch(() => this.end(lease, "lane")); }, RECHECK_MS);
   }
 
   private end(lease: Lease, reason: LaneTerminalCloseReason): void {
     if (!this.active(lease)) return;
-    this.byLane.delete(lease.route.lane.key);
-    this.byId.delete(lease.id);
+    if (lease.route.mode === "watch") this.watchers.delete(lease.id);
+    else {
+      this.byLane.delete(lease.route.lane.key);
+      this.byId.delete(lease.id);
+    }
     clearTimeout(lease.pending);
     const attached = lease.attached;
     if (attached) {
       clearTimeout(attached.start);
       clearTimeout(attached.flush);
       clearTimeout(attached.recheck);
-      try { attached.channel.detach(); } catch { /* hc already lost the channel */ }
+      try { attached.terminal.channel.detach(); } catch { /* hc already lost the channel */ }
     }
     lease.hc?.close();
     if (attached) this.deps.post({ type: "end", lease: lease.id, reason });
@@ -273,5 +316,6 @@ export class WebTerminals {
   closeAll(): void {
     this.closed = true;
     for (const lease of this.byId.values()) this.end(lease, "lost");
+    for (const lease of this.watchers.values()) this.end(lease, "lost");
   }
 }

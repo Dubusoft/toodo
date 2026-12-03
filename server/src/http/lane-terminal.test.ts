@@ -146,6 +146,17 @@ async function attach(server: LaneServer, key: string, token = WEB): Promise<{ i
   return { id: lease.id, next };
 }
 
+async function watch(server: LaneServer, key: string, token = WEB, remote = false): Promise<{ id: string; next: () => Promise<LaneTerminalEvent | null> }> {
+  const opened = await server.fetch(`/api/lanes/${key}/terminal/watch`, { token, remote, body: { cols: 80, rows: 24 } });
+  expect(opened.status).toBe(200);
+  const lease = (await opened.json()) as { id: string; ticket: string };
+  const stream = await server.fetch(`/api/lanes/${key}/terminal`, { method: "GET", token, remote, headers: { "x-toodo-terminal-ticket": lease.ticket } });
+  expect(stream.status).toBe(200);
+  const next = events(stream);
+  expect(await next()).toEqual({ type: "ready" });
+  return { id: lease.id, next };
+}
+
 describe("manual start", () => {
   test("starts a planned task in the lane the supervisor staged, once per request", async () => {
     const lanes = new FakeLanes();
@@ -337,5 +348,74 @@ describe("lane terminal", () => {
     expect(await third.next()).toEqual({ type: "closed", reason: "lane" });
     expect(lanes.terminal.at(-1)).toEqual({ op: "close", lease: third.id });
     expect((await server.fetch(`/api/lanes/${key}/terminal`, { body: { cols: 80, rows: 24 } })).status).toBe(404);
+  });
+});
+
+describe("lane terminal watch", () => {
+  test("lets read-only and relayed callers watch, but not write, and refuses a revoked device", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const reader = (await signInDevice(server.base, { label: "Reader", scope: "read" })).body as { token: string; device: { id: number } };
+    const key = await started(server, await plannedTask(server.base));
+
+    const watched = await watch(server, key, reader.token);
+    expect((await server.fetch(`/api/lanes/${key}/terminal/${watched.id}/actions`, { token: reader.token, body: { type: "close" } })).status).toBe(204);
+    expect(await watched.next()).toEqual({ type: "closed", reason: "closed" });
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: reader.token, body: { cols: 80, rows: 24 } })).status).toBe(403);
+
+    await watch(server, key, reader.token, true);
+    await watch(server, key, WEB, true);
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { remote: true, body: { cols: 80, rows: 24 } })).status).toBe(403);
+
+    expect((await server.base.send("POST", `/api/devices/${reader.device.id}/revoke`, WEB, {})).status).toBeLessThan(300);
+    expect((await server.fetch(`/api/lanes/${key}/terminal/watch`, { token: reader.token, body: { cols: 80, rows: 24 } })).status).toBe(401);
+    expect((await server.fetch(`/api/lanes/${key}/terminal/watch`, { token: AGENT, body: { cols: 80, rows: 24 } })).status).toBe(401);
+    expect((await server.fetch(`/api/lanes/${key}/terminal/watch`, { body: { cols: 1, rows: 24 } })).status).toBe(400);
+  });
+
+  test("watches any lane key through the bridge's watch op, refusals included", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+
+    const { id } = await watch(server, "ap-2088-1");
+    expect(lanes.terminal).toEqual([{ op: "watch", lease: id, laneKey: "ap-2088-1", cols: 80, rows: 24 }]);
+
+    lanes.terminalReply = () => ({ ok: false, code: "not-eligible", detail: "no hc pane" });
+    const opened = (await (await server.fetch("/api/lanes/ap-2088-2/terminal/watch", { body: { cols: 80, rows: 24 } })).json()) as { ticket: string };
+    expect((await server.fetch("/api/lanes/ap-2088-2/terminal", { method: "GET", headers: { "x-toodo-terminal-ticket": opened.ticket } })).status).toBe(404);
+    expect((await (await start(null)).fetch("/api/lanes/ap-2088-1/terminal/watch", { body: { cols: 80, rows: 24 } })).status).toBe(503);
+  });
+
+  test("streams size and data, takes credit and close, and refuses input and resize", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const { id, next } = await watch(server, "ap-2088-1");
+
+    lanes.emit({ type: "size", lease: id, cols: 120, rows: 40 });
+    lanes.emit({ type: "data", lease: id, offset: 0, bytes: new TextEncoder().encode("$ ") });
+    expect(await next()).toEqual({ type: "size", cols: 120, rows: 40 });
+    expect(await next()).toEqual({ type: "data", offset: 0, bytesB64: Buffer.from("$ ").toString("base64") });
+
+    const act = (body: unknown) => server.fetch(`/api/lanes/ap-2088-1/terminal/${id}/actions`, { body });
+    expect((await act({ type: "input", seq: 1, bytesB64: Buffer.from("ls\r").toString("base64") })).status).toBe(403);
+    expect((await act({ type: "resize", seq: 1, cols: 100, rows: 30 })).status).toBe(403);
+    expect((await act({ type: "credit", through: 2 })).status).toBe(204);
+    expect(lanes.terminal.slice(1)).toEqual([{ op: "credit", lease: id, through: 2 }]);
+    expect((await act({ type: "close" })).status).toBe(204);
+    expect(await next()).toEqual({ type: "closed", reason: "closed" });
+  });
+
+  test("never blocks the lane's writer, nor is blocked by it", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const key = await started(server, await plannedTask(server.base));
+
+    const watcher = await watch(server, key);
+    const writer = await attach(server, key);
+    const second = await watch(server, key);
+    lanes.emit({ type: "data", lease: watcher.id, offset: 0, bytes: new Uint8Array([1]) });
+    expect(await watcher.next()).toEqual({ type: "data", offset: 0, bytesB64: "AQ==" });
+    expect(lanes.terminal.map((request) => request.op)).toEqual(["watch", "check", "attach", "watch"]);
+    expect([writer.id, second.id]).not.toContain(watcher.id);
   });
 });

@@ -106,7 +106,7 @@ export class SupervisorHost {
   readonly #listeners = new Set<(event: SupervisorEvent) => void>();
   readonly #jobListeners = new Set<(job: MachineJob) => void>();
   readonly #outputListeners = new Set<(output: LaneTerminalOutput) => void>();
-  /** Leases whose `attach` the Worker accepted and whose `end` it has not sent: the ones a Worker loss must end. */
+  /** Leases whose `attach` or `watch` the Worker accepted and whose `end` it has not sent: the ones a Worker loss must end. */
   readonly #leases = new Set<string>();
 
   #state: SupervisorState = "idle";
@@ -127,7 +127,7 @@ export class SupervisorHost {
     readonly resolve: (reply: never) => void;
     readonly reject: (error: Error) => void;
     readonly timer: unknown;
-    /** The lease an `attach` request asks for. */
+    /** The lease an `attach` or `watch` request asks for. */
     readonly attach: string | undefined;
   }>();
 
@@ -182,7 +182,7 @@ export class SupervisorHost {
     return this.#request<LaneTerminalReply>(
       (id) => ({ type: "lane-terminal", id, request }),
       this.#tune.terminalTimeoutMs,
-      request.op === "attach" ? request.lease : undefined,
+      request.op === "attach" || request.op === "watch" ? request.lease : undefined,
     );
   }
 

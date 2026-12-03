@@ -6,53 +6,10 @@ import { Quota, SupervisorStatusPanel } from "@/components/supervisor-status-pan
 import { LANE_TERMINAL_TICKET_HEADER, type LaneTerminalAction, type LaneTerminalEvent } from "@/lib/api";
 import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { setDisplayTimeZone } from "@/lib/timeline";
+import { FakeTerminal } from "@/test/fake-xterm";
 
-// jsdom lays nothing out, so xterm.js can neither measure nor draw there: the lane terminal tests drive this stand-in,
-// which keeps what was written to it and lets a test type into it and resize it.
-const xterm = vi.hoisted(() => {
-  class FakeTerminal {
-    static last: FakeTerminal | undefined;
-    cols = 80;
-    rows = 24;
-    readonly options: Record<string, unknown>;
-    readonly written: string[] = [];
-    disposed = false;
-    #typed: (data: string) => void = () => {};
-    #resized: (size: { cols: number; rows: number }) => void = () => {};
-    constructor(options: Record<string, unknown>) {
-      this.options = { ...options };
-      FakeTerminal.last = this;
-    }
-    loadAddon() {}
-    open() {}
-    focus() {}
-    onBinary() {}
-    onData(listener: (data: string) => void) {
-      this.#typed = listener;
-    }
-    onResize(listener: (size: { cols: number; rows: number }) => void) {
-      this.#resized = listener;
-    }
-    write(bytes: Uint8Array, rendered: () => void) {
-      this.written.push(new TextDecoder().decode(bytes));
-      rendered();
-    }
-    resize(cols: number, rows: number) {
-      this.cols = cols;
-      this.rows = rows;
-      this.#resized({ cols, rows });
-    }
-    dispose() {
-      this.disposed = true;
-    }
-    type(data: string) {
-      this.#typed(data);
-    }
-  }
-  return { FakeTerminal };
-});
-vi.mock("@xterm/xterm", () => ({ Terminal: xterm.FakeTerminal }));
-vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { proposeDimensions() { return undefined; } } }));
+vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
+vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -180,6 +137,7 @@ describe("Quota", () => {
 
 const MANUAL = "wm-7-0a1b2c3d4e";
 const LEASE = { id: "lease-1", ticket: "ticket-1", expiresAt: 1_800_000_000_000 };
+const WATCH = { id: "watch-1", ticket: "watch-ticket-1", expiresAt: 1_800_000_000_000 };
 
 const laneSnapshot = (): SupervisorStatusSnapshot => ({
   at: Date.now(),
@@ -191,14 +149,17 @@ const laneSnapshot = (): SupervisorStatusSnapshot => ({
   ],
 });
 
+type TerminalRequest = { path: string; method: string; ticket: string | null; body: unknown };
+
 /**
- * Signs in and serves the status stream with `laneSnapshot` and the lane terminal routes: an open answers with `opens`
- * in turn, a stream stays open for the test to `send` events on until it is aborted, and an action is accepted.
- * Returns every terminal request made.
+ * Signs in and serves the status stream with `laneSnapshot` and the lane terminal routes: a watch answers with
+ * `watches` in turn, then as a server that cannot be watched does; taking control answers with `controls` in turn; a
+ * stream stays open for the test to `send` events on until it is aborted, and an action is accepted. Returns every
+ * terminal request made, and the live view's (`watch`) and control's (`control`) apart.
  */
-function serveTerminal(...opens: Response[]) {
+function serveTerminal({ watches = [], controls = [] }: { watches?: Response[]; controls?: Response[] } = {}) {
   localStorage.setItem(TOKEN_KEY, "secret");
-  const requests: { path: string; method: string; ticket: string | null; body: unknown }[] = [];
+  const requests: TerminalRequest[] = [];
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal(
     "fetch",
@@ -208,7 +169,8 @@ function serveTerminal(...opens: Response[]) {
       const ticket = new Headers(init.headers).get(LANE_TERMINAL_TICKET_HEADER);
       requests.push({ path, method, ticket, body: init.body === undefined ? undefined : JSON.parse(String(init.body)) });
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });
-      if (method === "POST") return opens.shift() ?? new Response("no lease left", { status: 409 });
+      if (path.endsWith("/watch")) return watches.shift() ?? new Response("Toodo API: not found.\n", { status: 404 });
+      if (method === "POST") return controls.shift() ?? new Response("no lease left", { status: 409 });
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           stream = controller;
@@ -218,17 +180,22 @@ function serveTerminal(...opens: Response[]) {
       return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
     }),
   );
+  const watching = (request: TerminalRequest) =>
+    request.path.endsWith("/watch") || request.ticket === WATCH.ticket || request.path.includes(`/${WATCH.id}/`);
   return {
     requests,
-    actions: () => requests.filter((request) => request.path.endsWith("/actions")).map((request) => request.body as LaneTerminalAction),
+    watch: () => requests.filter(watching),
+    control: () => requests.filter((request) => !watching(request)),
+    actions: (lease: string) =>
+      requests.filter((request) => request.path.endsWith(`/${lease}/actions`)).map((request) => request.body as LaneTerminalAction),
     streaming: () => stream !== undefined,
     send: (event: LaneTerminalEvent) => stream?.enqueue(new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)),
   };
 }
 
 describe("LaneView control of a web-manual lane", () => {
-  // xterm.js loads with the first terminal taken control of; load it once here, outside any test's wait.
-  beforeAll(() => import("@/components/manual-terminal"));
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
 
   it("offers no control of a lane without the web-manual mark", async () => {
     serveTerminal();
@@ -241,8 +208,8 @@ describe("LaneView control of a web-manual lane", () => {
     expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
   });
 
-  it("takes control only on a click, streams the terminal, sends input in order, and releases it when the view closes", async () => {
-    const lane = serveTerminal(Response.json(LEASE));
+  it("takes control in place of the live view only on a click, streams the terminal, sends input in order, and releases it when the view closes", async () => {
+    const lane = serveTerminal({ watches: [Response.json(WATCH)], controls: [Response.json(LEASE)] });
     const { unmount } = render(
       <ul>
         <LoneLane laneKey={MANUAL} />
@@ -250,16 +217,22 @@ describe("LaneView control of a web-manual lane", () => {
     );
     const take = await screen.findByRole("button", { name: "Take control" });
     expect(screen.getByLabelText(`Recent screen of ${MANUAL}`)).toHaveTextContent("omo idle");
-    expect(lane.requests).toEqual([]);
+    await vi.waitFor(() => expect(lane.streaming()).toBe(true));
+    lane.send({ type: "ready" });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(lane.control()).toEqual([]);
 
     fireEvent.click(take);
-    await vi.waitFor(() => expect(lane.streaming()).toBe(true));
-    // The writer is reserved at the terminal's size; its ticket opens the stream from a header, never the address.
-    expect(lane.requests).toEqual([
-      { path: `/api/lanes/${MANUAL}/terminal`, method: "POST", ticket: null, body: { cols: 80, rows: 24 } },
-      { path: `/api/lanes/${MANUAL}/terminal`, method: "GET", ticket: "ticket-1", body: undefined },
-    ]);
-    const terminal = xterm.FakeTerminal.last!;
+    // Control takes the live view's place, closing its watch. The writer is reserved at the terminal's size; its
+    // ticket opens the stream from a header, never the address.
+    await vi.waitFor(() =>
+      expect(lane.control()).toEqual([
+        { path: `/api/lanes/${MANUAL}/terminal`, method: "POST", ticket: null, body: { cols: 80, rows: 24 } },
+        { path: `/api/lanes/${MANUAL}/terminal`, method: "GET", ticket: "ticket-1", body: undefined },
+      ]),
+    );
+    expect(lane.actions(WATCH.id)).toEqual([{ type: "close" }]);
+    const terminal = FakeTerminal.last!;
     expect(terminal.options.disableStdin).toBe(true);
 
     lane.send({ type: "ready" });
@@ -268,48 +241,126 @@ describe("LaneView control of a web-manual lane", () => {
     expect(screen.getByRole("group", { name: `Terminal of ${MANUAL}` })).toBeInTheDocument();
     expect(terminal.options.disableStdin).toBe(false);
     await vi.waitFor(() => expect(terminal.written).toEqual(["omo> "]));
-    await vi.waitFor(() => expect(lane.actions()).toEqual([{ type: "credit", through: 5 }]));
+    await vi.waitFor(() => expect(lane.actions(LEASE.id)).toEqual([{ type: "credit", through: 5 }]));
 
     terminal.type("hi");
     terminal.type("\r");
     terminal.resize(100, 30);
     await vi.waitFor(() =>
-      expect(lane.actions().slice(1)).toEqual([
+      expect(lane.actions(LEASE.id).slice(1)).toEqual([
         { type: "input", seq: 1, bytesB64: btoa("hi\r") },
         { type: "resize", seq: 2, cols: 100, rows: 30 },
       ]),
     );
 
     unmount();
-    expect(lane.actions().at(-1)).toEqual({ type: "close" });
+    expect(lane.actions(LEASE.id).at(-1)).toEqual({ type: "close" });
     expect(terminal.disposed).toBe(true);
   });
 
-  it("shows the recent screen again when the server ends control, and asks again only on a click", async () => {
-    const lane = serveTerminal(
-      Response.json(LEASE),
-      new Response("Toodo API: someone controls this lane's terminal already.\n", { status: 409 }),
-    );
+  it("shows the lane's screen again, watching anew, when the server ends control, and asks again only on a click", async () => {
+    const lane = serveTerminal({
+      controls: [Response.json(LEASE), new Response("Toodo API: someone controls this lane's terminal already.\n", { status: 409 })],
+    });
     render(
       <ul>
         <LoneLane laneKey={MANUAL} />
       </ul>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    const take = await screen.findByRole("button", { name: "Take control" });
+    await vi.waitFor(() => expect(lane.watch()).toHaveLength(1));
+    fireEvent.click(take);
     await vi.waitFor(() => expect(lane.streaming()).toBe(true));
+    const terminal = FakeTerminal.last!;
     lane.send({ type: "ready" });
     await screen.findByText("In control");
 
     lane.send({ type: "closed", reason: "lost" });
     const again = await screen.findByRole("button", { name: "Take control" });
     expect(screen.getByLabelText(`Recent screen of ${MANUAL}`)).toHaveTextContent("omo idle");
-    expect(xterm.FakeTerminal.last!.disposed).toBe(true);
-    // The server ended the lease, so nothing is closed, and nothing is asked for until the next click.
-    expect(lane.requests.map((request) => request.method)).toEqual(["POST", "GET"]);
+    expect(terminal.disposed).toBe(true);
+    // The server ended the lease, so nothing is closed and control is not asked for until the next click; the live
+    // view is, as whenever the lane's screen shows.
+    expect(lane.control().map((request) => request.method)).toEqual(["POST", "GET"]);
+    await vi.waitFor(() => expect(lane.watch()).toHaveLength(2));
 
     fireEvent.click(again);
     const view = screen.getByRole("region", { name: `Lane ${MANUAL}` });
     expect(await within(view).findByRole("alert")).toHaveTextContent("someone controls this lane's terminal already");
-    expect(lane.requests.map((request) => request.method)).toEqual(["POST", "GET", "POST"]);
+    expect(lane.control().map((request) => request.method)).toEqual(["POST", "GET", "POST"]);
+  });
+});
+
+describe("LaneView live view of a working lane", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-watch"));
+
+  it("watches the lane's terminal at the lane's size, typing nothing, and closes the watch when the view closes", async () => {
+    const lane = serveTerminal({ watches: [Response.json(WATCH)] });
+    const { unmount } = render(
+      <ul>
+        <LoneLane laneKey="ap-8-1" />
+      </ul>,
+    );
+    // The recent screen shows while the watch connects.
+    expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
+    await vi.waitFor(() => expect(lane.streaming()).toBe(true));
+    // The watch is opened for the room's size, which the lane's terminal never takes; its ticket opens the stream from
+    // a header, as a writer's does.
+    expect(lane.requests).toEqual([
+      { path: "/api/lanes/ap-8-1/terminal/watch", method: "POST", ticket: null, body: { cols: 80, rows: 24 } },
+      { path: "/api/lanes/ap-8-1/terminal", method: "GET", ticket: WATCH.ticket, body: undefined },
+    ]);
+    const terminal = FakeTerminal.last!;
+    expect(terminal.options).toMatchObject({ cursorBlink: false, disableStdin: true });
+
+    lane.send({ type: "ready" });
+    lane.send({ type: "size", cols: 120, rows: 40 });
+    lane.send({ type: "data", offset: 0, bytesB64: btoa("$ npm test") });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Live screen of ap-8-1" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Recent screen of ap-8-1")).toBeNull();
+    expect(screen.queryByText(/^Updated/)).toBeNull();
+    await vi.waitFor(() => expect(lane.actions(WATCH.id)).toEqual([{ type: "credit", through: 10 }]));
+    expect(terminal.written).toEqual(["$ npm test"]);
+    expect([terminal.cols, terminal.rows]).toEqual([120, 40]);
+    expect(terminal.options.disableStdin).toBe(true);
+
+    unmount();
+    expect(lane.actions(WATCH.id)).toEqual([{ type: "credit", through: 10 }, { type: "close" }]);
+    expect(terminal.disposed).toBe(true);
+  });
+
+  it("shows the recent screen again once the watch ends, and asks again only when the view opens anew", async () => {
+    const lane = serveTerminal({ watches: [Response.json(WATCH)] });
+    const first = render(
+      <ul>
+        <LoneLane laneKey="ap-8-1" />
+      </ul>,
+    );
+    await vi.waitFor(() => expect(lane.streaming()).toBe(true));
+    const terminal = FakeTerminal.last!;
+    lane.send({ type: "ready" });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+
+    lane.send({ type: "closed", reason: "lane" });
+    expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
+    expect(screen.getByText(/^Updated/)).toBeInTheDocument();
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(terminal.disposed).toBe(true);
+    // The server ended the watch, so nothing is closed, and nothing is asked for while the view stays open.
+    expect(lane.requests.map((request) => request.method)).toEqual(["POST", "GET"]);
+
+    first.unmount();
+    render(
+      <ul>
+        <LoneLane laneKey="ap-8-1" />
+      </ul>,
+    );
+    // Opened anew, the view asks again; refused this time, it keeps showing the recent screen.
+    await vi.waitFor(() => expect(lane.requests.map((request) => request.method)).toEqual(["POST", "GET", "POST"]));
+    await vi.waitFor(() => expect(screen.queryByRole("group", { name: "Live screen of ap-8-1" })).toBeNull());
+    expect(screen.getByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
+    expect(screen.queryByText("Live")).toBeNull();
   });
 });

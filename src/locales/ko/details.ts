@@ -169,6 +169,8 @@ export const details: Partial<Messages["details"]> = {
     links: "링크",
     pullRequest: "PR",
     screen: "실시간 화면",
+    live: "실시간",
+    liveScreenOf: (key) => `${key} 실시간 화면`,
     noScreen: "도리는 작업 중인 레인의 화면만 읽습니다.",
     gone: "이 레인은 더 이상 열려 있지 않습니다.",
     takeControl: "제어 가져오기",
