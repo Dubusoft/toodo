@@ -1,5 +1,6 @@
 import type { AccountIdentity, AccountReply, LinkedMachine, SignInProvider } from "../../src/lib/remote-access.ts";
 import { hash, secret, secretPattern } from "./crypto.ts";
+import { owned } from "./handles.ts";
 import type { Handles } from "./handles.ts";
 import { ApiError, json, ok } from "./http.ts";
 import type { HandleRow, Store } from "./store.ts";
@@ -63,6 +64,39 @@ export async function session(store: Store, request: Request): Promise<User> {
 
 export async function logout(store: Store, request: Request): Promise<Response> {
   await store.sql("DELETE FROM sessions WHERE token_hash = ?", await hash(cookie(request))).run();
+  return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
+}
+
+/**
+ * How long the handle of a deleted account stays released before another account may take its name (30 days), so no
+ * one takes over the name the deleted account's links and bookmarks still point at.
+ */
+export const DELETED_HANDLE_QUARANTINE = 30 * 24 * 3600;
+
+/**
+ * Deletes the account and everything toodo.dev keeps for it, in one batch. Its handle, under the handle's lock, signs
+ * every linked machine out, denies the machine requests still waiting on it, and is released into quarantine with an
+ * audit entry; deleting the user then takes its sessions, sign-ins, link codes, grants, and sign-in states with it.
+ * Expires the browser's cookie.
+ */
+export async function deleteAccount(store: Store, user: User): Promise<Response> {
+  const remove = store.sql("DELETE FROM users WHERE id = ?", user.id);
+  const held = await store.sql("SELECT handle FROM handles WHERE user_id = ?", user.id).first<{ readonly handle: string }>();
+  if (held) {
+    await store.lock(held.handle, async row => {
+      owned(row, user.id);
+      await store.db.batch([
+        store.sql("DELETE FROM machine_links WHERE handle = ?", row.handle),
+        store.sql("UPDATE connect_requests SET status = 'denied' WHERE handle = ? AND status IN ('pending', 'approved')", row.handle),
+        store.sql(`UPDATE handles SET status = 'released', user_id = NULL, enabled = 0, reason = NULL, quarantine_until = ?
+          WHERE handle = ?`, store.now() + DELETED_HANDLE_QUARANTINE, row.handle),
+        store.audit(row.handle, "release", "Account deleted"),
+        remove,
+      ]);
+    });
+  } else {
+    await store.db.batch([remove]);
+  }
   return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
 }
 

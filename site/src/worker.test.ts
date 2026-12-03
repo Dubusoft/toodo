@@ -721,3 +721,51 @@ test("a grant signs a browser in to the account's own machine only, once and wit
   f.advance(120);
   expect((await f.post("/relay/grant", { grant: late }, owner.auth)).status).toBe(403);
 });
+
+test("an account deletes itself: its sign-ins, sessions, and machines go, and its handle stays quarantined", async () => {
+  using f = fixture();
+  const { cookie, handle, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  const otherBrowser = await f.signUp("workshop");
+  // A machine approved for the handle that has not collected its token yet.
+  const waiting = await device(f);
+  expect((await f.post("/connect/approve", { userCode: waiting.userCode }, cookie)).status).toBe(200);
+  const userId = (f.db.query("SELECT user_id FROM handles WHERE handle = ?").get(handle) as { readonly user_id: number }).user_id;
+
+  const deleted = await f.request("/account", { method: "DELETE", headers: cookie });
+  expect(deleted.status).toBe(200);
+  expect(await deleted.json()).toEqual({ ok: true });
+  expect(deleted.headers.get("Set-Cookie")).toBe("__Host-toodo_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0");
+  const count = (table: string, where: string, value: string | number) =>
+    (f.db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where} = ?`).get(value) as { readonly n: number }).n;
+  expect([count("users", "id", userId), count("identities", "user_id", userId), count("sessions", "user_id", userId),
+    count("machine_links", "handle", handle)]).toEqual([0, 0, 0, 0]);
+  expect(f.db.query("SELECT user_id, status, enabled, reason, quarantine_until FROM handles WHERE handle = ?").get(handle))
+    .toEqual({ user_id: null, status: "released", enabled: 0, reason: null, quarantine_until: f.now() + 30 * 86400 });
+  expect(f.db.query("SELECT action, reason FROM audit_log WHERE handle = ? ORDER BY id DESC LIMIT 1").get(handle))
+    .toEqual({ action: "release", reason: "Account deleted" });
+  expect(await (await f.post("/connect/token", { deviceCode: waiting.deviceCode })).json()).toEqual({ status: "denied" });
+  expect((await f.request("/remote", { headers: auth })).status).toBe(401);
+  expect((await f.request("/account", { headers: cookie })).status).toBe(401);
+  expect((await f.request("/account", { headers: otherBrowser })).status).toBe(401);
+
+  // The same sign-in makes a new account, which cannot take the handle until its quarantine ends.
+  const draw = drawSuffixes("aaaa");
+  try {
+    expect(await handleOf(f, await f.signUp("workshop"))).toBe(`${handle}-aaaa`);
+  } finally {
+    draw.mockRestore();
+  }
+  f.advance(30 * 86400);
+  expect(await handleOf(f, (await f.signIn({ subject: "later", email: `${handle}@example.com` })).cookie ?? {})).toBe(handle);
+});
+
+test("deleting an account needs its session and the service origin", async () => {
+  using f = fixture();
+  const cookie = await f.signUp();
+  expect((await f.request("/account", { method: "DELETE" })).status).toBe(401);
+  expect((await f.request("/account", { method: "DELETE", headers: { ...cookie, Origin: "https://example.com" } })).status).toBe(403);
+  expect((await f.request("/account", { method: "DELETE", headers: cookie, input: { confirm: true } })).status).toBe(400);
+  expect(f.db.query("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 1 });
+  expect((await f.request("/account", { headers: cookie })).status).toBe(200);
+});

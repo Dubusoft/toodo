@@ -9,6 +9,10 @@
 /** The service that issues remote access, unless `TOODO_REMOTE_SERVICE` names another. */
 export const DEFAULT_REMOTE_SERVICE = "https://toodo.dev";
 
+/** The page where a signed-in account deletes itself (its `#delete` section). Deleting happens on toodo.dev, in a browser,
+ * so the apps only link to it. */
+export const ACCOUNT_DELETE_URL = `${DEFAULT_REMOTE_SERVICE}/account/#delete`;
+
 /** Where the web app built for the relay is served for a machine of each npm channel (`channelOf` in
  * server/src/commands/updates.ts): `dev.toodo.dev` is deployed from every push to `dev`, `app.toodo.dev` only by hand. */
 export const RELAY_APPS = { latest: "https://app.toodo.dev", dev: "https://dev.toodo.dev" } as const;

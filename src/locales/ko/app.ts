@@ -32,6 +32,11 @@ export const app: Partial<Messages["app"]> = {
     usageIntro: "도리가 마지막으로 읽은 AI 계정별 사용량입니다.",
     signOut: "로그아웃",
     signOutTitle: "이 브라우저에서 로그아웃할까요?",
+    deleteAccount: "toodo.dev 계정 삭제",
+    deleteAccountTitle: "toodo.dev 계정을 삭제할까요?",
+    deleteAccountDescription:
+      "계정 삭제는 브라우저에서 toodo.dev로 이동해 진행합니다. 계정을 삭제하면 이 계정에 연결된 모든 머신이 로그아웃되고 계정 이름이 반납됩니다. 내 머신에 있는 Toodo 데이터는 그대로 남습니다.",
+    deleteAccountAction: "toodo.dev 열기",
   },
   palette: {
     title: "명령 팔레트",
