@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Compiles the `toodo` binary of a release for one platform with `bun build --compile`:
-#   OUT_DIR/toodo   host/src/bin.ts with the core, remote access, and Dori's config editor,
-#                   which the host loads by URL, so it is added as an entry point of its own
-#                   (OUT_DIR/toodo.exe for windows-x86_64)
+#   OUT_DIR/toodo   host/src/bin.ts with the core, remote access, and Dori's config and secret
+#                   editors, which the host loads by URL (host/src/main.ts), so each is added as
+#                   an entry point of its own (OUT_DIR/toodo.exe for windows-x86_64);
+#                   scripts/smoke-binary.sh checks that the binary serves with them
 # PLATFORM names the target as the release assets do: linux-x86_64, linux-aarch64,
 # linux-x86_64-musl, linux-aarch64-musl, darwin-x86_64, darwin-aarch64, or windows-x86_64.
 # Bun cross-compiles every target, so any of them builds anywhere. The version is
@@ -38,5 +39,5 @@ fi
 # inside the binary, where host/src/main.ts looks for it.
 cd "$root"
 bun build --compile --target="$target" ${defines[@]+"${defines[@]}"} \
-  host/src/bin.ts dori/skills/dori-mode/scripts/src/config-edit.ts \
+  host/src/bin.ts dori/skills/dori-mode/scripts/src/config-edit.ts dori/skills/dori-mode/scripts/src/secrets-edit.ts \
   --outfile "$out_dir/toodo$([ "$platform" = windows-x86_64 ] && echo .exe)"

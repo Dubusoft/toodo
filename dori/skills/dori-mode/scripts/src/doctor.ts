@@ -82,7 +82,7 @@ const units = async (d: DoctorDeps): Promise<Check[]> => {
     const id = `unit ${u.name.replace(/\.service$/, "")}`;
     if (u.name === HC_CORE_UNIT && u.enabled === "enabled") checks.push(ok(id, `enabled, ${u.active}`));
     else if (u.enabled === "enabled" && u.active === "active") checks.push(ok(id, "enabled, active"));
-    else if (u.enabled === "not-found" || u.active === "unknown") checks.push(fail(id, `not installed (${u.enabled}/${u.active})`, "dori setup --autostart"));
+    else if (u.enabled === "not-found" || u.active === "unknown") checks.push(fail(id, `not installed (${u.enabled}/${u.active})`, u.name === HOST_UNIT ? "toodo init" : "dori setup --autostart"));
     else checks.push(fail(id, `${u.enabled}, ${u.active}`, `systemctl --user enable --now ${u.name}`));
   }
   if (d.unit === HOST_UNIT) {
@@ -374,8 +374,11 @@ const paths = async (d: DoctorDeps): Promise<Check[]> => {
   const wd = await d.run(["systemctl", "--user", "show", d.unit ?? SUPERVISOR_UNIT, "--property=WorkingDirectory", "--value"], T);
   const dir = wd.out.trim();
   const checks: Check[] = [];
-  if (wd.code !== 0 || !dir) checks.push(fail("supervisor WorkingDirectory", "unit has no WorkingDirectory (status 200/CHDIR)", "dori setup --autostart"));
-  else checks.push(d.exists(dir) ? ok("supervisor WorkingDirectory", dir) : fail("supervisor WorkingDirectory", `${dir} does not exist`, `mkdir -p ${dir}`));
+  // The release's toodo.service uses systemd's default directory, unlike the standalone supervisor.
+  if (dir || d.unit !== HOST_UNIT) {
+    if (wd.code !== 0 || !dir) checks.push(fail("supervisor WorkingDirectory", "unit has no WorkingDirectory (status 200/CHDIR)", "dori setup --autostart"));
+    else checks.push(d.exists(dir) ? ok("supervisor WorkingDirectory", dir) : fail("supervisor WorkingDirectory", `${dir} does not exist`, `mkdir -p ${dir}`));
+  }
   for (const [name, path] of [["leadCwd", d.config.leadCwd], ["stateDir", d.config.stateDir]] as const) {
     checks.push(d.exists(path) ? ok(name, path) : fail(name, `${path} does not exist`, `mkdir -p ${path}`));
   }
@@ -686,13 +689,18 @@ export const renderDoctor = (checks: readonly Check[]): string => {
   ].join("\n");
 };
 
+/** A release owns the supervisor even before init starts its service, or when that service is stopped. */
+export const doctorSupervisorUnit = async (run: Runner, sourceRoot: string, exists = existsSync): Promise<string> =>
+  basename(sourceRoot) === "dori-src" && exists(join(sourceRoot, "..", "bin", "toodo")) ? HOST_UNIT : supervisorUnit(run);
+
 export const realDoctorDeps = async (): Promise<DoctorDeps> => {
   const path = configPath();
   let cfg = defaultConfig();
   let configError: string | undefined;
   try { cfg = await loadConfig(path); } catch (e) { configError = e instanceof Error ? e.message : String(e); }
   return {
-    run, clock: realClock, config: cfg, configPath: path, ...(configError ? { configError } : {}), envPath: envFilePath(), unit: await supervisorUnit(run),
+    run, clock: realClock, config: cfg, configPath: path, ...(configError ? { configError } : {}), envPath: envFilePath(),
+    unit: await doctorSupervisorUnit(run, join(import.meta.dir, "../../../../..")),
     exists: existsSync, home: homedir(),
     toodoChat: async () => (await toodoChat(BUILT_IN.toodoWriter).pending(false)).length,
   };
