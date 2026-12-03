@@ -195,13 +195,17 @@ failure does not close the window it runs in; it ends in an error instead.
 `127.0.0.1:47616`. Before the server writes its tokens, the data directory gets a protected
 ACL (the user, SYSTEM, and Administrators). The server runs as the scheduled task
 `\toodo\toodo-server`: it starts at each sign-in of the user, runs only while that user is
-signed in at the desktop (a sign-in over ssh is not one), and runs
+signed in at the desktop (a sign-in over ssh is not one, so `toodo init` run over ssh
+registers the task but exits `1` because the server does not answer; `-NoService` runs it as
+a background process instead), and runs
 `%APPDATA%\toodo\toodo-task.ps1` under `conhost --headless`, so no console window opens. The
 wrapper starts `toodo serve` again 5 s after it exits, appends its output to
 `<data dir>\server.log` (rotated at 10 MB), and records its own pid in `task-wrapper.pid`
 and the server's in `server.pid`; `toodo stop` ends both trees. `install.ps1` puts the
 release's `bin\` on the user's `PATH`, and `toodo uninstall` unregisters the task, deletes
-the release and the wrapper, and takes `bin\` off the `PATH` again; a Dori runner installed
+the release and the wrapper, and takes `bin\` off the `PATH` again (Windows deletes no running
+program, so the `toodo.exe` running it is moved to the temporary directory, and the command
+prints the line that deletes it); a Dori runner installed
 for the same user is removed with its own `uninstall.ps1`.
 
 Windows has no SIGHUP, so the supervisor reloads through `POST /admin/reload-supervisor`

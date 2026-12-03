@@ -384,6 +384,20 @@ describe("Windows", () => {
     expect(scripts.some((text) => text.includes("schtasks.exe /Create"))).toBe(true);
   });
 
+  test("uninstall run by the installed toodo.exe moves it out of the release, which it then deletes", async () => {
+    const d = windowsDeps([]);
+    expect(await init(d, ["--no-mcp", "--no-dori"])).toBe(0);
+    const p = paths(d.env, "win32");
+    const moved = join(tmpdir(), `toodo-uninstall-${process.pid}.exe`);
+    try {
+      expect(await uninstall({ ...d, exe: join(p.lib, "bin", "toodo.exe") }, [])).toBe(0);
+      expect(existsSync(p.lib)).toBe(false);
+      expect(readFileSync(moved, "utf8")).toBe("MZ");
+    } finally {
+      rmSync(moved, { force: true });
+    }
+  });
+
   test("uninstall ends and unregisters the task and takes the release off the PATH", async () => {
     const scripts: string[] = [];
     const d = windowsDeps(scripts);

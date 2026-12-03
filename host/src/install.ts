@@ -913,6 +913,13 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     }
   }
 
+  // Windows deletes no program while it runs, but moves one: the toodo.exe running this goes to the temporary directory,
+  // to be deleted once this command has exited (no process it starts outlives it to do that).
+  let running: string | undefined;
+  if (d.platform === "win32" && resolve(d.exe).toLowerCase().startsWith(`${resolve(p.lib).toLowerCase()}${sep}`)) {
+    running = join(tmpdir(), `toodo-uninstall-${process.pid}.exe`);
+    renameSync(d.exe, running);
+  }
   for (const dir of [p.lib, `${p.lib}.new`, `${p.lib}.old`]) remove(dir);
   removed.push(...removeDori(home, p.lib));
   // install.sh links ~/.local/bin/toodo to the release; install.ps1 puts the release's bin\ on the user's PATH.
@@ -937,6 +944,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
   for (const dir of [p.config, join(dirname(p.unit), "default.target.wants"), dirname(p.lib), join(home, ".agents", "skills"), ...(purge ? [dirname(install.dataDir)] : [])]) pruneEmpty(dir, home);
 
   for (const path of removed) d.log(`Removed ${path}`);
+  if (running !== undefined) d.log(`Moved the running toodo.exe to ${running}; delete it once this command has exited: Remove-Item '${running}'`);
   d.log("");
   d.log("Toodo is uninstalled.");
   if (snapshot !== undefined) d.log(`  A copy of the database is in ${snapshot}; it is in the temporary directory, so move it to keep it`);
