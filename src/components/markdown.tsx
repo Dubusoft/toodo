@@ -1,8 +1,8 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
 import type { Parent, RootContent } from "mdast";
-import type { ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import { memo, type ReactNode } from "react";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { TaskLinks, TaskNumberLink } from "@/components/task-links";
@@ -141,12 +141,18 @@ const documentComponents: Components = {
     ),
 };
 
+// Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
+// and ranges (10~20), and remark-gfm's default strikes everything between two of them.
+// The plugin lists are constants, so react-markdown keeps its processor between renders.
+const gfmPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }]];
+const gfmTaskNumberPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkTaskNumbers];
+
 /**
  * GitHub-flavored Markdown: a task description, note, or message, or with `variant="document"` a
  * Markdown file read on its own. With `onShowTask`, each task number in its text (`#12`) of a task
  * that exists links to that task.
  */
-export default function Markdown({
+export default memo(function Markdown({
   source,
   className,
   variant = "text",
@@ -161,10 +167,8 @@ export default function Markdown({
   const ids = onShowTask === undefined ? [] : taskIdsOf(taskTextParts(source));
   const markdown = (
     <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
-      {/* Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
-          and ranges (10~20), and remark-gfm's default strikes everything between two of them. */}
       <ReactMarkdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], ...(ids.length > 0 ? [remarkTaskNumbers] : [])]}
+        remarkPlugins={ids.length > 0 ? gfmTaskNumberPlugins : gfmPlugins}
         components={variant === "document" ? documentComponents : components}
       >
         {source}
@@ -177,4 +181,4 @@ export default function Markdown({
       {markdown}
     </TaskLinks>
   );
-}
+});
