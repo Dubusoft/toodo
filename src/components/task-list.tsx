@@ -35,7 +35,7 @@ import {
   type TaskContext,
 } from "@/components/task-common";
 import { TaskRow } from "@/components/task-row";
-import { TaskLaneTabs, type DetailLane } from "@/components/lane-view";
+import { TaskLaneDialog } from "@/components/lane-view";
 import { WorkspaceDetails } from "@/components/workspace-settings";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
@@ -77,8 +77,6 @@ export function TaskList({
   onViewChange,
   selectedTask: detailId,
   onSelectTask: setDetailId,
-  detailLane = null,
-  onDetailLaneChange,
 }: {
   workspace: Workspace | null;
   /** The view of every workspace's tasks; a workspace only has the list. */
@@ -97,22 +95,8 @@ export function TaskList({
   shownTask?: ShownTask | null;
   /** Called once the timeline selected `shownTask`. */
   onTaskShown?: () => void;
-  /** The tab chosen in a task's details, owned by the caller so it drops the choice when they open anew. */
-  detailLane?: DetailLane | null;
-  onDetailLaneChange?: (lane: DetailLane | null) => void;
 }) {
   const m = useMessages();
-  // A task's details, with a Lane tab when a lane works on the task; they open on the Task tab.
-  const withLane = (id: TaskId, details: ReactNode) => (
-    <TaskLaneTabs
-      key={id}
-      task={id}
-      lane={detailLane?.task === id ? detailLane.lane : null}
-      onLaneChange={(lane) => onDetailLaneChange?.({ task: id, lane })}
-    >
-      {details}
-    </TaskLaneTabs>
-  );
   const workspaces = useWorkspaces();
   const [timelineWorkspace, setTimelineWorkspace] = useState<WorkspaceId | null>(null);
   // The filter the user set; until then the timeline leaves finished tasks out and the list shows every status.
@@ -423,18 +407,16 @@ export function TaskList({
               {detailsOpen && (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.tasks.loadingDetails}</p>}>
                   <TaskDetailsSheet onClose={() => setDetailId(null)}>
-                    {withLane(
-                      detailId,
-                      <TaskRow
-                        key={detailId}
-                        task={context.byId.get(detailId)!}
-                        tasks={allTasks.data}
-                        context={context}
-                        showWorkspace
-                        detailed
-                        navigation={{ open: setDetailId, canOpen: (id) => context.byId.has(id) }}
-                      />,
-                    )}
+                    <TaskLaneDialog key={`lane-${detailId}`} task={detailId} />
+                    <TaskRow
+                      key={detailId}
+                      task={context.byId.get(detailId)!}
+                      tasks={allTasks.data}
+                      context={context}
+                      showWorkspace
+                      detailed
+                      navigation={{ open: setDetailId, canOpen: (id) => context.byId.has(id) }}
+                    />
                   </TaskDetailsSheet>
                 </Suspense>
               )}
@@ -460,9 +442,9 @@ export function TaskList({
                   searchMatchId={numbered?.id}
                   onTaskShown={() => onTaskShown?.()}
                   onNearPast={allTasks.isFetchingNextPage || allTasks.isFetchNextPageError ? undefined : loadOlder}
-                  renderDetail={(selected, navigation) =>
-                    withLane(
-                      selected.id,
+                  renderDetail={(selected, navigation) => (
+                    <>
+                      <TaskLaneDialog key={`lane-${selected.id}`} task={selected.id} />
                       <TaskRow
                         key={selected.id}
                         task={selected}
@@ -471,9 +453,9 @@ export function TaskList({
                         showWorkspace
                         detailed
                         navigation={navigation}
-                      />,
-                    )
-                  }
+                      />
+                    </>
+                  )}
                 />
               </Suspense>
             </ErrorBoundary>

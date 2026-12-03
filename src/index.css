@@ -25,7 +25,15 @@
  * where they overlap the one used last lies on top. The chat does, unless the details took a
  * pointer press or the focus since (`data-front-panel="details"` on the root, set by
  * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
+ *
+ * From `lg` up, while a lane works on the task shown, its panel (`TaskLaneDialog` in `lane-view.tsx`) floats
+ * at the details' height in the room left of them, from the sidebar's edge (`--sidebar-width`) to
+ * 1rem short of the details. It layers as part of the details: a press or the focus in it brings
+ * the details to the front, so the two lie above or below the chat together.
  */
+:root {
+    --sidebar-width: 16rem;
+}
 @custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
 @custom-variant details-open (&:where(body:has([data-details-sheet]) *));
 @custom-variant details-front (&:where([data-front-panel="details"] *));

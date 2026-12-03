@@ -1,12 +1,16 @@
-import { useId, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { XIcon } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Tab, TabList } from "@astryxdesign/core/TabList";
+import { Button, IconButton } from "@/components/button";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { TaskId } from "@/lib/bindings";
+import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
+import { belowLg, useNarrow } from "@/lib/narrow";
 import type { Tone } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
@@ -30,9 +34,6 @@ export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; cla
   const status = laneStatus(lane);
   return <Badge data-lane-status={status} variant={toneBadges[laneTones[status]]} label={t.laneStatus[status]} className={className} />;
 }
-
-/** The tab chosen in a task's details: the lane shown, or `null` for the Task tab. */
-export type DetailLane = { readonly task: TaskId; readonly lane: string | null };
 
 function LaneLink({ label, url }: { label: string; url: string }) {
   const open = (event: { preventDefault: () => void }) => {
@@ -156,57 +157,99 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
 }
 
 /**
- * A task's details with a Lane tab for the lane that works on it, when one is open: `lane` is the
- * lane shown, `null` while the Task tab is. The details open on the Task tab wherever they are
- * opened from, a lane in the navigation included, and the Lane tab shows once it is chosen.
- * The status is followed with `watch` only while the Lane tab is shown, so the supervisor reads the
- * lane's screen just then; the task stays mounted behind the Lane tab, so an edit in progress
- * survives a look at the lane.
+ * The lane working on a task, beside the task's details, placed in a task details sheet's list next
+ * to the task's row. It shows only while a lane for `task` is working, and nothing otherwise.
+ *
+ * From `lg` up it floats as a panel of its own over the window, filling the room between the
+ * navigation sidebar and the details sheet, with the details' top and bottom insets: it takes the
+ * details' place in the sticky-note layering (`src/index.css`), so a pointer press or the focus in
+ * it brings both above the chat. Its close button hides it until the task's details open again.
+ * Below `lg`, where the room left of the details is too narrow for a lane's screen, it opens no
+ * second panel by itself: a button in the details opens the lane in a sheet over them, whose close
+ * button returns to the details.
+ *
+ * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
+ * lane's screen just then. Callers key it by task, so another task shows a closed panel again.
  */
-export function TaskLaneTabs({
-  task,
-  lane,
-  onLaneChange,
-  children,
-}: {
-  task: TaskId;
-  lane: string | null;
-  onLaneChange: (lane: string | null) => void;
-  children: ReactNode;
-}) {
-  const t = useMessages().details.lane;
-  const id = useId();
-  // Whether the Lane tab showed last render, which decides `watch` before the snapshot is read.
-  const [watching, setWatching] = useState(typeof lane === "string");
+export function TaskLaneDialog({ task }: { task: TaskId }) {
+  const m = useMessages();
+  const t = m.details.lane;
+  const narrow = useNarrow(belowLg);
+  const [dismissed, setDismissed] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  // Whether the lane showed last render, which decides `watch` before the snapshot is read.
+  const [watching, setWatching] = useState(false);
   const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
-  const lanes = snapshot?.lanes.filter((candidate) => candidate.task === task) ?? [];
-  const working = lanes.find((candidate) => laneStatus(candidate) === "working");
-  const showingLane = lane !== null;
-  if (watching !== showingLane) setWatching(showingLane);
-  const key = lane ?? (working ?? lanes[0])?.key;
-  if (key === undefined) return children;
-  const taskPanel = `${id}-task`;
-  const lanePanel = `${id}-lane`;
-  return (
-    <li className="flex flex-col">
-      <div className="px-4 pt-2">
-        <TabList
-          role="tablist"
-          size="sm"
-          hasDivider
-          value={showingLane ? "lane" : "task"}
-          onChange={(value) => onLaneChange(value === "lane" ? key : null)}
-        >
-          <Tab value="task" label={t.taskTab} panelId={taskPanel} />
-          <Tab value="lane" label={t.laneTab} panelId={lanePanel} />
-        </TabList>
-      </div>
-      <ul id={taskPanel} role="tabpanel" aria-label={t.taskTab} hidden={showingLane}>
-        {children}
-      </ul>
-      <div id={lanePanel} role="tabpanel" aria-label={t.laneTab} hidden={!showingLane} className="p-4">
-        {showingLane && <LaneView laneKey={key} snapshot={snapshot} error={error} />}
-      </div>
-    </li>
+  const working = snapshot?.lanes.find((lane) => lane.task === task && laneStatus(lane) === "working");
+  const shown = working !== undefined && (narrow ? phoneOpen : !dismissed);
+  if (watching !== shown) setWatching(shown);
+  if (working === undefined) return null;
+  const label = t.label(working.key);
+  const header = (close: () => void, autoFocus: boolean) => (
+    <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
+      <h3 className="text-xs font-medium text-muted-foreground">{m.details.sheet.laneTitle}</h3>
+      <IconButton
+        size="sm"
+        variant="ghost"
+        label={t.close}
+        tooltip={t.close}
+        icon={<XIcon />}
+        autoFocus={autoFocus}
+        onClick={close}
+      />
+    </div>
+  );
+  const body = (
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+      <LaneView laneKey={working.key} snapshot={snapshot} error={error} />
+    </div>
+  );
+  if (narrow) {
+    return (
+      <>
+        <li className="px-4 pt-3 lg:hidden">
+          <Button
+            size="sm"
+            variant="secondary"
+            label={t.workingView}
+            aria-haspopup="dialog"
+            data-lane-open=""
+            onClick={() => setPhoneOpen(true)}
+          />
+        </li>
+        {phoneOpen &&
+          createPortal(
+            <aside
+              role="dialog"
+              aria-modal
+              aria-label={label}
+              data-lane-panel="sheet"
+              className="fixed inset-0 z-50 flex flex-col bg-card pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] lg:hidden"
+            >
+              {header(() => setPhoneOpen(false), true)}
+              {body}
+            </aside>,
+            document.body,
+          )}
+      </>
+    );
+  }
+  if (dismissed) return null;
+  return createPortal(
+    <aside
+      aria-label={label}
+      data-lane-panel=""
+      onPointerDown={() => bringToFront("details")}
+      onFocus={() => bringToFront("details")}
+      className={cn(
+        "fixed z-40 flex flex-col overflow-hidden rounded-xl border bg-card shadow-xl max-lg:hidden",
+        // From the sidebar's edge to 1rem short of the details sheet, which sits 1rem from the right.
+        "lg:inset-y-4 lg:left-[calc(var(--sidebar-width)_+_1rem)] lg:right-[calc(var(--details-alone-width,var(--details-width))_+_2rem)]",
+      )}
+    >
+      {header(() => setDismissed(true), false)}
+      {body}
+    </aside>,
+    document.body,
   );
 }
