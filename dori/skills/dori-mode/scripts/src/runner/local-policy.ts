@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import { DEFAULT_LANE_SANDBOX, type DoriConfig, withThinking } from "../config.ts";
 import { effectiveWorktreeRoot, loadPolicy, parsePolicy, POLICY_FILE, RETIRED_POLICY_KEYS, type RunnerPolicy, runtimeDirOption } from "./policy.ts";
 import { BUILT_IN } from "../tunables.ts";
@@ -36,7 +37,9 @@ export const localPolicy = (cfg: LocalPolicyConfig, env: { readonly home?: strin
   const lane = withThinking(template, { model: "{model}", prompt: "{prompt}" }, thinking);
   const sandbox = cfg.laneSandbox?.command ?? DEFAULT_LANE_SANDBOX.command;
   const worktreeRoot = cfg.worktreeRoot?.trim() || undefined;
-  const roots = [env.home ?? homedir(), env.tmp ?? tmpdir(), dirname(cfg.leadCwd), worktreeRoot]
+  const home = env.home ?? homedir();
+  const sandboxReposRoot = resolveToodoHome(home).repos;
+  const roots = [home, env.tmp ?? tmpdir(), dirname(cfg.leadCwd), worktreeRoot]
     .filter((r): r is string => typeof r === "string" && r !== "");
   return {
     agents: { default: lane, sandboxed: [...sandbox, ...lane], review: [...sandbox, ...lane] },
@@ -45,6 +48,7 @@ export const localPolicy = (cfg: LocalPolicyConfig, env: { readonly home?: strin
     sandboxCheck: [...sandbox, "--check"],
     jobs: "allow",
     ...(worktreeRoot !== undefined ? { worktreeRoot } : {}),
+    ...(sandboxReposRoot !== null ? { sandboxReposRoot } : {}),
   };
 };
 

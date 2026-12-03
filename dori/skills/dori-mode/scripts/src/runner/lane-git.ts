@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { Runner } from "../run.ts";
 import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies } from "./protocol.ts";
@@ -242,7 +242,7 @@ export const gitOpArgv = (body: GitArgvBody): string[] => {
   }
 };
 
-/** The refusal prefix of a branch delete the runner did not run (the branch is checked out, or that cannot be read). */
+/** The refusal prefix of a Git cleanup the runner did not run. */
 export const LANE_GIT_REFUSED = "RUNNER_LANE_GIT_REFUSED";
 
 /**
@@ -256,17 +256,73 @@ const branchHeld = async (run: Runner, root: string, branch: string): Promise<st
   return holder ? `${LANE_GIT_REFUSED} branch ${branch} is checked out in ${holder.path}` : undefined;
 };
 
+const strictlyUnder = (root: string, path: string): boolean => {
+  const rel = relative(root, path);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+};
+
+/** A directory with its own .git may be a lane clone. Git only removes linked worktrees. */
+const removeLaneClone = async (run: Runner, path: string, worktreeRoot: string): Promise<CommandResults["lane.git"] | undefined> => {
+  const refuse = (why: string) => ({ code: 1, out: "", err: capOutput(`${LANE_GIT_REFUSED} ${path}: ${why}`) });
+  try {
+    const target = resolve(path);
+    const gitDir = join(target, ".git");
+    const gitStat = lstatSync(gitDir, { throwIfNoEntry: false });
+    if (!gitStat?.isDirectory()) return undefined; // Linked worktrees have a .git file.
+
+    const stat = lstatSync(target);
+    const real = realpathSync(target);
+    const root = realpathSync(worktreeRoot);
+    if (!stat.isDirectory() || realpathSync(path) !== real
+      || !strictlyUnder(worktreeRoot, target) || !strictlyUnder(root, real)) {
+      return refuse("not a real directory strictly under the worktree root");
+    }
+
+    const dirs = await gitLine(run, real, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]);
+    const [top, git, common, ...extra] = dirs?.split(/\r?\n/) ?? [];
+    const ownGit = join(real, ".git");
+    if (!top || !git || !common || extra.length || relative(real, top) || relative(ownGit, git) || relative(ownGit, common)) {
+      return refuse("not a main working tree with its own .git");
+    }
+    const listed = await listWorktrees(run, real);
+    if (listed?.length !== 1 || relative(real, listed[0]!.path)) return refuse("has linked worktrees or an unreadable worktree list");
+    if (!await gitLine(run, real, ["for-each-ref", "--count=1", "--contains=HEAD", "--format=%(refname)", "refs/remotes/"])) {
+      return refuse("HEAD is not contained in a remote-tracking ref");
+    }
+    const status = await run(["git", "-C", real, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], { timeoutMs: GIT_TIMEOUT_MS });
+    if (status.code !== 0 || status.out !== "") return refuse("dirty or unreadable working tree");
+
+    // The Git reads yield; recheck that the same directories are still at the checked paths before deleting.
+    const sameDir = (at: string, before: typeof stat): boolean => {
+      const now = lstatSync(at);
+      return now.isDirectory() && now.dev === before.dev && now.ino === before.ino;
+    };
+    if (realpathSync(path) !== real || realpathSync(worktreeRoot) !== root
+      || !sameDir(target, stat) || !sameDir(real, stat) || !sameDir(ownGit, gitStat)) return refuse("directory changed during inspection");
+    rmSync(real, { recursive: true });
+    return { code: 0, out: "", err: "" };
+  } catch (e) {
+    return refuse(e instanceof Error ? e.message : String(e));
+  }
+};
+
 /**
  * Runs one `lane.git` op and returns its exit code and capped output as data: a git that refuses (a dirty worktree,
  * an unknown branch) is `code != 0`, not a throw, so the supervisor's read-back decides. Only an unusable body throws.
  * A branch delete (local or remote) first reads the repository's complete worktree list and is refused, as data, while
- * the branch is checked out anywhere or the list is unreadable. A worktree remove first undoes what omo alone left in
- * the worktree (`omoNoise`); git's own refusal of any other change still decides.
+ * the branch is checked out anywhere or the list is unreadable. A configured worktree root allows removal of a safe
+ * standalone clone. Otherwise a worktree remove first undoes `omoNoise` and leaves the decision to git.
  */
-export const laneGit = async (run: Runner, body: GitBody): Promise<CommandResults["lane.git"]> => {
+export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string): Promise<CommandResults["lane.git"]> => {
   if (body.op === "leftover-remove") return removeLeftover(body.path ?? "");
   const argv = gitOpArgv({ ...body, op: body.op });
-  if (body.op === "worktree-remove" && body.path) await dropOmoNoise(run, body.path);
+  if (body.op === "worktree-remove" && body.path) {
+    if (worktreeRoot && isAbsolute(body.path)) {
+      const clone = await removeLaneClone(run, body.path, worktreeRoot);
+      if (clone) return clone;
+    }
+    await dropOmoNoise(run, body.path);
+  }
   if ((body.op === "branch-delete" || body.op === "remote-branch-delete") && body.branch) {
     const held = await branchHeld(run, body.root, body.branch);
     if (held) return { code: 1, out: "", err: capOutput(held) };
@@ -317,8 +373,8 @@ export const removeLeftover = (path: string): CommandResults["lane.git"] => {
 };
 
 /** The `lane.git` effect output: the detail line for the command record, with the structured result. */
-export const laneGitEffect = async (run: Runner, body: GitBody): Promise<{ readonly detail: string; readonly result: CommandResults["lane.git"] }> => {
-  const result = await laneGit(run, body);
+export const laneGitEffect = async (run: Runner, body: GitBody, worktreeRoot?: string): Promise<{ readonly detail: string; readonly result: CommandResults["lane.git"] }> => {
+  const result = await laneGit(run, body, worktreeRoot);
   const target = body.op === "worktree-remove" || body.op === "leftover-remove" ? body.path : body.branch;
   return { detail: `git ${body.op} ${target ?? ""} exit ${result.code}`.replace(/\s+/g, " "), result };
 };
