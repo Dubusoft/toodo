@@ -326,6 +326,9 @@ function RowButtons({ children }: { children: ReactNode }) {
  * Dori, and Remove, for an added machine only, removes it: refused, saying so, while a lane that
  * is not closed runs there, and otherwise confirmed first. Its workspaces then move to Machine not set.
  */
+/** A machine name short enough for a dialog's title and question: at most 40 characters. */
+const shortName = (name: string) => ([...name].length > 40 ? `${[...name].slice(0, 39).join("")}…` : name);
+
 function MachineMenu({ label, name, custom, lanes, removable }: {
   label: string;
   /** The name shown for it. */
@@ -377,8 +380,8 @@ function MachineMenu({ label, name, custom, lanes, removable }: {
         <AlertDialog
           isOpen
           onOpenChange={(isOpen) => !isOpen && close()}
-          title={t.removeTitle(name)}
-          description={revoke.error?.message ?? t.removeQuestion(name)}
+          title={t.removeTitle(shortName(name))}
+          description={revoke.error?.message ?? t.removeQuestion(shortName(name))}
           actionLabel={revoke.isPending ? t.removing : t.remove}
           actionVariant="destructive"
           cancelLabel={m.common.cancel}
@@ -401,6 +404,7 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
   const narrow = useNarrow();
   const [value, setValue] = useState(custom);
   const busy = rename.isPending;
+  const tooLong = [...value.trim()].length > MACHINE_NAME_LIMIT;
   const close = () => {
     if (!busy) onClose();
   };
@@ -412,13 +416,14 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
   return (
     <Dialog isOpen onOpenChange={(isOpen) => !isOpen && close()} purpose="form" variant={narrow ? "fullscreen" : "standard"} width={448}>
       <DialogHeader title={t.renameTitle(name)} onOpenChange={busy ? undefined : (isOpen) => !isOpen && close()} />
-      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col break-words-keep">
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto py-4">
           <TextInput
             label={t.nameLabel}
             description={t.nameHint(label)}
             placeholder={label === SERVER_RUNNER ? undefined : label}
             hasSpellCheck={false}
+            status={tooLong ? { type: "error", message: t.nameTooLong(MACHINE_NAME_LIMIT) } : undefined}
             value={value}
             onChange={setValue}
             hasAutoFocus
@@ -437,7 +442,7 @@ function RenameMachineDialog({ label, name, custom, onClose }: { label: string; 
             className="ml-auto"
             changesData
             label={busy ? t.renaming : m.common.save}
-            isDisabled={busy || [...value.trim()].length > MACHINE_NAME_LIMIT}
+            isDisabled={busy || tooLong}
           />
         </div>
       </form>

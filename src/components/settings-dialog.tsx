@@ -358,6 +358,7 @@ export function SettingsDialog({
                 key={item.id}
                 id={panelId(item.id)}
                 role="tabpanel"
+                className="break-words-keep"
                 aria-labelledby={tabId(item.id)}
                 hidden={item.id !== shown}
               >

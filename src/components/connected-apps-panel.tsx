@@ -3,6 +3,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
+import { breakableUrl } from "@/components/agent-access-panel";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { commands, type ConnectedApp } from "@/lib/bindings";
@@ -53,7 +54,7 @@ function PublicMcpUrl({ url }: { url: string | null }) {
             className="overflow-x-auto break-normal rounded bg-muted px-1.5 py-1 [overflow-wrap:normal]"
             aria-label={t.url}
           >
-            {url}
+            {breakableUrl(url)}
           </code>
           <p className="text-muted-foreground">{fill(t.connectorHow, { token: <code>web-token</code> })}</p>
         </div>

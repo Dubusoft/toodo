@@ -145,7 +145,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
       <div
         className={cn(
           "group flex items-center rounded-lg hover:bg-sidebar-accent",
-          selected && "bg-sidebar-accent",
+          selected && "bg-sidebar-primary/10 hover:bg-sidebar-primary/15",
         )}
       >
         <button
@@ -154,7 +154,10 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
           onClick={() => onSelect(workspace.id)}
           className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left max-md:min-h-11 max-md:items-center"
         >
-          <Folder aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground max-md:mt-0" />
+          <Folder
+            aria-hidden
+            className={cn("mt-0.5 size-4 shrink-0 max-md:mt-0", selected ? "text-sidebar-primary" : "text-muted-foreground")}
+          />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-semibold" title={workspace.name}>
               {workspace.name}

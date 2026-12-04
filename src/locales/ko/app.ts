@@ -188,6 +188,7 @@ export const app: Partial<Messages["app"]> = {
     name: "이름",
     description: "설명",
     descriptionHint: "선택 사항, Markdown.",
+    nameRequired: "이름을 입력하세요.",
     repository: "저장소",
     repositoryHint: "선택 사항(예: owner/repo 또는 URL). Toodo에 표시만 됩니다.",
     setRepository: "저장소 설정",
@@ -267,6 +268,8 @@ export const app: Partial<Messages["app"]> = {
     nameLabel: "이름",
     nameHint: (label) =>
       `여기와 도리가 이 이름으로 부르고, 도리에게 머신을 말할 때도 쓸 수 있습니다. ID는 ${label} 그대로라 레인과 워크스페이스는 영향을 받지 않습니다. 비워 두면 기본 이름으로 돌아갑니다.`,
+    nameTooLong: (limit) => `${limit}자 이하로 입력하세요.`,
+    loadFailed: (message) => `머신 목록을 불러오지 못했습니다: ${message}`,
     renaming: "저장 중...",
     remove: "머신 제거",
     removeName: (name) => `머신 ${name} 제거`,

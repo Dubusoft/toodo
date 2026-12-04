@@ -165,7 +165,7 @@ describe("AddMachineDialog", () => {
     const form = await screen.findByRole("form", { name: "Paste a command" });
     expect(await screen.findByText(/^Link this server to your toodo.dev account/)).toBeInTheDocument();
     expect(within(form).queryByLabelText("macOS or Linux (Terminal)")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     expect(posted).toEqual([]);
   });
 });

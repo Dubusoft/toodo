@@ -281,7 +281,7 @@ export const settings: Partial<Messages["settings"]> = {
     chatApps: "채팅 앱",
     chatAppsIntro: "ChatGPT, Claude 같은 채팅 앱을 승인하면 태스크를 계획하고 고칠 수 있습니다.",
     codingAgents: "코딩 에이전트",
-    codingAgentsIntro: "Claude Code, Codex 같은 코딩 에이전트가 태스크를 계획하고 의존성을 연결할 수 있습니다. Claude Code나 Codex용 명령을 복사해 이 서버가 있는 컴퓨터에서 실행하거나, 다른 에이전트에는 연결 설정을 복사해 넣으세요.",
+    codingAgentsIntro: "Claude Code, Codex 같은 코딩 에이전트가 태스크를 계획하고 의존성을 연결할 수 있습니다. Claude Code나 Codex용 명령을 복사해 이 서버가 있는 컴퓨터에서 실행하거나, 다른 에이전트에는 연결\u00a0설정을 복사해 넣으세요.",
     details: "자세히 보기",
   },
   connectedApps: {
@@ -308,6 +308,7 @@ export const settings: Partial<Messages["settings"]> = {
     revokeNamed: (name: string) => `${name} 연결 해제`,
   },
   agentAccess: {
+    readFailed: (message) => `연결 정보를 불러오지 못했습니다: ${message}`,
     url: "MCP 서버 URL",
     copyConfig: "연결 설정 복사",
     copyToken: "에이전트용 MCP 토큰 복사",
@@ -348,8 +349,11 @@ export const settings: Partial<Messages["settings"]> = {
     deleteAccountAction: "toodo.dev 열기",
   },
   devicesPanel: {
-    passwordOn: "비밀번호 로그인이 켜져 있습니다. HTTPS나 사설망(LAN, VPN 주소)으로 이 서버에 직접 접속한 브라우저는 서버 비밀번호로도 로그인할 수 있습니다. 서버 컴퓨터에서 toodo password off를 실행하면 꺼집니다.",
-    passwordOff: "서버 컴퓨터 밖의 브라우저가 명령어 대신 비밀번호로 로그인하게 하려면 서버 컴퓨터에서 toodo password를 실행하세요. 비밀번호는 HTTPS나 사설망에서만 묻습니다.",
+    loading: "기기 목록을 불러오는 중…",
+    empty: "아직 로그인한 기기가 없습니다.",
+    readOnlyNote: "이 브라우저는 읽기 전용이라 다른 기기를 로그아웃할 수 없습니다.",
+    passwordOn: "비밀번호 로그인이 켜져 있습니다. HTTPS나 사설망(LAN, VPN 주소)으로 이 서버에 직접 접속한 브라우저는 서버 비밀번호로도 로그인할 수 있습니다. 서버 컴퓨터에서 {command}를 실행하면 꺼집니다.",
+    passwordOff: "서버 컴퓨터 밖의 브라우저가 명령어 대신 비밀번호로 로그인하게 하려면 서버 컴퓨터에서 {command}를 실행하세요. 비밀번호는 HTTPS나 사설망에서만 묻습니다.",
     thisBrowser: "이 브라우저",
     thisBrowserPrefix: "이 브라우저: ",
     current: "(이 기기)",
@@ -384,7 +388,7 @@ export const settings: Partial<Messages["settings"]> = {
     checkCode: "페이지에 이 코드가 보이는지 확인하세요:",
     approveUntil: (at: string) => `${at}까지 승인을 기다립니다.`,
     cancel: "취소",
-    stopped: "원격 접속을 껐습니다. 켜면 다시 릴레이로 이 서버에 접속합니다.",
+    stopped: "원격\u00a0접속을 껐습니다. 켜면 다시 릴레이로 이 서버에 접속합니다.",
     offInAdvanced: "이 컴퓨터가 로그인되어 있는 동안 재시작이나 업데이트 뒤에도 계속 켜져 있습니다. 끄려면 설정 > 고급을 여세요.",
     switchOn: "이 컴퓨터가 toodo.dev에 로그인되어 있는 동안 원격 접속이 켜져 있습니다. 이 서버가 네트워크 밖으로 연결하면 안 될 때만 끄세요. 끄면 다시 켤 때까지 재시작과 업데이트 뒤에도 꺼져 있습니다.",
     switchOff: "원격 접속이 꺼져 있으며, 다시 켤 때까지 재시작과 업데이트 뒤에도 꺼져 있습니다.",
@@ -560,10 +564,10 @@ export const settings: Partial<Messages["settings"]> = {
   machines: {
     intro: "Toodo 서버가 실행 중인 컴퓨터와 Dori가 에이전트를 돌리는 각 컴퓨터입니다. 그곳의 hc와 omo를 업데이트하고 omo가 로그인하는 구독을 관리합니다.",
     setupIntro: "Dori는 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. Toodo와 함께 설치되지만 이 서버에서는 아직 설정이 끝나지 않았습니다.",
-    how: "Toodo 서버가 실행 중인 컴퓨터에서 {init}를 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup}를 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner}를 실행하세요.",
+    how: "Toodo 서버가 실행 중인 컴퓨터에서 {init} 명령을 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup} 명령을 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner} 명령을 실행하세요.",
     /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
     setupPrerequisites:
-      "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
+      "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)\u2060도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
     addMachine: "컴퓨터 추가하기",
     noToken: "Toodo 서버 접근 토큰이 없습니다.",
     requestFailed: (status: number, detail: string) => `머신 요청이 실패했습니다: HTTP ${status}${detail}`,
@@ -665,7 +669,7 @@ export const settings: Partial<Messages["settings"]> = {
     runnerAdded: (label: string) => `${label}에 러너를 설치했습니다. 이 서버가 연결하면 목록에 나타납니다.`,
     add: {
       remoteNeeded:
-        "컴퓨터를 추가하려면 이 서버를 toodo.dev 계정에 연결하고 원격 접속을 켜 두세요(설정 > 머신 및 계정). 그러면 명령이 어느 네트워크에서든 toodo.dev를 거쳐 이 서버에 닿습니다.",
+        "컴퓨터를 추가하려면 이 서버를 toodo.dev 계정에 연결하고 원격\u00a0접속을 켜 두세요(설정 > 기기 및 로그인). 그러면 명령이 어느 네트워크에서든 toodo.dev를 거쳐 이 서버에 닿습니다.",
       relayUnavailable: (error: string) => `LAN이나 Tailscale로만 연결됩니다: toodo.dev에서 릴레이 연결을 받지 못했습니다 (${error}).`,
       methods: { paste: "명령 붙여넣기" },
       label: "이름",

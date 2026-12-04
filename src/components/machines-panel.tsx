@@ -277,10 +277,10 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
   const meta = [row.os, row.version === null ? null : t.runnerVersion(row.version)].filter(Boolean).join(" \u00b7 ");
   return (
     <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
-        <span className="font-medium">{machineName(row, t)}</span>
-        {host && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
+        <span className="min-w-0 font-medium">{machineName(row, t)}</span>
+        {(host || row.name !== null) && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
       </div>
       {meta && <p className="text-muted-foreground">{meta}</p>}
       <ToolVersions row={row} t={t} />
@@ -400,13 +400,15 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
           <ProblemText problem={{ code: job.problem }} t={t} />
         </div>
       )}
-      <pre
-        ref={log}
-        aria-label={t.jobLog(title)}
-        className="max-h-64 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
-      >
-        {job.log}
-      </pre>
+      {job.log && (
+        <pre
+          ref={log}
+          aria-label={t.jobLog(title)}
+          className="max-h-64 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
+        >
+          {job.log}
+        </pre>
+      )}
       {cancel.error && <p role="alert" className="break-words text-destructive">{cancel.error.message}</p>}
     </li>
   );
@@ -430,8 +432,13 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
       {!setup && (
         <>
-          {machines.isPending && <p className="text-muted-foreground">{t.loading}</p>}
-          {machines.error && <p role="alert" className="break-words text-destructive">{machines.error.message}</p>}
+          {machines.isPending && <p role="status" className="text-muted-foreground">{t.loading}</p>}
+          {machines.error && (
+            <div role="alert" className="flex flex-col items-start gap-2 text-destructive">
+              <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
+              <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void machines.refetch()} />
+            </div>
+          )}
           {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
           {rows.length > 0 && (
             <ul aria-label={t.list} className="flex flex-col gap-3">
@@ -451,9 +458,9 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
       {setup && (
         <details open>
           <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
-          <p className="pt-2">{fill(t.how, { init: <code>toodo init</code>, setup: <code>dori setup</code>, runner: <code>dori runner setup</code> })}</p>
+          <p className="pt-2">{fill(t.how, { init: <code className="whitespace-nowrap">toodo init</code>, setup: <code className="whitespace-nowrap">dori setup</code>, runner: <code className="whitespace-nowrap">dori runner setup</code> })}</p>
           <p className="pt-2">
-            {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code>{GH_LOGIN}</code>, doctor: <code>dori doctor</code> })}
+            {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code className="whitespace-nowrap">{GH_LOGIN}</code>, doctor: <code className="whitespace-nowrap">dori doctor</code> })}
           </p>
         </details>
       )}

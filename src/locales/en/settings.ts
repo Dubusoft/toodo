@@ -312,6 +312,7 @@ export const settings = {
     revokeNamed: (name: string) => `Revoke ${name}`,
   },
   agentAccess: {
+    readFailed: (message: string) => `Couldn't read the connection details: ${message}`,
     url: "MCP server URL",
     copyConfig: "Copy connection settings",
     copyToken: "Copy MCP token for agents",
@@ -352,6 +353,9 @@ export const settings = {
     deleteAccountAction: "Open toodo.dev",
   },
   devicesPanel: {
+    loading: "Loading devices…",
+    empty: "No devices have signed in yet.",
+    readOnlyNote: "This browser has read-only access, so it can't sign other devices out.",
     thisBrowser: "This browser",
     thisBrowserPrefix: "This browser: ",
     current: "(this device)",
@@ -374,8 +378,8 @@ export const settings = {
     browser: "Browser",
     browserOn: (browser: string, system: string) => `${browser} on ${system}`,
     signInOther: "To sign in a phone or another browser, open Toodo there and run the command it shows on the server's machine.",
-    passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS or from a private network (a LAN or VPN address) can also sign in with the server password. toodo password off on the server's machine turns it off.",
-    passwordOff: "To let a browser away from the server's machine sign in with a password instead, run toodo password there. The password is asked for only over HTTPS or from a private network.",
+    passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS or from a private network (a LAN or VPN address) can also sign in with the server password. {command} on the server's machine turns it off.",
+    passwordOff: "To let a browser away from the server's machine sign in with a password instead, run {command} there. The password is asked for only over HTTPS or from a private network.",
   },
   remoteAccess: {
     title: "Remote access",
@@ -670,7 +674,7 @@ export const settings = {
     runnerAdded: (label: string) => `${label} is installed. It shows in the list once this server reaches it.`,
     add: {
       remoteNeeded:
-        "Link this server to your toodo.dev account, with remote access on (Settings > Machines & accounts), to add a computer: the commands then reach this server through toodo.dev from any network.",
+        "Link this server to your toodo.dev account, with remote access on (Settings > Devices & sign-in), to add a computer: the commands then reach this server through toodo.dev from any network.",
       relayUnavailable: (error: string) => `It connects on the LAN or Tailscale only: toodo.dev gave no relay link (${error}).`,
       methods: { paste: "Paste a command" },
       label: "Name",

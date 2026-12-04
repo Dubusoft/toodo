@@ -96,8 +96,8 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
           <Button size="sm" variant="ghost" label={copy.edit} icon={<Pencil />} onClick={() => open("name")} />
         </p>
         {workspace.description !== null && (
-          <Suspense fallback={<p className="whitespace-pre-wrap">{workspace.description}</p>}>
-            <div aria-label={copy.workspaceDescription} className="text-sm">
+          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep">{workspace.description}</p>}>
+            <div aria-label={copy.workspaceDescription} className="text-sm break-words-keep">
               <Markdown source={workspace.description} />
             </div>
           </Suspense>
@@ -114,6 +114,11 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
       onKeyDown={guard.onKeyDown}
     >
       <TextInput size="sm" label={copy.name} value={name} onChange={setName} hasAutoFocus={editing === "name"} />
+      {name !== workspace.name && name.trim() === "" && (
+        <p role="alert" className="text-xs text-destructive">
+          {copy.nameRequired}
+        </p>
+      )}
       <TextArea size="sm" label={copy.optionalDescription} rows={4} value={description} onChange={setDescription} />
       <TextInput
         size="sm"
