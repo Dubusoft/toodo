@@ -37,7 +37,7 @@ import { useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
-import { NewWorkspaceDialog, WorkspaceList } from "@/components/workspace-list";
+import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
 import type { ChatChannelId, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -359,7 +359,9 @@ export default function App() {
               onClick={() => setMenuOpen(false)}
             />
           </div>
-          <div className="-mx-3 -my-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-3 py-1 short:flex-none short:overflow-visible">
+          {/* The padding, taken back by the negative margins, leaves the focus rings (5px past a button) room at the
+              scroll edges; the scroll padding keeps that room when the focus scrolls a row into view. */}
+          <div className="-mx-3 -my-1.5 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain scroll-py-2 px-3 py-1.5 short:flex-none short:overflow-visible">
             <ErrorBoundary label="the tasks that need attention">
               <NeedsAttention
                 onShow={showTask}
@@ -479,24 +481,36 @@ export default function App() {
                   onDraftChange={(draft) => setDraft(selected.id, draft)}
                 />
               ) : (
-                // A failed load is explained, with a retry, in the sidebar's workspace list.
-                !workspaces.isPending && !workspaces.isError && (
-                  <EmptyState
-                    icon={<FolderPlus />}
-                    title={m.app.workspace.firstTitle}
-                    hint={m.app.workspace.firstHint}
-                    action={
-                      <Button
-                        ref={addFirstButton}
-                        variant="primary"
-                        label={m.app.workspace.add}
-                        icon={<Plus />}
-                        aria-haspopup="dialog"
-                        onClick={() => setAddingFirst(true)}
-                      />
-                    }
-                  />
-                )
+                <>
+                  {workspaces.isPending && !serverDown && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {m.app.workspace.loading}
+                    </p>
+                  )}
+                  {/* A failed load, or a first one the server does not answer, is explained with a retry in the sidebar's
+                      workspace list; a phone's sidebar is a closed drawer, so the main view explains it there too. It stays
+                      mounted while the workspaces load: mounted after a failure, its query would load them again, in a loop. */}
+                  <div className="md:hidden">
+                    <WorkspaceLoadError />
+                  </div>
+                  {workspaces.isSuccess && (
+                    <EmptyState
+                      icon={<FolderPlus />}
+                      title={m.app.workspace.firstTitle}
+                      hint={m.app.workspace.firstHint}
+                      action={
+                        <Button
+                          ref={addFirstButton}
+                          variant="primary"
+                          label={m.app.workspace.add}
+                          icon={<Plus />}
+                          aria-haspopup="dialog"
+                          onClick={() => setAddingFirst(true)}
+                        />
+                      }
+                    />
+                  )}
+                </>
               )}
             </ErrorBoundary>
             {loneLane !== null && (
@@ -526,7 +540,10 @@ export default function App() {
             }}
           />
         )}
-        {!settingsOpen && doriConnected === false && !chatOpen && <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />}
+        {/* It would float over the phone's drawer, which is modal, so it leaves while the drawer is open. */}
+        {!settingsOpen && !menuOpen && doriConnected === false && !chatOpen && (
+          <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />
+        )}
         {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
         {(doriConnected !== false || chatOpen) && (
           <ErrorBoundary label="the chat">

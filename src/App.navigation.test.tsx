@@ -348,10 +348,12 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("button", { name: "Needs answer: 2 threads" })).toBeInTheDocument();
   });
 
-  it("opens the phone menu as a modal drawer and returns focus when it closes", async () => {
+  it("opens the phone menu as a modal drawer, with nothing floating over it, and returns focus when it closes", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
     await renderWorkspace();
+    // Without Dori on the server, its setup button floats in the corner the drawer's scrim covers.
+    expect(await screen.findByRole("button", { name: "Connect Dori" })).toBeInTheDocument();
 
     const open = screen.getByRole("button", { name: "Open menu" });
     fireEvent.click(open);
@@ -359,11 +361,13 @@ describe("App: search, command palette, and navigation", () => {
     expect(menu).toHaveAttribute("aria-modal", "true");
     expect(within(menu).getByRole("button", { name: "Close menu" })).toHaveFocus();
     expect(open.closest("[inert]")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect Dori" })).not.toBeInTheDocument();
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Menu" })).not.toBeInTheDocument();
     expect(open.closest("[inert]")).toBeNull();
     expect(open).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Connect Dori" })).toBeInTheDocument();
   });
 
   it("opens the task a clicked notification asks for and keeps it in the address", async () => {
