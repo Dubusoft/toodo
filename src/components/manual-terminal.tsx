@@ -31,6 +31,8 @@ export function ManualTerminal({
     if (element === null) return;
     const view = new LaneXterm(element, laneKey, { cursorBlink: true });
     const { terminal } = view;
+    // An app that asked for mouse reports keeps the wheel, unless shift is held.
+    view.scrollHistoryOnWheel();
     view.fitToRoom();
     terminal.onData((data) => view.session?.input(encoder.encode(data)));
     // Mouse reports that are not UTF-8: one byte per character.

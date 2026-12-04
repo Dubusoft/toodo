@@ -10,8 +10,9 @@ const FONT_STEP = 0.25;
  * A working lane's terminal, live and watch-only. Mounting it opens a watch of the terminal for the room it is given,
  * streams the terminal's output into xterm.js and credits what xterm rendered; unmounting it closes the watch. It never
  * types into the terminal or resizes it: it takes the size the lane's terminal reports (until then, the room's), drawn
- * in a font scaled down to fit the room's width, and the room scrolls what still does not fit. `onReady` tells that the
- * terminal is attached; `onEnd` that the watch ended without an unmount, after which nothing more is sent.
+ * in a font scaled down to fit the room's width, and the room scrolls what still does not fit; the wheel scrolls back
+ * through the output above the screen. `onReady` tells that the terminal is attached; `onEnd` that the watch ended
+ * without an unmount, after which nothing more is sent.
  */
 export function LaneWatch({
   laneKey,
@@ -33,8 +34,9 @@ export function LaneWatch({
     const box = room.current;
     const element = container.current;
     if (box === null || element === null) return;
-    // No scrollback: the view is the lane's screen, and the room scrolls one larger than itself.
-    const view = new LaneXterm(element, laneKey, { cursorBlink: false, scrollback: 0 });
+    // The terminal's history scrolls above its screen, and the room scrolls a screen larger than itself.
+    const view = new LaneXterm(element, laneKey, { cursorBlink: false });
+    view.scrollHistoryOnWheel({ room: box });
     const { terminal } = view;
     let sized = false;
     let fontSize = view.baseFontSize;

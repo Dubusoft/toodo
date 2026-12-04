@@ -14,6 +14,9 @@ import { fromBase64, LaneTerminalSession, streamLaneTerminal } from "@/web/lane-
 /** How long a room settles before it is measured again: dragging a panel's edge resizes it often. */
 const SETTLE_MS = 100;
 
+/** How many lines of output a lane's terminal keeps to scroll back through. */
+export const LANE_SCROLLBACK = 5000;
+
 /** The colors the recent screen draws lanes in (`terminal-screen.ts`), so a live terminal changes none of them. */
 const theme: ITheme = {
   foreground: TERMINAL_FOREGROUND,
@@ -74,16 +77,24 @@ export class LaneXterm {
   #attached = false;
   #over = false;
   #unobserve = () => {};
+  #unwheel = () => {};
 
   constructor(
     element: HTMLElement,
     readonly laneKey: string,
-    options: { readonly cursorBlink: boolean; readonly scrollback?: number },
+    options: { readonly cursorBlink: boolean },
   ) {
     this.#element = element;
     const font = getComputedStyle(element);
     this.baseFontSize = parseFloat(font.fontSize);
-    this.terminal = new Terminal({ ...options, disableStdin: true, fontFamily: font.fontFamily, fontSize: this.baseFontSize, theme });
+    this.terminal = new Terminal({
+      ...options,
+      scrollback: LANE_SCROLLBACK,
+      disableStdin: true,
+      fontFamily: font.fontFamily,
+      fontSize: this.baseFontSize,
+      theme,
+    });
     this.terminal.loadAddon(this.#fit);
     this.terminal.open(element);
   }
@@ -118,6 +129,54 @@ export class LaneXterm {
       clearTimeout(timer);
       observer.disconnect();
     };
+  }
+
+  /**
+   * Lets the wheel and the trackpad scroll the terminal's history (xterm.js would turn a wheel over a terminal that takes
+   * no input into dropped arrow keys). Whole lines scroll, the rest of a trackpad's smooth movement carried to the next
+   * event. With a `room` (a scrolling element around the terminal, as the watch has), the history sits above the screen:
+   * the wheel always stays away from xterm.js, scrolls the room while it is not at its top going up, then the history,
+   * and going down the history before the room. Without one (a writer), only the shift key, or an app that did not ask
+   * for mouse reports, scrolls the history, and only where it can scroll; otherwise the app keeps the wheel.
+   */
+  scrollHistoryOnWheel(options: { readonly room?: HTMLElement } = {}): void {
+    const { room } = options;
+    let carried = 0;
+    const onWheel = (event: WheelEvent) => {
+      const { terminal } = this;
+      const buffer = terminal.buffer.active;
+      const up = event.deltaY < 0;
+      const lines = this.#wheelLines(event);
+      const canScroll = lines !== undefined && event.deltaY !== 0 && (up ? buffer.viewportY > 0 : buffer.viewportY < buffer.baseY);
+      const claims =
+        canScroll && (room === undefined ? event.shiftKey || terminal.modes.mouseTrackingMode === "none" : !up || room.scrollTop <= 0);
+      if (room !== undefined || claims) event.stopPropagation();
+      if (!claims) {
+        carried = 0;
+        return;
+      }
+      event.preventDefault();
+      const total = carried + lines;
+      const whole = Math.trunc(total);
+      carried = total - whole;
+      if (whole !== 0) terminal.scrollLines(whole);
+    };
+    this.#element.addEventListener("wheel", onWheel, { capture: true, passive: false });
+    this.#unwheel = () => this.#element.removeEventListener("wheel", onWheel, { capture: true });
+  }
+
+  /** How many lines `event` scrolls by, or undefined when a pixel delta cannot be told in lines yet (nothing is drawn). */
+  #wheelLines(event: WheelEvent): number | undefined {
+    switch (event.deltaMode) {
+      case WheelEvent.DOM_DELTA_LINE:
+        return event.deltaY;
+      case WheelEvent.DOM_DELTA_PAGE:
+        return event.deltaY * this.terminal.rows;
+      default: {
+        const height = this.#element.querySelector(".xterm-screen")?.getBoundingClientRect().height ?? 0;
+        return height > 0 ? event.deltaY / (height / this.terminal.rows) : undefined;
+      }
+    }
   }
 
   /**
@@ -171,6 +230,7 @@ export class LaneXterm {
   /** Lets the lease go, closing it if it attached and has not ended, and frees the terminal: its view closed. */
   dispose(): void {
     this.#unobserve();
+    this.#unwheel();
     if (this.#attached && !this.#over) {
       this.#session?.close().catch((error: unknown) => console.warn("toodo: closing the lane terminal failed", error));
     }

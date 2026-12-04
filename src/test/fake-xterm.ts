@@ -5,7 +5,8 @@
  *   vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
  *   vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
  *
- * The terminal keeps what was written to it and lets a test type into it and resize it; the addon proposes no size.
+ * The terminal keeps what was written to it and lets a test type into it and resize it, set what its history holds
+ * (`buffer.active`) and see the lines it was scrolled by (`scrolled`); the addon proposes no size.
  */
 export class FakeTerminal {
   static last: FakeTerminal | undefined;
@@ -13,6 +14,9 @@ export class FakeTerminal {
   rows = 24;
   readonly options: Record<string, unknown>;
   readonly written: string[] = [];
+  readonly scrolled: number[] = [];
+  readonly buffer = { active: { viewportY: 0, baseY: 0 } };
+  readonly modes = { mouseTrackingMode: "none" };
   disposed = false;
   #typed: (data: string) => void = () => {};
   #resized: (size: { cols: number; rows: number }) => void = () => {};
@@ -38,6 +42,9 @@ export class FakeTerminal {
     this.cols = cols;
     this.rows = rows;
     this.#resized({ cols, rows });
+  }
+  scrollLines(lines: number) {
+    this.scrolled.push(lines);
   }
   dispose() {
     this.disposed = true;

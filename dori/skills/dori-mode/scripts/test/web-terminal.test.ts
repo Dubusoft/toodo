@@ -108,7 +108,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const setup = async (options: { lane?: Lane; mode?: string; binding?: string } = {}) => {
+const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
   dirs.push(dir);
   const script = join(dir, "fake-hc.ts");
@@ -129,7 +129,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string } =
       async () => ({ gen: 9, pane: "hc:t7", terminalId: "hc:t7@1234" }),
   };
   const terminals = new WebTerminals({
-    registry, ops, now: Date.now, hcMachine: () => options.binding,
+    registry, ops, now: options.now ?? Date.now, hcMachine: () => options.binding,
     connect: (machine) => {
       connects++;
       machines.push(machine);
@@ -159,12 +159,21 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string } =
   const input = (seq: number, text: string) => terminals.handle({
     op: "input", lease: attach.lease, seq, bytes: new TextEncoder().encode(text),
   });
+  // The writer's early paint arrives as two hc frames, posted one frame apart; join them.
+  const paint = (): Promise<LaneTerminalOutput> => {
+    const parts: string[] = [];
+    return next((event) => {
+      if (event.type === "data") parts.push(text(event));
+      return parts.join("") === "\u20ac paint";
+    }).then((event) => event.type === "data" ? { ...event, bytes: new TextEncoder().encode(parts.join("")) } : event);
+  };
   const open = async () => {
+    const joined = paint();
     const result = await terminals.handle(attach);
     expect(result.ok).toBe(true);
-    return await next((event) => event.type === "data");
+    return await joined;
   };
-  return { terminals, registry, ops, output, next, open, input, machines, connects: () => connects };
+  return { terminals, registry, ops, output, next, paint, open, input, machines, connects: () => connects };
 };
 const text = (event: LaneTerminalOutput) => event.type === "data" ? new TextDecoder().decode(event.bytes) : "";
 
@@ -196,7 +205,7 @@ test("remote control requires a binding and uses the bound machine's attested pa
 
 test("keeps early paint, routes UTF-8 DATA and RESIZE, deduplicates input, and closes on a sequence gap", async () => {
   const f = await setup();
-  const firstPaint = f.next((event) => event.type === "data");
+  const firstPaint = f.paint();
   const replies = await Promise.all([f.terminals.handle(attach), f.terminals.handle({ ...attach, lease: "second" })]);
   expect(replies[0]?.ok).toBe(true);
   expect(replies[1]).toMatchObject({ ok: false, code: "busy" });
@@ -267,6 +276,37 @@ test("watches an autopilot lane without attestation and emits sizes before their
     .toMatchObject({ ok: false, code: "stale" });
   f.terminals.closeAll();
   expect(f.output.at(-1)).toEqual({ type: "end", lease: watch.lease, reason: "lost" });
+});
+
+test("posts the first output after an idle period at once and holds the next until a frame has passed", async () => {
+  const f = await setup({ lane: { ...manual, webManual: undefined, task: undefined }, mode: "observe-only", now: () => 1_000_000 });
+  const realSetTimeout = globalThis.setTimeout;
+  const delays: unknown[] = [];
+  const timer = spyOn(globalThis, "setTimeout").mockImplementation(new Proxy(realSetTimeout, {
+    apply(target, receiver, args) {
+      delays.push(args[1]);
+      return Reflect.apply(target, receiver, args);
+    },
+  }));
+  try {
+    let armedAtFirstPost: unknown[] = [];
+    const first = f.next((event) => {
+      if (event.type === "data" && !armedAtFirstPost.length) armedAtFirstPost = [...delays, "posted"];
+      return event.type === "data";
+    });
+    const second = f.next((event) => text(event) === "replacement");
+    expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+    expect(text(await first)).toBe("\u20ac");
+    // The paint was flushed synchronously from receive(): no frame timer was armed before it was posted.
+    expect(armedAtFirstPost).not.toContain(16);
+    expect(f.output.filter((event) => event.type === "data")).toHaveLength(1);
+    // The next frame arrives in the same instant, so it waits one full FRAME_MS and goes out as one event.
+    expect(await second).toMatchObject({ type: "data", offset: 3 });
+    expect(delays).toContain(16);
+    expect(f.output.filter((event) => event.type === "data")).toHaveLength(2);
+  } finally {
+    timer.mockRestore();
+  }
 });
 
 test("watches a remote autopilot lane through the bound hc machine", async () => {
