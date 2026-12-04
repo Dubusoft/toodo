@@ -29,6 +29,7 @@ type Attached = {
   readonly buffer: Uint8Array;
   used: number;
   sent: number;
+  posted: number;
   through: number;
   seq: number;
   start?: ReturnType<typeof setTimeout>;
@@ -44,7 +45,8 @@ type Lease = {
   attached?: Attached;
 };
 
-const PAINT_BATCH_MS = 50;
+// A lease posts at most ~60 data events per second: the first output after an idle gap goes out at once.
+const FRAME_MS = 16;
 const RECHECK_MS = 5000;
 // A timed-out host request must not acquire a lease after the caller has left.
 const ATTACH_TIMEOUT_MS = 18_000;
@@ -201,7 +203,7 @@ export class WebTerminals {
       }
       if (terminal.mode === "writer") terminal.channel.resize(request.cols, request.rows);
       const attached: Attached = {
-        terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), used: 0, sent: 0, through: 0, seq: 0,
+        terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), used: 0, sent: 0, posted: -Infinity, through: 0, seq: 0,
       };
       clearTimeout(lease.pending);
       lease.attached = attached;
@@ -266,8 +268,10 @@ export class WebTerminals {
       offset += count;
       if (attached.used === attached.buffer.length) this.flush(lease, attached);
     }
-    if (attached.used && attached.flush === undefined)
-      attached.flush = setTimeout(() => this.flush(lease, attached), PAINT_BATCH_MS);
+    if (!attached.used || attached.flush !== undefined) return;
+    const wait = attached.posted + FRAME_MS - this.deps.now();
+    if (wait <= 0) this.flush(lease, attached);
+    else attached.flush = setTimeout(() => this.flush(lease, attached), wait);
   }
 
   private flush(lease: Lease, attached: Attached): void {
@@ -278,6 +282,7 @@ export class WebTerminals {
     const bytes = attached.buffer.slice(0, attached.used);
     attached.sent += attached.used;
     attached.used = 0;
+    attached.posted = this.deps.now();
     this.deps.post({ type: "data", lease: lease.id, offset, bytes });
   }
 

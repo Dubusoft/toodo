@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LANE_SCROLLBACK } from "@/components/lane-xterm";
+import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import type { TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import type { SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { FakeTerminal } from "@/test/fake-xterm";
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
@@ -212,6 +215,27 @@ describe("LaneView screen", () => {
     expect(within(shown).getByText("ok")).toHaveStyle({ color: "#282c34", backgroundColor: "#ffffff" });
     expect([within(shown).getByText("한").style.display, within(shown).getByText("한").style.width]).toEqual(["inline-block", "2ch"]);
     expect(shown).not.toHaveTextContent("\x1b");
+  });
+});
+
+describe("LaneWatch history", () => {
+  it("keeps a scrollback and scrolls it with the wheel, taking the wheel from xterm", () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+    const terminal = FakeTerminal.last!;
+    const view = screen.getByRole("group", { name: "Live screen" });
+    expect(terminal.options.scrollback).toBe(LANE_SCROLLBACK);
+
+    terminal.buffer.active.baseY = 40;
+    terminal.buffer.active.viewportY = 40;
+    expect(fireEvent.wheel(view, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(false);
+    expect(terminal.scrolled).toEqual([-3]);
+
+    // At the bottom of the history the wheel goes on to the room.
+    terminal.buffer.active.viewportY = 40;
+    expect(fireEvent.wheel(view, { deltaY: 3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
+    expect(terminal.scrolled).toEqual([-3]);
   });
 });
 
