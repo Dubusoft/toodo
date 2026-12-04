@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider, type QueryKey } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test } from "vitest";
 // First, so the queries below load the mocked bindings.
 import { mocked, mockedEvents } from "@/test/app";
+import type { ChatMessage, ChatPlace, ChatView } from "@/lib/bindings";
 import { appLanguageKey } from "@/lib/i18n";
-import { queryKeys, useAddGuideline, useServerEvents } from "@/lib/queries";
+import { queryKeys, useAddGuideline, useChat, useChatChannels, useChatThreads, useServerEvents } from "@/lib/queries";
 
 /** The lists of guidelines a client caches: the global one and two workspaces'. */
 const guidelineLists = [queryKeys.guidelines(null), queryKeys.guidelines(1), queryKeys.guidelines(2)];
@@ -80,6 +81,66 @@ test("a chat-changed event refetches the chat and nothing else", () => {
 
   expect(client.getQueryState(queryKeys.chat)?.isInvalidated).toBe(true);
   expect(client.getQueryState(queryKeys.workspaces)?.isInvalidated).toBe(false);
+});
+
+test.each([
+  { place: { thread: 5 }, warm: true },
+  { place: { channel: 2 }, warm: false },
+] satisfies { place: ChatPlace; warm: boolean }[])("new unread messages in $place are ready before opening", async ({ place, warm }) => {
+  for (const event of Object.values(mockedEvents)) event.listen.mockResolvedValue(() => {});
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const message: ChatMessage = {
+    id: 18, body: "New reply", channelId: 2, threadId: place.thread ?? null, author: "agent", at: 2,
+    deliveredAt: null, ackedAt: null, handledAt: null, handledReplyId: null, handledTaskId: null,
+    overdue: false, actions: [], chosen: null, choiceOf: null, attachments: [],
+  };
+  const page: ChatView = {
+    agent: { name: "Agent", avatarUrl: null }, messages: [message], hasEarlier: false, typingUntil: null,
+  };
+  const channels = [
+    { id: 1, name: "general", createdAt: 1, push: true, unread: 0 },
+    { id: 2, name: "work", createdAt: 1, push: true, unread: 0 },
+  ];
+  const thread = {
+    id: 5, channelId: 2, taskId: 7, title: "Ship", status: "open" as const, createdAt: 1, closedAt: null,
+    unread: 0, lastMessageAt: 1, lastMessage: "Earlier", awaitingAt: null, stickyNoteId: null,
+  };
+  mocked.listChat.mockClear().mockResolvedValue({ status: "ok", data: page });
+  mocked.markChatRead.mockClear();
+  mocked.listChatChannels.mockResolvedValue({ status: "ok", data: channels });
+  mocked.listChatThreads.mockResolvedValue({ status: "ok", data: [thread] });
+  const list = renderHook(() => {
+    useServerEvents();
+    return [useChatChannels().data, useChatThreads({}).data];
+  }, { wrapper });
+  await waitFor(() => expect(list.result.current).toEqual([channels, [thread]]));
+  if (warm) client.setQueryData(queryKeys.chatMessages(place), {
+    pages: [{ ...page, messages: [{ ...message, id: 17, body: "Earlier" }] }],
+    pageParams: [null],
+  });
+
+  if (warm) {
+    mocked.listChatThreads.mockResolvedValue({
+      status: "ok", data: [{ ...thread, unread: 1, lastMessageAt: 2, lastMessage: "New reply" }],
+    });
+  } else {
+    mocked.listChatChannels.mockResolvedValue({
+      status: "ok", data: channels.map((channel) => channel.id === 2 ? { ...channel, unread: 1 } : channel),
+    });
+  }
+  await act(async () => {
+    await mockedEvents.chatChanged.listen.mock.lastCall?.[0]({ event: "chat-changed", id: 2, payload: null });
+  });
+
+  await waitFor(() => expect(client.getQueryData(queryKeys.chatMessages(place))).toMatchObject({ pages: [page] }));
+  expect(mocked.listChat.mock.calls).toEqual([[place, null]]);
+  expect(mocked.markChatRead).not.toHaveBeenCalled();
+  const opened = renderHook(() => useChat(place), { wrapper });
+  expect(opened.result.current.data?.pages[0]?.messages.at(-1)?.id).toBe(18);
+  expect(opened.result.current.isFetching).toBe(false);
 });
 
 test("a sticky-notes-changed event refetches the open and past notes and not the chat", () => {

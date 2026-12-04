@@ -1007,11 +1007,13 @@ export function Conversation({
   // Opening it clears its unread count at once, before its messages load to mark them read.
   useEffect(() => void showChatRead(queryClient, [place]), []);
 
+  // A stale page can show during a refresh, but wait for the refresh before recording the read.
+  const refreshingStale = chat.isStale && chat.isRefetching;
   useEffect(() => {
-    if (newest === undefined || newest === marked.current) return;
+    if (refreshingStale || newest === undefined || newest === marked.current) return;
     marked.current = newest;
     markRead.mutate({ place, upTo: newest });
-  }, [newest]);
+  }, [newest, refreshingStale]);
 
   // A file whose bytes are already held for the next message, such as the same screenshot pasted twice,
   // attaches once; a failed upload lets it go, so pasting it again tries again.

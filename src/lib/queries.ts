@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import {
+  infiniteQueryOptions,
   useInfiniteQuery,
   useMutation,
   useQueries,
@@ -135,17 +136,24 @@ export const queryKeys = {
   closedStickyNotes: ["sticky-notes", "closed"] as const,
 };
 
+function chatOptions(place: ChatPlace) {
+  const initialPageParam: ChatMessageId | null = null;
+  return infiniteQueryOptions({
+    queryKey: queryKeys.chatMessages(place),
+    queryFn: ({ pageParam }: { pageParam: ChatMessageId | null }) => unwrap(commands.listChat(place, pageParam)),
+    initialPageParam,
+    getNextPageParam: (page) => (page.hasEarlier ? (page.messages[0]?.id ?? null) : null),
+    // Reuse the prefetched page on entry. Chat changes and reconnects still invalidate it.
+    staleTime: 30_000,
+  });
+}
+
 /**
  * The messages of a channel or thread of the chat with the agent connected over MCP: pages, the
  * latest first, refetched on chat-changed events (see `useServerEvents`).
  */
 export function useChat(place: ChatPlace) {
-  return useInfiniteQuery({
-    queryKey: queryKeys.chatMessages(place),
-    queryFn: ({ pageParam }) => unwrap(commands.listChat(place, pageParam)),
-    initialPageParam: null as ChatMessageId | null,
-    getNextPageParam: (page) => (page.hasEarlier ? (page.messages[0]?.id ?? null) : null),
-  });
+  return useInfiniteQuery(chatOptions(place));
 }
 
 /** The chat's channels with their unread counts. */
@@ -154,8 +162,65 @@ export function useChatChannels() {
 }
 
 /** The threads `filter` selects, the latest active first. */
-export function useChatThreads(filter: ChatThreadFilter) {
-  return useQuery({ queryKey: queryKeys.chatThreads(filter), queryFn: () => unwrap(commands.listChatThreads(filter)) });
+export function useChatThreads<T = ChatThread[]>(filter: ChatThreadFilter, select?: (threads: ChatThread[]) => T) {
+  return useQuery({ queryKey: queryKeys.chatThreads(filter), queryFn: () => unwrap(commands.listChatThreads(filter)), select });
+}
+
+/**
+ * Warms newly unread conversations from the same server lists that supply their badges.
+ * Do not queue the whole inbox: keep at most four recent candidates and one request in flight
+ * so prefetching cannot fill the relay with message pages.
+ */
+function watchUnreadChat(queryClient: QueryClient) {
+  const cache = queryClient.getQueryCache();
+  const threadsKey = queryKeys.chatThreads({});
+  let channels = new Map<ChatChannelId, ChatChannel>();
+  let threads = new Map<ChatThreadId, ChatThread>();
+  const queued = new Map<string, ChatPlace>();
+  let warming = false;
+  const queue = (key: string, place: ChatPlace) => {
+    queued.delete(key);
+    queued.set(key, place);
+    const first = queued.keys().next().value;
+    if (queued.size > 4 && first !== undefined) queued.delete(first);
+  };
+  const warm = async () => {
+    warming = true;
+    for (const [key, place] of queued) {
+      queued.delete(key);
+      const unread = place.channel !== undefined ? channels.get(place.channel)?.unread : threads.get(place.thread)?.unread;
+      if (!unread) continue;
+      const options = chatOptions(place);
+      const query = cache.find({ queryKey: options.queryKey });
+      if (query?.getObserversCount() || (query !== undefined && query.state.fetchStatus !== "idle")) continue;
+      // Opening starts at the newest message. Older pages can be loaded again on demand.
+      await queryClient.prefetchInfiniteQuery({ ...options, pages: 1, staleTime: 0, retry: false });
+    }
+    warming = false;
+  };
+  const unsubscribe = cache.subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success" || event.action.manual) return;
+    if (event.query === cache.find({ queryKey: queryKeys.chatChannels })) {
+      const next = queryClient.getQueryData<ChatChannel[]>(queryKeys.chatChannels) ?? [];
+      for (const channel of next) {
+        if (channel.unread > (channels.get(channel.id)?.unread ?? 0)) queue(`channel:${channel.id}`, { channel: channel.id });
+      }
+      channels = new Map(next.map((channel) => [channel.id, channel]));
+    } else if (event.query === cache.find({ queryKey: threadsKey })) {
+      const next = queryClient.getQueryData<ChatThread[]>(threadsKey) ?? [];
+      for (const thread of [...next].reverse()) {
+        const previous = threads.get(thread.id);
+        if (thread.unread > 0 && (thread.unread > (previous?.unread ?? 0) || thread.lastMessageAt !== previous?.lastMessageAt ||
+          thread.lastMessage !== previous?.lastMessage)) queue(`thread:${thread.id}`, { thread: thread.id });
+      }
+      threads = new Map(next.map((thread) => [thread.id, thread]));
+    }
+    if (!warming && queued.size > 0) void warm();
+  });
+  return () => {
+    unsubscribe();
+    queued.clear();
+  };
 }
 
 /**
@@ -930,6 +995,7 @@ export function useDeleteReviewSnapshot() {
 export function useServerEvents() {
   const queryClient = useQueryClient();
   const { alerts } = useMessages();
+  useEffect(() => watchUnreadChat(queryClient), [queryClient]);
   useEffect(() => {
     const subscriptions = [
       events.tasksChanged.listen(async () => {

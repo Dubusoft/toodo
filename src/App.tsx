@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   CalendarRange,
@@ -39,17 +40,17 @@ import { SettingsDialog, type SettingsSection } from "@/components/settings-dial
 import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
-import type { ChatChannelId, Task, TaskId, WorkspaceId } from "@/lib/bindings";
+import type { ChatChannelId, ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
 import appIcon from "@/web/pwa/icon.svg";
-import { useChatThreads, useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
+import { queryKeys, useChatThreads, useServerEvents, useTasks, useWorkspaces } from "@/lib/queries";
 import { useNarrow } from "@/lib/narrow";
 import { useRoute, type Route } from "@/lib/route";
 import { isPaletteKey, singleKeyShortcut } from "@/lib/shortcuts";
-import { waitingThreads } from "@/lib/task-chats";
+import { awaitsAnswer } from "@/lib/task-chats";
 import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
@@ -68,6 +69,8 @@ function searchField(): HTMLInputElement | null {
   const field = document.querySelector<HTMLInputElement>("[role='search'] input[type='search']");
   return field !== null && (typeof field.checkVisibility !== "function" || field.checkVisibility()) ? field : null;
 }
+
+const waitingCount = (threads: ChatThread[]) => threads.filter(awaitsAnswer).length;
 
 export default function App() {
   const m = useMessages();
@@ -187,9 +190,11 @@ export default function App() {
   const serverDown = useServerDown();
   const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() => chatTargetAt(location.search));
   // The phone header's Needs answer opens the one thread waiting on an answer, or the chat's list of them.
-  const waiting = waitingThreads(useChatThreads({}).data ?? []);
+  const queryClient = useQueryClient();
+  const { data: waiting = 0 } = useChatThreads({}, waitingCount);
   const showWaiting = () => {
-    setChatTarget(waiting.length === 1 ? { channel: waiting[0].channelId, thread: waiting[0].id } : { list: true });
+    const threads = queryClient.getQueryData<ChatThread[]>(queryKeys.chatThreads({}))?.filter(awaitsAnswer);
+    setChatTarget(threads?.length === 1 ? { channel: threads[0].channelId, thread: threads[0].id } : { list: true });
     setChatOpen(true);
   };
   // A finished task's thread in its details follows the task up in the channel, as in the chat.
@@ -426,17 +431,17 @@ export default function App() {
               onClick={() => setMenuOpen(true)}
             />
             <span className="font-semibold tracking-tight">Toodo</span>
-            {waiting.length > 0 && (
+            {waiting > 0 && (
               <Button
                 size="sm"
                 variant="secondary"
                 className="ml-auto min-h-11"
-                label={m.app.agents.needsAnswerButton(waiting.length)}
+                label={m.app.agents.needsAnswerButton(waiting)}
                 icon={<MessageCircleQuestion />}
                 onClick={showWaiting}
               >
                 {m.app.agents.needsAnswer}
-                <span className={cn("ml-1.5 rounded-full px-1.5 text-xs tabular-nums", toneChip.attention)}>{waiting.length}</span>
+                <span className={cn("ml-1.5 rounded-full px-1.5 text-xs tabular-nums", toneChip.attention)}>{waiting}</span>
               </Button>
             )}
           </header>
