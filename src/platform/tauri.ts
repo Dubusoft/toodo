@@ -1,6 +1,13 @@
 /** The Tauri 2 desktop shell, reached through the `__TAURI_INTERNALS__` it injects. */
 import type { RemoteAccessView } from "@/lib/remote-access";
-import { deferUnsubscribe, PlatformError, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
+import {
+  deferUnsubscribe,
+  PlatformError,
+  type DesktopServerStatus,
+  type DoriFloatLayout,
+  type Platform,
+  type Unsubscribe,
+} from "@/platform/types";
 import { onNetworkEvents } from "@/platform/web";
 import { closeReadChatNotifications } from "@/web/chat-notifications";
 
@@ -26,6 +33,16 @@ export const TAURI_SHELL_COMMANDS = [
   "server_uninstall",
   /** `()` -> `()`: keeps the systemd user service running after logout. */
   "server_enable_linger",
+  /** `()` -> `bool`: whether the floating Dori window is on (`<app_config_dir>/dori-float.json`, on by default). */
+  "dori_float_enabled",
+  /** `{ enabled }` -> `()`: saves it, opens or closes the window, checks the tray item, and sends `dori-float-enabled`. */
+  "dori_float_set_enabled",
+  /** `{ layout: "hidden" | "collapsed" | "expanded" }` -> `()`: hides the floating window, or sizes and shows it. */
+  "dori_float_layout",
+  /** `{ id }` -> `()`: sends `dori-float-open-task` to the main window and shows it. */
+  "dori_float_open_task",
+  /** `{ target }` -> `()`: sends `dori-float-open-chat` to the floating window, if it is open. */
+  "dori_float_open_chat",
 ] as const;
 
 /** The plugin command `openUrl` uses: the shell must enable `tauri-plugin-opener`. */
@@ -37,10 +54,26 @@ export const TAURI_DEEP_LINK_EVENT = "deep-link";
 /** The plugin command that returns the links the app was launched with (`string[] | null`), from `tauri-plugin-deep-link`. */
 export const TAURI_LAUNCH_LINKS_COMMAND = "plugin:deep-link|get_current";
 
+/** The label of the floating Dori window (`desktop/src/dori_float.rs`). */
+export const TAURI_DORI_FLOAT_WINDOW = "dori-float";
+
+/** The plugin command that drags a window; the floating window's capability allows it. */
+export const TAURI_START_DRAGGING_COMMAND = "plugin:window|start_dragging";
+
+/** The events of the floating Dori window: whether it is on (`bool`), a task to show (`number`), a chat opening (JSON). */
+export const TAURI_DORI_FLOAT_EVENTS = {
+  enabled: "dori-float-enabled",
+  openTask: "dori-float-open-task",
+  openChat: "dori-float-open-chat",
+} as const;
+
 type ShellCommand = (typeof TAURI_SHELL_COMMANDS)[number];
 
 export function createTauriPlatform(internals: TauriInternals): Platform {
-  const invoke = <T = void>(cmd: ShellCommand | typeof TAURI_OPEN_URL_COMMAND, args?: Record<string, unknown>) =>
+  const invoke = <T = void>(
+    cmd: ShellCommand | typeof TAURI_OPEN_URL_COMMAND | typeof TAURI_START_DRAGGING_COMMAND,
+    args?: Record<string, unknown>,
+  ) =>
     internals.invoke<T>(cmd, args);
 
   /** Listens to a Tauri event the way `@tauri-apps/api/event`'s `listen` does. */
@@ -116,6 +149,17 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
       update: () => invoke("server_update"),
       uninstall: () => invoke("server_uninstall"),
       enableLinger: () => invoke("server_enable_linger"),
+    },
+    doriFloat: {
+      enabled: () => invoke<boolean>("dori_float_enabled"),
+      setEnabled: (enabled) => invoke("dori_float_set_enabled", { enabled }),
+      onEnabledChange: (cb) => listen<boolean>(TAURI_DORI_FLOAT_EVENTS.enabled, cb),
+      setLayout: (layout: DoriFloatLayout) => invoke("dori_float_layout", { layout }),
+      openTask: (id) => invoke("dori_float_open_task", { id }),
+      onOpenTask: (cb) => listen<number>(TAURI_DORI_FLOAT_EVENTS.openTask, cb),
+      openChat: (target) => invoke("dori_float_open_chat", { target: target ?? null }),
+      onOpenChat: (cb) => listen<unknown>(TAURI_DORI_FLOAT_EVENTS.openChat, cb),
+      startDragging: () => invoke(TAURI_START_DRAGGING_COMMAND, { label: TAURI_DORI_FLOAT_WINDOW }),
     },
   };
 }

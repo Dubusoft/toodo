@@ -1,7 +1,8 @@
 # Desktop Shell
 
-`desktop/` is the Tauri 2 app shared by Windows, macOS, and Linux. It opens one window on the
-web app bundled into it, keeps running in the tray, and adds what a browser can't: the OS
+`desktop/` is the Tauri 2 app shared by Windows, macOS, and Linux. It opens a window on the
+web app bundled into it, keeps Dori's chat in a small window floating over the screen (see
+[Dori Window](#dori-window)), keeps running in the tray, and adds what a browser can't: the OS
 keychain, app updates, notifications, `toodo:` deep links, a single instance, and the commands
 that install and update a local Toodo server.
 
@@ -14,8 +15,9 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | Path | What it holds |
 | --- | --- |
 | `desktop/Cargo.toml` | crate `toodo-desktop`, lib `toodo_desktop`; its `version` is never read |
-| `desktop/tauri.conf.json` | product `Toodo`, identifier `dev.toodo.app`, `"version": "../package.json"`, window, CSP, bundle, deep-link and updater config |
+| `desktop/tauri.conf.json` | product `Toodo`, identifier `dev.toodo.app`, `"version": "../package.json"`, window, `macOSPrivateApi` (transparent windows on macOS), CSP, bundle, deep-link and updater config |
 | `desktop/capabilities/default.json` | what the `main` window may call: `core:default`, `notification:default`, `deep-link:default`, and `opener:allow-open-url` for `http://*` and `https://*` |
+| `desktop/capabilities/dori-float.json` | what the `dori-float` window may call: `core:default`, `notification:default`, `core:window:allow-start-dragging`, and the same `opener:allow-open-url` |
 | `desktop/tauri.macos.conf.json` | macOS override: stages the server archives before the build and bundles `server/` as a resource |
 | `desktop/tauri.windows.conf.json` | Windows override: stages the server archive before the build, bundles `server/` as a resource, and builds the per-user NSIS installer |
 | `desktop/windows/installer-hooks.nsh` | the NSIS uninstall hook that offers to remove the local server (see [Windows Installer](#windows-installer)) |
@@ -24,6 +26,7 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | `desktop/server/` | the staged archives; its `.gitignore` keeps them out of git |
 | `desktop/src/lib.rs` | plugins, window close to tray, deep links, command registration |
 | `desktop/src/tray.rs` | the tray icon and menu |
+| `desktop/src/dori_float.rs` | Dori's floating window: its setting, the window, its commands, and its placement |
 | `desktop/src/updater.rs` | update checks and installs |
 | `desktop/src/secure_store.rs` | the keychain commands |
 | `desktop/src/server.rs`, `desktop/src/server/` | `ensure_server` and the server commands; archive checks and extraction; version ordering |
@@ -78,6 +81,11 @@ npm run tauri build   # or: npm run build
 | `server_update` | none | nothing | `server.rs` |
 | `server_uninstall` | none | nothing | `server.rs` |
 | `server_enable_linger` | none | nothing | `server.rs` |
+| `dori_float_enabled` | none | whether the Dori window is on | `dori_float.rs` |
+| `dori_float_set_enabled` | `enabled` | nothing; an error when the setting could not be saved | `dori_float.rs` |
+| `dori_float_layout` | `layout`: `hidden`, `collapsed`, or `expanded` | nothing | `dori_float.rs` |
+| `dori_float_open_task` | `id`, a task id | nothing | `dori_float.rs` |
+| `dori_float_open_chat` | `target`, the web app's `ChatOpening` or `null` | nothing | `dori_float.rs` |
 
 Secrets live in the OS keychain (Keychain, Credential Manager, Secret Service) under the
 service `dev.toodo.app`. Links open through `plugin:opener|open_url`, limited to `http` and
@@ -87,9 +95,43 @@ drive it.
 ## Window and Tray
 
 Closing the main window hides it; the app keeps running. The tray menu has **Open Toodo**,
-**Check for updates**, and **Quit**, which is the only way to end the app. A left click on the
-tray icon opens the window, and the menu stays on the right click. On macOS the dock icon
-also brings the window back.
+**Show Dori on screen**, **Check for updates**, and **Quit**, which is the only way to end the
+app. A left click on the tray icon opens the window, and the menu stays on the right click. On
+macOS the dock icon also brings the window back. **Show Dori on screen** is a check item that
+turns the [Dori window](#dori-window) on or off, as `dori_float_set_enabled` does.
+
+## Dori Window
+
+On the desktop, Dori's chat lives in its own small window, `dori-float`, instead of a button
+inside the app. It loads the same bundled app as `main`, with an initialization script that
+sets `window.__TOODO_DORI_FLOAT__ = true` before the page's scripts run, so the page renders
+only Dori. The window is transparent, borderless, always on top, left out of the taskbar,
+not resizable, without a shadow, and on every workspace. It is independent of `main`: hiding,
+minimizing, or closing the main window leaves it on screen, and **Quit** ends both.
+
+The setting lives in `<app config dir>/dori-float.json` as `{"enabled": bool}`; a missing or
+unreadable file means on. At startup the app creates the window, hidden, when the setting is
+on. The page reads the server, the sign-in, and the demo flag once as it loads, so each time
+the main window finishes loading a page (after a sign-in, entering or leaving the demo, or a
+change of host) the shell reloads the Dori window too. `dori_float_set_enabled` saves the setting, creates or closes the window, checks or
+unchecks the tray item, and sends the `dori-float-enabled` event, the new bool, to every
+webview.
+
+The page decides what the window shows with `dori_float_layout`:
+
+- `hidden` hides it.
+- `collapsed` makes it 88x88 (logical pixels) and shows it without taking focus.
+- `expanded` makes it 420x680, shrunk to the monitor's work area less 16 pixels on each side,
+  and shows and focuses it.
+
+A resize keeps the window's bottom-right corner where it was, and the window stays inside the
+work area. The first show after the window is created puts that corner 16 pixels inside the
+bottom-right of the work area of the main window's monitor. The page drags the borderless
+window with `plugin:window|start_dragging`.
+
+`dori_float_open_task` sends the `dori-float-open-task` event, the task id, to the main window
+and brings it to the front. `dori_float_open_chat` sends the `dori-float-open-chat` event, its
+`target`, to the Dori window, and does nothing while that window doesn't exist.
 
 ## Deep Links
 

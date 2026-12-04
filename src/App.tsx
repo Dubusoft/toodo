@@ -28,6 +28,7 @@ import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/componen
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { DoriConnectGuide } from "@/components/dori-connect-guide";
+import { useDoriFloatEnabled } from "@/components/dori-float";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
@@ -55,6 +56,7 @@ import { toneChip } from "@/lib/status-styles";
 import { setThemePreference } from "@/lib/theme";
 import type { TimelineScale } from "@/lib/task-graph";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
 import { chatTargetAt, listenForNativeOpen, listenForOpenChat, listenForOpenTask } from "@/web/push";
 
 // The review screen loads only when it is first shown.
@@ -150,8 +152,9 @@ export default function App() {
     openPage({ page: "all", view: "timeline", task: id });
     setShownTask({ id });
   };
-  // A clicked notification opens its task.
+  // A clicked notification opens its task, as does a task shown in the floating Dori window.
   useEffect(() => listenForOpenTask(showTask), []);
+  useEffect(() => platform.doriFloat?.onOpenTask((id) => showTask(id as TaskId)), []);
   // A lane from the navigation opens its task's details, beside which a working lane shows itself,
   // or the lane alone without a task.
   const [loneLane, setLoneLane] = useState<string | null>(null);
@@ -179,9 +182,12 @@ export default function App() {
   const [chatOpen, setChatOpenState] = useState(() => new URLSearchParams(location.search).has("chat"));
   // The sticky notes board opens over the same corner, so opening one closes the other.
   const [stickyOpen, setStickyOpenState] = useState(false);
+  // On the desktop the chat may float on the screen in a window of its own, unless the server has no Dori, which
+  // that window does not show; whatever opens the chat here then opens it there.
+  const floating = useDoriFloatEnabled() === true && doriConnected !== false;
   const setChatOpen = (open: boolean) => {
     setChatOpenState(open);
-    if (open) setStickyOpenState(false);
+    if (open && !floating) setStickyOpenState(false);
   };
   const setStickyOpen = (open: boolean) => {
     setStickyOpenState(open);
@@ -189,6 +195,14 @@ export default function App() {
   };
   const serverDown = useServerDown();
   const [chatTarget, setChatTarget] = useState<ChatOpening | null>(() => chatTargetAt(location.search));
+  useEffect(() => {
+    if (!floating || !chatOpen) return;
+    platform.doriFloat
+      ?.openChat(chatTarget)
+      .catch((error: unknown) => console.error("Toodo: could not open the floating chat", error));
+    setChatOpenState(false);
+    setChatTarget(null);
+  }, [floating, chatOpen, chatTarget]);
   // The phone header's Needs answer opens the one thread waiting on an answer, or the chat's list of them.
   const queryClient = useQueryClient();
   const { data: waiting = 0 } = useChatThreads({}, waitingCount);
@@ -552,7 +566,7 @@ export default function App() {
           <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />
         )}
         {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
-        {(doriConnected !== false || chatOpen) && (
+        {!floating && (doriConnected !== false || chatOpen) && (
           <ErrorBoundary label="the chat">
             <Chat
               open={chatOpen}
