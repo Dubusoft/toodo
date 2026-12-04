@@ -98,6 +98,7 @@ describe("TaskWithLane", () => {
     await vi.waitFor(() => expect(paths).toEqual(["/api/supervisor/status?watch=0"]));
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show lane details" })).toBeNull();
   });
 
   it("shows nothing beside a task whose lane is closed", async () => {
@@ -148,6 +149,11 @@ describe("TaskWithLane", () => {
     expect(screen.queryByRole("complementary", { name: "Lane ap-7-1" })).not.toBeInTheDocument();
     expect(screen.getByText("task details")).toBeVisible();
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status?watch=0"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Show lane details" }));
+    expect(await screen.findByRole("complementary", { name: "Lane ap-7-1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show lane details" })).toBeNull();
+    await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status"));
   });
 
   it("below lg opens on the Task tab and shows the working lane in a Lane tab, watching only while it shows", async () => {
