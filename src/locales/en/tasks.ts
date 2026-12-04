@@ -100,7 +100,6 @@ export const tasks = {
   startBlocked: "Waits until all its dependencies are done",
   startHeld: (detail: string) => `No machine has room for another lane now, so nothing started (${detail}). Try again later.`,
   startNoSupervisor: "Nothing started: Dori, the lane supervisor, is not running on this server, so no lane can open. Start Dori on this server, then start again.",
-  startNoLaneTarget: "Nothing started: this task's workspace names no repository or no machine, so no lane can open. Set both in the workspace settings, then start again.",
   startUnconfirmed: (lane: string, detail: string) => `Whether lane ${lane} started could not be confirmed (${detail}). Start again to check it.`,
   completing: "Completing...",
   complete: "Complete",
