@@ -1,8 +1,9 @@
 import { HOST_ID_PATTERN } from "../../src/lib/relay/wire.ts";
-import { isRelayApp, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
-import type { AccountSessionReply, ConnectApproveReply, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
-import { grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, redeemGrant, takeLinkCode } from "./account-links.ts";
-import { account, deleteAccount, disconnect, logout, renew, session, signedIn } from "./accounts.ts";
+import { isRelayApp, MACHINE_ROLES, SIGN_IN_PROVIDERS } from "../../src/lib/remote-access.ts";
+import type { AccountSessionReply, ConnectApproveReply, MachineRole, RelayMachinesReply, SignInProvider } from "../../src/lib/remote-access.ts";
+import { grantLink, issueLinkCode, nativeNoMachine, nativeOpenPath, nativeServerOffline, redeemGrant, takeLinkCode } from "./account-links.ts";
+import { account, deleteAccount, disconnect, linkedMachine, logout, renew, session, signedIn } from "./accounts.ts";
+import type { MachineRow } from "./accounts.ts";
 import type { RevokeApple, User } from "./accounts.ts";
 import { equalDigest, hash } from "./crypto.ts";
 import { approve, deny, details, parseUserCode, poll, start } from "./devices.ts";
@@ -31,7 +32,9 @@ type Env = OAuthConfig & {
  * is its deep link `toodo://open#host=<hostId>&grant=<grant>`, the relay link's hash under the app's scheme. A browser
  * not signed in carries the request through the sign-in as the account page's `next`, so the sign-in comes back here
  * and ends at the same deep link. When the account has no such machine online, the app is still where the sign-in
- * ends: `toodo://open#error=machine` brings it back to say so, where the web keeps its account page fallbacks.
+ * ends: `toodo://open#error=machine` brings it back to say so, with `&server=offline` when no `host` was named and the
+ * account has a server that is not online, so the app offers to install one only to an account without a server. The web keeps its account
+ * page fallbacks.
  */
 async function openHost(store: Store, handles: Handles, request: Request, env: Env): Promise<Response> {
   const query = new URL(request.url).searchParams;
@@ -46,8 +49,10 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
     return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin${next === null ? "" : `&next=${encodeURIComponent(next)}`}`);
   }
   const opened = host === null ? await handles.home(user.id, native) : await grantLink(store, user.id, host, native);
-  const link = opened
-    ?? (native ? nativeNoMachine : host === null ? `${env.SERVICE_ORIGIN}/account/` : `${env.SERVICE_ORIGIN}/account/?error=machine`);
+  const missing = async () => native
+    ? host === null && await handles.hasServer(user.id) ? nativeServerOffline : nativeNoMachine
+    : host === null ? `${env.SERVICE_ORIGIN}/account/` : `${env.SERVICE_ORIGIN}/account/?error=machine`;
+  const link = opened ?? await missing();
   return seeOther(link, await renew(store, request));
 }
 
@@ -78,6 +83,15 @@ function seeOther(location: string, headers = new Headers()): Response {
 
 function signInProvider(name: string): SignInProvider | null {
   return SIGN_IN_PROVIDERS.find(provider => provider === name) ?? null;
+}
+
+/** The role a `POST /connect` names, null for a machine from before it was sent. */
+function machineRole(input: Record<string, unknown>): MachineRole | null {
+  const role = input["role"];
+  if (role === undefined) return null;
+  const known = MACHINE_ROLES.find(name => name === role);
+  if (known === undefined) throw new ApiError("bad_request", "role must be server or runner.");
+  return known;
 }
 
 /** `GET /api/v1/account/session`: answers signed out as well, so a page can draw its header without an error. */
@@ -117,9 +131,10 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
           case "POST /connect": {
             const input = await body(request);
             const machine = text(input, "machine", 120);
+            const role = machineRole(input);
             // A link code from the account's install command approves the request for that account right away.
             const linkedTo = input["linkCode"] === undefined ? null : await takeLinkCode(store, text(input, "linkCode", 64));
-            const started = await start(store, { machine, origin: env.SERVICE_ORIGIN, ip });
+            const started = await start(store, { machine, role, origin: env.SERVICE_ORIGIN, ip });
             if (linkedTo !== null) {
               const { handle } = await assign(store, linkedTo, env.REMOTE_SUFFIX);
               await approve(handles, { code: started.userCode, name: handle, userId: linkedTo });
@@ -185,14 +200,12 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
 
         if (method === "GET" && route === "/relay/machines") {
           const { row, digest } = await machineHandle(store, bearer(request));
-          const machines = await store.sql(`SELECT id, name, host_id, is_primary, token_hash = ? AS self FROM machine_links
+          const machines = await store.sql(`SELECT id, name, host_id, is_primary, runner, token_hash = ? AS self FROM machine_links
             WHERE handle = ? AND token_hash IS NOT NULL ORDER BY id`, digest, row.handle)
-            .all<{ readonly id: number; readonly name: string; readonly host_id: string | null; readonly is_primary: number; readonly self: number }>();
+            .all<MachineRow & { readonly self: number }>();
           const reply: RelayMachinesReply = {
             handle: row.handle,
-            machines: machines.results.map(machine => ({
-              id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1, self: machine.self === 1,
-            })),
+            machines: machines.results.map(machine => ({ ...linkedMachine(machine), self: machine.self === 1 })),
           };
           return json(reply);
         }
@@ -269,16 +282,14 @@ export function worker({ send = fetch, now = () => Math.floor(Date.now() / 1000)
               await deny(store, parseUserCode(text(await body(request), "userCode", 9)));
               return json(ok);
           }
-          const machine = /^\/account\/machines\/(\d{1,15})(\/primary)?$/.exec(route);
-          if (machine?.[1] && ((method === "DELETE" && !machine[2]) || (method === "POST" && machine[2]))) {
+          const machine = /^\/account\/machines\/(\d{1,15})$/.exec(route)?.[1];
+          if (machine && method === "DELETE") {
             await emptyBody(request);
             const held = await store.sql("SELECT handle FROM handles WHERE user_id = ?", user.id).first<{ readonly handle: string }>();
             if (!held) throw new ApiError("not_found", "Machine not found.");
             await store.lock(held.handle, async row => {
               owned(row, user.id);
-              const target = await ownedMachine(store, row.handle, Number(machine[1]));
-              if (machine[2]) await handles.makePrimary(row, target);
-              else await handles.unlink(row, target);
+              await handles.unlink(row, await ownedMachine(store, row.handle, Number(machine)));
             });
             return json(ok);
           }

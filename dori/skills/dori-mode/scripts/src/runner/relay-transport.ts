@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DEFAULT_RELAY, type Forward, loadRelayKey, RelayUplink } from "../../../../../../host/src/relay/uplink.ts";
 import { type ClientSession, connectSession } from "../../../../../../src/lib/relay/session.ts";
 import { CloseCode, concat, HOST_ID_PATTERN } from "../../../../../../src/lib/relay/wire.ts";
-import type { ConnectPollReply, ConnectRequest } from "../../../../../../src/lib/remote-access.ts";
+import type { ConnectPollReply, ConnectRequest, ConnectStart } from "../../../../../../src/lib/remote-access.ts";
 import { ensureRunnerDir, ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { MAX_FRAME_BYTES } from "./protocol.ts";
 import { LineTransport, type Listener, type Transport } from "./transport.ts";
@@ -249,7 +249,9 @@ export const linkRelayRunner = async (
     return reply as T;
   };
   const { linkCode } = options;
-  const request = await call<ConnectRequest>("/api/v1/connect", linkCode === undefined ? { machine } : { machine, linkCode });
+  // A runner links next to the account's server and is never opened by a sign-in.
+  const start: ConnectStart = { machine, role: "runner", ...(linkCode === undefined ? {} : { linkCode }) };
+  const request = await call<ConnectRequest>("/api/v1/connect", start);
   if (linkCode === undefined) deps.log(`RUNNER_RELAY_APPROVE code=${request.userCode} url=${request.verificationUrl}`);
   // A link code approved the request already: its token is collected at once.
   for (let first = linkCode !== undefined; ; first = false) {

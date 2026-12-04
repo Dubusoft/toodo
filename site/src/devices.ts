@@ -1,4 +1,4 @@
-import type { ConnectDetails, ConnectPollReply, ConnectRequest } from "../../src/lib/remote-access.ts";
+import type { ConnectDetails, ConnectPollReply, ConnectRequest, MachineRole } from "../../src/lib/remote-access.ts";
 import { hash, secret, secretPattern, userCode, userCodePattern } from "./crypto.ts";
 import { owned } from "./handles.ts";
 import type { Handles } from "./handles.ts";
@@ -11,6 +11,7 @@ type RequestRow = {
   readonly expires_at: number;
   readonly handle: string | null;
   readonly status: "pending" | "approved" | "denied" | "consumed";
+  readonly role: MachineRole | null;
 };
 const expiry = 600;
 /** The machines one handle links: its Toodo server and the runner machines that work for it. */
@@ -22,7 +23,12 @@ export function parseUserCode(value: string): string {
   return upper;
 }
 
-export async function start(store: Store, options: { readonly machine: string; readonly origin: string; readonly ip: string }): Promise<ConnectRequest> {
+export async function start(store: Store, options: {
+  readonly machine: string;
+  readonly role: MachineRole | null;
+  readonly origin: string;
+  readonly ip: string;
+}): Promise<ConnectRequest> {
   await store.limit(`connect:${options.ip}`, 30, 600);
   const deviceCode = secret();
   const id = await hash(deviceCode);
@@ -31,9 +37,9 @@ export async function start(store: Store, options: { readonly machine: string; r
   await store.sql("DELETE FROM connect_requests WHERE expires_at <= ?", now - expiry).run();
   for (let attempt = 0; attempt < 3; attempt++) {
     const code = userCode();
-    const inserted = await store.sql(`INSERT INTO connect_requests (id, user_code, machine, expires_at, status)
-      VALUES (?, ?, ?, ?, 'pending') ON CONFLICT (user_code) DO NOTHING RETURNING id`,
-    id, code, options.machine, expiresAt).first();
+    const inserted = await store.sql(`INSERT INTO connect_requests (id, user_code, machine, expires_at, status, role)
+      VALUES (?, ?, ?, ?, 'pending', ?) ON CONFLICT (user_code) DO NOTHING RETURNING id`,
+    id, code, options.machine, expiresAt, options.role).first();
     if (inserted) {
       const link = new URL("/connect/", options.origin);
       link.searchParams.set("code", code);
@@ -61,7 +67,12 @@ export async function deny(store: Store, code: string): Promise<void> {
   if (!updated) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");
 }
 
-/** Approves the pending request `code` for the handle `name`; returns the id of the machine link it adds. */
+/**
+ * Approves the pending request `code` for the handle `name`; returns the id of the machine link it adds. An account has
+ * one server, its primary machine: a machine that asks to link as the server while the handle has one is refused with
+ * the way to switch, and every other machine links as a runner, which is never the primary. A machine that sent no role
+ * is the server while the handle has none.
+ */
 export async function approve(handles: Handles, request: { readonly code: string; readonly name: string; readonly userId: number }): Promise<number> {
   const { store } = handles;
   return await store.lock(request.name, async row => {
@@ -77,14 +88,20 @@ export async function approve(handles: Handles, request: { readonly code: string
     if ((linked?.count ?? 0) >= MAX_MACHINES) {
       throw new ApiError("conflict", `This handle already links ${MAX_MACHINES} machines. Remove one on the account page first.`);
     }
-    // The machine is added next to the ones the handle links; the first one becomes the primary.
+    const server = await store.sql("SELECT name FROM machine_links WHERE handle = ? AND is_primary = 1", row.handle)
+      .first<{ readonly name: string }>();
+    if (server && device.role === "server") {
+      throw new ApiError("conflict", `This account is already connected to the server ${server.name}. To use ${device.machine} `
+        + `as your server instead, disconnect ${server.name} first on your toodo.dev account page or in Settings > Account; `
+        + `its tasks and data stay on that machine. To add ${device.machine} as a Dori runner, use Add machine in Toodo.`);
+    }
+    const primary = server === null && device.role !== "runner";
     const [approved, inserted] = await store.db.batch<{ readonly id: number }>([
       store.sql(`UPDATE connect_requests SET status = 'approved', handle = ?
         WHERE id = ? AND expires_at > ? AND status = 'pending' RETURNING id`, row.handle, device.id, store.now()),
-      store.sql(`INSERT INTO machine_links (handle, name, token_hash, request_id)
-        SELECT handle, machine, NULL, id FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'
-        RETURNING id`, device.id, row.handle),
-      handles.promote(row.handle),
+      store.sql(`INSERT INTO machine_links (handle, name, token_hash, request_id, is_primary, runner)
+        SELECT handle, machine, NULL, id, ?, ? FROM connect_requests WHERE id = ? AND handle = ? AND status = 'approved'
+        RETURNING id`, primary ? 1 : 0, primary ? 0 : 1, device.id, row.handle),
     ]);
     const machine = inserted?.results[0];
     if (!approved?.results.length || !machine) throw new ApiError("not_found", "Device code is unknown, expired, or already used.");

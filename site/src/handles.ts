@@ -128,31 +128,14 @@ export class Handles {
   }
 
   /**
-   * Signs one machine out of the handle. When it was the primary one remote access goes off with it, and the machine
-   * linked longest since becomes the primary; it turns remote access back on the next time it turns it on.
+   * Signs one machine out of the handle. Signing out the primary machine, the account's server, turns remote access off
+   * and leaves the account without a server: no runner takes its place, and the data stays on that machine. A sign-in
+   * then opens nothing until a new server is connected, which turns remote access back on.
    */
   async unlink(row: HandleRow, machine: Machine): Promise<void> {
-    const { store } = this;
     const changes = machine.primary ? this.turnOff(row, "Primary machine unlinked") : [];
-    changes.push(store.sql("DELETE FROM machine_links WHERE id = ?", machine.id));
-    if (machine.primary) changes.push(this.promote(row.handle));
-    await store.db.batch(changes);
-  }
-
-  /** Makes another machine of the handle the one a sign-in opens, from the next sign-in on. */
-  async makePrimary(row: HandleRow, machine: Machine): Promise<void> {
-    if (machine.primary) return;
-    await this.store.db.batch([
-      this.store.sql("UPDATE machine_links SET is_primary = 0 WHERE handle = ? AND is_primary = 1", row.handle),
-      this.store.sql("UPDATE machine_links SET is_primary = 1 WHERE id = ?", machine.id),
-    ]);
-  }
-
-  /** Makes the earliest linked machine the primary one when the handle has none. */
-  promote(name: string): D1PreparedStatement {
-    return this.store.sql(`UPDATE machine_links SET is_primary = 1
-      WHERE id = (SELECT MIN(id) FROM machine_links WHERE handle = ?)
-      AND NOT EXISTS (SELECT 1 FROM machine_links WHERE handle = ? AND is_primary = 1)`, name, name);
+    changes.push(this.store.sql("DELETE FROM machine_links WHERE id = ?", machine.id));
+    await this.store.db.batch(changes);
   }
 
   private turnOff(row: HandleRow, reason: string | null = null): D1PreparedStatement[] {
@@ -174,6 +157,12 @@ export class Handles {
   /** Whether a sign-in opens a host: see {@link host}. */
   async online(row: HandleRow): Promise<boolean> {
     return await this.host(row) !== null;
+  }
+
+  /** Whether the account is connected to a server: its handle has a signed-in primary machine, online or not. */
+  async hasServer(userId: number): Promise<boolean> {
+    return await this.store.sql(`SELECT 1 FROM machine_links JOIN handles USING (handle)
+      WHERE user_id = ? AND is_primary = 1 AND token_hash IS NOT NULL`, userId).first() !== null;
   }
 
   /**

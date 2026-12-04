@@ -10,14 +10,14 @@ import { admin, fixture, migrations, origin } from "./test-fixture.ts";
 type Fixture = ReturnType<typeof fixture>;
 const adminHeader = { Authorization: `Bearer ${admin}` };
 
-async function device(f: Fixture): Promise<ConnectRequest> {
-  const response = await f.post("/connect", { machine: "Workshop" });
+async function device(f: Fixture, start: Record<string, string> = {}): Promise<ConnectRequest> {
+  const response = await f.post("/connect", { machine: "Workshop", ...start });
   expect(response.status).toBe(200);
   return response.json<ConnectRequest>();
 }
 
-async function authorize(f: Fixture, cookie: Record<string, string>) {
-  const connect = await device(f);
+async function authorize(f: Fixture, cookie: Record<string, string>, start: Record<string, string> = {}) {
+  const connect = await device(f, start);
   expect((await f.post("/connect/approve", { userCode: connect.userCode }, cookie)).status).toBe(200);
   const issued = await f.post("/connect/token", { deviceCode: connect.deviceCode });
   const result = await issued.json<ConnectPollReply>();
@@ -277,6 +277,23 @@ test("the machine links migration keeps a linked machine signed in as its handle
   ]);
   expect(() => db.run("INSERT INTO machine_links (handle, name, request_id, is_primary) VALUES ('workshop', 'Runner', 'r2', 1)"))
     .toThrow(/UNIQUE/);
+  db.close();
+});
+
+test("the one-server migration keeps the primary machine as the server and makes every other machine a runner", () => {
+  const db = new Database(":memory:");
+  db.run("PRAGMA foreign_keys = ON");
+  for (const migration of migrations.slice(0, 10)) db.exec(migration);
+  db.run("INSERT INTO users (id) VALUES (7)");
+  db.run("INSERT INTO handles (handle, hostname, user_id, status) VALUES ('workshop', 'workshop.toodo.dev', 7, 'active')");
+  db.run(`INSERT INTO machine_links (handle, name, token_hash, request_id, is_primary) VALUES
+    ('workshop', 'Server', 'd1', 'r1', 1), ('workshop', 'Runner', 'd2', 'r2', 0)`);
+  db.run("INSERT INTO connect_requests (id, user_code, machine, expires_at, status) VALUES ('c1', 'ABCD-EFGH', 'Old', 1, 'pending')");
+  db.transaction(() => db.exec(migrations[10] ?? ""))();
+  expect(db.query("SELECT name, is_primary, runner FROM machine_links ORDER BY id").all()).toEqual([
+    { name: "Server", is_primary: 1, runner: 0 }, { name: "Runner", is_primary: 0, runner: 1 },
+  ]);
+  expect(db.query("SELECT role FROM connect_requests").all()).toEqual([{ role: null }]);
   db.close();
 });
 
@@ -580,12 +597,43 @@ test("a second machine links next to the first: both keep their tokens and only 
   }
   const found = await f.request("/relay/machines", { headers: second });
   expect(await found.json()).toEqual({ handle, machines: [
-    { id: expect.any(Number), name: "Workshop", hostId: hostA, primary: true, self: false },
-    { id: expect.any(Number), name: "Workshop", hostId: hostB, primary: false, self: true },
+    { id: expect.any(Number), name: "Workshop", hostId: hostA, primary: true, runner: false, self: false },
+    { id: expect.any(Number), name: "Workshop", hostId: hostB, primary: false, runner: true, self: true },
   ] });
   expect((await f.request("/relay/machines", { headers: { Authorization: `Bearer ${"0".repeat(64)}` } })).status).toBe(401);
   expect((await accountOf(f, cookie)).remote).toMatchObject({ machine: "Workshop", online: true, machines: [
-    { name: "Workshop", hostId: hostA, primary: true }, { name: "Workshop", hostId: hostB, primary: false },
+    { name: "Workshop", hostId: hostA, primary: true, runner: false }, { name: "Workshop", hostId: hostB, primary: false, runner: true },
+  ] });
+});
+
+test("an account has one server: a second server is refused with the way to switch, and runners still link", async () => {
+  using f = fixture();
+  const { cookie } = await machine(f);
+  const second = await device(f, { machine: "Laptop", role: "server" });
+  const refused = await f.post("/connect/approve", { userCode: second.userCode }, cookie);
+  expect(refused.status).toBe(409);
+  const { message } = await refused.json<{ message: string }>();
+  expect(message).toContain("already connected to the server Workshop");
+  expect(message).toContain("disconnect Workshop first");
+  // The install command's link code is refused the same way, so `toodo init` says why.
+  const { linkCode } = await (await f.post("/account/link-code", undefined, cookie)).json<LinkCodeReply>();
+  expect((await f.post("/connect", { machine: "Laptop", role: "server", linkCode })).status).toBe(409);
+  await authorize(f, cookie, { machine: "Builder", role: "runner" });
+  expect((await accountOf(f, cookie)).remote?.machines).toEqual([
+    expect.objectContaining({ name: "Workshop", primary: true, runner: false }),
+    expect.objectContaining({ name: "Builder", primary: false, runner: true }),
+  ]);
+  expect((await f.post("/connect", { machine: "Odd", role: "primary" })).status).toBe(400);
+});
+
+test("a runner never becomes the server, and a server links once the account has none", async () => {
+  using f = fixture();
+  const cookie = await f.signUp("workshop");
+  await authorize(f, cookie, { machine: "Builder", role: "runner" });
+  expect((await accountOf(f, cookie)).remote?.machine).toBeNull();
+  await authorize(f, cookie, { machine: "Workshop", role: "server" });
+  expect((await accountOf(f, cookie)).remote).toMatchObject({ machine: "Workshop", machines: [
+    { name: "Builder", primary: false, runner: true }, { name: "Workshop", primary: true, runner: false },
   ] });
 });
 
@@ -598,40 +646,46 @@ test("a host id moves to the machine that last proved it", async () => {
   expect((await accountOf(f, cookie)).remote?.machines.map(linked => linked.hostId)).toEqual([null, hostA]);
 });
 
-test("forgetting the primary machine turns remote access off and the next machine becomes the primary", async () => {
+test("signing the server out turns remote access off and leaves the account without a server", async () => {
   using f = fixture();
   const { cookie, auth: first } = await machine(f);
   await f.post("/remote/enable", {}, first);
   const second = await authorize(f, cookie);
-  expect((await f.post("/remote/forget", undefined, first)).status).toBe(200);
-  expect(await (await f.request("/remote", { headers: second })).json()).toMatchObject({ enabled: false });
-  expect((await f.request("/remote", { headers: first })).status).toBe(401);
-  expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: true });
-  // A machine that is not the primary signs out without turning remote access off.
+  // A runner signs out without turning remote access off.
   const third = await authorize(f, cookie);
   expect((await f.post("/remote/forget", undefined, third)).status).toBe(200);
-  expect(await (await f.request("/remote", { headers: second })).json()).toMatchObject({ enabled: true });
+  expect(await (await f.request("/remote", { headers: first })).json()).toMatchObject({ enabled: true });
+  expect((await f.post("/remote/forget", undefined, first)).status).toBe(200);
+  expect((await f.request("/remote", { headers: first })).status).toBe(401);
+  expect(await (await f.request("/remote", { headers: second })).json()).toMatchObject({ enabled: false });
+  // No runner takes the server's place.
+  expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: false });
+  expect((await accountOf(f, cookie)).remote).toMatchObject({ machine: null, online: false });
 });
 
-test("the owner makes another machine the primary or removes one, and no one else can", async () => {
+test("the owner disconnects the server or removes a runner, and no one else can", async () => {
   using f = fixture();
   const { cookie, auth: first } = await machine(f);
   await f.post("/remote/enable", {}, first);
   const second = await authorize(f, cookie);
   await f.post("/relay/host", { hostId: hostA }, first);
   await f.post("/relay/host", { hostId: hostB }, second);
-  const [primary, other] = (await accountOf(f, cookie)).remote?.machines ?? [];
+  const [server, runner] = (await accountOf(f, cookie)).remote?.machines ?? [];
   const stranger = await f.signUp("stranger");
-  expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, stranger)).status).toBe(404);
-  expect((await f.request(`/account/machines/${other?.id}`, { method: "DELETE", headers: stranger })).status).toBe(404);
-  expect((await f.post(`/account/machines/${other?.id}/primary`, undefined, cookie)).status).toBe(200);
-  expect(await opens(f, cookie)).toMatch(appLink(hostB));
-  expect(await (await f.post("/remote/enable", {}, first)).json()).toMatchObject({ primary: false });
-  expect(await (await f.post("/remote/enable", {}, second)).json()).toMatchObject({ primary: true });
-  expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
+  expect((await f.request(`/account/machines/${server?.id}`, { method: "DELETE", headers: stranger })).status).toBe(404);
+  // Switching servers is disconnect, then connect: no machine is made the server in place.
+  expect((await f.post(`/account/machines/${runner?.id}/primary`, undefined, cookie)).status).toBe(404);
+  expect(await opens(f, cookie)).toMatch(appLink(hostA));
+  expect((await f.request(`/account/machines/${server?.id}`, { method: "DELETE", headers: cookie })).status).toBe(200);
   expect((await f.request("/remote", { headers: first })).status).toBe(401);
-  expect((await accountOf(f, cookie)).remote?.machines).toEqual([{ id: other?.id ?? -1, name: "Workshop", hostId: hostB, primary: true }]);
-  expect((await f.request(`/account/machines/${primary?.id}`, { method: "DELETE", headers: cookie })).status).toBe(404);
+  expect(await opens(f, cookie)).toBe(`${origin}/account/`);
+  expect((await accountOf(f, cookie)).remote).toMatchObject({ machine: null, machines: [
+    { id: runner?.id ?? -1, name: "Workshop", hostId: hostB, primary: false, runner: true },
+  ] });
+  expect((await f.request(`/account/machines/${server?.id}`, { method: "DELETE", headers: cookie })).status).toBe(404);
+  // A new server connects once the old one is disconnected.
+  await authorize(f, cookie, { machine: "Laptop", role: "server" });
+  expect((await accountOf(f, cookie)).remote?.machine).toBe("Laptop");
 });
 
 test("a handle links at most 16 machines, and an approval whose token was never collected does not count", async () => {
@@ -749,6 +803,11 @@ test("a native open lands in the desktop app through its deep link, after a sign
   expect(await open(`?host=${hostB}`, cookie)).toBe(`${origin}/account/?error=machine`);
   expect(await open("?native=1", await f.signUp("newcomer"))).toBe("toodo://open#error=machine");
   expect(await open(`?host=${hostA}`, cookie)).toMatch(appLink(hostA));
+  // An account whose server is linked but not online is told so, and is not offered to install another.
+  await f.post("/remote/disable", undefined, auth);
+  expect(await open("?native=1", cookie)).toBe("toodo://open#error=machine&server=offline");
+  expect(await open(`?host=${hostA}&native=1`, cookie)).toMatch(nativeLink(hostA));
+  await f.post("/remote/enable", {}, auth);
 
   // Signed out, the request rides through the sign-in as `next` and the sign-in comes back to it.
   for (const query of [`?host=${hostA}&native=1`, "?native=1"]) {
