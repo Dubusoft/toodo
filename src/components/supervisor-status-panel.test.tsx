@@ -345,7 +345,7 @@ describe("LaneView live view of a working lane", () => {
 
     lane.send({ type: "closed", reason: "lane" });
     expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
-    expect(screen.getByText(/^Updated/)).toBeInTheDocument();
+    expect(screen.getByText(/^Screen as of .* ago$/)).toBeInTheDocument();
     expect(screen.queryByText("Live")).toBeNull();
     expect(terminal.disposed).toBe(true);
     // The server ended the watch, so nothing is closed, and nothing is asked for while the view stays open.

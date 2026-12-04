@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANE_SCROLLBACK } from "@/components/lane-xterm";
@@ -7,6 +8,21 @@ import type { TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import type { SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { FakeTerminal } from "@/test/fake-xterm";
+
+/** While `on`, a lane's watch attaches at once, as one the supervisor serves does; otherwise the real watch runs. */
+const liveWatch = vi.hoisted(() => ({ on: false }));
+
+vi.mock("@/components/lane-watch", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/components/lane-watch")>();
+  return {
+    LaneWatch: (props: Parameters<typeof actual.LaneWatch>[0]) => {
+      useEffect(() => {
+        if (liveWatch.on) props.onReady();
+      }, []);
+      return liveWatch.on ? <div role="group" aria-label={props.label} /> : <actual.LaneWatch {...props} />;
+    },
+  };
+});
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
@@ -22,8 +38,10 @@ function streamOf(snapshot: SupervisorStatusSnapshot): Response {
   );
 }
 
-const snapshot = (screen: SupervisorScreen = { text: "$ npm test" }): SupervisorStatusSnapshot => ({
-  at: Date.now(),
+type LaneScreen = SupervisorScreen | { error: string };
+
+const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()): SupervisorStatusSnapshot => ({
+  at,
   status: [],
   quota: null,
   lanes: [
@@ -48,7 +66,7 @@ const snapshot = (screen: SupervisorScreen = { text: "$ npm test" }): Supervisor
  * Serves the status stream with `snapshot(screen)`, and refuses to let a lane be watched live, as a server that cannot
  * do so answers; returns the paths of the status requests and of the watches asked for.
  */
-function followStatusRecordingPaths(screen?: SupervisorScreen): { paths: string[]; watches: string[] } {
+function followStatusRecordingPaths(screen?: LaneScreen, at?: number): { paths: string[]; watches: string[] } {
   const paths: string[] = [];
   const watches: string[] = [];
   vi.stubGlobal(
@@ -59,7 +77,7 @@ function followStatusRecordingPaths(screen?: SupervisorScreen): { paths: string[
         return new Response("Toodo API: not found.\n", { status: 404 });
       }
       paths.push(path);
-      return streamOf(snapshot(screen));
+      return streamOf(snapshot(screen, at));
     }),
   );
   return { paths, watches };
@@ -85,6 +103,7 @@ function narrowWindow() {
 }
 
 afterEach(() => {
+  liveWatch.on = false;
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -142,7 +161,8 @@ describe("TaskWithLane", () => {
     await vi.waitFor(() => expect(watches).toEqual(["/api/lanes/ap-7-1/terminal/watch"]));
     await vi.waitFor(() => expect(within(lane).queryByRole("group", { name: "Live screen of ap-7-1" })).toBeNull());
     expect(within(lane).getByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
-    expect(within(lane).getByText(/^Updated/)).toBeInTheDocument();
+    expect(within(lane).getByText(/^Screen as of .* ago$/)).toBeInTheDocument();
+    expect(within(lane).queryByText(/^Updated/)).toBeNull();
     expect(within(lane).queryByText("Live")).toBeNull();
 
     fireEvent.click(within(panel).getByRole("button", { name: "Close lane" }));
@@ -221,6 +241,61 @@ describe("LaneView screen", () => {
     expect(within(shown).getByText("ok")).toHaveStyle({ color: "#282c34", backgroundColor: "#ffffff" });
     expect([within(shown).getByText("한").style.display, within(shown).getByText("한").style.width]).toEqual(["inline-block", "2ch"]);
     expect(shown).not.toHaveTextContent("\x1b");
+  });
+});
+
+describe("LaneView status line", () => {
+  const ageText = /^(Updated|Screen as of|Status as of)/;
+
+  it("shows only the Live badge, with no age, while the stream is live and the status fresh", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    liveWatch.on = true;
+    followStatusRecordingPaths();
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.queryByText(ageText)).toBeNull();
+    expect(lane.queryByText(/^The supervisor has not reported/)).toBeNull();
+  });
+
+  it("keeps the stale warning beside the Live badge, with no age", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    liveWatch.on = true;
+    followStatusRecordingPaths(undefined, Date.now() - 10 * 60_000);
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await lane.findByText("Live")).toBeInTheDocument();
+    const warning = lane.getByText(/^The supervisor has not reported for /);
+    expect(warning).toHaveAttribute("role", "status");
+    expect(warning).toHaveClass("text-destructive");
+    expect(lane.queryByText(ageText)).toBeNull();
+  });
+
+  it("labels a recent screen's age as the screen's", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await lane.findByText(/^Screen as of .* ago$/)).toBeInTheDocument();
+  });
+
+  it("labels the age of a screen not yet read as the status's", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths({ error: "no pane" });
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
+    expect(await lane.findByText(/^Status as of .* ago$/)).toBeInTheDocument();
+  });
+
+  it("labels the age of a lane that is not working as the status's", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    render(
+      <ul>
+        <LoneLane laneKey="solo" />
+      </ul>,
+    );
+    expect(await screen.findByText(/^Status as of .* ago$/)).toBeInTheDocument();
   });
 });
 

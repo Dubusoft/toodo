@@ -172,6 +172,8 @@ export const details = {
     live: "Live",
     liveScreenOf: (key: string) => `Live screen of ${key}`,
     noScreen: "Dori reads the screens of working lanes only.",
+    screenAge: (age: string) => `Screen as of ${age} ago`,
+    statusAge: (age: string) => `Status as of ${age} ago`,
     gone: "This lane is no longer open.",
     takeControl: "Take control",
     takeControlHint: "Its agent waits for you: take control to type into its terminal here. One browser controls it at a time.",
