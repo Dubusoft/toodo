@@ -244,7 +244,7 @@ export function LaneView({
   if (lane === undefined) {
     return (
       <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
-        <h4 className="font-medium break-all">{laneKey}</h4>
+        <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
         <p className="text-muted-foreground">{t.gone}</p>
       </section>
     );
@@ -284,7 +284,7 @@ export function LaneView({
   return (
     <section role="region" aria-label={t.label(lane.key)} className="flex flex-col gap-4 text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <h4 className="min-w-0 font-medium break-all">{lane.key}</h4>
+        <h4 className="min-w-0 font-medium wrap-anywhere">{lane.key}</h4>
         <LaneStatusBadge lane={lane} className="shrink-0" />
       </div>
       <dl className="flex flex-col gap-1 text-xs">

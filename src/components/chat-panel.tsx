@@ -1370,10 +1370,16 @@ export function DecisionMark() {
 
 /** What a listed thread waits on: the decision mark, then its unread count. */
 function PlaceMarks({ thread }: { thread: ChatThread | null }) {
+  const m = useMessages();
   if (thread === null) return null;
   return (
     <span className="ml-auto flex shrink-0 items-center gap-1">
-      {awaitsAnswer(thread) && <DecisionMark />}
+      {awaitsAnswer(thread) && (
+        <span className={cn("flex shrink-0 items-center rounded-full p-1", decisionFill)}>
+          <DecisionFlag />
+          <span className="sr-only">{`${m.chat.decision}${m.chat.decisionHint}`}</span>
+        </span>
+      )}
       <UnreadBadge count={threadUnread(thread)} />
     </span>
   );
@@ -2278,7 +2284,7 @@ export function ChatSearch({
                     <span aria-hidden>·</span>
                     <span className="shrink-0">{formatFull(hit.message.at, locale)}</span>
                   </span>
-                  <span className="line-clamp-2 whitespace-pre-wrap break-words-keep text-sm">{plainMarkdown(hit.message.body)}</span>
+                  <span className="line-clamp-2 break-words-keep text-sm">{plainMarkdown(hit.message.body)}</span>
                 </button>
               </li>
             ))}
@@ -2708,7 +2714,7 @@ export function Chat({
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute -left-2 -top-2 flex h-5 items-center gap-0.5 rounded-full border-2 border-background px-1 text-xs font-bold shadow",
+              "pointer-events-none absolute -bottom-1 -left-2 flex h-5 items-center gap-0.5 rounded-full border-2 border-background px-1 text-xs font-bold shadow",
               decisionFill,
             )}
           >
@@ -2719,7 +2725,7 @@ export function Chat({
         {unread > 0 && (
           <span
             aria-hidden
-            className="pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground"
+            className="pointer-events-none absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-background bg-primary px-1 text-xs font-semibold text-primary-foreground"
           >
             {unread > 99 ? "99+" : unread}
           </span>
