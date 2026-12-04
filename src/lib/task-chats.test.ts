@@ -92,8 +92,10 @@ describe("taskChats", () => {
 });
 
 describe("taskChats open threads of unfinished tasks", () => {
-  it("lists a planned task with an open thread that waits for nobody as in progress", () => {
-    expect(ids(taskChats([task(1, "planned")], [thread(5, 1)]))).toEqual({ needsAnswer: [], inProgress: [[1, 5]] });
+  it("does not list a planned, paused, or laneless in-progress task whose open thread waits for nobody", () => {
+    const tasks = [task(1, "planned"), task(2, "planned", ["lane:paused-1"]), task(3, "in_progress")];
+    const threads = [thread(5, 1), thread(6, 2), thread(7, 3)];
+    expect(ids(taskChats(tasks, threads))).toEqual({ needsAnswer: [], inProgress: [] });
   });
 
   it("lists a planned task whose open thread waits on an answer as needing an answer only", () => {

@@ -20,7 +20,7 @@ const titles = [
 /** The name a listed task's tooltip shows, `#<id> <title>`, from its item's text, which runs them together. */
 const taskName = (text: string | null) => (text ?? "").replace(/^(#\d+)/, "$1 ");
 
-/** Tasks a lane works on, which the chat lists under In progress. */
+/** Tasks a lane works on, which the chat lists under Opened. */
 async function startTasks(server: ScratchServer, named: readonly string[]) {
   for (const [index, title] of named.entries()) {
     const task = await createTask(server, { workspaceId: 1, title });
@@ -41,7 +41,7 @@ test("shows a cut chat list title at the cursor like a native tooltip, and the i
   await app.getByRole("button", { name: /^Open chat/ }).click();
   const chat = app.getByRole("dialog", { name: "Chat" });
   await expect.poll(async () => await chat.evaluate((element) => element.getAnimations().length)).toBe(0);
-  const list = chat.getByRole("list", { name: "In progress" });
+  const list = chat.getByRole("list", { name: "Opened" });
   const items = list.getByRole("button");
   await expect(items).toHaveCount(titles.length);
 
@@ -90,7 +90,7 @@ test("keeps a cut chat list title's tooltip inside the window when the cursor is
   const chat = app.getByRole("dialog", { name: "Chat" });
   await expect.poll(async () => await chat.evaluate((element) => element.getAnimations().length)).toBe(0);
   await chat.getByRole("button", { name: "Channels" }).click();
-  const list = chat.getByRole("list", { name: "In progress" });
+  const list = chat.getByRole("list", { name: "Opened" });
   const items = list.getByRole("button");
   await expect(items).toHaveCount(titles.length);
 
