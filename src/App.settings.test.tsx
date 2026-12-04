@@ -102,6 +102,27 @@ describe("App: workspaces and settings", () => {
     expect(screen.getByRole("heading", { name: "herdr" })).toBeInTheDocument();
   });
 
+  it("says in the main view that the workspaces load, then why they did not, and asks again only on Retry", async () => {
+    let fail!: () => void;
+    mocked.listWorkspaces.mockReturnValueOnce(
+      new Promise((resolve) => {
+        fail = () => resolve({ status: "error", error: { kind: "internal", code: "internal", message: "database is locked" } });
+      }),
+    );
+    renderApp();
+    const main = screen.getByRole("main");
+    expect(await within(main).findByRole("status")).toHaveTextContent("Loading workspaces...");
+
+    // A phone's sidebar is a closed drawer, so the main view explains the failure too.
+    await act(async () => fail());
+    expect(await within(main).findByRole("alert")).toHaveTextContent("database is locked");
+    expect(mocked.listWorkspaces).toHaveBeenCalledTimes(1);
+
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
+    fireEvent.click(within(main).getByRole("button", { name: "Retry now" }));
+    expect(await within(main).findByText("Create a workspace to start planning tasks.")).toBeInTheDocument();
+  });
+
   it("shows a workspace an agent added once the app hears of it", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     renderApp();

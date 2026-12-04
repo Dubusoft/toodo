@@ -26,6 +26,8 @@ export function ThemeToggle() {
           key={value}
           value={value}
           label={m.settings.themes[value]}
+          // Names the theme on hover: Astryx shows no tooltip from `label` alone, icon-only or not.
+          tooltip={m.settings.themes[value]}
           icon={<Icon />}
           isIconOnly
           // A phone gets buttons big enough to tap.

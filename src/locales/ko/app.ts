@@ -118,7 +118,7 @@ export const app: Partial<Messages["app"]> = {
     deviceOffline: "이 기기는 오프라인 상태입니다.",
     signIn: "Toodo 서버에 다시 로그인하세요",
     unreachable: "Toodo 서버에 연결할 수 없습니다",
-    readOnly: "읽기 전용: 표시된 태스크는 {when}에 불러왔으며 최신 상태가 아닐 수 있습니다.",
+    readOnly: "읽기 전용: 표시된 태스크는 {when} 기준이며 최신 상태가 아닐 수 있습니다.",
     stale: "표시된 내용이 최신 상태가 아닐 수 있습니다.",
     pausedSignIn: "다시 로그인할 때까지 변경할 수 없습니다.",
     paused: "지금은 변경할 수 없습니다. 서버가 응답하면 Toodo가 자동으로 다시 연결됩니다.",

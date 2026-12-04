@@ -103,4 +103,10 @@ describe("theme", () => {
       "false",
     );
   });
+
+  it("names each theme in a tooltip, as its button shows only an icon", () => {
+    render(<ThemeToggle />);
+    const tooltips = screen.getAllByRole("tooltip", { hidden: true }).map((tooltip) => tooltip.textContent);
+    expect(new Set(tooltips)).toEqual(new Set(["Light theme", "Dark theme", "System theme"]));
+  });
 });
