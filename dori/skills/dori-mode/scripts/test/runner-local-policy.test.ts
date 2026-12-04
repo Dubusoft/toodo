@@ -219,7 +219,10 @@ test("a web-manual start with no hc foreground entry is proven from the OS proce
   expect(agent.calls).toContainEqual(["ps", "-o", "args=", "-p", "100"]);
   const shell = manualSetup("-zsh");
   shell.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
-  expect((await shell.lanes.start(shell.start)).result.startup).toMatchObject({ verdict: "unconfirmed", detail: expect.stringContaining("lane process was not proven") });
+  const unproven = (await shell.lanes.start(shell.start)).result.startup;
+  expect(unproven.verdict).toBe("unconfirmed");
+  expect(unproven.detail).toContain("lane process was not proven");
+  expect(unproven.detail).toContain("process probe saw: hc root pid 100 runs no foreground entry; ps -p 100 exited 0: -zsh; looking for");
 });
 
 test("a web-manual start fails closed: unproven process, a working agent, unsandboxed or steered bodies, prompt-typing templates, and runners below proto 13", async () => {
