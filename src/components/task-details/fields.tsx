@@ -88,12 +88,12 @@ function TaskRef({ value }: { value: string }) {
     ? m.details.refKinds[prefix]
     : undefined;
   if (kind === undefined) {
-    return <code className="min-w-0 break-all">{value}</code>;
+    return <code className="min-w-0 wrap-anywhere">{value}</code>;
   }
   return (
     <span className="flex min-w-0 items-baseline gap-1">
       <span className="shrink-0 text-muted-foreground">{kind}</span>
-      <code className="min-w-0 break-all">{value.slice(separator + 1)}</code>
+      <code className="min-w-0 wrap-anywhere">{value.slice(separator + 1)}</code>
     </span>
   );
 }

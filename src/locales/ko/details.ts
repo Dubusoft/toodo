@@ -171,7 +171,7 @@ export const details: Partial<Messages["details"]> = {
     screen: "화면",
     live: "실시간",
     liveScreenOf: (key) => `${key} 실시간 화면`,
-    noScreen: "도리는 작업 중인 레인의 화면만 읽습니다.",
+    noScreen: "Dori는 작업 중인 레인의 화면만 읽습니다.",
     gone: "이 레인은 더 이상 열려 있지 않습니다.",
     takeControl: "제어 가져오기",
     takeControlHint: "에이전트가 입력을 기다립니다. 제어를 가져오면 여기서 터미널에 입력할 수 있습니다. 한 번에 한 브라우저만 제어할 수 있습니다.",

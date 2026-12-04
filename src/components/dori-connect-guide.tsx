@@ -38,19 +38,19 @@ export function DoriConnectGuide({ onOpenSettings }: { onOpenSettings: () => voi
           role="dialog"
           aria-labelledby={titleId}
           tabIndex={-1}
-          className="break-words-keep flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 rounded-2xl border bg-background p-4 text-sm text-foreground shadow-xl outline-none"
+          className="break-words-keep flex w-[calc(100vw-2rem)] sm:w-[22rem] flex-col gap-3 rounded-2xl border bg-background p-4 text-sm text-foreground shadow-xl outline-none"
         >
           <div className="flex items-start gap-2">
             <h2 id={titleId} className="font-semibold">
               {t.title}
             </h2>
-            <IconButton variant="ghost" size="sm" className="-mt-1 -mr-1 ml-auto" label={t.close} icon={<X />} onClick={close} />
+            <IconButton variant="ghost" size="sm" className="-mt-1 -mr-1 ml-auto max-md:-my-3 max-md:-mr-3 max-md:min-h-11 max-md:min-w-11" label={t.close} icon={<X />} onClick={close} />
           </div>
           <p className="text-muted-foreground">{t.body}</p>
           <Button
             size="sm"
             variant="primary"
-            className="self-end"
+            className="self-end max-md:min-h-11"
             label={t.openSettings}
             onClick={() => {
               setOpen(false);
