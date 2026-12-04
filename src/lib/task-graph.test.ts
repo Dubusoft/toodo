@@ -373,6 +373,16 @@ describe("layoutTimeline", () => {
     expect(after.majorTicks.map((tick) => tick.label)).toEqual(["2026-02"]);
   });
 
+  it("labels a fine hour or day alone outside English, under the date of the coarse tick", () => {
+    const hours = layoutTimeline([done], { now, scale: "hour", period: null });
+    const labels = (axis: ReturnType<typeof timelineAxis>) => [axis.ticks, axis.majorTicks].map((ticks) => ticks.map((tick) => tick.label));
+
+    expect(labels(timelineAxis(hours, 13 * 40, 15 * 40, "ko"))).toEqual([["13시", "14시"], ["2026년 1월 1일"]]);
+    expect(labels(timelineAxis(hours, 13 * 40, 15 * 40))).toEqual([["13:00", "14:00"], ["2026-01-01"]]);
+    const days = layoutTimeline([done], { now, scale: "day", period: null });
+    expect(labels(timelineAxis(days, -2 * 48, 0, "ko"))).toEqual([["30일", "31일"], ["2025년 12월"]]);
+  });
+
   it("draws the wait from the planned time through the completion of the last prerequisite", () => {
     const blocked = task(9, {
       dependsOn: [1],
@@ -504,8 +514,12 @@ describe("openingViewport", () => {
     expect(openingViewport({ scale: "week", nowX: 120, width: 3000 }, panel)).toEqual({ x: 16, y: 0, zoom: 1 });
   });
 
-  it("opens Month on the newest end of the axis", () => {
-    expect(openingViewport({ scale: "month", nowX: 200, width: 3000 }, panel)).toEqual({ x: -2016, y: 0, zoom: 1 });
+  it("opens Month on the newest end of an axis that fits the panel", () => {
+    expect(openingViewport({ scale: "month", nowX: 200, width: 990 }, panel)).toEqual({ x: -6, y: 0, zoom: 1 });
+  });
+
+  it("opens Month with Now a third of the way in when its axis is wider than the panel", () => {
+    expect(openingViewport({ scale: "month", nowX: 2000, width: 3000 }, panel)).toEqual({ x: 1000 / 3 - 2000, y: 0, zoom: 1 });
   });
 
   it("falls back to the newest end of the axis when Now is outside it", () => {

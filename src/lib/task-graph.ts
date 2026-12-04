@@ -519,9 +519,13 @@ const majorLabels: Record<TickUnit, (date: Date) => string> = {
   day: (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
 };
 
+/**
+ * Tick formats outside English. A fine hour or day is labeled alone, the hour on a 24-hour clock:
+ * the coarse tick above it carries the date, and an hour or a day has room for little more.
+ */
 const tickDateOptions: Record<TickUnit, Intl.DateTimeFormatOptions> = {
-  hour: { hour: "numeric" },
-  day: { month: "short", day: "numeric" },
+  hour: { hour: "numeric", hourCycle: "h23" },
+  day: { day: "numeric" },
   week: { month: "short", day: "numeric" },
   month: { year: "numeric", month: "short" },
   year: { year: "numeric" },
@@ -529,7 +533,7 @@ const tickDateOptions: Record<TickUnit, Intl.DateTimeFormatOptions> = {
 
 function localizedTick(date: Date, unit: TickUnit, locale: Locale, major = false): string {
   return date.toLocaleString(locale, major && unit === "day"
-    ? { ...tickDateOptions.day, year: "numeric" }
+    ? { year: "numeric", month: "short", day: "numeric" }
     : tickDateOptions[unit]);
 }
 
@@ -773,15 +777,15 @@ export function timelineYears(tasks: Task[], now: Timestamp): number[] {
  * Where the timeline opens: always at the first row, since the default filter hides done tasks
  * and the rows left are the work still ahead. Hour, Day and Week put the Now line a third of the
  * way in, so the days before it show since when the open work has been planned; with fewer past
- * days than that, the start of the axis sits at the left edge instead. Hour needs a Now anchor
- * most, since its axis is so wide that the end of it, where Month opens, holds none of the work.
- * Month fits the newest end on screen.
+ * days than that, the start of the axis sits at the left edge instead. Month opens on the newest
+ * end of an axis that fits the panel, so the whole of it shows; a wider one, as on a phone, gets
+ * the Now line too, since its newest end holds only due dates and label room past the bars.
  */
 export function openingViewport(
   layout: Pick<TimelineLayout, "scale" | "nowX" | "width">,
   panel: { visible: number },
 ): { x: number; y: number; zoom: 1 } {
-  if (layout.scale !== "month" && layout.nowX !== null) {
+  if ((layout.scale !== "month" || layout.width > panel.visible) && layout.nowX !== null) {
     return { x: Math.min(16, panel.visible / 3 - layout.nowX), y: 0, zoom: 1 };
   }
   return { x: Math.min(16, panel.visible - layout.width - 16), y: 0, zoom: 1 };
