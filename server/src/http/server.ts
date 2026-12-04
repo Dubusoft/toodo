@@ -57,8 +57,6 @@ export type RouterOptions = {
   readonly serverAddresses?: () => readonly string[];
   /** Manual lanes and their web terminals, when the supervisor runs beside the core (the host); without it those routes are 503. */
   readonly lanes?: LaneBridge;
-  /** Full device ids allowed to start and control manual lanes over a relayed connection; default none. */
-  readonly laneControlDevices?: readonly string[];
   /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
   readonly remote?: remote.RemoteBridge;
   /** The host's status for `/api/host` behind the gate, where relayed requests reach it: the host's
@@ -198,7 +196,7 @@ export function createHandler(options: RouterOptions): Handler {
   const machineJobs = options.machineJobs ?? new machines.MachineJobFeed();
   const remoteBridge = options.remote ?? null;
   const hostStatus = options.hostStatus ?? null;
-  const lanes = new LaneRoutes(services, options.lanes ?? null, options.laneControlDevices ?? []);
+  const lanes = new LaneRoutes(services, options.lanes ?? null);
   const laneKey = (raw: string, run: (key: string) => Promise<Response>) => {
     const key = segment(raw);
     return key === null ? NOT_FOUND() : run(key);

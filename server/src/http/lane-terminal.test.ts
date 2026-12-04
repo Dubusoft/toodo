@@ -65,7 +65,7 @@ afterEach(() => {
 });
 
 /** The test server's routes with `lanes`, on a local and a relayed port of their own, over the fixture's database. */
-async function start(lanes: LaneBridge | null, laneControlDevices: string[] = []): Promise<LaneServer> {
+async function start(lanes: LaneBridge | null): Promise<LaneServer> {
   const base = await startTestServer();
   servers.push(base);
   const handle = createHandler({
@@ -75,7 +75,6 @@ async function start(lanes: LaneBridge | null, laneControlDevices: string[] = []
     webDir: null,
     clientMetadata: async () => { throw new Error("no client metadata"); },
     ...(lanes === null ? {} : { lanes }),
-    laneControlDevices,
     signIn: { webTokenFile: join(base.dir, "web-token"), passwordFile: join(base.dir, "web-password"), passwordOverPrivateHttp: true, origin: () => base.url, setupCode: "7K2M-9QXD-4TRB" },
   });
   const local = Bun.serve({
@@ -234,7 +233,7 @@ describe("manual start", () => {
 });
 
 describe("lane terminal", () => {
-  test("lets only the owner in: read-only devices, MCP tokens and remote callers are refused on every route", async () => {
+  test("lets only the owner in: read-only devices, MCP tokens and the shared token off this machine are refused; a full device is not", async () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
     const reader = (await signInDevice(server.base, { label: "Reader", scope: "read" })).body.token as string;
@@ -243,6 +242,7 @@ describe("lane terminal", () => {
 
     expect((await server.fetch(`/api/tasks/${task}/manual-start`, { token: reader, body: { requestId: REQUEST } })).status).toBe(403);
     expect((await server.fetch(`/api/tasks/${task}/manual-start`, { token: AGENT, body: { requestId: REQUEST } })).status).toBe(401);
+    expect((await server.fetch(`/api/tasks/${task}/manual-start`, { token: reader, remote: true, body: { requestId: REQUEST } })).status).toBe(403);
     expect((await server.fetch(`/api/tasks/${task}/manual-start`, { remote: true, body: { requestId: REQUEST } })).status).toBe(403);
     const key = await started(server, task);
     for (const token of [reader, AGENT]) {
@@ -251,18 +251,30 @@ describe("lane terminal", () => {
       expect((await server.fetch(`/api/lanes/${key}/terminal/abc/actions`, { token, body: { type: "close" } })).status).toBeOneOf([401, 403]);
     }
     expect((await server.fetch(`/api/lanes/${key}/terminal`, { method: "GET", token: reader, headers: { "x-toodo-terminal-ticket": "t" } })).status).toBe(403);
-    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: full.token, remote: true, body: { cols: 80, rows: 24 } })).status).toBe(403);
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: reader, remote: true, body: { cols: 80, rows: 24 } })).status).toBe(403);
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { remote: true, body: { cols: 80, rows: 24 } })).status).toBe(403);
     expect(lanes.terminal).toEqual([]);
 
-    // Device ids count from 1 in each fixture database, so the same id names the laptop signed in below.
-    const allowed = await start(lanes.bridge, [String(full.device.id)]);
-    await signInDevice(allowed.base, { label: "Reader", scope: "read" });
-    const laptop = (await signInDevice(allowed.base, { label: "Laptop", scope: "full" })).body;
-    expect(laptop.device.id).toBe(full.device.id);
-    const allowedTask = await plannedTask(allowed.base);
-    expect((await allowed.fetch(`/api/tasks/${allowedTask}/manual-start`, { remote: true, body: { requestId: REQUEST } })).status).toBe(403);
-    const remoteKey = await started(allowed, allowedTask);
-    expect((await allowed.fetch(`/api/lanes/${remoteKey}/terminal`, { token: laptop.token, remote: true, body: { cols: 80, rows: 24 } })).status).toBe(200);
+    // An active full device needs no allowlist: it starts and controls a lane over the relayed port.
+    const remoteTask = await plannedTask(server.base);
+    const remoteStart = await server.fetch(`/api/tasks/${remoteTask}/manual-start`, { token: full.token, remote: true, body: { requestId: REQUEST } });
+    expect(remoteStart.status).toBe(200);
+    const remoteKey = ((await remoteStart.json()) as { laneKey: string }).laneKey;
+    expect((await server.fetch(`/api/lanes/${remoteKey}/terminal`, { token: full.token, remote: true, body: { cols: 80, rows: 24 } })).status).toBe(200);
+
+    // A revoked or an expired full device is refused with 401, relayed or not.
+    const revoked = (await signInDevice(server.base, { label: "Revoked", scope: "full" })).body;
+    const expired = (await signInDevice(server.base, { label: "Expired", scope: "full" })).body;
+    expect((await server.base.send("POST", `/api/devices/${revoked.device.id}/revoke`, WEB, {})).status).toBeLessThan(300);
+    const refuse = async (token: string) => (await server.fetch(`/api/tasks/${task}/manual-start`, { token, remote: true, body: { requestId: REQUEST } })).status;
+    expect(await refuse(revoked.token)).toBe(401);
+    const at = (time: number) => {
+      server.base.services.storage.setClock(() => time);
+      server.base.services.reader.setClock(() => time);
+    };
+    at(expired.device.expiresAt);
+    expect(await refuse(expired.token)).toBe(401);
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: expired.token, body: { cols: 80, rows: 24 } })).status).toBe(401);
   });
 
   test("refuses lanes no web start linked, and what the supervisor refuses, before attaching anything", async () => {
