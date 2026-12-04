@@ -2682,6 +2682,7 @@ function ChatPanel({
  * count, which stays until they are answered; the chat never opens by itself.
  * The chat opens and closes with an animation. `open` is kept by the app so a clicked notification can open it too, at the channel
  * or thread in `target` (or the default room with a task mentioned), which `onTargetShown` reports the chat took.
+ * `onPanelClosed` reports that the closed chat's panel is gone, its closing animation over.
  */
 export function Chat({
   open,
@@ -2689,12 +2690,14 @@ export function Chat({
   onShowTask,
   target = null,
   onTargetShown = () => {},
+  onPanelClosed,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onShowTask: (id: TaskId) => void;
   target?: ChatOpening | null;
   onTargetShown?: () => void;
+  onPanelClosed?: () => void;
 }) {
   const m = useMessages();
   const channels = useChatChannels();
@@ -2727,7 +2730,10 @@ export function Chat({
         <ChatPanel
           open={open}
           onClose={close}
-          onClosed={() => setShown(false)}
+          onClosed={() => {
+            setShown(false);
+            onPanelClosed?.();
+          }}
           onShowTask={onShowTask}
           target={target}
           onTargetShown={onTargetShown}

@@ -78,6 +78,33 @@ export interface DesktopServer {
   enableLinger(): Promise<void>;
 }
 
+/** How the floating Dori window shows: not at all, as the chat button alone, or with the chat open. */
+export type DoriFloatLayout = "hidden" | "collapsed" | "expanded";
+
+/**
+ * Dori floating on the desktop in an always-on-top window of its own (`dori-float`), outside the app's window. The
+ * main window asks it to open the chat, and it asks the main window to show a task.
+ */
+export interface DoriFloat {
+  /** Whether the floating window is turned on; on by default. */
+  enabled(): Promise<boolean>;
+  /** Turns the floating window on or off, here or from the tray; either way `onEnabledChange` tells every window. */
+  setEnabled(enabled: boolean): Promise<void>;
+  onEnabledChange(cb: (enabled: boolean) => void): Unsubscribe;
+  /** Sizes and shows or hides the floating window; called by that window's page. */
+  setLayout(layout: DoriFloatLayout): Promise<void>;
+  /** Shows the task in the main window, bringing it up. */
+  openTask(id: number): Promise<void>;
+  /** Calls `cb` in the main window with each task the floating window asks it to show. */
+  onOpenTask(cb: (id: number) => void): Unsubscribe;
+  /** Opens the floating window's chat, at `target` (the chat's `ChatOpening`) or where it was. */
+  openChat(target: unknown): Promise<void>;
+  /** Calls `cb` in the floating window with each chat opening the main window asks for. */
+  onOpenChat(cb: (target: unknown) => void): Unsubscribe;
+  /** Moves the floating window with the pointer that is pressed, until it is released. */
+  startDragging(): Promise<void>;
+}
+
 export interface Platform {
   readonly kind: PlatformKind;
   /** Calls `cb` when the app comes back to the foreground (page shown, window focused, app resumed). */
@@ -122,6 +149,13 @@ export interface Platform {
   scanQr(): Promise<string | null>;
   /** The local server the desktop shell manages; null outside Tauri. */
   readonly server: DesktopServer | null;
+  /** Dori floating on the desktop; null outside Tauri. */
+  readonly doriFloat: DoriFloat | null;
+}
+
+/** Whether this page is the desktop shell's floating Dori window rather than the app's own. */
+export function isDoriFloatWindow(win: Window = window): boolean {
+  return win.__TOODO_DORI_FLOAT__ === true;
 }
 
 /** Turns a listener whose removal is known only later into an `Unsubscribe` usable at once. */
@@ -142,6 +176,8 @@ declare global {
       /** Registers `callback` for the shell to call; returns its id. */
       transformCallback(callback: (payload: unknown) => void, once?: boolean): number;
     };
+    /** Set by the desktop shell before any script runs in its floating Dori window. */
+    __TOODO_DORI_FLOAT__?: boolean;
     __TAURI_EVENT_PLUGIN_INTERNALS__?: {
       unregisterListener(event: string, eventId: number): void;
     };

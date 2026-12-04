@@ -246,6 +246,12 @@
   html {
     @apply font-sans;
     }
+  /* The desktop shell's floating Dori window shows the screen behind it around the chat button (`src/main.tsx`). */
+  .dori-float,
+  .dori-float body,
+  .dori-float #root {
+    background: transparent;
+    }
   /* Text fields stay selectable and pasteable whatever an ancestor sets (Android long-press menu). */
   input,
   textarea,

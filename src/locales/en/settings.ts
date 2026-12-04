@@ -36,6 +36,8 @@ export const settings = {
   voiceAutoSend: "Send voice messages automatically",
   voiceAutoSendDescription:
     "When you stop speaking in the chat, a short countdown starts and the message sends itself. Off: send it with the send button. Applies to this device.",
+  doriFloat: "Show Dori floating on the screen",
+  doriFloatDescription: "Dori's chat button floats over other apps, outside this window. You can also turn it off from the tray icon.",
   version: "Version",
   connecting: "Connecting to backend...",
   newVersion: (version: string) => `Toodo ${version} is available`,

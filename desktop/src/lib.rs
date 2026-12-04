@@ -1,16 +1,18 @@
 //! The Toodo desktop shell: one window on the bundled web app, kept alive in the tray, with
-//! the native commands of `src/platform/tauri.ts`.
+//! the native commands of `src/platform/tauri.ts`, and Dori's floating chat window.
 
+mod dori_float;
 mod secure_store;
 mod server;
 mod tray;
 mod updater;
 
+use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, Manager, Url, WindowEvent};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_log::{Target, TargetKind};
 
-const MAIN_WINDOW: &str = "main";
+pub(crate) const MAIN_WINDOW: &str = "main";
 
 /// The event that carries the `toodo:` URLs the app was opened with to the web app.
 const DEEP_LINK_EVENT: &str = "deep-link";
@@ -39,16 +41,27 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(server::ServerState::default())
         .manage(updater::UpdaterState::default())
+        .manage(dori_float::DoriFloatState::default())
         .setup(|app| {
             let app = app.handle();
             setup_deep_links(app)?;
             tray::build(app)?;
+            if dori_float::is_enabled(app) {
+                dori_float::open_window(app);
+            }
             updater::check_on_startup(app.clone());
             server::ensure_on_startup(app.clone());
             Ok(())
         })
+        .on_page_load(|webview, payload| {
+            // A main window that loads anew may have signed in, entered the demo, or changed host.
+            if webview.label() == MAIN_WINDOW && payload.event() == PageLoadEvent::Finished {
+                dori_float::reload_window(webview.app_handle());
+            }
+        })
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray; Quit in the tray menu ends it.
+            // Only the main window: the Dori window lives on its own.
             if window.label() == MAIN_WINDOW
                 && let WindowEvent::CloseRequested { api, .. } = event
             {
@@ -59,6 +72,11 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            dori_float::dori_float_enabled,
+            dori_float::dori_float_layout,
+            dori_float::dori_float_open_chat,
+            dori_float::dori_float_open_task,
+            dori_float::dori_float_set_enabled,
             secure_store::secure_store_get,
             secure_store::secure_store_set,
             secure_store::secure_store_remove,
