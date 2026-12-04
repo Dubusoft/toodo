@@ -1039,19 +1039,30 @@ const NO_LANE: Record<ManualLaneStartNoLane["code"], (m: Messages) => string> = 
   "no-supervisor": (m) => m.tasks.startNoSupervisor,
 };
 
+/** The mutation key of task `id`'s Starts (`useStartTask`), which its lane's view reads (`TaskWithLane`). */
+export const startTaskKey = (id: TaskId) => ["startTask", id] as const;
+
+/** What a Start asks for: whether a paused task's autopilot lane resumes in place, rather than a manual lane opening. */
+export type TaskStartVariables = { resumeInPlace: boolean };
+
+/** What a Start gives: the started task, and the key of the manual lane it opened (null when resumed in place). */
+export type TaskStart = { task: Task; laneKey: string | null };
+
 /**
- * Starts a planned task from the web app: the server opens a lane for it whose agent waits for the owner, then puts
+ * Starts planned task `id` from the web app: the server opens a lane for it whose agent waits for the owner, then puts
  * the task in progress in that lane (`startManualLane`). When no machine has room (`held`), the lane's start could not
  * be confirmed, or no lane can open at all (the server runs no supervisor, or the workspace names no repository or
  * machine), the task stays as it was and the start fails with that. A paused (started once, then paused or reopened)
  * manual task resumes the same way, reusing its still-open lane; only a paused task that carries an autopilot lane
- * (`resumeInPlace`) resumes directly, its lane picking the work up again.
+ * (`resumeInPlace`) resumes directly, its lane picking the work up again. Every Start of the task carries
+ * `startTaskKey(id)`, so the task's details can follow one started anywhere.
  */
-export function useStartTask() {
+export function useStartTask(id: TaskId) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, resumeInPlace }: { id: TaskId; resumeInPlace: boolean }): Promise<Task> => {
-      if (resumeInPlace) return unwrap(commands.startTask(id, null, null));
+    mutationKey: startTaskKey(id),
+    mutationFn: async ({ resumeInPlace }: TaskStartVariables): Promise<TaskStart> => {
+      if (resumeInPlace) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
       const requestId = unansweredStarts.get(id) ?? randomId();
       unansweredStarts.set(id, requestId);
       const reply = await startManualLane(id, requestId).catch((error: unknown) => {
@@ -1069,7 +1080,7 @@ export function useStartTask() {
       }
       unansweredStarts.delete(id);
       if (reply.outcome === "held") throw new LocalizedError((m) => m.tasks.startHeld(reply.detail));
-      return reply.task;
+      return { task: reply.task, laneKey: reply.laneKey };
     },
     onSuccess: () => invalidateTasks(queryClient),
   });

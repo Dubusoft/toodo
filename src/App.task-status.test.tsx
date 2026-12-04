@@ -84,6 +84,10 @@ describe("App: task status and completion", () => {
       { path: "/api/tasks/1/manual-start", authorization: "Bearer secret", requestId: expect.stringMatching(MANUAL_START_REQUEST_ID) },
     ]);
     expect(mocked.startTask).not.toHaveBeenCalled();
+    // The task's details open on its lane, which says it is starting until the status lists it.
+    expect(await screen.findByRole("complementary", { name: "Task details" })).toBeInTheDocument();
+    const lane = await screen.findByRole("complementary", { name: "Lane wm-1-0a1b2c3d4e" });
+    expect(within(lane).getByText("Starting a lane for this task...")).toBeInTheDocument();
   });
 
   it("shows why a task could not be started, and starts afresh the next time", async () => {
@@ -98,12 +102,16 @@ describe("App: task status and completion", () => {
     const start = await screen.findByRole("button", { name: "Start #1" });
     await waitFor(() => expect(isDisabled(start)).toBe(false));
     fireEvent.click(start);
-    expect(await findAlert()).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected.");
+    // Said in the row, and in the lane's place beside the task's details.
+    expect(await within(row("Add login")).findByRole("alert")).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected.");
+    const lane = await screen.findByRole("complementary", { name: "Lane details" });
+    expect(within(lane).getByRole("alert")).toHaveTextContent("workspace toodo runs on mac-mini, which is not connected.");
     expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
 
     // No machine has room: nothing started and nothing was queued.
-    fireEvent.click(screen.getByRole("button", { name: "Start #1" }));
+    fireEvent.click(within(row("Add login")).getByRole("button", { name: "Start #1" }));
     await waitFor(() => expect(within(row("Add login")).getByRole("alert")).toHaveTextContent("3 of 3 lanes busy"));
+    await waitFor(() => expect(within(lane).getByRole("alert")).toHaveTextContent("3 of 3 lanes busy"));
     expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
     expect(starts).toHaveLength(2);
     expect(starts[1].requestId).not.toBe(starts[0].requestId);
@@ -121,7 +129,7 @@ describe("App: task status and completion", () => {
     await waitFor(() => expect(within(row("Add login")).getByRole("alert")).toBeInTheDocument());
 
     // The lost request may have opened a lane, so the retry names the same attempt.
-    const again = screen.getByRole("button", { name: "Start #1" });
+    const again = within(row("Add login")).getByRole("button", { name: "Start #1" });
     await waitFor(() => expect(isDisabled(again)).toBe(false));
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [laneStarted] });
     fireEvent.click(again);
@@ -167,6 +175,8 @@ describe("App: task status and completion", () => {
 
     await waitFor(() => expect(mocked.startTask).toHaveBeenCalledWith(1, null, null));
     expect(starts).toEqual([]);
+    expect(screen.queryByRole("complementary", { name: "Task details" })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Lane details" })).toBeNull();
   });
 
   it.each([

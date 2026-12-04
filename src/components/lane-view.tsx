@@ -1,5 +1,6 @@
-import { lazy, Suspense, useId, useState, type ReactNode } from "react";
+import { lazy, Suspense, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useMutationState, type MutationState } from "@tanstack/react-query";
 import { SquareTerminal, XIcon } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -7,6 +8,7 @@ import { Button, IconButton } from "@/components/button";
 import type { TerminalEnding } from "@/components/lane-xterm";
 import { age, STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
+import { Progress } from "@/components/progress";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
 import type { TaskId } from "@/lib/bindings";
@@ -14,6 +16,7 @@ import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
 import { useMessages } from "@/lib/i18n";
 import { belowLg, useNarrow } from "@/lib/narrow";
+import { startTaskKey, type TaskStart, type TaskStartVariables } from "@/lib/queries";
 import type { Tone } from "@/lib/status-styles";
 import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
@@ -95,14 +98,15 @@ function controlEndedText(ending: TerminalEnding, m: Messages): string {
 /**
  * The screen of a lane the owner started from the web app (`webManual`): `children`, its screen as every working lane
  * shows it (`LiveLaneScreen`), and Take control, which puts the lane's terminal in its place to type into, closing
- * that screen's watch. Only that click takes control, never a render, a reconnect or a view that does not show, and
- * the server decides each attempt. Release, closing the lane's view, or the server ending control brings the screen
- * back, watching anew, and says why control ended.
+ * that screen's watch. Only that click takes control, or `takeControl`, which its view passes once for a lane the owner
+ * just started there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
+ * Release, closing the lane's view, or the server ending control brings the screen back, watching anew, and says why
+ * control ended.
  */
-function ManualLaneScreen({ laneKey, children }: { laneKey: string; children: ReactNode }) {
+function ManualLaneScreen({ laneKey, takeControl, children }: { laneKey: string; takeControl: boolean; children: ReactNode }) {
   const m = useMessages();
   const t = m.details.lane;
-  const [control, setControl] = useState<"connecting" | "live" | null>(null);
+  const [control, setControl] = useState<"connecting" | "live" | null>(takeControl ? "connecting" : null);
   const [ending, setEnding] = useState<TerminalEnding | null>(null);
   if (control === null) {
     return (
@@ -238,16 +242,19 @@ function LiveLaneScreen({
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
  * The supervisor reads screens only while a panel follows the status with `watch`, so whoever shows
- * this view follows it so (see `useSupervisorStatus`).
+ * this view follows it so (see `useSupervisorStatus`). `takeControl` takes control of a web-manual lane's terminal as
+ * the view first shows it (`ManualLaneScreen`).
  */
 export function LaneView({
   laneKey,
   snapshot,
   error,
+  takeControl = false,
 }: {
   laneKey: string;
   snapshot: SupervisorStatusSnapshot | null;
   error: string | null;
+  takeControl?: boolean;
 }) {
   const m = useMessages();
   const t = m.details.lane;
@@ -338,7 +345,7 @@ export function LaneView({
         )}
       </dl>
       {working && lane.webManual === true ? (
-        <ManualLaneScreen key={lane.key} laneKey={lane.key}>
+        <ManualLaneScreen key={lane.key} laneKey={lane.key} takeControl={takeControl}>
           {screen}
         </ManualLaneScreen>
       ) : (
@@ -358,9 +365,71 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
   );
 }
 
+/** What a task's lane view did with one Start of the task (its mutation), however often the view remounts. */
+type StartSeen = { opened?: true; arrived?: true; ended?: true; controlled?: true };
+const startsSeen = new WeakMap<object, StartSeen>();
+
+function seenOf(start: object): StartSeen {
+  let seen = startsSeen.get(start);
+  if (seen === undefined) startsSeen.set(start, (seen = {}));
+  return seen;
+}
+
+/**
+ * Task `task`'s latest Start from this app, whichever row started it (`startTaskKey`), when it opened a manual lane
+ * rather than resuming an autopilot lane in place.
+ */
+function useManualStart(task: TaskId) {
+  const starts = useMutationState({
+    filters: { mutationKey: startTaskKey(task) },
+    select: (mutation) => ({
+      mutation: mutation as object,
+      state: mutation.state as MutationState<TaskStart, Error, TaskStartVariables>,
+    }),
+  });
+  const latest = starts.at(-1);
+  return latest?.state.variables?.resumeInPlace === false ? latest : undefined;
+}
+
+/** A manual lane on its way for the task: Start awaits the server's answer, or the status does not yet list its lane working. */
+function LaneStarting({ laneKey }: { laneKey: string | null }) {
+  const m = useMessages();
+  const t = m.details.lane;
+  return (
+    <section role="region" aria-label={laneKey === null ? m.details.sheet.laneTitle : t.label(laneKey)} className="flex flex-col gap-2 text-sm">
+      {laneKey !== null && <h4 className="font-medium wrap-anywhere">{laneKey}</h4>}
+      <Progress>{t.preparing}</Progress>
+      <p className="text-xs text-muted-foreground">{t.preparingHint}</p>
+    </section>
+  );
+}
+
+/** The lane a Start opened closed or finished before it ever worked. */
+function LaneEnded({ laneKey }: { laneKey: string }) {
+  const m = useMessages();
+  const t = m.details.lane;
+  return (
+    <section role="region" aria-label={t.label(laneKey)} className="flex flex-col gap-2 text-sm">
+      <h4 className="font-medium wrap-anywhere">{laneKey}</h4>
+      <p className="text-muted-foreground">{t.gone}</p>
+    </section>
+  );
+}
+
+/** Why the task's Start opened no lane, as its row says too. */
+function LaneStartFailed({ error }: { error: Error }) {
+  const m = useMessages();
+  return (
+    <p role="alert" className="text-sm break-words-keep text-destructive">
+      {m.details.lane.startFailed(errorMessage(error, m))}
+    </p>
+  );
+}
+
 /**
  * A task's details, `children` (the task's row in a task details sheet's list), with the lane
- * working on the task. While no lane for `task` is working it is the details alone.
+ * working on the task. While no lane for `task` is working, and no Start of it from this app is under way or failed,
+ * it is the details alone.
  *
  * From `lg` up the lane floats as a panel of its own over the window, filling the room between the
  * navigation sidebar and the details sheet, with the details' top and bottom insets: it takes the
@@ -368,8 +437,16 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
  * it brings both above the chat. Its close button hides it, and a "Show lane details" button above
  * the task in the details brings it back.
  * Below `lg`, where the room left of the details is too narrow for a lane's screen, the details get
- * a Task tab and a Lane tab instead. They open on the Task tab, and the task stays mounted behind
+ * a Task tab and a Lane tab instead. They open on the Task tab (unless a Start brings the lane into view, below), and the task stays mounted behind
  * the Lane tab, so an edit in progress survives a look at the lane.
+ *
+ * A Start that opens a manual lane (`useStartTask`) shows in the lane's place at once, whichever row started it: the
+ * lane is brought into view once per Start (the panel undismissed, or the Lane tab selected), says it is starting
+ * until the status lists the lane working (a Resume's lane may still be listed paused), then shows the lane taking
+ * control of its terminal, once, as Take control does. A Start that failed says why there instead, and one whose lane
+ * closed or finished before it worked says the lane is no longer open. Only a Start this view opens, or one it sees
+ * pending, drives it: a settled one an earlier view opened, which the mutation cache still keeps, does not reopen the
+ * lane area of details opened later.
  *
  * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
  * lane's screen just then. Callers key it by task, so another task opens on the Task tab and shows
@@ -385,11 +462,58 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   // Whether the lane showed last render, which decides `watch` before the snapshot is read.
   const [watching, setWatching] = useState(false);
   const { snapshot, error } = useSupervisorStatus(true, { watch: watching });
+  const latest = useManualStart(task);
+  // The Start this view opens (none opened it yet) or sees pending, followed once settled; a settled one an earlier
+  // view opened, which the mutation cache still keeps, is left alone.
+  const [driven, setDriven] = useState<object | null>(null);
+  if (
+    latest !== undefined &&
+    driven !== latest.mutation &&
+    (latest.state.status === "pending" || seenOf(latest.mutation).opened !== true)
+  )
+    setDriven(latest.mutation);
+  const start = latest?.mutation === driven ? latest : undefined;
+  const seen = start === undefined ? undefined : seenOf(start.mutation);
+  const startedKey = start?.state.status === "success" ? (start.state.data?.laneKey ?? null) : null;
+  const startedLane = startedKey === null ? undefined : snapshot?.lanes.find((lane) => lane.key === startedKey && lane.task === task);
+  const startedStatus = startedLane === undefined ? undefined : laneStatus(startedLane);
+  const arrived = seen?.arrived === true || startedStatus === "working";
+  // Listed with a final status before it ever worked: the lane will not come.
+  const ended = !arrived && (seen?.ended === true || (startedStatus !== undefined && startedStatus !== "paused"));
+  const starting = start?.state.status === "pending" || (start?.state.status === "success" && !arrived && !ended);
+  const startError = start?.state.status === "error" ? start.state.error : null;
   const working = snapshot?.lanes.find((lane) => lane.task === task && laneStatus(lane) === "working");
-  const shown = working !== undefined && (narrow ? laneTab : !dismissed);
+  const area = working !== undefined || starting || ended || startError !== null;
+  const shown = area && (narrow ? laneTab : !dismissed);
+  const takeControl = shown && working !== undefined && working.key === startedKey && seen?.controlled !== true;
   if (watching !== shown) setWatching(shown);
-  if (working === undefined) return children;
-  const lane = <LaneView laneKey={working.key} snapshot={snapshot} error={error} />;
+  useLayoutEffect(() => {
+    if (seen === undefined) return;
+    if (seen.opened !== true) {
+      seen.opened = true;
+      setDismissed(false);
+      setLaneTab(true);
+    }
+    if (arrived) seen.arrived = true;
+    if (ended) seen.ended = true;
+    if (takeControl) seen.controlled = true;
+  }, [seen, arrived, ended, takeControl]);
+  if (!area) return children;
+  const failure = startError !== null && <LaneStartFailed error={startError} />;
+  const lane =
+    working !== undefined ? (
+      <div className="flex flex-col gap-4">
+        {failure}
+        <LaneView laneKey={working.key} snapshot={snapshot} error={error} takeControl={takeControl} />
+      </div>
+    ) : starting ? (
+      <LaneStarting laneKey={startedKey} />
+    ) : ended && startedKey !== null ? (
+      <LaneEnded laneKey={startedKey} />
+    ) : (
+      failure
+    );
+  const laneLabel = working !== undefined ? t.label(working.key) : startedKey !== null ? t.label(startedKey) : m.details.sheet.laneTitle;
   if (narrow) {
     const taskPanel = `${id}-task`;
     const lanePanel = `${id}-lane`;
@@ -429,7 +553,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
       {!dismissed &&
         createPortal(
           <aside
-            aria-label={t.label(working.key)}
+            aria-label={laneLabel}
             data-lane-panel=""
             onPointerDown={() => bringToFront("details")}
             onFocus={() => bringToFront("details")}

@@ -86,11 +86,11 @@ export function TaskRow({
   detailed?: boolean;
   /** Opens another task in the sheet; lets related-task chips jump to their task. */
   navigation?: SheetNavigation;
-  /** Opens the details sheet of the task; rows show only a summary. */
+  /** Opens the details sheet of the task; rows show only a summary. Starting a manual lane opens it too. */
   onShowDetails?: () => void;
 }) {
   const { m, locale } = useI18n();
-  const startTask = useStartTask();
+  const startTask = useStartTask(task.id);
   const completeTask = useCompleteTask();
   const pauseTask = usePauseTask();
   const endWait = useEndWait();
@@ -159,7 +159,12 @@ export function TaskRow({
               ? m.tasks.startNotAdopted
               : m.tasks.startBlocked,
           disabled: !startable || startTask.isPending,
-          onSelect: () => startTask.mutate({ id: task.id, resumeInPlace: paused && hasAutopilotLane(task) }),
+          onSelect: () => {
+            const resumeInPlace = paused && hasAutopilotLane(task);
+            startTask.mutate({ resumeInPlace });
+            // A manual lane opens for the task: its details show the lane as it starts (`TaskWithLane`).
+            if (!resumeInPlace) onShowDetails?.();
+          },
         }
       : null;
   const complete: Action | null =
