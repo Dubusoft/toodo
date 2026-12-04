@@ -20,7 +20,7 @@
 .access-card { margin-top: var(--space-6); }
 .access-card h2 { font-size: 1.375rem; margin: 0 0 var(--space-3); line-height: 1.25; }
 .access-card p { margin: 0 0 var(--space-4); }
-.access-card form, .access-card section { display: grid; justify-items: start; gap: var(--space-4); }
+.access-card form { display: grid; justify-items: start; gap: var(--space-4); }
 .access-card dl { margin: 0 0 var(--space-4); }
 .access-card dt { font-weight: 600; }
 .access-card dd { margin: 0 0 var(--space-3); color: var(--ink-mid); font-variant-numeric: tabular-nums; }
@@ -42,7 +42,7 @@
 #account > .access-actions { margin-top: var(--space-6); }
 .access-shell .btn { white-space: normal; }
 .access-shell .btn--ghost { border-color: var(--field-line); }
-.access-shell .btn:disabled { cursor: wait; color: var(--ink-soft); background: var(--surface-2); }
+.access-shell .danger:disabled { color: var(--ink-soft); }
 .access-shell .danger { color: var(--st-blocked); }
 .access-shell #status:not(:empty) { margin: var(--space-4) 0 0; }
 #status[data-error] { color: var(--st-blocked); }

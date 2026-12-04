@@ -386,6 +386,7 @@
           if (versions.length) version.textContent = `Version ${versions.join(", ")}. `;
         } catch {
           version.textContent = "The download list could not be loaded. ";
+          for (const row of rows) Object.assign(row.querySelector(".desktop-none"), { textContent: "Unavailable", hidden: false });
         }
       })();
 

@@ -30,9 +30,17 @@ function signedIn() {
   });
   signOut.addEventListener("click", async () => {
     signOut.disabled = true;
-    const response = await fetch("/api/v1/account/logout", { method: "POST", signal: AbortSignal.timeout(15_000) });
-    if (response.ok) location.replace("/");
-    else signOut.disabled = false;
+    try {
+      const response = await fetch("/api/v1/account/logout", { method: "POST", signal: AbortSignal.timeout(15_000) });
+      if (response.ok) {
+        location.replace("/");
+        return;
+      }
+      console.warn(`Toodo: signing out failed (HTTP ${response.status}).`);
+    } catch (error) {
+      console.warn(`Toodo: signing out failed (${error.message}).`);
+    }
+    signOut.disabled = false;
   });
   // The plain link answers with where a sign-in lands: the account's own Toodo while it is online, else the account page.
   // It stays the href so a new tab, a modified click, and a browser without JS use it; a desktop click goes through openToodo.

@@ -363,7 +363,7 @@ export function RelayHostForm() {
         status={invalid ? { type: "error" } : undefined}
       />
       {invalid && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-sm text-destructive">
           {t.relayHostInvalid}
         </p>
       )}

@@ -57,6 +57,9 @@ function showSignIn() {
     // ignores anything else.
     form.elements.next.value = query.get("next") ?? "";
   }
+  // With no provider to sign in with, only the unavailable line shows.
+  element("auth-help").hidden = providers.length === 0;
+  document.querySelector("#authentication .provider-buttons").hidden = providers.length === 0;
   element("no-providers").hidden = providers.length > 0;
 }
 
@@ -183,7 +186,7 @@ async function newLink() {
   element("install-command").textContent = `curl -fsSL ${location.origin}/install.sh | bash -s -- --link ${link.linkCode}`;
   // `irm | iex` passes no parameters, so the Windows command runs install.ps1 as a script block to hand it the code.
   element("install-command-windows").textContent = `& ([scriptblock]::Create((irm ${location.origin}/install.ps1))) -Link ${link.linkCode}`;
-  element("install-expiry").textContent = `The command works once, until ${new Date(link.expiresAt * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+  element("install-expiry").textContent = `The command works once, until ${new Date(link.expiresAt * 1000).toLocaleTimeString(document.documentElement.lang, { hour: "numeric", minute: "2-digit" })}.`;
   notice(refusal, Boolean(refusal));
 }
 

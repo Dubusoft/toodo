@@ -410,7 +410,7 @@ export const settings: Partial<Messages["settings"]> = {
     account: "toodo.dev 계정으로 로그인",
     accountSigningIn: "toodo.dev 계정으로 로그인하는 중...",
     accountInBrowser: "브라우저에서 toodo.dev 계정 로그인을 마쳐 주세요. 로그인이 끝나면 Toodo가 여기에서 다시 열립니다.",
-    accountFailed: (error: string) => `toodo.dev 계정으로 로그인하지 못했습니다: ${error}`,
+    accountFailed: (error: string) => `toodo.dev 계정으로 로그인하지 못했습니다. (${error})`,
     accountNoMachine: "toodo.dev에 로그인했지만 이 계정에 온라인인 컴퓨터가 없습니다. 컴퓨터에서 원격 접속을 켠 Toodo를 실행한 뒤 다시 로그인하세요.",
     accountNoMachineHere: "toodo.dev에 로그인했지만 이 계정에 연결된 서버가 아직 없습니다. 서버를 설치하거나 이미 있는 서버에 연결하세요.",
     passwordIntro: "서버 컴퓨터에서 toodo password로 설정한 서버 비밀번호를 입력하세요. 이 브라우저에 전용 로그인이 생기며, 기기 설정에서 권한을 취소할 수 있습니다.",
