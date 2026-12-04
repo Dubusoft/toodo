@@ -49,6 +49,12 @@ vi.mock("@/web/server", async (original) => {
 /** The English messages the form shows here, rendered without a language provider. */
 const t = en.settings.serverAccess;
 
+/** The text a catalog string naming the domain shows. */
+const shown = (text: string) => text.replace("{domain}", "toodo.dev");
+
+/** Matches the element whose whole text is `text`, which the domain's own element splits up. */
+const whole = (text: string) => (_: string, element: Element | null) => element?.textContent === shown(text);
+
 /** Clicks the desktop first screen's choices named `labels`, in order. */
 function choose(...labels: string[]) {
   for (const name of labels) fireEvent.click(screen.getByRole("button", { name }));
@@ -117,7 +123,7 @@ describe("RelayHostForm", () => {
     const signIn = screen.getByRole("button", { name: "Sign in with your toodo.dev account" });
     const or = screen.getByText(t.relayHostOr);
     const host = screen.getByLabelText("Relay link or host ID");
-    expect(screen.getByText(t.accountHint)).toBeInTheDocument();
+    expect(screen.getByText(whole(t.accountHint))).toBeInTheDocument();
     expect(signIn.compareDocumentPosition(or)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(or.compareDocumentPosition(host)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "secondary");
@@ -175,7 +181,8 @@ describe("RelayHostForm", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed("disk full"));
+    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed);
+    expect(screen.getByText("disk full")).toBeInTheDocument();
     expect(shell.install).toHaveBeenCalledOnce();
   });
 
@@ -217,7 +224,8 @@ describe("RelayHostForm", () => {
     choose(t.startOther, t.startInstall, t.installHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed("toodo init failed: Access is denied."));
+    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed);
+    expect(screen.getByText("toodo init failed: Access is denied.")).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
 
     expect(shell.install).toHaveBeenCalledOnce();
@@ -237,7 +245,8 @@ describe("RelayHostForm", () => {
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
 
-    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed("second failure"));
+    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed);
+    expect(screen.getByText("second failure")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t.localServerRetry })).toBeEnabled();
   });
 
@@ -257,7 +266,7 @@ describe("RelayHostForm", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Link this computer and sign in" })); });
-    expect(screen.getByText(/ABCD-EFGH/)).toHaveAttribute("role", "status");
+    expect(screen.getByText("ABCD-EFGH").closest("p")).toHaveAttribute("role", "status");
     expect(openUrl).toHaveBeenCalledWith(verificationUrl);
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(shell.openUrl).not.toHaveBeenCalled();
@@ -272,7 +281,7 @@ describe("RelayHostForm", () => {
     shell.kind = "tauri";
     render(<RelayHostForm />);
 
-    expect(screen.getByText(t.accountHint)).toBeInTheDocument();
+    expect(screen.getByText(whole(t.accountHint)).querySelector(".whitespace-nowrap")).toHaveTextContent(/^toodo\.dev$/);
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
     expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
@@ -280,7 +289,7 @@ describe("RelayHostForm", () => {
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: t.manageAccount })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: shown(t.manageAccount) })).toBeInTheDocument();
   });
 
   it("reaches the install-or-connect choice from the sign-in, and goes back to it", () => {
@@ -292,7 +301,7 @@ describe("RelayHostForm", () => {
     const connect = screen.getByRole("button", { name: t.startConnect });
     expect(install.compareDocumentPosition(connect)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByText(t.startInstallHint)).toBeInTheDocument();
-    expect(screen.getByText(t.startConnectHint)).toBeInTheDocument();
+    expect(screen.getByText(whole(t.startConnectHint))).toBeInTheDocument();
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
     expect(screen.queryByLabelText("Relay link or host ID")).toBeNull();
 
@@ -361,6 +370,27 @@ describe("RelayHostForm", () => {
     });
   });
 
+  it("offers to copy an install command again two seconds after copying it", async () => {
+    vi.useFakeTimers();
+    shell.kind = "tauri";
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<RelayHostForm />);
+    choose(t.startOther, t.startInstall, t.installElsewhere);
+    const posix = installCommands(__TOODO_VERSION__).posix;
+    expect(screen.getByLabelText(t.installCommandPosix).querySelectorAll("wbr")).toHaveLength(posix.split("/").length - 1);
+
+    await act(async () => { fireEvent.click(screen.getAllByRole("button", { name: t.copy })[0]!); });
+    expect(writeText).toHaveBeenCalledWith(posix);
+    expect(screen.getByRole("button", { name: t.copied })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1_999));
+    expect(screen.getByRole("button", { name: t.copied })).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+
+    expect(screen.queryByRole("button", { name: t.copied })).toBeNull();
+    expect(screen.getAllByRole("button", { name: t.copy })).toHaveLength(2);
+  });
+
   it("opens the desktop shell on the install-or-connect choice when the account has no server, and goes back to the sign-in", () => {
     shell.kind = "tauri";
     signIn.error = "machine";
@@ -427,7 +457,7 @@ describe("RelayHostForm", () => {
 
     expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sign in with your toodo.dev account" })).toBeNull();
-    expect(screen.queryByText(t.accountHint)).toBeNull();
+    expect(screen.queryByText(whole(t.accountHint))).toBeNull();
     expect(screen.queryByText(t.relayHostOr)).toBeNull();
     expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "primary");
   });

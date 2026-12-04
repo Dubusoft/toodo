@@ -203,6 +203,15 @@ export function chooseRelayHost(hostId: string): void {
 }
 
 /**
+ * Forgets the host the app built for the relay reaches, and the link in the address that named it, so the app asks for
+ * another (`RelayHostForm`) once it reloads.
+ */
+export function forgetRelayHost(): void {
+  localStorage.removeItem(HOST_KEY);
+  history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+}
+
+/**
  * The one-time grant a sign-in on toodo.dev hands the app built for the relay with its link (`#host=<id>&grant=<grant>`),
  * taken out of the address at once so it is neither kept in the history nor shared with the link.
  */

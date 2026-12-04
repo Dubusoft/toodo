@@ -18,14 +18,17 @@ export function BrowserAccountSignIn({ hostId }: { hostId: string | null }) {
   const [error, setError] = useState<string | null>(() =>
     accountSignInError === "machine" && platform.server === null ? t.accountNoMachine : null,
   );
+  // Why the system browser could not be opened, as the OS reported it: shown only on request.
+  const [openFailure, setOpenFailure] = useState<string | null>(null);
 
   function open() {
     setError(null);
+    setOpenFailure(null);
     openAccountSignIn(hostId).then(
       () => setOpened(true),
       (failure: unknown) => {
         setOpened(false);
-        setError(t.accountFailed(failure instanceof Error ? failure.message : String(failure)));
+        setOpenFailure(failure instanceof Error ? failure.message : String(failure));
       },
     );
   }
@@ -42,6 +45,17 @@ export function BrowserAccountSignIn({ hostId }: { hostId: string | null }) {
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
+      )}
+      {openFailure !== null && (
+        <>
+          <p role="alert" className="text-sm text-destructive">
+            {t.accountOpenFailed}
+          </p>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer py-3.5">{t.accountOpenFailedDetails}</summary>
+            <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{openFailure}</p>
+          </details>
+        </>
       )}
     </div>
   );
