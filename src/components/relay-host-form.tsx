@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ClickableCard } from "@astryxdesign/core/ClickableCard";
 import { Heading } from "@astryxdesign/core/Heading";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
-import { useMessages } from "@/lib/i18n";
+import { Progress } from "@/components/progress";
+import { fill, useMessages } from "@/lib/i18n";
 import { ACCOUNT_DELETE_URL, type RemoteOp } from "@/lib/remote-access";
 import { HOST_ID_PATTERN } from "@/lib/relay/wire";
 import { platform, type DesktopServer } from "@/platform";
@@ -37,11 +38,17 @@ export function pastedHost(value: string): string | null {
   return HOST_ID_PATTERN.test(text) ? text : null;
 }
 
+/** toodo.dev as a sentence names it, never broken across lines. */
+const domain = <span className="whitespace-nowrap">toodo.dev</span>;
+
+/** How long a copy button says it copied before it offers to copy again. */
+const COPIED_MS = 2_000;
+
 function LocalServerSignIn({ server }: { server: DesktopServer }) {
   const t = useMessages().settings.serverAccess;
   const [ready, setReady] = useState(false);
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<ReactNode>(null);
   const [error, setError] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -130,7 +137,7 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
         if (stopped) return;
         switch (view.state) {
           case "connecting":
-            setMessage(t.localServerApproval(view.userCode));
+            setMessage(fill(t.localServerApproval, { code: <code className="whitespace-nowrap font-mono font-semibold">{view.userCode}</code> }));
             if (verificationUrl !== view.verificationUrl) {
               verificationUrl = view.verificationUrl;
               await openUrl(verificationUrl);
@@ -174,13 +181,16 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
   if (!ready) {
     return (
       <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
-        <Heading level={2} weight="semibold">{t.localServerTitle}</Heading>
-        {installError === null ? (
-          <p role="status" className="text-sm">{t.localServerInstalling}</p>
+        <Heading level={4} accessibilityLevel={2} weight="semibold">{t.localServerTitle}</Heading>
+        {retrying ? (
+          <Progress>{t.localServerReinstalling}</Progress>
+        ) : installError === null ? (
+          <Progress>{t.localServerInstalling}</Progress>
         ) : (
           <>
-            <p role="alert" className="break-words text-sm text-destructive">{t.localServerInstallFailed(installError)}</p>
-            <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={() => void retryInstall()} isDisabled={retrying} />
+            <p role="alert" className="text-sm text-destructive">{t.localServerInstallFailed}</p>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted px-2 py-1.5 font-mono text-xs">{installError}</pre>
+            <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={() => void retryInstall()} />
           </>
         )}
       </section>
@@ -188,16 +198,16 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
   }
   return (
     <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
-      <Heading level={2} weight="semibold">{t.localServerTitle}</Heading>
-      <Button type="button" variant="secondary" className="self-start" label={t.localServerConnect} onClick={connect} isDisabled={pending} />
-      {message !== null && <p role="status" className="text-sm">{message}</p>}
+      <Heading level={4} accessibilityLevel={2} weight="semibold">{t.localServerTitle}</Heading>
+      <Button type="button" variant="primary" className="self-start" label={t.localServerConnect} onClick={connect} isDisabled={pending} />
+      {message !== null && (pending ? <Progress>{message}</Progress> : <p role="status" className="text-sm">{message}</p>)}
       {error !== null && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
   );
 }
 
 /** One numbered option of the desktop first screen, with the line that says what it does. */
-function Choice({ label, hint, onChoose }: { label: string; hint: string; onChoose: () => void }) {
+function Choice({ label, hint, onChoose }: { label: string; hint: ReactNode; onChoose: () => void }) {
   return (
     <ClickableCard label={label} onClick={onChoose}>
       <p className="text-sm font-medium">{label}</p>
@@ -210,6 +220,11 @@ function Choice({ label, hint, onChoose }: { label: string; hint: string; onChoo
 function InstallCommand({ label, command }: { label: string; command: string }) {
   const t = useMessages().settings.serverAccess;
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
   function copy() {
     navigator.clipboard.writeText(command).then(
       () => setCopied(true),
@@ -219,7 +234,15 @@ function InstallCommand({ label, command }: { label: string; command: string }) 
   return (
     <div className="flex flex-col gap-1.5">
       <p className="font-medium">{label}</p>
-      <pre aria-label={label} className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap break-all">{command}</pre>
+      <pre aria-label={label} className="overflow-x-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {/* A narrow screen breaks the URL after a slash rather than inside a word. */}
+        {command.split("/").map((part, index) => (
+          <Fragment key={index}>
+            {index > 0 && <>/<wbr /></>}
+            {part}
+          </Fragment>
+        ))}
+      </pre>
       <Button type="button" size="sm" variant="secondary" className="self-start" label={copied ? t.copied : t.copy} onClick={copy} />
     </div>
   );
@@ -230,18 +253,19 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
   const m = useMessages();
   const t = m.settings.serverAccess;
   const commands = installCommands(__TOODO_VERSION__);
+  const init = <code className="whitespace-nowrap font-mono">toodo init</code>;
   return (
     <section aria-label={t.installElsewhere} className="flex flex-col gap-3">
-      <Heading level={2} weight="semibold">{t.installElsewhere}</Heading>
+      <Heading level={4} accessibilityLevel={2} weight="semibold">{t.installElsewhere}</Heading>
       <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm">
         <li>
           <div className="flex flex-col gap-2">
-            {t.installElsewhereRun}
+            <p>{fill(t.installElsewhereRun, { init })}</p>
             <InstallCommand label={t.installCommandPosix} command={commands.posix} />
             <InstallCommand label={t.platforms.windows} command={commands.windows} />
           </div>
         </li>
-        <li>{t.installElsewhereSetup(m.settings.setup.useLink)}</li>
+        <li>{fill(t.installElsewhereSetup(m.settings.setup.useLink), { init })}</li>
         <li>{t.installElsewhereConnect}</li>
       </ol>
       <Button type="button" variant="primary" className="self-start" label={t.installElsewhereNext} onClick={onConnect} />
@@ -280,7 +304,7 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
           {accountSignInError === "machine" && <p role="status" className="text-sm">{t.accountNoMachineHere}</p>}
           <div className="flex flex-col gap-2">
             <Choice label={t.startInstall} hint={t.startInstallHint} onChoose={() => setView("install")} />
-            <Choice label={t.startConnect} hint={t.startConnectHint} onChoose={() => setView("connect")} />
+            <Choice label={t.startConnect} hint={fill(t.startConnectHint, { domain })} onChoose={() => setView("connect")} />
           </div>
           {back("connect")}
         </>
@@ -342,7 +366,7 @@ export function RelayHostForm() {
       {signInInBrowser && (
         <>
           <div className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{t.accountHint}</p>
+            <p className="text-sm text-muted-foreground">{fill(t.accountHint, { domain })}</p>
             <BrowserAccountSignIn hostId={null} />
           </div>
           <p className="flex items-center gap-3 text-xs text-muted-foreground">
@@ -360,15 +384,11 @@ export function RelayHostForm() {
           setValue(next.slice(0, 256));
           setInvalid(false);
         }}
-        status={invalid ? { type: "error" } : undefined}
+        status={invalid ? { type: "error", message: t.relayHostInvalid } : undefined}
       />
-      {invalid && (
-        <p role="alert" className="text-sm text-destructive">
-          {t.relayHostInvalid}
-        </p>
-      )}
       <Button
         type="submit"
+        className="self-start"
         variant={signInInBrowser ? "secondary" : "primary"}
         label={t.relayHostOpen}
         isDisabled={!value.trim()}
@@ -396,7 +416,8 @@ export function RelayHostForm() {
       <Button
         variant="ghost"
         size="sm"
-        label={t.manageAccount}
+        label={t.manageAccount.replace("{domain}", "toodo.dev")}
+        children={fill(t.manageAccount, { domain })}
         onClick={() => {
           openUrl(ACCOUNT_DELETE_URL).catch((error: unknown) => console.error("Failed to open the account page", error));
         }}

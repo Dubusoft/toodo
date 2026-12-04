@@ -10,6 +10,7 @@ import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
+import { Progress } from "@/components/progress";
 import {
   accountHost,
   accountSignInInBrowser,
@@ -29,7 +30,8 @@ import {
   type PendingSignIn,
   type SignInPlatform,
 } from "@/web/devices";
-import { accountGrant, relayHost } from "@/web/server";
+import { reachability, serverFetch, subscribeReachability } from "@/web/connection";
+import { accountGrant, forgetRelayHost, relayHost } from "@/web/server";
 import { isSignedIn, setToken, subscribeToken } from "@/web/session";
 import { setupState, type SetupState } from "@/web/setup";
 
@@ -72,26 +74,44 @@ export function ServerAccess({ children }: { children: ReactNode }) {
 /**
  * The screens of a browser that is not signed in. A server reached directly is asked once whether it still needs
  * setting up; one that cannot say, such as a server from before setup, gets the sign-in screen. A server reached
- * through the relay is linked to an account, so it is set up already.
+ * through the relay is linked to an account, so it is set up already: it is asked for that link only to learn that it
+ * answers. Until it has, its screen says the app is connecting rather than that it is linked, and one that cannot be
+ * reached offers to choose another server. The relay host is asked through `serverFetch`, so a failure also marks the
+ * server unreachable: the app's offline banner offers the retry, and once the server answers again the host is asked
+ * again.
  */
 function SignedOut() {
-  const [setup, setSetup] = useState<SetupState | "asking" | null>(relayHost === null ? "asking" : null);
+  const [setup, setSetup] = useState<SetupState | "asking" | null>("asking");
+  const [unreachable, setUnreachable] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const reach = useSyncExternalStore(subscribeReachability, reachability);
   useEffect(() => {
-    if (relayHost !== null) return;
+    if (reach === "reachable" && unreachable !== null) setAttempt((count) => count + 1);
+  }, [reach]);
+  useEffect(() => {
     let live = true;
-    setupState().then(
+    setSetup("asking");
+    setUnreachable(null);
+    const asked =
+      relayHost === null
+        ? setupState().then((state) => (state.needed ? state : null))
+        : serverFetch("/api/sign-in/account").then(() => null);
+    asked.then(
       (state) => {
-        if (live) setSetup(state.needed ? state : null);
+        if (live) setSetup(state);
       },
-      () => {
-        if (live) setSetup(null);
+      (failure: unknown) => {
+        if (!live) return;
+        if (relayHost !== null && failure instanceof TypeError) setUnreachable(failure.message);
+        setSetup(null);
       },
     );
     return () => {
       live = false;
     };
-  }, []);
-  if (setup === "asking") return <Checking />;
+  }, [attempt]);
+  if (unreachable !== null) return <Unreachable error={unreachable} />;
+  if (setup === "asking") return relayHost === null ? <Checking /> : <Connecting />;
   if (setup === null) return <SignIn />;
   return (
     <Suspense fallback={<Checking />}>
@@ -106,6 +126,52 @@ function Checking() {
     <AccessCard title={m.settings.serverAccess.title}>
       <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
     </AccessCard>
+  );
+}
+
+/** The screen of a relay host that has not answered yet: the app is still reaching it. */
+function Connecting() {
+  const t = useMessages().settings.serverAccess;
+  return (
+    <AccessCard title={t.title}>
+      <Progress>{t.connecting}</Progress>
+      <DifferentServer />
+    </AccessCard>
+  );
+}
+
+/**
+ * The screen of a relay host that did not answer: what that means, the failure itself only on request, and the way back
+ * to choosing another server. Its retry is the offline banner's, which shows at the same time.
+ */
+function Unreachable({ error }: { error: string }) {
+  const t = useMessages().settings.serverAccess;
+  return (
+    <AccessCard title={t.title}>
+      <p role="alert" className="text-sm text-destructive">{t.relayUnreachable}</p>
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer py-3.5">{t.accountOpenFailedDetails}</summary>
+        <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{error}</p>
+      </details>
+      <DifferentServer />
+    </AccessCard>
+  );
+}
+
+/** Forgets the relay host this app reaches and reloads into the form that asks for another. */
+function DifferentServer() {
+  const t = useMessages().settings.serverAccess;
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      className="self-start"
+      label={t.differentServer}
+      onClick={() => {
+        forgetRelayHost();
+        location.reload();
+      }}
+    />
   );
 }
 
@@ -322,7 +388,7 @@ function SignIn() {
     <AccessCard title={t.title} onSubmit={() => void start()}>
       {signInHost !== null && (
         <div className="flex flex-col gap-2">
-          <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : t.accountIntro}</p>
+          <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : accountSignInInBrowser() ? t.accountIntroApp : t.accountIntro}</p>
           {accountSigningIn ? (
             <p role="status" className="text-sm">{t.accountSigningIn}</p>
           ) : accountSignInInBrowser() ? (

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { overPlainHttp, ServerAccess } from "@/components/server-access";
+import { reachability, retryNow } from "@/web/connection";
 import { accountSignInUrl, guessDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";
 
@@ -106,6 +107,8 @@ describe("ServerAccess", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign in with your toodo.dev account" }));
 
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
+    expect(screen.getByText(/signs this app in/)).toBeInTheDocument();
+    expect(screen.queryByText(/signs this browser in/)).toBeNull();
     expect(shell.openUrl).toHaveBeenCalledOnce();
     expect(shell.openUrl).toHaveBeenCalledWith(`https://toodo.dev/api/v1/account/open?host=${host}&native=1`);
     expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
@@ -120,7 +123,8 @@ describe("ServerAccess", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Sign in with your toodo.dev account" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Signing in with your toodo.dev account did not work: no browser");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your browser could not be opened. Try signing in again.");
+    expect(screen.getByText("no browser")).toBeInTheDocument();
     expect(screen.queryByText(/Finish signing in/)).toBeNull();
   });
 
@@ -135,6 +139,62 @@ describe("ServerAccess", () => {
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.queryByRole("button", { name: "Show a new command" })).toBeNull();
     expect(started(server)).toEqual([]);
+  });
+
+  it("says it is connecting, and claims no linked account, until a relay host answers", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    let answer: (response: Response) => void = () => {};
+    const server = fakeServer("waiting");
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) =>
+      path === "/api/sign-in/account" ? new Promise<Response>((resolve) => { answer = resolve; }) : server(path, init)));
+    renderAccess();
+
+    expect(screen.getByText("Connecting to the server...")).toHaveAttribute("role", "status");
+    expect(screen.queryByText(/linked to a toodo.dev account/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use a different server" })).toBeInTheDocument();
+
+    await act(async () => answer(reply(404, "not found")));
+
+    expect(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
+    expect(screen.getByText(/signs this browser in/)).toBeInTheDocument();
+    expect(screen.queryByText("Connecting to the server...")).toBeNull();
+  });
+
+  it("says a relay host did not answer, offers another server, and asks it again once the server answers", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    localStorage.setItem("toodo-relay-host", relay.host);
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...location, reload });
+    const server = fakeServer("waiting");
+    let reachable = false;
+    vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
+      if (!reachable) throw new TypeError("could not reach the host through the relay: no session within 15 s");
+      return server(path, init);
+    }));
+    renderAccess();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This server did not answer. It may be offline, or the link may be wrong.");
+    expect(alert).not.toHaveTextContent("TypeError");
+    const raw = screen.getByText("could not reach the host through the relay: no session within 15 s");
+    expect(raw.closest("details")).not.toBeNull();
+    expect(raw.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("Error details").tagName).toBe("SUMMARY");
+    expect(screen.queryByRole("button", { name: "Retry now" })).toBeNull();
+    expect(screen.queryByText(/linked to a toodo.dev account/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use a different server" }));
+    expect(localStorage.getItem("toodo-relay-host")).toBeNull();
+    expect(reload).toHaveBeenCalledOnce();
+
+    // The failed question marked the server unreachable, so the offline banner's retry brings it back.
+    await waitFor(() => expect(reachability()).toBe("unreachable"));
+    reachable = true;
+    act(() => retryNow());
+    expect(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
+    expect(reachability()).toBe("reachable");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("falls back to the command when the toodo.dev sign-in fails", async () => {
@@ -359,7 +419,8 @@ describe("ServerAccess opened from a toodo.dev sign-in", () => {
     return vi.fn(async (path: string, init: RequestInit = {}) =>
       path === "/api/sign-in/account" ? reply(201, { token: deviceToken }) : commands(path, init));
   }
-  const traded = (server: ReturnType<typeof accountServer>) => server.mock.calls.filter(([path]) => path === "/api/sign-in/account");
+  const traded = (server: ReturnType<typeof accountServer>) =>
+    server.mock.calls.filter(([path, init]) => path === "/api/sign-in/account" && init?.method === "POST");
 
   beforeEach(() => {
     localStorage.clear();

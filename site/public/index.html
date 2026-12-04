@@ -12,6 +12,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
+  <!-- Without JS the session check never runs, so the visitor links must not stay hidden. -->
+  <noscript><style>.account-nav[aria-busy="true"] { visibility: visible; }</style></noscript>
   <script>document.documentElement.classList.add("js")</script>
   <script type="module" src="/account-nav.js"></script>
   <meta property="og:type" content="website">
@@ -55,7 +57,7 @@
       <div class="nav-actions">
         <a class="btn btn--ghost btn--sm btn--icon" href="https://github.com/Dubusoft/toodo" aria-label="Toodo on GitHub"><svg class="icon"><use href="#icon-github"/></svg><span class="nav-gh-label">GitHub</span></a>
         <a class="btn btn--quiet btn--sm nav-install" href="#install">Install</a>
-        <div class="account-nav" id="account-nav">
+        <div class="account-nav" id="account-nav" aria-busy="true">
           <a class="btn btn--ghost btn--sm" href="/account/?mode=signin">Sign in</a>
           <a class="btn btn--primary btn--sm" href="/account/?mode=signup">Sign up</a>
         </div>
