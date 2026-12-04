@@ -64,7 +64,13 @@ function LaneLink({ label, url }: { label: string; url: string }) {
     openUrl(url).catch((error: unknown) => console.error(`Failed to open ${url}`, error));
   };
   return (
-    <a href={url} onClick={open} onAuxClick={open} className="text-primary underline underline-offset-2 hover:no-underline">
+    // On a phone the link's hit area reaches past its text to a fingertip's size, without moving the text.
+    <a
+      href={url}
+      onClick={open}
+      onAuxClick={open}
+      className="relative text-primary underline underline-offset-2 hover:no-underline max-md:before:absolute max-md:before:-inset-x-4 max-md:before:-inset-y-3"
+    >
       {label}
     </a>
   );
@@ -74,7 +80,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 gap-2">
       <dt className="w-20 shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 flex-1 break-words-keep">{children}</dd>
+      <dd className="min-w-0 flex-1 break-words-keep text-pretty">{children}</dd>
     </div>
   );
 }
@@ -284,7 +290,12 @@ export function LaneView({
       <dl className="flex flex-col gap-1 text-xs">
         <Fact label={t.machine}>
           {machineName(lane.machine, machine)}
-          {machine && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" />}
+          {machine && (
+            <>
+              <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" tooltip={false} />
+              <span className="ml-1 text-muted-foreground">{m.app.machines.states[machine.state]}</span>
+            </>
+          )}
         </Fact>
         {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>

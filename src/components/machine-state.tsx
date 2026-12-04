@@ -51,18 +51,34 @@ const machineIcons: Record<MachineState, LucideIcon> = {
  * A runner's connection state as a small icon: the state's name is its accessible name and
  * shows in a tooltip on hover or tap.
  */
-export function MachineStateIcon({ state, label, className }: { state: MachineState; label: string; className?: string }) {
+export function MachineStateIcon({
+  state,
+  label,
+  className,
+  tooltip = true,
+}: {
+  state: MachineState;
+  label: string;
+  className?: string;
+  /** Off for an icon inside a button, or one shown beside the state's name as text. */
+  tooltip?: boolean;
+}) {
   const Icon = machineIcons[state];
-  return (
+  const icon = (
+    <span
+      role="img"
+      aria-label={label}
+      data-machine-state={state}
+      className={cn("inline-flex size-5 shrink-0 items-center justify-center", toneText[machineTones[state]], className)}
+    >
+      <Icon aria-hidden className="size-3.5" />
+    </span>
+  );
+  return tooltip ? (
     <Tooltip content={label} touchTrigger="tap" hasHoverIndication={false}>
-      <span
-        role="img"
-        aria-label={label}
-        data-machine-state={state}
-        className={cn("inline-flex size-5 shrink-0 items-center justify-center", toneText[machineTones[state]], className)}
-      >
-        <Icon aria-hidden className="size-3.5" />
-      </span>
+      {icon}
     </Tooltip>
+  ) : (
+    icon
   );
 }

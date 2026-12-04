@@ -120,7 +120,9 @@ import {
   useUpdateChatThread,
 } from "@/lib/queries";
 import { awaitsAnswer, awaitsSupervisor, hasPullRequest, taskChats, waitingThreads, type TaskChat, type TaskChats } from "@/lib/task-chats";
-import { fill, useI18n, useMessages, type Locale } from "@/lib/i18n";
+import { fill, useI18n, useMessages } from "@/lib/i18n";
+import { plainMarkdown } from "@/lib/markdown-text";
+import { formatFull, formatMessageTime } from "@/lib/timeline";
 import { en, type Messages } from "@/locales/en";
 import { cn } from "@/lib/utils";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -250,16 +252,11 @@ export function receipt(message: ChatMessage, m: Messages = en): { status: ChatM
   return { status, note: message.overdue ? m.chat.waitingForAnswer : null };
 }
 
-function fullMessageTime(date: Date, locale: Locale): string {
-  return date.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
-}
-
 function Time({ at }: { at: Timestamp }) {
   const { locale } = useI18n();
-  const date = new Date(at * 1000);
   return (
-    <time dateTime={date.toISOString()} title={fullMessageTime(date, locale)}>
-      {date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}
+    <time dateTime={new Date(at * 1000).toISOString()} title={formatFull(at, locale)}>
+      {formatMessageTime(at, locale)}
     </time>
   );
 }
@@ -468,12 +465,17 @@ function Actions({ message }: { message: ChatMessage }) {
   const chosen = message.chosen?.key ?? null;
   return (
     <div className="mt-2 flex flex-col gap-1">
-      <div role="group" aria-label={m.chat.choices} className="flex flex-wrap gap-1.5">
+      <div role="group" aria-label={m.chat.choices} className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
         {message.actions.map((action) => (
           <Button
             key={action.key}
             size="sm"
             label={action.label}
+            // Labels wrap rather than cut, so every choice reads in full before it is made; the chosen one stays at full strength.
+            className={cn(
+              "h-auto min-h-6 py-1 text-left break-words-keep pointer-coarse:min-h-11 [&_*]:whitespace-normal",
+              chosen === action.key && "opacity-100",
+            )}
             variant={
               chosen === action.key
                 ? "primary"
@@ -487,14 +489,15 @@ function Actions({ message }: { message: ChatMessage }) {
             }
             aria-pressed={chosen === action.key}
             isDisabled={chosen !== null || choose.isPending}
+            isLoading={choose.isPending && choose.variables?.key === action.key}
             changesData
             onClick={() => choose.mutate({ messageId: message.id, key: action.key, clientId: randomId() })}
           />
         ))}
       </div>
       {choose.isError && (
-        <p role="alert" className="text-xs text-destructive">
-          {choose.error.message}
+        <p role="alert" className="text-xs break-words-keep text-destructive">
+          {m.chat.chooseFailed(choose.error.message)}
         </p>
       )}
     </div>
@@ -547,7 +550,10 @@ const ConversationMessage = memo(function ConversationMessage({
     case "system":
       return (
         <ChatSystemMessage>
-          <PlainTaskText text={message.body} onShowTask={onShowTask} />
+          {/* One item in Astryx's flex box, so a task link wraps with its sentence. */}
+          <span className="text-center break-words-keep">
+            <PlainTaskText text={message.body} onShowTask={onShowTask} />
+          </span>
         </ChatSystemMessage>
       );
     case "agent":
@@ -590,7 +596,7 @@ const ConversationMessage = memo(function ConversationMessage({
                   {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
                 </span>
               ) : message.body === "" || photosAlone(message) ? null : (
-                <span className="whitespace-pre-wrap break-words-keep">
+                <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
                   <PlainTaskText text={message.body} onShowTask={onShowTask} />
                 </span>
               )
@@ -1080,9 +1086,7 @@ export function Conversation({
           </div>
         )}
         {chat.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {m.chat.loadFailed(chat.error.message)}
-          </p>
+          <LoadFailed message={m.chat.loadFailed(chat.error.message)} onRetry={() => void chat.refetch()} />
         ) : messages.length === 0 && outgoing.length === 0 && !dots ? (
           <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">
             {chat.isPending ? (
@@ -1324,10 +1328,21 @@ function NameForm({
   );
 }
 
+/** Why something could not be loaded, with a button that loads it again. */
+function LoadFailed({ message, onRetry, className }: { message: string; onRetry: () => void; className?: string }) {
+  const m = useMessages();
+  return (
+    <div role="alert" className={cn("flex flex-col items-start gap-2 text-sm text-destructive", className)}>
+      <p className="break-words-keep text-destructive">{message}</p>
+      <Button variant="secondary" size="sm" label={m.common.retry} onClick={onRetry} />
+    </div>
+  );
+}
+
 function UnreadBadge({ count }: { count: number }) {
   if (count === 0) return null;
   return (
-    <span className="ml-auto flex min-w-5 shrink-0 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold text-white">
+    <span className="ml-auto flex min-w-5 shrink-0 items-center justify-center rounded-full bg-destructive-fill px-1 text-xs font-semibold text-destructive-fill-foreground">
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -1378,7 +1393,7 @@ export function ThreadStatusBadge({ status }: { status: ChatThreadStatus }) {
  */
 function placeItem(selected: boolean, { waiting = false, unread = false }: { waiting?: boolean; unread?: boolean } = {}) {
   return cn(
-    "relative flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted",
+    "relative flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11",
     waiting && "bg-amber-50 ring-1 ring-amber-300 ring-inset dark:bg-amber-950/60 dark:ring-amber-700",
     selected &&
       "bg-primary/10 hover:bg-primary/15 dark:bg-primary/15 dark:hover:bg-primary/20 before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-primary",
@@ -1390,8 +1405,9 @@ function placeItem(selected: boolean, { waiting = false, unread = false }: { wai
  * A listed place's button. While its `data-place-title` text is cut, a hover or keyboard focus
  * shows the full `title` in the app's tooltip. The tooltip mounts only then and unmounts as it
  * closes, so a long list mounts no tooltips up front. It opens beside the item (to its end, over
- * the conversation, or its start when there is no room there) rather than above it, so it never covers the item above
- * and a pointer moving up or down the list reaches the next item instead of the tooltip.
+ * the conversation) rather than above it, so it never covers the item above and a pointer moving up
+ * or down the list reaches the next item instead of the tooltip. When the item spans the chat, as in
+ * a one-column chat, there is no room beside it, so it opens below.
  */
 function PlaceButton({
   title,
@@ -1410,14 +1426,16 @@ function PlaceButton({
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const pending = useRef<number | undefined>(undefined);
-  const [tip, setTip] = useState(false);
+  const [tip, setTip] = useState<"end" | "below" | null>(null);
   const forget = () => window.clearTimeout(pending.current);
   // Waits as long as the tooltip's own hover delay, so a pointer passing over the list shows nothing.
   const want = (delay: number) => {
-    const shown = ref.current?.querySelector("[data-place-title]");
-    if (shown == null || shown.scrollWidth <= shown.clientWidth) return;
+    const row = ref.current;
+    const shown = row?.querySelector("[data-place-title]");
+    if (row == null || shown == null || shown.scrollWidth <= shown.clientWidth) return;
+    const room = (row.closest("[data-chat]")?.getBoundingClientRect().right ?? window.innerWidth) - row.getBoundingClientRect().right;
     forget();
-    pending.current = window.setTimeout(() => setTip(true), delay);
+    pending.current = window.setTimeout(() => setTip(room >= 240 ? "end" : "below"), delay);
   };
   useEffect(() => forget, []);
   return (
@@ -1438,8 +1456,8 @@ function PlaceButton({
       >
         {children}
       </button>
-      {tip && (
-        <Tooltip anchorRef={ref} content={title} placement="end" isDefaultOpen onOpenChange={(open) => setTip(open)} />
+      {tip !== null && (
+        <Tooltip anchorRef={ref} content={title} placement={tip} isDefaultOpen onOpenChange={(open) => !open && setTip(null)} />
       )}
     </>
   );
@@ -1512,7 +1530,7 @@ function SectionHeading({
   const m = useMessages();
   const markRead = useMarkChatPlacesRead();
   return (
-    <div className="flex min-h-7 items-stretch gap-1 px-2 pb-1">
+    <div className="flex min-h-7 items-stretch gap-1 px-2 pb-1 pointer-coarse:min-h-11 pointer-coarse:pb-0">
       <h3 className="flex min-w-0 flex-1 text-xs font-medium text-muted-foreground">
         <button
           type="button"
@@ -1525,7 +1543,7 @@ function SectionHeading({
           <span className="tabular-nums font-normal">{count}</span>
         </button>
       </h3>
-      <span className="ml-auto flex items-center gap-1">
+      <span className="ml-auto flex items-center gap-1 pointer-coarse:gap-5">
         {!open && <UnreadBadge count={unread.count} />}
         {unread.count > 0 && (
           <IconButton
@@ -1546,7 +1564,8 @@ function SectionHeading({
 
 /**
  * A group of listed tasks under a heading with their count, left out while it is empty unless
- * it is `kept`. Given `onToggle`, its heading opens and folds it.
+ * it is `kept`. Given `onToggle`, its heading opens and folds it. `threads` that follow no listed
+ * task go first, each opening itself.
  */
 function TaskGroup({
   label,
@@ -1555,7 +1574,10 @@ function TaskGroup({
   open = true,
   onToggle,
   chats,
+  threads = [],
+  nameOf,
   selection,
+  onSelect,
   onOpenTask,
 }: {
   label: string;
@@ -1564,29 +1586,36 @@ function TaskGroup({
   open?: boolean;
   onToggle?: () => void;
   chats: readonly TaskChat[];
+  threads?: readonly ChatThread[];
+  nameOf: (thread: ChatThread) => string;
   selection: Selection;
+  onSelect: (selection: Selection) => void;
   onOpenTask: (chat: TaskChat) => void;
 }) {
-  if (chats.length === 0 && !kept) return null;
+  const count = chats.length + threads.length;
+  if (count === 0 && !kept) return null;
   return (
     <div className="flex flex-col gap-0.5 pt-2">
       {onToggle === undefined ? (
         <h3 className="flex min-h-7 items-center gap-1 px-2 pb-1 text-xs font-medium text-muted-foreground">
           {icon}
           {label}
-          <span className="tabular-nums font-normal">{chats.length}</span>
+          <span className="tabular-nums font-normal">{count}</span>
         </h3>
       ) : (
         <SectionHeading
           label={label}
-          count={chats.length}
-          unread={threadsUnread(chats.map((chat) => chat.thread))}
+          count={count}
+          unread={threadsUnread([...threads, ...chats.map((chat) => chat.thread)])}
           open={open}
           onToggle={onToggle}
         />
       )}
       <Collapse open={open}>
         <ul aria-label={label} className={sectionItems}>
+          {threads.map((thread) => (
+            <ThreadPlace key={`thread-${thread.id}`} thread={thread} nameOf={nameOf} selection={selection} onSelect={onSelect} />
+          ))}
           {chats.map((chat) => (
             <TaskPlace
               key={chat.task.id}
@@ -1611,7 +1640,9 @@ function TaskGroup({
 function PlaceList({
   channels,
   tasks,
+  waitingAlone,
   past,
+  threadsNote,
   nameOf,
   selection,
   onSelect,
@@ -1619,7 +1650,11 @@ function PlaceList({
 }: {
   channels: readonly ChatChannel[];
   tasks: TaskChats;
+  /** Threads waiting on an answer that no task under Needs answer lists: those without a task, or whose task is finished. */
+  waitingAlone: readonly ChatThread[];
   past: readonly ChatThread[];
+  /** Shown in place of the task groups and past chats while the threads are not loaded: loading, or why they failed. */
+  threadsNote: ReactNode;
   nameOf: (thread: ChatThread) => string;
   selection: Selection;
   onSelect: (selection: Selection) => void;
@@ -1737,30 +1772,39 @@ function PlaceList({
       <span className="sr-only" aria-live="polite">
         {moved}
       </span>
-      <TaskGroup
-        label={m.chat.needsAnswer}
-        icon={<Flag aria-hidden className="size-3 text-warning" />}
-        chats={tasks.needsAnswer}
-        selection={selection}
-        onOpenTask={onOpenTask}
-      />
-      <TaskGroup
-        label={m.chat.inProgress}
-        kept
-        open={showInProgress}
-        onToggle={toggleInProgress}
-        chats={tasks.inProgress}
-        selection={selection}
-        onOpenTask={onOpenTask}
-      />
-      <PastChats
-        threads={past}
-        open={showPast}
-        onToggle={togglePast}
-        nameOf={nameOf}
-        selection={selection}
-        onSelect={onSelect}
-      />
+      {threadsNote ?? (
+        <>
+          <TaskGroup
+            label={m.chat.needsAnswer}
+            icon={<Flag aria-hidden className="size-3 text-warning" />}
+            chats={tasks.needsAnswer}
+            threads={waitingAlone}
+            nameOf={nameOf}
+            selection={selection}
+            onSelect={onSelect}
+            onOpenTask={onOpenTask}
+          />
+          <TaskGroup
+            label={m.chat.inProgress}
+            kept
+            open={showInProgress}
+            onToggle={toggleInProgress}
+            chats={tasks.inProgress}
+            nameOf={nameOf}
+            selection={selection}
+            onSelect={onSelect}
+            onOpenTask={onOpenTask}
+          />
+          <PastChats
+            threads={past}
+            open={showPast}
+            onToggle={togglePast}
+            nameOf={nameOf}
+            selection={selection}
+            onSelect={onSelect}
+          />
+        </>
+      )}
     </div>
   );
 }
@@ -1819,25 +1863,7 @@ function PastChats({
         ) : (
           <ul aria-label={m.chat.completed} className={sectionItems}>
             {listed.map((thread) => (
-              <li key={thread.id}>
-                <PlaceButton
-                  title={nameOf(thread)}
-                  className={placeItem(selection.thread === thread.id, { unread: threadUnread(thread) > 0 })}
-                  current={selection.thread === thread.id}
-                  onClick={() => onSelect({ channel: thread.channelId, thread: thread.id })}
-                >
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span data-place-title className="min-w-0 truncate">
-                      {nameOf(thread)}
-                    </span>
-                    {thread.lastMessage !== null && (
-                      <span className="truncate text-xs font-normal text-muted-foreground">{thread.lastMessage}</span>
-                    )}
-                  </span>
-                  <ThreadStatusBadge status={thread.status} />
-                  <PlaceMarks thread={thread} />
-                </PlaceButton>
-              </li>
+              <ThreadPlace key={thread.id} thread={thread} nameOf={nameOf} selection={selection} onSelect={onSelect} />
             ))}
           </ul>
         )}
@@ -1847,16 +1873,52 @@ function PastChats({
   );
 }
 
+/** A listed thread: its name and latest message, then its status and what it waits on. */
+function ThreadPlace({
+  thread,
+  nameOf,
+  selection,
+  onSelect,
+}: {
+  thread: ChatThread;
+  nameOf: (thread: ChatThread) => string;
+  selection: Selection;
+  onSelect: (selection: Selection) => void;
+}) {
+  const selected = selection.thread === thread.id;
+  return (
+    <li>
+      <PlaceButton
+        title={nameOf(thread)}
+        className={placeItem(selected, { waiting: awaitsAnswer(thread), unread: threadUnread(thread) > 0 })}
+        current={selected}
+        onClick={() => onSelect({ channel: thread.channelId, thread: thread.id })}
+      >
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span data-place-title className="min-w-0 truncate">
+            {nameOf(thread)}
+          </span>
+          {thread.lastMessage !== null && (
+            <span className="truncate text-xs font-normal text-muted-foreground">{thread.lastMessage}</span>
+          )}
+        </span>
+        <ThreadStatusBadge status={thread.status} />
+        <PlaceMarks thread={thread} />
+      </PlaceButton>
+    </li>
+  );
+}
+
 /**
  * The threads whose conversation is over: closed ones, those of finished tasks, and
  * those that follow no task (opened by hand before threads followed tasks, or unlinked from
- * theirs), the latest active first.
+ * theirs), the latest active first. A thread waiting on an answer is never over: Needs answer lists it.
  */
 export function pastThreads(threads: readonly ChatThread[], tasks: readonly Task[]): ChatThread[] {
   const done = new Set(tasks.filter((task) => task.status === "done").map((task) => task.id));
   const activity = (thread: ChatThread) => thread.lastMessageAt ?? thread.closedAt ?? thread.createdAt;
   return threads
-    .filter((thread) => thread.status !== "open" || thread.taskId === null || done.has(thread.taskId))
+    .filter((thread) => !awaitsAnswer(thread) && (thread.status !== "open" || thread.taskId === null || done.has(thread.taskId)))
     .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }
 
@@ -2076,9 +2138,9 @@ function PlaceHeader({
   }
   const taskId = thread?.taskId ?? null;
   return (
-    <div className="relative flex h-11 shrink-0 items-center gap-1 border-b px-2">
+    <div className="relative flex h-11 shrink-0 items-center gap-1 border-b px-2 pointer-coarse:gap-5">
       {/* Narrow, back to the list carries the count of decisions waiting elsewhere; beside the list, the count opens the longest waiting one. */}
-      <span className={cn("relative @2xl:hidden", waiting.length > 0 && "mr-2.5")}>
+      <span className={cn("relative flex @2xl:hidden", waiting.length > 0 && "mr-2.5")}>
         <IconButton
           variant="ghost"
           size="sm"
@@ -2090,7 +2152,7 @@ function PlaceHeader({
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute -right-3 -top-2 flex h-4 items-center gap-0.5 rounded-full border border-background px-1 text-[10px] font-bold shadow",
+              "pointer-events-none absolute -right-3 -top-1 flex h-4 items-center gap-0.5 rounded-full border border-background px-1 text-[10px] font-bold shadow",
               decisionFill,
             )}
           >
@@ -2117,21 +2179,28 @@ function PlaceHeader({
       {/* Where the thread is takes at most part of the row, so a long name leaves its task link in reach. */}
       <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
-          <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : `#${channel?.name ?? ""}`}</span>
+          <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : channel === undefined ? null : `#${channel.name}`}</span>
           {thread !== undefined && <ThreadStatusBadge status={thread.status} />}
         </h3>
         {thread !== undefined && channel !== undefined && (
-          <p className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
-            {taskId === null
-              ? m.chat.inChannel(channel.name)
-              : fill(m.chat.inChannelWithTask, {
-                  channel: m.chat.inChannel(channel.name),
-                  task: (
-                    <button type="button" className="underline" onClick={() => onShowTask(taskId)}>
-                      {m.chat.taskLink(taskId)}
-                    </button>
-                  ),
-                })}
+          // Only the channel's name is cut, so the task link stays whole; its hit area reaches the header's height.
+          <p className="flex max-w-[45%] shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+            {taskId === null ? (
+              <span className="min-w-0 truncate">{m.chat.inChannel(channel.name)}</span>
+            ) : (
+              fill(m.chat.inChannelWithTask, {
+                channel: <span className="min-w-0 truncate">{m.chat.inChannel(channel.name)}</span>,
+                task: (
+                  <button
+                    type="button"
+                    className="relative shrink-0 underline before:absolute before:-inset-x-1 before:-inset-y-3.5"
+                    onClick={() => onShowTask(taskId)}
+                  >
+                    {m.chat.taskLink(taskId)}
+                  </button>
+                ),
+              })
+            )}
           </p>
         )}
       </div>
@@ -2207,9 +2276,9 @@ export function ChatSearch({
                         ` / ${threadLabel(hit.message.threadId, hit.threadTitle)}`}
                     </span>
                     <span aria-hidden>·</span>
-                    <span className="shrink-0">{fullMessageTime(new Date(hit.message.at * 1000), locale)}</span>
+                    <span className="shrink-0">{formatFull(hit.message.at, locale)}</span>
                   </span>
-                  <span className="line-clamp-2 whitespace-pre-wrap break-words-keep text-sm">{hit.message.body}</span>
+                  <span className="line-clamp-2 whitespace-pre-wrap break-words-keep text-sm">{plainMarkdown(hit.message.body)}</span>
                 </button>
               </li>
             ))}
@@ -2265,6 +2334,8 @@ function ChatPanel({
   const listed = taskChats(tasks.data ?? [], allThreads.data ?? [], Date.now() / 1000);
   const past = pastThreads(allThreads.data ?? [], tasks.data ?? []);
   const waiting = waitingThreads(allThreads.data ?? []);
+  const listedWaiting = new Set(listed.needsAnswer.map((chat) => chat.thread?.id));
+  const waitingAlone = waiting.filter((candidate) => !listedWaiting.has(candidate.id));
   // A narrow panel shows either the channels or one conversation.
   const [listShown, setListShown] = useState(target !== null && "list" in target);
   // On a phone back steps out as in a messenger: from a conversation to the list, then out of the chat.
@@ -2443,7 +2514,7 @@ function ChatPanel({
       {/* Each column heads itself, so the list and a conversation share one header row. */}
       <div className="@container flex min-h-0 flex-1">
         <div className={cn("flex w-full shrink-0 flex-col @2xl:w-64 @2xl:border-r", !listShown && "@max-2xl:hidden")}>
-          <header className="flex h-11 shrink-0 items-center gap-1 border-b pl-3 pr-2">
+          <header className="flex h-11 shrink-0 items-center gap-1 border-b pl-3 pr-2 pointer-coarse:gap-5">
             <h2 className="text-sm font-semibold">{m.chat.title}</h2>
             <IconButton
               variant="ghost"
@@ -2462,14 +2533,24 @@ function ChatPanel({
           </header>
           <nav aria-label={m.chat.chatChannels} className="min-h-0 flex-1 overflow-y-auto">
             {channels.isError ? (
-              <p role="alert" className="p-3 text-sm text-destructive">
-                {m.chat.channelsFailed(channels.error.message)}
-              </p>
+              <LoadFailed className="p-3" message={m.chat.channelsFailed(channels.error.message)} onRetry={() => void channels.refetch()} />
             ) : (
               <PlaceList
                 channels={channelList}
                 tasks={listed}
+                waitingAlone={waitingAlone}
                 past={past}
+                threadsNote={
+                  allThreads.data !== undefined ? null : allThreads.isError ? (
+                    <LoadFailed
+                      className="p-3"
+                      message={m.chat.loadFailed(allThreads.error.message)}
+                      onRetry={() => void allThreads.refetch()}
+                    />
+                  ) : (
+                    <p className="p-3 text-sm text-muted-foreground">{m.chat.loading}</p>
+                  )
+                }
                 nameOf={(candidate) => threadName(candidate, taskList)}
                 selection={selection}
                 onSelect={select}
@@ -2638,7 +2719,7 @@ export function Chat({
         {unread > 0 && (
           <span
             aria-hidden
-            className="pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold text-white"
+            className="pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-destructive-fill px-1 text-xs font-semibold text-destructive-fill-foreground"
           >
             {unread > 99 ? "99+" : unread}
           </span>

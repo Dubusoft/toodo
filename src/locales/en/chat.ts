@@ -24,6 +24,7 @@ export const chat = {
   typing: "Typing",
   agentWriting: (name: string) => `${name} is writing`,
   chose: "Chose {choice}",
+  chooseFailed: (error: string) => `Your choice was not sent: ${error}`,
   messagesIn: (name: string) => `Messages in ${name}`,
   earlierMessages: "Show earlier messages",
   loadFailed: (error: string) => `The chat could not be loaded: ${error}`,

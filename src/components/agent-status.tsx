@@ -5,7 +5,7 @@ import { DecisionFlag, decisionFill } from "@/components/chat-panel";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
-import { useNow } from "@/components/supervisor-status-panel";
+import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
 import { toneBadges } from "@/components/task-common";
 import { EmptyState, TaskDetails, taskContext } from "@/components/task-list";
 import type { ChatThread, Task, TaskId } from "@/lib/bindings";
@@ -121,7 +121,13 @@ function LaneCard({
         </span>
         <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           <span className="truncate">{[workspace, machineName(lane.machine, machine)].filter((part) => part !== null).join(" · ")}</span>
-          {unreachable(machine) && <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} />}
+          {/* The state's name is text, never cut with the names before it: a tooltip inside the card's button would open the task too. */}
+          {unreachable(machine) && (
+            <>
+              <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} tooltip={false} />
+              <span aria-hidden className="shrink-0">{m.app.machines.states[machine.state]}</span>
+            </>
+          )}
         </span>
         <span className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground">
           <span className="line-clamp-2 min-w-0 flex-1 break-words-keep">{report ?? t.noReport}</span>
@@ -210,6 +216,11 @@ export function AgentStatus({
           {error !== null && (
             <p role="alert" className="text-sm text-destructive break-words-keep">
               {t.streamFailed(error)}
+            </p>
+          )}
+          {snapshot !== null && now - snapshot.at > STALE_AFTER_MS && (
+            <p role="status" className="text-sm text-destructive break-words-keep md:hidden">
+              {m.app.machines.stale}
             </p>
           )}
           {lanes === null ? (
