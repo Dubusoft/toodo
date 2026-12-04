@@ -34,10 +34,12 @@ function OfflineBanner({ retrying }: { retrying: boolean }) {
   // Only a reload signs in to the proxy again, so waiting for an answer would never end.
   const signIn = navigator.onLine && signInExpired();
   const loadedAt = useQueryClient().getQueryState(queryKeys.tasks)?.dataUpdatedAt;
+  // From `md` up the sidebar stays beside the main column, so the banner centres over that column, clear of the
+  // account row at the sidebar's foot; on a phone it spans the screen and the drawer makes room for it (`App.tsx`).
   return (
     <div
       role="alert"
-      className="fixed inset-x-2 bottom-2 z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-500 bg-amber-100 p-3 text-sm text-amber-950 shadow-md dark:bg-amber-950 dark:text-amber-100"
+      className="fixed inset-x-2 bottom-2 z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-500 bg-amber-100 p-3 text-sm text-amber-950 shadow-md md:left-[calc(var(--sidebar-width)+0.5rem)] dark:bg-amber-950 dark:text-amber-100"
     >
       <WifiOff aria-hidden className="size-4 shrink-0" />
       <div className="break-words-keep min-w-0 flex-1">
@@ -51,11 +53,12 @@ function OfflineBanner({ retrying }: { retrying: boolean }) {
         </p>
       </div>
       {signIn ? (
-        <Button size="sm" variant="secondary" label={m.app.reload} onClick={() => location.reload()} />
+        <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.app.reload} onClick={() => location.reload()} />
       ) : (
         <Button
           size="sm"
           variant="secondary"
+          className="max-md:min-h-11"
           label={retrying ? copy.trying : m.app.retryNow}
           isDisabled={retrying}
           onClick={retryNow}
