@@ -19,6 +19,8 @@ let setupCheck = null;
 const query = new URLSearchParams(location.search);
 const refusal = refusals[query.get("error")] ?? "";
 if (query.has("error")) history.replaceState(null, "", location.pathname + (validCode ? `?code=${deviceCode}` : ""));
+/** What the page says again once a new install command is ready: the refusal it opened with, or a server's disconnect. */
+let standing = { message: refusal, error: Boolean(refusal) };
 let account = null;
 let providers = [];
 /**
@@ -118,10 +120,11 @@ function machineItem(machine) {
       + "Then install or connect the server you want to use.")) return;
     void run(async () => {
       await api(`/account/machines/${machine.id}`, "DELETE");
+      if (machine.primary) {
+        standing = { message: `${machine.name} was disconnected. Its tasks and data stay on that machine. Install or connect your new server above.`, error: false };
+      }
       await load();
-      notice(machine.primary
-        ? `${machine.name} was disconnected. Its tasks and data stay on that machine. Install or connect your new server below.`
-        : `${machine.name} was signed out of this account.`);
+      notice(machine.primary ? standing.message : `${machine.name} was signed out of this account.`);
     });
   });
   actions.append(remove);
@@ -195,7 +198,7 @@ async function newLink() {
   // `irm | iex` passes no parameters, so the Windows command runs install.ps1 as a script block to hand it the code.
   element("install-command-windows").textContent = `& ([scriptblock]::Create((irm ${location.origin}/install.ps1))) -Link ${link.linkCode}`;
   element("install-expiry").textContent = `The command works once, until ${new Date(link.expiresAt * 1000).toLocaleTimeString(document.documentElement.lang, { hour: "numeric", minute: "2-digit" })}.`;
-  notice(refusal, Boolean(refusal));
+  notice(standing.message, standing.error);
 }
 
 // Reads the account again while the command is shown, so the page notices the server being connected.
