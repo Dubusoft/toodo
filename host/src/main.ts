@@ -181,10 +181,6 @@ export const parseRelay = (value: string | undefined): string | "off" => {
   return url.origin;
 };
 
-/** `TOODO_LANE_CONTROL_DEVICES`: comma-separated full device ids that may control manual lanes over a relayed connection; unset or empty is none. */
-export const parseLaneControlDevices = (value: string | undefined): string[] =>
-  (value ?? "").split(",").map((id) => id.trim()).filter((id) => id !== "");
-
 /** Runs the host until SIGTERM or SIGINT: `bun host/src/main.ts` in a checkout, `toodo serve` in a release. */
 export const runHost = async (): Promise<void> => {
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -231,7 +227,6 @@ export const runHost = async (): Promise<void> => {
           terminal: (request) => supervisor?.terminal(request) ?? Promise.reject(new Error("the supervisor has not started")),
           onOutput: (listener) => supervisor?.onTerminalOutput(listener) ?? (() => {}),
         },
-        laneControlDevices: parseLaneControlDevices(process.env.TOODO_LANE_CONTROL_DEVICES),
       }),
       doriConfig: await loadDoriConfigStore(),
       doriSecrets: await loadDoriSecretStore(),

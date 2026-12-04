@@ -149,8 +149,6 @@ export type CoreOptions = {
   readonly schedules?: ScheduleBridge;
   readonly machines?: MachineBridge;
   readonly lanes?: LaneBridge;
-  /** Full device ids allowed to start and control manual lanes over a relayed connection; default none. */
-  readonly laneControlDevices?: readonly string[];
   readonly doriConfig?: DoriConfigStore;
   readonly doriSecrets?: DoriSecretStore;
   readonly remote?: RemoteBridge;
@@ -215,7 +213,6 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.lanes ? { lanes: options.lanes } : {}),
-    ...(options.laneControlDevices ? { laneControlDevices: options.laneControlDevices } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: {

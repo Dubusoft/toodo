@@ -8,8 +8,8 @@
 // core runs no lane and no terminal itself: the host hands each request to the supervisor Worker (`LaneBridge`), which
 // checks the lane is a web-manual one before a writer attaches, and that it has an hc pane before a watcher does.
 //
-// Only the owner writes: the shared web token or an active full device, from this machine, or over the relay for a
-// full device the host allows (`laneControlDevices`); read-only devices are refused on every writer route, the stream
+// Only the owner writes: the shared web token from this machine, or an active full device from any connection
+// (relayed included); read-only devices are refused on every writer route, the stream
 // included. Anyone who may read lane screens may watch: the shared web token or any active device, read-only or
 // relayed included, with no linked task required. Nothing here logs a body, terminal bytes, a ticket, or the
 // environment; an audit line holds the caller, lease, lane, mode, time, decision and byte counts.
@@ -216,17 +216,15 @@ const event = (sent: LaneTerminalEvent): Uint8Array => encoder.encode(`event: ${
 export class LaneRoutes {
   readonly #services: Services;
   readonly #bridge: LaneBridge | null;
-  readonly #controlDevices: ReadonlySet<string>;
   readonly #now: () => number;
   /** Tasks with a manual start in flight. */
   readonly #starting = new Set<number>();
   readonly #tickets = new Map<string, Ticket>();
   readonly #leases = new Map<string, Lease>();
 
-  constructor(services: Services, bridge: LaneBridge | null, controlDevices: readonly string[], now: () => number = Date.now) {
+  constructor(services: Services, bridge: LaneBridge | null, now: () => number = Date.now) {
     this.#services = services;
     this.#bridge = bridge;
-    this.#controlDevices = new Set(controlDevices);
     this.#now = now;
     // A task change can end a lane's link at once: a finished or paused task closes its terminal.
     services.onChange(() => {
@@ -245,11 +243,11 @@ export class LaneRoutes {
       }
     }
     if (reach.local) return null;
-    if (caller.kind === "device" && reach.relayed && this.#controlDevices.has(String(caller.id))) return null;
+    if (caller.kind === "device") return null;
     return {
       status: 403,
       reason: "revoked",
-      message: "manual lanes are started and controlled from this machine only, or over the relay from a full device the host allows (TOODO_LANE_CONTROL_DEVICES)",
+      message: "manual lanes are started and controlled from this machine, or from a signed-in full device",
     };
   }
 
