@@ -108,7 +108,11 @@ grant as a page opened with the link would. Other links are ignored.
 ### Account Sign-in
 
 On Windows, macOS, and Linux, an app that knows no host yet opens on **Sign in with your
-toodo.dev account**, with the relay link or host ID field as the other way in. A toodo.dev
+toodo.dev account**, with a folded **Connect with a server link instead** toggle below it as the
+other way in. The toggle is closed by default; it opens the **Server link or host ID** field, which
+is only needed for a server that is not linked to the toodo.dev account, with where to get the
+value (on that server, Settings > Devices & sign-in > Remote access: copy the relay link or scan
+its QR code; the 26-character host ID works too). A toodo.dev
 account has one server, and the sign-in opens it directly. When the account's server is linked
 but not online (`toodo://open#error=machine&server=offline`), the app stays on the sign-in and
 says to check that Toodo runs there, or to disconnect it on toodo.dev first to use another
@@ -129,7 +133,7 @@ server; it offers no install. Only when toodo.dev answers that the account has n
     release, pinned to it with `--version`), finish its first-run setup in a browser with **Link to your
     toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
     then choose **Connect to the server** to go on as below.
-- **2. Connect to a server** goes back to the sign-in and the relay link or host ID field.
+- **2. Connect to a server** goes back to the sign-in, with the folded server link toggle below it.
 
 Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
 the card.
