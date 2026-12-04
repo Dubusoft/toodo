@@ -169,7 +169,7 @@ test("a local runner-config.json with reposRoot/worktreeRoot layers them and add
 });
 
 /** A local RunnerLanes over the scripted hc world, with the sandboxed profile and a web-manual start body for it. */
-const manualSetup = () => {
+const manualSetup = (psArgs?: string) => {
   const home = scratch();
   const repo = join(home, "repo");
   mkdirSync(repo, { recursive: true });
@@ -184,6 +184,7 @@ const manualSetup = () => {
     run: async (argv) => {
       calls.push([...argv]);
       if (argv[0] === "lane-sandbox") return { code: 0, out: "DORI_LANE_FILES=1\n", err: "" } as Ran;
+      if (argv[0] === "ps" && psArgs !== undefined) return { code: 0, out: `${psArgs}\n`, err: "" } as Ran;
       return hcAnswer(world, argv) ?? ({ code: 0, out: "", err: "" } as Ran);
     },
   });
@@ -209,6 +210,16 @@ test("a web-manual lane.start leaves out the prompt, checks the secret env loade
   ]);
   expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 1, sandbox: true });
   expect(t.lanes.records()["wm-1"]).not.toHaveProperty("keywords");
+});
+
+test("a web-manual start with no hc foreground entry is proven from the OS process table: ps showing the agent is ok, a plain shell is not", async () => {
+  const agent = manualSetup("/Users/u/.omo/bin/omo --model m1");
+  agent.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  expect((await agent.lanes.start(agent.start)).result.startup).toEqual({ verdict: "ok", detail: "idle" });
+  expect(agent.calls).toContainEqual(["ps", "-o", "args=", "-p", "100"]);
+  const shell = manualSetup("-zsh");
+  shell.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  expect((await shell.lanes.start(shell.start)).result.startup).toMatchObject({ verdict: "unconfirmed", detail: expect.stringContaining("lane process was not proven") });
 });
 
 test("a web-manual start fails closed: unproven process, a working agent, unsandboxed or steered bodies, prompt-typing templates, and runners below proto 13", async () => {

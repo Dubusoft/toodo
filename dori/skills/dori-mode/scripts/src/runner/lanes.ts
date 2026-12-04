@@ -162,6 +162,8 @@ const launchOptions = (o: { [K in keyof LaunchOptions]?: LaunchOptions[K] | unde
   ...(o.heavySlots !== undefined ? { heavySlots: o.heavySlots } : {}), ...(o.heavyMaxLoad !== undefined ? { heavyMaxLoad: o.heavyMaxLoad } : {}),
   ...(o.grants?.length ? { grants: o.grants } : {}),
 });
+/** Whether any of `args` names (by basename) one of `programs`. */
+const runsProgram = (args: readonly string[], programs: ReadonlySet<string>): boolean => args.some((arg) => programs.has(basename(arg)));
 /** A login or plain shell as a process's program name: the shell a lane's terminal opens with, before the launch line `exec`s. */
 const SHELL_PROGRAM = /^-?(?:sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh)$/;
 /** The shell variable a web-manual launch line holds the secret env loader's output in, until it is evaluated. */
@@ -415,7 +417,7 @@ export class RunnerLanes {
     if (previous) rmSync(this.tokenFileOf(key, previous.gen), { force: true });
     this.deps.publish("lane.started", { key, pane, tab: "", session: "", ...(input.fileRun ? { fileRun: input.fileRun } : {}) });
     const startup = await (this.deps.startup?.(pane) ?? (input.webManual
-      ? startupPoll({ run: this.deps.run, clock: this.deps.clock }, pane, (run) => this.manualProcess(run, pane, key, argv), true)
+      ? startupPoll({ run: this.deps.run, clock: this.deps.clock }, pane, (run) => this.manualProcess(run, pane, key, argv, shellPid), true)
       : startupPoll(
         { run: this.deps.run, clock: this.deps.clock }, pane,
         !resumed && argv.includes(prompt) ? (run) => laneProcessAlive(run, pane, key) : undefined,
@@ -425,17 +427,24 @@ export class RunnerLanes {
   }
 
   /**
-   * Positive proof that a web-manual lane's own process runs in `pane`: the lane's agent process as `laneProcessAlive`
-   * finds it (its environment, where readable), or else the terminal's root process, the shell the launch line was typed
-   * into, now runs one of the programs of the launched `argv` (the wrapper, the agent): only the line's `exec` turns that
-   * shell into them. The agent's argv names no brief, so the argv match `laneProcessAlive` uses cannot see it.
+   * Positive proof that a web-manual lane's own process runs in `pane`, by the first of three proofs: the lane's agent
+   * process as `laneProcessAlive` finds it (its environment, where readable); hc's foreground entry for the terminal's
+   * root process (the shell the launch line was typed into) running one of the programs of the launched `argv` (the
+   * wrapper, the agent); or the OS process table (`ps`) showing the root process running one of them. Only the line's
+   * `exec` turns that shell into them. The agent's argv names no brief, so the argv match `laneProcessAlive` uses cannot
+   * see it, and hc omits the foreground entry of an idle agent after the exec (it reads the shell as sitting at a prompt),
+   * hence the `ps` proof; `shellPid` is the pid `runtime.open` reported, used when hc's process info names none.
    */
-  private async manualProcess(run: Runner, pane: string, key: string, argv: readonly string[]): Promise<boolean> {
+  private async manualProcess(run: Runner, pane: string, key: string, argv: readonly string[], shellPid?: number): Promise<boolean> {
     if (await laneProcessAlive(run, pane, key, this.deps.procs)) return true;
     const programs = new Set(argv.filter((arg) => !arg.startsWith("-")).slice(0, 3).map((arg) => basename(arg)).filter((name) => !SHELL_PROGRAM.test(name)));
     const info = infoOf(await sessionRuntime(run).processInfo(pane));
     const root = info?.shell_pid === undefined ? undefined : info.foreground_processes?.find((p) => p.pid === info.shell_pid);
-    return (root?.argv ?? []).some((arg) => programs.has(basename(arg)));
+    if (runsProgram(root?.argv ?? [], programs)) return true;
+    const pid = info?.shell_pid ?? shellPid;
+    if (pid === undefined) return false;
+    const ps = await run(["ps", "-o", "args=", "-p", String(pid)]);
+    return ps.code === 0 && runsProgram(ps.out.split(/\s+/), programs);
   }
 
   /**

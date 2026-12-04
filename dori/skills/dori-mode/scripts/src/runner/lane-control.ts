@@ -180,6 +180,7 @@ export const startupPoll = async (
   let error: string | undefined;
   let ready = 0;
   let sawWorking = false;
+  let probeError: string | undefined;
   for (let poll = 0; poll < STARTUP_POLLS && remaining() > RUN_KILL_GRACE_MS; poll++) {
     await deps.clock.sleep(Math.min(STARTUP_POLL_MS, remaining() - RUN_KILL_GRACE_MS));
     if (remaining() <= RUN_KILL_GRACE_MS) break;
@@ -193,7 +194,7 @@ export const startupPoll = async (
     }
     if (idle) {
       ready = status === "idle" ? ready + 1 : 0;
-      if (ready >= STARTUP_READY_READS && processAlive && await processAlive(run).catch(() => false)) return { verdict: "ok", detail: "idle" };
+      if (ready >= STARTUP_READY_READS && processAlive && await processAlive(run).catch((e: unknown) => { probeError = e instanceof Error ? e.message : String(e); return false; })) return { verdict: "ok", detail: "idle" };
       continue;
     }
     ready = status === "working" || status === "idle" ? ready + 1 : 0;
@@ -205,7 +206,7 @@ export const startupPoll = async (
   if (idle) {
     if (!screen && remaining() > RUN_KILL_GRACE_MS) screen = await readScreen(run, pane, STARTUP_SCREEN_LINES);
     const why = sawWorking ? "the agent was seen working, though it was given no prompt"
-      : ready >= STARTUP_READY_READS ? "the agent is idle but its lane process was not proven in the pane"
+      : ready >= STARTUP_READY_READS ? `the agent is idle but its lane process was not proven in the pane${probeError ? ` (process probe failed: ${probeError})` : ""}`
       : error ? `status lookup failed: ${error}` : `no idle agent status (${status ?? "none"})`;
     return { verdict: "unconfirmed", detail: `${why}; last lines: ${lastLines(screen)}` };
   }
