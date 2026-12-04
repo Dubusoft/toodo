@@ -108,7 +108,7 @@ test("relay-link with a link code collects the token at once, asks nothing to ap
       fetch: fake, log: (line) => { lines.push(line); }, sleep: async (ms) => { slept.push(ms); },
     }, { linkCode: "c".repeat(64), relay: "wss://relay.example" });
     expect(asked).toEqual([
-      { path: "/api/v1/connect", body: { machine: "studio (Dori runner on box)", linkCode: "c".repeat(64) } },
+      { path: "/api/v1/connect", body: { machine: "studio (Dori runner on box)", role: "runner", linkCode: "c".repeat(64) } },
       { path: "/api/v1/connect/token", body: { deviceCode: "d" } },
     ]);
     expect(slept).toEqual([]);

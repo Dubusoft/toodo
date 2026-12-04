@@ -174,8 +174,10 @@ export class RemoteAccess {
     this.#cancelTimers();
     switch (op) {
       case "connect":
-        if (this.#saved === null) await this.#startSignIn(generation, linkCode);
-        else await this.#enable(generation);
+        // A machine the service no longer knows (its server link was disconnected on toodo.dev) is signed out by the
+        // enable it tries first, and signs in again at once.
+        if (this.#saved !== null) await this.#enable(generation).catch((error: unknown) => { if (this.#saved !== null) throw error; });
+        if (this.#saved === null && generation === this.#generation) await this.#startSignIn(generation, linkCode);
         break;
       case "disconnect":
         if (this.#saved !== null) {
@@ -210,7 +212,8 @@ export class RemoteAccess {
   }
 
   async #startSignIn(generation: number, linkCode: string | undefined): Promise<void> {
-    const start: ConnectStart = linkCode === undefined ? { machine: this.options.machine } : { machine: this.options.machine, linkCode };
+    // This machine links as the account's server, which toodo.dev refuses while the account has another one.
+    const start: ConnectStart = { machine: this.options.machine, role: "server", ...(linkCode === undefined ? {} : { linkCode }) };
     const request = await this.#call<ConnectRequest>("/api/v1/connect", start);
     if (generation !== this.#generation) return;
     if (linkCode !== undefined) {

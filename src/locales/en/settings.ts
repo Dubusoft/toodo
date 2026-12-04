@@ -351,6 +351,13 @@ export const settings = {
     deleteAccountDescription:
       "You delete the account on toodo.dev, in your browser. Deleting it signs out every machine linked to the account and releases its name. The Toodo data on your own machines stays.",
     deleteAccountAction: "Open toodo.dev",
+    serverTitle: "Server",
+    serverIntro: "Your account has one server, the one this app opens. Your other machines are Dori runners that work for it. To use another server, disconnect this one first, then install or connect the new one.",
+    disconnectServer: "Disconnect server",
+    disconnectServerTitle: "Disconnect this server?",
+    disconnectServerDescription:
+      "You disconnect the server on toodo.dev, in your browser. Signing in then no longer opens it, and this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
+    disconnectServerAction: "Open toodo.dev",
   },
   devicesPanel: {
     loading: "Loading devices…",
@@ -424,6 +431,8 @@ export const settings = {
     accountOpenFailedDetails: "Error details",
     accountNoMachine: "You are signed in to toodo.dev, but no computer of that account is online. Start Toodo with remote access on your computer, then sign in again.",
     accountNoMachineHere: "You are signed in to toodo.dev, but no server is linked to that account yet. Install one, or connect to one you already have.",
+    accountServerOffline: "You are signed in to toodo.dev, but your account's server is not online. Check that Toodo is running there, then sign in again. To use another server, disconnect this one in your toodo.dev account first.",
+    serverLeft: "This app no longer opens your server. Its tasks and data stay on it. Once you have disconnected it on toodo.dev, sign in to install or connect your new server, or sign in now to open it again.",
     passwordIntro: "Enter the server password, set with toodo password on the server's machine. This browser gets a sign-in of its own that you can revoke under Devices.",
     password: "Server password",
     passwordSignIn: "Sign in with password",
@@ -475,7 +484,6 @@ export const settings = {
     localServerRetry: "Retry installing the server",
     localServerInstalling: "Installing and starting the server on this computer…",
     localServerReinstalling: "Reinstalling the server on this computer…",
-    startOther: "No server yet? Install one",
     startInstall: "1. Install a server",
     startInstallHint: "Set up a Toodo server for your tasks, on this computer or on another one.",
     startConnect: "2. Connect to a server",

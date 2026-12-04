@@ -108,6 +108,15 @@ export async function deleteAccount(store: Store, user: User, revoke: RevokeAppl
   return json(ok, 200, new Headers({ "Set-Cookie": sessionCookie("", 0) }));
 }
 
+/** A row of `machine_links` as the replies that list machines read it. */
+export type MachineRow = {
+  readonly id: number; readonly name: string; readonly host_id: string | null; readonly is_primary: number; readonly runner: number;
+};
+
+export function linkedMachine(row: MachineRow): LinkedMachine {
+  return { id: row.id, name: row.name, hostId: row.host_id, primary: row.is_primary === 1, runner: row.runner === 1 };
+}
+
 /**
  * The account as its own page shows it: the sign-ins and the remote access of its machines. The handle row keyed in
  * the database stays internal, so the reply carries no name of it.
@@ -116,13 +125,11 @@ export async function account(store: Store, service: Handles, user: User): Promi
   const [handles, identities, linked] = await store.db.batch([
     store.sql("SELECT * FROM handles WHERE user_id = ?", user.id),
     store.sql("SELECT provider, email, name FROM identities WHERE user_id = ? ORDER BY provider DESC", user.id),
-    store.sql(`SELECT machine_links.id, name, host_id, is_primary FROM machine_links
+    store.sql(`SELECT machine_links.id, name, host_id, is_primary, runner FROM machine_links
       JOIN handles USING (handle) WHERE user_id = ? AND token_hash IS NOT NULL ORDER BY machine_links.id`, user.id),
   ]);
   const [row] = (handles?.results ?? []) as (HandleRow & { readonly status: "active" | "suspended" })[];
-  const machines: LinkedMachine[] = ((linked?.results ?? []) as {
-    readonly id: number; readonly name: string; readonly host_id: string | null; readonly is_primary: number;
-  }[]).map(machine => ({ id: machine.id, name: machine.name, hostId: machine.host_id, primary: machine.is_primary === 1 }));
+  const machines = ((linked?.results ?? []) as MachineRow[]).map(linkedMachine);
   return {
     identities: (identities?.results ?? []) as AccountIdentity[],
     remote: row ? {

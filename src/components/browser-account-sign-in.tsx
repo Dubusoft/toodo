@@ -9,14 +9,17 @@ import { accountSignInError } from "@/web/server";
  * The toodo.dev sign-in of the native shells (desktop and mobile), whose webview never loads toodo.dev: opens it in the
  * system browser for host `hostId` (without one, the account's primary machine). toodo.dev hands the grant back through
  * the `toodo://open#host=<hostId>&grant=<grant>` deep link, which reloads the app with it (`followOpenedLinks`). When
- * the account has no machine online, toodo.dev hands back `toodo://open#error=machine` instead, which this shows on
- * mobile; the desktop shell shows it above its install-or-connect choice (`DesktopStart`).
+ * the account has no machine online, toodo.dev hands back `toodo://open#error=machine` instead (with `&server=offline`
+ * when its server is linked but not online), which this shows on mobile; the desktop shell shows it on its first screen
+ * (`DesktopStart`).
  */
 export function BrowserAccountSignIn({ hostId }: { hostId: string | null }) {
   const t = useMessages().settings.serverAccess;
   const [opened, setOpened] = useState(false);
   const [error, setError] = useState<string | null>(() =>
-    accountSignInError === "machine" && platform.server === null ? t.accountNoMachine : null,
+    accountSignInError === null || platform.server !== null
+      ? null
+      : accountSignInError === "serverOffline" ? t.accountServerOffline : t.accountNoMachine,
   );
   // Why the system browser could not be opened, as the OS reported it: shown only on request.
   const [openFailure, setOpenFailure] = useState<string | null>(null);

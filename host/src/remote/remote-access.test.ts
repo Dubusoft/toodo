@@ -56,7 +56,7 @@ describe("RemoteAccess", () => {
     expect(await access.redeemGrant("g".repeat(64))).toBe(false);
     expect((await access.change("connect", "c".repeat(64))).state).toBe("online");
     expect(calls.map((call) => call.path)).toEqual(["/api/v1/connect", "/api/v1/connect/token", "/api/v1/remote/enable"]);
-    expect(calls[0]?.body).toEqual({ machine: "desk", linkCode: "c".repeat(64) });
+    expect(calls[0]?.body).toEqual({ machine: "desk", role: "server", linkCode: "c".repeat(64) });
     expect(await access.redeemGrant("g".repeat(64))).toBe(true);
     expect(await access.redeemGrant("h".repeat(64))).toBe(false);
     expect(calls.slice(3)).toEqual([
@@ -210,6 +210,21 @@ describe("RemoteAccess", () => {
     expect(service.calls.map((call) => call.path)).toEqual(Array(3).fill("/api/v1/remote/enable"));
     expect(lines).toEqual([...Array(3).fill(["REMOTE_ACCESS_FAILED", "REMOTE_ACCESS_RETRY"]).flat(), "REMOTE_ACCESS_ONLINE"]);
     await access.stop();
+  });
+
+  test("a server disconnected on toodo.dev connects again with the install command's link code in one run", async () => {
+    await Bun.write(join(dataDir, STATE_FILE), JSON.stringify({ service: SERVICE, machineToken: "old", handle: "alice", enabled: true }));
+    const { calls, fetcher } = fakeService({
+      "/api/v1/remote/enable": [{ status: 401, body: { error: "unauthorized", message: "unknown machine token" } }, { body: ENABLED }],
+      "/api/v1/connect": [{ body: { deviceCode: "d".repeat(64), userCode: "WDJB-MJHT", verificationUrl: `${SERVICE}/connect/`, expiresAt: Date.now() / 1000 + 600, interval: 5 } }],
+      "/api/v1/connect/token": [{ body: { status: "approved", machineToken: "m".repeat(64), handle: "alice", hostname: "alice.toodo.example" } }],
+    });
+    const access = await open(fetcher);
+
+    expect((await access.change("connect", "c".repeat(64))).state).toBe("online");
+    expect(calls.map((call) => call.path)).toEqual(["/api/v1/remote/enable", "/api/v1/connect", "/api/v1/connect/token", "/api/v1/remote/enable"]);
+    expect(calls[1]?.body).toEqual({ machine: "desk", role: "server", linkCode: "c".repeat(64) });
+    expect(access.relayToken()).toBe("m".repeat(64));
   });
 
   test("a machine token the service no longer knows (a released handle) signs the machine out", async () => {

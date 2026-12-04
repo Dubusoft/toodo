@@ -13,6 +13,9 @@ export const DEFAULT_REMOTE_SERVICE = "https://toodo.dev";
  * so the apps only link to it. */
 export const ACCOUNT_DELETE_URL = `${DEFAULT_REMOTE_SERVICE}/account/#delete`;
 
+/** The account page's server, where a signed-in account disconnects it to switch to another. */
+export const ACCOUNT_SERVER_URL = `${DEFAULT_REMOTE_SERVICE}/account/#server`;
+
 /** Where the web app built for the relay is served for a machine of each npm channel (`channelOf` in
  * server/src/commands/updates.ts): `dev.toodo.dev` is deployed from every push to `dev`, `app.toodo.dev` only by hand. */
 export const RELAY_APPS = { latest: "https://app.toodo.dev", dev: "https://dev.toodo.dev" } as const;
@@ -32,9 +35,16 @@ export const HANDLE_PATTERN = /^(?=.{3,32}$)[a-z](?:[a-z0-9]|-(?!-))*[a-z0-9]$/;
 // device authorization flow: it starts a request, the owner approves it in a browser signed in
 // on toodo.dev and picks the handle, and the machine trades its device code for a machine token.
 
+/** What a machine links to an account as: its Toodo `server`, the one machine a sign-in opens (an account has one), or a
+ * Dori `runner` that works for that server. */
+export const MACHINE_ROLES = ["server", "runner"] as const;
+export type MachineRole = (typeof MACHINE_ROLES)[number];
+
 /** `POST /api/v1/connect` with {@link ConnectStart}: a new sign-in request for a machine. With a `linkCode` from
- * {@link LinkCodeReply} the request is approved for that code's account at once, and the code is used up. */
-export type ConnectStart = { readonly machine: string; readonly linkCode?: string };
+ * {@link LinkCodeReply} the request is approved for that code's account at once, and the code is used up. A `server`
+ * is refused while the account has a server; a machine from before `role` was sent links as the server while the
+ * account has none and as a runner after that. */
+export type ConnectStart = { readonly machine: string; readonly linkCode?: string; readonly role?: MachineRole };
 
 /** `POST /api/v1/account/link-code` by a signed-in account: the code its install command links a machine with, once,
  * until `expiresAt` (Unix seconds). */
@@ -91,8 +101,15 @@ export type EnableReply = {
   readonly connector: null;
 };
 
-/** One machine linked to a handle; `hostId` is its relay host id, known once it has uplinked. */
-export type LinkedMachine = { readonly id: number; readonly name: string; readonly hostId: string | null; readonly primary: boolean };
+/** One machine linked to a handle; `hostId` is its relay host id, known once it has uplinked. `primary` marks the
+ * account's server and `runner` a Dori runner; a server that was signed out leaves neither. */
+export type LinkedMachine = {
+  readonly id: number;
+  readonly name: string;
+  readonly hostId: string | null;
+  readonly primary: boolean;
+  readonly runner: boolean;
+};
 
 /** `GET /api/v1/relay/machines` with a machine token: the machines of that machine's handle,
  * the way one machine finds another's relay host id. `self` marks the asking machine. */
@@ -115,7 +132,7 @@ export type AccountRemote = {
   readonly status: HandleStatus;
   /** Whether remote access is on. */
   readonly enabled: boolean;
-  /** The primary machine's name. */
+  /** The account's server: the primary machine's name, or null when no server is connected. */
   readonly machine: string | null;
   readonly machines: readonly LinkedMachine[];
   /** Whether a sign-in opens a host now: remote access is on and the primary machine has uplinked. */

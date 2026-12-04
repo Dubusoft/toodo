@@ -347,6 +347,13 @@ export const settings: Partial<Messages["settings"]> = {
     deleteAccountDescription:
       "계정 삭제는 브라우저에서 toodo.dev로 이동해 진행합니다. 계정을 삭제하면 이 계정에 연결된 모든 머신이 로그아웃되고 계정 이름이 반납됩니다. 내 머신에 있는 Toodo 데이터는 그대로 남습니다.",
     deleteAccountAction: "toodo.dev 열기",
+    serverTitle: "서버",
+    serverIntro: "계정에는 서버가 하나 있고, 이 앱은 그 서버를 엽니다. 다른 머신은 이 서버를 위해 일하는 Dori 러너입니다. 다른 서버를 쓰려면 먼저 이 서버의 연결을 해제한 뒤 새 서버를 설치하거나 연결하세요.",
+    disconnectServer: "서버 연결 해제",
+    disconnectServerTitle: "이 서버의 연결을 해제할까요?",
+    disconnectServerDescription:
+      "서버 연결 해제는 브라우저에서 toodo.dev로 이동해 진행합니다. 해제하면 로그인해도 이 서버가 열리지 않고, 이 앱은 첫 화면으로 돌아가 새 서버를 설치하거나 연결하도록 안내합니다. 서버의 태스크와 데이터는 그 머신에 그대로 남으며, 나중에 다시 연결할 수 있습니다.",
+    disconnectServerAction: "toodo.dev 열기",
   },
   devicesPanel: {
     loading: "기기 목록을 불러오는 중…",
@@ -420,6 +427,8 @@ export const settings: Partial<Messages["settings"]> = {
     accountOpenFailedDetails: "오류 세부 정보",
     accountNoMachine: "toodo.dev에 로그인했지만 이 계정에 온라인인 컴퓨터가 없습니다. 컴퓨터에서 원격 접속을 켠 Toodo를 실행한 뒤 다시 로그인하세요.",
     accountNoMachineHere: "toodo.dev에 로그인했지만 이 계정에 연결된 서버가 아직 없습니다. 서버를 설치하거나 이미 있는 서버에 연결하세요.",
+    accountServerOffline: "toodo.dev에 로그인했지만 계정의 서버가 온라인이 아닙니다. 서버에서 Toodo가 실행 중인지 확인한 뒤 다시 로그인하세요. 다른 서버를 쓰려면 먼저 toodo.dev 계정에서 이 서버의 연결을 해제하세요.",
+    serverLeft: "이 앱은 더 이상 서버를 열지 않습니다. 서버의 태스크와 데이터는 그대로 남아 있습니다. toodo.dev에서 연결을 해제했다면 로그인해 새 서버를 설치하거나 연결하세요. 지금 로그인하면 기존 서버가 다시 열립니다.",
     passwordIntro: "서버 컴퓨터에서 toodo password로 설정한 서버 비밀번호를 입력하세요. 이 브라우저에 전용 로그인이 생기며, 기기 설정에서 권한을 취소할 수 있습니다.",
     password: "서버 비밀번호",
     passwordSignIn: "비밀번호로 로그인",
@@ -471,7 +480,6 @@ export const settings: Partial<Messages["settings"]> = {
     localServerRetry: "서버 설치 다시 시도",
     localServerInstalling: "이 컴퓨터에 서버를 설치하고 실행하는 중…",
     localServerReinstalling: "이 컴퓨터에 서버를 다시 설치하는 중…",
-    startOther: "아직 서버가 없나요? 서버 설치하기",
     startInstall: "1. 서버 설치",
     startInstallHint: "작업을 보관할 Toodo 서버를 이 컴퓨터나 다른 컴퓨터에\u00a0설치합니다.",
     startConnect: "2. 서버에 연결",

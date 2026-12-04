@@ -15,6 +15,9 @@ const grantAge = 120;
 const nativeApp = "toodo://open";
 /** The deep link that brings the app back from a native open when the account has no such machine online. */
 export const nativeNoMachine = `${nativeApp}#error=machine`;
+/** The same when the account has a server that is not online: the app then asks to bring that server back instead of
+ * offering to install one. An app from before `server` was added reads it as {@link nativeNoMachine}. */
+export const nativeServerOffline = `${nativeNoMachine}&server=offline`;
 /** `GET /api/v1/account/open`, the only path a sign-in's `next` may name. */
 const openPath = "/api/v1/account/open";
 

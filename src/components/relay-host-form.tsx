@@ -11,7 +11,7 @@ import { HOST_ID_PATTERN } from "@/lib/relay/wire";
 import { platform, type DesktopServer } from "@/platform";
 import { accountSignInInBrowser, openAccountSignIn } from "@/web/devices";
 import { openUrl } from "@/web/opener";
-import { accountSignInError, chooseRelayHost, enterDemo, hostIn } from "@/web/server";
+import { accountSignInError, chooseRelayHost, enterDemo, hostIn, leftServer } from "@/web/server";
 
 /**
  * The one-line install commands of the app's own release channel. GitHub's `releases/latest` is not a 2.x release
@@ -277,10 +277,11 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
 type DesktopView = "connect" | "start" | "install" | "installHere" | "installElsewhere";
 
 /**
- * The desktop first screen: the toodo.dev sign-in first (`connect`, which opens the account's server when it has one),
- * then, when the account has no server, the choice to install one (on this computer, which `LocalServerSignIn`
- * installs when chosen, or on another one) or to connect to one. A sign-in that came back with `error=machine` opens
- * on that choice and says why.
+ * The desktop first screen: the toodo.dev sign-in (`connect`), which opens the account's server when it has one. Only
+ * an account without a server is offered to install one: a sign-in that came back with `error=machine` opens on the
+ * choice to install one (on this computer, which `LocalServerSignIn` installs when chosen, or on another one) or to
+ * connect to one, and says why. One whose server is linked but not online (`serverOffline`) stays on the sign-in and
+ * says to bring that server back, or to disconnect it first to use another.
  */
 function DesktopStart({ server, connect }: { server: DesktopServer; connect: ReactNode }) {
   const m = useMessages();
@@ -294,8 +295,8 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
     case "connect":
       return (
         <>
+          {accountSignInError === "serverOffline" && <p role="status" className="text-sm">{t.accountServerOffline}</p>}
           {connect}
-          <Button type="button" variant="ghost" size="sm" className="self-start" label={t.startOther} onClick={() => setView("start")} />
         </>
       );
     case "start":
@@ -339,8 +340,9 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
  * the demo to someone who has no host. The native shells (desktop and mobile) lead with the toodo.dev sign-in, which
- * opens the account's primary machine, and keep the link as the other way in; the desktop shell also offers to install
- * a server, and asks whether to install one or connect to one when the account has none (`DesktopStart`).
+ * opens the account's primary machine, and keep the link as the other way in; the desktop shell also asks whether to
+ * install a server or connect to one when the account has none (`DesktopStart`). Right after Settings > Account handed
+ * the server's disconnect to toodo.dev (`leftServer`) it says what comes next.
  */
 export function RelayHostForm() {
   const m = useMessages();
@@ -400,6 +402,7 @@ export function RelayHostForm() {
     <main className="flex min-h-svh flex-col items-center justify-center gap-4 p-6">
       <form onSubmit={submit} aria-label={t.region} className="break-words-keep flex w-full max-w-sm flex-col gap-3 rounded-lg border p-5">
         <h1 className="text-lg font-semibold">{t.title}</h1>
+        {leftServer && <p role="status" className="text-sm">{t.serverLeft}</p>}
         {server === null ? connect : <DesktopStart server={server} connect={connect} />}
       </form>
       <section aria-label={m.demo.region} className="break-words-keep flex w-full max-w-sm flex-col gap-2 px-5">

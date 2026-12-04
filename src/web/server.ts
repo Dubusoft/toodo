@@ -36,12 +36,15 @@ export function hostIn(hash: string): string | null {
 
 /**
  * Why a toodo.dev sign-in in the system browser opened no machine, as the deep link that brought the app back says:
- * `machine`, the account has no machine online to open (`toodo://open#error=machine`).
+ * `machine`, the account has no server to open (`toodo://open#error=machine`), or `serverOffline`, the account has a
+ * server that is not online (`toodo://open#error=machine&server=offline`).
  */
-export type AccountSignInError = "machine";
+export type AccountSignInError = "machine" | "serverOffline";
 
 function signInErrorIn(hash: string): AccountSignInError | null {
-  return new URLSearchParams(hash.replace(/^#/, "")).get("error") === "machine" ? "machine" : null;
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  if (params.get("error") !== "machine") return null;
+  return params.get("server") === "offline" ? "serverOffline" : "machine";
 }
 
 /**
@@ -233,12 +236,34 @@ function takeSignInError(): AccountSignInError | null {
   const error = signInErrorIn(location.hash);
   if (error === null) return null;
   params.delete("error");
+  params.delete("server");
   history.replaceState(history.state, "", `${location.pathname}${location.search}${params.size > 0 ? `#${params}` : ""}`);
   return error;
 }
 
 /** Why the toodo.dev sign-in that reopened the app built for the relay opened no machine, if it did not. */
 export const accountSignInError: AccountSignInError | null = relay === null || demoMode ? null : takeSignInError();
+
+/** The session storage key that carries a server disconnect from Settings > Account across the reload after it. */
+const LEFT_SERVER_KEY = "toodo-left-server";
+
+/**
+ * Forgets the account's server in this app once Settings > Account has handed its disconnect to toodo.dev; the app
+ * reloads into `RelayHostForm`, which then says how to connect the next server (`leftServer`).
+ */
+export function leaveServer(): void {
+  sessionStorage.setItem(LEFT_SERVER_KEY, "1");
+  forgetRelayHost();
+}
+
+function takeLeftServer(): boolean {
+  const left = sessionStorage.getItem(LEFT_SERVER_KEY) !== null;
+  sessionStorage.removeItem(LEFT_SERVER_KEY);
+  return left;
+}
+
+/** Whether this page loaded right after `leaveServer`. */
+export const leftServer: boolean = relay !== null && !demoMode && takeLeftServer();
 
 /** The server this app talks to. A relay build without a host has none: it shows only `RelayHostForm`. */
 export const activeServer: Server = demoMode
