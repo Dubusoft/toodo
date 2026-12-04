@@ -102,8 +102,6 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
-    --color-destructive-fill: var(--destructive-fill);
-    --color-destructive-fill-foreground: var(--destructive-fill-foreground);
     --color-warning: var(--warning);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
@@ -203,9 +201,6 @@
     --accent: var(--color-overlay-hover);
     --accent-foreground: var(--color-text-primary);
     --destructive: var(--color-text-error);
-    /* A count or mark filled with the error color: Astryx's fill and on-fill pair, which keeps contrast in both themes. */
-    --destructive-fill: var(--color-error);
-    --destructive-fill-foreground: var(--color-on-error);
     --warning: var(--color-text-warning);
     --border: var(--color-border);
     /* Field edges: at least 3:1 against the background and cards. */

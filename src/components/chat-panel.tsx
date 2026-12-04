@@ -1342,7 +1342,7 @@ function LoadFailed({ message, onRetry, className }: { message: string; onRetry:
 function UnreadBadge({ count }: { count: number }) {
   if (count === 0) return null;
   return (
-    <span className="ml-auto flex min-w-5 shrink-0 items-center justify-center rounded-full bg-destructive-fill px-1 text-xs font-semibold text-destructive-fill-foreground">
+    <span className="ml-auto flex min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">
       {count > 99 ? "99+" : count}
     </span>
   );
@@ -2719,7 +2719,7 @@ export function Chat({
         {unread > 0 && (
           <span
             aria-hidden
-            className="pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-destructive-fill px-1 text-xs font-semibold text-destructive-fill-foreground"
+            className="pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground"
           >
             {unread > 99 ? "99+" : unread}
           </span>
