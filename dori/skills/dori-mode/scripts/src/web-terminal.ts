@@ -58,7 +58,7 @@ const validSize = (value: number): boolean =>
   Number.isInteger(value) && value >= LANE_TERMINAL_MIN_SIZE && value <= LANE_TERMINAL_MAX_SIZE;
 const sameTerminal = (a: WebTerminalAttestation, b: WebTerminalAttestation): boolean =>
   a.gen === b.gen && a.pane === b.pane && a.terminalId === b.terminalId;
-const hcPane = (pane: string | undefined): string | undefined => /^hc:(t\d+)$/.exec(pane ?? "")?.[1];
+const hcPane = (pane: string | undefined): string | undefined => /^hc:(t[0-9a-z]+)$/.exec(pane ?? "")?.[1];
 
 export class WebTerminals {
   private readonly byLane = new Map<string, Lease>();

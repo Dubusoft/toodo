@@ -108,7 +108,8 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number } = {}) => {
+const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string } = {}) => {
+  const address = options.address ?? "t7";
   const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
   dirs.push(dir);
   const script = join(dir, "fake-hc.ts");
@@ -126,7 +127,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   const ops = {
     ...laneOps({ call: unsupported, query: unsupported, connected: () => true }, { now: Date.now }),
     webTerminal: options.mode === "observe-only" ? unsupported :
-      async () => ({ gen: 9, pane: "hc:t7", terminalId: "hc:t7@1234" }),
+      async () => ({ gen: 9, pane: `hc:${address}`, terminalId: `hc:${address}@1234` }),
   };
   const terminals = new WebTerminals({
     registry, ops, now: options.now ?? Date.now, hcMachine: () => options.binding,
@@ -135,7 +136,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
       machines.push(machine);
       return HcTerminalConnection.open({
         hcPath: command, env: { ...process.env, BUN_BIN: process.execPath, FAKE_HC: script,
-          MODE: options.mode, TARGET: options.binding ? "mini/t7" : "t7" },
+          MODE: options.mode, TARGET: options.binding ? `mini/${address}` : address },
       });
     },
     post: (event) => { output.push(event); for (const listener of listeners) listener(event); },
@@ -276,6 +277,14 @@ test("watches an autopilot lane without attestation and emits sizes before their
     .toMatchObject({ ok: false, code: "stale" });
   f.terminals.closeAll();
   expect(f.output.at(-1)).toEqual({ type: "end", lease: watch.lease, reason: "lost" });
+});
+
+test("watches and controls a lane whose hc address has letters", async () => {
+  const lane = { ...manual, pane: "hc:t16q" };
+  const watched = await setup({ lane, address: "t16q", mode: "observe-only" });
+  expect(await watched.terminals.handle(watch)).toEqual({ ok: true });
+  const writer = await setup({ lane, address: "t16q" });
+  expect(await writer.terminals.handle(attach)).toEqual({ ok: true });
 });
 
 test("posts the first output after an idle period at once and holds the next until a frame has passed", async () => {
