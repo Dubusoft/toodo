@@ -28,6 +28,7 @@ export function ExitOnBack() {
   if (!asking) return null;
   return (
     <AlertDialog
+      className="exit-confirm"
       isOpen
       onOpenChange={setAsking}
       title={m.app.exit.title}

@@ -280,6 +280,11 @@ dialog[role="alertdialog"] {
   overflow-wrap: anywhere;
 }
 
+/* The exit confirm mounts already open and Astryx calls showModal() in a passive effect after the first paint, so hide it until it is modal. */
+dialog.exit-confirm:not(:modal) {
+  visibility: hidden;
+}
+
 /*
  * Dependency lines follow the theme instead of React Flow's defaults, which fade into the dark
  * background. `--xy-edge-stroke` is not set by React Flow itself, so its lazily loaded
