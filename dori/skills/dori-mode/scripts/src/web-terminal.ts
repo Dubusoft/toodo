@@ -1,6 +1,6 @@
 import {
   LANE_TERMINAL_DATA_MAX_BYTES, LANE_TERMINAL_INPUT_MAX_BYTES, LANE_TERMINAL_MAX_SIZE, LANE_TERMINAL_MIN_SIZE,
-  LANE_TERMINAL_WINDOW_BYTES, LANE_WATCH_MAX, LANE_WATCH_MAX_PER_LANE,
+  LANE_TERMINAL_SCROLLBACK_LINES, LANE_TERMINAL_WINDOW_BYTES, LANE_WATCH_MAX, LANE_WATCH_MAX_PER_LANE,
   type LaneTerminalCloseReason, type LaneTerminalOutput, type LaneTerminalRefusal,
   type LaneTerminalReply, type LaneTerminalRequest,
 } from "../../../../../src/lib/api.ts";
@@ -20,6 +20,7 @@ export type WebTerminalDeps = {
 };
 
 type Mode = "writer" | "watch";
+type Size = { readonly cols: number; readonly rows: number };
 type Route = { readonly lane: Lane; readonly machine: string | undefined; readonly mode: Mode };
 type Terminal =
   | { readonly mode: "writer"; readonly channel: HcAttachment; readonly attested: WebTerminalAttestation }
@@ -27,6 +28,9 @@ type Terminal =
 type Attached = {
   readonly terminal: Terminal;
   readonly buffer: Uint8Array;
+  // hc output, in order, that the browser's window has no room for yet.
+  readonly backlog: (Uint8Array | Size)[];
+  received: number;
   used: number;
   sent: number;
   posted: number;
@@ -59,6 +63,9 @@ const validSize = (value: number): boolean =>
 const sameTerminal = (a: WebTerminalAttestation, b: WebTerminalAttestation): boolean =>
   a.gen === b.gen && a.pane === b.pane && a.terminalId === b.terminalId;
 const hcPane = (pane: string | undefined): string | undefined => /^hc:(t[0-9a-z]+)$/.exec(pane ?? "")?.[1];
+// hc starts with more credit than the browser window and is granted only
+// what the browser confirmed, so it may send this much before `through`.
+const hcAllowance = (through: number): number => Math.max(HC_INITIAL_CREDIT, through + LANE_TERMINAL_WINDOW_BYTES);
 
 export class WebTerminals {
   private readonly byLane = new Map<string, Lease>();
@@ -93,12 +100,11 @@ export class WebTerminals {
         if (!Number.isSafeInteger(request.through) || request.through < 0 || request.through > attached.sent)
           return refuse("sequence", "Credit exceeds sent output");
         if (request.through > attached.through) {
-          // hc starts with more credit than the browser window. Spend that
-          // first; never grant fresh credit for unacknowledged output.
-          const credit = (through: number) => Math.max(0, through + LANE_TERMINAL_WINDOW_BYTES - HC_INITIAL_CREDIT);
-          const delta = credit(request.through) - credit(attached.through);
+          // Spend hc's initial credit first; never grant fresh credit for unacknowledged output.
+          const delta = hcAllowance(request.through) - hcAllowance(attached.through);
           if (delta) terminal.channel.credit(delta);
           attached.through = request.through;
+          this.pump(lease, attached);
         }
         return OK;
       }
@@ -192,9 +198,10 @@ export class WebTerminals {
       connection.onEnd(() => this.end(lease, "lost"));
       if (!this.opening(lease)) return unavailable();
       const size = { cols: request.cols, rows: request.rows };
+      const history = LANE_TERMINAL_SCROLLBACK_LINES;
       const terminal: Terminal = attested
-        ? { mode: "writer", attested, channel: await connection.attach(target, size) }
-        : { mode: "watch", channel: await connection.attach(target, size, { observe: true }) };
+        ? { mode: "writer", attested, channel: await connection.attach(target, size, { history }) }
+        : { mode: "watch", channel: await connection.attach(target, size, { history, observe: true }) };
       const { channel } = terminal;
       if (!this.opening(lease)) return unavailable();
       if (!await this.current(route) || !this.opening(lease)) {
@@ -203,7 +210,8 @@ export class WebTerminals {
       }
       if (terminal.mode === "writer") terminal.channel.resize(request.cols, request.rows);
       const attached: Attached = {
-        terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), used: 0, sent: 0, posted: -Infinity, through: 0, seq: 0,
+        terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), backlog: [], received: 0, used: 0, sent: 0,
+        posted: -Infinity, through: 0, seq: 0,
       };
       clearTimeout(lease.pending);
       lease.attached = attached;
@@ -211,10 +219,10 @@ export class WebTerminals {
       // Let the correlated attach reply reach the host before any initial paint.
       attached.start = setTimeout(() => {
         if (terminal.mode === "watch") {
-          const postSize = ({ cols, rows }: { readonly cols: number; readonly rows: number }): void => {
-            // Bytes for the old dimensions must not be batched with the replacement paint.
-            this.flush(lease, attached);
-            if (this.active(lease)) this.deps.post({ type: "size", lease: lease.id, cols, rows });
+          // A size waits behind the backlogged output it follows.
+          const postSize = (size: Size): void => {
+            attached.backlog.push(size);
+            this.pump(lease, attached);
           };
           if (terminal.channel.size) postSize(terminal.channel.size);
           terminal.channel.onResize(postSize);
@@ -257,18 +265,39 @@ export class WebTerminals {
 
   private receive(lease: Lease, attached: Attached, bytes: Uint8Array): void {
     if (!this.active(lease)) return;
-    if (attached.sent + attached.used + bytes.length - attached.through > LANE_TERMINAL_WINDOW_BYTES) {
+    // Only output beyond what hc was allowed to send ends the lease; the rest
+    // (a first paint with history can exceed the browser window) waits here.
+    if (attached.received + bytes.length > hcAllowance(attached.through)) {
       this.end(lease, "overflow");
       return;
     }
-    for (let offset = 0; offset < bytes.length;) {
-      const count = Math.min(bytes.length - offset, attached.buffer.length - attached.used);
-      attached.buffer.set(bytes.subarray(offset, offset + count), attached.used);
+    attached.received += bytes.length;
+    attached.backlog.push(Uint8Array.from(bytes));
+    this.pump(lease, attached);
+  }
+
+  // Moves backlogged output into the browser's window, in order, posting full
+  // chunks at once and the rest at most once a frame.
+  private pump(lease: Lease, attached: Attached): void {
+    const { backlog, buffer } = attached;
+    for (let item = backlog[0]; item && this.active(lease); item = backlog[0]) {
+      if (!(item instanceof Uint8Array)) {
+        // Bytes for the old dimensions must not be batched with the replacement paint.
+        this.flush(lease, attached);
+        backlog.shift();
+        if (this.active(lease)) this.deps.post({ type: "size", lease: lease.id, cols: item.cols, rows: item.rows });
+        continue;
+      }
+      const room = attached.through + LANE_TERMINAL_WINDOW_BYTES - attached.sent - attached.used;
+      if (room <= 0) break;
+      const count = Math.min(item.length, room, buffer.length - attached.used);
+      buffer.set(item.subarray(0, count), attached.used);
       attached.used += count;
-      offset += count;
-      if (attached.used === attached.buffer.length) this.flush(lease, attached);
+      if (count === item.length) backlog.shift();
+      else backlog[0] = item.subarray(count);
+      if (attached.used === buffer.length) this.flush(lease, attached);
     }
-    if (!attached.used || attached.flush !== undefined) return;
+    if (!this.active(lease) || !attached.used || attached.flush !== undefined) return;
     const wait = attached.posted + FRAME_MS - this.deps.now();
     if (wait <= 0) this.flush(lease, attached);
     else attached.flush = setTimeout(() => this.flush(lease, attached), wait);

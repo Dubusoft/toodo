@@ -196,17 +196,19 @@ export class HcTerminalConnection {
     return this.verifyTarget(target, laneKey);
   }
 
-  attach(target: string, size: Size): Promise<HcAttachment>;
-  attach(target: string, size: Size, opts: { readonly observe: true }): Promise<HcObserver>;
-  async attach(target: string, size: Size, opts?: { readonly observe: true }): Promise<HcAttachment | HcObserver> {
-    const observe = opts?.observe === true;
+  // `history` scrollback lines (main screen only) are painted before the screen.
+  attach(target: string, size: Size, opts: { readonly history: number }): Promise<HcAttachment>;
+  attach(target: string, size: Size, opts: { readonly history: number; readonly observe: true }): Promise<HcObserver>;
+  async attach(target: string, size: Size, opts: { readonly history: number; readonly observe?: true }):
+      Promise<HcAttachment | HcObserver> {
+    const observe = opts.observe === true;
     if (this.attaching || this.channel !== undefined || this.verified?.target !== target ||
         observe !== (this.verified.terminalId === undefined))
       throw new HcTerminalError("hc attach needs a verified target");
     const { laneKey, terminalId } = this.verified;
     this.attaching = true;
     const result = record(await this.call("terminal.attach", {
-      terminal: target, ...size, observe, resumed: true, ...(observe ? { resize_notifications: true } : {}),
+      terminal: target, ...size, observe, resumed: true, history: opts.history, ...(observe ? { resize_notifications: true } : {}),
     }));
     const channel = result?.channel;
     if (typeof channel !== "number" || !Number.isInteger(channel) || channel <= 0 || channel > 0xffffffff)
