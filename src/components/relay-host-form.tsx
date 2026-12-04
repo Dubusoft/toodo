@@ -4,6 +4,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
+import { CollapseChevron } from "@/components/collapse";
 import { Progress } from "@/components/progress";
 import { fill, useMessages } from "@/lib/i18n";
 import { ACCOUNT_DELETE_URL, type RemoteOp } from "@/lib/remote-access";
@@ -340,9 +341,9 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
 /**
  * The app built for the relay before any link named its host: asks for the link Settings shows on the host, or offers
  * the demo to someone who has no host. The native shells (desktop and mobile) lead with the toodo.dev sign-in, which
- * opens the account's primary machine, and keep the link as the other way in; the desktop shell also asks whether to
- * install a server or connect to one when the account has none (`DesktopStart`). Right after Settings > Account handed
- * the server's disconnect to toodo.dev (`leftServer`) it says what comes next.
+ * opens the account's primary machine, and fold the server link behind a toggle as the other way in; the desktop shell
+ * also asks whether to install a server or connect to one when the account has none (`DesktopStart`). Right after
+ * Settings > Account handed the server's disconnect to toodo.dev (`leftServer`) it says what comes next.
  */
 export function RelayHostForm() {
   const m = useMessages();
@@ -351,6 +352,7 @@ export function RelayHostForm() {
   const signInInBrowser = accountSignInInBrowser();
   const [value, setValue] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -363,24 +365,13 @@ export function RelayHostForm() {
     location.reload();
   }
 
-  const connect = (
+  const linkField = (
     <>
-      {signInInBrowser && (
-        <>
-          <div className="flex flex-col gap-2">
-            <p className="text-sm text-muted-foreground">{fill(t.accountHint, { domain })}</p>
-            <BrowserAccountSignIn hostId={null} />
-          </div>
-          <p className="flex items-center gap-3 text-xs text-muted-foreground">
-            <span aria-hidden className="h-px flex-1 bg-border" />
-            {t.relayHostOr}
-            <span aria-hidden className="h-px flex-1 bg-border" />
-          </p>
-        </>
-      )}
-      <p className="text-sm text-muted-foreground">{t.relayHostIntro}</p>
+      <p className="text-sm text-muted-foreground">{signInInBrowser ? t.relayHostLinked : t.relayHostIntro}</p>
+      <p className="text-sm text-muted-foreground">{t.relayHostWhere(m.settings.sections.devices, m.settings.remoteAccess.title)}</p>
       <TextInput
         label={t.relayHost}
+        placeholder={t.relayHostPlaceholder}
         value={value}
         onChange={(next) => {
           setValue(next.slice(0, 256));
@@ -396,6 +387,28 @@ export function RelayHostForm() {
         isDisabled={!value.trim()}
       />
     </>
+  );
+
+  const connect = signInInBrowser ? (
+    <>
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">{fill(t.accountHint, { domain })}</p>
+        <BrowserAccountSignIn hostId={null} />
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="self-start"
+        label={t.relayHostToggle}
+        icon={<CollapseChevron open={linkOpen} />}
+        aria-expanded={linkOpen}
+        onClick={() => setLinkOpen((open) => !open)}
+      />
+      {linkOpen && linkField}
+    </>
+  ) : (
+    linkField
   );
 
   return (

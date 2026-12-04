@@ -52,6 +52,10 @@ vi.mock("@/web/server", async (original) => {
 /** The English messages the form shows here, rendered without a language provider. */
 const t = en.settings.serverAccess;
 
+/** The label of the field for a server link, and a host id it accepts. */
+const LINK = en.settings.serverAccess.relayHost;
+const HOST_ID = "abcdefghijklmnopqrstuvwxya";
+
 /** The text a catalog string naming the domain shows. */
 const shown = (text: string) => text.replace("{domain}", "toodo.dev");
 
@@ -107,7 +111,7 @@ describe("RelayHostForm", () => {
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
     expect(shell.openUrl).toHaveBeenCalledOnce();
     expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
-    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.relayHostToggle })).toBeInTheDocument();
   });
 
   it("offers the toodo.dev sign-in through the system browser in the mobile shell too", async () => {
@@ -120,17 +124,40 @@ describe("RelayHostForm", () => {
     expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
   });
 
-  it("leads with the toodo.dev sign-in in the mobile shell, above the relay link as the other way in", () => {
+  it("leads with the toodo.dev sign-in in the mobile shell, above the folded server link as the other way in", () => {
     shell.kind = "capacitor";
     render(<RelayHostForm />);
 
     const signIn = screen.getByRole("button", { name: "Sign in with your toodo.dev account" });
-    const or = screen.getByText(t.relayHostOr);
-    const host = screen.getByLabelText("Relay link or host ID");
+    const toggle = screen.getByRole("button", { name: t.relayHostToggle });
     expect(screen.getByText(whole(t.accountHint))).toBeInTheDocument();
-    expect(signIn.compareDocumentPosition(or)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(or.compareDocumentPosition(host)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(signIn.compareDocumentPosition(toggle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText(LINK)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
+
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle.compareDocumentPosition(screen.getByLabelText(LINK))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText(t.relayHostLinked)).toBeInTheDocument();
+    expect(screen.getByText(t.relayHostWhere(en.settings.sections.devices, en.settings.remoteAccess.title))).toBeInTheDocument();
+    expect(screen.getByLabelText(LINK)).toHaveAttribute("placeholder", t.relayHostPlaceholder);
     expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "secondary");
+  });
+
+  it.each(["tauri", "capacitor"] as const)("opens the relay host from a pasted server link in the %s shell once the link field is opened", (kind) => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...location, reload });
+    shell.kind = kind;
+    render(<RelayHostForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: t.relayHostToggle }));
+    fireEvent.change(screen.getByLabelText(LINK), { target: { value: `https://app.toodo.dev/#host=${HOST_ID}` } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+    expect(localStorage.getItem("toodo-relay-host")).toBe(HOST_ID);
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("offers local linking as soon as the first-start server is running", async () => {
@@ -297,7 +324,8 @@ describe("RelayHostForm", () => {
 
     expect(screen.getByText(whole(t.accountHint)).querySelector(".whitespace-nowrap")).toHaveTextContent(/^toodo\.dev$/);
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.relayHostToggle })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText(LINK)).toBeNull();
     expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
     expect(screen.queryByRole("button", { name: t.startConnect })).toBeNull();
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
@@ -316,7 +344,7 @@ describe("RelayHostForm", () => {
     expect(install.compareDocumentPosition(connect)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByText(t.startInstallHint)).toBeInTheDocument();
     expect(screen.getByText(whole(t.startConnectHint))).toBeInTheDocument();
-    expect(screen.queryByLabelText("Relay link or host ID")).toBeNull();
+    expect(screen.queryByLabelText(LINK)).toBeNull();
 
     choose("Back");
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
@@ -367,7 +395,7 @@ describe("RelayHostForm", () => {
 
     choose(t.installElsewhereNext);
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.relayHostToggle })).toBeInTheDocument();
   });
 
   it("points the install commands at the toodo.dev scripts on the dev channel and at the release's own on stable", () => {
@@ -415,11 +443,11 @@ describe("RelayHostForm", () => {
     expect(status.compareDocumentPosition(screen.getByRole("button", { name: t.startInstall }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByRole("button", { name: t.startConnect })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByLabelText("Relay link or host ID")).toBeNull();
+    expect(screen.queryByLabelText(LINK)).toBeNull();
 
     choose("Back");
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.relayHostToggle })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -454,7 +482,7 @@ describe("RelayHostForm", () => {
     choose(t.startConnect);
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.relayHostToggle })).toBeInTheDocument();
     expect(shell.install).not.toHaveBeenCalled();
     expect(shell.status).not.toHaveBeenCalled();
   });
@@ -498,13 +526,23 @@ describe("RelayHostForm", () => {
     expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
   });
 
-  it("asks only for the relay link on the web", () => {
+  it("asks only for the server link on the web, with where to find it and no fold", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...location, reload });
     render(<RelayHostForm />);
 
-    expect(screen.getByLabelText("Relay link or host ID")).toBeInTheDocument();
+    expect(screen.getByLabelText(LINK)).toHaveAttribute("placeholder", t.relayHostPlaceholder);
+    expect(screen.getByText(t.relayHostIntro)).toBeInTheDocument();
+    expect(screen.getByText(t.relayHostWhere(en.settings.sections.devices, en.settings.remoteAccess.title))).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.relayHostToggle })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign in with your toodo.dev account" })).toBeNull();
     expect(screen.queryByText(whole(t.accountHint))).toBeNull();
-    expect(screen.queryByText(t.relayHostOr)).toBeNull();
     expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "primary");
+
+    fireEvent.change(screen.getByLabelText(LINK), { target: { value: HOST_ID } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+
+    expect(localStorage.getItem("toodo-relay-host")).toBe(HOST_ID);
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
