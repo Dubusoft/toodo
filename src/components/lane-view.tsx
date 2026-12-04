@@ -199,10 +199,10 @@ function LiveLaneScreen({
     <ScreenSection
       status={
         live ? (
-          <span className="flex flex-wrap items-baseline gap-x-2">
+          <div className="flex flex-wrap items-baseline gap-x-2">
             <Badge variant={toneBadges.success} label={t.live} />
             {warning}
-          </span>
+          </div>
         ) : (
           updated
         )
