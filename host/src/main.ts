@@ -249,6 +249,24 @@ export const runHost = async (): Promise<void> => {
     // Created once with the core's data directory, which only the owner may enter.
     adminToken: loadToken(join(config.dataDir, ADMIN_TOKEN_FILE)),
   });
+  // HOST_LISTENING is out, so a stop request may arrive at any point from here on: handle it before any await.
+  // `health` starts after the ping file is read; stop works whether or not it exists yet.
+  let health: ReturnType<typeof startHealthcheck> | undefined;
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    console.log("HOST_STOPPING");
+    // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
+    void health?.stop();
+    relay?.stop();
+    void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
+      console.log("HOST_STOPPED");
+      process.exit(0);
+    });
+  };
+  process.on("SIGTERM", stop);
+  process.on("SIGINT", stop);
   supervisor = host.supervisor;
   supervisor?.onJob((job) => { core.machineJob(job); });
   core.listening(Number(host.url.port));
@@ -270,7 +288,7 @@ export const runHost = async (): Promise<void> => {
   const local = new URL(host.url);
   if (local.hostname === "0.0.0.0") local.hostname = "127.0.0.1";
   if (local.hostname === "[::]") local.hostname = "[::1]";
-  const health = urls.toodo === undefined && urls.dori === undefined ? undefined : startHealthcheck(urls, {
+  health = urls.toodo === undefined && urls.dori === undefined ? undefined : startHealthcheck(urls, {
     probes: { toodo: httpProbe(local), dori: gatewayProbe(paths.gatewayStatus, doriMaxAge(process.env.DORI_MAX_AGE_MS)) },
     log: (line) => { console.log(line); },
   });
@@ -278,21 +296,6 @@ export const runHost = async (): Promise<void> => {
     ? `HOST_HEALTHCHECK_ON ${[urls.toodo && "toodo", urls.dori && "dori"].filter(Boolean).join(" and ")} every minute, ping URLs from ${paths.pingFile}`
     : `HOST_HEALTHCHECK_OFF no HC_TOODO_URL or HC_DORI_URL in ${paths.pingFile}`);
   process.on("SIGHUP", () => { void host.reloadSupervisor(); });
-  let stopping = false;
-  const stop = () => {
-    if (stopping) return;
-    stopping = true;
-    console.log("HOST_STOPPING");
-    // A ping in flight may retry for 40 s; stopping must not wait for it (TimeoutStopSec in host/toodo.service).
-    void health?.stop();
-    relay?.stop();
-    void Promise.all([host.stop(), remote.stop(), remotePort && stopServing(remotePort, "toodo remote port")]).then(() => core.close()).then(() => {
-      console.log("HOST_STOPPED");
-      process.exit(0);
-    });
-  };
-  process.on("SIGTERM", stop);
-  process.on("SIGINT", stop);
 };
 
 if (import.meta.main) await runHost();

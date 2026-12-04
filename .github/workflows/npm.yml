@@ -72,6 +72,9 @@ permissions:
   contents: read
   id-token: write
 
+# A run holds this group until every job ends, so each job has a timeout-minutes: a stuck job
+# then frees the group (and the dev publishes queued behind it) once its timeout runs out
+# instead of holding it until someone cancels the run.
 concurrency:
   group: npm-${{ github.ref }}
   cancel-in-progress: false
@@ -79,6 +82,7 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.plan.outputs.version }}
       dist-tag: ${{ steps.plan.outputs.dist-tag }}
@@ -175,6 +179,7 @@ jobs:
 
   build:
     needs: plan
+    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
@@ -275,6 +280,7 @@ jobs:
   release:
     needs: [plan, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
@@ -352,6 +358,7 @@ jobs:
     needs: [plan, build, release]
     if: needs.plan.outputs.mode != 'skip'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -398,6 +405,9 @@ jobs:
     # app unsigned and uploads the DMG as a macos-unsigned-* artifact, which desktop-release
     # never downloads.
     needs: [plan, release]
+    # Notarization waits on Apple's queue, which has kept a successful run going for nearly two
+    # hours; this job starts after publish, so it only delays the next run.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -595,6 +605,7 @@ jobs:
     # Unlike the macOS build, the Linux packages bundle no server archives, so this starts
     # with the server builds. ubuntu-22.04, not ubuntu-latest, keeps the glibc floor low.
     needs: [plan]
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -699,6 +710,7 @@ jobs:
     # The installer and the app exe are not Authenticode-signed yet.
     needs: [plan, release]
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     defaults:
@@ -844,6 +856,7 @@ jobs:
       needs.desktop-linux.result == 'success' && needs.desktop-windows.result == 'success' &&
       (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
