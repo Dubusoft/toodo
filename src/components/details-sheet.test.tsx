@@ -50,4 +50,20 @@ describe("DetailsSheet", () => {
     unmount();
     expect(root.dataset.frontPanel).toBeUndefined();
   });
+
+  it("has no resize handle when full, as a lane alone fills the window", () => {
+    const { rerender } = render(
+      <DetailsSheet width="480px" onClose={() => {}}>
+        <li>Details</li>
+      </DetailsSheet>,
+    );
+    expect(screen.getByRole("separator")).toBeInTheDocument();
+
+    rerender(
+      <DetailsSheet width="480px" full onClose={() => {}}>
+        <li>Details</li>
+      </DetailsSheet>,
+    );
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
 });

@@ -21,8 +21,11 @@ export const detailsSheet = "[data-details-sheet]";
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
  * A lane working on the task shows with it (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
- * panel of its own left of the sheet, layered with it, and below `lg` in a Lane tab beside the
- * Task tab in the sheet.
+ * full view of its own left of the sheet, layered with it, while the sheet docks against the
+ * window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Lane
+ * tab beside the Task tab in the sheet.
+ * `full` makes the sheet itself such a view from `lg` up, as a lane alone without a task shows:
+ * it fills the window from the sidebar's edge to the right edge, top to bottom, and is not resized.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.
@@ -32,6 +35,7 @@ export function DetailsSheet({
   ref,
   width,
   title,
+  full = false,
   takeFocus = true,
   returnFocus,
   onClose,
@@ -42,6 +46,8 @@ export function DetailsSheet({
   width: string;
   /** The sheet's name and heading; Task details unless given. */
   title?: string;
+  /** From `lg` up, fill the window right of the sidebar rather than float at `width`. */
+  full?: boolean;
   takeFocus?: boolean;
   returnFocus?: () => HTMLElement | null | undefined;
   onClose: () => void;
@@ -108,10 +114,14 @@ export function DetailsSheet({
         "fixed z-40 flex flex-col overflow-hidden border bg-card shadow-xl",
         "max-md:inset-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
         "md:inset-y-4 md:right-4 md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
+        // Beside a lane's full view, docked against the window's right edge at full height.
+        "lg:lane-view-open:inset-y-0 lg:lane-view-open:right-0 lg:lane-view-open:rounded-none lg:lane-view-open:border-y-0 lg:lane-view-open:border-r-0 lg:lane-view-open:shadow-none",
+        // A full sheet is the view itself, right of the sidebar.
+        full && "lg:inset-y-0 lg:right-0 lg:left-(--sidebar-width) lg:w-auto lg:rounded-none lg:border-0 lg:shadow-none",
       )}
       style={{ "--sheet-width": width } as CSSProperties}
     >
-      <ResizeHandle label={m.details.sheet.resize} width="details-width" />
+      {!full && <ResizeHandle label={m.details.sheet.resize} width="details-width" />}
       <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
         <h3 ref={heading} tabIndex={-1} className="text-xs font-medium text-muted-foreground outline-none">
           {title ?? m.details.sheet.title}
@@ -127,8 +137,9 @@ export function DetailsSheet({
         />
       </div>
       {banner}
-      {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. */}
-      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-14">
+      {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. A full sheet's
+          list is a column, so the lane in it grows to its foot (`LoneLane`). */}
+      <ul className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-14", full && "lg:flex lg:flex-col")}>
         <ErrorBoundary label="the task details" as="li" className="m-4">
           {children}
         </ErrorBoundary>
