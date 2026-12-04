@@ -103,27 +103,27 @@ function machineItem(machine) {
   name.textContent = machine.name;
   const detail = document.createElement("small");
   detail.className = "machine-detail";
-  detail.textContent = [machine.primary && "Opens when you sign in", machine.hostId && `host ${machine.hostId}`]
+  detail.textContent = [machine.primary ? "Server · opens when you sign in" : "Dori runner", machine.hostId && `host ${machine.hostId}`]
     .filter(Boolean).join(" · ");
   label.append(name, detail);
   item.append(label);
   const actions = document.createElement("span");
   actions.className = "machine-actions";
-  if (!machine.primary) {
-    const primary = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--ghost", textContent: "Open when I sign in" });
-    primary.addEventListener("click", () => void run(async () => {
-      await api(`/account/machines/${machine.id}/primary`, "POST");
+  const remove = Object.assign(document.createElement("button"), {
+    type: "button", className: "btn btn--ghost danger", textContent: machine.primary ? "Disconnect server" : "Remove",
+  });
+  remove.addEventListener("click", () => {
+    if (machine.primary && !confirm(`Disconnect ${machine.name} from this account? Signing in will no longer open it. `
+      + "Its tasks and data stay on that machine, and you can connect it again later. "
+      + "Then install or connect the server you want to use.")) return;
+    void run(async () => {
+      await api(`/account/machines/${machine.id}`, "DELETE");
       await load();
-      notice(`Signing in here opens ${machine.name} once remote access is turned on there again.`);
-    }));
-    actions.append(primary);
-  }
-  const remove = Object.assign(document.createElement("button"), { type: "button", className: "btn btn--ghost danger", textContent: "Remove" });
-  remove.addEventListener("click", () => void run(async () => {
-    await api(`/account/machines/${machine.id}`, "DELETE");
-    await load();
-    notice(`${machine.name} was signed out of this account.`);
-  }));
+      notice(machine.primary
+        ? `${machine.name} was disconnected. Its tasks and data stay on that machine. Install or connect your new server below.`
+        : `${machine.name} was signed out of this account.`);
+    });
+  });
   actions.append(remove);
   item.append(actions);
   return item;
@@ -154,28 +154,36 @@ function show() {
   element("remote-details").hidden = !remote;
   if (remote) {
     element("state").textContent = remote.status === "suspended" ? "Suspended" : remote.enabled ? "Remote access on" : "Remote access off";
-    element("machine").textContent = remote.machine ?? "No machine connected";
+    element("machine").textContent = remote.machine ?? "No server connected";
     element("machines").replaceChildren(...remote.machines.map(machineItem));
   }
   element("methods").replaceChildren(...["google", "apple"].map(methodItem).filter(Boolean));
   const host = remote?.online ? remote.machines.find(machine => machine.primary)?.hostId : null;
   element("open-link").hidden = !host;
   if (host) element("open-link").href = `/api/v1/account/open?host=${host}`;
+  // A server that is linked but not reachable is brought back where it runs: the install command would link another
+  // server, which the account refuses while it has one.
+  const offline = Boolean(remote?.machine) && !remote.online;
+  element("server-offline").hidden = !offline;
+  if (offline) {
+    element("server-offline").textContent = `${remote.machine} is your server, but it is not reachable through the relay. `
+      + "Check that Toodo is running there. To use another server instead, disconnect this one first.";
+  }
   showSetup(remote);
   if (arrivedToDelete) element("delete").scrollIntoView();
+  else if (location.hash === "#server") element("account").scrollIntoView();
 }
 
-// The one command that brings the account's machine online, shown until it answers: it installs Toodo where it is
+// The one command that connects the account's server, shown while the account has none: it installs Toodo where it is
 // missing and links the machine to this account with a link code.
 function showSetup(remote) {
   const setup = element("setup");
-  setup.hidden = !account || Boolean(remote?.online);
+  setup.hidden = !account || Boolean(remote?.machine);
   clearTimeout(setupCheck);
   if (setup.hidden) return;
-  element("setup-title").textContent = remote?.machine ? "Bring your machine online" : "Connect your machine";
-  element("setup-intro").textContent = remote?.machine
-    ? `${remote.machine} is linked, but it is not reachable through the relay. Check that Toodo is running there, then run this command on it again.`
-    : "No machine is linked to this account yet. One command installs Toodo and links it.";
+  element("setup-title").textContent = "Connect your server";
+  element("setup-intro").textContent = "No server is connected to this account. One command installs Toodo and connects it as your server. "
+    + "A server you disconnected keeps its tasks and data: run the command there to connect it again.";
   if (!link || link.expiresAt <= Date.now() / 1000) void run(newLink);
   setupCheck = setTimeout(() => void checkSetup(), SETUP_CHECK_MS);
   if (location.hash === "#setup") setup.scrollIntoView();
@@ -190,7 +198,7 @@ async function newLink() {
   notice(refusal, Boolean(refusal));
 }
 
-// Reads the account again while the command is shown, so the page notices the machine coming online.
+// Reads the account again while the command is shown, so the page notices the server being connected.
 async function checkSetup() {
   try {
     ({ account, providers } = await api("/account/session"));
@@ -198,9 +206,11 @@ async function checkSetup() {
     setupCheck = setTimeout(() => void checkSetup(), SETUP_CHECK_MS);
     return;
   }
-  if (account?.remote?.online) {
+  if (account?.remote?.machine) {
     show();
-    notice("Your machine is online. Open your Toodo, or sign in to this account on any device.");
+    notice(account.remote.online
+      ? "Your server is online. Open your Toodo, or sign in to this account on any device."
+      : "Your server is connected. It opens here once Toodo has turned on remote access there.");
   } else if (account) {
     showSetup(account.remote);
   } else {

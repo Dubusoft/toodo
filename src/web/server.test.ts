@@ -190,6 +190,7 @@ describe("openedLinkHash", () => {
     expect(openedLinkHash(`https://dev.toodo.dev/#pair=7K2M-9QXD-4TRB&host=${HOST}`)).toBe(`#pair=7K2M-9QXD-4TRB&host=${HOST}`);
     expect(openedLinkHash(`toodo://open#host=${HOST}&grant=${"a".repeat(64)}`)).toBe(`#host=${HOST}&grant=${"a".repeat(64)}`);
     expect(openedLinkHash("toodo://open#error=machine")).toBe("#error=machine");
+    expect(openedLinkHash("toodo://open#error=machine&server=offline")).toBe("#error=machine&server=offline");
     expect(openedLinkHash("toodo://open#error=other")).toBeNull();
     expect(openedLinkHash("https://app.toodo.dev/")).toBeNull();
     expect(openedLinkHash("toodo://open#host=not-a-host")).toBeNull();

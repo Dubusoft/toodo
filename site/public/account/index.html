@@ -44,7 +44,7 @@
         <p class="auth-switch"><span id="switch-text">New to Toodo?</span> <a id="auth-switch" href="/account/?mode=signup">Create an account</a></p>
       </div>
       <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
-        <h2 id="setup-title">Connect your machine</h2>
+        <h2 id="setup-title">Connect your server</h2>
         <p id="setup-intro"></p>
         <p>On the machine that runs Toodo, run the command for its system:</p>
         <div data-tabs>
@@ -70,11 +70,12 @@
         <section id="remote-details" aria-label="Remote access details" hidden>
           <dl>
             <dt>Status</dt><dd id="state"></dd>
-            <dt>Served by</dt><dd id="machine"></dd>
+            <dt>Server</dt><dd id="machine"></dd>
           </dl>
+          <p id="server-offline" hidden></p>
           <section class="sign-in-methods" aria-labelledby="machines-title">
             <h3 id="machines-title">Machines</h3>
-            <p class="machines-help">Every machine you approve stays linked and reaches you through the relay. Signing in here opens one of them.</p>
+            <p class="machines-help">Your account has one server, the machine signing in opens. Every other machine is a Dori runner that works for it. To switch servers, disconnect this one, then install or connect the new one; its tasks and data stay on it.</p>
             <ul id="machines"></ul>
           </section>
         </section>

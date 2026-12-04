@@ -108,10 +108,12 @@ grant as a page opened with the link would. Other links are ignored.
 ### Account Sign-in
 
 On Windows, macOS, and Linux, an app that knows no host yet opens on **Sign in with your
-toodo.dev account**, with the relay link or host ID field as the other way in. When the account
-has a server, the sign-in opens it directly. When toodo.dev answers that the account has no
-server online, the app says so and asks what to do, in this order (**No server yet? Install
-one** below the sign-in opens the same choice):
+toodo.dev account**, with the relay link or host ID field as the other way in. A toodo.dev
+account has one server, and the sign-in opens it directly. When the account's server is linked
+but not online (`toodo://open#error=machine&server=offline`), the app stays on the sign-in and
+says to check that Toodo runs there, or to disconnect it on toodo.dev first to use another
+server; it offers no install. Only when toodo.dev answers that the account has no server
+(`toodo://open#error=machine`) does the app say so and ask what to do, in this order:
 
 - **1. Install a server** offers two ways:
   - **1) Install on this computer**: the app installs and starts the Toodo server here when
@@ -131,6 +133,13 @@ one** below the sign-in opens the same choice):
 
 Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
 the card.
+
+To switch to another server, disconnect the current one first: Settings > Account >
+**Disconnect server** opens the server on the toodo.dev account page, where **Disconnect
+server** signs it out of the account, and takes the app back to its first screen, which says
+what comes next. The disconnected server keeps its tasks and data, and running the account
+page's install command there connects it again. toodo.dev refuses a second server while the
+account has one, with a message that names it; Dori runners link next to the server as before.
 
 To use this computer as your first Toodo machine, choose **1. Install a server**, then
 **1) Install on this computer**, and wait until **Use this computer** offers linking:
