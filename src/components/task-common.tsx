@@ -1,6 +1,6 @@
 import { useI18n, useMessages } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
-import { lazy, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { lazy, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import type { Task, TaskId, TaskType, WorkspaceId } from "@/lib/bindings";
 import { shownStatus, type ShownStatus } from "@/lib/task-filter";
@@ -19,7 +19,14 @@ export const loadMarkdown = () =>
     return module;
   });
 
-const LazyMarkdown = lazy(loadMarkdown);
+type MarkdownProps = ComponentProps<typeof import("@/components/markdown").default>;
+
+// When the renderer cannot be loaded, the text shows as written instead of failing the view around it.
+function PlainMarkdown({ source }: MarkdownProps) {
+  return <p className="whitespace-pre-line break-words-keep">{source}</p>;
+}
+
+const LazyMarkdown = lazy<ComponentType<MarkdownProps>>(() => loadMarkdown().catch(() => ({ default: PlainMarkdown })));
 
 // `lazy` suspends on its first render even when the module has loaded, and React then holds the
 // reveal some 300 ms after the fallback, so once loaded the renderer is drawn directly.

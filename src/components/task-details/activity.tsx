@@ -49,7 +49,7 @@ export function TaskNotes({ task, detailed }: { task: Task; detailed: boolean })
   }
   return (
     <DetailField label={m.details.notes.count(notes.length)}>
-      <ol aria-label={m.details.notes.ofTask(task.id)} className="flex flex-col gap-2">
+      <ol aria-label={m.details.notes.ofTask(task.id)} className="flex flex-col gap-3">
         {notes.map((note, index) => (
           <li key={index} className="flex flex-col gap-0.5">
             <div className="flex items-center gap-1.5">
@@ -57,7 +57,7 @@ export function TaskNotes({ task, detailed }: { task: Task; detailed: boolean })
               <When className="text-muted-foreground" at={note.at} />
             </div>
             <Suspense fallback={<p className="whitespace-pre-line break-words-keep">{serverText(note.body, m, locale)}</p>}>
-              <Markdown source={serverText(note.body, m, locale)} />
+              <Markdown source={serverText(note.body, m, locale)} className="text-foreground" />
             </Suspense>
           </li>
         ))}

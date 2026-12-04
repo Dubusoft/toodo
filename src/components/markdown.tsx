@@ -27,7 +27,7 @@ function Link({ href, children }: { href?: string; children: ReactNode }) {
       title={href}
       onClick={open}
       onAuxClick={open}
-      className="text-primary underline underline-offset-2 hover:no-underline"
+      className="rounded-sm text-primary underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {children}
     </a>
@@ -79,7 +79,13 @@ const components: Components = {
   input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
   blockquote: ({ children }) => <blockquote className="border-l-2 pl-3">{children}</blockquote>,
   pre: ({ children }) => (
-    <pre className={cn("overflow-x-auto rounded-md bg-muted p-2 font-mono [&_code]:bg-transparent [&_code]:p-0", small)}>
+    // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
+    <pre
+      className={cn(
+        "overflow-x-auto rounded-md bg-muted p-2 font-mono focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
+        small,
+      )}
+    >
       {children}
     </pre>
   ),
