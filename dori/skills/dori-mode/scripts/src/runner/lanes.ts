@@ -416,12 +416,15 @@ export class RunnerLanes {
     // The replaced generation's token is forgotten (its hash went with the old record) and its file deleted.
     if (previous) rmSync(this.tokenFileOf(key, previous.gen), { force: true });
     this.deps.publish("lane.started", { key, pane, tab: "", session: "", ...(input.fileRun ? { fileRun: input.fileRun } : {}) });
-    const startup = await (this.deps.startup?.(pane) ?? (input.webManual
-      ? startupPoll({ run: this.deps.run, clock: this.deps.clock }, pane, (run) => this.manualProcess(run, pane, key, argv, shellPid), true)
+    // What the last failed web-manual process probe saw, appended to an unconfirmed verdict so the owner sees why.
+    let probed = "";
+    const polled = await (this.deps.startup?.(pane) ?? (input.webManual
+      ? startupPoll({ run: this.deps.run, clock: this.deps.clock }, pane, (run) => this.manualProcess(run, pane, key, argv, shellPid, (seen) => { probed = seen; }), true)
       : startupPoll(
         { run: this.deps.run, clock: this.deps.clock }, pane,
         !resumed && argv.includes(prompt) ? (run) => laneProcessAlive(run, pane, key) : undefined,
       )));
+    const startup = polled.verdict === "unconfirmed" && probed ? { ...polled, detail: `${polled.detail}; process probe saw: ${probed}` } : polled;
     const model = argvModel(argv);
     return { pane, resumed, startup, cwd, ...(model ? { model } : {}) };
   }
@@ -434,17 +437,30 @@ export class RunnerLanes {
    * `exec` turns that shell into them. The agent's argv names no brief, so the argv match `laneProcessAlive` uses cannot
    * see it, and hc omits the foreground entry of an idle agent after the exec (it reads the shell as sitting at a prompt),
    * hence the `ps` proof; `shellPid` is the pid `runtime.open` reported, used when hc's process info names none.
+   * A probe that proves nothing tells `seen` what hc and `ps` answered.
    */
-  private async manualProcess(run: Runner, pane: string, key: string, argv: readonly string[], shellPid?: number): Promise<boolean> {
+  private async manualProcess(
+    run: Runner, pane: string, key: string, argv: readonly string[], shellPid?: number, seen?: (what: string) => void,
+  ): Promise<boolean> {
     if (await laneProcessAlive(run, pane, key, this.deps.procs)) return true;
     const programs = new Set(argv.filter((arg) => !arg.startsWith("-")).slice(0, 3).map((arg) => basename(arg)).filter((name) => !SHELL_PROGRAM.test(name)));
-    const info = infoOf(await sessionRuntime(run).processInfo(pane));
+    const read = await sessionRuntime(run).processInfo(pane);
+    const info = infoOf(read);
     const root = info?.shell_pid === undefined ? undefined : info.foreground_processes?.find((p) => p.pid === info.shell_pid);
     if (runsProgram(root?.argv ?? [], programs)) return true;
+    const hc = "error" in read ? `hc process info failed (${read.error})`
+      : `hc root pid ${info?.shell_pid ?? "none"} runs ${root?.argv?.join(" ") || "no foreground entry"}`;
+    const looked = `looking for ${[...programs].join(", ") || "no program"}`;
     const pid = info?.shell_pid ?? shellPid;
-    if (pid === undefined) return false;
+    if (pid === undefined) {
+      seen?.(`${hc}; no pid for ps; ${looked}`);
+      return false;
+    }
     const ps = await run(["ps", "-o", "args=", "-p", String(pid)]);
-    return ps.code === 0 && runsProgram(ps.out.split(/\s+/), programs);
+    if (ps.code === 0 && runsProgram(ps.out.split(/\s+/), programs)) return true;
+    const answer = (ps.out || ps.err).trim().slice(0, 160) || "no output";
+    seen?.(`${hc}; ps -p ${pid} exited ${ps.code}${ps.timedOut ? " (timed out)" : ""}: ${answer}; ${looked}`);
+    return false;
   }
 
   /**
