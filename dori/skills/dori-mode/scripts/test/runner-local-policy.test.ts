@@ -225,6 +225,13 @@ test("a web-manual start with no hc foreground entry is proven from the OS proce
   expect(unproven.detail).toContain("process probe saw: hc root pid 100 runs no foreground entry; ps -p 100 exited 0: -zsh; looking for");
 });
 
+test("a web-manual start whose profile argv begins with env NAME=value still proves the agent from the OS process table", async () => {
+  const t = manualSetup("/Users/u/.omo/binary-runtime/5.1.92/omo --model m1 --thinking medium");
+  (t.policy.agents as Record<string, readonly string[]>).sandboxed = ["env", "ANDROID_USER_HOME=/Users/u/.android", "lane-sandbox", "omo", "--model", "{model}", "--thinking", "medium", "{prompt}"];
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  expect((await t.lanes.start(t.start)).result.startup).toEqual({ verdict: "ok", detail: "idle" });
+});
+
 test("a web-manual start fails closed: unproven process, a working agent, unsandboxed or steered bodies, prompt-typing templates, and runners below proto 13", async () => {
   const shell = manualSetup();
   shell.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
