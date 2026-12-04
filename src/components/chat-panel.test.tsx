@@ -467,6 +467,35 @@ describe("Chat", () => {
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 1 }, 2));
   });
 
+  it("marks only the refreshed newest message when opening a stale conversation", async () => {
+    const earlier = message(1, "agent", "Earlier reply", { channelId: 2 });
+    const newest = message(2, "agent", "New reply", { channelId: 2 });
+    const view = {
+      agent: { name: "Helper", avatarUrl: null }, messages: [earlier], hasEarlier: false, typingUntil: null,
+    };
+    let finishRefresh: (() => void) | undefined;
+    const refresh = new Promise<Awaited<ReturnType<typeof commands.listChat>>>((resolve) => {
+      finishRefresh = () => resolve({ status: "ok", data: { ...view, messages: [earlier, newest] } });
+    });
+    serve([], [channel(1, "general"), channel(2, "work", { unread: 1 })]);
+    const general = await mocked.listChat({ channel: 1 }, null);
+    mocked.listChat.mockImplementation((place) => place.channel === 2 ? refresh : Promise.resolve(general));
+    mocked.markChatRead.mockClear();
+    const client = renderChat();
+    const key = ["chat", "messages", { channel: 2 }];
+    client.setQueryData(key, { pages: [view], pageParams: [null] });
+    await client.invalidateQueries({ queryKey: key });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat, 1 unread" }));
+    fireEvent.click(within(await screen.findByRole("list", { name: "Channels" })).getByRole("button", { name: /work/ }));
+    expect(await screen.findByText("Earlier reply")).toBeInTheDocument();
+    await act(async () => finishRefresh?.());
+
+    expect(await screen.findByText("New reply")).toBeInTheDocument();
+    await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ channel: 2 }, 2));
+    expect(mocked.markChatRead).not.toHaveBeenCalledWith({ channel: 2 }, 1);
+  });
+
   it("lists tasks waiting for an answer and lanes at work, and opens a task's thread", async () => {
     serve([], undefined, [
       thread(5, "#7 Ship", { taskId: 7, lastMessage: "[progress] ap-7 Tests pass", lastMessageAt: 9 }),
