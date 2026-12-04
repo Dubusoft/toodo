@@ -57,6 +57,7 @@ import { appLanguageKey, useMessages } from "@/lib/i18n";
 import { randomId } from "@/lib/random-id";
 import { downloadBackup, downloadExport, uploadRestore } from "@/web/files";
 import type { ManualLaneStartNoLane } from "@/lib/api";
+import type { Messages } from "@/locales/en";
 import { ApiFailure, apiRequest } from "@/web/session";
 import { startManualLane } from "@/web/lane-terminal";
 import { notify, taskStatusAlerts } from "@/lib/task-alerts";
@@ -1033,45 +1034,42 @@ export function useServerEvents() {
  */
 const unansweredStarts = new Map<TaskId, string>();
 
-/** The codes of a manual start that can open no lane though nothing failed: the task then starts without one. */
-const NO_LANE: ReadonlySet<string> = new Set<ManualLaneStartNoLane["code"]>(["no-supervisor", "no-lane-target"]);
-
-/** A web Start's task, and whether it started without a lane because none could open. */
-export type StartedTask = { readonly task: Task; readonly withoutLane: boolean };
+/** What the owner is told to fix when a manual start can open no lane at all (`ManualLaneStartNoLane`). */
+const NO_LANE: Record<ManualLaneStartNoLane["code"], (m: Messages) => string> = {
+  "no-supervisor": (m) => m.tasks.startNoSupervisor,
+  "no-lane-target": (m) => m.tasks.startNoLaneTarget,
+};
 
 /**
  * Starts a planned task from the web app: the server opens a lane for it whose agent waits for the owner, then puts
- * the task in progress in that lane (`startManualLane`). When no machine has room (`held`), or the lane's start could
- * not be confirmed, the task stays as it was and the start fails with that. When no lane can open at all (the server
- * runs no supervisor, or the workspace names no repository or machine), the task starts without one. A `paused` task
- * resumes where it was worked on and never opens a lane.
+ * the task in progress in that lane (`startManualLane`). When no machine has room (`held`), the lane's start could not
+ * be confirmed, or no lane can open at all (the server runs no supervisor, or the workspace names no repository or
+ * machine), the task stays as it was and the start fails with that. A `paused` task resumes where it was worked on and
+ * never opens a lane.
  */
 export function useStartTask() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, paused }: { id: TaskId; paused: boolean }): Promise<StartedTask> => {
-      if (paused) return { task: await unwrap(commands.startTask(id, null, null)), withoutLane: false };
+    mutationFn: async ({ id, paused }: { id: TaskId; paused: boolean }): Promise<Task> => {
+      if (paused) return unwrap(commands.startTask(id, null, null));
       const requestId = unansweredStarts.get(id) ?? randomId();
       unansweredStarts.set(id, requestId);
       const reply = await startManualLane(id, requestId).catch((error: unknown) => {
-        if (error instanceof ApiFailure && error.code !== null && NO_LANE.has(error.code)) {
-          unansweredStarts.delete(id);
-          return null;
-        }
         // Only a request that got no answer at all (a network error) may have opened a lane.
         if (!(error instanceof TypeError)) {
           unansweredStarts.delete(id);
-          throw error;
+          throw error instanceof ApiFailure && error.code !== null && Object.hasOwn(NO_LANE, error.code)
+            ? new LocalizedError(NO_LANE[error.code as ManualLaneStartNoLane["code"]])
+            : error;
         }
         throw new LocalizedError((m) => m.app.connection.disconnected);
       });
-      if (reply === null) return { task: await unwrap(commands.startTask(id, null, null)), withoutLane: true };
       if (reply.outcome === "unconfirmed") {
         throw new LocalizedError((m) => m.tasks.startUnconfirmed(reply.laneKey, reply.detail));
       }
       unansweredStarts.delete(id);
       if (reply.outcome === "held") throw new LocalizedError((m) => m.tasks.startHeld(reply.detail));
-      return { task: reply.task, withoutLane: false };
+      return reply.task;
     },
     onSuccess: () => invalidateTasks(queryClient),
   });

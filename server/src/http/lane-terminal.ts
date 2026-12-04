@@ -103,7 +103,7 @@ function json(status: number, body: unknown): Response {
  */
 const serverFailure = (status: 502 | 503, message: string): Response => json(status, { message });
 
-/** A manual start that can open no lane though nothing failed (`ManualLaneStartNoLane`): the web app starts the task without one. */
+/** A manual start that can open no lane though nothing failed (`ManualLaneStartNoLane`): the task stays as it was, and the message says what to fix. */
 const noLane = (status: 422 | 503, code: ManualLaneStartNoLane["code"], message: string): Response =>
   json(status, { code, message } satisfies ManualLaneStartNoLane);
 
@@ -289,7 +289,7 @@ export class LaneRoutes {
     }
     const bridge = this.#bridge;
     if (bridge === null) {
-      return noLane(503, "no-supervisor", "Toodo API: this server runs no Dori supervisor, so no lane can open; start the task without one.");
+      return noLane(503, "no-supervisor", "Toodo API: this server runs no Dori supervisor, so no lane can open; run Dori on this server, then start the task again.");
     }
     const { storage } = this.#services;
     const current = storage.getTask(taskId(id));
@@ -303,7 +303,7 @@ export class LaneRoutes {
     if (preflight !== null) return text(409, `Toodo API: ${preflight}.`);
     const workspace = storage.getWorkspace(current.workspaceId);
     if (!workspace?.repository?.trim() || workspace.machine === null) {
-      return noLane(422, "no-lane-target", `Toodo API: the workspace of task ${id} names no repository or no machine, so no lane can open; start the task without one.`);
+      return noLane(422, "no-lane-target", `Toodo API: the workspace of task ${id} names no repository or no machine, so no lane can open; set both in the workspace settings, then start the task again.`);
     }
     this.#starting.add(id);
     try {
