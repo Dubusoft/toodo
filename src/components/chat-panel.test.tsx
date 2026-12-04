@@ -2,10 +2,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { Chat, receipt, suggestedTasks, totalUnread } from "@/components/chat-panel";
+import { Chat, pastThreads, receipt, suggestedTasks, totalUnread } from "@/components/chat-panel";
 import { commands, events, type ChatChannel, type ChatMessage, type ChatThread, type ChatTyping, type Task } from "@/lib/bindings";
 import { flushChatOutbox } from "@/lib/chat-outbox";
 import { uploadChatAttachment } from "@/lib/queries";
+import { taskChats } from "@/lib/task-chats";
 import { apiRequest } from "@/web/session";
 
 vi.mock("@/lib/queries", async (importOriginal) => ({
@@ -375,6 +376,33 @@ describe("suggested tasks", () => {
   });
 });
 
+describe("pastThreads", () => {
+  const archived = (tasks: Task[], threads: ChatThread[]) =>
+    pastThreads(threads, taskChats(tasks, threads, Date.now() / 1000)).map((candidate) => candidate.id);
+
+  it("archives the open thread of a planned, paused, or laneless in-progress task, but not one a lane works on", () => {
+    const tasks = [task(7, "planned"), task(8, "planned", ["lane:paused-8"]), task(9, "in_progress"), task(10, "in_progress", ["lane:ap-10"])];
+    const threads = [
+      thread(5, "#7", { taskId: 7 }),
+      thread(6, "#8", { taskId: 8 }),
+      thread(7, "#9", { taskId: 9 }),
+      thread(8, "#10", { taskId: 10 }),
+    ];
+    expect(archived(tasks, threads).sort()).toEqual([5, 6, 7]);
+  });
+
+  it("archives closed threads, those of done tasks, and those of no task, but never one awaiting an answer", () => {
+    const tasks = [task(7, "done"), task(8, "planned")];
+    const threads = [
+      thread(5, "#7", { taskId: 7 }),
+      thread(6, "Old", { status: "closed", closedAt: 3 }),
+      thread(7, "Loose"),
+      thread(8, "#8", { taskId: 8, awaitingAt: 4 }),
+    ];
+    expect(archived(tasks, threads).sort()).toEqual([5, 6, 7]);
+  });
+});
+
 describe("unread messages", () => {
   it("add up over every channel and the threads of the listed tasks", () => {
     const channels = [channel(1, "general", { unread: 2 }), channel(2, "work", { unread: 3 })];
@@ -427,7 +455,7 @@ describe("Chat", () => {
 
   it.each([
     { name: "channel", place: { channel: 2 }, list: "Channels", row: /work/ },
-    { name: "task thread", place: { thread: 5 }, list: "In progress", row: /#7/ },
+    { name: "task thread", place: { thread: 5 }, list: "Opened", row: /#7/ },
   ])("leaves a $name's new message unread after a narrow panel goes back to the list", async ({ place, list, row }) => {
     const channels = (unread: number) => [channel(1, "general"), channel(2, "work", { unread: "channel" in place ? unread : 0 })];
     const threads = (unread: number) => [thread(5, "#7 Ship", { taskId: 7, unread: "thread" in place ? unread : 0 })];
@@ -505,7 +533,7 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    const working = await screen.findByRole("list", { name: "In progress" });
+    const working = await screen.findByRole("list", { name: "Opened" });
     expect(working).toHaveTextContent("#7Task 7[progress] ap-7 Tests pass");
     expect(working).not.toHaveTextContent("#9");
     const waiting = screen.getByRole("list", { name: "Needs answer" });
@@ -530,7 +558,7 @@ describe("Chat", () => {
 
     const waiting = await screen.findByRole("list", { name: "Needs answer" });
     expect(within(waiting).getByRole("button", { name: /#7/ })).toHaveTextContent("Decision, waiting on your answer1");
-    expect(within(screen.getByRole("list", { name: "In progress" })).getByRole("button", { name: /#9/ })).not.toHaveTextContent(
+    expect(within(screen.getByRole("list", { name: "Opened" })).getByRole("button", { name: /#9/ })).not.toHaveTextContent(
       "Decision",
     );
   });
@@ -568,7 +596,7 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
     const order = () =>
-      within(screen.getByRole("list", { name: "In progress" }))
+      within(screen.getByRole("list", { name: "Opened" }))
         .getAllByRole("button", { name: /^#\d/ })
         .map((button) => button.textContent?.slice(0, 2));
     await waitFor(() => expect(order()).toEqual(["#7", "#9"]));
@@ -1157,14 +1185,14 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    const working = await screen.findByRole("list", { name: "In progress" });
+    const working = await screen.findByRole("list", { name: "Opened" });
     const channels = screen.getByRole("list", { name: "Channels" });
     expect(channels.compareDocumentPosition(working) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "#7 Task 7" })).toBeInTheDocument();
     expect(screen.queryByText(/ap-7-1/)).not.toBeInTheDocument();
   });
 
-  it("lists completed chats and threads that follow no task beside In progress and opens the one picked", async () => {
+  it("lists completed chats and threads that follow no task beside Opened and opens the one picked", async () => {
     serve([], undefined, [
       thread(5, "ap-7-1 lane title", { taskId: 7, lastMessage: "Merged", lastMessageAt: 20 }),
       thread(6, "Old talk", { status: "closed", closedAt: 10 }),
@@ -1178,8 +1206,8 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: /^Completed/, expanded: false }));
-    const past = await screen.findByRole("list", { name: "Completed" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Archived/, expanded: false }));
+    const past = await screen.findByRole("list", { name: "Archived" });
     await waitFor(() => expect(within(past).getAllByRole("button").map((b) => b.textContent)).toEqual(["#7 ShipMerged", "Old talkClosed", "Open talk"]));
 
     fireEvent.click(within(past).getByRole("button", { name: /Old talk/ }));
@@ -1201,19 +1229,19 @@ describe("Chat", () => {
     // Open sections leave the count to the places they list.
     expect(await heading("Channels")).not.toHaveTextContent(/99\+/);
     expect(screen.getByRole("list", { name: "Channels" })).toHaveTextContent(/99\+/);
-    expect(await heading("In progress")).not.toHaveTextContent(/4/);
-    // Completed starts folded and shows its count; a thread that follows no task is counted there.
-    expect(screen.getByRole("button", { name: /^Completed/, expanded: false })).toBeInTheDocument();
-    expect(await heading("Completed")).toHaveTextContent(/5/);
+    expect(await heading("Opened")).not.toHaveTextContent(/4/);
+    // Archived starts folded and shows its count; a thread that follows no task is counted there.
+    expect(screen.getByRole("button", { name: /^Archived/, expanded: false })).toBeInTheDocument();
+    expect(await heading("Archived")).toHaveTextContent(/5/);
 
     // Folding and opening move the count to the heading and back at once.
     fireEvent.click(screen.getByRole("button", { name: /^Channels/, expanded: true }));
     expect(await heading("Channels")).toHaveTextContent(/99\+/);
-    fireEvent.click(screen.getByRole("button", { name: /^In progress/, expanded: true }));
-    expect(await heading("In progress")).toHaveTextContent(/1\s*4/);
-    fireEvent.click(screen.getByRole("button", { name: /^Completed/, expanded: false }));
-    expect(await heading("Completed")).not.toHaveTextContent(/5/);
-    const past = screen.getByRole("list", { name: "Completed" });
+    fireEvent.click(screen.getByRole("button", { name: /^Opened/, expanded: true }));
+    expect(await heading("Opened")).toHaveTextContent(/1\s*4/);
+    fireEvent.click(screen.getByRole("button", { name: /^Archived/, expanded: false }));
+    expect(await heading("Archived")).not.toHaveTextContent(/5/);
+    const past = screen.getByRole("list", { name: "Archived" });
     expect(past).toHaveTextContent(/Loose\s*3/);
     expect(past).toHaveTextContent(/Old talk\s*Closed\s*2/);
 
@@ -1222,7 +1250,7 @@ describe("Chat", () => {
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 7 }, expect.anything());
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
 
-    fireEvent.click(screen.getByRole("button", { name: "Mark everything in Completed as read" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark everything in Archived as read" }));
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ thread: 7 }, 2));
     await waitFor(() => expect(mocked.markChatRead).toHaveBeenCalledWith({ thread: 6 }, 2));
     expect(mocked.markChatRead).not.toHaveBeenCalledWith({ thread: 5 }, expect.anything());
@@ -1244,11 +1272,11 @@ describe("Chat", () => {
     await waitFor(() => expect(within(channels).getByRole("button", { name: /work/ })).not.toHaveTextContent("2"));
     expect(screen.queryByRole("button", { name: "Mark everything in Channels as read" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByRole("list", { name: "In progress" })).getByRole("button", { name: /#7/ }));
+    fireEvent.click(within(screen.getByRole("list", { name: "Opened" })).getByRole("button", { name: /#7/ }));
     await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Mark everything in In progress as read" })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("button", { name: "Mark everything in Opened as read" })).not.toBeInTheDocument(),
     );
-    expect(within(screen.getByRole("list", { name: "In progress" })).getByRole("button", { name: /#7/ })).not.toHaveTextContent("4");
+    expect(within(screen.getByRole("list", { name: "Opened" })).getByRole("button", { name: /#7/ })).not.toHaveTextContent("4");
 
     fireEvent.click(screen.getAllByRole("button", { name: "Close chat" })[0]);
     expect(await screen.findByRole("button", { name: "Open chat" })).toBeInTheDocument();
@@ -1269,29 +1297,29 @@ describe("Chat", () => {
     expect(within(channels).getByRole("button", { name: /ops/ })).not.toHaveTextContent("3");
   });
 
-  it("shows the In progress heading with its count while no task is in progress", async () => {
+  it("shows the Opened heading with its count while no task is in progress", async () => {
     serve([], undefined, []);
     serveTasks([]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    expect(await screen.findByRole("heading", { name: /^In progress\s*0$/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^In progress/ })).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByRole("heading", { name: /^Opened\s*0$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Opened/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("heading", { name: /^Needs answer/ })).not.toBeInTheDocument();
   });
 
-  it("opens Channels and In progress at first, folds each from its heading, and keeps that across starts", async () => {
+  it("opens Channels and Opened at first, folds each from its heading, and keeps that across starts", async () => {
     serve([], [channel(1, "general"), channel(2, "work")], [thread(5, "#7 Ship", { taskId: 7 })]);
     serveTasks([task(7, "in_progress", ["lane:ap-7"])]);
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
     expect(await screen.findByRole("list", { name: "Channels" })).toBeInTheDocument();
-    expect(await screen.findByRole("list", { name: "In progress" })).toHaveTextContent("#7");
+    expect(await screen.findByRole("list", { name: "Opened" })).toHaveTextContent("#7");
     fireEvent.click(screen.getByRole("button", { name: /^Channels\s*2$/, expanded: true }));
-    fireEvent.click(screen.getByRole("button", { name: /^In progress\s*1$/, expanded: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Opened\s*1$/, expanded: true }));
     expect(screen.queryByRole("list", { name: "Channels" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "In progress" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Opened" })).not.toBeInTheDocument();
     cleanup();
 
     renderChat();
@@ -1299,8 +1327,8 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Channels/, expanded: false }));
     expect(await screen.findByRole("list", { name: "Channels" })).toBeInTheDocument();
     expect(localStorage.getItem("toodo-chat-channels-shown")).toBeNull();
-    expect(screen.getByRole("button", { name: /^In progress/, expanded: false })).toBeInTheDocument();
-    expect(screen.queryByRole("list", { name: "In progress" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Opened/, expanded: false })).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Opened" })).not.toBeInTheDocument();
   });
 
   it("lists the latest completed chats and more each time the list is scrolled to its end, and keeps the section open across starts", async () => {
@@ -1323,9 +1351,9 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    expect(screen.queryByRole("list", { name: "Completed" })).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: /^Completed/, expanded: false }));
-    const past = await screen.findByRole("list", { name: "Completed" });
+    expect(screen.queryByRole("list", { name: "Archived" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /^Archived/, expanded: false }));
+    const past = await screen.findByRole("list", { name: "Archived" });
     await waitFor(() => expect(within(past).getAllByRole("listitem")).toHaveLength(5));
     expect(within(past).getAllByRole("listitem")[0]).toHaveTextContent("Talk 29");
     act(() => ends.at(-1)?.see());
@@ -1339,10 +1367,10 @@ describe("Chat", () => {
 
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
-    const reopened = await screen.findByRole("list", { name: "Completed" });
+    const reopened = await screen.findByRole("list", { name: "Archived" });
     expect(within(reopened).getAllByRole("listitem")).toHaveLength(5);
-    fireEvent.click(screen.getByRole("button", { name: /^Completed/, expanded: true }));
-    expect(screen.queryByRole("list", { name: "Completed" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Archived/, expanded: true }));
+    expect(screen.queryByRole("list", { name: "Archived" })).not.toBeInTheDocument();
     expect(localStorage.getItem("toodo-chat-completed-shown")).toBeNull();
   });
 

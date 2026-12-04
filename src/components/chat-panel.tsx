@@ -163,7 +163,7 @@ const sections = {
 
 type Section = keyof typeof sections;
 
-/** How many past chats the open Completed section lists at first, and how many more each scroll to its end adds. */
+/** How many past chats the open Archived section lists at first, and how many more each scroll to its end adds. */
 const recentPast = 5;
 const morePast = 20;
 
@@ -1969,15 +1969,17 @@ function ThreadPlace({
 }
 
 /**
- * The threads whose conversation is over: closed ones, those of finished tasks, and
- * those that follow no task (opened by hand before threads followed tasks, or unlinked from
- * theirs), the latest active first. A thread waiting on an answer is never over: Needs answer lists it.
+ * The threads archived: closed ones, those of finished tasks, those that follow no task (opened by
+ * hand before threads followed tasks, or unlinked from theirs), and the open ones of unfinished
+ * tasks that `listed` does not list under Opened (planned, paused, or in progress without a lane),
+ * so they never vanish; the latest active first. A thread waiting on an answer is never archived:
+ * Needs answer lists it.
  */
-export function pastThreads(threads: readonly ChatThread[], tasks: readonly Task[]): ChatThread[] {
-  const done = new Set(tasks.filter((task) => task.status === "done").map((task) => task.id));
+export function pastThreads(threads: readonly ChatThread[], listed: TaskChats): ChatThread[] {
+  const listedIds = new Set([...listed.needsAnswer, ...listed.inProgress].map((chat) => chat.thread?.id));
   const activity = (thread: ChatThread) => thread.lastMessageAt ?? thread.closedAt ?? thread.createdAt;
   return threads
-    .filter((thread) => !awaitsAnswer(thread) && (thread.status !== "open" || thread.taskId === null || done.has(thread.taskId)))
+    .filter((thread) => !awaitsAnswer(thread) && (thread.status !== "open" || !listedIds.has(thread.id)))
     .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
 }
 
@@ -2391,7 +2393,7 @@ function ChatPanel({
   const tasks = useTasks((allThreads.data ?? []).map((candidate) => candidate.taskId));
   const createThread = useCreateChatThread();
   const listed = taskChats(tasks.data ?? [], allThreads.data ?? [], Date.now() / 1000);
-  const past = pastThreads(allThreads.data ?? [], tasks.data ?? []);
+  const past = pastThreads(allThreads.data ?? [], listed);
   const waiting = waitingThreads(allThreads.data ?? []);
   const listedWaiting = new Set(listed.needsAnswer.map((chat) => chat.thread?.id));
   const waitingAlone = waiting.filter((candidate) => !listedWaiting.has(candidate.id));

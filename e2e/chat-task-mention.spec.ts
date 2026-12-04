@@ -304,14 +304,14 @@ test("completes a task number in a task's thread", async ({ app, server }, testI
   await app.setViewportSize({ width: 1440, height: 900 });
   const task = await createTask(server, { workspaceId: 1, title: "Discuss the mention menu" });
   const other = await createTask(server, { workspaceId: 1, title: "Referenced from the thread" });
-  // A lane at work on the task lists it, with its thread, under In progress.
+  // A lane at work on the task lists it, with its thread, under Opened.
   await server.mcp("start_task", { id: task.id, reason: "Working on it", refs: ["lane:mention-menu"] });
   await server.rpc("create_chat_thread", { thread: { title: "Mention menu", taskId: task.id } });
   // Wide enough that the list shows beside the conversation.
   await app.evaluate(() => localStorage.setItem("toodo-panel-sizes", JSON.stringify({ "chat-width": 800 })));
   await app.reload();
   const chat = await openChat(app);
-  await chat.getByRole("list", { name: "In progress" }).getByRole("button", { name: new RegExp(`^#${task.id} `) }).click();
+  await chat.getByRole("list", { name: "Opened" }).getByRole("button", { name: new RegExp(`^#${task.id} `) }).click();
   await expect(chat.getByRole("heading", { name: new RegExp(`^#${task.id} `) })).toBeVisible();
   const input = chat.getByRole("combobox", { name: "Message input" });
   const menu = app.getByRole("listbox", { name: "Tasks" });

@@ -7,7 +7,7 @@ export type TaskChat = { task: Task; thread: ChatThread | null };
 export type TaskChats = {
   /** Tasks waiting for a person: in review (unless Dori's supervisor is still due to close it by itself), or with their thread waiting on an answer (a decision or request). */
   needsAnswer: TaskChat[];
-  /** Tasks that wait for nobody: in progress with a lane, in review with a lane that the supervisor is still due to close (merge, complete, or conclude) by itself, or any other unfinished task whose thread is still open (a live conversation). */
+  /** The Opened tasks, those really in progress: in progress with a lane, or in review with a lane that the supervisor is still due to close (merge, complete, or conclude) by itself. */
   inProgress: TaskChat[];
 };
 
@@ -77,11 +77,10 @@ function byActivity(a: TaskChat, b: TaskChat): number {
 }
 
 /**
- * The tasks the chat lists with their threads: those that need an answer, and the
- * in-progress ones a lane works on, plus in-review lane ones the supervisor is still due to close.
- * Any other unfinished task (planned, paused, waiting, or in progress without a lane) is listed as
- * in progress while its thread is open, so an answered conversation does not vanish; without a
- * thread, or with a closed one, it is left to its details. Finished tasks are never listed.
+ * The tasks the chat lists with their threads: those that need an answer, and the Opened ones, the
+ * in-progress ones a lane works on plus in-review lane ones the supervisor is still due to close.
+ * Any other unfinished task (planned, paused, waiting, or in progress without a lane) is not listed:
+ * its open thread is archived instead. Finished tasks are never listed.
  */
 export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[], now: Timestamp): TaskChats {
   const threadOf = new Map<TaskId, ChatThread>();
@@ -97,8 +96,6 @@ export function taskChats(tasks: readonly Task[], threads: readonly ChatThread[]
     } else if (task.status === "in_review") {
       (awaitsSupervisor(task, now) ? chats.inProgress : chats.needsAnswer).push(chat);
     } else if (task.status === "in_progress" && laneOf(task) !== null) {
-      chats.inProgress.push(chat);
-    } else if (chat.thread?.status === "open") {
       chats.inProgress.push(chat);
     }
   }
