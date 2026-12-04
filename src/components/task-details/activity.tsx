@@ -17,7 +17,8 @@ const noteKindVariants: Record<NoteKind, BadgeProps["variant"]> = {
 function NoteKindBadge({ kind }: { kind: NoteKind }) {
   const m = useMessages();
   return (
-    <Badge data-note-kind={kind} className="shrink-0" variant={noteKindVariants[kind]} label={m.details.noteKinds[kind]} />
+    // On a phone it reads at the 14px its time beside it grows to.
+    <Badge data-note-kind={kind} className="shrink-0 max-md:text-sm" variant={noteKindVariants[kind]} label={m.details.noteKinds[kind]} />
   );
 }
 
