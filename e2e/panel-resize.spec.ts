@@ -164,6 +164,29 @@ test("keeps both panels on screen and part of the list in view however far they 
   expect((await box(chat)).width).toBeCloseTo(stretched.chat.width - 50, 0);
 });
 
+test("resizes the sidebar on desktop within its limits and remembers the width", async ({ app }) => {
+  const handle = app.getByRole("separator", { name: "Resize the sidebar", exact: true });
+  const sidebar = app.locator("aside");
+  const width = async () => (await box(sidebar)).width;
+  const start = await width();
+
+  await drag(app, handle, 80);
+  await expect.poll(width).toBeCloseTo(start + 80, 0);
+
+  await drag(app, handle, 2000);
+  await expect.poll(width).toBeCloseTo(448, 0);
+  await drag(app, handle, -2000);
+  await expect.poll(width).toBeCloseTo(192, 0);
+
+  await drag(app, handle, 100);
+  await expect.poll(width).toBeCloseTo(292, 0);
+  await app.reload();
+  await expect.poll(width).toBeCloseTo(292, 0);
+
+  await handle.dblclick();
+  await expect.poll(width).toBeCloseTo(256, 0);
+});
+
 async function openTaskFromChat(app: Page, sizes: Record<string, number>, viewport: { width: number; height: number }, title: string) {
   await app.evaluate((saved) => localStorage.setItem("toodo-panel-sizes", JSON.stringify(saved)), sizes);
   await app.setViewportSize(viewport);

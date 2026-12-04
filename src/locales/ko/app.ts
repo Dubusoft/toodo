@@ -21,6 +21,7 @@ export const app: Partial<Messages["app"]> = {
   moreActions: "추가 작업",
   pixelDimensions: (width, height) => `가로 ${width}, 세로 ${height}픽셀`,
   resizeReset: (label) => `${label} (두 번 클릭해 초기화)`,
+  resizeSidebar: "사이드바 너비 조절",
   markdownDone: "완료",
   markdownNotDone: "미완료",
   openTaskNumber: (id, title) => `태스크 #${id} 열기: ${title}`,
