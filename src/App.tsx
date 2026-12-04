@@ -24,6 +24,7 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening, MentionInChannel } from "@/components/chat-panel";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
+import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { DoriConnectGuide } from "@/components/dori-connect-guide";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -337,13 +338,14 @@ export default function App() {
           aria-label={menuOpen ? m.app.menu : undefined}
           className={cn(
             // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
-            "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
+            "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r md:relative bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
             "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
             !menuOpen && "max-md:hidden",
             // The offline banner floats over the drawer's foot, so the account row sits above it.
             serverDown && "max-md:pb-40",
           )}
         >
+          <ResizeHandle label={m.app.resizeSidebar} width="sidebar-width" anchor="left" />
           <div className="flex items-center gap-2">
             <h1 className="flex items-center gap-2 px-1 text-lg font-semibold tracking-tight">
               <img src={appIcon} alt="" className="size-6" />

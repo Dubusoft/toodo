@@ -20,6 +20,7 @@ export const app = {
   moreActions: "More actions",
   pixelDimensions: (width: number, height: number) => `${width} by ${height} pixels`,
   resizeReset: (label: string) => `${label} (double-click to reset)`,
+  resizeSidebar: "Resize the sidebar",
   markdownDone: "Done",
   markdownNotDone: "Not done",
   openTaskNumber: (id: number, title: string) => `Open task #${id}: ${title}`,

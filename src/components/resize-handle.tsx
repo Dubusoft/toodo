@@ -13,16 +13,23 @@ type Axis = "width" | "height";
  * or the arrow keys while it has the focus, resize the panel toward the window's left or top (the
  * corner both ways in one drag), and a double click brings back its default size. Each size is saved
  * under the name `width` or `height` gives, as the window clamps it (see `src/index.css`).
+ *
+ * A panel anchored at its left, like the sidebar, takes `anchor="left"` with `width`: the grip lies
+ * along its right edge and dragging it, or ArrowRight, widens the panel toward the window's right.
  */
 export function ResizeHandle({
   width,
   height,
   label,
+  anchor,
 }: {
   width?: PanelSize;
   height?: PanelSize;
   label: string;
+  anchor?: "left";
 }) {
+  // Which way the pointer moves to grow the panel's width: -1 toward the window's left, 1 toward its right.
+  const growWidth = anchor === "left" ? 1 : -1;
   const m = useMessages();
   const [shown, setShown] = useState<Partial<Record<Axis, number>>>({});
   const sizes = () => {
@@ -59,7 +66,8 @@ export function ResizeHandle({
     });
     const onMove = (move: globalThis.PointerEvent) => {
       for (const drag of drags) {
-        drag.current = resize(panel, drag.axis, drag.name, drag.start + drag.from - pointerAt(drag.axis, move));
+        const grow = drag.axis === "width" ? growWidth : -1;
+        drag.current = resize(panel, drag.axis, drag.name, drag.start - grow * (drag.from - pointerAt(drag.axis, move)));
       }
     };
     const onEnd = () => {
@@ -75,8 +83,8 @@ export function ResizeHandle({
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const keys: Record<string, [Axis, number]> = {
-      ArrowLeft: ["width", keyStep],
-      ArrowRight: ["width", -keyStep],
+      ArrowLeft: ["width", -growWidth * keyStep],
+      ArrowRight: ["width", growWidth * keyStep],
       ArrowUp: ["height", keyStep],
       ArrowDown: ["height", -keyStep],
     };
@@ -88,13 +96,14 @@ export function ResizeHandle({
     savePanelSize(size.name, resize(panel, size.axis, size.name, measure(panel, size.axis) + key[1]));
   };
 
-  const edge = width === undefined ? "top" : height === undefined ? "left" : "top-left";
+  const edge =
+    width === undefined ? "top" : height === undefined ? (anchor === "left" ? "right" : "left") : "top-left";
   return (
     <div
       role="separator"
-      aria-orientation={edge === "left" ? "vertical" : edge === "top" ? "horizontal" : undefined}
+      aria-orientation={edge === "left" || edge === "right" ? "vertical" : edge === "top" ? "horizontal" : undefined}
       aria-label={label}
-      aria-valuenow={edge === "top-left" ? undefined : shown[edge === "left" ? "width" : "height"]}
+      aria-valuenow={edge === "top-left" ? undefined : shown[edge === "left" || edge === "right" ? "width" : "height"]}
       aria-valuetext={
         edge === "top-left" && shown.width !== undefined && shown.height !== undefined
           ? m.app.pixelDimensions(shown.width, shown.height)
@@ -118,6 +127,7 @@ export function ResizeHandle({
         "absolute hidden touch-none outline-none lg:block print:hidden",
         "after:absolute after:opacity-0 after:transition-opacity hover:after:opacity-60 focus-visible:after:opacity-100",
         edge === "left" && "inset-y-0 left-0 z-10 w-2 cursor-ew-resize after:inset-y-0 after:left-0 after:w-0.5 after:bg-primary",
+        edge === "right" && "inset-y-0 right-0 z-10 w-2 cursor-ew-resize after:inset-y-0 after:right-0 after:w-0.5 after:bg-primary",
         edge === "top" && "inset-x-0 top-0 z-10 h-2 cursor-ns-resize after:inset-x-0 after:top-0 after:h-0.5 after:bg-primary",
         // Above the two edges where they meet; it traces the panel's rounded corner.
         edge === "top-left" &&

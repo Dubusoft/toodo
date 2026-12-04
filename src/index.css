@@ -63,7 +63,8 @@
 /*
  * On desktop widths the owner sizes both by dragging their left edges and the chat's top edge or
  * top-left corner (`src/lib/panel-sizes.ts`), keeping their places: the chat at the bottom right,
- * the details along the right edge. A saved size (`--*-saved`) is clamped to the window so both
+ * the details along the right edge. The sidebar is sized the same way by its right edge, between
+ * 12rem and 28rem. A saved size (`--*-saved`) is clamped to the window so both
  * stay on screen and at least `--list-room` of the window, the sidebar and some of the list, stays
  * in view; `--chat-width` and the others are left unset while nothing is saved, so the panels keep
  * their default sizes. Overlapping, neither gives way, so opening a task from the chat resizes
@@ -71,7 +72,8 @@
  */
 @media (width >= 64rem) {
     :root {
-        --list-room: 28rem;
+        --sidebar-width: clamp(12rem, var(--sidebar-width-saved, 16rem), 28rem);
+        --list-room: calc(var(--sidebar-width) + 12rem);
         --chat-width: clamp(24rem, var(--chat-width-saved), calc(100vw - 2rem - var(--list-room)));
         --chat-height: clamp(20rem, var(--chat-height-saved), calc(100dvh - 7rem));
         --details-alone-width: clamp(
