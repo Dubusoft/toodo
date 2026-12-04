@@ -596,12 +596,14 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                     {archived && <Badge className="shrink-0" label={m.review.archived} />}
                     {task.resolution === "completed" && <Badge className="shrink-0" variant="green" label={m.review.outcomes.completed} />}
                     {pullRequestRef(task) && <PullRequestLink url={pullRequestRef(task)!} stats={pullRequest} />}
-                    {/* A long workspace name gives way before the title does; the full name is its tooltip. */}
-                    <span
-                      className="min-w-0 max-w-[40%] truncate text-xs text-muted-foreground max-md:hidden print:inline"
-                      title={names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId)}
-                    >
-                      {names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId)} &middot; <When at={at} />
+                    {/* A long workspace name gives way before the title does, and the time stays whole. */}
+                    <span className="flex min-w-0 max-w-[30%] items-center gap-1 text-xs text-muted-foreground max-md:hidden print:flex">
+                      <span className="truncate" title={names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId)}>
+                        {names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId)}
+                      </span>{" "}
+                      <span className="shrink-0">
+                        &middot; <When at={at} />
+                      </span>
                     </span>
                   </div>
                   <TaskLabels task={task} />

@@ -125,7 +125,7 @@ describe("App: review", () => {
     expect(mocked.getReviewSnapshot).toHaveBeenCalledWith(7);
     expect(screen.getByText(/with days in Asia\/Seoul; it stays as it was when saved/)).toBeInTheDocument();
     const completed = await screen.findByRole("region", { name: "Completed" });
-    expect(within(completed).getByText("toodo before renaming ·")).toBeInTheDocument();
+    expect(within(completed).getByText("toodo before renaming")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Started" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Week starting")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
@@ -197,7 +197,7 @@ describe("App: review", () => {
     expect(screen.getByLabelText("Week starting")).toHaveValue("2026-10-12");
     const completed = await screen.findByRole("region", { name: "Completed" });
     expect(within(completed).getByText("Add storage")).toBeInTheDocument();
-    expect(within(completed).getByText("toodo ·")).toHaveTextContent(`toodo · ${formatWhen(at)}`);
+    expect(within(completed).getByText("toodo").parentElement).toHaveTextContent(`toodo · ${formatWhen(at)}`);
     const pullRequest = within(completed).getByRole("link", { name: "Pull request #7" });
     expect(pullRequest).toHaveTextContent("#7");
     expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/toodo/pull/7");
@@ -206,7 +206,7 @@ describe("App: review", () => {
       "0123456Add the storage schema",
     );
     const workedOn = screen.getByRole("region", { name: "Worked on" });
-    expect(within(workedOn).getByText("herdr ·")).toHaveTextContent(`herdr · ${formatWhen(at)}`);
+    expect(within(workedOn).getByText("herdr").parentElement).toHaveTextContent(`herdr · ${formatWhen(at)}`);
     expect(mocked.reviewPeriod).toHaveBeenCalledWith("2026-10-12", "2026-10-18");
     const summary = screen.getByRole("region", { name: "Summary" });
     expect(within(summary).getByText("Completed by type").nextSibling).toHaveTextContent("Feature 1");
