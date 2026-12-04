@@ -380,7 +380,9 @@ it installs move together.
   the user's logon task `\toodo\toodo-server-<user>` (`"manager": "task"`; see
   [server.md](server.md)), and starts it. Home is `HOME`,
   else `USERPROFILE`, else the OS home.
-- **Update**: the staged release's own `toodo init` does it. On Windows it stops the
+- **Update**: the staged release's own `toodo init` does it, with `--no-service` when
+  `install.json` names the `process` manager, so a server run as a background process stays
+  one, as `toodo update` keeps it. On Windows it stops the
   `\toodo\toodo-server-<user>` task and its server processes, replaces the release, and starts the
   task again. The staging directory is removed however it ends. Only one install or update
   runs at a time.
