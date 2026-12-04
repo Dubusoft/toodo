@@ -1,5 +1,6 @@
 import { BellRing } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { DecisionMark } from "@/components/chat-panel";
 import { toneBadges } from "@/components/task-common";
 import { needsAttention, type AttentionReason } from "@/lib/attention";
@@ -18,6 +19,17 @@ const reasonVariants: Record<AttentionReason, BadgeVariant> = {
 
 const itemButton =
   "flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+/** A row's one tooltip: the full title the row truncates, over the action a press does. */
+function RowHint({ title, hint }: { title: string; hint: string }) {
+  return (
+    <>
+      {title}
+      <br />
+      {hint}
+    </>
+  );
+}
 
 /**
  * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:
@@ -59,22 +71,21 @@ export function NeedsAttention({
               const task = thread.taskId === null ? undefined : taskOf.get(thread.taskId);
               return (
                 <li key={thread.id} className="flex items-start gap-0.5 rounded-md hover:bg-sidebar-accent">
-                  <button
-                    type="button"
-                    title={copy.openChat}
-                    className={itemButton}
-                    onClick={() => onOpenChat({ channel: thread.channelId, thread: thread.id })}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5 text-xs">
-                      {task !== undefined && <span className="tabular-nums text-muted-foreground">#{task.id}</span>}
-                      <span className="truncate font-medium" title={task?.title ?? thread.title}>
-                        {task?.title ?? thread.title}
+                  <Tooltip content={<RowHint title={task?.title ?? thread.title} hint={copy.openChat} />} placement="end" hasHoverIndication={false}>
+                    <button
+                      type="button"
+                      className={itemButton}
+                      onClick={() => onOpenChat({ channel: thread.channelId, thread: thread.id })}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                        {task !== undefined && <span className="tabular-nums text-muted-foreground">#{task.id}</span>}
+                        <span className="truncate font-medium">{task?.title ?? thread.title}</span>
                       </span>
-                    </span>
-                    <span className="flex flex-wrap gap-1">
-                      <DecisionMark />
-                    </span>
-                  </button>
+                      <span className="flex flex-wrap gap-1">
+                        <DecisionMark />
+                      </span>
+                    </button>
+                  </Tooltip>
                 </li>
               );
             })}
@@ -84,19 +95,19 @@ export function NeedsAttention({
           <ul aria-label={copy.tasks} className="flex flex-col gap-0.5">
             {items.map(({ task, reasons }) => (
               <li key={task.id} className="flex items-start gap-0.5 rounded-md hover:bg-sidebar-accent">
-                <button type="button" title={copy.showTimeline} className={itemButton} onClick={() => onShow(task.id)}>
-                  <span className="flex min-w-0 items-center gap-1.5 text-xs">
-                    <span className="tabular-nums text-muted-foreground">#{task.id}</span>
-                    <span className="truncate font-medium" title={task.title}>
-                      {task.title}
+                <Tooltip content={<RowHint title={task.title} hint={copy.showTimeline} />} placement="end" hasHoverIndication={false}>
+                  <button type="button" className={itemButton} onClick={() => onShow(task.id)}>
+                    <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                      <span className="tabular-nums text-muted-foreground">#{task.id}</span>
+                      <span className="truncate font-medium">{task.title}</span>
                     </span>
-                  </span>
-                  <span className="flex flex-wrap gap-1">
-                    {reasons.map((reason) => (
-                      <Badge key={reason} data-reason={reason} variant={reasonVariants[reason]} label={copy.reasons[reason]} />
-                    ))}
-                  </span>
-                </button>
+                    <span className="flex flex-wrap gap-1">
+                      {reasons.map((reason) => (
+                        <Badge key={reason} data-reason={reason} variant={reasonVariants[reason]} label={copy.reasons[reason]} />
+                      ))}
+                    </span>
+                  </button>
+                </Tooltip>
               </li>
             ))}
           </ul>
