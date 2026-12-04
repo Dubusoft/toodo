@@ -12,6 +12,7 @@ import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
 import { checkCwd, effectiveWorktreeRoot, laneCwd, laneRoot, rejectionText, resolveGrants, runnerPaths, runtimeDirOption, type RunnerPolicy } from "./policy.ts";
 import { infoOf, sessionRuntime } from "../runtime/index.ts";
+import { hcPaneAbsent } from "../runtime/hc.ts";
 import { addInput, captureOutput, laneFilePaths, prepareInput, removeLaneTree, validateBriefFiles, type FileReaders } from "./lane-files.ts";
 import { checkLaneFilesBody, LaneFileError, treeDigest } from "../lane-file-contract.ts";
 import { laneProcessAlive, turnStop } from "./observe.ts";
@@ -607,7 +608,10 @@ export class RunnerLanes {
     const closed: "pane" | "none" = current ? "pane" : "none";
     if (current) await sessionRuntime(this.deps.run).close(record.pane);
     let gone = !current;
-    try { if (current) gone = !(await sessionRuntime(this.deps.run).listPanes()).some((p) => p.pane_id === record.pane); }
+    try {
+      if (record.webManual) gone = await hcPaneAbsent(this.deps.run, record.pane);
+      else if (current) gone = !(await sessionRuntime(this.deps.run).listPanes()).some((p) => p.pane_id === record.pane);
+    }
     catch { gone = false; }
     // A pane still listed (or a list that cannot be read) may still run the agent: its record and token stay, so it can
     // still report and a later close can reach it.

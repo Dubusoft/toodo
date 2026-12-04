@@ -118,7 +118,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string } = {}) => {
+const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string, task: number) => Promise<boolean> } = {}) => {
   const address = options.address ?? "t7";
   const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
   dirs.push(dir);
@@ -141,6 +141,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   };
   const terminals = new WebTerminals({
     registry, ops, now: options.now ?? Date.now, hcMachine: () => options.binding,
+    laneEnded: options.laneEnded ?? (async () => false),
     connect: (machine) => {
       connects++;
       machines.push(machine);
@@ -187,6 +188,23 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   return { terminals, registry, ops, output, next, paint, open, input, machines, connects: () => connects };
 };
 const text = (event: LaneTerminalOutput) => event.type === "data" ? new TextDecoder().decode(event.bytes) : "";
+
+test("confirmed disappearance closes the writer and watcher once and reports one lane end", async () => {
+  const ended: [string, number][] = [];
+  const t = await setup({ laneEnded: async (key, task) => { ended.push([key, task]); return true; } });
+  await t.open();
+  expect(await t.terminals.handle(watch)).toEqual({ ok: true });
+  t.ops.webTerminal = async () => { throw new Error(`RUNNER_WEB_TERMINAL_GONE ${manual.key}`); };
+  const writerEnd = t.next((event) => event.type === "end" && event.lease === attach.lease);
+  const watchEnd = t.next((event) => event.type === "end" && event.lease === watch.lease);
+  await t.input(1, "eof");
+  expect(await Promise.all([writerEnd, watchEnd])).toEqual([
+    { type: "end", lease: attach.lease, reason: "ended" },
+    { type: "end", lease: watch.lease, reason: "ended" },
+  ]);
+  expect(t.output.filter((event) => event.type === "end")).toHaveLength(2);
+  expect(ended).toEqual([[manual.key, 42]]);
+});
 
 test("an autopilot lane cannot start transport, take a writer, write DATA or resize", async () => {
   const f = await setup({ lane: { ...manual, webManual: undefined } });

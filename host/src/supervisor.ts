@@ -1,9 +1,9 @@
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
 } from "../../src/lib/api.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
-import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type WorkerToHost } from "./protocol.ts";
+import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type WorkerToHost } from "./protocol.ts";
 
 export type WorkerHandle = {
   readonly post: (message: HostToWorker) => void;
@@ -52,7 +52,7 @@ export type SupervisorTunables = {
   readonly machinesTimeoutMs: number;
   /** A manual start waits for placement and an idle agent: the runner's 90 s `lane.start` plus the brief. */
   readonly manualStartTimeoutMs: number;
-  /** A manual discard waits for the runner's 60 s `lane.close`. */
+  /** Manual discard and end both wait for the runner's 60 s `lane.close`. */
   readonly manualDiscardTimeoutMs: number;
   /** A terminal operation may ask the runner (15 s) and verify the hc terminal. */
   readonly terminalTimeoutMs: number;
@@ -106,6 +106,7 @@ export class SupervisorHost {
   readonly #listeners = new Set<(event: SupervisorEvent) => void>();
   readonly #jobListeners = new Set<(job: MachineJob) => void>();
   readonly #outputListeners = new Set<(output: LaneTerminalOutput) => void>();
+  readonly #laneEndListeners = new Set<(event: ManualLaneEnded) => void>();
   /** Leases whose `attach` or `watch` the Worker accepted and whose `end` it has not sent: the ones a Worker loss must end. */
   readonly #leases = new Set<string>();
 
@@ -175,6 +176,15 @@ export class SupervisorHost {
   /** Has the running Worker close a lane that `manualStart` staged but the core could not commit. */
   manualDiscard(request: ManualLaneDiscard): Promise<ManualLaneDiscardReply> {
     return this.#request<ManualLaneDiscardReply>((id) => ({ type: "manual-discard", id, request }), this.#tune.manualDiscardTimeoutMs);
+  }
+
+  manualEnd(request: ManualLaneEnd): Promise<ManualLaneEndReply> {
+    return this.#request<ManualLaneEndReply>((id) => ({ type: "manual-end", id, request }), this.#tune.manualDiscardTimeoutMs);
+  }
+
+  onManualLaneEnded(listener: (event: ManualLaneEnded) => void): () => void {
+    this.#laneEndListeners.add(listener);
+    return () => { this.#laneEndListeners.delete(listener); };
   }
 
   /** Hands a web terminal operation to the running Worker, like `schedules`. */
@@ -261,7 +271,7 @@ export class SupervisorHost {
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
-      || message.type === "manual-discard" || message.type === "lane-terminal") {
+      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);
@@ -270,6 +280,8 @@ export class SupervisorHost {
       request.resolve(message.reply as never);
     } else if (message.type === "machine-job") {
       for (const listener of this.#jobListeners) listener(message.job);
+    } else if (message.type === "manual-lane-ended") {
+      for (const listener of this.#laneEndListeners) listener(message);
     } else if (message.type === "lane-terminal-output") {
       if (message.output.type === "end") this.#leases.delete(message.output.lease);
       this.#emitOutput(message.output);

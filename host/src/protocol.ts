@@ -1,7 +1,7 @@
 // Messages between the host (main thread) and the supervisor Worker. Both sides import this file, so it holds types
 // and constants only: the Worker entry lives in dori/ and must not pull host code onto its thread.
 import type {
-  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneStage, ManualLaneStageReply,
+  LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
 } from "../../src/lib/api.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
@@ -23,12 +23,15 @@ export type HostToWorker =
 export type LaneHostToWorker =
   | { readonly type: "manual-start"; readonly id: number; readonly request: ManualLaneStage }
   | { readonly type: "manual-discard"; readonly id: number; readonly request: ManualLaneDiscard }
+  | { readonly type: "manual-end"; readonly id: number; readonly request: ManualLaneEnd }
   | { readonly type: "lane-terminal"; readonly id: number; readonly request: LaneTerminalRequest };
 
 /**
  * Worker to host; `machine-job` is unasked: a machines job's latest state, sent while it runs and once it ends.
  * `lane-terminal-output` is unasked too: an attached web terminal lease's output, then its end.
  */
+export type ManualLaneEnded = ManualLaneEnd & { readonly type: "manual-lane-ended"; readonly cause: "owner" | "exited" };
+
 export type WorkerToHost =
   | { readonly type: "ready" }
   | { readonly type: "heartbeat" }
@@ -38,5 +41,7 @@ export type WorkerToHost =
   | { readonly type: "machine-job"; readonly job: MachineJob }
   | { readonly type: "manual-start"; readonly id: number; readonly reply: ManualLaneStageReply }
   | { readonly type: "manual-discard"; readonly id: number; readonly reply: ManualLaneDiscardReply }
+  | { readonly type: "manual-end"; readonly id: number; readonly reply: ManualLaneEndReply }
+  | ManualLaneEnded
   | { readonly type: "lane-terminal"; readonly id: number; readonly reply: LaneTerminalReply }
   | { readonly type: "lane-terminal-output"; readonly output: LaneTerminalOutput };

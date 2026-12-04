@@ -849,7 +849,7 @@ export type LaneTerminalAction =
  *  connection was `lost` (hc EOF or the supervisor restarted), or output `overflow`ed the
  *  credit window. Nothing is replayed after any of them: control starts afresh.
  */
-export type LaneTerminalCloseReason = "closed" | "expired" | "revoked" | "lane" | "lost" | "overflow";
+export type LaneTerminalCloseReason = "closed" | "expired" | "revoked" | "lane" | "lost" | "overflow" | "ended";
 
 /**
  *  An event of a web terminal stream (`GET /api/lanes/:key/terminal`, server-sent events
@@ -1561,6 +1561,9 @@ export type ManualLaneDiscard = { laneKey: string, requestId: string };
 
 export type ManualLaneDiscardReply = { outcome: "closed" } | { outcome: "unconfirmed", detail: string };
 
+export type ManualLaneEnd = { readonly task: number; readonly laneKey: string };
+export type ManualLaneEndReply = { readonly outcome: "ended" } | { readonly outcome: "unconfirmed" | "failed"; readonly detail: string };
+
 /**
  * A web terminal operation on a manual lane. `check` attests lane `laneKey` (a web-manual lane, its runner and hc
  * terminal verified now) without attaching, and names its generation; `attach` makes lease `lease` the lane's one
@@ -1592,8 +1595,8 @@ export type LaneTerminalReply =
 
 /**
  * An attached lease's output, unasked: `size` when the lane terminal's size is known and on every core resize; `data`
- * at most LANE_TERMINAL_DATA_MAX_BYTES, `offset` counting from 0 per lease; `end` once, last (`closed`, `lane`, `lost`
- * or `overflow`).
+ * at most LANE_TERMINAL_DATA_MAX_BYTES, `offset` counting from 0 per lease; `end` once, last (`closed`, `lane`, `lost`,
+ * `overflow` or `ended`).
  */
 export type LaneTerminalOutput =
 	| { type: "size", lease: string, cols: number, rows: number }

@@ -4,7 +4,7 @@ import {
   type LaneTerminalCloseReason, type LaneTerminalOutput, type LaneTerminalRefusal,
   type LaneTerminalReply, type LaneTerminalRequest,
 } from "../../../../../src/lib/api.ts";
-import { runnerOf, type LaneOps } from "./lane-ops.ts";
+import { runnerOf, type LaneOps, webTerminalGone } from "./lane-ops.ts";
 import { statusOf, type Lane, type Registry } from "./registry.ts";
 import type { WebTerminalAttestation } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
@@ -16,6 +16,7 @@ export type WebTerminalDeps = {
   readonly hcMachine: (runner: string) => string | undefined;
   readonly connect: (machine: string | undefined) => Promise<HcTerminalConnection>;
   readonly post: (output: LaneTerminalOutput) => void;
+  readonly laneEnded: (laneKey: string, task: number) => Promise<boolean>;
   readonly now: () => number;
 };
 
@@ -47,6 +48,7 @@ type Lease = {
   pending?: ReturnType<typeof setTimeout>;
   hc?: HcTerminalConnection;
   attached?: Attached;
+  checkingEnd?: true;
 };
 
 // A lease posts at most ~60 data events per second: the first output after an idle gap goes out at once.
@@ -71,6 +73,7 @@ export class WebTerminals {
   private readonly byLane = new Map<string, Lease>();
   private readonly byId = new Map<string, Lease>();
   private readonly watchers = new Map<string, Lease>();
+  private readonly checkingLanes = new Map<string, Promise<boolean>>();
   private closed = false;
 
   constructor(private readonly deps: WebTerminalDeps) {}
@@ -87,7 +90,7 @@ export class WebTerminals {
       return OK;
     }
     const attached = lease.attached;
-    if (!attached) return stale();
+    if (!attached || lease.checkingEnd) return stale();
     const { terminal } = attached;
     if (terminal.mode === "watch" && request.op !== "credit") return stale();
     try {
@@ -95,7 +98,7 @@ export class WebTerminals {
         this.end(lease, "lane");
         return stale();
       }
-      if (!this.active(lease)) return stale();
+      if (!this.active(lease) || lease.checkingEnd) return stale();
       if (request.op === "credit") {
         if (!Number.isSafeInteger(request.through) || request.through < 0 || request.through > attached.sent)
           return refuse("sequence", "Credit exceeds sent output");
@@ -124,7 +127,7 @@ export class WebTerminals {
       attached.seq = request.seq;
       return OK;
     } catch {
-      this.end(lease, "lost");
+      await this.channelEnded(lease);
       return unavailable();
     }
   }
@@ -195,7 +198,7 @@ export class WebTerminals {
         return unavailable();
       }
       lease.hc = connection;
-      connection.onEnd(() => this.end(lease, "lost"));
+      connection.onEnd(() => { void this.channelEnded(lease); });
       if (!this.opening(lease)) return unavailable();
       const size = { cols: request.cols, rows: request.rows };
       const history = LANE_TERMINAL_SCROLLBACK_LINES;
@@ -215,7 +218,7 @@ export class WebTerminals {
       };
       clearTimeout(lease.pending);
       lease.attached = attached;
-      channel.onClose(() => this.end(lease, "lost"));
+      channel.onClose(() => { void this.channelEnded(lease); });
       // Let the correlated attach reply reach the host before any initial paint.
       attached.start = setTimeout(() => {
         if (terminal.mode === "watch") {
@@ -232,7 +235,7 @@ export class WebTerminals {
       this.recheck(lease, attached);
       return OK;
     } finally {
-      if (!lease.attached) this.end(lease, "lost");
+      if (!lease.attached && !lease.checkingEnd) this.end(lease, "lost");
     }
   }
 
@@ -260,7 +263,7 @@ export class WebTerminals {
   }
 
   private opening(lease: Lease): boolean {
-    return this.active(lease) && this.deps.now() < lease.expires;
+    return this.active(lease) && !lease.checkingEnd && this.deps.now() < lease.expires;
   }
 
   private receive(lease: Lease, attached: Attached, bytes: Uint8Array): void {
@@ -318,14 +321,48 @@ export class WebTerminals {
   private recheck(lease: Lease, attached: Attached): void {
     const check = async (): Promise<void> => {
       const lane = await this.current(lease.route);
-      if (!this.active(lease)) return;
+      if (!this.active(lease) || lease.checkingEnd) return;
       const { terminal } = attached;
-      if (!lane || (terminal.mode === "writer" &&
-          (!sameTerminal(terminal.attested, await this.deps.ops.webTerminal(lane)) || !await this.current(lease.route))))
+      const current = lane && (terminal.mode === "watch" ||
+        (sameTerminal(terminal.attested, await this.deps.ops.webTerminal(lane)) && await this.current(lease.route)));
+      if (!this.active(lease) || lease.checkingEnd) return;
+      if (!current)
         this.end(lease, "lane");
       else if (this.active(lease)) this.recheck(lease, attached);
     };
-    attached.recheck = setTimeout(() => { void check().catch(() => this.end(lease, "lane")); }, RECHECK_MS);
+    attached.recheck = setTimeout(() => { void check().catch((e: unknown) => {
+      if (webTerminalGone(e, lease.route.lane.key)) return this.channelEnded(lease, "lane");
+      if (!lease.checkingEnd) this.end(lease, "lane");
+    }); }, RECHECK_MS);
+  }
+
+  private async channelEnded(lease: Lease, fallback: "lost" | "lane" = "lost"): Promise<void> {
+    if (!this.active(lease) || lease.checkingEnd) return;
+    const { key, task, webManual, pane } = lease.route.lane;
+    if (!webManual || task === undefined || !pane) {
+      this.end(lease, fallback);
+      return;
+    }
+    lease.checkingEnd = true;
+    let checking = this.checkingLanes.get(key);
+    if (!checking) {
+      checking = (async () => {
+        const lane = await this.current(lease.route);
+        if (!lane) return false;
+        try { await this.deps.ops.webTerminal(lane, pane); }
+        catch (e) { if (webTerminalGone(e, key)) return this.deps.laneEnded(key, task); }
+        return false;
+      })().catch(() => false).finally(() => this.checkingLanes.delete(key));
+      this.checkingLanes.set(key, checking);
+    }
+    if (await checking) this.endLane(key);
+    else this.end(lease, fallback);
+  }
+
+  endLane(key: string): void {
+    const writer = this.byLane.get(key);
+    if (writer) this.end(writer, "ended");
+    for (const watcher of this.watchers.values()) if (watcher.route.lane.key === key) this.end(watcher, "ended");
   }
 
   private end(lease: Lease, reason: LaneTerminalCloseReason): void {

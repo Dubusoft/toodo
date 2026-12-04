@@ -206,6 +206,7 @@ describe("LaneView control of a web-manual lane", () => {
     );
     expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
     expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
   });
 
   it("takes control in place of the live view only on a click, streams the terminal, sends input in order, and releases it when the view closes", async () => {

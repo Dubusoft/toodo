@@ -3,9 +3,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
-  MANUAL_START_REQUEST_ID, type ManualLaneDiscard, type ManualLaneDiscardReply, type ManualLaneStage, type ManualLaneStageReply,
+  MANUAL_START_REQUEST_ID, type ManualLaneDiscard, type ManualLaneDiscardReply, type ManualLaneEnd, type ManualLaneEndReply, type ManualLaneStage, type ManualLaneStageReply,
 } from "../../../../../src/lib/api.ts";
 import { closeLane, type FlowDeps } from "./done-flow.ts";
+import { webTerminalGone } from "./lane-ops.ts";
 import type { LaunchInput } from "./launch.ts";
 import { admitLaunch, type LaunchOutcome, placeLaunch } from "./launch-service.ts";
 import { verdictLine } from "./placement.ts";
@@ -50,7 +51,7 @@ const manualBrief = (task: number, title: string): string => [
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 300);
 
-/** One manual start or discard of a task at a time (the core keeps one in flight too; this covers a retry racing it). */
+/** Serializes manual starts and closes for one task. */
 const taskLock = (deps: FlowDeps, task: number): (() => void) | undefined =>
   tryStateLock(join(deps.registry.dir, `manual-${task}.lock.sqlite`));
 
@@ -133,4 +134,61 @@ export const discardManualLane = async (deps: FlowDeps, discard: ManualLaneDisca
     const reply = await closeCandidate(deps, fresh, "the task was started elsewhere");
     return reply.outcome === "unconfirmed" ? { outcome: "unconfirmed", detail: reply.detail } : { outcome: "closed" };
   } finally { release(); }
+};
+
+const endings = new WeakMap<FlowDeps["registry"], Map<string, Promise<ManualLaneEndReply>>>();
+
+/** Shares an in-flight close between the terminal, supervisor sweep and owner request. */
+export const endManualLane = (deps: FlowDeps, end: ManualLaneEnd, cause: "owner" | "exited"): Promise<ManualLaneEndReply> => {
+  let pending = endings.get(deps.registry);
+  if (!pending) {
+    pending = new Map();
+    endings.set(deps.registry, pending);
+  }
+  const id = `${end.task}:${end.laneKey}`;
+  const running = pending.get(id);
+  if (running) return running;
+  const closes = pending;
+  const close = endLocked(deps, end, cause).finally(() => closes.delete(id));
+  closes.set(id, close);
+  return close;
+};
+
+/** Ends only the named task's manual lane, leaving its worktree and branch for the owner. */
+const endLocked = async (deps: FlowDeps, { task, laneKey }: ManualLaneEnd, cause: "owner" | "exited"): Promise<ManualLaneEndReply> => {
+  if (!Number.isSafeInteger(task) || task <= 0 || !LANE_KEY.test(laneKey)) return { outcome: "failed", detail: "The task id or lane key is malformed" };
+  const release = taskLock(deps, task);
+  if (!release) return { outcome: "unconfirmed", detail: `Another manual lane operation for task #${task} is still running` };
+  try {
+    const lane = await deps.registry.read(laneKey);
+    if (!lane) return { outcome: "ended" };
+    if (!lane.webManual || lane.task !== task) return { outcome: "failed", detail: `Lane ${laneKey} is not a web-manual lane of task #${task}` };
+    if (statusOf(lane) === "closed") return { outcome: "ended" };
+    if (cause === "exited" && !await manualTerminalGone(deps, lane)) {
+      return { outcome: "unconfirmed", detail: `The agent's exit from lane ${laneKey} could not be confirmed` };
+    }
+    const reason = cause === "owner" ? "web-manual lane ended by owner" : "web-manual lane agent exited";
+    const closed = await closeLane(deps, lane, reason, { cancelled: { reason }, force: true, preserveWork: true });
+    if (!closed.closed) return { outcome: "unconfirmed", detail: closed.lines.at(-1) ?? "The lane close could not be confirmed" };
+    deps.manualLaneEnded?.({ task, laneKey }, cause);
+    return { outcome: "ended" };
+  } catch (e) {
+    return { outcome: "unconfirmed", detail: message(e) };
+  } finally { release(); }
+};
+
+export const manualTerminalGone = async (deps: Pick<FlowDeps, "ops">, lane: Lane): Promise<boolean> => {
+  if (!lane.pane || lane.recoveryPending || lane.launchUnconfirmed) return false;
+  try { await deps.ops.webTerminal(lane, lane.pane); return false; }
+  catch (e) { return webTerminalGone(e, lane.key); }
+};
+
+/** Reconcile exited agents even when no browser had the terminal open. */
+export const sweepManualLanes = async (deps: FlowDeps): Promise<string[]> => {
+  await Promise.all((await deps.registry.open()).map(async (lane) => {
+    if (lane.webManual && lane.task !== undefined && deps.ops.connected(lane.machine) && await manualTerminalGone(deps, lane)) {
+      await endManualLane(deps, { task: lane.task, laneKey: lane.key }, "exited");
+    }
+  }));
+  return [];
 };

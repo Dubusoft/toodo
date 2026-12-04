@@ -25,6 +25,7 @@ import { resumeAnsweredGoals } from "./decision-resume.ts";
 import { freshnessTick, scrubForThread, sweepActLine } from "./freshness.ts";
 import { sharedQuotaLookup, sharedQuotaPeek } from "./quota-cache.ts";
 import { recoverLanes, type RecoveryEnqueue } from "./recover.ts";
+import { sweepManualLanes } from "./manual-start.ts";
 import { memorySizeTrigger, memorySweep } from "./memory-check.ts";
 import { alertReasons, diskGuardPath, type GuardState, guardTick, type HostSample, memIsLow, sampleHost } from "./host-guard.ts";
 import { type Lane, statusOf } from "./registry.ts";
@@ -316,6 +317,7 @@ export const supervisorSweeps = (
     ["dead-panes", async () => deadPaneTick(deps.ops, deps.config, seen, new Date(deps.clock.now()).toISOString().slice(0, 13), dead, await deps.registry.open(), view, deps.clock.now, admitted)],
     // Recovery notices are journaled with stable ids before recover saves the flags that suppress them.
     ["recover", async () => recoverLanes(deps, undefined, enqueueRecovery, view)],
+    ["manual-ended", async () => sweepManualLanes(deps)],
     // A lane that parked its goal on its own blocking ask gets it resumed once the answer reached it and its turn ended.
     ["decision-resume", async () => resumeAnsweredGoals(deps, view, admitted)],
     ["freshness", async () => (await freshnessTick(deps, view, laneReports(), admitted)).map(sweepActLine)],

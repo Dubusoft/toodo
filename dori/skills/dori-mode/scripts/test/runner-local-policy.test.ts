@@ -312,7 +312,14 @@ test("q.lane.web-terminal attests only a web-manual lane's generation and live t
   expect(await queryWebTerminal(deps, { key: "wm-1" })).toEqual({ gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" });
   await expect(queryWebTerminal(deps, { key: "ap-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED ap-1 is not a web-manual lane");
   t.world.panes = [{ pane_id: "hc:t2" }];
-  await expect(queryWebTerminal(deps, { key: "wm-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED wm-1 has no live terminal");
+  await expect(queryWebTerminal(deps, { key: "wm-1", expectedPane: "hc:t1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_GONE wm-1");
+  await expect(queryWebTerminal(deps, { key: "wm-1", expectedPane: "hc:t3" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED wm-1");
+  const unreadable = { ...deps, run: async () => ({ code: 1, out: "", err: "hc unavailable" }) };
+  await expect(queryWebTerminal(unreadable, { key: "wm-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED wm-1");
+  t.world.panes = [{ pane_id: "hc:t1" }, { pane_id: "hc:t2" }];
+  const partial = { ...deps, run: async (argv: readonly string[]) =>
+    argv[2] === "get" ? { code: 1, out: "", err: "hc get failed" } : deps.run(argv) };
+  await expect(queryWebTerminal(partial, { key: "wm-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED wm-1");
 
   let answer: unknown = { gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" };
   const call: RunnerCall = { call: async () => { throw new Error("unused"); }, query: async () => answer as never, connected: () => true };

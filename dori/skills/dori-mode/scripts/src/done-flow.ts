@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
+import type { ManualLaneEnd } from "../../../../../src/lib/api.ts";
 import { type DoriConfig, reportQuietLane } from "./config.ts";
 import { githubTargets } from "./github-events.ts";
 import { type Claim, type ClaimedPull, type Lane, type Registry, statusOf, withStatus } from "./registry.ts";
@@ -30,6 +31,7 @@ import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { type LaneTaskWriter, recordLaneTransition } from "./lane-toodo.ts";
 
 export type FlowDeps = {
+  readonly manualLaneEnded?: (end: ManualLaneEnd, cause: "owner" | "exited") => void;
   readonly newFileRunId?: () => string;
   readonly fileNote?: (id: string, line: string) => void;
   readonly run: Runner;
@@ -298,6 +300,8 @@ export type CloseOptions = {
    * checked; the worktree checks and cleanup run as usual, and the close is recorded with the reason as cancelled.
    */
   readonly cancelled?: { readonly reason: string };
+  /** Ending a web-manual lane preserves work, including during later archive sweeps. */
+  readonly preserveWork?: boolean;
   /**
    * An autopilot lane that found nothing to change (notAdoptedConclusion): its `pr` Done signals with no PR from their
    * branch are not required, every other signal still is. `conclusion` is the lead-host path of its `not-adopted.md`;
@@ -381,12 +385,14 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
         if (prior?.state === "planned") settleOperation(store, deps.clock.now(), id, "verified", "lane recorded closed");
         return { closed: true, lines: [`CLOSED ${lane.key} already closed`, ...autopilotOutcome(deps, store, fresh)] };
       }
-      const { force, cancelled, notAdopted, reported } = opts;
+      const { force, cancelled, notAdopted, reported, preserveWork } = opts;
       const finishTask = !cancelled && (opts.finishTask || pendingTaskFinish(prior));
-      const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, ...(finishTask ? { finishTask } : {}) });
+      const data = JSON.stringify({ note, force: Boolean(force), cancelled, notAdopted, reported, preserveWork, ...(finishTask ? { finishTask } : {}) });
       if (!prior) plan(store, deps.clock.now(), { lane: lane.key, action: CLOSE_ACTION, target: lane.key, data });
       else store.put({ ...prior, state: "planned", detail: "close planned", data, updatedAt: deps.clock.now() });
-      const result = await closeSequence(deps, lane, note, opts, actRecorded(deps, store, lane), store);
+      const result = preserveWork
+        ? await closePreservingWork(deps, fresh, note, cancelled, store.get(id)?.updatedAt ?? deps.clock.now())
+        : await closeSequence(deps, lane, note, opts, actRecorded(deps, store, lane), store);
       const now = deps.clock.now();
       if (result.closed) {
         if (!finishTask) settleOperation(store, now, id, "verified", "lane recorded closed");
@@ -399,6 +405,18 @@ export const closeLane = async (deps: FlowDeps, lane: Lane, note: string, opts: 
     });
     return await blockFailedAttempt(deps, lane, closed);
   } finally { release(); }
+};
+
+/** Even a vanished pane needs a runner close to retire its files, token and runner record. */
+const closePreservingWork = async (
+  deps: FlowDeps, lane: Lane, note: string, cancelled: CloseOptions["cancelled"], attempt: number,
+): Promise<{ readonly closed: boolean; readonly lines: string[] }> => {
+  const result = await closeEffect(deps, lane)(`manual-end:${lane.key}:${attempt}`);
+  if (result.code !== 0) return { closed: false, lines: [`REFUSED ${lane.key}: ${result.err}; the lane is left open`] };
+  const at = iso(deps.clock);
+  const receipt = { note, cancelled, preserveWork: true, checks: [], cleanup: [result.out] };
+  await deps.registry.update(lane.key, (current) => withStatus(current ?? lane, "closed", note, at, { closedAt: at, receipt }));
+  return { closed: true, lines: [`CLOSED ${lane.key} cancelled`] };
 };
 
 /**

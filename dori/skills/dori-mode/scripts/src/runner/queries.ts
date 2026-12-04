@@ -6,6 +6,7 @@ import { type HostSample, sampleHost } from "../host-guard.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
 import { readProviderAccounts } from "../provider-login.ts";
 import type { Clock, Runner } from "../run.ts";
+import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
 import { sessionRuntime } from "../runtime/index.ts";
 import { procTable, resolveSession } from "../session-id.ts";
@@ -141,15 +142,26 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
 
 /**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
- * terminal identity), only for a lane this runner started web-manual; every other lane, and one with no live terminal,
- * is refused. Reads the pane list only: it never attaches to, types into or resizes the terminal.
+ * terminal identity), only for a lane this runner started web-manual. Only a successful hc list proving the recorded
+ * pane is absent answers GONE; a recycled address, changed record or failed read is a refusal.
  */
 export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "currentPane">, body: Body<"q.lane.web-terminal">): Promise<WebTerminalAttestation> => {
   const record = deps.lane(body.key);
-  if (!record?.webManual || record.gen === undefined || !record.pane) throw new Error(`RUNNER_WEB_TERMINAL_REFUSED ${body.key} is not a web-manual lane of this runner`);
-  if (!deps.currentPane) throw new Error("RUNNER_QUERY_UNSUPPORTED q.lane.web-terminal");
-  const pane = await deps.currentPane(body.key, await listPanes(deps.run));
-  if (!pane?.terminal_id) throw new Error(`RUNNER_WEB_TERMINAL_REFUSED ${body.key} has no live terminal`);
+  const refused = `RUNNER_WEB_TERMINAL_REFUSED ${body.key}`;
+  if (!record?.webManual || record.gen === undefined || !record.pane) throw new Error(`${refused} is not a web-manual lane of this runner`);
+  if (!deps.currentPane || (body.expectedPane !== undefined && body.expectedPane !== record.pane)) throw new Error(`${refused} terminal identity is unknown or changed`);
+  let pane: Pane | undefined;
+  let gone: boolean;
+  try {
+    gone = await hcPaneAbsent(deps.run, record.pane);
+    if (!gone) pane = await deps.currentPane(body.key, await listPanes(deps.run));
+  } catch {
+    throw new Error(`${refused} could not read its terminal`);
+  }
+  const fresh = deps.lane(body.key);
+  if (!fresh?.webManual || fresh.gen !== record.gen || fresh.pane !== record.pane) throw new Error(`${refused} terminal identity changed`);
+  if (gone) throw new Error(`RUNNER_WEB_TERMINAL_GONE ${body.key}`);
+  if (pane?.pane_id !== record.pane || !pane.terminal_id) throw new Error(`${refused} terminal identity could not be verified`);
   return { gen: record.gen, pane: pane.pane_id, terminalId: pane.terminal_id };
 };
 

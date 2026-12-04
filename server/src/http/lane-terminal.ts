@@ -33,6 +33,8 @@ import {
   MANUAL_START_REQUEST_ID,
   type ManualLaneDiscard,
   type ManualLaneDiscardReply,
+  type ManualLaneEnd,
+  type ManualLaneEndReply,
   type ManualLaneStage,
   type ManualLaneStageReply,
   type ManualLaneStartNoLane,
@@ -51,6 +53,8 @@ import type { Services } from "./services.ts";
 export type LaneBridge = {
   readonly stage: (request: ManualLaneStage) => Promise<ManualLaneStageReply>;
   readonly discard: (request: ManualLaneDiscard) => Promise<ManualLaneDiscardReply>;
+  readonly end: (request: ManualLaneEnd) => Promise<ManualLaneEndReply>;
+  readonly onEnded: (listener: (end: ManualLaneEnd, cause: "owner" | "exited") => void) => () => void;
   readonly terminal: (request: LaneTerminalRequest) => Promise<LaneTerminalReply>;
   /** Every lease's output; the returned function stops listening. */
   readonly onOutput: (listener: (output: LaneTerminalOutput) => void) => () => void;
@@ -224,10 +228,46 @@ export class LaneRoutes {
     this.#services = services;
     this.#bridge = bridge;
     this.#now = now;
+    bridge?.onEnded((end, cause) => this.#manualLaneEnded(end, cause));
     // A task change can end a lane's link at once: a finished or paused task closes its terminal.
     services.onChange(() => {
       for (const lease of this.#leases.values()) if (lease.attached) this.#recheck(lease);
     });
+  }
+
+  /** `POST /api/lanes/:key/end`. A stale task ref never authorizes a close. */
+  async endManualLane(caller: Caller, reach: Reach, key: string, body: string | null): Promise<Response> {
+    const refusal = this.#refuse(caller, reach);
+    if (refusal !== null) return refusal;
+    if (body === null) return text(413, `Toodo API: a manual lane end is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    const parsed = parseJson(body);
+    const task = isObject(parsed) ? parsed.task : undefined;
+    if (typeof task !== "number" || !Number.isSafeInteger(task) || task <= 0)
+      return text(400, "Toodo API: the body is not a manual lane end: send { \"task\": <task id> }.");
+    const found = this.#services.storage.getTask(taskId(task));
+    if (found === null) return text(404, `Toodo API: there is no task ${task}.`);
+    if (keyTask(key) !== task || !found.refs.includes(`lane:${key}`))
+      return text(409, `Toodo API: task ${task} does not name this manual lane.`);
+    if (this.#bridge === null) return UNAVAILABLE();
+    const end = { task, laneKey: key };
+    let reply: ManualLaneEndReply;
+    try { reply = await this.#bridge.end(end); } catch { return UNAVAILABLE(); }
+    if (reply.outcome === "ended") this.#manualLaneEnded(end, "owner");
+    return json(200, reply);
+  }
+
+  #manualLaneEnded({ task, laneKey }: ManualLaneEnd, cause: "owner" | "exited"): void {
+    for (const [ticket, held] of this.#tickets) if (held.laneKey === laneKey) this.#tickets.delete(ticket);
+    // Deliver "ended" before tasksChanged can revoke a writer as an unlinked lane.
+    for (const lease of this.#leases.values()) if (lease.laneKey === laneKey) this.#end(lease, "ended", true);
+    const { storage } = this.#services;
+    const workspace = storage.transaction(() => {
+      const found = storage.getTask(taskId(task));
+      if (found?.status !== "in_progress" || !found.refs.includes(`lane:${laneKey}`)) return undefined;
+      const reason = cause === "owner" ? "Web-manual lane ended by owner" : "Web-manual lane agent exited";
+      return storage.pauseTask(found.id, `${reason}: ${laneKey}`).workspaceId;
+    }, "immediate");
+    if (workspace !== undefined) this.#services.tasksChanged(workspace);
   }
 
   /** Why `caller` may not start or control manual lanes over this connection, or `null` when it may. */
