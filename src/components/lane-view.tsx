@@ -1,7 +1,8 @@
 import { lazy, Suspense, useId, useLayoutEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutationState, type MutationState } from "@tanstack/react-query";
-import { SquareTerminal, XIcon } from "lucide-react";
+import { Power, SquareTerminal, XIcon } from "lucide-react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Button, IconButton } from "@/components/button";
@@ -11,6 +12,7 @@ import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { Progress } from "@/components/progress";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
+import type { ManualLaneEndReply } from "@/lib/api";
 import type { TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
@@ -22,6 +24,7 @@ import type { SupervisorLane, SupervisorLaneStatus, SupervisorStatusSnapshot } f
 import { TERMINAL_BACKGROUND } from "@/lib/terminal-screen";
 import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
+import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
@@ -88,11 +91,25 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Why a request about a lane failed, as its view says it: one that did not reach the server says there is no connection. */
+function failureReason(error: Error, m: Messages): string {
+  return error instanceof TypeError ? m.app.connection.disconnected : errorMessage(error, m);
+}
+
 function controlEndedText(ending: TerminalEnding, m: Messages): string {
   const t = m.details.lane;
   if (ending.kind === "closed") return t.controlEnded[ending.reason];
-  const reason = ending.error instanceof TypeError ? m.app.connection.disconnected : errorMessage(ending.error, m);
+  const reason = failureReason(ending.error, m);
   return ending.kind === "refused" ? t.controlRefused(reason) : t.controlBroken(reason);
+}
+
+/** Why End lane left a lane open, or could not tell: the server's reply, or the error its request ran into. */
+type EndFailure = Exclude<ManualLaneEndReply, { outcome: "ended" }> | Error;
+
+function endFailedText(failure: EndFailure, m: Messages): string {
+  const t = m.details.lane;
+  if (failure instanceof Error) return t.endFailed(failureReason(failure, m));
+  return failure.outcome === "unconfirmed" ? t.endUnconfirmed(failure.detail) : t.endFailed(failure.detail);
 }
 
 /**
@@ -102,65 +119,140 @@ function controlEndedText(ending: TerminalEnding, m: Messages): string {
  * just started there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
  * Release, closing the lane's view, or the server ending control brings the screen back, watching anew, and says why
  * control ended.
+ * End lane, beside either button, ends the lane of task `task` once the owner confirms it: its agent stops, the task
+ * pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says why, and may be
+ * tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited (`ended`), the
+ * screen says so and offers neither control nor End lane again.
  */
-function ManualLaneScreen({ laneKey, takeControl, children }: { laneKey: string; takeControl: boolean; children: ReactNode }) {
+function ManualLaneScreen({
+  laneKey,
+  task,
+  takeControl,
+  children,
+}: {
+  laneKey: string;
+  task: number | null;
+  takeControl: boolean;
+  children: ReactNode;
+}) {
   const m = useMessages();
   const t = m.details.lane;
   const [control, setControl] = useState<"connecting" | "live" | null>(takeControl ? "connecting" : null);
   const [ending, setEnding] = useState<TerminalEnding | null>(null);
-  if (control === null) {
-    return (
-      <div className="flex min-w-0 flex-col gap-2">
-        {children}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Button
-            size="sm"
-            variant="secondary"
-            label={t.takeControl}
-            icon={<SquareTerminal />}
-            changesData
-            onClick={() => {
-              setEnding(null);
-              setControl("connecting");
-            }}
-          />
-          <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">{t.takeControlHint}</p>
-        </div>
-        {ending !== null && (
-          <p
-            role={ending.kind === "closed" ? "status" : "alert"}
-            className={cn("text-xs break-words-keep", ending.kind === "closed" ? "text-muted-foreground" : "text-destructive")}
-          >
-            {controlEndedText(ending, m)}
-          </p>
-        )}
-      </div>
-    );
-  }
+  const [confirmingEnd, setConfirmingEnd] = useState(false);
+  const [endPending, setEndPending] = useState(false);
+  const [endFailure, setEndFailure] = useState<EndFailure | null>(null);
+  const ended = ending?.kind === "closed" && ending.reason === "ended";
+  const endLane = async (task: number) => {
+    setEndFailure(null);
+    setEndPending(true);
+    try {
+      const reply = await endManualLane(laneKey, task);
+      if (reply.outcome === "ended") {
+        setEnding({ kind: "closed", reason: "ended" });
+        setControl(null);
+      } else {
+        setEndFailure(reply);
+      }
+    } catch (error) {
+      setEndFailure(error instanceof Error ? error : new Error(String(error)));
+    } finally {
+      setEndPending(false);
+      setConfirmingEnd(false);
+    }
+  };
+  const endButton = task !== null && !ended && (
+    <Button
+      size="sm"
+      variant="destructive"
+      label={t.endLane}
+      icon={<Power />}
+      changesData
+      isDisabled={endPending}
+      onClick={() => setConfirmingEnd(true)}
+    />
+  );
+  const endFailed = endFailure !== null && !ended && (
+    <p role="alert" className="text-xs break-words-keep text-destructive">
+      {endFailedText(endFailure, m)}
+    </p>
+  );
   const live = control === "live";
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h5 className="text-xs font-medium text-muted-foreground">{t.terminal}</h5>
-          <Badge variant={toneBadges[live ? "success" : "neutral"]} label={live ? t.inControl : t.connecting} />
+    <>
+      {control === null ? (
+        <div className="flex min-w-0 flex-col gap-2">
+          {children}
+          {!ended && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                label={t.takeControl}
+                icon={<SquareTerminal />}
+                changesData
+                onClick={() => {
+                  setEnding(null);
+                  setControl("connecting");
+                }}
+              />
+              <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">{t.takeControlHint}</p>
+              {endButton}
+            </div>
+          )}
+          {ending !== null && (
+            <p
+              role={ending.kind === "closed" ? "status" : "alert"}
+              className={cn("text-xs break-words-keep", ending.kind === "closed" ? "text-muted-foreground" : "text-destructive")}
+            >
+              {controlEndedText(ending, m)}
+            </p>
+          )}
+          {endFailed}
         </div>
-        <Button size="sm" variant="secondary" label={t.releaseControl} onClick={() => setControl(null)} />
-      </div>
-      <LiveTerminalBox>
-        <Suspense fallback={null}>
-          <ManualTerminal
-            laneKey={laneKey}
-            label={t.terminalOf(laneKey)}
-            onReady={() => setControl("live")}
-            onEnd={(next) => {
-              setEnding(next);
-              setControl(null);
-            }}
-          />
-        </Suspense>
-      </LiveTerminalBox>
-    </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <h5 className="text-xs font-medium text-muted-foreground">{t.terminal}</h5>
+              <Badge variant={toneBadges[live ? "success" : "neutral"]} label={live ? t.inControl : t.connecting} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" label={t.releaseControl} onClick={() => setControl(null)} />
+              {endButton}
+            </div>
+          </div>
+          {endFailed}
+          <LiveTerminalBox>
+            <Suspense fallback={null}>
+              <ManualTerminal
+                laneKey={laneKey}
+                label={t.terminalOf(laneKey)}
+                onReady={() => setControl("live")}
+                onEnd={(next) => {
+                  setEnding(next);
+                  setControl(null);
+                }}
+              />
+            </Suspense>
+          </LiveTerminalBox>
+        </div>
+      )}
+      {/* Mounted only while shown, and beside both screens so that control ending keeps it open: a closed dialog stays
+          in the page as a modal, which pauses the single-key shortcuts. */}
+      {confirmingEnd && task !== null && !ended && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => !isOpen && !endPending && setConfirmingEnd(false)}
+          title={t.endLaneTitle}
+          description={t.endLaneQuestion}
+          actionLabel={endPending ? t.endingLane : t.endLane}
+          cancelLabel={m.common.cancel}
+          isActionLoading={endPending}
+          onAction={() => void endLane(task)}
+        />
+      )}
+    </>
   );
 }
 
@@ -345,7 +437,7 @@ export function LaneView({
         )}
       </dl>
       {working && lane.webManual === true ? (
-        <ManualLaneScreen key={lane.key} laneKey={lane.key} takeControl={takeControl}>
+        <ManualLaneScreen key={lane.key} laneKey={lane.key} task={lane.task} takeControl={takeControl}>
           {screen}
         </ManualLaneScreen>
       ) : (

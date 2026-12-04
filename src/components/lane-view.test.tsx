@@ -5,10 +5,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LANE_SCROLLBACK } from "@/components/lane-xterm";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
-import type { ManualLaneStartReply, TaskId } from "@/lib/bindings";
+import type { LaneTerminalCloseReason, ManualLaneEndReply, ManualLaneStartReply, TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import { useStartTask } from "@/lib/queries";
 import type { SupervisorLane, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { en } from "@/locales/en";
 import { FakeTerminal } from "@/test/fake-xterm";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
@@ -255,10 +256,11 @@ const startedLane: SupervisorLane = {
 
 /**
  * Signs in and serves the status stream, which starts with no lane and sends each snapshot `publish` is given; answers
- * task 7's web Start once `answer` is called, refuses a watch, and grants control with a lease whose stream stays open.
- * Returns the control requests made.
+ * task 7's web Start once `answer` is called, refuses a watch, grants control with a lease whose stream stays open until
+ * `closeControl` closes it, and answers End lane with `ends` in turn, then as a lane that ended. Returns the control and
+ * end requests made.
  */
-function serveStart() {
+function serveStart({ ends = [] }: { ends?: Response[] } = {}) {
   localStorage.setItem("toodo-server-token", "secret");
   const encoder = new TextEncoder();
   const streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
@@ -268,6 +270,8 @@ function serveStart() {
   let answer!: (reply: Response) => void;
   const started = new Promise<Response>((resolve) => (answer = resolve));
   const controls: string[] = [];
+  const endings: { path: string; body: unknown }[] = [];
+  let control: ReadableStreamDefaultController<Uint8Array> | undefined;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (path: string, init: RequestInit = {}) => {
@@ -293,16 +297,29 @@ function serveStart() {
       if (path === "/api/tasks/7/manual-start") return started;
       if (path.endsWith("/watch")) return new Response("Toodo API: not found.\n", { status: 404 });
       if (path.endsWith("/actions")) return new Response(null, { status: 204 });
+      if (path.endsWith("/end")) {
+        endings.push({ path, body: JSON.parse(String(init.body)) });
+        return ends.shift() ?? Response.json({ outcome: "ended" } satisfies ManualLaneEndReply);
+      }
       controls.push(`${init.method ?? "GET"} ${path}`);
-      return init.method === "POST" ? Response.json(LEASE) : open(() => {});
+      return init.method === "POST"
+        ? Response.json(LEASE)
+        : open((stream) => {
+            control = stream;
+          });
     }),
   );
   return {
     answer,
     controls,
+    endings,
     publish(next: SupervisorStatusSnapshot) {
       latest = next;
       for (const stream of streams) send(stream);
+    },
+    /** Closes the stream of the control taken last as the server does, saying `reason`. */
+    closeControl(reason: LaneTerminalCloseReason) {
+      control?.enqueue(encoder.encode(`event: closed\ndata: ${JSON.stringify({ type: "closed", reason })}\n\n`));
     },
   };
 }
@@ -442,6 +459,87 @@ describe("TaskWithLane of a manual Start", () => {
       "The lane did not start: No machine has room for another lane now, so nothing started (3 of 3 lanes busy).",
     );
     expect(within(tab).queryByText("Starting a lane for this task...")).toBeNull();
+  });
+});
+
+/** Serves the started web-manual lane working (`serveStart`, End lane answered with `ends`) and shows it alone. */
+function showStartedLane(ends?: Response[]) {
+  const lane = serveStart({ ends });
+  lane.publish({ ...snapshot(), lanes: [startedLane] });
+  render(
+    <ul>
+      <LoneLane laneKey={STARTED} />
+    </ul>,
+  );
+  return lane;
+}
+
+describe("LaneView end of a web-manual lane", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => Promise.all([import("@/components/lane-watch"), import("@/components/manual-terminal")]));
+  beforeAll(() => {
+    // jsdom has no modal dialogs; Astryx AlertDialog opens its <dialog> with showModal.
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    };
+  });
+
+  const ended = en.details.lane.controlEnded.ended;
+
+  it("ends the lane of its task only once confirmed, then says it ended and offers neither control nor End lane", async () => {
+    const lane = showStartedLane();
+    fireEvent.click(await screen.findByRole("button", { name: "End lane" }));
+    const confirm = screen.getByRole("alertdialog");
+    expect(lane.endings).toEqual([]);
+
+    fireEvent.click(within(confirm).getByRole("button", { name: "End lane" }));
+    expect(await screen.findByText(ended)).toHaveAttribute("role", "status");
+    expect(lane.endings).toEqual([{ path: `/api/lanes/${STARTED}/end`, body: { task: 7 } }]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
+    expect(lane.controls).toEqual([]);
+  });
+
+  it("says why an end was not confirmed, and ends the lane when tried again", async () => {
+    const lane = showStartedLane([Response.json({ outcome: "unconfirmed", detail: "runner unreachable" } satisfies ManualLaneEndReply)]);
+    fireEvent.click(await screen.findByRole("button", { name: "End lane" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("runner unreachable");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Take control" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "End lane" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
+    expect(await screen.findByText(ended)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(lane.endings).toHaveLength(2);
+  });
+
+  it("says the lane ended when the server ends control so, offering control no more", async () => {
+    const lane = showStartedLane();
+    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
+
+    lane.closeControl("ended");
+    expect(await screen.findByText(ended)).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers control and End lane again when only the connection to the terminal was lost", async () => {
+    const lane = showStartedLane();
+    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
+
+    lane.closeControl("lost");
+    expect(await screen.findByRole("button", { name: "Take control" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
+    expect(screen.queryByText(ended)).toBeNull();
   });
 });
 

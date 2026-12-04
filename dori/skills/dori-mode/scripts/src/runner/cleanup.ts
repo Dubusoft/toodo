@@ -4,6 +4,7 @@ import { lstat, mkdir, readdir, readlink, realpath, rename, rm, rmdir, unlink } 
 import { join, posix, win32 } from "node:path";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
 import type { Lane } from "../registry.ts";
+import { preservesWork } from "../registry.ts";
 import type { Runner } from "../run.ts";
 import { sweepArtifacts } from "./cleanup-artifacts.ts";
 import { type DevCacheTarget, type Proc, sweepDevCaches } from "./cleanup-dev-caches.ts";
@@ -305,7 +306,7 @@ export type ClosedLane = { readonly key: string; readonly closedAt: number; read
 export const closedLanesOf = (lanes: readonly Lane[], machine: string | undefined): ClosedLane[] =>
   lanes.flatMap((lane) => {
     const closedAt = Date.parse(lane.closedAt ?? "");
-    if (!Number.isFinite(closedAt) || lane.machine !== machine) return [];
+    if (!Number.isFinite(closedAt) || lane.machine !== machine || preservesWork(lane)) return [];
     const dir = machine === undefined ? lane.cwd : lane.remoteCwd;
     const worktrees = [...new Set([...(dir ? [dir] : []), ...(lane.worktrees ?? [])])];
     return worktrees.length ? [{ key: lane.key, closedAt, worktrees }] : [];

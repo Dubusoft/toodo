@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 
 import { deliverLaneMessage, queueSteering } from "../src/ci-follow.ts";
 import { closeLane } from "../src/done-flow.ts";
+import { closedWorktreeSweep } from "../src/closed-cleanup.ts";
 import { freshnessTick } from "../src/freshness.ts";
 import { LaneOpsError, type StartInput } from "../src/lane-ops.ts";
 import { openLaneMessages } from "../src/lane-messages.ts";
-import { discardManualLane, manualLaneKey, type ManualStartDeps, startManualLane } from "../src/manual-start.ts";
+import { discardManualLane, endManualLane, manualLaneKey, type ManualStartDeps, startManualLane, sweepManualLanes } from "../src/manual-start.ts";
 import { SqliteOperations } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
+import { closedLanesOf } from "../src/runner/cleanup.ts";
 import { launchQueue } from "../src/routing.ts";
 import { depsFor, fakeClock, newWorld, storePath, withState } from "./fakes.ts";
 
@@ -71,6 +73,44 @@ test("a machine without room answers held and queues nothing; an unreadable task
   expect(h.starts()).toEqual([]);
   expect(await h.deps.registry.read(manualLaneKey(42, REQUEST))).toBeNull();
   expect((await startManualLane(h.deps, { task: 42, requestId: "bad id" })).outcome).toBe("failed");
+});
+
+test("owner end closes only the named task's manual lane and excludes its work from cleanup", async () => {
+  const h = world();
+  const key = manualLaneKey(42, REQUEST);
+  await startManualLane(h.deps, { task: 42, requestId: REQUEST });
+  await h.deps.registry.patch(key, { worktrees: [`${h.deps.config.worktreeRoot}/kept`] });
+  const manual = (await h.deps.registry.open())[0]!;
+  await h.deps.registry.write({ ...manual, key: "plain-42", webManual: undefined });
+  expect((await endManualLane(h.deps, { task: 42, laneKey: "plain-42" }, "owner")).outcome).toBe("failed");
+  expect((await endManualLane(h.deps, { task: 7, laneKey: key }, "owner")).outcome).toBe("failed");
+  expect(await endManualLane(h.deps, { task: 42, laneKey: key }, "owner")).toEqual({ outcome: "ended" });
+  expect(await endManualLane(h.deps, { task: 42, laneKey: key }, "owner")).toEqual({ outcome: "ended" });
+  expect((await h.deps.registry.open()).map((lane) => lane.key)).toEqual(["plain-42"]);
+  expect(h.w.ops.filter((op) => op.op === "close").map((op) => op.key)).toEqual([key]);
+  const archived = await h.deps.registry.archived();
+  expect(closedLanesOf(archived, undefined)).toEqual([]);
+  expect(await closedWorktreeSweep(h.deps, archived[0]!)).toEqual([]);
+});
+
+test("the viewer-independent sweep closes only on confirmed pane absence", async () => {
+  const h = world();
+  const key = manualLaneKey(42, REQUEST);
+  await startManualLane(h.deps, { task: 42, requestId: REQUEST });
+  await sweepManualLanes(h.deps);
+  expect((await h.deps.registry.open()).map((lane) => lane.key)).toEqual([key]);
+  h.w.panes = [];
+  const ended: string[] = [];
+  const deps = {
+    ...h.deps,
+    ops: { ...h.deps.ops, webTerminal: async () => { throw new LaneOpsError("LANE_OP_FAILED", "local", `RUNNER_WEB_TERMINAL_GONE ${key}`); } },
+    manualLaneEnded: (end: { laneKey: string }, cause: string) => { ended.push(`${end.laneKey}:${cause}`); },
+  };
+  await sweepManualLanes(deps);
+  expect(await deps.registry.open()).toEqual([]);
+  expect(ended).toEqual([`${key}:exited`]);
+  expect(h.w.ops.filter((op) => op.op === "close").map((op) => op.key)).toEqual([key]);
+  expect(h.starts()).toHaveLength(1);
 });
 
 test("a start that is not idle-ready closes its candidate and fails; an ambiguous one keeps the key reserved and unconfirmed", async () => {

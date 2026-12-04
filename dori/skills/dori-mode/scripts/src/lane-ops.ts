@@ -73,6 +73,12 @@ export class LaneOpsError extends Error {
   }
 }
 
+export const webTerminalGone = (error: unknown, key: string): boolean => {
+  const detail = error instanceof LaneOpsError ? error.detail : error instanceof Error ? error.message : "";
+  const prefix = `RUNNER_WEB_TERMINAL_GONE ${key}`;
+  return detail === prefix || detail.startsWith(`${prefix} `);
+};
+
 /** The runner that owns a lane: `Lane.runner`, else its machine, else the local runner. */
 export const runnerOf = (lane: Pick<Lane, "runner" | "machine">): string => lane.runner ?? lane.machine ?? LOCAL_RUNNER;
 export const machineRunner = (machine: string | undefined): string => machine ?? LOCAL_RUNNER;
@@ -100,7 +106,7 @@ export type LaneOps = {
    * A web-manual lane's generation and live hc terminal as its runner verifies them now (`q.lane.web-terminal`);
    * RUNNER_OUTDATED below WEB_MANUAL_PROTO, LANE_OP_FAILED with the runner's detail for any other lane.
    */
-  readonly webTerminal: (lane: LaneRef) => Promise<WebTerminalAttestation>;
+  readonly webTerminal: (lane: LaneRef, expectedPane?: string) => Promise<WebTerminalAttestation>;
   // effects (durable commands)
   /** Starts tool job `body.job` on that machine's runner; throws like `start` (an older runner: RUNNER_CMD_REJECTED unknown-type). */
   readonly toolJob: (machine: string, body: Omit<SupervisorCommandBodies["tool.job"], "cmdId">) => Promise<CommandResults["tool.job"]>;
@@ -347,7 +353,9 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
     },
     observeMachine: (machine, opts = {}) => query(machineRunner(machine), "q.machine.observe", opts.tools ? { tools: true } : {}),
     toolJobState: (machine, job) => query(machine, "q.tool.job", { job }),
-    webTerminal: (lane) => query(runnerOf(lane), "q.lane.web-terminal", { key: lane.key }),
+    webTerminal: (lane, expectedPane) => query(runnerOf(lane), "q.lane.web-terminal", {
+      key: lane.key, ...(expectedPane !== undefined ? { expectedPane } : {}),
+    }),
     toolJob: (machine, body) => effect(machine, "tool.job", body),
     runnerUpgrade: (machine, body) => effect(machine, "runner.upgrade", body),
     toolAnswer: async (machine, job, value) => { await effect(machine, "tool.answer", { job, value }); },

@@ -131,17 +131,27 @@ describe("SupervisorHost", () => {
     const start = host.manualStart({ task: 7 as never, requestId: "req-1" });
     const discard = host.manualDiscard({ laneKey: "wm-7-abc", requestId: "req-1" });
     const terminal = host.terminal({ op: "check", laneKey: "wm-7-abc" });
+    const end = host.manualEnd({ task: 7, laneKey: "wm-7-abc" });
     expect(latest().posted).toEqual([
       { type: "manual-start", id: 1, request: { task: 7, requestId: "req-1" } },
       { type: "manual-discard", id: 2, request: { laneKey: "wm-7-abc", requestId: "req-1" } },
       { type: "lane-terminal", id: 3, request: { op: "check", laneKey: "wm-7-abc" } },
+      { type: "manual-end", id: 4, request: { task: 7, laneKey: "wm-7-abc" } },
     ]);
+    const ended = { type: "manual-lane-ended", task: 7, laneKey: "wm-7-abc", cause: "owner" } as const;
+    const notices: unknown[] = [];
+    const stop = host.onManualLaneEnded((event) => { notices.push(event); });
+    latest().events.message(ended);
+    expect(notices).toEqual([ended]);
+    stop();
+    latest().events.message({ type: "manual-end", id: 4, reply: { outcome: "ended" } });
     latest().events.message({ type: "lane-terminal", id: 3, reply: { ok: true, gen: 2 } });
     latest().events.message({ type: "manual-discard", id: 2, reply: { outcome: "closed" } });
     latest().events.message({ type: "manual-start", id: 1, reply: { outcome: "staged", laneKey: "wm-7-abc" } });
     expect(await start).toEqual({ outcome: "staged", laneKey: "wm-7-abc" });
     expect(await discard).toEqual({ outcome: "closed" });
     expect(await terminal).toEqual({ ok: true, gen: 2 });
+    expect(await end).toEqual({ outcome: "ended" });
     const silent = host.terminal({ op: "close", lease: "l1" });
     timers.advance(5_000);
     await expect(silent).rejects.toThrow("the supervisor did not answer within 5000 ms");

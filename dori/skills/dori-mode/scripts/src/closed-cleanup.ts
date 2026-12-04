@@ -3,7 +3,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { actRecorded, probeWorktree, type Step, withOperations } from "./flow-io.ts";
 import { machineRunner } from "./lane-ops.ts";
 import { operationId, type OperationState, settleOperation } from "./operations.ts";
-import { type Lane, laneCheckout, statusOf } from "./registry.ts";
+import { type Lane, laneCheckout, preservesWork, statusOf } from "./registry.ts";
 import { runnerCheckouts, runnerWorktreeRoot } from "./runner/hub.ts";
 
 /** The worktree root a lane's cleanup may remove under: its runner's reported root, else (local lanes only) `config.worktreeRoot`. */
@@ -147,7 +147,7 @@ const FINAL_KEEP = /^protected|is not the merged head|at another commit than the
  * remoteCwd or worktrees) or the lead's cwd. Failures come back as LANE_WATCH_WARN lines.
  */
 export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<string[]> => {
-  if (statusOf(lane) !== "closed") return [];
+  if (statusOf(lane) !== "closed" || preservesWork(lane)) return [];
   const root = cleanupRoot(deps, lane);
   const queue = cleanupQueue(lane);
   const queuedPaths = queue.worktrees.map((w) => w.path);

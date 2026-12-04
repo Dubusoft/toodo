@@ -129,6 +129,17 @@ const hc = async (run: Runner, argv: readonly string[]): Promise<{ readonly ran:
 
 const failure = (what: string, ran: Ran): Error => new Error(`hc ${what} failed: ${(ran.err || ran.out).trim() || `exit ${ran.code}`}`);
 
+/** An authoritative absence check: unlike listPanes, it cannot drop a live row due to a failed `hc get`. */
+export const hcPaneAbsent = async (run: Runner, pane: string): Promise<boolean> => {
+  const { ran, json } = await hc(run, ["ls"]);
+  if (ran.code !== 0) throw failure("ls", ran);
+  const rows = json?.terminals;
+  if (!Array.isArray(rows) || !rows.every((row) => typeof row?.address === "string" && typeof row.state === "string")) {
+    throw new Error("hc ls returned an unreadable terminal list");
+  }
+  return !rows.some((row) => row.address === address(pane) && row.state === "live");
+};
+
 const getTerminal = async (run: Runner, pane: string): Promise<Terminal | undefined> => {
   const { ran, json } = await hc(run, ["get", address(pane)]);
   return ran.code === 0 && typeof json.address === "string" ? (json as unknown as Terminal) : undefined;

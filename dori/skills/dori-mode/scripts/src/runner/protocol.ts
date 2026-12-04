@@ -327,7 +327,7 @@ export type QueryResults = {
   /** `files` is absent for a lane without a file run (a legacy lane). */
   readonly "q.lane.files": { readonly files?: LaneOutputFiles };
   readonly "q.tool.job": ToolJobView;
-  /** Since proto 13 (WEB_MANUAL_PROTO); its `QUERY_SCHEMAS` row is `query({ key: req("string") })`. */
+  /** Since proto 13 (WEB_MANUAL_PROTO). */
   readonly "q.lane.web-terminal": WebTerminalAttestation;
 };
 
@@ -664,7 +664,7 @@ const QUERY_SCHEMAS = {
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /** Since proto 13: lane `key`'s generation and live hc terminal, attested only for a web-manual lane (`WebTerminalAttestation`). */
-  "q.lane.web-terminal": query({ key: req("string") }),
+  "q.lane.web-terminal": query({ key: req("string"), expectedPane: opt("string") }),
 } satisfies Readonly<Record<string, Shape>>;
 
 const SUPERVISOR_CONTROL_SCHEMAS = {

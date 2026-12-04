@@ -170,6 +170,9 @@ export type Lane = {
 
 export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
 
+export const preservesWork = ({ receipt }: Lane): boolean =>
+  typeof receipt === "object" && receipt !== null && "preserveWork" in receipt && receipt.preserveWork === true;
+
 /**
  * A local lane's cwd as a checkout git may run in, else undefined: the directory a runner made for a lane started
  * without --cwd (`cwdOrigin: "runner"`) holds no checkout, so git work for that lane runs in leadCwd as it did before.
