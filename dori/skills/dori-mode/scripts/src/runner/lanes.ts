@@ -164,6 +164,15 @@ const launchOptions = (o: { [K in keyof LaunchOptions]?: LaunchOptions[K] | unde
 });
 /** Whether any of `args` names (by basename) one of `programs`. */
 const runsProgram = (args: readonly string[], programs: ReadonlySet<string>): boolean => args.some((arg) => programs.has(basename(arg)));
+/**
+ * The programs an agent argv's leading command chain names: its `NAME=value` assignments dropped, then every part before the
+ * first flag (the `env`/wrapper/agent words the launch line `exec`s through), by basename and minus shells.
+ */
+const chainPrograms = (argv: readonly string[]): ReadonlySet<string> => {
+  const words = argv.filter((arg) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg));
+  const flag = words.findIndex((arg) => arg.startsWith("-"));
+  return new Set((flag < 0 ? words : words.slice(0, flag)).map((arg) => basename(arg)).filter((name) => !SHELL_PROGRAM.test(name)));
+};
 /** A login or plain shell as a process's program name: the shell a lane's terminal opens with, before the launch line `exec`s. */
 const SHELL_PROGRAM = /^-?(?:sh|bash|zsh|dash|ksh|mksh|fish|csh|tcsh)$/;
 /** The shell variable a web-manual launch line holds the secret env loader's output in, until it is evaluated. */
@@ -443,7 +452,7 @@ export class RunnerLanes {
     run: Runner, pane: string, key: string, argv: readonly string[], shellPid?: number, seen?: (what: string) => void,
   ): Promise<boolean> {
     if (await laneProcessAlive(run, pane, key, this.deps.procs)) return true;
-    const programs = new Set(argv.filter((arg) => !arg.startsWith("-")).slice(0, 3).map((arg) => basename(arg)).filter((name) => !SHELL_PROGRAM.test(name)));
+    const programs = chainPrograms(argv);
     const read = await sessionRuntime(run).processInfo(pane);
     const info = infoOf(read);
     const root = info?.shell_pid === undefined ? undefined : info.foreground_processes?.find((p) => p.pid === info.shell_pid);
