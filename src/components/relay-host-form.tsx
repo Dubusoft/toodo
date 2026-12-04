@@ -234,10 +234,12 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
     <section aria-label={t.installElsewhere} className="flex flex-col gap-3">
       <Heading level={2} weight="semibold">{t.installElsewhere}</Heading>
       <ol className="flex list-decimal flex-col gap-3 pl-5 text-sm">
-        <li className="flex flex-col gap-2">
-          {t.installElsewhereRun}
-          <InstallCommand label={t.installCommandPosix} command={commands.posix} />
-          <InstallCommand label={t.platforms.windows} command={commands.windows} />
+        <li>
+          <div className="flex flex-col gap-2">
+            {t.installElsewhereRun}
+            <InstallCommand label={t.installCommandPosix} command={commands.posix} />
+            <InstallCommand label={t.platforms.windows} command={commands.windows} />
+          </div>
         </li>
         <li>{t.installElsewhereSetup(m.settings.setup.useLink)}</li>
         <li>{t.installElsewhereConnect}</li>
