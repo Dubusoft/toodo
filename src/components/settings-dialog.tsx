@@ -284,7 +284,8 @@ export function SettingsDialog({
             <IconButton
               variant="ghost"
               size="sm"
-              className="ml-auto md:hidden"
+              // Fit a 44px touch box in the nav padding without relying on the measured band.
+              className="ml-auto pointer-coarse:-my-2.5 pointer-coarse:-me-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 md:hidden"
               label={m.settings.close}
               icon={<X />}
               onClick={() => onClose()}

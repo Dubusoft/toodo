@@ -102,7 +102,7 @@ export function BackupPanel() {
   }
 
   const error =
-    downloadExport.error ?? downloadBackup.error ?? restoreBackup.error ?? uploadRestore.error ?? backups.error;
+    downloadExport.error ?? downloadBackup.error ?? restoreBackup.error ?? uploadRestore.error;
 
   return (
     <section aria-label={m.settings.sections.backups} className="break-words-keep flex flex-col gap-2 text-sm">
@@ -147,6 +147,11 @@ export function BackupPanel() {
       <AutoBackupSettings />
       <div className="flex flex-col gap-1 border-t pt-3">
         <h4 className="font-medium">{t.list}</h4>
+        {backups.error && (
+          <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
+            {backups.error.message}
+          </p>
+        )}
         {backups.isPending && <p className="text-muted-foreground">{m.common.loading}</p>}
         <ul aria-label={t.list} className="flex flex-col divide-y">
           {backups.data?.length === 0 && <li className="text-muted-foreground">{t.empty}</li>}
@@ -264,7 +269,7 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
         />
       </details>
       {save.isError && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {save.error.message}
         </p>
       )}

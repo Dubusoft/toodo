@@ -61,7 +61,7 @@ export function ArchivePanel() {
         </div>
       )}
       {error && (
-        <p role="alert" className="break-words text-destructive">
+        <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {error.message}
         </p>
       )}
