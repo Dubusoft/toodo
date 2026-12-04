@@ -177,15 +177,37 @@ function ScreenSection({ status, children }: { status: ReactNode; children: Reac
  * A working lane's screen: its terminal live and watch-only (`LaneWatch`), marked Live; or else `recent`, the screen
  * the status snapshot read, with `updated`, how old that is: while the watch connects, and for good once the watch was
  * refused or ended, as by a supervisor that cannot be watched. While the watch connects its terminal lies hidden over
- * the recent screen, laid out so xterm.js can measure its room. The watch is asked for once per mount (callers key it
- * by lane): one that ended is asked for again only when the lane's view opens anew, never on a timer.
+ * the recent screen, laid out so xterm.js can measure its room. Live, the stream has no age to state, so only
+ * `warning`, the stale or error line when there is one, shows beside the badge. The watch is asked for once per mount
+ * (callers key it by lane): one that ended is asked for again only when the lane's view opens anew, never on a timer.
  */
-function LiveLaneScreen({ laneKey, updated, recent }: { laneKey: string; updated: ReactNode; recent: ReactNode }) {
+function LiveLaneScreen({
+  laneKey,
+  updated,
+  warning,
+  recent,
+}: {
+  laneKey: string;
+  updated: ReactNode;
+  warning: ReactNode;
+  recent: ReactNode;
+}) {
   const t = useMessages().details.lane;
   const [watch, setWatch] = useState<"connecting" | "live" | "ended">("connecting");
   const live = watch === "live";
   return (
-    <ScreenSection status={live ? <Badge variant={toneBadges.success} label={t.live} /> : updated}>
+    <ScreenSection
+      status={
+        live ? (
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <Badge variant={toneBadges.success} label={t.live} />
+            {warning}
+          </span>
+        ) : (
+          updated
+        )
+      }
+    >
       <div className="relative overflow-clip">
         {!live && recent}
         {watch !== "ended" && (
@@ -212,6 +234,9 @@ function LiveLaneScreen({ laneKey, updated, recent }: { laneKey: string; updated
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
  * progress line, its thread and pull request, and its terminal, live while it works (`LiveLaneScreen`).
+ * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
+ * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
+ * no age.
  * The supervisor reads screens only while a panel follows the status with `watch`, so whoever shows
  * this view follows it so (see `useSupervisorStatus`).
  */
@@ -253,17 +278,21 @@ export function LaneView({
   const stale = now - snapshot.at > STALE_AFTER_MS;
   const panel = m.settings.supervisorPanel;
   const working = laneStatus(lane) === "working";
-  const updated = (
+  const snapshotAge = age(now - snapshot.at, panel);
+  const statusLine = (label: string | null) => (
     <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
-      {(stale ? panel.stale : panel.updated)(age(now - snapshot.at, panel))}
-      {error !== null && ` ${error}`}
+      {[label, error].filter((part) => part !== null).join(" ")}
     </p>
   );
+  const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
+  const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
+  const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
   const screen = working ? (
     <LiveLaneScreen
       key={lane.key}
       laneKey={lane.key}
       updated={updated}
+      warning={warning}
       recent={
         lane.screen === null ? (
           <p className="text-muted-foreground">{panel.readingScreen}</p>
