@@ -4,6 +4,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import {
   LANE_TERMINAL_MAX_SIZE,
   LANE_TERMINAL_MIN_SIZE,
+  LANE_TERMINAL_SCROLLBACK_LINES,
   type LaneTerminalCloseReason,
   type LaneTerminalLease,
   type LaneTerminalOpen,
@@ -40,8 +41,8 @@ type TouchDrag = {
   samples: { readonly at: number; readonly y: number }[];
 };
 
-/** How many lines of output a lane's terminal keeps to scroll back through. */
-export const LANE_SCROLLBACK = 5000;
+/** How many lines of output a lane's terminal keeps to scroll back through: as many as hc paints on attach. */
+export const LANE_SCROLLBACK = LANE_TERMINAL_SCROLLBACK_LINES;
 
 /** The colors the recent screen draws lanes in (`terminal-screen.ts`), so a live terminal changes none of them. */
 const theme: ITheme = {

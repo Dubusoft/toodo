@@ -1527,6 +1527,12 @@ export const LANE_TERMINAL_INPUT_MAX_BYTES = 4096;
 /** The most output bytes a web terminal stream sends past the browser's last `credit`. */
 export const LANE_TERMINAL_WINDOW_BYTES = 64 * 1024;
 
+/**
+ * How many lines of a lane's earlier output a web terminal keeps to scroll back through: the browser's scrollback, and
+ * the history hc paints before the screen when a lease attaches.
+ */
+export const LANE_TERMINAL_SCROLLBACK_LINES = 10_000;
+
 /** The request header that carries a `LaneTerminalLease` ticket to `GET /api/lanes/:key/terminal`. */
 export const LANE_TERMINAL_TICKET_HEADER = "x-toodo-terminal-ticket";
 

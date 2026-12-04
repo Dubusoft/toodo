@@ -3,15 +3,19 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  LANE_TERMINAL_DATA_MAX_BYTES, LANE_WATCH_MAX, LANE_WATCH_MAX_PER_LANE, type LaneTerminalOutput,
+  LANE_TERMINAL_DATA_MAX_BYTES, LANE_TERMINAL_SCROLLBACK_LINES, LANE_TERMINAL_WINDOW_BYTES, LANE_WATCH_MAX,
+  LANE_WATCH_MAX_PER_LANE, type LaneTerminalOutput,
 } from "../../../../../src/lib/api.ts";
 import { laneOps } from "../src/lane-ops.ts";
 import { Registry, type Lane } from "../src/registry.ts";
-import { HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
+import { HC_INITIAL_CREDIT, HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
 import { WebTerminals } from "../src/web-terminal.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
 // the attach reply and multiple frames in the same write.
+// A first paint with history: more than the browser window, within hc's initial credit.
+const HISTORY_BYTES = 200 * 1024;
+const historyByte = (i: number) => i % 251;
 const fakeHc = `
 const mode = process.env.MODE;
 const target = process.env.TARGET;
@@ -56,6 +60,7 @@ for await (const bytes of Bun.stdin.stream()) {
       if (!get) {
         observe = rpc.params.observe;
         if (rpc.method !== "terminal.attach" || typeof observe !== "boolean" ||
+            rpc.params.history !== ${LANE_TERMINAL_SCROLLBACK_LINES} ||
             (mode === "observe-only" && !observe) ||
             (observe && (rpc.params.resize_notifications !== true || rpc.params.resumed !== true ||
               rpc.params.cols !== 80 || rpc.params.rows !== 24))) process.exit(4);
@@ -66,7 +71,12 @@ for await (const bytes of Bun.stdin.stream()) {
           observe ? {...facts, size: {cols: 99, rows: 29}} : facts, resize_notifications: observe};
       const reply = frame(0, 0, Buffer.from(JSON.stringify({jsonrpc: "2.0", id: rpc.id, result})));
       if (get) process.stdout.write(reply);
-      else if (observe) process.stdout.write(Buffer.concat([
+      else if (mode === "history") {
+        const history = Buffer.from(Array.from({length: ${HISTORY_BYTES}}, (_, i) => i % 251));
+        const frames = [];
+        for (let i = 0; i < history.length; i += 4096) frames.push(frame(7, 0, history.subarray(i, i + 4096)));
+        process.stdout.write(Buffer.concat([reply, ...frames]));
+      } else if (observe) process.stdout.write(Buffer.concat([
         paint, reply, frame(7, 3, Buffer.from([101, 0, 33, 0])), frame(7, 0, Buffer.from("replacement")),
       ]));
       else {
@@ -87,7 +97,7 @@ for await (const bytes of Bun.stdin.stream()) {
       if (kind !== 0) continue;
       const text = data.toString();
       if (text === "eof") process.exit(0);
-      const out = text === "overflow" ? Buffer.alloc(65537) : text === "block" ? Buffer.alloc(16384, 120)
+      const out = text === "overflow" ? Buffer.alloc(${HC_INITIAL_CREDIT} + 1) : text === "block" ? Buffer.alloc(16384, 120)
         : Buffer.from(JSON.stringify({text, size, credit}));
       process.stdout.write(frame(7, 0, out));
     }
@@ -249,6 +259,32 @@ test.each([["eof", "lost"], ["overflow", "overflow"]] as const)(
     expect(await f.terminals.handle({ op: "check", laneKey: manual.key })).toEqual({ ok: true, gen: 9 });
   },
 );
+
+test("streams a first paint larger than the browser window in order as the browser credits it", async () => {
+  const f = await setup({ mode: "history" });
+  const data = () => f.output.flatMap((event) => event.type === "data" ? [event] : []);
+  const received = () => data().reduce((sum, event) => sum + event.bytes.length, 0);
+  expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+  let through = 0;
+  while (received() < HISTORY_BYTES) {
+    expect(received()).toBeLessThanOrEqual(through + LANE_TERMINAL_WINDOW_BYTES);
+    if (received() < through + LANE_TERMINAL_WINDOW_BYTES) {
+      await f.next((event) => event.type !== "size");
+      continue;
+    }
+    through = received();
+    expect(await f.terminals.handle({ op: "credit", lease: watch.lease, through })).toEqual({ ok: true });
+  }
+  expect(f.output.some((event) => event.type === "end")).toBe(false);
+  let offset = 0;
+  for (const event of data()) {
+    expect(event.offset).toBe(offset);
+    expect(event.bytes.length).toBeLessThanOrEqual(LANE_TERMINAL_DATA_MAX_BYTES);
+    offset += event.bytes.length;
+  }
+  const bytes = Buffer.concat(data().map((event) => event.bytes));
+  expect(bytes.equals(Buffer.from(Array.from({ length: HISTORY_BYTES }, (_, i) => historyByte(i))))).toBe(true);
+});
 
 test("rejects a stale generation and invalidates an attached lease if the lane changes tasks", async () => {
   const f = await setup();
