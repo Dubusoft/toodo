@@ -26,7 +26,7 @@ function eventLabel(event: TaskEvent, m: Messages): string {
     case "in_progress":
       return m.details.milestones.startedAt;
     case "in_review":
-      return m.details.fields.inReview;
+      return m.details.milestones.reviewAt;
     case "done":
       return m.details.milestones.completedAt;
     case "planned":
@@ -42,9 +42,16 @@ function TaskReasons({ task }: { task: Task }) {
     return null;
   }
   return (
-    <ol aria-label={m.details.fields.reasons(task.id)} className="mt-1 flex flex-col gap-0.5">
+    // From md up the times, labels, and reasons line up in columns; on a phone each reason takes a line of its own.
+    <ol
+      aria-label={m.details.fields.reasons(task.id)}
+      className="mt-1 flex flex-col gap-0.5 max-md:gap-2 md:grid md:grid-cols-[auto_auto_minmax(0,1fr)] md:gap-x-2"
+    >
       {reasons.map((event, index) => (
-        <li key={index} className="flex min-w-0 items-baseline gap-2 max-md:flex-wrap max-md:gap-y-0">
+        <li
+          key={index}
+          className="flex min-w-0 items-baseline gap-2 max-md:flex-wrap max-md:gap-y-0 md:col-span-full md:grid md:grid-cols-subgrid"
+        >
           <When className="shrink-0 text-muted-foreground" at={event.at} />
           <span className="shrink-0 font-medium">{eventLabel(event, m)}</span>
           <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{serverText(event.reason ?? "", m, locale)}</span>
@@ -69,7 +76,7 @@ function TaskRef({ value }: { value: string }) {
         href={value}
         onClick={open}
         onAuxClick={open}
-        className="min-w-0 break-all text-primary underline underline-offset-2 hover:no-underline"
+        className="min-w-0 break-all rounded-sm text-primary underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:inline-flex max-md:min-h-11 max-md:items-center"
       >
         {value}
       </a>
@@ -181,6 +188,7 @@ export function RelatedTasks({
       isLabelHidden
       size="sm"
       width={192}
+      controlClassName="max-md:min-h-11"
       placeholder={m.details.fields.addRelatedHint}
       // Always shows the placeholder: picking a task adds it instead of keeping a value.
       value=""
@@ -198,7 +206,7 @@ export function RelatedTasks({
     />
   );
   const error = failure && (
-    <p role="alert" className="text-destructive">
+    <p role="alert" className="text-xs text-destructive">
       {failure.message}
     </p>
   );
@@ -224,7 +232,7 @@ export function RelatedTasks({
                 label={other === undefined ? label : `${label} ${other.title}`}
                 aria-label={m.details.fields.openRelated(label)}
                 tooltip={other?.title}
-                className="min-w-0 max-w-56 tabular-nums"
+                className="min-w-0 max-w-56 tabular-nums max-md:min-h-11 max-md:max-w-none"
                 isDisabled={navigation === undefined || !navigation.canOpen(id)}
                 onClick={() => navigation?.open(id)}
               />
@@ -234,6 +242,7 @@ export function RelatedTasks({
                 label={m.details.fields.removeRelated(id, task.id)}
                 tooltip={m.details.fields.removeRelatedHint}
                 icon={<X />}
+                className="max-md:min-h-11 max-md:min-w-11"
                 isDisabled={busy}
                 onClick={() => removeRelation.mutate({ taskId: task.id, relatedId: id })}
               />
@@ -283,7 +292,7 @@ export function AutopilotToggle({ task }: { task: Task }) {
         }
         isDisabled={updateTask.isPending}
         onClick={toggle}
-        className="shrink-0"
+        className="shrink-0 max-md:min-h-11"
       />
       {updateTask.error && (
         <span role="alert" className="text-xs text-destructive">
@@ -318,6 +327,7 @@ export function TaskWorkspace({ task }: { task: Task }) {
           isLabelHidden
           size="sm"
           width={160}
+          controlClassName="max-md:min-h-11"
           value={String(task.workspaceId)}
           isDisabled={moveTask.isPending || serverDown}
           options={live.map((workspace) => ({ value: String(workspace.id), label: workspace.name }))}

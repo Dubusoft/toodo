@@ -345,7 +345,8 @@ export function TaskRow({
         <div className={cn("flex min-w-0 flex-col", detailed ? "gap-1.5" : "gap-0.5")}>
           <div className={cn("flex min-w-0 items-center gap-2", detailed ? "flex-wrap" : "max-md:flex-wrap max-md:gap-y-1")}>
             <StatusBadge task={task} byId={context.byId} />
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">#{task.id}</span>
+            {/* In the sheet it keeps the 12px of the chips beside it, which the phone rule for `.text-xs` would grow. */}
+            <span className={cn("shrink-0 tabular-nums text-muted-foreground", detailed ? "text-(length:--font-size-sm)" : "text-xs")}>#{task.id}</span>
             {showWorkspace && !detailed && (
               // A long workspace name is cut short, so it cannot push the row wider than the list.
               <span
@@ -402,9 +403,9 @@ export function TaskRow({
           {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{task.title}</h3>}
           {detailed && task.description.trim() && (
             <Suspense
-              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-muted-foreground">{task.description}</p>}
+              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{task.description}</p>}
             >
-              <Markdown source={task.description} />
+              <Markdown source={task.description} className="text-foreground" />
             </Suspense>
           )}
           {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{preview}</p>}
@@ -470,7 +471,7 @@ export function TaskRow({
           aria-label={m.tasks.dependencies(task.id)}
           className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground max-md:gap-2"
         >
-          {task.dependsOn.length > 0 && <span>{m.tasks.dependsOn}</span>}
+          {task.dependsOn.length > 0 && <span className="font-medium">{m.tasks.dependsOn}</span>}
           {task.dependsOn.map((id) => (
             <span
               key={id}
@@ -493,7 +494,8 @@ export function TaskRow({
                   label={m.tasks.removeTaskDependency(id, task.id)}
                   tooltip={m.tasks.removeDependency}
                   icon={<X />}
-                  isDisabled={changingDependencies}
+                  className="max-md:min-h-11 max-md:min-w-11"
+                  isDisabled={changingDependencies || serverDown}
                   onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
                 />
               )}
@@ -507,6 +509,7 @@ export function TaskRow({
                 isLabelHidden
                 size="sm"
                 width={192}
+                controlClassName="max-md:min-h-11"
                 placeholder={m.tasks.addDependency}
                 // Nothing stays chosen: picking a task adds it and the picker resets.
                 value=""
