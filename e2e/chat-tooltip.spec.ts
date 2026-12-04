@@ -30,7 +30,7 @@ async function startTasks(server: ScratchServer, named: readonly string[]) {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("shows a cut chat list title to the right of its item, so the items above and below stay in reach", async ({
+test("shows a cut chat list title at the cursor like a native tooltip, and the item below stays in reach", async ({
   app,
   server,
 }, testInfo) => {
@@ -45,38 +45,39 @@ test("shows a cut chat list title to the right of its item, so the items above a
   const items = list.getByRole("button");
   await expect(items).toHaveCount(titles.length);
 
-  const item = items.nth(1);
+  const item = items.nth(0);
   const at = await box(item);
-  await app.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  const cursor = { x: at.x + at.width / 3, y: at.y + at.height / 2 };
+  await app.mouse.move(cursor.x, cursor.y);
   const tooltip = app.getByRole("tooltip");
   await expect(tooltip).toHaveText(taskName(await item.textContent()));
   await expect.poll(async () => await tooltip.evaluate((element) => element.getAnimations().length)).toBe(0);
   const tip = await box(tooltip);
-  // To the right of the item, over the conversation, level with it, and over no item of the list.
-  expect(tip.x).toBeGreaterThanOrEqual(at.right);
-  expect(tip.y).toBeLessThan(at.bottom);
-  expect(tip.bottom).toBeGreaterThan(at.y);
-  for (const other of await items.all()) expect(overlaps(tip, await box(other))).toBe(false);
-  await testInfo.attach("tooltip beside the item", { body: await app.screenshot(), contentType: "image/png" });
+  // Its top-left corner just below and right of the cursor, as a native tooltip opens.
+  expect(Math.abs(tip.x - cursor.x)).toBeLessThanOrEqual(4);
+  expect(tip.y).toBeGreaterThan(cursor.y + 10);
+  expect(tip.y).toBeLessThan(cursor.y + 30);
+  await testInfo.attach("tooltip at the cursor", { body: await app.screenshot(), contentType: "image/png" });
 
-  // Straight up onto the item above: the pointer reaches it, and its own tooltip replaces this one.
-  const above = items.nth(0);
-  const aboveTitle = (await above.textContent()) ?? "";
-  const target = await box(above);
-  expect(target.bottom).toBeLessThanOrEqual(at.y);
-  const x = at.x + at.width / 2;
+  // Straight down onto the item below, under the tooltip: the pointer reaches it, and its own tooltip replaces this one.
+  const below = items.nth(1);
+  const belowTitle = (await below.textContent()) ?? "";
+  const target = await box(below);
+  expect(overlaps(tip, target)).toBe(true);
   const y = target.y + target.height / 2;
-  await app.mouse.move(x, y, { steps: 8 });
+  await app.mouse.move(cursor.x, y, { steps: 8 });
   const hit = await list.evaluate(
     (element, [px, py]) => element.ownerDocument.elementFromPoint(px, py)?.closest("button")?.textContent ?? null,
-    [x, y],
+    [cursor.x, y],
   );
-  expect(hit).toBe(aboveTitle);
-  await expect(tooltip).toHaveText(taskName(aboveTitle));
-  await testInfo.attach("tooltip of the item above", { body: await app.screenshot(), contentType: "image/png" });
+  expect(hit).toBe(belowTitle);
+  await expect(tooltip).toHaveText(taskName(belowTitle));
+  const next = await box(tooltip);
+  expect(next.y).toBeGreaterThan(y);
+  await testInfo.attach("tooltip of the item below", { body: await app.screenshot(), contentType: "image/png" });
 });
 
-test("shows a cut chat list title to the left of its item when there is no room to its right", async ({
+test("keeps a cut chat list title's tooltip inside the window when the cursor is near its right edge", async ({
   app,
   server,
 }, testInfo) => {
@@ -95,14 +96,17 @@ test("shows a cut chat list title to the left of its item when there is no room 
 
   const item = items.nth(1);
   const at = await box(item);
-  await app.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  const cursor = { x: at.right - 12, y: at.y + at.height / 2 };
+  await app.mouse.move(cursor.x, cursor.y);
   const tooltip = app.getByRole("tooltip");
   await expect(tooltip).toHaveText(taskName(await item.textContent()));
   await expect.poll(async () => await tooltip.evaluate((element) => element.getAnimations().length)).toBe(0);
   const tip = await box(tooltip);
-  expect(tip.right).toBeLessThanOrEqual(at.x);
-  expect(tip.y).toBeLessThan(at.bottom);
-  expect(tip.bottom).toBeGreaterThan(at.y);
-  for (const other of await items.all()) expect(overlaps(tip, await box(other))).toBe(false);
-  await testInfo.attach("tooltip left of the item", { body: await app.screenshot(), contentType: "image/png" });
+  const viewport = app.viewportSize();
+  if (viewport === null) throw new Error("no viewport");
+  // Shifted left to stay in the window, still under the cursor rather than over it.
+  expect(tip.x).toBeGreaterThanOrEqual(0);
+  expect(tip.right).toBeLessThanOrEqual(viewport.width);
+  expect(tip.y).toBeGreaterThan(cursor.y);
+  await testInfo.attach("tooltip at the window's right edge", { body: await app.screenshot(), contentType: "image/png" });
 });
