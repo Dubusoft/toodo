@@ -272,7 +272,7 @@ export function SettingsDialog({
       >
         <div
           className={cn(
-            "flex min-h-0 flex-col gap-2 overflow-y-auto bg-sidebar p-3 text-sidebar-foreground md:w-56 md:shrink-0 md:border-r",
+            "flex min-h-0 flex-col gap-2 overflow-y-auto bg-sidebar p-3 text-sidebar-foreground md:w-72 md:shrink-0 md:border-r",
             "max-md:flex-1",
             section !== null && "max-md:hidden",
           )}

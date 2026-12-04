@@ -268,9 +268,10 @@
   overflow-wrap: anywhere;
 }
 
-/* Tooltips render in a portal, outside any `.break-words-keep`; their Hangul breaks between words too. */
+/* Tooltips and Astryx's alert dialog (a <dialog role="alertdialog">) render in a portal, outside any `.break-words-keep`; their Hangul breaks between words too. */
 .astryx-tooltip,
-.astryx-tooltip * {
+.astryx-tooltip *,
+dialog[role="alertdialog"] {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
