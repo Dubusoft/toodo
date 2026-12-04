@@ -73,14 +73,14 @@ describe("taskChats", () => {
     expect(ids(taskChats(tasks, threads)).inProgress).toEqual([[3, null], [1, 10], [2, null], [4, 13]]);
   });
 
-  it("leaves out finished tasks, tasks without a lane, and paused or waiting ones that need no answer", () => {
+  it("leaves out finished tasks, and tasks without a lane or an open thread that need no answer", () => {
     const tasks = [
       task(1, "in_progress"),
       task(2, "planned", ["lane:paused-1"]),
       task(3, "done", ["lane:done-1"]),
       task(4, "planned", ["pr:7"]),
     ];
-    const threads = [thread(10, 1), thread(11, 2), thread(12, 3, { awaitingAt: 5 })];
+    const threads = [thread(12, 3, { awaitingAt: 5 })];
     expect(ids(taskChats(tasks, threads))).toEqual({ needsAnswer: [], inProgress: [] });
   });
 
@@ -88,6 +88,28 @@ describe("taskChats", () => {
     const tasks = [task(1, "planned")];
     const threads = [thread(5, 1, { awaitingAt: 5 }), thread(6, null)];
     expect(ids(taskChats(tasks, threads))).toEqual({ needsAnswer: [[1, 5]], inProgress: [] });
+  });
+});
+
+describe("taskChats open threads of unfinished tasks", () => {
+  it("lists a planned task with an open thread that waits for nobody as in progress", () => {
+    expect(ids(taskChats([task(1, "planned")], [thread(5, 1)]))).toEqual({ needsAnswer: [], inProgress: [[1, 5]] });
+  });
+
+  it("lists a planned task whose open thread waits on an answer as needing an answer only", () => {
+    expect(ids(taskChats([task(1, "planned")], [thread(5, 1, { awaitingAt: 5 })]))).toEqual({
+      needsAnswer: [[1, 5]],
+      inProgress: [],
+    });
+  });
+
+  it("leaves out a planned task whose thread is closed", () => {
+    const closed = thread(5, 1, { status: "closed", closedAt: 9 });
+    expect(ids(taskChats([task(1, "planned")], [closed]))).toEqual({ needsAnswer: [], inProgress: [] });
+  });
+
+  it("leaves out a planned task without a thread", () => {
+    expect(ids(taskChats([task(1, "planned")], [thread(6, null)]))).toEqual({ needsAnswer: [], inProgress: [] });
   });
 });
 
