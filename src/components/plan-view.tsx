@@ -43,7 +43,7 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
 
   return (
     // The bottom padding lets the last row scroll clear of the floating chat button.
-    <div role="region" aria-label={m.tasks.plan} className="flex flex-col gap-4 pb-14">
+    <div role="region" aria-label={m.tasks.plan} className="flex flex-col gap-4 pb-14 break-words-keep">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <ToggleButtonGroup
           label={m.tasks.planPeriod}
@@ -52,7 +52,7 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
           onChange={(next) => typeof next === "string" && setScale(next as PlanScale)}
         >
           {(["quarter", "year"] as const).map((option) => (
-            <ToggleButton key={option} value={option} label={m.tasks.planScales[option]} />
+            <ToggleButton key={option} value={option} label={m.tasks.planScales[option]} className="max-md:min-h-11" />
           ))}
         </ToggleButtonGroup>
         {/* The amount and its unit wrap together, and the label sizes the field rather than wrapping in it. */}
@@ -60,10 +60,12 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
           <TextInput
             label={m.tasks.quarterCapacity}
             size="sm"
-            controlStyle={{ width: 128 }}
+            controlStyle={{ minWidth: 128, width: "100%", contain: "inline-size" }}
+            controlClassName="max-md:[&_input]:text-base"
             inputMode="decimal"
-            status={Number.isNaN(amount) ? { type: "error" } : undefined}
-            aria-describedby="capacity-hint"
+            status={Number.isNaN(amount) ? { type: "error", message: m.tasks.invalidCapacity } : undefined}
+            statusVariant="tooltip"
+            aria-describedby={Number.isNaN(amount) ? undefined : "capacity-hint"}
             placeholder={m.tasks.noCapacity}
             value={amountText}
             onChange={(value) => changeCapacity(value, unit)}
@@ -118,7 +120,7 @@ function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: Estima
       data-overloaded={overloaded || undefined}
       className={cn(
         "flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-xs",
-        overloaded && "border-destructive/60 bg-destructive/5",
+        overloaded && "border-destructive/60 bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]",
       )}
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -161,12 +163,12 @@ function TaskLines({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id: Task
     <ul className="flex flex-col text-sm">
       {tasks.map((task) => (
         // A title too long to share its line with the estimate keeps the line, and the estimate moves below it.
-        <li key={task.id} className="flex flex-wrap items-baseline gap-x-2 py-0.5">
+        <li key={task.id} className="flex flex-wrap items-baseline gap-x-2 py-0.5 max-md:gap-y-1">
           <button
             type="button"
             className={cn(
-              "min-w-0 truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11",
-              task.status === "done" && "text-muted-foreground line-through",
+              "min-w-0 truncate rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pt-5 max-md:pb-1 md:-ml-1.5 md:grow md:px-1.5 md:py-1 md:hover:bg-muted",
+              task.status === "done" ? "text-muted-foreground line-through hover:[text-decoration-line:line-through_underline]" : "hover:underline",
             )}
             onClick={() => onShowTask(task.id)}
           >

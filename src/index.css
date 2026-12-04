@@ -225,7 +225,7 @@
     --sidebar-accent-foreground: var(--color-text-primary);
     --sidebar-border: var(--color-border);
     --sidebar-ring: var(--focus-outline-color);
-    --dependency-line: var(--color-border-emphasized);
+    --dependency-line: var(--muted-foreground);
 }
 
 @layer base {

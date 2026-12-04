@@ -99,7 +99,7 @@ export const barStyles = {
   /** Finished: tinted green; the phase strip still shows how the work went. */
   done: "border-emerald-500 bg-emerald-100 dark:bg-emerald-950",
   /** Not started yet, with every prerequisite done: solid. */
-  ready: "border-amber-500 shadow-none",
+  ready: "border-amber-700 shadow-none dark:border-amber-500",
   /** Not started yet and still blocked: dashed. */
   blocked: "border-dashed border-muted-foreground shadow-none",
   /** Paused by hand: a muted fill and a dashed edge, with text kept at full contrast. */

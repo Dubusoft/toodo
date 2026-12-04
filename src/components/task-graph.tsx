@@ -1,7 +1,6 @@
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronLeft, ChevronsLeft, TriangleAlert } from "lucide-react";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
@@ -102,9 +101,12 @@ const nowRefreshMs = 30_000;
 const tickOverscan = 200;
 /** Gap between a bar and a label drawn after it, because the label does not fit inside. */
 const labelGap = 8;
-/** Space kept between a label's end and the panel's right edge, and the least a label may shrink to. */
+/** Space kept between a label's end and the panel's right edge. */
 const labelEdgeGap = 8;
-const labelMinRoom = 96;
+/** Least room left after a bar's end for its label to go there; with less, the label stays on the bar. */
+const labelMinRoom = 160;
+/** Least room for a label's workspace and type chips; with less, it keeps the ID, title, and status. */
+const labelFullRoom = 320;
 /** Distance from the panel's left edge at which the label of a bar that starts off screen is pinned. */
 const pinnedLabelInset = 2;
 
@@ -290,18 +292,7 @@ export function TaskGraph({
   return (
     // The bottom padding ends the timeline above the floating chat button, so the chips of its last rows stay clear of it.
     <section aria-label={m.details.graph.timeline} className="flex flex-1 flex-col gap-2 pb-14">
-      {/*
-        On a phone the controls stay on one line that scrolls sideways, until the legend opens below them.
-        The scrolling line clips what overflows it, so it keeps room above and below for the controls'
-        invisible touch targets, without moving anything.
-      */}
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-2 text-xs",
-          !legendOpen &&
-            "max-md:-my-2.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:py-2.5 max-md:[scrollbar-width:none] max-md:*:shrink-0",
-        )}
-      >
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <ToggleButtonGroup
           label={m.details.graph.scale}
           size="sm"
@@ -309,13 +300,19 @@ export function TaskGraph({
           onChange={(next) => typeof next === "string" && onScaleChange(next as TimelineScale)}
         >
           {timelineScales.map((option) => (
-            <ToggleButton key={option} value={option} label={m.details.scales[option]} />
+            <ToggleButton
+              key={option}
+              value={option}
+              label={m.details.scales[option]}
+              className="max-md:min-h-11 max-md:min-w-11"
+            />
           ))}
         </ToggleButtonGroup>
         <Selector
           label={m.details.graph.period}
           isLabelHidden
           size="sm"
+          controlClassName="max-md:min-h-11"
           options={[
             { value: "all", label: m.details.graph.allTime },
             ...timelineYears(tasks, now).map((option) => ({ value: String(option), label: String(option) })),
@@ -330,12 +327,14 @@ export function TaskGraph({
               variant="secondary"
               icon={<ChevronsLeft />}
               label={m.details.graph.earliest}
+              className="max-md:min-h-11"
               onClick={viewport.showEarliest}
             />
             <Button
               size="sm"
               variant="secondary"
               label={m.details.graph.today}
+              className="max-md:min-h-11"
               isDisabled={layout.nowX === null}
               onClick={viewport.showToday}
             />
@@ -432,6 +431,9 @@ export function TaskGraph({
               panOnScroll
               translateExtent={viewport.translateExtent}
               nodesDraggable={false}
+              // Tab goes through the bars in row order instead of first through every line; a
+              // dependency is removed from the details sheet.
+              edgesFocusable={false}
               nodesConnectable={!edits.changing}
               isValidConnection={(c) => canAddDependency(allTasks, Number(c.source), Number(c.target))}
               onConnect={edits.connect}
@@ -521,24 +523,24 @@ function TimelineLegend() {
       </li>
       <li className="flex items-center gap-1">
         <span className={cn("h-2 w-3 rounded-sm border", barStyles.blocked)} />
-        {m.details.status.planned}
+        {m.tasks.statuses.planned}
       </li>
       <li className="flex items-center gap-1">
         <span className={cn("h-2 w-3 rounded-sm border", barStyles.ready)} />
-        {m.details.status.ready}
+        {m.tasks.statuses.ready}
       </li>
       {(Object.keys(phaseStyles) as TimelinePhase[]).map((phase) => (
         <li key={phase} className="flex items-center gap-1">
           <span className={cn("h-1.5 w-3 rounded-full", phaseStyles[phase])} />
-          {m.details.status[phase]}
+          {m.tasks.statuses[phase]}
         </li>
       ))}
       <li className="flex items-center gap-1">
         <span className={cn("h-2 w-3 rounded-sm border", barStyles.done)} />
-        {m.details.status.done}
+        {m.tasks.statuses.done}
       </li>
       <li className="flex items-center gap-1">
-        <span className="h-3 border-l-2 border-muted-foreground" />
+        <span className="h-1.5 border-l-2 border-muted-foreground" />
         {m.details.graph.dueDate}
       </li>
       <li className="flex items-center gap-1">
@@ -637,7 +639,9 @@ function TimelineHeader({ layout, now }: { layout: TimelineLayout; now: Timestam
   const nowText = m.details.graph.now(locale === "en"
     ? `${pad(date.getHours())}:${pad(date.getMinutes())}`
     : date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" }));
-  const nowLabelBox = layout.nowX === null ? null : { x: layout.nowX, width: axisLabelWidth(nowText) };
+  // Left of the screen the Now label would show only its end, so it goes with the Now line.
+  const nowLabelX = layout.nowX !== null && layout.nowX + x >= 0 ? layout.nowX : null;
+  const nowLabelBox = nowLabelX === null ? null : { x: nowLabelX, width: axisLabelWidth(nowText) };
   return (
     <div
       aria-hidden
@@ -661,25 +665,26 @@ function TimelineHeader({ layout, now }: { layout: TimelineLayout; now: Timestam
             </div>
           );
         })}
-        {ticks.map((tick) => (
-          <div
-            key={tick.at}
-            className="absolute whitespace-nowrap border-l border-border pl-1"
-            style={{ left: tick.x, top: axisRowHeight, height: axisRowHeight }}
-          >
-            {tick.label}
-          </div>
-        ))}
-        {layout.nowX !== null && (
-          <div className={cn("absolute top-0 h-full border-l-2", nowLine)} style={{ left: layout.nowX }}>
-            {/* Only the label row gets a background, so the fine ticks below stay visible. */}
-            <span
-              className={cn("block whitespace-nowrap bg-background pl-1 font-semibold", nowLabel)}
-              style={{ height: axisRowHeight }}
+        {/* A fine tick left of the screen would show only the end of its label. */}
+        {ticks
+          .filter((tick) => tick.x + x >= 0)
+          .map((tick) => (
+            <div
+              key={tick.at}
+              className="absolute whitespace-nowrap border-l border-border pl-1"
+              style={{ left: tick.x, top: axisRowHeight, height: axisRowHeight }}
             >
-              {nowText}
-            </span>
-          </div>
+              {tick.label}
+            </div>
+          ))}
+        {nowLabelX !== null && (
+          // The Now marker keeps to the row of coarse ticks, so its line never crosses a fine tick's label.
+          <span
+            className={cn("absolute top-0 whitespace-nowrap border-l-2 bg-background pl-1 font-semibold", nowLine, nowLabel)}
+            style={{ left: nowLabelX, height: axisRowHeight }}
+          >
+            {nowText}
+          </span>
         )}
       </div>
     </div>
@@ -738,7 +743,9 @@ function TimelineTooltip({
     >
       {/* Wraps rather than cutting off the workspace name, which the bar's label may have cut off. */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {workspace !== null && <Badge label={workspace} />}
+        {workspace !== null && (
+          <span className="break-words-keep rounded-sm bg-muted px-1 text-muted-foreground">{workspace}</span>
+        )}
         <TaskTypeBadge type={task.taskType} className="px-1 leading-4" />
         <span className="tabular-nums text-muted-foreground">#{task.id}</span>
         <span className={cn("ml-auto shrink-0 rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
@@ -846,36 +853,46 @@ function TimelineBarView({
     if (element === null) {
       return;
     }
+    // Measured whole, with the chips the label leaves out while it is short of room.
     const { minWidth, maxWidth } = element.style;
+    const { compact } = element.dataset;
     element.style.minWidth = "0";
     element.style.maxWidth = "none";
+    delete element.dataset.compact;
     const natural = element.offsetWidth;
     element.style.minWidth = minWidth;
     element.style.maxWidth = maxWidth;
+    if (compact !== undefined) {
+      element.dataset.compact = compact;
+    }
     setLabelOutside(natural > labelFits);
   }, [labelFits, task.title, workspace, statusLabel]);
-  const labelLeft = labelOutside ? drawnWidth + labelGap - 6 : 0;
+  // The room from the bar's left end up to the panel's right edge.
+  const reach = useStore((state) => Math.floor(state.width - positionAbsoluteX - state.transform[0] - labelEdgeGap));
+  const afterBar = drawnWidth + labelGap - 6;
+  // Where the panel ends too soon after the bar, a label that does not fit on it stays on it anyway.
+  const labelLeft = labelOutside && reach - afterBar >= labelMinRoom ? afterBar : 0;
   // A label that would start off screen is pinned to the panel's left edge, behind a chevron
   // saying that the bar goes on to the left.
   const pinned = labelLeft < offScreen;
-  const labelMargin = pinned ? offScreen : labelOutside ? labelLeft : 0;
+  const labelMargin = pinned ? offScreen : labelLeft;
   // A label longer than the room left up to the panel's right edge ends with an ellipsis there
   // instead of being cut off.
-  const room = useStore((state) =>
-    Math.max(labelMinRoom, Math.floor(state.width - positionAbsoluteX - state.transform[0] - labelMargin - labelEdgeGap)),
-  );
+  const room = Math.max(0, reach - labelMargin);
+  // A dimmed bar fades its marks, but not its label, which turns muted instead and stays readable.
+  const fade = dimmed && "opacity-40";
   return (
     <div
       data-dimmed={dimmed || undefined}
       data-due-state={dueState ?? undefined}
-      className={cn("relative h-full w-full", dimmed && "opacity-40")}
+      className="relative h-full w-full"
     >
       <Handle type="target" position={Position.Left} />
       {lead !== null && (
         // The wait before the bar: from the planned time, through the time it became ready.
         <div
           aria-hidden
-          className="pointer-events-none absolute top-1/2"
+          className={cn("pointer-events-none absolute top-1/2", fade)}
           style={{ left: lead.x, width: -lead.x }}
         >
           <div className="absolute inset-x-0 top-0 border-t border-dashed border-muted-foreground/70" />
@@ -897,7 +914,7 @@ function TimelineBarView({
           key={pause.x}
           aria-hidden
           data-pause
-          className="pointer-events-none absolute top-1/2 border-t border-dashed border-muted-foreground/70"
+          className={cn("pointer-events-none absolute top-1/2 border-t border-dashed border-muted-foreground/70", fade)}
           style={{ left: pause.x, width: pause.width }}
         />
       ))}
@@ -912,6 +929,7 @@ function TimelineBarView({
             task.status === "done" && barStyles.done,
             faded && barStyles.paused,
             behindDue && barStyles.behindDue,
+            fade,
           )}
           style={{ left: block.x, width: block.width }}
         >
@@ -927,14 +945,13 @@ function TimelineBarView({
         </div>
       ))}
       {dueX !== null && (
-        // The end of the due day: a line as tall as the bar, so it stays inside the row, drawn
-        // before the label so the label's chips cover it. Its hit area is wider than the line,
-        // so its own tooltip can be reached.
+        // The end of the due day: a tick on the bar's bottom edge, below the label, so it never
+        // crosses the letters. Its hit area is wider than the line, so its own tooltip can be reached.
         <span
           aria-label={m.details.graph.dueOf(task.id)}
           title={m.details.graph.dueAt(task.dueDate === null ? null : formatDueDate(task.dueDate, locale))}
           data-due-mark
-          className="absolute inset-y-0 flex w-2 justify-center"
+          className={cn("absolute bottom-0 flex h-1.5 w-2 justify-center", fade)}
           style={{ left: dueX - 4 }}
         >
           <span className={cn("h-full border-l-2", behindDue ? toneMark.danger : toneMark.neutral)} />
@@ -943,12 +960,16 @@ function TimelineBarView({
       {/* A halo in the background colour keeps grid lines and the Now line from crossing the letters. */}
       <div
         ref={label}
-        className="relative flex items-center gap-1.5 whitespace-nowrap px-1.5 pt-1 text-xs text-card-foreground [text-shadow:0_0_3px_var(--background),0_0_3px_var(--background)]"
+        className={cn(
+          "group/label relative flex items-center gap-1.5 whitespace-nowrap px-1.5 pt-1 text-xs [text-shadow:0_0_3px_var(--background),0_0_3px_var(--background)]",
+          dimmed ? "text-muted-foreground" : "text-card-foreground",
+        )}
         data-pinned={pinned || undefined}
+        data-compact={room < labelFullRoom || undefined}
         style={{
           width: "max-content",
           maxWidth: room,
-          ...(labelMargin > 0 ? { marginLeft: labelMargin } : { minWidth: "100%" }),
+          ...(labelMargin > 0 ? { marginLeft: labelMargin } : { minWidth: Math.min(bar.width, room) }),
         }}
       >
         {pinned && (
@@ -958,13 +979,19 @@ function TimelineBarView({
             className="-ml-1 size-3.5 shrink-0 text-muted-foreground"
           />
         )}
-        {/* A long workspace name gives way first, so the title stays readable on a narrow panel. */}
+        {/*
+          The title takes the room first and a long workspace name what is left, and the status gives
+          way only once the title is down to a few letters. Short of room, the label leaves out the
+          workspace and the type, which the hover card shows.
+        */}
         {workspace !== null && (
-          <span className="min-w-12 shrink-[100] truncate rounded-sm bg-muted px-1 text-muted-foreground">{workspace}</span>
+          <span className="min-w-12 max-w-max grow basis-0 truncate rounded-sm bg-muted px-1 text-muted-foreground group-data-compact/label:hidden">
+            {workspace}
+          </span>
         )}
-        <TaskTypeBadge type={task.taskType} className="bg-card px-1 leading-4" />
+        <TaskTypeBadge type={task.taskType} className="bg-card px-1 leading-4 group-data-compact/label:hidden" />
         <span className="tabular-nums text-muted-foreground">#{task.id}</span>
-        <span className="min-w-0 truncate font-semibold">{task.title}</span>
+        <span className="min-w-[3em] max-w-max grow-[100] basis-0 truncate font-semibold">{task.title}</span>
         {task.autopilot && <AutopilotIcon id={task.id} />}
         {warnings.length > 0 && (
           <TriangleAlert
@@ -977,7 +1004,7 @@ function TimelineBarView({
             <title>{warnings.join("\n")}</title>
           </TriangleAlert>
         )}
-        <span className={cn("ml-auto shrink-0 rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
+        <span className={cn("ml-auto min-w-0 truncate rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
