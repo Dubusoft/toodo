@@ -12,6 +12,7 @@ import {
   chatChannelId,
   chatThreadId,
 } from "../domain/chat.ts";
+import { plainMarkdown } from "../../../src/lib/markdown-text.ts";
 import { type TaskId, taskId } from "../domain/model.ts";
 import { stickyNoteId } from "../domain/sticky.ts";
 import { channelExists, taskExists, threadPlace, threadStatus } from "./chat-places.ts";
@@ -30,9 +31,9 @@ const THREAD_SELECT = `SELECT t.id, t.channel_id, t.title, t.task_id, t.status,
 /** How much of its latest message a thread carries, in characters, on one line. */
 const LAST_MESSAGE_MAX = 200;
 
-/** `body` on one line, cut to `LAST_MESSAGE_MAX` characters. */
+/** `body` as plain text on one line, its Markdown markers dropped, cut to `LAST_MESSAGE_MAX` characters. */
 function oneLine(body: string): string {
-  const line = body.replace(/\s+/g, " ").trim();
+  const line = plainMarkdown(body).replace(/\s+/g, " ").trim();
   return line.length <= LAST_MESSAGE_MAX ? line : `${line.slice(0, LAST_MESSAGE_MAX - 3)}...`;
 }
 

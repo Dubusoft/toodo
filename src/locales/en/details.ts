@@ -167,7 +167,7 @@ export const details = {
     progress: "Progress",
     links: "Links",
     pullRequest: "Pull request",
-    screen: "Live screen",
+    screen: "Screen",
     live: "Live",
     liveScreenOf: (key: string) => `Live screen of ${key}`,
     noScreen: "Dori reads the screens of working lanes only.",

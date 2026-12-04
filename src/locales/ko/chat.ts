@@ -25,6 +25,7 @@ export const chat: Partial<Messages["chat"]> = {
   typing: "입력 중",
   agentWriting: (name) => `${name} 입력 중`,
   chose: "{choice} 선택함",
+  chooseFailed: (error) => `선택을 보내지 못했습니다: ${error}`,
   messagesIn: (name) => `${name}의 메시지`,
   earlierMessages: "이전 메시지 보기",
   loadFailed: (error) => `채팅을 불러오지 못했습니다: ${error}`,

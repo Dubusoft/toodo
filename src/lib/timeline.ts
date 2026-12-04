@@ -75,6 +75,11 @@ export function formatClock(at: Timestamp, locale: Locale = "en"): string {
   return new Date(at * 1000).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: displayTimeZone });
 }
 
+/** The time of day of `at` alone ("2:50 PM"), for a chat message. */
+export function formatMessageTime(at: Timestamp, locale: Locale = "en"): string {
+  return new Date(at * 1000).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit", timeZone: displayTimeZone });
+}
+
 /** The full local date and time of `at` without seconds, for tooltips and detail views. */
 export function formatFull(at: Timestamp, locale: Locale = "en"): string {
   return new Date(at * 1000).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short", timeZone: displayTimeZone });

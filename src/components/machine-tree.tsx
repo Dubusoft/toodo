@@ -137,14 +137,17 @@ export function WorkingCount({ count, className }: { count: number; className?: 
 function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
   const t = useMessages().app.machines;
   const sample = machine?.sample;
-  const facts = !sample
-    ? [t.noSample]
-    : [
-        sample.os,
-        sample.load1 === undefined ? undefined : t.load(sample.load1.toFixed(1)),
-        sample.memFreePct === undefined ? undefined : t.memoryFree(sample.memFreePct),
-        sample.diskFreeGb === undefined ? undefined : t.diskFree(sample.diskFreeGb.toFixed(0)),
-      ].filter((fact) => fact !== undefined);
+  const facts = [
+    machine !== null && machine.state !== "connected" ? t.states[machine.state] : undefined,
+    ...(!sample
+      ? [t.noSample]
+      : [
+          sample.os,
+          sample.load1 === undefined ? undefined : t.load(sample.load1.toFixed(1)),
+          sample.memFreePct === undefined ? undefined : t.memoryFree(sample.memFreePct),
+          sample.diskFreeGb === undefined ? undefined : t.diskFree(sample.diskFreeGb.toFixed(0)),
+        ]),
+  ].filter((fact) => fact !== undefined);
   // Each fact stays on one line, so a narrow sidebar wraps between facts, never inside one.
   return (
     <p className="px-2.5 text-xs text-muted-foreground">
@@ -492,9 +495,11 @@ export function MachineTree({
           const folded = collapsed.has(node.label);
           const list = (shown: Pick<MachineNode, "workspaces" | "loose">, isFolded: boolean) =>
             shown.workspaces.length === 0 && shown.loose.length === 0 ? (
-              <p className="px-2.5 text-xs text-muted-foreground">
-                {isFolded && node.workspaces.length > 0 ? t.folded(node.workspaces.length) : t.noLanes}
-              </p>
+              snapshot === null ? null : (
+                <p className="px-2.5 text-xs text-muted-foreground">
+                  {isFolded && node.workspaces.length > 0 ? t.folded(node.workspaces.length) : t.noLanes}
+                </p>
+              )
             ) : (
               <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
                 {shown.workspaces.map(({ workspace, lanes }) => (
