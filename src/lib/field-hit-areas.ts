@@ -7,6 +7,11 @@ import { useEffect, useState } from "react";
  */
 const FIELDS = ".astryx-selector, .astryx-date-input, .astryx-text-input";
 
+// Measure the Settings checkbox box, not the input that grows or the row that includes its description.
+const CHECKBOX_BOXES = "[data-settings] .astryx-checkbox-input > div > [data-astryx-press-box]";
+// The expanded input is a descendant, but a tap past the box still needs the neighbour check.
+const CHECKBOX_HIT_AREA = { ownsDescendantTouches: false };
+
 /**
  * Under a finger, Astryx grows a button's touch target toward 44px, as far as its neighbours leave
  * room, but not a selector's, a date field's or a text field's. This gives those fields the same
@@ -14,9 +19,11 @@ const FIELDS = ".astryx-selector, .astryx-date-input, .astryx-text-input";
  * on each side, and the field's invisible strips in `src/index.css` span that far. The hook comes
  * from Astryx's internal entry, which the exact `@astryxdesign/core` version in `package.json`
  * keeps stable.
+ * Settings checkboxes also watch the box itself: Astryx's own watch only grows the row's outer band.
  */
 export function useFieldHitAreas() {
   const watch = useTouchHitArea(true);
+  const watchCheckbox = useTouchHitArea(true, CHECKBOX_HIT_AREA);
   const [touch, setTouch] = useState(() => window.matchMedia(TOUCH_QUERY).matches);
 
   useEffect(() => {
@@ -36,9 +43,9 @@ export function useFieldHitAreas() {
           releases.delete(field);
         }
       }
-      for (const field of document.querySelectorAll<HTMLElement>(FIELDS)) {
+      for (const field of document.querySelectorAll<HTMLElement>(`${FIELDS}, ${CHECKBOX_BOXES}`)) {
         if (releases.has(field)) continue;
-        const release = watch(field);
+        const release = field.matches(CHECKBOX_BOXES) ? watchCheckbox(field) : watch(field);
         if (release) releases.set(field, release);
       }
     };
@@ -49,5 +56,5 @@ export function useFieldHitAreas() {
       observer.disconnect();
       for (const release of releases.values()) release();
     };
-  }, [touch, watch]);
+  }, [touch, watch, watchCheckbox]);
 }

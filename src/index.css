@@ -268,9 +268,10 @@
   overflow-wrap: anywhere;
 }
 
-/* Tooltips render in a portal, outside any `.break-words-keep`; their Hangul breaks between words too. */
+/* Tooltips and Astryx's alert dialog (a <dialog role="alertdialog">) render in a portal, outside any `.break-words-keep`; their Hangul breaks between words too. */
 .astryx-tooltip,
-.astryx-tooltip * {
+.astryx-tooltip *,
+dialog[role="alertdialog"] {
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
@@ -345,13 +346,14 @@
   /* A field the watch leaves at zero gets no write, so it must not grow by a watched ancestor's insets. */
   .astryx-selector,
   .astryx-date-input,
-  .astryx-text-input {
+  .astryx-text-input,
+  [data-settings] .astryx-checkbox-input > div > [data-astryx-press-box] {
     --astryx-hit-inset-top: 0px;
     --astryx-hit-inset-right: 0px;
     --astryx-hit-inset-bottom: 0px;
     --astryx-hit-inset-left: 0px;
   }
-  .astryx-selector > button[role="combobox"]:not(:disabled)::after,
+  .astryx-selector > button[aria-expanded]:not(:disabled, [aria-disabled="true"])::after,
   .astryx-date-input > button:first-of-type:not([aria-disabled="true"])::before,
   .astryx-date-input > button:first-of-type:not([aria-disabled="true"])::after,
   .astryx-text-input:not(:has(:disabled))::before,
@@ -361,7 +363,7 @@
     left: calc(-1 * (var(--astryx-hit-inset-left, 0px) + var(--border-width, 1px)));
     right: calc(-1 * (var(--astryx-hit-inset-right, 0px) + var(--border-width, 1px)));
   }
-  .astryx-selector > button[role="combobox"]::after {
+  .astryx-selector > button[aria-expanded]::after {
     top: calc(-1 * (var(--astryx-hit-inset-top, 0px) + var(--border-width, 1px)));
     bottom: calc(-1 * (var(--astryx-hit-inset-bottom, 0px) + var(--border-width, 1px)));
   }
@@ -374,6 +376,13 @@
   .astryx-text-input::after {
     top: 100%;
     height: calc(var(--astryx-hit-inset-bottom, 0px) + var(--border-width, 1px));
+  }
+  /* Astryx's band covers the outside of the row; grow the invisible input around the box too. */
+  [data-settings] .astryx-checkbox-input > div > [data-astryx-press-box] > input[type="checkbox"]:not(:disabled, [aria-disabled="true"], [readonly]) {
+    width: calc(100% + var(--astryx-hit-inset-left) + var(--astryx-hit-inset-right));
+    height: calc(100% + var(--astryx-hit-inset-top) + var(--astryx-hit-inset-bottom));
+    translate: calc((var(--astryx-hit-inset-right) - var(--astryx-hit-inset-left)) / 2)
+      calc((var(--astryx-hit-inset-bottom) - var(--astryx-hit-inset-top)) / 2);
   }
 }
 

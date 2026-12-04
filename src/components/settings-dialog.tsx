@@ -272,7 +272,7 @@ export function SettingsDialog({
       >
         <div
           className={cn(
-            "flex min-h-0 flex-col gap-2 overflow-y-auto bg-sidebar p-3 text-sidebar-foreground md:w-56 md:shrink-0 md:border-r",
+            "flex min-h-0 flex-col gap-2 overflow-y-auto bg-sidebar p-3 text-sidebar-foreground md:w-72 md:shrink-0 md:border-r",
             "max-md:flex-1",
             section !== null && "max-md:hidden",
           )}
@@ -284,7 +284,8 @@ export function SettingsDialog({
             <IconButton
               variant="ghost"
               size="sm"
-              className="ml-auto md:hidden"
+              // Fit a 44px touch box in the nav padding without relying on the measured band.
+              className="ml-auto pointer-coarse:-my-2.5 pointer-coarse:-me-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 md:hidden"
               label={m.settings.close}
               icon={<X />}
               onClick={() => onClose()}

@@ -42,7 +42,7 @@ function BackupFailureAlert() {
   const failure = status.data?.lastFailure;
   if (!failure) return null;
   return (
-    <p role="alert" aria-label={t.autoFailed} className="break-words text-destructive">
+    <p role="alert" aria-label={t.autoFailed} className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
       {fill(t.failure, { at: <time dateTime={new Date(failure.at * 1000).toISOString()} title={formatFull(failure.at, locale)}>{formatWhen(failure.at, undefined, locale, m)}</time>, message: serverText(failure.message, m, locale) })}
     </p>
   );
@@ -102,7 +102,7 @@ export function BackupPanel() {
   }
 
   const error =
-    downloadExport.error ?? downloadBackup.error ?? restoreBackup.error ?? uploadRestore.error ?? backups.error;
+    downloadExport.error ?? downloadBackup.error ?? restoreBackup.error ?? uploadRestore.error;
 
   return (
     <section aria-label={m.settings.sections.backups} className="break-words-keep flex flex-col gap-2 text-sm">
@@ -139,53 +139,62 @@ export function BackupPanel() {
         </p>
       )}
       {error && (
-        <p role="alert" className="break-words text-destructive">
+        <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {error.message}
         </p>
       )}
       <BackupFailureAlert />
       <AutoBackupSettings />
-      <ul aria-label={t.list} className="flex flex-col divide-y">
-        {backups.data?.length === 0 && <li className="text-muted-foreground">{t.empty}</li>}
-        {backups.data?.map((backup) => (
-          <li key={backup.path} className="flex flex-col gap-1 py-1.5 first:pt-0" title={backup.path}>
-            <span className="flex flex-col">
-              <time className="font-medium" dateTime={new Date(backup.createdAt * 1000).toISOString()}>
-                {formatFull(backup.createdAt, locale)}
-              </time>
-              <span className="text-muted-foreground">
-                <time dateTime={new Date(backup.createdAt * 1000).toISOString()} title={formatFull(backup.createdAt, locale)}>{formatWhen(backup.createdAt, undefined, locale, m)}</time> · {t.kinds[backup.kind]} · {formatSize(backup.sizeBytes)}
+      <div className="flex flex-col gap-1 border-t pt-3">
+        <h4 className="font-medium">{t.list}</h4>
+        {backups.error && (
+          <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
+            {backups.error.message}
+          </p>
+        )}
+        {backups.isPending && <p className="text-muted-foreground">{m.common.loading}</p>}
+        <ul aria-label={t.list} className="flex flex-col divide-y">
+          {backups.data?.length === 0 && <li className="text-muted-foreground">{t.empty}</li>}
+          {backups.data?.map((backup) => (
+            <li key={backup.path} className="flex flex-col gap-1 py-1.5 first:pt-0" title={backup.path}>
+              <span className="flex flex-col">
+                <time className="font-medium" dateTime={new Date(backup.createdAt * 1000).toISOString()}>
+                  {formatFull(backup.createdAt, locale)}
+                </time>
+                <span className="text-muted-foreground">
+                  <time dateTime={new Date(backup.createdAt * 1000).toISOString()} title={formatFull(backup.createdAt, locale)}>{formatWhen(backup.createdAt, undefined, locale, m)}</time> · {t.kinds[backup.kind]} · {formatSize(backup.sizeBytes)}
+                </span>
               </span>
-            </span>
-            <span className="flex flex-wrap gap-1">
-              <Button
-                changesData
-                size="sm"
-                variant="secondary"
-                label={t.downloadFrom(formatFull(backup.createdAt, locale))}
-                isDisabled={downloadBackup.isPending}
-                onClick={() => {
-                  setNotice(null);
-                  downloadBackup.mutate(fileName(backup.path), { onSuccess: (name) => setNotice(t.downloaded(name)) });
-                }}
-              >
-                {t.download}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                label={t.restoreFrom(formatFull(backup.createdAt, locale))}
-                onClick={() => {
-                  setNotice(null);
-                  setConfirming({ kind: "backup", path: backup.path });
-                }}
-              >
-                {t.restore}
-              </Button>
-            </span>
-          </li>
-        ))}
-      </ul>
+              <span className="flex flex-wrap gap-1">
+                <Button
+                  changesData
+                  size="sm"
+                  variant="secondary"
+                  label={t.downloadFrom(formatFull(backup.createdAt, locale))}
+                  isDisabled={downloadBackup.isPending}
+                  onClick={() => {
+                    setNotice(null);
+                    downloadBackup.mutate(fileName(backup.path), { onSuccess: (name) => setNotice(t.downloaded(name)) });
+                  }}
+                >
+                  {t.download}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={t.restoreFrom(formatFull(backup.createdAt, locale))}
+                  onClick={() => {
+                    setNotice(null);
+                    setConfirming({ kind: "backup", path: backup.path });
+                  }}
+                >
+                  {t.restore}
+                </Button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }
@@ -212,7 +221,7 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
   }
 
   return (
-    <form onSubmit={submit} aria-label={t.auto} className="flex flex-col gap-1">
+    <form onSubmit={submit} aria-label={t.auto} className="flex flex-col gap-2">
       <CheckboxInput size="sm" label={t.autoToggle} value={enabled} onChange={setEnabled} />
       <div className="flex items-center gap-2">
         {fill(t.intervalField, { input: (
@@ -260,7 +269,7 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
         />
       </details>
       {save.isError && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {save.error.message}
         </p>
       )}

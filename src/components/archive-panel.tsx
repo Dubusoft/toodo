@@ -61,7 +61,7 @@ export function ArchivePanel() {
         </div>
       )}
       {error && (
-        <p role="alert" className="break-words text-destructive">
+        <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {error.message}
         </p>
       )}
@@ -135,8 +135,8 @@ function ArchiveItem({
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 first:pt-0">
       <span className="flex min-w-0 flex-1 basis-48 flex-col">
-        <span className="truncate font-medium">{name}</span>
-        <span className="truncate text-muted-foreground">{detail}</span>
+        <span className="line-clamp-2 font-medium" title={name}>{name}</span>
+        <span className="truncate text-muted-foreground" title={detail || undefined}>{detail}</span>
       </span>
       <span className="flex gap-1">
         <Button changesData size="sm" variant="secondary" label={t.restoreItem(name)} isDisabled={busy} onClick={onRestore}>
