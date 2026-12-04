@@ -6,7 +6,7 @@ import { needsAttention, type AttentionReason } from "@/lib/attention";
 import type { TaskId } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { useChatThreads, useTasks } from "@/lib/queries";
-import { toneChip, toneText } from "@/lib/status-styles";
+import { toneText } from "@/lib/status-styles";
 import { waitingThreads } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
 import type { ChatTarget } from "@/web/push";
@@ -45,11 +45,12 @@ export function NeedsAttention({
     <section aria-labelledby="attention-heading" className="flex flex-col gap-1">
       <h2
         id="attention-heading"
-        className={cn("flex items-center gap-1.5 px-1 text-xs font-medium uppercase", toneText.attention)}
+        className={cn("flex items-center gap-1.5 text-xs font-medium uppercase", toneText.attention)}
       >
         <BellRing aria-hidden className="size-3.5" />
         {copy.title}
-        <span className={cn("ml-auto rounded-full px-1.5 tabular-nums", toneChip.attention)}>{count}</span>
+        {/* The same badge as the reasons below, so the block uses one attention colour. */}
+        <Badge variant={toneBadges.attention} label={count} className="ml-auto tabular-nums" />
       </h2>
       <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
         {decisions.length > 0 && (
@@ -66,7 +67,9 @@ export function NeedsAttention({
                   >
                     <span className="flex min-w-0 items-center gap-1.5 text-xs">
                       {task !== undefined && <span className="tabular-nums text-muted-foreground">#{task.id}</span>}
-                      <span className="truncate font-medium">{task?.title ?? thread.title}</span>
+                      <span className="truncate font-medium" title={task?.title ?? thread.title}>
+                        {task?.title ?? thread.title}
+                      </span>
                     </span>
                     <span className="flex flex-wrap gap-1">
                       <DecisionMark />
@@ -84,7 +87,9 @@ export function NeedsAttention({
                 <button type="button" title={copy.showTimeline} className={itemButton} onClick={() => onShow(task.id)}>
                   <span className="flex min-w-0 items-center gap-1.5 text-xs">
                     <span className="tabular-nums text-muted-foreground">#{task.id}</span>
-                    <span className="truncate font-medium">{task.title}</span>
+                    <span className="truncate font-medium" title={task.title}>
+                      {task.title}
+                    </span>
                   </span>
                   <span className="flex flex-wrap gap-1">
                     {reasons.map((reason) => (

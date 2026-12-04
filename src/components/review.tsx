@@ -136,7 +136,8 @@ function TimeZoneControl() {
           size="sm"
           variant="ghost"
           label={m.review.changeTimeZone}
-          className="print:hidden"
+          // The negative margin cancels the button's padding: flush when it wraps, one space when inline.
+          className="-ms-3 print:hidden"
           onClick={() => {
             setDraft(configured ?? current);
             setEditing(true);
@@ -350,7 +351,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
         <h2 id="review-heading" className="text-xl font-semibold tracking-tight">
           {viewing && snapshot.data ? snapshot.data.summary.title : m.review.periodTitles[shownPeriod.kind]}
         </h2>
-        <p className="text-sm text-muted-foreground">
+        <p className="break-words-keep text-sm text-muted-foreground">
           {m.review.workRecorded(formatReviewDay(shownPeriod.from, locale), formatReviewDay(shownPeriod.to, locale), scope)}{" "}
           {viewing ? (
             snapshot.data && (
@@ -438,24 +439,28 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
               </>
             )}
             {period.kind !== "week" && period.kind !== "custom" && (
-              <span className="px-1 text-sm font-medium">{periodLabel(period, { m, locale })}</span>
+              // A 24px line box lines the label up with the 24px controls beside it.
+              <span className="text-sm font-medium leading-6">{periodLabel(period, { m, locale })}</span>
             )}
-            <IconButton
-              size="sm"
-              variant="secondary"
-              icon={<ChevronLeft />}
-              label={m.review.previousPeriod(noun)}
-              tooltip={m.review.previousPeriod(noun)}
-              onClick={() => moveTo(shiftPeriod(period, -1))}
-            />
-            <IconButton
-              size="sm"
-              variant="secondary"
-              icon={<ChevronRight />}
-              label={m.review.nextPeriod(noun)}
-              tooltip={m.review.nextPeriod(noun)}
-              onClick={() => moveTo(shiftPeriod(period, 1))}
-            />
+            {/* Previous and next wrap together. */}
+            <div className="flex gap-2">
+              <IconButton
+                size="sm"
+                variant="secondary"
+                icon={<ChevronLeft />}
+                label={m.review.previousPeriod(noun)}
+                tooltip={m.review.previousPeriod(noun)}
+                onClick={() => moveTo(shiftPeriod(period, -1))}
+              />
+              <IconButton
+                size="sm"
+                variant="secondary"
+                icon={<ChevronRight />}
+                label={m.review.nextPeriod(noun)}
+                tooltip={m.review.nextPeriod(noun)}
+                onClick={() => moveTo(shiftPeriod(period, 1))}
+              />
+            </div>
             {period.kind !== "custom" && (
               <Button
                 size="sm"
@@ -466,7 +471,8 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
             )}
           </InternationalizationProvider>
         )}
-        <div className="ml-auto">
+        {/* A flex box, so no line box adds descender space under the button. */}
+        <div className="ml-auto flex">
           <ExportMenu
             disabled={!entries}
             items={[
@@ -497,7 +503,8 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
           isLabelHidden
           size="sm"
           options={[
-            { value: anyLabel, label: labels.length === 0 ? m.review.noLabels : m.review.anyLabel },
+            // "No labels" only once the period has loaded and has none.
+            { value: anyLabel, label: shown && labels.length === 0 ? m.review.noLabels : m.review.anyLabel },
             ...labels.map((label) => ({ value: `label:${label}`, label })),
           ]}
           value={filter.label === null ? anyLabel : `label:${filter.label}`}
@@ -580,7 +587,8 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                       aria-label={m.review.openTask(task.id, task.title)}
                       title={task.title}
                       onClick={() => onShowTask?.(task.id)}
-                      className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline max-md:min-h-11"
+                      // A phone shows two lines, since a touch cannot show the title tooltip.
+                      className="min-w-0 flex-1 text-left text-sm font-medium hover:underline md:truncate max-md:line-clamp-2 max-md:min-h-11 max-md:break-words-keep"
                     >
                       {task.title}
                     </button>
@@ -588,7 +596,11 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
                     {archived && <Badge className="shrink-0" label={m.review.archived} />}
                     {task.resolution === "completed" && <Badge className="shrink-0" variant="green" label={m.review.outcomes.completed} />}
                     {pullRequestRef(task) && <PullRequestLink url={pullRequestRef(task)!} stats={pullRequest} />}
-                    <span className="shrink-0 text-xs text-muted-foreground max-md:hidden print:inline">
+                    {/* A long workspace name gives way before the title does; the full name is its tooltip. */}
+                    <span
+                      className="min-w-0 max-w-[40%] truncate text-xs text-muted-foreground max-md:hidden print:inline"
+                      title={names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId)}
+                    >
                       {names.get(task.workspaceId) ?? m.review.unnamedWorkspaceTitle(task.workspaceId)} &middot; <When at={at} />
                     </span>
                   </div>
@@ -911,7 +923,7 @@ function ReviewSummaryPanel({
           <ul aria-label={m.review.completedPerMonth} className="flex flex-col gap-0.5">
             {summary.completedPerMonth.map(({ month, count }) => (
               <li key={month} className="flex items-center gap-2 text-xs">
-                <span className="w-16 shrink-0 font-mono text-muted-foreground">{formatReviewMonth(month, locale)}</span>
+                <span className="w-20 shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">{formatReviewMonth(month, locale)}</span>
                 <span
                   aria-hidden
                   className={cn("h-2 rounded-sm", toneFill.success)}

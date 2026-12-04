@@ -3,6 +3,7 @@ import { useI18n } from "@/lib/i18n";
 import { serverText } from "@/lib/server-text";
 import { lazy, Suspense, useState } from "react";
 import { AlarmClock, AlarmClockOff, Check, CircleSlash, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
 import { PrerequisiteConfirmation } from "@/components/prerequisite-confirmation";
@@ -38,6 +39,7 @@ import { cn } from "@/lib/utils";
 import {
   completeStyle,
   StatusBadge,
+  toneBadges,
   type TaskContext,
   taskRef,
   DueDate,
@@ -343,7 +345,8 @@ export function TaskRow({
         </div>
       ) : (
         <div className={cn("flex min-w-0 flex-col", detailed ? "gap-1.5" : "gap-0.5")}>
-          <div className={cn("flex min-w-0 items-center gap-2", detailed ? "flex-wrap" : "max-md:flex-wrap max-md:gap-y-1")}>
+          {/* From md up the chips sit on the first line of a title that wraps, not between its lines. */}
+          <div className={cn("flex min-w-0 items-center gap-2", detailed ? "flex-wrap" : "max-md:flex-wrap max-md:gap-y-1 md:items-baseline")}>
             <StatusBadge task={task} byId={context.byId} />
             {/* In the sheet it keeps the 12px of the chips beside it, which the phone rule for `.text-xs` would grow. */}
             <span className={cn("shrink-0 tabular-nums text-muted-foreground", detailed ? "text-(length:--font-size-sm)" : "text-xs")}>#{task.id}</span>
@@ -394,9 +397,10 @@ export function TaskRow({
                 role="note"
                 aria-label={m.tasks.blockerOnTask(task.id, serverText(blocker.body, m, locale))}
                 title={serverText(blocker.body, m, locale)}
-                className={cn("shrink-0 rounded-md px-1.5 text-xs font-medium", toneChip.attention)}
+                className="flex shrink-0"
               >
-                {m.tasks.blocker}
+                {/* The badge Needs attention shows for a blocker, so one blocker looks the same everywhere. */}
+                <Badge variant={toneBadges.attention} label={m.tasks.blocker} />
               </span>
             )}
           </div>
@@ -422,7 +426,7 @@ export function TaskRow({
                 </span>
               )}
               {task.wait !== null && (
-                <span role="note" aria-label={m.tasks.taskWait(task.id)} className={toneText.neutral}>
+                <span role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep", toneText.neutral)}>
                   {waitText}
                 </span>
               )}

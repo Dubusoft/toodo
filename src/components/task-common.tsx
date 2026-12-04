@@ -162,7 +162,8 @@ export function MissingPlanMark({ task, onEdit }: { task: Task; onEdit: (field: 
       aria-label={m.tasks.editPlan(task.id, label.toLowerCase())}
       title={m.tasks.missingPlanHint}
       data-missing-plan={missing.join(" ")}
-      className="cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11"
+      // On a phone the tap area reaches 44px through a pseudo-element, so the meta line it sits in keeps its height.
+      className="relative cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-3 max-md:before:content-['']"
       onClick={() => onEdit(missing[0])}
     >
       {label}
