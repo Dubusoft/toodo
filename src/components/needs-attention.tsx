@@ -17,7 +17,7 @@ const reasonVariants: Record<AttentionReason, BadgeVariant> = {
 };
 
 const itemButton =
-  "flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+  "flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /**
  * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:

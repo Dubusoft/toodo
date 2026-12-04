@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render as renderInto, screen, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkspaceList } from "@/components/workspace-list";
+import { WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
 import type { Task, Workspace } from "@/lib/bindings";
 import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 
@@ -10,10 +10,14 @@ const mutation = { mutate: vi.fn(), isPending: false, isError: false };
 const query = <T,>(data: T) => ({ data, isPending: false, isError: false });
 let workspaces: Workspace[] = [];
 let tasks: Task[] = [];
+// Set, the workspaces fail to load with it, and loading them again calls `refetch`.
+let loadError: Error | null = null;
+const refetch = vi.fn();
 
 vi.mock("@/lib/queries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/queries")>()),
-  useWorkspaces: () => query(workspaces),
+  useWorkspaces: () =>
+    loadError === null ? query(workspaces) : { data: undefined, isPending: false, isError: true, error: loadError, refetch },
   useTasks: () => query(tasks),
   useCreateWorkspace: () => mutation,
   useDeleteWorkspace: () => mutation,
@@ -37,7 +41,9 @@ beforeEach(() => {
   workspaces = [];
   tasks = [];
   snapshot = null;
+  loadError = null;
   mutation.mutate.mockClear();
+  refetch.mockClear();
 });
 
 /** Renders `ui` with a query client, which an added machine's menu uses. */
@@ -230,5 +236,22 @@ describe("Workspace list", () => {
     expect(toodo).toHaveAttribute("aria-current", "true");
     expect(toodo).toHaveTextContent("dev-bokdong/toodo");
     expect(screen.getByRole("button", { name: /^ops/ })).toHaveTextContent(/^ops$/);
+  });
+});
+
+describe("Workspace load error", () => {
+  it("shows nothing when the workspaces load", () => {
+    render(<WorkspaceLoadError />);
+
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says why the workspaces failed to load, and loads them again with Retry now", () => {
+    loadError = new Error("database is locked");
+    render(<WorkspaceLoadError />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("database is locked");
+    fireEvent.click(screen.getByRole("button", { name: "Retry now" }));
+    expect(refetch).toHaveBeenCalledOnce();
   });
 });

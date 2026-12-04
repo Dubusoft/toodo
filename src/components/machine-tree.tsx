@@ -181,7 +181,7 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
         type="button"
         aria-label={t.showLane(lane.key)}
         title={title}
-        className="flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-accent max-md:min-h-11"
+        className="flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
         onClick={() => onShowLane(lane)}
       >
         <span className="flex w-full min-w-0 items-center gap-1.5">
@@ -301,7 +301,7 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
       aria-expanded={!collapsed}
       title={text}
       data-machine-toggle={label}
-      className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 max-md:gap-0.5 max-md:px-0.5"
+      className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:gap-0.5 max-md:px-0.5"
       onClick={() => onToggle(label)}
     >
       <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground" />

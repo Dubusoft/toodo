@@ -1,11 +1,12 @@
-import { useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Folder, Plus, X } from "lucide-react";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Folder, FolderOpen, Plus, X } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AddMachineDialog } from "@/components/add-machine";
 import { Button, IconButton } from "@/components/button";
 import { MachineSelector, MachineTree, WorkingCount } from "@/components/machine-tree";
+import { useServerDown } from "@/components/task-common";
 import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
@@ -14,7 +15,7 @@ import { useNarrow } from "@/lib/narrow";
 import { useCreateWorkspace, useDeleteWorkspace, useWorkspaces } from "@/lib/queries";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { cn } from "@/lib/utils";
-import { reachability, subscribeReachability, unreachableCause } from "@/web/connection";
+import { unreachableCause } from "@/web/connection";
 
 export const inputClass =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none max-md:h-11 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -37,8 +38,7 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }:
   const copy = m.app.workspace;
   const t = m.app.machines;
   const workspaces = useWorkspaces();
-  const reach = useSyncExternalStore(subscribeReachability, reachability);
-  const serverDown = reach === "unreachable" || reach === "retrying";
+  const serverDown = useServerDown();
   // The machine a new workspace is being added on (`null`: on none), while one is.
   const [adding, setAdding] = useState<{ machine: string | null } | null>(null);
   // The new workspace dialog gives the focus back to the button that opened it.
@@ -72,14 +72,7 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }:
       {workspaces.isPending && !serverDown && (
         <p className="text-sm text-muted-foreground">{copy.loading}</p>
       )}
-      {(workspaces.isError || (workspaces.isPending && serverDown)) && (
-        <div role="alert" className="flex flex-col items-start gap-2 text-sm text-destructive">
-          <p className="break-words-keep">
-            {copy.loadFailed(workspaces.error ? errorMessage(workspaces.error, m) : unreachableCause(m) || copy.noReply)}
-          </p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void workspaces.refetch()} />
-        </div>
-      )}
+      <WorkspaceLoadError />
       {workspaces.data?.length === 0 && adding === null && (
         <p className="text-sm text-muted-foreground">{copy.empty}</p>
       )}
@@ -120,6 +113,34 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }:
   );
 }
 
+/**
+ * Why the workspaces did not load, with a button to retry: a failed load, or a first load the
+ * server does not answer; nothing otherwise. It follows the workspaces query itself, so it shows
+ * the same wherever it is placed.
+ */
+export function WorkspaceLoadError() {
+  const m = useMessages();
+  const copy = m.app.workspace;
+  const workspaces = useWorkspaces();
+  const serverDown = useServerDown();
+  if (!(workspaces.isError || (workspaces.isPending && serverDown))) return null;
+  return (
+    <div role="alert" className="flex flex-col items-start gap-2">
+      {/* Coloured and sized on the <p>: the Astryx reset gives every <p> the body text's, over what it would inherit. */}
+      <p className="break-words-keep text-sm text-destructive">
+        {copy.loadFailed(workspaces.error ? errorMessage(workspaces.error, m) : unreachableCause(m) || copy.noReply)}
+      </p>
+      <Button
+        size="sm"
+        variant="secondary"
+        className="max-md:min-h-11"
+        label={m.app.retryNow}
+        onClick={() => void workspaces.refetch()}
+      />
+    </div>
+  );
+}
+
 type WorkspaceItemProps = {
   workspace: Workspace;
   selected: boolean;
@@ -132,13 +153,15 @@ type WorkspaceItemProps = {
 
 /**
  * A workspace in the list, with a folder icon and the count of its working lanes, so it reads
- * apart from the smaller lane rows under it; removing it asks for confirmation first.
+ * apart from the smaller lane rows under it. The selected one is tinted, with its folder open in
+ * the primary colour, so it reads apart from a hovered row; removing it asks for confirmation first.
  */
 function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const deleteWorkspace = useDeleteWorkspace();
   const [confirming, setConfirming] = useState(false);
+  const Icon = selected ? FolderOpen : Folder;
 
   return (
     <li className="flex flex-col gap-1">
@@ -152,9 +175,9 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
           type="button"
           aria-current={selected ? "true" : undefined}
           onClick={() => onSelect(workspace.id)}
-          className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left max-md:min-h-11 max-md:items-center"
+          className="flex min-w-0 flex-1 items-start gap-2 rounded-lg px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:items-center"
         >
-          <Folder
+          <Icon
             aria-hidden
             className={cn("mt-0.5 size-4 shrink-0 max-md:mt-0", selected ? "text-sidebar-primary" : "text-muted-foreground")}
           />
