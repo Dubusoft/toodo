@@ -18,7 +18,12 @@ home=$(mktemp -d)
 log=$home/serve.log
 pid=
 cleanup() {
-  [ -n "$pid" ] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null
+  # Stopping our own child must not change the script's exit status: `wait` returns the child's
+  # signal status (143), which errexit would turn into the script's.
+  if [ -n "$pid" ]; then
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  fi
   rm -rf "$home"
 }
 trap cleanup EXIT
