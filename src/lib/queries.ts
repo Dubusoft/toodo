@@ -1043,14 +1043,15 @@ const NO_LANE: Record<ManualLaneStartNoLane["code"], (m: Messages) => string> = 
  * Starts a planned task from the web app: the server opens a lane for it whose agent waits for the owner, then puts
  * the task in progress in that lane (`startManualLane`). When no machine has room (`held`), the lane's start could not
  * be confirmed, or no lane can open at all (the server runs no supervisor, or the workspace names no repository or
- * machine), the task stays as it was and the start fails with that. A `paused` task resumes where it was worked on and
- * never opens a lane.
+ * machine), the task stays as it was and the start fails with that. A paused (started once, then paused or reopened)
+ * manual task resumes the same way, reusing its still-open lane; only a paused task that carries an autopilot lane
+ * (`resumeInPlace`) resumes directly, its lane picking the work up again.
  */
 export function useStartTask() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, paused }: { id: TaskId; paused: boolean }): Promise<Task> => {
-      if (paused) return unwrap(commands.startTask(id, null, null));
+    mutationFn: async ({ id, resumeInPlace }: { id: TaskId; resumeInPlace: boolean }): Promise<Task> => {
+      if (resumeInPlace) return unwrap(commands.startTask(id, null, null));
       const requestId = unansweredStarts.get(id) ?? randomId();
       unansweredStarts.set(id, requestId);
       const reply = await startManualLane(id, requestId).catch((error: unknown) => {

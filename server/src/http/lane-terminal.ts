@@ -1,6 +1,6 @@
 // Manual lanes from the web app: `POST /api/tasks/:id/manual-start` opens a lane whose agent waits for the owner and
-// starts the task in it, and the owner-only web terminal of such a lane: `POST /api/lanes/:key/terminal` reserves the
-// lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
+// starts the task in it (a planned task, never started or paused, unless an autopilot lane's ref is on it), and the
+// owner-only web terminal of such a lane: `POST /api/lanes/:key/terminal` reserves the lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
 // streams the terminal's output as server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input,
 // resizes, credits rendered output, or closes. `POST /api/lanes/:key/terminal/watch` reserves a watch-only viewer of
 // any open lane's hc terminal instead (autopilot or manual): its ticket opens the same stream, which then carries the
@@ -39,10 +39,8 @@ import {
   type ManualLaneStartReply,
 } from "../../../src/lib/api.ts";
 import { commandError } from "../commands/errors.ts";
-import { startTask } from "../commands/tasks.ts";
-import { task as taskView } from "../commands/types.ts";
+import { mergeRefs, task as taskView } from "../commands/types.ts";
 import { isExpiredAt } from "../domain/device.ts";
-import { milestones } from "../domain/timeline.ts";
 import { type Task, taskId, workspaceId, type WorkspaceId } from "../domain/model.ts";
 import { listDevices } from "../storage/devices.ts";
 import { requireTask } from "../storage/task-query.ts";
@@ -330,8 +328,9 @@ export class LaneRoutes {
   /** Why `found` cannot be started by a manual start now, or `null` when it can. */
   #startable(found: Task, workspace: WorkspaceId, machine?: string | null): string | null {
     if (found.status !== "planned") return `task ${found.id} is ${found.status}, not planned`;
-    // A paused task resumes where it was worked on; only a task never started opens a manual lane.
-    if (milestones(found.timeline).startedAt !== null) return `task ${found.id} is paused; resume it instead`;
+    // A paused task resumes through a manual lane too, unless an autopilot lane (a `lane:` ref no manual key matches) resumes it.
+    const autopilot = found.refs.find((ref) => ref.startsWith("lane:") && keyTask(ref.slice("lane:".length)) === null);
+    if (autopilot !== undefined) return `task ${found.id} is paused in lane ${autopilot.slice("lane:".length)}; resume it instead`;
     if (found.workspaceId !== workspace) return `task ${found.id} moved to another workspace`;
     const space = this.#services.storage.getWorkspace(found.workspaceId);
     if (space === null || space.archivedAt !== null) return `the workspace of task ${found.id} is archived`;
@@ -350,12 +349,14 @@ export class LaneRoutes {
   ): Promise<Response> {
     const { storage } = this.#services;
     const reason = `Started from the web app in lane ${laneKey}`;
-    let started: ReturnType<typeof startTask> | null = null;
+    let started: ReturnType<typeof taskView> | null = null;
     try {
       started = storage.transaction(() => {
         const found = requireTask(storage.db, taskId(id));
         if (this.#startable(found, workspace, machine) !== null) return null;
-        return startTask(storage, id, reason, [`lane:${laneKey}`]);
+        // Keep the task's own refs, and swap the lane an earlier manual start left on it for this one.
+        const earlier = found.refs.filter((ref) => ref.startsWith("lane:"));
+        return taskView(storage.startTask(found.id, reason, mergeRefs(found.refs, [`lane:${laneKey}`], earlier)));
       }, "immediate");
     } catch {
       started = null;
