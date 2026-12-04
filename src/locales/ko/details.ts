@@ -159,6 +159,7 @@ export const details: Partial<Messages["details"]> = {
   lane: {
     label: (key) => `레인 ${key}`,
     close: "레인 닫기",
+    show: "레인 상세 보기",
     taskTab: "태스크",
     laneTab: "레인",
     machine: "머신",

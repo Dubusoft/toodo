@@ -336,7 +336,8 @@ export function LoneLane({ laneKey }: { laneKey: string }) {
  * From `lg` up the lane floats as a panel of its own over the window, filling the room between the
  * navigation sidebar and the details sheet, with the details' top and bottom insets: it takes the
  * details' place in the sticky-note layering (`src/index.css`), so a pointer press or the focus in
- * it brings both above the chat. Its close button hides it until the task's details open again.
+ * it brings both above the chat. Its close button hides it, and a "Show lane details" button above
+ * the task in the details brings it back.
  * Below `lg`, where the room left of the details is too narrow for a lane's screen, the details get
  * a Task tab and a Lane tab instead. They open on the Task tab, and the task stays mounted behind
  * the Lane tab, so an edit in progress survives a look at the lane.
@@ -390,6 +391,11 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   }
   return (
     <>
+      {dismissed && (
+        <li className="flex justify-end px-4 pt-2">
+          <Button size="sm" variant="secondary" icon={<SquareTerminal />} label={t.show} onClick={() => setDismissed(false)} />
+        </li>
+      )}
       {children}
       {!dismissed &&
         createPortal(
