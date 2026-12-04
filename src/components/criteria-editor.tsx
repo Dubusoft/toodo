@@ -124,6 +124,7 @@ export function CriteriaEditor({
                       <TextInput
                         size="sm"
                         controlClassName="font-mono"
+                        inputMode="url"
                         label={m.details.criteria.target(n, taskId)}
                         isLabelHidden
                         status={problem === null ? undefined : { type: "error", message: problem }}
