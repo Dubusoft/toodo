@@ -151,7 +151,6 @@ describe("App: task status and completion", () => {
 
   it.each([
     ["the server runs no supervisor", 503, "no-supervisor", "Dori, the lane supervisor, is not running on this server"],
-    ["the workspace names no repository or machine", 422, "no-lane-target", "Set both in the workspace settings"],
   ])("starts nothing when %s, and says what to fix", async (_, status, code, fix) => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });

@@ -1037,7 +1037,6 @@ const unansweredStarts = new Map<TaskId, string>();
 /** What the owner is told to fix when a manual start can open no lane at all (`ManualLaneStartNoLane`). */
 const NO_LANE: Record<ManualLaneStartNoLane["code"], (m: Messages) => string> = {
   "no-supervisor": (m) => m.tasks.startNoSupervisor,
-  "no-lane-target": (m) => m.tasks.startNoLaneTarget,
 };
 
 /**

@@ -192,6 +192,17 @@ describe("manual start", () => {
     expect((await (await start(null)).fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } })).status).toBe(503);
   });
 
+  test("stages and starts a task whose workspace names no repository and no machine", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const task = await plannedTask(server.base, { repository: null, machine: null });
+
+    const response = await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ outcome: "started", laneKey: manualLaneKey(task, REQUEST) });
+    expect(lanes.staged).toEqual([task]);
+  });
+
   test("tells the web app when no lane can open, and never opens one for a paused task", async () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
@@ -202,13 +213,6 @@ describe("manual start", () => {
     const unchanged = async (task: number) =>
       expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "planned", refs: [] });
 
-    const noRepository = await plannedTask(server.base, { repository: null, machine: "local" });
-    const noMachine = await plannedTask(server.base, { repository: "Dubusoft/toodo", machine: null });
-    expect(await noLane(noRepository)).toEqual({ status: 422, code: "no-lane-target" });
-    expect(await noLane(noMachine)).toEqual({ status: 422, code: "no-lane-target" });
-    await unchanged(noRepository);
-    await unchanged(noMachine);
-    expect(lanes.staged).toEqual([]);
     const task = await plannedTask(server.base);
     expect(await (await start(null)).fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } }).then((r) => r.json())).toMatchObject({ code: "no-supervisor" });
     await unchanged(task);
