@@ -602,12 +602,22 @@ async fn start_if_down(app: &AppHandle) {
     }
 }
 
+/// Runs `toodo init`, preserving process management for an installed process-managed server.
 fn run_init(toodo: &Path) -> Result<(), ServerError> {
     let out = command(toodo)
-        .arg("init")
+        .args(init_args(installed_service()))
         .output()
         .map_err(|err| io_error(format!("could not run {} init", toodo.display()), err))?;
     check(out, "toodo init")
+}
+
+/// The `toodo init` arguments: `--no-service` keeps a process-managed install that way, as `toodo update` does.
+fn init_args(service: Option<Service>) -> Vec<&'static str> {
+    if service == Some(Service::Process) {
+        vec!["init", "--no-service"]
+    } else {
+        vec!["init"]
+    }
 }
 
 /// `toodo uninstall` of the installed server, without --purge: the data stays.
@@ -879,6 +889,13 @@ mod tests {
 
     use super::archive::testing::{Entry, write_tar_gz};
     use super::*;
+
+    #[test]
+    fn init_args_preserve_process_management() {
+        assert_eq!(init_args(Some(Service::Process)), ["init", "--no-service"]);
+        assert_eq!(init_args(None), ["init"]);
+        assert_eq!(init_args(Some(Service::Launchd)), ["init"]);
+    }
 
     /// A release archive whose bin/toodo is a shell script reporting `version`.
     fn fake_release(dir: &Path, name: &str, version: &str) -> PathBuf {

@@ -115,12 +115,48 @@ fn setup_deep_links(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn open_deep_links(app: &AppHandle, urls: Vec<Url>) {
-    let urls: Vec<String> = urls.into_iter().map(String::from).collect();
     for url in &urls {
-        log::info!("deep link: {url}");
+        log::info!("deep link: {}", deep_link_log_message(url));
     }
+    let urls: Vec<String> = urls.into_iter().map(String::from).collect();
     if let Err(err) = app.emit(DEEP_LINK_EVENT, &urls) {
         log::warn!("could not send deep links to the web app: {err}");
     }
     show_main_window(app);
+}
+
+/// The deep link as logged: without its fragment, which can carry a one-time toodo.dev sign-in grant.
+fn deep_link_log_message(url: &Url) -> String {
+    let mut url_without_fragment = url.clone();
+    let had_fragment = url_without_fragment.fragment().is_some();
+    url_without_fragment.set_fragment(None);
+
+    if had_fragment {
+        format!("{url_without_fragment} (fragment omitted)")
+    } else {
+        url_without_fragment.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deep_link_log_message;
+    use tauri::Url;
+
+    #[test]
+    fn deep_link_log_message_omits_fragment() {
+        let url = Url::parse("toodo://open#host=example&grant=secret").unwrap();
+
+        let message = deep_link_log_message(&url);
+
+        assert!(!message.contains("grant"));
+        assert!(message.contains("(fragment omitted)"));
+    }
+
+    #[test]
+    fn deep_link_log_message_keeps_url_without_fragment_unchanged() {
+        let url = Url::parse("toodo://open?host=example").unwrap();
+
+        assert_eq!(deep_link_log_message(&url), url.to_string());
+    }
 }
