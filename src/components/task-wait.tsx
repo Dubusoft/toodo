@@ -64,7 +64,7 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
     <form
       onSubmit={submit}
       aria-label={m.details.wait.form(task.id)}
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-1 max-md:gap-2"
       onKeyDown={(event) => event.key === "Escape" && !waitTask.isPending && onDone()}
     >
       <p className="text-xs text-muted-foreground">
@@ -78,7 +78,8 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
         {/* Native: Astryx DateInput picks a date only, and this needs a date and a time. */}
         <input
           type="datetime-local"
-          className={cn(inputClass, "w-auto")}
+          // Transparent like the reason field beside it, rather than the page colour inside the card.
+          className={cn(inputClass, "w-auto bg-transparent")}
           aria-label={m.details.wait.until(task.id)}
           value={until}
           onChange={(e) => setUntil(e.target.value)}
@@ -87,6 +88,8 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
         />
         <TextInput
           containerClassName="min-w-0 flex-1 basis-48"
+          // As tall as the date field on a phone.
+          controlClassName="max-md:min-h-11"
           label={m.details.wait.reason(task.id)}
           isLabelHidden
           placeholder={m.details.wait.reasonHint}
@@ -94,7 +97,7 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
           onChange={setReason}
         />
       </div>
-      <div className="flex gap-1">
+      <div className="flex gap-1 max-md:gap-2">
         <Button
           changesData
           type="submit"

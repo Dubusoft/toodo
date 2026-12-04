@@ -25,6 +25,7 @@ import {
 } from "@/lib/task-filter";
 import { toneChip, toneFill, toneOutline, type Tone } from "@/lib/status-styles";
 import { singleKeyShortcut } from "@/lib/shortcuts";
+import { useNarrow } from "@/lib/narrow";
 import { cn } from "@/lib/utils";
 import {
   taskTypeOptions,
@@ -159,6 +160,7 @@ export function TaskList({
   const allTasks = useTasks([shownTask?.id, detailId, taskNumber(chosenFilter?.query ?? "")]);
   // On a phone the filters fold behind a button so the view gets most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const narrow = useNarrow();
   // Done tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const [doneShown, setDoneShown] = useState<boolean | null>(null);
   const context = taskContext(allTasks.data, workspaces.data, m);
@@ -341,7 +343,8 @@ export function TaskList({
       )}
       {allTasks.data && tasks && filtered && tasks.length > 0 && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* From md up the view switcher lines up with the first row of filters, not the middle of both. */}
+          <div className="flex flex-wrap items-center gap-2 md:items-start">
             {workspace === null && (
               <ToggleButtonGroup
                 label={m.tasks.taskView}
@@ -392,6 +395,12 @@ export function TaskList({
               icon={<Search />}
               title={m.tasks.noMatches}
               hint={m.tasks.noMatchesHint}
+              // On a phone the folded filters hide their own Clear button; wider, the filter bar shows it.
+              action={
+                narrow ? (
+                  <Button size="sm" variant="secondary" label={m.tasks.clearFilters} icon={<X />} onClick={() => setTaskFilter(emptyTaskFilter)} />
+                ) : undefined
+              }
             />
           ) : !showTimeline ? (
             <>
@@ -401,8 +410,9 @@ export function TaskList({
                 <PlanView tasks={timelineTasks} onShowTask={setDetailId} />
               </>
             ) : (
-            // The bottom padding lets the last row scroll clear of the floating chat button.
-            <div role="region" aria-label={m.tasks.region} className="flex flex-col gap-4 pb-14">
+            // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
+            // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            <div role="region" aria-label={m.tasks.region} className="flex flex-col gap-4 pb-14 max-md:mt-2">
               {numbered && (
                 <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">
                   <h3 className="text-sm font-medium text-muted-foreground">
@@ -602,7 +612,12 @@ function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (fi
         value={filter.query}
         onChange={(query) => onChange({ ...filter, query })}
       />
-      <div role="group" aria-label={m.tasks.statusFilter} className="flex flex-wrap gap-1 max-md:col-span-2 max-md:gap-2">
+      {/* From md up the status chips take a row of their own, so the bar wraps the same way in every language. */}
+      <div
+        role="group"
+        aria-label={m.tasks.statusFilter}
+        className="flex flex-wrap gap-1 max-md:col-span-2 max-md:gap-2 md:order-last md:basis-full md:justify-end"
+      >
         {shownStatuses.map((status) => (
           // Not selected: a dot in the hue of the status chip. Selected: a check.
           <ToggleButton
@@ -750,7 +765,7 @@ export function EmptyState({
         {icon ?? <Inbox />}
       </span>
       <p className="text-sm font-medium break-words-keep">{title}</p>
-      {hint && <p className="max-w-sm text-xs text-muted-foreground break-words-keep">{hint}</p>}
+      {hint && <p className="max-w-sm text-xs text-balance text-muted-foreground break-words-keep">{hint}</p>}
       {action && <div className="mt-2">{action}</div>}
     </div>
   );

@@ -298,9 +298,9 @@ export const details: Partial<Messages["details"]> = {
     reasonHint: "대기 사유 (선택 사항)",
     submit: "대기",
     change: "대기 변경",
-    planned: (id: number) => `#${id}는 지정한 시각까지 대기하며 계획 상태를 유지합니다.`,
-    paused: (id: number, status: string) => `#${id}는 지정한 시각까지 일시 중지된 뒤 ${status} 상태로 자동 전환됩니다.`,
-    reschedule: (id: number, status: string) => `대기 종료 시각을 변경합니다. 이후 #${id}는 ${status} 상태로 돌아갑니다.`,
+    planned: (id: number) => `#${id} 태스크는 지정한 시각까지 대기하며 계획 상태를 유지합니다.`,
+    paused: (id: number, status: string) => `#${id} 태스크는 지정한 시각까지 일시 중지된 뒤 ${status} 상태로 자동 전환됩니다.`,
+    reschedule: (id: number, status: string) => `대기 종료 시각을 변경합니다. 이후 #${id} 태스크는 ${status} 상태로 돌아갑니다.`,
     waitingUntil: (until: string, status: string) => `${until}까지 대기한 뒤 ‘${status}’ 상태로 복귀`,
   },
   flow: {
