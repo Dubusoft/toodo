@@ -35,10 +35,14 @@ const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((m
 /** The live terminal's height: the share of the window a lane's recent screen may take (`terminal-screen.tsx`). */
 const LIVE_TERMINAL_HEIGHT = "60dvh";
 
+/**
+ * The room a live terminal fits itself to: `LIVE_TERMINAL_HEIGHT` high, or in a lane's full view, where the lane's
+ * column reaches the view's foot, as high as the room left there, never lower.
+ */
 function LiveTerminalBox({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <div
-      className={cn("overflow-hidden rounded-md px-2 py-1.5", className)}
+      className={cn("shrink-0 grow overflow-hidden rounded-md px-2 py-1.5", className)}
       style={{ backgroundColor: TERMINAL_BACKGROUND, height: LIVE_TERMINAL_HEIGHT }}
     >
       {children}
@@ -181,7 +185,7 @@ function ManualLaneScreen({
   return (
     <>
       {control === null ? (
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 grow flex-col gap-2">
           {children}
           {!ended && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -211,7 +215,7 @@ function ManualLaneScreen({
           {endFailed}
         </div>
       ) : (
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 grow flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <h5 className="text-xs font-medium text-muted-foreground">{t.terminal}</h5>
@@ -259,7 +263,7 @@ function ManualLaneScreen({
 function ScreenSection({ status, children }: { status: ReactNode; children: ReactNode }) {
   const t = useMessages().details.lane;
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 grow flex-col gap-2">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <h5 className="text-xs font-medium text-muted-foreground">{t.screen}</h5>
         {status}
@@ -304,7 +308,7 @@ function LiveLaneScreen({
         )
       }
     >
-      <div className="relative overflow-clip">
+      <div className="relative flex grow flex-col overflow-clip">
         {!live && recent}
         {watch !== "ended" && (
           <LiveTerminalBox className={cn(!live && "invisible absolute inset-x-0 top-0")}>
@@ -410,7 +414,7 @@ export function LaneView({
     </ScreenSection>
   );
   return (
-    <section role="region" aria-label={t.label(lane.key)} className="flex flex-col gap-4 text-sm">
+    <section role="region" aria-label={t.label(lane.key)} className="flex grow flex-col gap-4 text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <h4 className="min-w-0 font-medium wrap-anywhere">{lane.key}</h4>
         <LaneStatusBadge lane={lane} className="shrink-0" />
@@ -447,11 +451,14 @@ export function LaneView({
   );
 }
 
-/** A lane with no task, shown alone: it follows the status with `watch` while it is open. */
+/**
+ * A lane with no task, shown alone: it follows the status with `watch` while it is open. In a full sheet
+ * (`details-sheet.tsx`) it reaches the sheet's foot, and its terminal grows into the room left.
+ */
 export function LoneLane({ laneKey }: { laneKey: string }) {
   const { snapshot, error } = useSupervisorStatus(true);
   return (
-    <li className="p-4">
+    <li className="flex grow flex-col p-4">
       <LaneView laneKey={laneKey} snapshot={snapshot} error={error} />
     </li>
   );
@@ -523,17 +530,19 @@ function LaneStartFailed({ error }: { error: Error }) {
  * working on the task. While no lane for `task` is working, and no Start of it from this app is under way or failed,
  * it is the details alone.
  *
- * From `lg` up the lane floats as a panel of its own over the window, filling the room between the
- * navigation sidebar and the details sheet, with the details' top and bottom insets: it takes the
- * details' place in the sticky-note layering (`src/index.css`), so a pointer press or the focus in
- * it brings both above the chat. Its close button hides it, and a "Show lane details" button above
- * the task in the details brings it back.
+ * From `lg` up the lane is a full view of its own: it fills the window from the navigation sidebar's
+ * edge to the details sheet, top to bottom, covering the list or timeline, and its terminal grows to
+ * the view's foot. While it shows, the details float no more and dock against the window's right
+ * edge at full height (`lane-view-open` in `src/index.css`). It takes the details' place in the
+ * sticky-note layering, so a pointer press or the focus in it brings both above the chat, which
+ * still floats over them. Its close button hides it, leaving the details floating as before, and a
+ * "Show lane details" button above the task in the details brings it back.
  * Below `lg`, where the room left of the details is too narrow for a lane's screen, the details get
  * a Task tab and a Lane tab instead. They open on the Task tab (unless a Start brings the lane into view, below), and the task stays mounted behind
  * the Lane tab, so an edit in progress survives a look at the lane.
  *
  * A Start that opens a manual lane (`useStartTask`) shows in the lane's place at once, whichever row started it: the
- * lane is brought into view once per Start (the panel undismissed, or the Lane tab selected), says it is starting
+ * lane is brought into view once per Start (the view undismissed, or the Lane tab selected), says it is starting
  * until the status lists the lane working (a Resume's lane may still be listed paused), then shows the lane taking
  * control of its terminal, once, as Take control does. A Start that failed says why there instead, and one whose lane
  * closed or finished before it worked says the lane is no longer open. Only a Start this view opens, or one it sees
@@ -541,8 +550,8 @@ function LaneStartFailed({ error }: { error: Error }) {
  * lane area of details opened later.
  *
  * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
- * lane's screen just then. Callers key it by task, so another task opens on the Task tab and shows
- * a closed panel again.
+ * lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
+ * closed for one task shows again for the next.
  */
 export function TaskWithLane({ task, children }: { task: TaskId; children: ReactNode }) {
   const m = useMessages();
@@ -594,7 +603,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
     working !== undefined ? (
-      <div className="flex flex-col gap-4">
+      <div className="flex grow flex-col gap-4">
         {failure}
         <LaneView laneKey={working.key} snapshot={snapshot} error={error} takeControl={takeControl} />
       </div>
@@ -646,13 +655,13 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
         createPortal(
           <aside
             aria-label={laneLabel}
-            data-lane-panel=""
+            data-lane-panel="view"
             onPointerDown={() => bringToFront("details")}
             onFocus={() => bringToFront("details")}
             className={cn(
-              "fixed z-40 flex flex-col overflow-hidden rounded-xl border bg-card shadow-xl max-lg:hidden",
-              // From the sidebar's edge to 1rem short of the details sheet, which sits 1rem from the right.
-              "lg:inset-y-4 lg:left-[calc(var(--sidebar-width)_+_1rem)] lg:right-[calc(var(--details-alone-width,var(--details-width))_+_2rem)]",
+              "fixed z-40 flex flex-col overflow-hidden bg-card max-lg:hidden",
+              // From the sidebar's edge to the details sheet, which docks against the window's right edge beside it.
+              "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width))",
             )}
           >
             <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
@@ -666,7 +675,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
                 onClick={() => setDismissed(true)}
               />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">{lane}</div>
+            {/* A column, so the lane in it reaches the view's foot and its terminal grows into the room left. */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4">{lane}</div>
           </aside>,
           document.body,
         )}

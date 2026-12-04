@@ -522,7 +522,7 @@ export default function App() {
             </ErrorBoundary>
             {loneLane !== null && (
               <Suspense fallback={null}>
-                <TaskDetailsSheet title={m.details.sheet.laneTitle} onClose={() => setLoneLane(null)}>
+                <TaskDetailsSheet title={m.details.sheet.laneTitle} full onClose={() => setLoneLane(null)}>
                   <LoneLane key={loneLane} laneKey={loneLane} />
                 </TaskDetailsSheet>
               </Suspense>

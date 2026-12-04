@@ -152,7 +152,7 @@ describe("TaskWithLane", () => {
     expect(screen.getByText("task 7 details")).toBeVisible();
   });
 
-  it("floats the working lane beside the task, watching the status until it is closed", async () => {
+  it("shows the working lane in a view of its own beside the task, watching the status until it is closed", async () => {
     localStorage.setItem("toodo-server-token", "secret");
     const { paths, watches } = followStatusRecordingPaths();
     render(<Details task={7} />);
@@ -160,6 +160,8 @@ describe("TaskWithLane", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(screen.getByText("task details")).toBeVisible();
     expect(panel.closest("ul")).toBeNull();
+    // The mark the details dock beside (`lane-view-open` in `src/index.css`).
+    expect(panel).toHaveAttribute("data-lane-panel", "view");
     const lane = within(panel).getByRole("region", { name: "Lane ap-7-1" });
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status"));
     expect(within(lane).getByText("Working")).toBeInTheDocument();
