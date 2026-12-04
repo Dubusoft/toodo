@@ -171,15 +171,10 @@
         <p class="caption rise"><a href="https://github.com/Dubusoft/toodo/tree/dev/dori">Read about Dori</a></p>
       </div>
       <div class="dori-col">
-        <figure class="win term rise" style="--delay: 80ms">
-          <div class="win-bar" aria-hidden="true"><span class="dots"><i></i><i></i><i></i></span><span class="win-title">Toodo chat · #1 web-shop</span></div>
-          <ol class="term-lines">
-            <li style="--i: 0"><span class="t-call">you</span><span class="t-note">Add cursor pagination to the orders API and open a PR.</span></li>
-            <li style="--i: 1"><span class="t-call">Dori</span> <span class="t-kind">lane</span><span class="t-note">On it. Opened a lane for task #12 in acme/web-shop; updates go to its thread.</span></li>
-            <li style="--i: 2"><span class="t-call">Dori</span> <span class="t-kind">pr</span><span class="t-note">PR #58 is open and CI is green.</span></li>
-            <li style="--i: 3"><span class="t-call">Dori</span> <span class="t-ok">✓ merged</span><span class="t-note">PR #58 merged, task #12 completed, lane closed.</span></li>
-          </ol>
-        </figure>
+        <div class="card dori-card rise" style="--delay: 80ms">
+          <img class="card-shot" src="/assets/dori-chat.webp" width="515" height="672" loading="lazy" decoding="async" alt="The Toodo chat in #general: asked to add cursor pagination to the orders API in acme/web-shop and open a PR, Dori opens lane orders-pagination for #11, then reports the orders API tests passing, PR #58 open with CI green, and finally PR #58 merged, #11 completed, and the lane closed.">
+          <p class="dori-foot">Dori closed lane <code>orders-pagination</code> only after checking for itself that PR #58 had merged.</p>
+        </div>
         <aside class="card origin rise" style="--delay: 120ms" aria-labelledby="origin-title">
           <h3 id="origin-title">Where the name comes from</h3>
           <p>Toodo's Dori is inspired by <a href="https://sisyphuslabs.ai/">Dori from Sisyphus Labs</a>, and keeps its name. It started from the Dori mode skill Sisyphus Labs published under the MIT License in <a href="https://github.com/sisyphuslabs/dori-superagent">dori-superagent</a>, and has since been rebuilt around the Toodo chat and tasks.</p>
