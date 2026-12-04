@@ -203,7 +203,7 @@ describe("manual start", () => {
     expect(lanes.staged).toEqual([task]);
   });
 
-  test("tells the web app when no lane can open, and never opens one for a paused task", async () => {
+  test("tells the web app when no lane can open, and opens one for a paused task", async () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
     const noLane = async (task: number): Promise<{ status: number; code: string | undefined }> => {
@@ -222,8 +222,35 @@ describe("manual start", () => {
 
     await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: [] });
     await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
-    expect((await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: "resume-attempt" } })).status).toBe(409);
-    expect(lanes.staged).toEqual([task]);
+    lanes.stageReply = async (id, requestId) => ({ outcome: "staged", laneKey: manualLaneKey(id, requestId) });
+    const key = manualLaneKey(task, "resume-attempt");
+    expect(await (await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: "resume-attempt" } })).json()).toMatchObject({ outcome: "started", laneKey: key });
+    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "in_progress", refs: [`lane:${key}`] });
+    expect(lanes.staged).toEqual([task, task]);
+  });
+
+  test("resumes a paused task in a new lane, keeping its other refs and dropping its old manual lane", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const task = await plannedTask(server.base);
+    await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["sticky:9", `lane:wm-${task}-0123456789`] });
+    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+
+    const key = await started(server, task);
+    expect(key).not.toBe(`wm-${task}-0123456789`);
+    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "in_progress", refs: ["sticky:9", `lane:${key}`] });
+  });
+
+  test("leaves a paused task with an autopilot lane to that lane", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const task = await plannedTask(server.base);
+    await server.base.send("POST", "/api/rpc/start_task", WEB, { id: task, reason: null, refs: ["lane:ap-9"] });
+    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+
+    expect((await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } })).status).toBe(409);
+    expect(lanes.staged).toEqual([]);
+    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "planned", refs: ["lane:ap-9"] });
   });
 
   test("discards the staged lane when another start wins the task", async () => {

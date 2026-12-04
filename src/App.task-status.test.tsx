@@ -130,14 +130,34 @@ describe("App: task status and completion", () => {
     expect(starts.map((asked) => asked.requestId)).toEqual([starts[0].requestId, starts[0].requestId]);
   });
 
-  it("resumes a paused task where it was worked on, without opening a lane", async () => {
-    const paused: Task = {
-      ...lanePlanned,
-      milestones: { ...lanePlanned.milestones, startedAt: 1760100000, pausedAt: 1760200000 },
-    };
+  const paused: Task = {
+    ...lanePlanned,
+    milestones: { ...lanePlanned.milestones, startedAt: 1760100000, pausedAt: 1760200000 },
+  };
+
+  it("resumes a paused task without a lane ref through the manual lane start", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [paused] });
-    mocked.startTask.mockResolvedValue({ status: "ok", data: { ...paused, status: "in_progress" } });
+    const starts = answerStarts(startedReply());
+    await renderWorkspace();
+
+    const resume = await screen.findByRole("button", { name: "Resume #1" });
+    await waitFor(() => expect(isDisabled(resume)).toBe(false));
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [{ ...laneStarted, milestones: paused.milestones }] });
+    fireEvent.click(resume);
+
+    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
+    expect(starts).toEqual([
+      { path: "/api/tasks/1/manual-start", authorization: "Bearer secret", requestId: expect.stringMatching(MANUAL_START_REQUEST_ID) },
+    ]);
+    expect(mocked.startTask).not.toHaveBeenCalled();
+  });
+
+  it("resumes a paused task of an autopilot lane directly, without opening a lane", async () => {
+    const autopilot: Task = { ...paused, refs: ["lane:ap-1"] };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [autopilot] });
+    mocked.startTask.mockResolvedValue({ status: "ok", data: { ...autopilot, status: "in_progress" } });
     const starts = answerStarts();
     await renderWorkspace();
 

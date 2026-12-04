@@ -27,6 +27,15 @@ export function laneOf(task: Task): string | null {
   return ref === undefined ? null : ref.slice("lane:".length);
 }
 
+/** The key of a lane the web app opened for a manual start (`startManualLane`), as opposed to an autopilot lane. */
+const MANUAL_LANE_KEY = /^wm-\d{1,15}-[0-9a-f]{10}$/;
+
+/** Whether `task` carries the ref of an autopilot (non-manual) lane, which resumes the task by itself when paused. */
+export function hasAutopilotLane(task: Task): boolean {
+  const lane = laneOf(task);
+  return lane !== null && !MANUAL_LANE_KEY.test(lane);
+}
+
 /**
  * Seconds after a lane's task moved to review that the supervisor may take to merge its PR before
  * it counts as stalled: Dori waits up to 60 minutes for the merge (mergeWaitMaxMin), plus 15

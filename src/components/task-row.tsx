@@ -30,6 +30,7 @@ import {
   waitingPrerequisites,
 } from "@/lib/task-graph";
 import { openBlocker } from "@/lib/attention";
+import { hasAutopilotLane } from "@/lib/task-chats";
 import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
 import type { MissingPlanField } from "@/lib/plan";
@@ -158,7 +159,7 @@ export function TaskRow({
               ? m.tasks.startNotAdopted
               : m.tasks.startBlocked,
           disabled: !startable || startTask.isPending,
-          onSelect: () => startTask.mutate({ id: task.id, paused }),
+          onSelect: () => startTask.mutate({ id: task.id, resumeInPlace: paused && hasAutopilotLane(task) }),
         }
       : null;
   const complete: Action | null =
