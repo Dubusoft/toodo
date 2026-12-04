@@ -43,7 +43,7 @@ export function TaskThreads({ task }: { task: Task }) {
                 <span className="shrink-0 text-muted-foreground">{`#${channelName(thread.channelId)}`}</span>
                 <ThreadStatusBadge status={thread.status} />
                 {thread.unread > 0 && (
-                  <span className="shrink-0 font-medium text-destructive">{m.details.threads.unread(thread.unread)}</span>
+                  <span className="shrink-0 font-medium text-primary">{m.details.threads.unread(thread.unread)}</span>
                 )}
                 {open && (
                   <span className="ml-auto flex shrink-0">
