@@ -5,6 +5,7 @@ import { Button, IconButton } from "@/components/button";
 import { downloadLogged, formatSize } from "@/components/chat-panel";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { DetailField } from "@/components/task-common";
+import { escapeCloses } from "@/components/workspace-list";
 import type { ChatAttachment, ChatAttachmentId, Task } from "@/lib/bindings";
 import { useAttachToTask, useRemoveTaskAttachment, useTaskAttachments } from "@/lib/queries";
 import { apiRequest } from "@/web/session";
@@ -57,8 +58,17 @@ export function TaskAttachments({ task }: { task: Task }) {
   const picker = useRef<HTMLInputElement>(null);
   const [removing, setRemoving] = useState<ChatAttachmentId | null>(null);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
+  // The file whose remove button takes the focus back once its confirm closes without removing.
+  const [refocus, setRefocus] = useState<ChatAttachmentId | null>(null);
   const list = files.data ?? [];
-  const failure = attach.error ?? remove.error;
+  const failure = files.error ?? attach.error ?? remove.error;
+  // Shown once its files are known, rather than first as an empty section.
+  if (files.isPending) return null;
+
+  function keep(id: ChatAttachmentId) {
+    setRemoving(null);
+    setRefocus(id);
+  }
 
   return (
     <DetailField label={m.details.attachments.count(list.length)}>
@@ -80,34 +90,48 @@ export function TaskAttachments({ task }: { task: Task }) {
             <li key={file.id} className="flex min-w-0 items-center gap-1.5">
               <button
                 type="button"
-                className="flex min-w-0 items-center gap-1.5 text-left text-sm hover:underline"
+                title={file.name}
+                className="flex min-w-0 items-center gap-1.5 rounded-sm text-left text-sm hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 onClick={() => (isMarkdown(file) ? setViewing(file) : open(file))}
               >
                 <Paperclip aria-hidden className="size-3.5 shrink-0" />
-                <span className="min-w-0 truncate">{file.name}</span>
+                <span className="break-words-keep line-clamp-2 min-w-0">{file.name}</span>
               </button>
-              <span className="shrink-0 text-muted-foreground">{formatSize(file.size)}</span>
-              <span className="ml-auto flex shrink-0 items-center gap-1">
+              <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{formatSize(file.size)}</span>
+              <span
+                role={removing === file.id ? "group" : undefined}
+                aria-label={removing === file.id ? m.details.attachments.removeFile(file.name) : undefined}
+                className="flex shrink-0 items-center gap-1"
+                onKeyDown={removing === file.id ? escapeCloses(() => keep(file.id)) : undefined}
+              >
                 {removing === file.id ? (
                   <>
                     <Button
                       size="sm"
                       variant="destructive"
+                      className="max-md:min-h-11"
                       label={m.details.attachments.remove}
                       changesData
-                      autoFocus
                       onClick={() => {
                         setRemoving(null);
                         remove.mutate(file.id);
                       }}
                     />
-                    <Button size="sm" variant="ghost" label={m.common.cancel} onClick={() => setRemoving(null)} />
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="max-md:min-h-11"
+                      label={m.common.cancel}
+                      autoFocus
+                      onClick={() => keep(file.id)}
+                    />
                   </>
                 ) : (
                   <>
                     <IconButton
                       variant="ghost"
                       size="sm"
+                      className="max-md:min-h-11 max-md:min-w-11"
                       label={m.details.attachments.download(file.name)}
                       icon={<Download />}
                       onClick={() => downloadLogged(file)}
@@ -115,9 +139,11 @@ export function TaskAttachments({ task }: { task: Task }) {
                     <IconButton
                       variant="ghost"
                       size="sm"
+                      className="max-md:min-h-11 max-md:min-w-11"
                       label={m.details.attachments.removeFile(file.name)}
                       icon={<Trash2 />}
                       changesData
+                      autoFocus={refocus === file.id}
                       onClick={() => setRemoving(file.id)}
                     />
                   </>
@@ -131,6 +157,8 @@ export function TaskAttachments({ task }: { task: Task }) {
         <Button
           size="sm"
           variant="ghost"
+          // Its icon lines up with the file icons above; the ghost button's padding is invisible.
+          className="-ml-3 max-md:min-h-11"
           label={attach.isPending ? m.details.attachments.uploading : m.details.attachments.add}
           icon={<Plus />}
           changesData
@@ -139,7 +167,7 @@ export function TaskAttachments({ task }: { task: Task }) {
         />
       </div>
       {failure && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-xs text-destructive">
           {failure.message}
         </p>
       )}
