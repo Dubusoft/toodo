@@ -18,6 +18,7 @@ import type {
   Guideline,
   GuidelineId,
   GuidelineUpdate,
+  ManualLaneStartReply,
   NewGlobalGuideline,
   NewGuideline,
   NewStickyNote,
@@ -640,9 +641,17 @@ export function demoServer(now: () => Timestamp = () => Math.floor(Date.now() / 
           throw error;
         }
       }
-      // A Start opens no lane in the demo: the app then starts the task by the `start_task` command.
-      if (/^\/api\/tasks\/\d+\/manual-start$/.test(pathname)) {
-        return json(503, { code: "no-supervisor", message: await unavailable() });
+      // The demo has no lanes: its Start puts the task in progress in memory by `start_task`, with no lane ref.
+      const manualStart = /^\/api\/tasks\/(\d+)\/manual-start$/.exec(pathname);
+      if (manualStart !== null) {
+        const id = Number(manualStart[1]);
+        try {
+          const task = commands.get("start_task")!({ id, reason: null, refs: null }) as Task;
+          return json(200, { outcome: "started", task, laneKey: `demo-${id}` } satisfies ManualLaneStartReply);
+        } catch (error) {
+          if (error instanceof Refused) return json(statusOf(error.error), error.error);
+          throw error;
+        }
       }
       return json(404, { kind: "notFound", code: "notFound", message: await unavailable() });
     },

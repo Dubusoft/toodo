@@ -150,12 +150,11 @@ describe("App: task status and completion", () => {
   });
 
   it.each([
-    ["the server runs no supervisor", 503, "no-supervisor"],
-    ["the workspace names no repository or machine", 422, "no-lane-target"],
-  ])("starts a task without a lane when %s, and says so", async (_, status, code) => {
+    ["the server runs no supervisor", 503, "no-supervisor", "Dori, the lane supervisor, is not running on this server"],
+    ["the workspace names no repository or machine", 422, "no-lane-target", "Set both in the workspace settings"],
+  ])("starts nothing when %s, and says what to fix", async (_, status, code, fix) => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
-    mocked.startTask.mockResolvedValue({ status: "ok", data: { ...lanePlanned, status: "in_progress" } });
     const starts = answerStarts(Response.json({ code, message: "Toodo API: no lane can open." }, { status }));
     await renderWorkspace();
 
@@ -163,8 +162,9 @@ describe("App: task status and completion", () => {
     await waitFor(() => expect(isDisabled(start)).toBe(false));
     fireEvent.click(start);
 
-    expect(await within(row("Add login")).findByText(/^Started without a lane/)).toHaveAttribute("role", "status");
-    expect(mocked.startTask).toHaveBeenCalledWith(1, null, null);
+    expect(await within(row("Add login")).findByRole("alert")).toHaveTextContent(fix);
+    expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
+    expect(mocked.startTask).not.toHaveBeenCalled();
     expect(starts).toHaveLength(1);
   });
 

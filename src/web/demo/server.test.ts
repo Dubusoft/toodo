@@ -96,10 +96,16 @@ describe("demoServer", () => {
     expect(await commandsOf(server).listBackups()).toEqual({ status: "error", error });
   });
 
-  it("lets a Start open no lane, so the app starts the task by its command", async () => {
-    const response = await demoServer(() => NOW).fetch("/api/tasks/9/manual-start", { method: "POST", body: "{}" });
-    expect(response.status).toBe(503);
-    expect(await response.json()).toMatchObject({ code: "no-supervisor" });
+  it("starts a task in memory on a Start, with no lane, and refuses one whose prerequisites are not done", async () => {
+    const server = demoServer(() => NOW);
+    const response = await server.fetch("/api/tasks/9/manual-start", { method: "POST", body: "{}" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ outcome: "started", task: { id: 9, status: "in_progress", refs: [] } });
+    expect(await commandsOf(server).getTask(9)).toMatchObject({ status: "ok", data: { status: "in_progress" } });
+
+    const refused = await server.fetch("/api/tasks/4/manual-start", { method: "POST", body: "{}" });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ code: "dependenciesNotDone" });
   });
 
   it("keeps the event stream open with keep-alives until it is aborted", async () => {

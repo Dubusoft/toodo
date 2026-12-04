@@ -199,11 +199,19 @@ describe("manual start", () => {
       const response = await server.fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } });
       return { status: response.status, code: ((await response.json()) as { code: string }).code };
     };
+    const unchanged = async (task: number) =>
+      expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: task })).body).toMatchObject({ status: "planned", refs: [] });
 
-    expect(await noLane(await plannedTask(server.base, { repository: null, machine: "local" }))).toEqual({ status: 422, code: "no-lane-target" });
-    expect(await noLane(await plannedTask(server.base, { repository: "Dubusoft/toodo", machine: null }))).toEqual({ status: 422, code: "no-lane-target" });
+    const noRepository = await plannedTask(server.base, { repository: null, machine: "local" });
+    const noMachine = await plannedTask(server.base, { repository: "Dubusoft/toodo", machine: null });
+    expect(await noLane(noRepository)).toEqual({ status: 422, code: "no-lane-target" });
+    expect(await noLane(noMachine)).toEqual({ status: 422, code: "no-lane-target" });
+    await unchanged(noRepository);
+    await unchanged(noMachine);
+    expect(lanes.staged).toEqual([]);
     const task = await plannedTask(server.base);
     expect(await (await start(null)).fetch(`/api/tasks/${task}/manual-start`, { body: { requestId: REQUEST } }).then((r) => r.json())).toMatchObject({ code: "no-supervisor" });
+    await unchanged(task);
     // A supervisor that does not answer may still have opened a lane: that 503 names no code.
     lanes.stageReply = () => Promise.reject(new Error("the supervisor has not started"));
     expect(await noLane(task)).toEqual({ status: 503, code: undefined });
@@ -260,6 +268,7 @@ describe("lane terminal", () => {
     const remoteStart = await server.fetch(`/api/tasks/${remoteTask}/manual-start`, { token: full.token, remote: true, body: { requestId: REQUEST } });
     expect(remoteStart.status).toBe(200);
     const remoteKey = ((await remoteStart.json()) as { laneKey: string }).laneKey;
+    expect((await server.base.send("POST", "/api/rpc/get_task", WEB, { id: remoteTask })).body).toMatchObject({ status: "in_progress", refs: [`lane:${remoteKey}`] });
     expect((await server.fetch(`/api/lanes/${remoteKey}/terminal`, { token: full.token, remote: true, body: { cols: 80, rows: 24 } })).status).toBe(200);
 
     // A revoked or an expired full device is refused with 401, relayed or not.

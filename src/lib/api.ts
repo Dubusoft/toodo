@@ -913,8 +913,9 @@ export type ManualLaneStartRequest = {
  *  Why `POST /api/tasks/:id/manual-start` can open no lane at all, though nothing failed: the
  *  JSON body of a `503` when the server runs no Dori supervisor (`no-supervisor`), or of a
  *  `422` when the task's workspace names no repository or no machine to launch in
- *  (`no-lane-target`). The web app then starts the task without a lane. Any other refusal
- *  carries no such code.
+ *  (`no-lane-target`). The task stays as it was; the web app shows the owner what to fix
+ *  (run Dori, or set the workspace's repository and machine). Any other refusal carries no
+ *  such code.
  */
 export type ManualLaneStartNoLane = {
 	code: "no-supervisor" | "no-lane-target",

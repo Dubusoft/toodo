@@ -575,11 +575,6 @@ export function TaskRow({
           {errorMessage(actionError, m)}
         </p>
       )}
-      {!actionError && startTask.data?.withoutLane && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {m.tasks.startedWithoutLane}
-        </p>
-      )}
       {concluding && !editing && (
         <ConcludeForm
           task={task}
