@@ -304,7 +304,7 @@ export function TaskList({
       )}
     >
       <header className="flex flex-col max-md:gap-2">
-        <h2 id="tasks-heading" className="text-xl font-semibold tracking-tight">
+        <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
           {workspace?.name ?? m.tasks.allWorkspaces}
         </h2>
         {workspace ? (

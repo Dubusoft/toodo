@@ -26,7 +26,7 @@ const compactControl = {
  * The rows of every popup menu (DropdownMenu items, its submenus, radio and checkbox rows, and
  * Selector options): 13px text on a 28px row. The Astryx default (14px with 6px padding, 36px
  * with an icon) made the account, More, and selector menus larger than the sidebar beside them.
- * Under a finger the rows keep that 36px (`menuRowTouch`), so they stay as easy to hit.
+ * Under a finger, `menuRowTouch` raises them to a 44px minimum.
  */
 const menuRow = {
   base: {
@@ -37,14 +37,24 @@ const menuRow = {
     paddingBlock: "var(--spacing-1)",
   },
 };
-const menuRowTouch = { base: { minHeight: "2.25rem" } };
+const menuRowTouch = { base: { minHeight: "2.75rem" } };
 
 /**
  * Every radio circle (the menu radio rows, such as the account menu's Language, and RadioList):
  * 16px, in proportion to the 13-14px text beside it. The Astryx default (20px small, 24px medium)
  * drew the circle nearly twice the height of its label. The dot keeps its share of the circle.
+ * An unchecked circle takes the secondary text colour for its edge: the default border is under
+ * the 3:1 a control's boundary needs against the menu.
  */
-const radioIndicator = { base: { width: "1rem", height: "1rem" } };
+const radioIndicator = {
+  base: {
+    width: "1rem",
+    height: "1rem",
+    ':not([data-checked="checked"])': {
+      borderColor: "var(--color-text-secondary)",
+    },
+  },
+};
 
 /**
  * A menu radio row's circle before its label under a finger too, where it is under a mouse and
