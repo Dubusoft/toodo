@@ -268,6 +268,13 @@
   overflow-wrap: anywhere;
 }
 
+/* Tooltips render in a portal, outside any `.break-words-keep`; their Hangul breaks between words too. */
+.astryx-tooltip,
+.astryx-tooltip * {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /*
  * Dependency lines follow the theme instead of React Flow's defaults, which fade into the dark
  * background. `--xy-edge-stroke` is not set by React Flow itself, so its lazily loaded

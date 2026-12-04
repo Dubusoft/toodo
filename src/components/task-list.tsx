@@ -87,7 +87,17 @@ export function TaskDetails({
 }) {
   const m = useMessages();
   return (
-    <Suspense fallback={<p className="text-sm text-muted-foreground">{m.tasks.loadingDetails}</p>}>
+    // While its code loads, the notice stands where the sheet will open, not below a long list.
+    <Suspense
+      fallback={
+        <p
+          role="status"
+          className="fixed z-40 border bg-card p-4 text-sm text-muted-foreground shadow-xl max-md:inset-0 md:top-4 md:right-4 md:w-[min(480px,max(360px,40vw),calc(100vw-32px))] md:rounded-xl"
+        >
+          {m.tasks.loadingDetails}
+        </p>
+      }
+    >
       <TaskDetailsSheet onClose={() => onSelect(null)}>
         <TaskWithLane key={task.id} task={task.id}>
           <TaskRow

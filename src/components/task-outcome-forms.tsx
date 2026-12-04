@@ -13,7 +13,7 @@ import {
   useSetTaskOutcome,
 } from "@/lib/queries";
 import { isNotAdopted } from "@/lib/task-graph";
-import { type TaskContext, taskRef } from "@/components/task-common";
+import { type TaskContext, Markdown, taskRef } from "@/components/task-common";
 
 
 /**
@@ -349,6 +349,13 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
   const [note, setNoteText] = useState("");
   const saved = task.completionNote ?? "";
   const editing = editingNote || adding;
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  // The form opens with the caret after the note, so typing adds to it.
+  useEffect(() => {
+    const element = field.current;
+    if (editing && element) element.setSelectionRange(element.value.length, element.value.length);
+  }, [editing]);
 
   function close() {
     setEditing(false);
@@ -376,13 +383,14 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
   if (!editing) {
     return task.completionNote === null ? null : (
       <div className="flex items-start gap-1 rounded-md bg-muted/60 px-2 py-1">
-        <StickyNote aria-hidden className="mt-0.5 size-3 shrink-0 text-muted-foreground" />
-        <p aria-label={m.details.outcome.note(task.id)} className="min-w-0 flex-1 whitespace-pre-line break-words-keep text-xs">
-          {task.completionNote}
-        </p>
+        <StickyNote aria-hidden className="mt-1 size-3 shrink-0 text-muted-foreground" />
+        <div aria-label={m.details.outcome.note(task.id)} className="min-w-0 flex-1">
+          <Markdown source={task.completionNote} className="text-foreground" />
+        </div>
         <IconButton
           size="sm"
           variant="ghost"
+          className="-my-0.5"
           label={m.details.outcome.editNote(task.id)}
           tooltip={m.details.outcome.editNoteTooltip}
           icon={<Pencil />}
@@ -403,6 +411,7 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
         label={m.details.outcome.noteField(task.id)}
         isLabelHidden
         placeholder={m.details.outcome.noteHint}
+        ref={field}
         value={note}
         onChange={setNoteText}
         hasAutoFocus
@@ -420,11 +429,19 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
             type="submit"
             size="sm"
             variant="primary"
+            className="max-md:min-h-11"
             label={setNote.isPending ? m.details.actions.saving : m.details.outcome.saveNote}
             // The conclusion of work that was not adopted cannot be cleared.
             isDisabled={setNote.isPending || note.trim() === saved || (isNotAdopted(task) && note.trim() === "")}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.details.actions.discard} onClick={guard.request} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.details.actions.discard}
+            onClick={guard.request}
+          />
         </div>
       )}
       {setNote.isError && (

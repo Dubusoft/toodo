@@ -1,5 +1,5 @@
 import { fill, useI18n, useMessages } from "@/lib/i18n";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Circle, CircleCheck, CircleX } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -50,7 +50,7 @@ export function TaskCriteria({ task, detailed }: { task: Task; detailed: boolean
     return null;
   }
   const list = (
-    <ul aria-label={m.details.criteria.ofTask(task.id)} className="flex flex-col gap-0.5">
+    <ul aria-label={m.details.criteria.ofTask(task.id)} className={cn("flex flex-col", detailed ? "gap-1.5 max-md:gap-3" : "gap-0.5")}>
       {criteria.map((criterion) => (
         <CriterionItem key={criterion.id} task={task} criterion={criterion} detailed={detailed} />
       ))}
@@ -71,6 +71,9 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
   const [writing, setWriting] = useState(false);
   const [evidence, setEvidence] = useState("");
   const checkable = criterion.kind === "manual" && task.status !== "done";
+  // The lines under the criterion start where its text does, after the box and, when it failed, the marker.
+  const indent = checkable && criterion.state === "failed" ? "ml-13" : "ml-6.5";
+  const box = useRef<HTMLInputElement>(null);
   const who = criterion.checkedBy === null ? null : m.details.checkedBy[criterion.checkedBy];
   const when = criterion.checkedAt === null ? "" : ` ${formatWhen(criterion.checkedAt, undefined, locale, m)}`;
   const checkedBy = who === null ? null : m.details.criteria.checkedBy.replace("{who}", who).replace("{when}", when);
@@ -79,6 +82,9 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
   function cancel() {
     setWriting(false);
     setEvidence("");
+    checkCriterion.reset();
+    // The form's buttons go with it; the box keeps the keyboard's place.
+    box.current?.focus();
   }
   const guard = useDiscardGuard(evidence.trim() !== "", cancel, checkCriterion.isPending);
 
@@ -104,14 +110,16 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
   return (
     <li data-criterion-state={criterion.state} className="flex min-w-0 flex-col gap-0.5 text-xs">
       <div
-        className="flex min-w-0 items-center gap-1.5"
+        className={cn("flex min-w-0 gap-1.5", detailed ? "items-start" : "items-center")}
         title={detailed ? undefined : [checkedBy, criterion.evidence, target].filter(Boolean).join("\n") || undefined}
       >
         {checkable ? (
           <>
             <CheckboxInput
+              ref={box}
               size="sm"
-              className="shrink-0"
+              // A hidden label gets no larger touch area from Astryx, so the input gets one on phones.
+              className="shrink-0 max-md:[&_input]:size-11 max-md:[&_input]:min-w-11"
               label={m.details.criteria.check(criterion.id, task.id)}
               isLabelHidden
               value={criterion.state === "met" || writing}
@@ -127,7 +135,8 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
         <span
           className={cn(
             "min-w-0",
-            detailed ? "break-words-keep" : "truncate",
+            // Wrapped text starts level with the 20px box: its first line is centered on it.
+            detailed ? "break-words-keep md:py-0.5" : "truncate",
             criterion.state === "failed" && toneText.danger,
           )}
         >{criterion.text}</span>
@@ -138,9 +147,9 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{criterion.evidence}</span>
         )}
       </div>
-      {detailed && target && <code className="ml-6.5 break-all text-muted-foreground">{target}</code>}
+      {detailed && target && <code className={cn(indent, "break-all text-xs text-muted-foreground")}>{target}</code>}
       {detailed && (criterion.evidence || checkedBy) && (
-        <p className="ml-6.5 whitespace-pre-line break-words-keep text-muted-foreground">
+        <p className={cn(indent, "whitespace-pre-line break-words-keep text-xs text-muted-foreground")}>
           {criterion.evidence}
           {criterion.evidence && checkedBy && " \u00b7 "}
           {who !== null && fill(m.details.criteria.checkedBy, {
@@ -152,12 +161,12 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
       {writing && (
         <form
           onSubmit={save}
-          className="ml-6.5 flex flex-wrap items-center gap-1"
+          className={cn(indent, "flex flex-wrap items-center gap-1 max-md:mt-2.5")}
           onKeyDown={guard.onKeyDown}
         >
           <TextInput
             size="sm"
-            containerClassName="flex-1 basis-48"
+            containerClassName="flex-1 basis-48 max-md:basis-full"
             label={m.details.criteria.evidence(criterion.id)}
             isLabelHidden
             placeholder={m.details.criteria.evidenceHint}
@@ -178,16 +187,24 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
                 type="submit"
                 size="sm"
                 variant="primary"
+                className="max-md:min-h-11"
                 label={checkCriterion.isPending ? m.details.actions.saving : m.common.save}
                 isDisabled={checkCriterion.isPending}
               />
-              <Button type="button" size="sm" variant="ghost" label={m.common.cancel} onClick={guard.request} />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="max-md:min-h-11"
+                label={m.common.cancel}
+                onClick={guard.request}
+              />
             </>
           )}
         </form>
       )}
       {checkCriterion.isError && (
-        <p role="alert" className="ml-6.5 text-destructive">
+        <p role="alert" className={cn(indent, "text-xs text-destructive")}>
           {checkCriterion.error.message}
         </p>
       )}

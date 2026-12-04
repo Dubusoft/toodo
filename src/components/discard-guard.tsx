@@ -68,11 +68,19 @@ export function DiscardConfirm({
         type="button"
         size="sm"
         variant="secondary"
+        className="max-md:min-h-11"
         label={m.app.keepEditing}
         autoFocus
         onClick={(event) => onKeep(event.currentTarget)}
       />
-      <Button type="button" size="sm" variant="destructive" label={m.app.discardChanges} onClick={onDiscard} />
+      <Button
+        type="button"
+        size="sm"
+        variant="destructive"
+        className="max-md:min-h-11"
+        label={m.app.discardChanges}
+        onClick={onDiscard}
+      />
     </div>
   );
 }
