@@ -119,10 +119,11 @@ function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource |
     event.preventDefault();
     make();
   };
+  const remoteOnly = !downloadable && !finding && enrollment === undefined && !issue.isPending;
   return (
     <form aria-label={t.add.methods.paste} className="flex flex-col gap-3" onSubmit={submit}>
-      <p className="text-muted-foreground">{t.add.pasteIntro}</p>
-      <TextInput size="sm" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />
+      {!remoteOnly && <p className="text-muted-foreground">{t.add.pasteIntro}</p>}
+      {!remoteOnly && <TextInput size="sm" label={t.add.label} description={t.add.pasteLabelHelp} hasSpellCheck={false} value={label ?? name} onChange={setLabel} />}
       {(issue.isPending || finding || (wanted !== null && issue.error === null)) && <p role="status" className="text-muted-foreground">{t.add.making}</p>}
       {issue.error && <p role="alert" className="break-words text-destructive">{issue.error.message}</p>}
       {!downloadable && !finding && <p role="status" className="text-muted-foreground">{t.add.remoteNeeded}</p>}

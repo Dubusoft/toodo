@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useI18n, useMessages } from "@/lib/i18n";
+import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
 import { RemoteAccessPanel } from "@/components/remote-access-panel";
@@ -7,11 +7,11 @@ import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
 
-function DeviceRow({ device }: { device: Device }) {
+function DeviceRow({ device, canRevoke }: { device: Device; canRevoke: boolean }) {
   const { locale, m } = useI18n();
   const t = m.settings.devicesPanel;
   const time = (at: number, label: (relative: string) => string) => (
-    <time dateTime={new Date(at * 1000).toISOString()} title={formatFull(at, locale)}>{label(formatWhen(at, undefined, locale, m))}</time>
+    <time className="whitespace-nowrap" dateTime={new Date(at * 1000).toISOString()} title={formatFull(at, locale)}>{label(formatWhen(at, undefined, locale, m))}</time>
   );
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -23,12 +23,10 @@ function DeviceRow({ device }: { device: Device }) {
 
   return (
     <li aria-label={t.device(device.label)} data-revoked={revoked} className="flex flex-col gap-0.5">
-      <span className="flex items-baseline gap-1.5">
-        <span className={revoked ? "min-w-0 break-words text-muted-foreground line-through" : "min-w-0 break-words font-medium"}>
-          {device.label}
-        </span>
-        {device.current && <span className="shrink-0 text-muted-foreground">{t.current}</span>}
-        {device.scope === "read" && <span className="shrink-0 text-muted-foreground">{t.readOnly}</span>}
+      <span className="min-w-0 break-words">
+        <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{device.label}</span>
+        {device.current && <span className="ml-1.5 whitespace-nowrap text-muted-foreground">{t.current}</span>}
+        {device.scope === "read" && <span className="ml-1.5 whitespace-nowrap text-muted-foreground">{t.readOnly}</span>}
       </span>
       <span className="text-muted-foreground">
         {device.revokedAt !== null ? (
@@ -46,6 +44,7 @@ function DeviceRow({ device }: { device: Device }) {
         )}
       </span>
       {!revoked &&
+        (device.current || canRevoke) &&
         (confirming ? (
           <div
             role="alertdialog"
@@ -120,9 +119,10 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
         {t.intro}
       </p>
       {devices.error && (
-        <p role="alert" className="break-words text-destructive">
-          {devices.error.message}
-        </p>
+        <div role="alert" className="flex flex-col items-start gap-2">
+          <p className="break-words text-destructive">{devices.error.message}</p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void devices.refetch()} />
+        </div>
       )}
       {current && (
         <div role="group" aria-label={t.thisBrowser} className="flex flex-col gap-1 rounded-md bg-muted px-2 py-1.5">
@@ -130,16 +130,27 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
             <span className="text-muted-foreground">{t.thisBrowserPrefix}</span>
             <span className="font-medium break-words">{current.label}</span>
           </p>
+          {current.scope === "read" && <p className="text-muted-foreground">{t.readOnlyNote}</p>}
         </div>
       )}
+      {devices.isPending && (
+        <p role="status" className="text-muted-foreground">
+          {t.loading}
+        </p>
+      )}
+      {devices.data?.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
       {devices.data && <p className="text-muted-foreground">{t.signInOther}</p>}
       {password.data !== undefined && (
-        <p className="text-muted-foreground">{password.data.enabled ? t.passwordOn : t.passwordOff}</p>
+        <p className="text-muted-foreground">
+          {fill(password.data.enabled ? t.passwordOn : t.passwordOff, {
+            command: <code className="whitespace-nowrap font-mono">toodo password</code>,
+          })}
+        </p>
       )}
       {devices.data && (
         <ul aria-label={t.list} className="flex flex-col gap-2">
           {devices.data.map((device) => (
-            <DeviceRow key={device.id} device={device} />
+            <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} />
           ))}
         </ul>
       )}

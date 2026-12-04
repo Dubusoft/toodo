@@ -207,6 +207,7 @@ export const app = {
     newWorkspace: "New workspace",
     adding: "Adding...",
     name: "Name",
+    nameRequired: "Enter a name.",
     description: "Description",
     descriptionHint: "Optional, Markdown.",
     repository: "Repository",
@@ -274,6 +275,8 @@ export const app = {
     nameLabel: "Name",
     nameHint: (label: string) =>
       `Shown here and by Dori, which also takes it for the machine. Its ID stays ${label}, so its lanes and workspaces are unaffected. Leave it empty to show the default name.`,
+    nameTooLong: (limit: number) => `Use at most ${limit} characters.`,
+    loadFailed: (message: string) => `Couldn't load the machines: ${message}`,
     renaming: "Saving...",
     remove: "Remove machine",
     removeName: (name: string) => `Remove machine ${name}`,

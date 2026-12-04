@@ -96,7 +96,7 @@ describe("DevicesPanel", () => {
     cleanup();
 
     renderPanel(true);
-    expect(await screen.findByText(/run toodo password there/)).toBeInTheDocument();
+    expect(await screen.findByText(/sign in with a password instead/)).toHaveTextContent(/run toodo password there/);
     cleanup();
 
     vi.mocked(passwordSignInState).mockResolvedValue({ enabled: true, available: true });

@@ -29,6 +29,9 @@ export function codexCommand(info: McpServerInfo): string {
 
 export type ConnectionTest = { ok: boolean; message: string };
 
+/** How long Test connection waits for the server's answer. */
+const TEST_TIMEOUT_MS = 10_000;
+
 /**
  * Sends the MCP `initialize` an agent sends, with the token shown, to this server's `/mcp`, and tells whether the server
  * accepted it and is the instance shown; a 401 gives the server's reason.
@@ -45,7 +48,8 @@ export async function testMcpConnection(info: McpServerInfo, t: Messages["settin
     method: "initialize",
     params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "toodo-web", version: "1" } },
   };
-  const response = await serverFetch("/mcp", { method: "POST", headers, body: JSON.stringify(initialize) });
+  // A stalled server must not leave the test running forever: past the deadline it fails as unreachable.
+  const response = await serverFetch("/mcp", { method: "POST", headers, body: JSON.stringify(initialize), signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
   const text = await response.text();
   if (!response.ok) {
     return { ok: false, message: text.trim() || t.badResponse(response.status, response.statusText) };
@@ -67,10 +71,10 @@ export async function testMcpConnection(info: McpServerInfo, t: Messages["settin
   return { ok: true, message: t.connected(info.instance) };
 }
 
-/** `url` with a line break opportunity after each "/" that does not start "//", so it never wraps mid-word. */
-function breakableUrl(url: string) {
-  return url.split(/(?<=\/)(?!\/)/).map((part, index) => (
-    <span key={index}>
+/** `url` with a line break opportunity after each "." and each "/" that does not start "//", never at a "-". */
+export function breakableUrl(url: string) {
+  return url.split(/(?<=[/.])(?!\/)/).map((part, index) => (
+    <span key={index} className="whitespace-nowrap">
       {index > 0 && <wbr />}
       {part}
     </span>
@@ -114,6 +118,15 @@ export function CodingAgentsCard() {
     <section aria-label={m.settings.connections.codingAgents} className="flex flex-col gap-2">
       <h4 className="font-medium">{m.settings.connections.codingAgents}</h4>
       <p className="text-muted-foreground">{m.settings.connections.codingAgentsIntro}</p>
+      {info.isPending && <p role="status">{m.settings.connecting}</p>}
+      {info.error && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p role="alert" className="break-words text-destructive">
+            {t.readFailed(info.error.message)}
+          </p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void info.refetch()} />
+        </div>
+      )}
       {data && (
         <>
           {data.error ? (
@@ -145,12 +158,14 @@ export function CodingAgentsCard() {
                   size="sm"
                   variant="secondary"
                   label={t.testButton}
+                  isLoading={test === "testing"}
                   isDisabled={test === "testing"}
                   onClick={() => void testConnection(data)}
                 />
               </div>
             )
           )}
+          {notice && <p role="status">{notice}</p>}
           {test && test !== "testing" && (
             <p role="status" aria-label={t.testStatus} className={cn("break-words", !test.ok && "text-destructive")}>
               {test.message}
@@ -189,7 +204,6 @@ export function CodingAgentsCard() {
           )}
         </>
       )}
-      {notice && <p role="status">{notice}</p>}
     </section>
   );
 }
