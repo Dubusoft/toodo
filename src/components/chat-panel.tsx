@@ -65,6 +65,18 @@ import { Collapse, CollapseChevron } from "@/components/collapse";
 import { detailsSheet } from "@/components/details-sheet";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import {
+  firstChannel,
+  storeDraft,
+  storedDraft,
+  storedSectionShown,
+  storedSelection,
+  storeSectionShown,
+  storeSelection,
+  type Section,
+  type Selection,
+} from "@/components/chat/storage";
+import { threadsUnread, threadUnread, totalUnread, type SectionUnread } from "@/components/chat/unread";
 import { settingsShown } from "@/components/settings-shown";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useReorderDrag } from "@/components/use-reorder-drag";
@@ -134,9 +146,6 @@ import { bringToFront } from "@/lib/front-panel";
 import { useVoiceInput } from "@/lib/voice";
 import { showChat } from "@/web/activity";
 
-/** The channel and thread the chat shows, kept across starts. */
-type Selection = { channel: ChatChannelId; thread: ChatThreadId | null };
-
 /** Where the chat opens from outside: a channel or thread, or a channel with a finished task mentioned. */
 export type ChatOpening = Selection | { mention: TaskId; channel: ChatChannelId } | { list: true };
 
@@ -146,58 +155,18 @@ export type ChatOpening = Selection | { mention: TaskId; channel: ChatChannelId 
  */
 export const MentionInChannel = createContext<((id: TaskId, channel: ChatChannelId) => void) | null>(null);
 
-const selectionKey = "toodo-chat-place";
-
-/** The channel every chat has. */
-const firstChannel: ChatChannelId = 1;
-
-/**
- * The chat list's sections that their heading opens and folds: the key that keeps in this browser
- * whether each is open, and whether it is open by default. Only a state other than the default is kept.
- */
-const sections = {
-  channels: { key: "toodo-chat-channels-shown", shown: true },
-  inProgress: { key: "toodo-chat-in-progress-shown", shown: true },
-  completed: { key: "toodo-chat-completed-shown", shown: false },
-} as const;
-
-type Section = keyof typeof sections;
-
 /** How many past chats the open Archived section lists at first, and how many more each scroll to its end adds. */
 const recentPast = 5;
 const morePast = 20;
 
 /** Whether a section of the chat list is open, and the toggle that opens or folds it and keeps that. */
 function useSectionShown(section: Section): [boolean, () => void] {
-  const { key, shown: byDefault } = sections[section];
-  const [shown, setShown] = useState(() => {
-    const stored = localStorage.getItem(key);
-    return stored === null ? byDefault : stored === "true";
-  });
+  const [shown, setShown] = useState(() => storedSectionShown(section));
   const toggle = () => {
-    if (!shown === byDefault) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(!shown));
+    storeSectionShown(section, !shown);
     setShown(!shown);
   };
   return [shown, toggle];
-}
-
-function storedSelection(): Selection {
-  try {
-    const stored: unknown = JSON.parse(localStorage.getItem(selectionKey) ?? "null");
-    if (typeof stored === "object" && stored !== null && "channel" in stored && typeof stored.channel === "number") {
-      const thread = "thread" in stored && typeof stored.thread === "number" ? stored.thread : null;
-      return { channel: stored.channel, thread };
-    }
-  } catch {
-    // An unreadable value starts over at the first channel.
-  }
-  return { channel: firstChannel, thread: null };
-}
-
-/** The key that keeps in this browser what was typed in a place's composer and not yet sent. */
-function draftKey(place: ChatPlace): string {
-  return `toodo-chat-draft:${JSON.stringify(place)}`;
 }
 
 function placeOf(selection: Selection): ChatPlace {
@@ -216,32 +185,6 @@ export function taskName(task: Pick<Task, "id" | "title">): string {
 export function threadName(thread: Pick<ChatThread, "title" | "taskId">, tasks: readonly Task[]): string {
   const task = thread.taskId === null ? undefined : tasks.find((candidate) => candidate.id === thread.taskId);
   return task === undefined ? thread.title : taskName(task);
-}
-
-/** The unread messages of a thread. */
-function threadUnread(thread: ChatThread | null): number {
-  return thread === null ? 0 : thread.unread;
-}
-
-/** The unread messages a chat list section lists and the places they are in. */
-type SectionUnread = { count: number; places: readonly ChatPlace[] };
-
-/** The unread messages of `threads` and the threads they are in. */
-function threadsUnread(threads: readonly (ChatThread | null)[]): SectionUnread {
-  const unread = threads.filter((thread): thread is ChatThread => threadUnread(thread) > 0);
-  return {
-    count: unread.reduce((total, thread) => total + thread.unread, 0),
-    places: unread.map((thread) => ({ thread: thread.id })),
-  };
-}
-
-/**
- * The unread messages the chat lists, which the floating button shows: every channel's, and
- * those of the threads of the tasks it lists. Reading each listed place clears its share.
- */
-export function totalUnread(channels: readonly ChatChannel[], tasks: TaskChats): number {
-  const threads = [...tasks.needsAnswer, ...tasks.inProgress].map((chat) => threadUnread(chat.thread));
-  return [...channels.map((channel) => channel.unread), ...threads].reduce((total, count) => total + count, 0);
 }
 
 /**
@@ -930,10 +873,9 @@ export function Conversation({
   // The person's own message whose deletion waits on their confirmation.
   const [deleting, setDeleting] = useState<ChatMessage | null>(null);
   // What was typed here and not sent stays for when the place opens again; an empty draft is not kept.
-  const [draft, setDraft] = useState(() => localStorage.getItem(draftKey(place)) ?? "");
+  const [draft, setDraft] = useState(() => storedDraft(place));
   useEffect(() => {
-    if (draft.trim() === "") localStorage.removeItem(draftKey(place));
-    else localStorage.setItem(draftKey(place), draft);
+    storeDraft(place, draft);
   }, [draft]);
   // What auto-send sends: the draft as it is when the countdown ends, set once `sendDraft` exists below.
   const sendDictated = useRef(() => {});
@@ -2418,7 +2360,7 @@ function ChatPanel({
 
   const select = (next: Selection) => {
     setSelection(next);
-    localStorage.setItem(selectionKey, JSON.stringify(next));
+    storeSelection(next);
     setListShown(false);
     setSearching(false);
     setComposerFocused(false);
@@ -2428,9 +2370,9 @@ function ChatPanel({
   // already typed (once: a draft that mentions it already is kept), ready to go on writing.
   const mention = (id: TaskId, channel: ChatChannelId) => {
     const room: ChatPlace = { channel };
-    const typed = (localStorage.getItem(draftKey(room)) ?? "").trimEnd();
+    const typed = storedDraft(room).trimEnd();
     const mentioned = new RegExp(`(^|\\s)#${id}(?=\\s|$)`).test(typed);
-    localStorage.setItem(draftKey(room), mentioned ? `${typed} ` : `${typed === "" ? "" : `${typed} `}#${id} `);
+    storeDraft(room, mentioned ? `${typed} ` : `${typed === "" ? "" : `${typed} `}#${id} `);
     select({ channel, thread: null });
     setComposerFocused(true);
     setMentions((count) => count + 1);
