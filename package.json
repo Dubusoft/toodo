@@ -17,6 +17,7 @@
     "test:server": "bun test ./server",
     "test:host": "bun test ./host",
     "test:site": "bun test ./site",
+    "test:push": "bun test ./push",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "bump": "node scripts/bump-version.mjs",
