@@ -1,15 +1,3 @@
-import { en } from "@/locales/en";
-import type { ShownStatus } from "@/lib/task-filter";
-
-/**
- * The one glossary for statuses: chips, the timeline legend, the status filter, history and
- * Review all use these names, so one state never goes by two names.
- */
-export const statusNames: Record<ShownStatus, string> = en.tasks.statuses;
-
-/** The timeline mark at the time a task was planned; not a status. */
-export const plannedOnName = en.tasks.plannedOn;
-
 /**
  * The one colour map for states shown across the app: status chips, timeline bars, the
  * legend, banners, and notes. Each tone has a single meaning:

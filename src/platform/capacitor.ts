@@ -28,17 +28,6 @@ export const BARCODE_SCANNER_PLUGIN = "BarcodeScanner";
  */
 export const PUSH_KEY_PLUGIN = "ToodoPushKey";
 
-/** Every plugin the shell must install, by the name it registers under. */
-export const CAPACITOR_PLUGINS = [
-  "App",
-  "Network",
-  "Browser",
-  "PushNotifications",
-  SECURE_STORAGE_PLUGIN,
-  BARCODE_SCANNER_PLUGIN,
-  PUSH_KEY_PLUGIN,
-] as const;
-
 /**
  * The injected `Capacitor.Plugins` hand back the listener handle itself (`native-bridge.js`), while plugins
  * built with `@capacitor/core` hand back a promise of it; the adapter takes either.

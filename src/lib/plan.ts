@@ -5,8 +5,6 @@ import type { Estimate, EstimateUnit, Task, Timestamp } from "@/lib/bindings";
 /** Where a task with a due date stands against it. */
 export type DueState = "on_time" | "late" | "overdue" | "upcoming";
 
-export const dueStateLabels: Record<DueState, string> = en.tasks.dueStates;
-
 /** Formats a local calendar date without interpreting it as UTC. */
 export function formatDueDate(day: string, locale: Locale): string {
   if (locale === "en") return day;
@@ -34,11 +32,6 @@ export function dueState(task: Task, now: Timestamp): DueState | null {
     return completedAt < end ? "on_time" : "late";
   }
   return now >= end ? "overdue" : "upcoming";
-}
-
-export function isBehindDue(task: Task, now: Timestamp): boolean {
-  const state = dueState(task, now);
-  return state === "late" || state === "overdue";
 }
 
 /** Seconds past the due date: until completion for a late task, until `now` for an overdue one. */

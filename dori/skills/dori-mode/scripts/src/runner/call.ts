@@ -94,8 +94,6 @@ export type AttemptLog = {
 /** The commands whose loss a restart has to read back: a `lane.start` with no answer leaves a lane with no pane. */
 export const ATTEMPT_TYPES: ReadonlySet<DurableCommandType> = new Set(["lane.start"]);
 
-export const STATUS_TIMEOUT_MS = QUERY_TIMEOUT_MS;
-
 export type RunnerCallsDeps = {
   readonly accept: Pick<RunnerAccept, "command" | "control" | "connected"> & Partial<Pick<RunnerAccept, "status">>;
   readonly attempts?: AttemptLog;
@@ -219,7 +217,7 @@ export class RunnerCalls implements RunnerCall {
    * Asks `label` what it knows of `cmdId` (`cmd.status`). Throws RunnerUnavailable when it is not connected, its
    * connection drops before the answer, or it does not answer within `timeoutMs`.
    */
-  async status(label: string, cmdId: string, timeoutMs = STATUS_TIMEOUT_MS): Promise<CommandStatusState> {
+  async status(label: string, cmdId: string, timeoutMs = QUERY_TIMEOUT_MS): Promise<CommandStatusState> {
     if (!this.deps.accept.connected(label) || !this.deps.accept.status) throw new RunnerUnavailable(label, "disconnected", `no admitted connection for cmd.status ${cmdId}`);
     const id = `${label} ${cmdId}`;
     const answer = this.wait(this.statusWaiters, id, label, timeoutMs,
