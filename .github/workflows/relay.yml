@@ -6,6 +6,7 @@ on:
       - dev
     paths:
       - "relay/**"
+      - "src/lib/bytes.ts"
       - "src/lib/relay/wire.ts"
       - ".github/workflows/relay.yml"
   workflow_dispatch:
