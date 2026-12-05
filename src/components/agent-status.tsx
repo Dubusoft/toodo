@@ -1,8 +1,9 @@
 import { Badge } from "@astryxdesign/core/Badge";
-import { ChartGantt, MessageCircle, Plug } from "lucide-react";
+import { ChartGantt, MessageCircle } from "lucide-react";
 import { Button } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
+import { DoriSetupEmptyState } from "@/components/dori-setup-empty-state";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
@@ -205,12 +206,7 @@ export function AgentStatus({
         {m.app.agentStatus}
       </h2>
       {doriConnected === false ? (
-        <EmptyState
-          icon={<Plug />}
-          title={t.setUpTitle}
-          hint={t.setUpHint}
-          action={<Button variant="primary" className="max-md:min-h-11" label={t.setUp} onClick={onSetUpDori} />}
-        />
+        <DoriSetupEmptyState onSetUpDori={onSetUpDori} />
       ) : (
         <>
           {error !== null && (

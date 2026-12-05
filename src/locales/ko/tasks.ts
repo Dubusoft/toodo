@@ -67,6 +67,7 @@ export const tasks: Partial<Messages["tasks"]> = {
   tryAgain: "다시 시도",
   taskFilters: "태스크 필터",
   searchTasks: "태스크 검색",
+  searchPlaceholder: "태스크 또는 #번호 검색",
   searchHint: "제목, 설명, 노트, ref 또는 #번호 검색",
   statusFilter: "상태 필터",
   typeFilter: "유형 필터",

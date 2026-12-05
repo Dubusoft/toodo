@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useDoriConnected } from "@/components/dori-config-panel";
 import { WorkScreen } from "@/components/work-screen";
 import type { Task, Workspace } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
@@ -17,6 +18,10 @@ vi.mock("@/lib/queries", async (original) => ({
   ...(await original<typeof import("@/lib/queries")>()),
   useTasks: vi.fn(),
   useWorkspaces: vi.fn(),
+}));
+vi.mock("@/components/dori-config-panel", async (original) => ({
+  ...(await original<typeof import("@/components/dori-config-panel")>()),
+  useDoriConnected: vi.fn(),
 }));
 // A lane's watch attaches at once, as one the supervisor serves does.
 vi.mock("@/components/lane-watch", () => ({
@@ -54,6 +59,7 @@ function show(laneKey: string | null, state: { snapshot: SupervisorStatusSnapsho
 }
 
 beforeEach(() => {
+  vi.mocked(useDoriConnected).mockReturnValue(true);
   vi.mocked(useWorkspaces).mockReturnValue({ data: [{ id: 1, name: "toodo" } as Workspace] } as ReturnType<typeof useWorkspaces>);
   vi.mocked(useTasks).mockReturnValue({
     data: [task(7, "Add the work page"), task(8, "Fix login"), task(9, "Old work")],
@@ -141,6 +147,18 @@ describe("WorkScreen", () => {
     expect(screen.getByText(en.settings.supervisorPanel.waiting)).toBeInTheDocument();
     expect(screen.getByText("no connection")).toHaveAttribute("role", "alert");
     expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
+  it("leads to Dori's setup while Dori is not set up", () => {
+    vi.mocked(useDoriConnected).mockReturnValue(false);
+    vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: null, error: null });
+    const onSetUpDori = vi.fn();
+    render(<WorkScreen laneKey={null} onSelectLane={vi.fn()} onSetUpDori={onSetUpDori} />);
+
+    expect(screen.getByText(en.app.agents.setUpTitle)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Set up Dori" }));
+    expect(onSetUpDori).toHaveBeenCalled();
+    expect(screen.queryByText(en.settings.supervisorPanel.waiting)).not.toBeInTheDocument();
   });
 
   it("says when no lane is working", () => {

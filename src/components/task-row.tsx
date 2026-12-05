@@ -332,6 +332,9 @@ export function TaskRow({
   const metCriteria = task.criteria.filter((criterion) => criterion.state === "met").length;
   const failedCriteria = task.criteria.filter((criterion) => criterion.state === "failed").length;
   const preview = detailed ? "" : firstParagraph(task.description);
+  const actionsShown = !editing && !concluding && correcting === null && !waiting;
+  // A row with no action button has the "More" menu at the end of its metadata line instead of a row of its own.
+  const menuInMeta = !detailed && primary === null && !confirming && actionsShown && menu.length > 0;
 
   function actionButton(action: Action, variant: "primary" | "secondary") {
     return (
@@ -491,6 +494,11 @@ export function TaskRow({
               )}
               {latest && (
                 <When at={latest.at} prefix={`${latest.label} `} />
+              )}
+              {menuInMeta && (
+                <span className="ml-auto flex items-center">
+                  <MoreMenu label={m.tasks.moreTaskActions(task.id)} actions={menu} />
+                </span>
               )}
             </p>
           )}
@@ -668,7 +676,7 @@ export function TaskRow({
         <ReopenForm task={task} onDone={() => setCorrecting(null)} />
       )}
       {waiting && !editing && <WaitForm task={task} onDone={() => setWaiting(false)} />}
-      {!editing && !concluding && correcting === null && !waiting && (
+      {actionsShown && (detailed || primary !== null || confirming) && (
         <div className="flex flex-wrap items-center gap-1 max-md:gap-2">
           {primary && actionButton(primary, detailed ? "primary" : "secondary")}
           {detailed && others.map((action) => actionButton(action, "secondary"))}
