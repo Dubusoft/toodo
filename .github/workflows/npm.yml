@@ -459,7 +459,7 @@ jobs:
           echo "APPLE_API_KEY_PATH=$key" >>"$GITHUB_ENV"
 
       # Tauri imports APPLE_CERTIFICATE into a keychain of its own, signs, notarizes, and
-      # staples the .app (the DMG then holds the stapled app), and signs the updater
+      # staples the .app (the DMG made next holds the stapled app), and signs the updater
       # artifact with TAURI_SIGNING_PRIVATE_KEY.
       - name: Build, sign, and notarize the app
         if: needs.plan.outputs.desktop == 'true'
@@ -477,7 +477,7 @@ jobs:
         run: |
           config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
             '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
-          npx tauri build --target "$TARGET" --bundles app,dmg --config "$config"
+          npx tauri build --target "$TARGET" --bundles app --config "$config"
 
       # Without the Apple secrets or the updater key pair: no APPLE_* variable, so Tauri
       # neither signs with a Developer ID nor notarizes, and no updater artifact is made, so
@@ -490,7 +490,25 @@ jobs:
         run: |
           config=$(jq -nc --arg version "$VERSION" \
             '{version: $version, bundle: {createUpdaterArtifacts: false}}')
-          npx tauri build --target "$TARGET" --bundles app,dmg --config "$config"
+          npx tauri build --target "$TARGET" --bundles app --config "$config"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Tauri's bundle_dmg.sh skips the Finder layout on CI, so the DMG is made here with
+      # dmgbuild, which writes the window layout without Finder.
+      - name: Make the DMG
+        run: |
+          shopt -s nullglob
+          apps=("desktop/target/$TARGET/release/bundle/macos/"*.app)
+          [ "${#apps[@]}" = 1 ] || { echo "::error::expected one .app, found ${#apps[@]}"; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/python" -m pip install dmgbuild==2.0.0
+          mkdir -p "desktop/target/$TARGET/release/bundle/dmg"
+          "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s desktop/scripts/dmg-settings.py \
+            -D app="${apps[0]}" -D icon=desktop/icons/icon.icns \
+            Toodo "desktop/target/$TARGET/release/bundle/dmg/Toodo.dmg"
 
       # Tauri deletes its keychain when the build ends, so the DMG is signed from a
       # keychain made here, after the build: made earlier, the same identity would sit in
