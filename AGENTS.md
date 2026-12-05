@@ -165,9 +165,11 @@ Layout:
     `push-gateway-key`; `TOODO_PUSH_GATEWAY`, `docs/push-gateway.md`): `aes128gcm` encryption and the VAPID key
     (`crypto.ts`, the data directory's `push-key` file), what deserves a notification
     (`alerts.ts`), which devices the owner is using (`presence.ts`, reported by the web
-    app's `src/web/activity.ts`), and sending with retries, the per-device deadline, the
-    change worker that holds chat notifications for the other devices meanwhile, and the
-    test notification (`push.ts`), the same for both kinds of device. Its HTTP routes are
+    app's `src/web/activity.ts`), and sending with retries and the per-device deadline
+    (`push.ts`, posting and send errors in `transport.ts`), delivery to every device and the
+    test notification (`deliver.ts`), the change worker that holds chat notifications for the
+    other devices meanwhile (`worker.ts`), and checking a browser's subscription
+    (`subscription.ts`), the same for both kinds of device. Its HTTP routes are
     in `server/src/http/push.ts`, `PUT`/`DELETE /api/push/native` among them.
   - `server/src/http/`: the HTTP surface on one `Bun.serve` port (`server.ts`): every
     command of the API over `/api/rpc` (`rpc.ts`, whose table is checked against

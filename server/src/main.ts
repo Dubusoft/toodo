@@ -26,7 +26,8 @@ import { anyDeviceRegistered } from "./storage/devices.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
 import { programVersion } from "./http/version.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
-import { Push, PushWorker } from "./push/push.ts";
+import { Push } from "./push/push.ts";
+import { PushWorker } from "./push/worker.ts";
 import { createDatabase, openConnections, openWriter } from "./storage/database.ts";
 import { Storage } from "./storage/storage.ts";
 
