@@ -3,7 +3,7 @@ import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Download } from "lucide-react";
 import { Suspense } from "react";
 import { Button, IconButton } from "@/components/button";
-import { downloadLogged, formatSize } from "@/components/chat-panel";
+import { downloadLogged, formatSize } from "@/components/chat/attachments";
 import { Markdown } from "@/components/task-common";
 import type { ChatAttachment } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";

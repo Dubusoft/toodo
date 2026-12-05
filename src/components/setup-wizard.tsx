@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
-import { AccessCard, DeviceSettings, failureText, PasswordUnencrypted, useDeviceChoice } from "@/components/server-access";
+import { AccessCard, DeviceSettings, failureText, PasswordUnencrypted, useDeviceChoice } from "@/components/server-access-shared";
 import { fill, useMessages } from "@/lib/i18n";
 import { detectPlatformKind } from "@/platform";
 import { openUrl } from "@/web/opener";

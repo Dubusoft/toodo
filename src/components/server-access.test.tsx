@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { overPlainHttp, ServerAccess } from "@/components/server-access";
+import { ServerAccess } from "@/components/server-access";
+import { overPlainHttp } from "@/components/server-access-shared";
 import { reachability, retryNow } from "@/web/connection";
 import { accountSignInUrl, guessDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";

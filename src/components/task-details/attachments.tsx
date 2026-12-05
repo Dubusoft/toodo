@@ -2,7 +2,7 @@ import { useMessages } from "@/lib/i18n";
 import { Download, Paperclip, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button, IconButton } from "@/components/button";
-import { downloadLogged, formatSize } from "@/components/chat-panel";
+import { downloadLogged, formatSize } from "@/components/chat/attachments";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { DetailField } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";

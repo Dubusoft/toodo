@@ -1,6 +1,7 @@
 import { useI18n, useMessages } from "@/lib/i18n";
 import { en, type Messages } from "@/locales/en";
 import { lazy, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { Inbox } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import type { Task, TaskId, TaskType, WorkspaceId } from "@/lib/bindings";
 import { shownStatus, type ShownStatus } from "@/lib/task-filter";
@@ -9,6 +10,30 @@ import { toneChip, toneText, type Tone } from "@/lib/status-styles";
 import { formatRemaining } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { reachability, subscribeReachability } from "@/web/connection";
+
+/** A dashed placeholder for a list with nothing in it yet. */
+export function EmptyState({
+  title,
+  hint,
+  icon,
+  action,
+}: {
+  title: string;
+  hint?: string;
+  icon?: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-1 rounded-xl border border-dashed px-6 py-10 text-center">
+      <span aria-hidden className="mb-1 text-muted-foreground [&_svg]:size-6">
+        {icon ?? <Inbox />}
+      </span>
+      <p className="text-sm font-medium break-words-keep">{title}</p>
+      {hint && <p className="max-w-sm text-xs text-balance text-muted-foreground break-words-keep">{hint}</p>}
+      {action && <div className="mt-2">{action}</div>}
+    </div>
+  );
+}
 
 let loadedMarkdown: typeof import("@/components/markdown").default | undefined;
 

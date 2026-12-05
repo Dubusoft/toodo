@@ -1,6 +1,6 @@
 import { fill, useMessages } from "@/lib/i18n";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ChevronDown, Inbox, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Bot, Check, ChevronDown, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -28,6 +28,7 @@ import { singleKeyShortcut } from "@/lib/shortcuts";
 import { useNarrow } from "@/lib/narrow";
 import { cn } from "@/lib/utils";
 import {
+  EmptyState,
   taskTypeOptions,
   statusLabel,
   statusTones,
@@ -744,30 +745,6 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
         )
       )}
     </>
-  );
-}
-
-/** A dashed placeholder for a list with nothing in it yet. */
-export function EmptyState({
-  title,
-  hint,
-  icon,
-  action,
-}: {
-  title: string;
-  hint?: string;
-  icon?: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col items-center gap-1 rounded-xl border border-dashed px-6 py-10 text-center">
-      <span aria-hidden className="mb-1 text-muted-foreground [&_svg]:size-6">
-        {icon ?? <Inbox />}
-      </span>
-      <p className="text-sm font-medium break-words-keep">{title}</p>
-      {hint && <p className="max-w-sm text-xs text-balance text-muted-foreground break-words-keep">{hint}</p>}
-      {action && <div className="mt-2">{action}</div>}
-    </div>
   );
 }
 

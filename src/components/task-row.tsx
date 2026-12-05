@@ -8,7 +8,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
 import { PrerequisiteConfirmation } from "@/components/prerequisite-confirmation";
 import { escapeCloses } from "@/components/workspace-list";
-import type { SheetNavigation } from "@/components/task-graph";
+import type { SheetNavigation } from "@/components/task-details/navigation";
 import { TaskTypeBadge } from "@/components/task-type-badge";
 import { MoreMenu, type Action } from "@/components/more-menu";
 import type { Task, TaskId, TaskStatus } from "@/lib/bindings";
