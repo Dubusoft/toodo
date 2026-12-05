@@ -4,7 +4,7 @@ import { Bot, ChevronLeft, ChevronsLeft, TriangleAlert } from "lucide-react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
-import { EmptyState } from "@/components/task-list";
+import { EmptyState } from "@/components/task-common";
 import {
   BaseEdge,
   Handle,
@@ -40,6 +40,7 @@ import { useHoverCard } from "@/components/timeline/use-hover-card";
 import { useTimelineSelection } from "@/components/timeline/use-timeline-selection";
 import { useTimelineViewport } from "@/components/timeline/use-timeline-viewport";
 import type { Task, TaskId, Timestamp } from "@/lib/bindings";
+import type { SheetNavigation } from "@/components/task-details/navigation";
 import {
   axisLabelWidth,
   canAddDependency,
@@ -129,9 +130,6 @@ function useNow(): Timestamp {
   }, []);
   return now;
 }
-
-/** Lets the details sheet select another task on the timeline; `canOpen` is false for tasks the filters hide. */
-export type SheetNavigation = { open: (id: TaskId) => void; canOpen: (id: TaskId) => boolean };
 
 export function TaskGraph({
   tasks,

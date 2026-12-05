@@ -4,7 +4,7 @@ import { serverText } from "@/lib/server-text";
 import { Bot, X } from "lucide-react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
-import type { SheetNavigation } from "@/components/task-graph";
+import type { SheetNavigation } from "./navigation";
 import type { Task, TaskEvent } from "@/lib/bindings";
 import {
   useAddRelation,

@@ -29,9 +29,6 @@ import { cn } from "@/lib/utils";
 import { platform, type DoriFloat } from "@/platform";
 import { relayHost } from "@/web/server";
 
-/** Matches the Settings dialog while it is open. */
-export const settingsShown = "[data-settings]:not([hidden])";
-
 export type SettingsSection =
   | "general"
   | "notifications"

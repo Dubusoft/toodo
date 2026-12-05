@@ -64,7 +64,8 @@ import { Button, IconButton } from "@/components/button";
 import { Collapse, CollapseChevron } from "@/components/collapse";
 import { detailsSheet } from "@/components/details-sheet";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
-import { settingsShown } from "@/components/settings-dialog";
+import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { settingsShown } from "@/components/settings-shown";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useReorderDrag } from "@/components/use-reorder-drag";
 import { loadMarkdown, Markdown, StatusBadge } from "@/components/task-common";
@@ -132,7 +133,6 @@ import { useNarrow } from "@/lib/narrow";
 import { bringToFront } from "@/lib/front-panel";
 import { useVoiceInput } from "@/lib/voice";
 import { showChat } from "@/web/activity";
-import { apiRequest } from "@/web/session";
 
 /** The channel and thread the chat shows, kept across starts. */
 type Selection = { channel: ChatChannelId; thread: ChatThreadId | null };
@@ -288,27 +288,6 @@ function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () 
 
 /** The images the server sends inline, which the chat shows in place. */
 const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-
-export function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-/** Saves an attachment, fetched signed in, under its name. */
-async function download(attachment: ChatAttachment) {
-  const blob = await (await apiRequest(`/api/chat/attachments/${attachment.id}`)).blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = attachment.name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-export function downloadLogged(attachment: ChatAttachment) {
-  void download(attachment).catch((error: unknown) => console.error("toodo: download failed", error));
-}
 
 function isImage(attachment: ChatAttachment): boolean {
   return inlineImages.includes(attachment.contentType);
