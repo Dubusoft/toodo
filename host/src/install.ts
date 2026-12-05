@@ -9,34 +9,31 @@
 // takes all of it out again with the machine's toodo.dev sign-in, its Dori runner, and the runners its Dori installed on
 // other machines (host/src/machine-uninstall.ts), and with --purge the data and Dori's state too.
 import { spawn } from "node:child_process";
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, DEFAULT_PORT, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
+import { DATABASE_FILE } from "../../server/src/home/data-files.ts";
 import { localUrl, toodoConfigDir } from "../../server/src/home/install-record.ts";
 import { canonicalPath, legacyHome, resolveToodoHome } from "../../server/src/home/root.ts";
 import { serverAddresses } from "../../server/src/http/machines.ts";
 import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
 import { VERSION } from "../../server/src/surface/version.ts";
-import { DATABASE_FILE } from "../../server/src/main.ts";
 import { exportTo } from "../../server/src/storage/backup.ts";
 import { openReader } from "../../server/src/storage/database.ts";
 import { DORI_SRC, doriCli, type DoriSetup, installDori, registerMcp, removeDori, unregisterMcp } from "./dori-install.ts";
+import { readText } from "./fs-sync.ts";
 import { forgetLink, forgetRemoteAccess, remoteRunners, removeRemoteRunners, removeWorkerRunner, stopLeftovers, unloadUpdateJob } from "./machine-uninstall.ts";
 import { hostLayout, migrateHomeCommand, MigrateRefused, systemAdapter } from "./migrate-home.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
+import { type Env, errorMessage, type Ran, type Run, UNIT } from "./util.ts";
 
-export type Env = Readonly<Record<string, string | undefined>>;
-export type Ran = { readonly code: number; readonly out: string };
-/** Runs `argv` to completion, with `env` over the environment; its exit code and output. */
-export type Run = (argv: readonly string[], env?: Env) => Promise<Ran>;
 export type Manager = "systemd" | "launchd" | "task" | "process";
 
-export const UNIT = "toodo.service";
 export const LAUNCHD_LABEL = "dev.toodo.server";
 export const TASK_PATH = "\\toodo\\";
 /** The task name of releases that registered one task for the whole machine, which another Windows user could not replace. */
@@ -97,8 +94,6 @@ export type Install = {
   /** Set once Dori is set up with this release; the service then runs the supervisor (host/src/main.ts). */
   readonly dori?: DoriSetup;
 };
-
-const readText = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
 
 const writeAtomic = (path: string, text: string, mode = 0o644): void => {
   mkdirSync(dirname(path), { recursive: true });
@@ -863,8 +858,6 @@ const pruneEmpty = (dir: string, home: string): void => {
   for (let at = dir; at.startsWith(`${home}${sep}`) && existsSync(at) && readdirSync(at).length === 0; at = dirname(at)) rmSync(at, { recursive: true });
 };
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
 /**
  * `toodo uninstall`: stops and removes the service, removes what init installed (the release, Dori's bun, command, and
  * skill link, omo's MCP server toodo, the install record), and takes the machine's registrations off with it
@@ -909,7 +902,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
   }
 
   d.log("Stopping Toodo");
-  await stop(d, install).catch((e: unknown) => { d.log(`toodo: stopping the server: ${message(e)}`); });
+  await stop(d, install).catch((e: unknown) => { d.log(`toodo: stopping the server: ${errorMessage(e)}`); });
   if ((await healthProblem(d, base)) === undefined) throw new Error(`the server still answers on ${base}; stop it (${logHint(d.env, install)}) and run toodo uninstall again`);
 
   // The server is down, so its relay uplink is too: the sign-out goes to toodo.dev with the saved machine token.
@@ -943,7 +936,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
     remove(p.plist);
   }
   if (install.manager === "task") {
-    await removeTask(d, p.config).catch((e: unknown) => { problems.push(`toodo: ${message(e)}`); });
+    await removeTask(d, p.config).catch((e: unknown) => { problems.push(`toodo: ${errorMessage(e)}`); });
     removed.push(`the logon task ${TASK_PATH}${taskName(d.env)}`);
   }
 
@@ -963,7 +956,7 @@ export const uninstall = async (d: Deps, argv: readonly string[]): Promise<numbe
       }
       chmodSync(snapshot, 0o600);
     } catch (e) {
-      d.log(`toodo: could not save a copy of the database (${message(e)}); the data directory and ${root.root} stay`);
+      d.log(`toodo: could not save a copy of the database (${errorMessage(e)}); the data directory and ${root.root} stay`);
       snapshot = undefined;
       purge = false;
     }

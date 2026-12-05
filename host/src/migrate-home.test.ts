@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 
 import { canonicalPath, LAYOUT_MARKER, resolveToodoHome, toodoDataDir } from "../../server/src/home/root.ts";
-import { DATABASE_FILE } from "../../server/src/main.ts";
+import { DATABASE_FILE } from "../../server/src/home/data-files.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { insertTask, insertWorkspace } from "../../server/src/storage/testing.ts";
 import {

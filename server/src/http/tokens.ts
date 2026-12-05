@@ -5,9 +5,6 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { dirname } from "node:path";
 import { randomToken } from "../surface/tokens.ts";
 
-/** The file in the data directory that holds the token of the web app. */
-export const WEB_TOKEN_FILE = "web-token";
-
 /** The file in the data directory that holds the token of agents. */
 export const MCP_TOKEN_FILE = "mcp-token";
 

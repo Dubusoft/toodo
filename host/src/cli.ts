@@ -11,20 +11,21 @@ import { envFilePath, parseEnvFile } from "../../dori/skills/dori-mode/scripts/s
 import type * as B from "../../src/lib/api.ts";
 import { CommandError } from "../../server/src/commands/errors.ts";
 import { reviewReport } from "../../server/src/commands/review.ts";
+import { DATABASE_FILE, WEB_TOKEN_FILE } from "../../server/src/home/data-files.ts";
 import { type Config, configFromEnv } from "../../server/src/http/config.ts";
 import { loopbackOrigin } from "../../server/src/http/sign-in.ts";
-import { MCP_TOKEN_FILE, WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
+import { MCP_TOKEN_FILE } from "../../server/src/http/tokens.ts";
 import { VERSION } from "../../server/src/surface/version.ts";
-import { DATABASE_FILE } from "../../server/src/main.ts";
 import { openReader, schemaVersion } from "../../server/src/storage/database.ts";
 import { Storage } from "../../server/src/storage/storage.ts";
+import { readText } from "./fs-sync.ts";
 import { healthcheckPaths, parsePingFile } from "./healthcheck.ts";
 import { hostLayout, migrateHomeCommand, systemAdapter } from "./migrate-home.ts";
 import { askSecret, passwordCommand } from "./password-cli.ts";
 import { remoteCommand } from "./remote-cli.ts";
+import { type Env, type Run, UNIT } from "./util.ts";
 
 export const ROOT = resolve(import.meta.dir, "..", "..");
-export const UNIT = "toodo.service";
 /** The units toodo.service replaces: the Rust server and the standalone Dori supervisor. */
 export const LEGACY_UNITS = ["toodo-server.service", "dori-supervisor.service"] as const;
 
@@ -93,20 +94,14 @@ Commands:
 The data directory is --data-dir, else $TOODO_DATA_DIR, else the one ${UNIT} sets, else
 the one toodo init recorded in ~/.config/toodo/data-dir, else ~/.local/share/toodo-server.`;
 
-export type Env = Readonly<Record<string, string | undefined>>;
-export type Ran = { readonly code: number; readonly out: string };
-export type Run = (argv: readonly string[]) => Promise<Ran>;
-
 export const unitDir = (env: Env): string =>
   join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "systemd", "user");
-
-const readText = (path: string): string => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 /** A unit file's text followed by its drop-ins (`<unit>.d/*.conf`) in name order, the order systemd applies them in. */
 const unitWithDropIns = (dir: string, unit: string): string => {
   const dropIns = join(dir, `${unit}.d`);
   const confs = existsSync(dropIns) ? readdirSync(dropIns).filter((name) => name.endsWith(".conf")).sort() : [];
-  return [readText(join(dir, unit)), ...confs.map((name) => readText(join(dropIns, name)))].join("\n");
+  return [readText(join(dir, unit)) ?? "", ...confs.map((name) => readText(join(dropIns, name)) ?? "")].join("\n");
 };
 
 /** The `Environment=` assignments of unit file text, quotes removed; a later one wins. */
@@ -128,8 +123,8 @@ export const unitEnvironment = (text: string): Map<string, string> => {
  * directory from `dataDir`, else the environment, the unit, or the directory toodo init recorded.
  */
 export const hostConfig = (env: Env, dataDir: string | undefined): Config => {
-  const unit = unitEnvironment(readText(join(unitDir(env), UNIT)));
-  const recorded = readText(join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "toodo", "data-dir")).trim();
+  const unit = unitEnvironment(readText(join(unitDir(env), UNIT)) ?? "");
+  const recorded = (readText(join(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"), "toodo", "data-dir")) ?? "").trim();
   const dir = dataDir ?? env.TOODO_DATA_DIR ?? unit.get("TOODO_DATA_DIR") ?? (recorded || undefined);
   return configFromEnv((name) => (name === "TOODO_DATA_DIR" ? dir : env[name] ?? unit.get(name)));
 };
@@ -220,7 +215,7 @@ const units = async (d: DoctorDeps): Promise<{ checks: Check[]; active: boolean 
     const assigned = (await systemctl("show", UNIT, "--property=Environment", "--value")).out.split(/\s+/);
     const files = (await systemctl("show", UNIT, "--property=EnvironmentFiles", "--value")).out;
     const envFile = envFilePath(d.env.HOME || homedir());
-    const secrets = parseEnvFile(readText(envFile)).map(([name]) => name);
+    const secrets = parseEnvFile(readText(envFile) ?? "").map(([name]) => name);
     const leaked = secrets.filter((name) => assigned.some((a) => a.startsWith(`${name}=`)));
     // An older unit loaded the env file with EnvironmentFile, from ~/.dori before the move.
     if (files.includes(envFile) || files.includes(".dori/env")) checks.push(fail("unit secrets", `${UNIT} loads ${envFile} with EnvironmentFile`, "toodo service install"));
@@ -284,7 +279,7 @@ const data = (d: DoctorDeps): Check[] => {
     checks.push(existsSync(token) ? ok(name, token) : fail(name, `missing: ${token}`, `systemctl --user restart ${UNIT} (the server creates it)`));
   }
   const { pingFile } = healthcheckPaths(d.env);
-  const urls = parsePingFile(readText(pingFile));
+  const urls = parsePingFile(readText(pingFile) ?? "");
   const set = [urls.toodo && "HC_TOODO_URL", urls.dori && "HC_DORI_URL"].filter(Boolean);
   checks.push(set.length === 2 ? ok("healthcheck", `${set.join(" and ")} in ${pingFile} (values hidden)`)
     : warn("healthcheck", `${set.length ? `only ${set.join("")}` : "no ping URL"} in ${pingFile}; the host pings only what is set`, `write HC_TOODO_URL and HC_DORI_URL to ${pingFile} (mode 600)`));
