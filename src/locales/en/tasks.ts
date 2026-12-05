@@ -71,6 +71,8 @@ export const tasks = {
   statusFilter: "Status filter",
   typeFilter: "Type filter",
   autopilotFilter: "Only tasks marked for autopilot",
+  showFinished: "Show finished",
+  showFinishedHint: "Show done and not adopted tasks on the timeline",
   clearFilters: "Clear filters",
   back: "Back",
   deleteDone: "Delete done",

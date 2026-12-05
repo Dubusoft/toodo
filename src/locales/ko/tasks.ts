@@ -72,6 +72,8 @@ export const tasks: Partial<Messages["tasks"]> = {
   statusFilter: "상태 필터",
   typeFilter: "유형 필터",
   autopilotFilter: "자동 실행으로 표시된 태스크만 보기",
+  showFinished: "완료 보기",
+  showFinishedHint: "완료·채택 안 됨 태스크도 타임라인에 표시",
   clearFilters: "필터 지우기",
   back: "뒤로",
   deleteDone: "완료 태스크 삭제",
