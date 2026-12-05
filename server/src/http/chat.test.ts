@@ -1,0 +1,96 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import { chatAttachmentId, FIRST_CHANNEL } from "../domain/chat.ts";
+import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
+import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
+import { READY } from "./event-log.ts";
+
+let servers: TestServer[] = [];
+
+async function start(options: Parameters<typeof startTestServer>[0] = {}): Promise<TestServer> {
+  const server = await startTestServer(options);
+  servers.push(server);
+  return server;
+}
+
+afterEach(() => {
+  for (const server of servers) server.close();
+  servers = [];
+});
+
+describe("chat", () => {
+  test("chat attachments go up and come back to people", async () => {
+    const server = await start({ attachmentLimit: 64 });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const uploaded = await server.fetch("POST", "/api/chat/attachments?name=shots%2Fscreen.png", {
+      token: WEB,
+      body: png,
+      headers: { "content-type": "image/png" },
+    });
+    expect(uploaded.status).toBe(201);
+    const attachment = (await uploaded.json()) as { id: number };
+    expect(attachment).toMatchObject({ name: "screen.png", contentType: "image/png", size: png.length });
+    postUserMessage(
+      server.services.storage.db,
+      { place: { kind: "channel", id: FIRST_CHANNEL }, body: "See", clientId: "c1", attachments: [chatAttachmentId(attachment.id)] },
+      server.services.storage.now(),
+    );
+
+    const sent = await server.fetch("GET", `/api/chat/attachments/${attachment.id}`, { token: WEB });
+    expect(sent.status).toBe(200);
+    expect(new Uint8Array(await sent.arrayBuffer())).toEqual(png);
+    expect(sent.headers.get("content-disposition")).toBe(`inline; filename="screen.png"; filename*=UTF-8''screen.png`);
+    expect(sent.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(sent.headers.get("content-security-policy")).toStartWith("sandbox");
+    expect((await server.fetch("GET", `/api/chat/attachments/${attachment.id}`, { token: AGENT })).status).toBe(401);
+    expect((await server.fetch("GET", "/api/chat/attachments/999", { token: WEB })).status).toBe(404);
+
+    const page = (await (await server.fetch("POST", "/api/chat/attachments?name=page.html", {
+      token: WEB,
+      body: "<script>1</script>",
+      headers: { "content-type": "text/html" },
+    })).json()) as { id: number };
+    const download = await server.fetch("GET", `/api/chat/attachments/${page.id}`, { token: WEB });
+    expect(download.headers.get("content-disposition")).toStartWith("attachment;");
+
+    const tooBig = await server.fetch("POST", "/api/chat/attachments?name=big.bin", { token: WEB, body: new Uint8Array(65) });
+    expect(tooBig.status).toBe(413);
+    const unnamed = await server.fetch("POST", "/api/chat/attachments", { token: WEB, body: "x" });
+    expect(unnamed.status).toBe(422);
+    // The two uploads kept are the only files: refused ones leave nothing behind.
+    expect(readdirSync(join(server.dir, "attachments"))).toHaveLength(2);
+  });
+
+  test("choosing an action announces it once", async () => {
+    const server = await start();
+    const { storage } = server.services;
+    const asked = postAgentMessage(
+      storage.db,
+      { place: null, body: "Deploy?", handles: [], actions: [{ key: "go", label: "Go", style: "primary" }], attachments: [] },
+      storage.now(),
+    );
+    const stream = server.services.events.stream(null);
+    const choose = (client: string) =>
+      server.send("POST", "/api/rpc/choose_chat_action", WEB, { messageId: asked.id, key: "go", clientId: client });
+    const chosen = await choose("k1");
+    expect(chosen.status).toBe(200);
+    expect(chosen.body.body).toBe("Go");
+    expect(chosen.body.choiceOf.key).toBe("go");
+    expect((await choose("k2")).status).toBe(409);
+    const events = stream.ready();
+    expect(events.map((event) => event.name)).toEqual([READY, "chat-action-chosen", "chat-changed"]);
+    expect(JSON.parse(events[1]!.data)).toMatchObject({ messageId: asked.id, key: "go", label: "Go", choiceId: chosen.body.id });
+  });
+
+  test("setting the App language announces each language set", async () => {
+    const server = await start();
+    const stream = server.services.events.stream(null);
+    for (const language of ["ko", "en", null]) {
+      expect((await server.send("POST", "/api/rpc/set_app_language", WEB, { language })).status).toBe(200);
+    }
+    const events = stream.ready();
+    expect(events.map((event) => event.name)).toEqual([READY, "app-language-changed", "app-language-changed", "app-language-changed"]);
+    expect(events.slice(1).map((event) => JSON.parse(event.data))).toEqual(["ko", "en", null]);
+  });
+});
