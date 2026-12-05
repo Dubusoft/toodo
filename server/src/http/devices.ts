@@ -49,26 +49,28 @@ import {
 } from "../domain/device.ts";
 import { authenticateDevice, createDevice, listDevices, markDeviceSeen, revokeDevice } from "../storage/devices.ts";
 import {
-  bearer,
   type Caller,
   expired,
   failed,
-  type FailedAttempts,
-  json,
   readOnlyAllows,
   readOnlyRefused,
+} from "./auth.ts";
+import {
+  bearer,
+  type FailedAttempts,
+  json,
   sameSecret,
   tokenHash,
   text,
   tooMany,
   unauthorized,
-} from "./auth.ts";
+} from "../surface/auth.ts";
 import { MAX_PASSWORD_LENGTH, readPasswordHash, verifyPassword } from "./password.ts";
 import { type DeviceRequest, type SignInCommands, type SignInPlatform, type SignIns } from "./sign-in.ts";
 import type { RemoteBridge } from "./remote.ts";
 import { badArguments, READ_COMMANDS } from "./rpc.ts";
 import type { Services } from "./services.ts";
-import { randomToken } from "./tokens.ts";
+import { randomToken } from "../surface/tokens.ts";
 
 /** What `/api` requests are checked against. */
 export type Gate = {

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import { deviceId } from "../domain/device.ts";
-import { ATTEMPT_WINDOW_MS, bearer, FailedAttempts, isPrivateNetwork, mainPortClient, MAX_FAILURES, peerAddress, readOnlyAllows, sameSecret, tokenHash, tooMany } from "./auth.ts";
+import { isPrivateNetwork, mainPortClient, peerAddress, readOnlyAllows } from "./auth.ts";
+import { ATTEMPT_WINDOW_MS, bearer, FailedAttempts, MAX_FAILURES, sameSecret, tokenHash, tooMany } from "../surface/auth.ts";
 import { READ_COMMANDS } from "./rpc.ts";
 
 const PHONE = "192.168.1.2";

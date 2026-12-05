@@ -12,7 +12,8 @@ import {
   type DoriSecretRefusal,
 } from "../../../src/lib/dori-secrets.ts";
 import { listDevices } from "../storage/devices.ts";
-import { type Caller, json, readOnlyRefused, text } from "./auth.ts";
+import { type Caller, readOnlyRefused } from "./auth.ts";
+import { json, text } from "../surface/auth.ts";
 import {
   type Gate,
   passwordAllowed,

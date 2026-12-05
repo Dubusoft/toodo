@@ -7,7 +7,8 @@ import { debugString } from "../domain/rust.ts";
 import { toodoDataDir } from "../home/root.ts";
 import { parseGatewayUrl } from "../push/gateway.ts";
 import { DEFAULT_SUBJECT } from "../push/push.ts";
-import { isLoopback } from "./auth.ts";
+import { isLoopback } from "../surface/auth.ts";
+import { isWebUrl } from "../surface/web-url.ts";
 
 /** The default port for the API, app, and MCP endpoint. */
 export const DEFAULT_PORT = 47616;
@@ -53,17 +54,6 @@ export const PLAIN_HTTP_WARNING =
 /** Whether the server listens beyond loopback, where plain HTTP exposes tokens and data to the network. */
 export function listensBeyondLoopback(listen: Listen): boolean {
   return !isLoopback(listen.hostname);
-}
-
-/** Whether `url` is one a browser may be sent to (`valid_web_url` of the Rust server): HTTPS,
- * or HTTP to this machine, with a host and without credentials. */
-export function isWebUrl(url: URL): boolean {
-  return (
-    url.hostname !== "" &&
-    url.username === "" &&
-    url.password === "" &&
-    (url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-  );
 }
 
 /** The origin `TOODO_PUBLIC_URL` names, as `PublicUrl::parse` of the Rust server checks it:

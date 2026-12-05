@@ -4,7 +4,7 @@
 // `GET /api/dori/models` lists the models omo on the host can run, for the model pickers.
 
 import type { DoriConfigEdit, DoriConfigStore } from "../../../src/lib/dori-config.ts";
-import { json, text } from "./auth.ts";
+import { json, text } from "../surface/auth.ts";
 
 export class DoriConfigRoutes {
   readonly #store: DoriConfigStore;

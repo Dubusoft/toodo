@@ -14,7 +14,8 @@ import { open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { exportFileName, exportSnapshot, restoreFile } from "../commands/backup.ts";
 import { commandError, internal, ioMessage } from "../commands/errors.ts";
-import { failed, json, text } from "./auth.ts";
+import { failed } from "./auth.ts";
+import { json, text } from "../surface/auth.ts";
 import type { Services } from "./services.ts";
 
 /** How long a client may take to send each next piece of a request body before the upload

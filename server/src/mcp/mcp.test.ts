@@ -8,12 +8,12 @@ import { chooseChatAction, deleteUserMessage, postUserMessage } from "../storage
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
 import { rustJson } from "../commands/review.ts";
-import { VERSION } from "../http/version.ts";
-import { tokenHash } from "../http/auth.ts";
+import { VERSION } from "../surface/version.ts";
+import { tokenHash } from "../surface/auth.ts";
 import { ownerKey, parseScopes, READ_SCOPES, type Scopes } from "../domain/scopes.ts";
 import { oauthCreateGrant, oauthRegisterClient, oauthRevokeGrant } from "../storage/oauth.ts";
 import { CHAT_INSTRUCTIONS, SKILL } from "./instructions.ts";
-import { isLoopback } from "../http/auth.ts";
+import { isLoopback } from "../surface/auth.ts";
 import { McpEndpoint, type Backend } from "./mcp.ts";
 import TOOL_LIST from "./tools.json" with { type: "json" };
 import { TOOLS } from "./tools/index.ts";

@@ -9,7 +9,7 @@
 
 import { ENROLL_SHELLS, ENROLL_TOKEN_HEADER, type EnrollShell, type MachineReply } from "../../../src/lib/machines.ts";
 import { HOST_ID_PATTERN } from "../../../src/lib/relay/wire.ts";
-import { json } from "./auth.ts";
+import { json } from "../surface/auth.ts";
 import { ask, type MachineBridge, REQUEST_LIMIT, replyStatus } from "./machines.ts";
 
 export const ENROLL_PREFIX = "/runner-enroll/";

@@ -47,7 +47,8 @@ import {
   savePushSubscription,
   setPushSettings,
 } from "../storage/push.ts";
-import { type Caller, failed, json } from "./auth.ts";
+import { type Caller, failed } from "./auth.ts";
+import { json } from "../surface/auth.ts";
 import { badArguments } from "./rpc.ts";
 import type { Services } from "./services.ts";
 

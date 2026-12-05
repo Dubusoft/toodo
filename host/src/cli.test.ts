@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { VERSION } from "../../server/src/http/version.ts";
+import { VERSION } from "../../server/src/surface/version.ts";
 import { openWriter } from "../../server/src/storage/database.ts";
 import { createDatabase } from "../../server/src/storage/testing.ts";
 import { type Check, type DoctorDeps, hostConfig, logsArgs, ROOT, type Ran, renderUnit, runDoctor, serviceInstall, UNIT, updateArgs } from "./cli.ts";

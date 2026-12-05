@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { tokenHash } from "../http/auth.ts";
+import { tokenHash } from "../surface/auth.ts";
 import { oauthClient, oauthListGrants } from "../storage/oauth.ts";
 import { memoryStorage } from "../storage/storage-fixtures.ts";
 import type { Storage } from "../storage/storage.ts";

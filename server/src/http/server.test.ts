@@ -8,7 +8,7 @@ import { chatAttachmentId, FIRST_CHANNEL } from "../domain/chat.ts";
 import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
 import { AppDevice, Browser } from "../push/testing.ts";
 import { toBase64Url } from "../../../src/lib/push-gateway/wire.ts";
-import { MAX_FAILURES } from "./auth.ts";
+import { MAX_FAILURES } from "../surface/auth.ts";
 import { PASSWORD_ATTEMPTS_IN_ALL, PASSWORD_ATTEMPTS_PER_PEER } from "./devices.ts";
 import { hashPassword, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";

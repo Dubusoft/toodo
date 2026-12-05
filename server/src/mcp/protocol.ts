@@ -9,7 +9,7 @@
 import type * as B from "../../../src/lib/api.ts";
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
 import type { Notifier } from "../commands/events.ts";
-import { VERSION } from "../http/version.ts";
+import { VERSION } from "../surface/version.ts";
 import type { Grant } from "../storage/oauth.ts";
 import type { Storage } from "../storage/storage.ts";
 import { canWrite, type Scopes } from "../domain/scopes.ts";

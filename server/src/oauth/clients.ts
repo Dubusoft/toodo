@@ -1,7 +1,7 @@
 // Dynamic client registration metadata and client ID metadata documents: what a client
 // registers or publishes, how it is checked, and how a `client_id` resolves to a client.
 
-import { isWebUrl } from "../http/config.ts";
+import { isWebUrl } from "../surface/web-url.ts";
 import { publicTarget } from "../net.ts";
 import type { Storage } from "../storage/storage.ts";
 import { type Client, oauthClient } from "../storage/oauth.ts";

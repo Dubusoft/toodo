@@ -25,7 +25,7 @@ import {
   type RunnerRelayLink,
   SIGN_IN_ANSWER_LIMIT,
 } from "../../../src/lib/machines.ts";
-import { json } from "./auth.ts";
+import { json } from "../surface/auth.ts";
 import type { Listen } from "./config.ts";
 import { EventLog } from "./event-log.ts";
 
