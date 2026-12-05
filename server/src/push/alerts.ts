@@ -3,6 +3,7 @@
 // seen task raises nothing.
 
 import type { TaskId, TaskResolution } from "../domain/model.ts";
+import type { LatestMessage } from "../domain/chat.ts";
 import type { PushKind } from "../domain/push.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import type { ChatNotice } from "../storage/chat-channels.ts";
@@ -91,9 +92,6 @@ export function agentMessageAlert(
     message: id,
   };
 }
-
-/** The agent's latest message in a thread. */
-export type LatestMessage = { readonly id: number; readonly body: string };
 
 /** The thread `notice` names started waiting on the people's answer. The notification
  * shows the agent's `latest` message there and replaces that message's own notification,

@@ -11,7 +11,7 @@ import {
   isSubsetOf,
   ownerKey,
   parseScopes,
-} from "../oauth/scopes.ts";
+} from "../domain/scopes.ts";
 import { StorageError } from "./errors.ts";
 
 export interface Client {

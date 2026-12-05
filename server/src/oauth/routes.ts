@@ -36,7 +36,7 @@ import {
   type Scopes,
   ScopesError,
   serverOwner,
-} from "./scopes.ts";
+} from "../domain/scopes.ts";
 
 /** Wrong web sign-in tokens an address may enter on consent pages within a minute before it
  * is locked out. */

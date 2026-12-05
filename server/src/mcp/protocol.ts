@@ -12,7 +12,7 @@ import type { Notifier } from "../commands/events.ts";
 import { VERSION } from "../http/version.ts";
 import type { Grant } from "../storage/oauth.ts";
 import type { Storage } from "../storage/storage.ts";
-import { canWrite, type Scopes } from "../oauth/scopes.ts";
+import { canWrite, type Scopes } from "../domain/scopes.ts";
 import { ArgumentError, numbersFromStrings } from "./args.ts";
 import { CHAT_INSTRUCTIONS, INSTRUCTIONS } from "./instructions.ts";
 import { rustJson } from "../commands/review.ts";

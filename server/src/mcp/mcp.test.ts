@@ -10,7 +10,7 @@ import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.t
 import { rustJson } from "../commands/review.ts";
 import { VERSION } from "../http/version.ts";
 import { tokenHash } from "../http/auth.ts";
-import { ownerKey, parseScopes, READ_SCOPES, type Scopes } from "../oauth/scopes.ts";
+import { ownerKey, parseScopes, READ_SCOPES, type Scopes } from "../domain/scopes.ts";
 import { oauthCreateGrant, oauthRegisterClient, oauthRevokeGrant } from "../storage/oauth.ts";
 import { CHAT_INSTRUCTIONS, SKILL } from "./instructions.ts";
 import { isLoopback } from "../http/auth.ts";

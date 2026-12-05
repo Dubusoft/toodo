@@ -29,7 +29,7 @@ import {
   taskType,
   threadStatus,
 } from "../mcp/tools/requests.ts";
-import { formatScopes } from "../oauth/scopes.ts";
+import { formatScopes } from "../domain/scopes.ts";
 import { appLanguage, setAppLanguage } from "../storage/app-language.ts";
 import { oauthListGrants, oauthRevokeGrant } from "../storage/oauth.ts";
 import { removeAttachmentFiles } from "./attachments.ts";
