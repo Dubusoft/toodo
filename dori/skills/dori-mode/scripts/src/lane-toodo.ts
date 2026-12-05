@@ -68,7 +68,7 @@ export const linkLaneTask = async (deps: LaneToodoDeps, lane: Lane, workspace?: 
 };
 
 /** The ToodoWriter writes that record a lane's status on its task (FlowDeps.laneTaskWriter). */
-export type LaneTaskWriter = Pick<ToodoWriter, "review" | "pause" | "resume" | "backToInProgress">;
+export type LaneTaskWriter = Pick<ToodoWriter, "review" | "pause" | "resume" | "backToInProgress" | "addProgressNote">;
 
 /** A lane status change its task records, committed to the registry already. */
 export type LaneTransition =
@@ -110,6 +110,19 @@ export const recordLaneTransition = async (
     }
   } catch (e) {
     console.error(`TOODO_TASK_STATUS_FAILED ${lane.key} ${transition.kind}: ${toodoErrorText(e)}`);
+  }
+};
+
+/**
+ * Records a routed milestone report as a kind "progress" note on the lane's Toodo task (idempotent by exact text).
+ * Skipped for a lane with no task or an empty text. A Toodo failure is logged as one TOODO_TASK_NOTE_FAILED line, never thrown.
+ */
+export const recordLaneMilestone = async (deps: Pick<FlowDeps, "tunables" | "laneTaskWriter">, lane: Lane, text: string): Promise<void> => {
+  if (lane.task === undefined || !text.trim()) return;
+  try {
+    await (deps.laneTaskWriter ?? new ToodoWriter(deps.tunables.toodoWriter)).addProgressNote(lane.task, text, "progress");
+  } catch (e) {
+    console.error(`TOODO_TASK_NOTE_FAILED ${lane.key} milestone: ${toodoErrorText(e)}`);
   }
 };
 

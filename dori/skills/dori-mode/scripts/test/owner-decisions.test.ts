@@ -12,6 +12,7 @@ import {
   openLaneDecision,
   openOwnerDecision,
   ownerDecisionTick,
+  requestSpec,
   type DecisionContext,
   type DecisionReceipts,
 } from "../src/owner-decisions.ts";
@@ -24,6 +25,7 @@ import {
   serializeRequestText,
   type DecisionChoices,
 } from "../src/runner/decision-text.ts";
+import type { ToodoWrite } from "../src/toodo-client.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
 
 const dirs: string[] = [];
@@ -204,4 +206,43 @@ test("a lead decision opened with relayTo keeps it: its answer tells the lead th
   const reply = fake.posts.at(-1)?.body;
   expect(reply).toContain("레인 ap-7-1에 전달합니다");
   expect(reply).not.toContain("Lane: use the existing API");
+});
+
+/** A task-note writer that keeps what Dori records, or fails every write. */
+const fakeNotes = (fail = false) => {
+  const notes: { task: number; note: string; kind: string }[] = [];
+  return { notes, writer: { addProgressNote: async (task: number, note: string, kind: "progress" | "decision") => {
+    if (fail) throw new Error("toodo down");
+    notes.push({ task, note, kind });
+    return { wrote: true } as ToodoWrite;
+  } } };
+};
+
+test("closing a decision with a task and a choice records one decision note", async () => {
+  const notes = fakeNotes();
+  const ctx = { ...context(stateDir()), taskNotes: notes.writer };
+  const { decision } = await open(ctx, { task: 77 });
+  await closeOwnerDecision(ctx, decision.id, { text: "Proceed with option one.", choice: 2 });
+  expect(notes.notes).toEqual([{
+    task: 77, kind: "decision",
+    note: "Owner decision d1: Which path should we take?\n\nOptions:\n1. Use the existing API\n2. Build a replacement\n\nChosen: 2. Build a replacement\n\nProceed with option one.",
+  }]);
+});
+
+test("a cancelled close, a request close, and a decision without a task record no note", async () => {
+  const notes = fakeNotes();
+  const ctx = { ...context(stateDir()), taskNotes: notes.writer };
+  await open(ctx, { task: 77 });
+  await closeOwnerDecision(ctx, "d1", { text: "Retired", cancel: true });
+  await open(ctx, { task: 77, ...requestSpec({ need: "A token", reason: "r", waiting: "w", blocking: true }) });
+  await closeOwnerDecision(ctx, "d2", { text: "secret-value" });
+  await open(ctx);
+  await closeOwnerDecision(ctx, "d3", { text: "Go", choice: 1 });
+  expect(notes.notes).toEqual([]);
+});
+
+test("a failing note writer does not fail the close", async () => {
+  const ctx = { ...context(stateDir()), taskNotes: fakeNotes(true).writer };
+  const { decision } = await open(ctx, { task: 77 });
+  expect((await closeOwnerDecision(ctx, decision.id, { text: "Go", choice: 1 })).decision.state).toBe("closed");
 });

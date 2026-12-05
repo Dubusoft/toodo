@@ -13,7 +13,7 @@ import { type OpenResult, openedLine } from "./owner-decisions.ts";
 import { parseRequestText } from "./runner/decision-text.ts";
 import { type LaneReport, type LaneReportStore, laneGeneration, type ReportRoute, UNFENCED_GENERATION } from "./lane-report-store.ts";
 import { oneLine } from "./line-text.ts";
-import { postLaneToodo } from "./lane-toodo.ts";
+import { postLaneToodo, recordLaneMilestone } from "./lane-toodo.ts";
 export { REPORT_KINDS, isReportKind, type ReportKind } from "./runner/report-kinds.ts";
 
 /**
@@ -77,7 +77,8 @@ export type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unkn
  * routed late too, with ` (from a replaced session)`, so it never acts as the lane. A long or multi-line row's body is
  * saved to a file and its event carries the path (reportLine). Progress posted to the thread is marked
  * relayed (freshness.ts relayedText), so the owner never reads it as the lane speaking. The consumed row records the
- * event it became (eventId), the done claim's `done-claim:<key>:<at>` included.
+ * event it became (eventId), the done claim's `done-claim:<key>:<at>` included. A routed milestone also becomes a progress
+ * note on the lane's Toodo task.
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the
  * row id being its sourceRef) one owner decision thread and becomes a digest `OWNER_DECISION_OPENED` event under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
@@ -140,6 +141,8 @@ export const routeReports = async (
       }
       // The lane's progress, milestones and done claim land in its Toodo task thread.
       if (lane && route !== "late" && TOODO_THREAD_KINDS.has(report.kind)) await postLaneToodo(deps, lane, report.kind, report.text);
+      // A milestone also lands on the task as a progress note.
+      if (lane && route !== "late" && report.kind === "milestone") await recordLaneMilestone(deps, lane, report.text);
       // A routed report is the lane being heard, like a thread reply: freshness neither nudges it nor raises NO-PROGRESS.
       if (route !== "late") await deps.registry.patch(report.lane, { lastReplyAt: deps.clock.now() });
       store.consume(report.id, deps.clock.now(), route, eventId);

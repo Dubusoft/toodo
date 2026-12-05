@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARKER } from "../src/lane-file-contract.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
-import { laneOutputFiles, laneTaskFiles, recordLaneTransition } from "../src/lane-toodo.ts";
+import { laneOutputFiles, laneTaskFiles, recordLaneMilestone, recordLaneTransition } from "../src/lane-toodo.ts";
 import type { Lane } from "../src/registry.ts";
 import { ToodoWriteFailed } from "../src/toodo-client.ts";
 import { fakeLaneTaskWriter, testTunables } from "./fakes.ts";
@@ -40,6 +40,28 @@ test("a Toodo failure is one TOODO_TASK_STATUS_FAILED line, never thrown", async
     await recordLaneTransition({ tunables: testTunables(), laneTaskWriter: writer }, taskLane, { kind: "done-claimed", pulls: [] });
     expect(calls).toEqual([["review", 12, ["lane:ap-12-1"]]]);
     expect(logged.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/^TOODO_TASK_STATUS_FAILED ap-12-1 done-claimed: .*task 12 is planned/)]);
+  } finally {
+    logged.mockRestore();
+  }
+});
+
+test("a milestone is one progress note on the lane's task, and a lane with no task or an empty text writes nothing", async () => {
+  const { writer, calls } = fakeLaneTaskWriter();
+  const deps = { tunables: testTunables(), laneTaskWriter: writer };
+  await recordLaneMilestone(deps, taskLane, "Parser landed");
+  expect(calls).toEqual([["addProgressNote", 12, "Parser landed", "progress"]]);
+  const { task: _, ...noTask } = taskLane;
+  await recordLaneMilestone(deps, noTask, "Parser landed");
+  await recordLaneMilestone(deps, taskLane, "  ");
+  expect(calls).toHaveLength(1);
+});
+
+test("a failing milestone note is one TOODO_TASK_NOTE_FAILED line, never thrown", async () => {
+  const { writer } = fakeLaneTaskWriter(new Error("toodo down"));
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await recordLaneMilestone({ tunables: testTunables(), laneTaskWriter: writer }, taskLane, "Parser landed");
+    expect(logged.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/^TOODO_TASK_NOTE_FAILED ap-12-1 milestone: .*toodo down/)]);
   } finally {
     logged.mockRestore();
   }
