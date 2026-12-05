@@ -7,6 +7,7 @@ import {
   DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, type OwnerDecision,
   OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
 } from "./decision-store.ts";
+import type { ToodoWriter } from "./toodo-client.ts";
 import { recordResolved } from "./decision-obligations.ts";
 import { errLine } from "./line-text.ts";
 import { parseToodoRef, TOODO_THREAD_REF, type ToodoChat, toodoRef } from "./messenger/toodo-chat.ts";
@@ -22,6 +23,8 @@ export type DecisionContext = {
   readonly now: () => number;
   readonly home: string;
   readonly receipts?: DecisionReceipts;
+  /** Where a closed decision is recorded on its task; absent, nothing is recorded. */
+  readonly taskNotes?: Pick<ToodoWriter, "addProgressNote">;
   readonly toodo: () => Pick<ToodoChat, "taskThread" | "ensureOpen" | "awaiting" | "reply">;
 };
 
@@ -143,6 +146,7 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
     ...(options.choice !== undefined ? { choice: options.choice } : {}), ...(options.cancel ? { cancelled: true } : {}),
     ...(receipts && targets.covered.length ? { coveredAnswers: targets.covered, closeTasks: tasks } : {}),
   })) ?? d;
+  await recordDecisionNote(ctx, closed, options);
   let resolved: string | undefined;
   if (closed.answerEvent) {
     recordResolved(stateDir, closed.answerEvent, at, `decision ${id}`);
@@ -152,6 +156,19 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
     ? { tasks: closed.closeTasks ?? tasks, acked, ackFailed, left: targets.left.map(refOf), ...await recordAnswersHandled(stateDir, receipts, closed) }
     : undefined;
   return { decision: closed, ...(resolved ? { resolved } : {}), ...(answers ? { answers } : {}), ...(review ? { review } : {}) };
+};
+
+/** The decision note: id, question, options, and the chosen option with the close text. Deterministic, so a repeated close dedupes. */
+const decisionNote = (d: OwnerDecision, options: CloseOptions): string => {
+  const chosen = options.choice === undefined ? "" : `Chosen: ${options.choice}. ${d.options[options.choice - 1] ?? ""}\n\n`;
+  return `Owner decision ${d.id}: ${d.question}\n\nOptions:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
+};
+
+/** Records a closed decision on its task as a decision note; a request, a cancel, or a decision without a task records none, and a failure only logs. */
+const recordDecisionNote = async (ctx: DecisionContext, d: OwnerDecision, options: CloseOptions): Promise<void> => {
+  if (!ctx.taskNotes || d.task === undefined || d.kind === "request" || options.cancel) return;
+  try { await ctx.taskNotes.addProgressNote(d.task, decisionNote(d, options), "decision"); }
+  catch (e) { console.error(`TOODO_TASK_NOTE_FAILED ${d.id} decision: ${errLine(e)}`); }
 };
 
 export const short = (text: string, max = 80): string => cut(text.replace(/\s+/g, " ").trim(), max);

@@ -1052,7 +1052,7 @@ export const supervise = async (
     const reportStore = reports = probe.step("lane-reports", () => openLaneReports(deps.config));
     // A lane question with choices opens an owner decision on the Toodo chat (owner-approved exception to the supervisor
     // never talking to the owner), and the decision tick runs with the report checks.
-    const decisionCtx: DecisionContext = { config: deps.config, toodo: chat, now: deps.clock.now, home };
+    const decisionCtx: DecisionContext = { config: deps.config, toodo: chat, now: deps.clock.now, home, taskNotes: new ToodoWriter(deps.tunables.toodoWriter) };
     const routeLaneReports = laneReportsPass({
       deps, ops, reports: reportStore, review, decisions: decisionCtx, home, enqueue: enqueueSweep, watchdog,
     });

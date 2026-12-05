@@ -348,7 +348,7 @@ export const fakeLaneTaskWriter = (fail?: Error): { readonly writer: LaneTaskWri
     if (fail) throw fail;
     return { wrote: true, task: { id: args[0] as number, status: "in_progress", resolution: null, refs: [], notes: [], criteria: [] } };
   };
-  return { writer: { review: call("review"), pause: call("pause"), resume: call("resume"), backToInProgress: call("backToInProgress") }, calls };
+  return { writer: { review: call("review"), pause: call("pause"), resume: call("resume"), backToInProgress: call("backToInProgress"), addProgressNote: call("addProgressNote") }, calls };
 };
 
 /** A fixture patch split into its config part and its tunables part (keys of BUILT_IN). */
