@@ -11,18 +11,11 @@ import { type ChatNotice, markChatRead } from "../storage/chat-channels.ts";
 import { activePushSubscriptions, activePushTargets, nativePushDevice, pushSubscription } from "../storage/push.ts";
 import { openMemoryDatabase } from "../storage/testing.ts";
 import { type WatchedTask, Watch, agentMessageAlert, awaitingAlert, testAlert } from "./alerts.ts";
-import {
-  Http,
-  PushInputError,
-  PushTestError,
-  PushWorker,
-  RETRY_DELAYS_MS,
-  TIME_TO_LIVE,
-  deliver,
-  holdFor,
-  parseSubscription,
-  sendTest,
-} from "./push.ts";
+import { PushTestError, deliver, sendTest } from "./deliver.ts";
+import { RETRY_DELAYS_MS, TIME_TO_LIVE } from "./push.ts";
+import { PushInputError, parseSubscription } from "./subscription.ts";
+import { Http, type SendError, isTransient } from "./transport.ts";
+import { PushWorker, holdFor } from "./worker.ts";
 import { ACTIVE_WINDOW_MS } from "./presence.ts";
 import { Browser, FakeGateway, FakeTransport, registered, subscribed, testGateway, testPush } from "./testing.ts";
 
@@ -42,6 +35,29 @@ async function errorOf(action: Promise<unknown>): Promise<Error> {
   }
   throw new Error("expected a rejection");
 }
+
+describe("isTransient", () => {
+  const refused = (status: number): SendError => ({ kind: "refused", response: { status, body: "" } });
+
+  test("an unreachable push service is worth retrying", () => {
+    expect(isTransient({ kind: "unreachable", message: "connection reset" })).toBe(true);
+  });
+
+  test("a dropped subscription and an unbuildable message are final", () => {
+    expect(isTransient({ kind: "gone" })).toBe(false);
+    expect(isTransient({ kind: "failed", message: "payload too large" })).toBe(false);
+  });
+
+  test("a refusal is transient for 429 and every 5xx", () => {
+    for (const status of [429, 500, 502, 503, 599]) expect(isTransient(refused(status))).toBe(true);
+  });
+
+  test("any other refusal is final", () => {
+    for (const status of [400, 401, 403, 404, 408, 410, 413, 428, 430, 499]) {
+      expect(isTransient(refused(status))).toBe(false);
+    }
+  });
+});
 
 describe("push delivery", () => {
   test("transient failures are retried and the latest failure is kept", async () => {

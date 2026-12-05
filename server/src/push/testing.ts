@@ -17,7 +17,8 @@ import { createDevice } from "../storage/devices.ts";
 import { saveNativePushDevice, savePushSubscription, setPushSettings } from "../storage/push.ts";
 import { VapidKey, base64url, bytes, contentKeys } from "./crypto.ts";
 import { Gateway, GatewayKey } from "./gateway.ts";
-import { KEY_FILE, Push, type PushRequest, type PushResponse, RETRY_DELAYS_MS, type Transport } from "./push.ts";
+import { KEY_FILE, Push, RETRY_DELAYS_MS } from "./push.ts";
+import type { PushRequest, PushResponse, Transport } from "./transport.ts";
 
 /** The time the push tests act at, in Unix seconds. */
 export const NOW = 100;

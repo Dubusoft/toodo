@@ -36,7 +36,8 @@ import {
 } from "../domain/push.ts";
 import { type Gateway, GatewayRefusal } from "../push/gateway.ts";
 import type { ChatTarget } from "../push/alerts.ts";
-import { parseSubscription, PushInputError, PushTestError, sendTest, type SubscriptionInput } from "../push/push.ts";
+import { PushTestError, sendTest } from "../push/deliver.ts";
+import { parseSubscription, PushInputError, type SubscriptionInput } from "../push/subscription.ts";
 import {
   deleteNativePushDevice,
   deletePushSubscription,

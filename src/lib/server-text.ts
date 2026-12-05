@@ -11,7 +11,7 @@ import type { Messages } from "@/locales/en";
  * its log, and stores them as text. This knows those sentences by their fixed wording (see
  * `server/src/mcp/tools/lifecycle.ts`, `server/src/storage/task-waits.ts`,
  * `server/src/storage/task-dependencies.ts`, `server/src/commands/tasks.ts`,
- * `server/src/commands/backup.ts`, `describeSendError` in `server/src/push/push.ts`, and `device`
+ * `server/src/commands/backup.ts`, `describeSendError` in `server/src/push/transport.ts`, and `device`
  * in `server/src/http/push.ts`) and
  * shows them from the catalog. Any other text, such as a note an agent wrote, stays as it is.
  */
