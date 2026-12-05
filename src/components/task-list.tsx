@@ -42,11 +42,13 @@ import { WorkspaceDetails } from "@/components/workspace-settings";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
+import { TimelineSkeleton } from "@/components/timeline-skeleton";
 import type { AllView } from "@/lib/route";
 import type { Messages } from "@/locales/en";
 
 // The timeline pulls in React Flow, so it loads only when it is first shown.
-const TaskGraph = lazy(() => import("@/components/task-graph").then((module) => ({ default: module.TaskGraph })));
+export const loadTaskGraph = () => import("@/components/task-graph");
+const TaskGraph = lazy(() => loadTaskGraph().then((module) => ({ default: module.TaskGraph })));
 // The details sheet and the sections only it shows load when a task is first opened.
 const TaskDetailsSheet = lazy(() =>
   import("@/components/task-details").then((module) => ({ default: module.TaskDetailsSheet })),
@@ -508,7 +510,7 @@ export function TaskList({
             </>
           ) : (
             <ErrorBoundary label="the timeline">
-              <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">{m.tasks.loadingTimeline}</p>}>
+              <Suspense fallback={<TimelineSkeleton />}>
                 <TaskGraph
                   tasks={[...timelineTasks, ...prerequisites]}
                   allTasks={allTasks.data}

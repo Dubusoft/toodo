@@ -37,7 +37,7 @@ import { InstallBanner } from "@/components/install-banner";
 import { LoneLane } from "@/components/lane-view";
 import { NeedsAttention } from "@/components/needs-attention";
 import { usePushPromptAfterSignIn } from "@/components/notifications-panel";
-import { TaskList, type TaskDraft, type ShownTask } from "@/components/task-list";
+import { TaskList, loadTaskGraph, type TaskDraft, type ShownTask } from "@/components/task-list";
 import { EmptyState, useServerDown } from "@/components/task-common";
 import { SettingsDialog, type SettingsSection } from "@/components/settings-dialog";
 import { StickyNotes } from "@/components/sticky-notes";
@@ -248,6 +248,14 @@ export default function App() {
   const selected =
     workspaces.data?.find((workspace) => workspace.id === selectedId) ?? workspaces.data?.[0];
   const showTimeline = () => openPage({ page: "all", view: "timeline", task: null });
+  // The timeline's chunk loads alongside the first requests, not after them: TaskList mounts only once they return.
+  const timelineRoute = route.page === "all" && route.view === "timeline";
+  useEffect(() => {
+    if (timelineRoute) {
+      // A failure here is ignored: `lazy` retries the import and the ErrorBoundary reports it.
+      loadTaskGraph().catch(() => {});
+    }
+  }, [timelineRoute]);
 
   const tasks = useTasks();
   const [paletteOpen, setPaletteOpen] = useState(false);
