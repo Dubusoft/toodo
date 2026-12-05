@@ -274,10 +274,13 @@ plan -> build -> release -> publish          (npm; never waits on desktop)
 ```
 
 - `desktop` runs after `release`, because the build bundles the server archives from the
-  published release. `tauri build --target <target> --bundles app,dmg` gets the version and
+  published release. `tauri build --target <target> --bundles app` gets the version and
   the updater pubkey as a config override; Tauri signs, notarizes, and staples the `.app` and
-  signs the updater tarball. A temporary keychain made after the build then signs the DMG,
-  `notarytool submit --wait` notarizes it, and `stapler staple` staples it. The job fails
+  signs the updater tarball. dmgbuild then makes the DMG from
+  `desktop/scripts/dmg-settings.py` (window 660x400, 128 px icons, app on the left and
+  Applications on the right), because Tauri's `bundle_dmg.sh` skips the Finder layout on CI.
+  A temporary keychain made after that signs the DMG, `notarytool submit --wait` notarizes
+  it, and `stapler staple` staples it. The job fails
   unless `spctl --assess --type execute` accepts the `.app` and `stapler validate` and
   `spctl -a -t open --context context:primary-signature` accept the DMG.
 - `desktop-release` builds `latest.json` with `scripts/desktop-latest-json.mjs` (notes from
@@ -295,11 +298,12 @@ files.
 
 Until all nine values are set, `plan` sets `desktop=false` and prints one `::notice::` that
 lists the missing ones. The macOS `desktop` job still runs on every push: `tauri build --target
-<target> --bundles app,dmg` with no `APPLE_*` variable and `bundle.createUpdaterArtifacts` set
-to `false`, so the app is neither signed with a Developer ID nor notarized and no updater
-tarball is made. The job checks that it made one `.app` and one DMG, then uploads
-`toodo-desktop-v<version>-<platform>.dmg` and its `.sha256` only as the CI artifact
-`macos-unsigned-<platform>`, with a `::notice::` naming the missing values. That name doesn't
+<target> --bundles app` and the same dmgbuild step, with no `APPLE_*` variable and
+`bundle.createUpdaterArtifacts` set to `false`, so the app is neither signed with a Developer
+ID nor notarized and no updater tarball is made. The job checks that it made one `.app` and
+one DMG, then uploads `toodo-desktop-v<version>-<platform>.dmg` and its `.sha256` only as the
+CI artifact `macos-unsigned-<platform>`, with a `::notice::` naming the missing values. That
+name doesn't
 match the `desktop-*` pattern `desktop-release` downloads, so an unnotarized DMG never reaches
 the release or `latest.json`. The server release, npm publish, Linux packages, and Windows
 installer go ahead, and `release.yml` doesn't wait for a macOS `latest.json`.
