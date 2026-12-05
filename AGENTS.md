@@ -326,6 +326,7 @@ Run from the repository root unless noted. Package manager is npm.
 - Test (TypeScript server): `npm run test:server`
 - Test (host): `npm run test:host`
 - Test (site Worker): `npm run test:site`
+- Test (push gateway Worker): `npm run test:push`
 - Dev (site Worker): `npx --yes wrangler@4 dev` in `site/`; see `site/README.md` for local D1 setup
 - Dev (relay Worker): `npm install`, then
   `npx wrangler dev --local-upstream 127.0.0.1:8787 --var LINK_CHECK:off` in `relay/`; see
