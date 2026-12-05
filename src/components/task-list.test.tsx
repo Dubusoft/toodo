@@ -297,7 +297,12 @@ describe("TaskList of a workspace", () => {
     for (const name of ["Branch", "Worktree", "Pull request", "Runs", "Git activity"]) {
       expect(within(details).queryByRole("region", { name })).not.toBeInTheDocument();
     }
-    expect(await within(details).findByRole("list", { name: "Refs of #4" })).toHaveTextContent("Lanedraft");
+    const refs = await within(details).findByRole("list", { name: "Refs of #4" });
+    expect(within(refs).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Lanedraft", "PR#7"]);
+    const pullRequest = within(refs).getByRole("link", { name: "Pull request #7" });
+    expect(pullRequest).toHaveTextContent("#7");
+    expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
+    expect(pullRequest).toHaveAttribute("title", "https://github.com/acme/app/pull/7");
     const menu = await openMenu(4, details);
     expect(within(menu).getByRole("menuitem", { name: "Pause #4" })).toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Link issue to #4" })).not.toBeInTheDocument();

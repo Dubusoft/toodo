@@ -192,3 +192,15 @@ test("adds a year in review section to a year only", () => {
   );
   expect(markdown(period("quarter", "2026-06-01"), entries)).not.toContain("Year in review");
 });
+
+test("lists each distinct pull request once whether stored bare or with the pr prefix", () => {
+  const bare = completed(1, local(2026, 10, 13, 15));
+  bare.task.refs.push("https://github.com/Acme/toodo/pull/4");
+  const both = completed(2, local(2026, 10, 13, 15));
+  both.task.refs.push("https://github.com/Acme/toodo/pull/4", "pr:https://github.com/acme/toodo/pull/4");
+
+  const text = markdown(week(), [bare, both]);
+
+  expect(text).toContain("- [feat] Task 1 (toodo, 2026-10-13, https://github.com/Acme/toodo/pull/4)\n");
+  expect(text).toContain("- [feat] Task 2 (toodo, 2026-10-13, https://github.com/Acme/toodo/pull/4)\n");
+});

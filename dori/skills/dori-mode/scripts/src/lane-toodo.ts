@@ -18,6 +18,9 @@ type LaneToodoDeps = Pick<FlowDeps, "config" | "tunables" | "registry">;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+export const pullRequestRef = (repo: string, number: number): string =>
+  `pr:https://github.com/${repo.toLowerCase()}/pull/${number}`;
+
 /** No workspace to open a lane's task in: `--workspace` names no unarchived one, or none's repository names a Done repo. */
 export class LaneWorkspaceRefused extends Error {}
 
@@ -92,7 +95,7 @@ export const recordLaneTransition = async (
   try {
     switch (transition.kind) {
       case "done-claimed":
-        await writer.review(task, [...transition.pulls.map((p) => `pr:https://github.com/${p.repo}/pull/${p.number}`), `lane:${lane.key}`]);
+        await writer.review(task, [...transition.pulls.map((p) => pullRequestRef(p.repo, p.number)), `lane:${lane.key}`]);
         return;
       case "paused":
         await writer.pause(task, transition.note.trim() || `Lane ${lane.key} paused`);

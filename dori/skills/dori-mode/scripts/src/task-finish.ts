@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
+import { pullRequestRef } from "./lane-toodo.ts";
 import type { Lane } from "./registry.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
 import { errLine, oneLine } from "./line-text.ts";
@@ -270,7 +271,7 @@ export const taskFinisher = (deps: TaskFinisherDeps): TaskFinisher => async (lan
       // A URL criterion is checked by toodo itself when the task completes.
       if (criterion.kind === "manual" && criterion.state !== "met") await deps.writer.checkCriterion(task, criterion.id, evidence);
     }
-    await deps.writer.completeTask(task, { note: `Merged: ${merged}. Completed by the dori supervisor when lane ${lane.key} closed.`, refs: merges.map((m) => m.url) });
+    await deps.writer.completeTask(task, { note: `Merged: ${merged}. Completed by the dori supervisor when lane ${lane.key} closed.`, refs: merges.map((m) => pullRequestRef(m.repo, m.number)) });
   } catch (e) {
     // The merge still happened: its fact line is appended without the Toodo part, and the task stays the lead's.
     return { tag: "failed", lines: [notCompletedLine(lane, task, `toodo: ${errLine(e)}`), await appendMergeFact(deps, lane, merges)] };

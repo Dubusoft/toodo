@@ -43,3 +43,16 @@ test("writes one CSV row per task with local times, quoted fields, and formulas 
       "\r\n",
   );
 });
+
+test("writes each distinct pull request once whether stored bare or with the pr prefix", () => {
+  const at = local(2026, 10, 13, 15);
+  const bare = completed(1, at);
+  bare.task.refs.push("https://github.com/Acme/toodo/pull/4");
+  const both = completed(2, at);
+  both.task.refs.push("https://github.com/Acme/toodo/pull/4", "pr:https://github.com/acme/toodo/pull/4/files", "pr:https://github.com/acme/toodo/pull/5");
+
+  const rows = csv(render(week(), [bare, both], "+00:00", at)).split("\r\n");
+
+  expect(rows[1]).toContain(",https://github.com/Acme/toodo/pull/4,");
+  expect(rows[2]).toContain(",https://github.com/Acme/toodo/pull/4 https://github.com/acme/toodo/pull/5,");
+});

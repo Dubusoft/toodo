@@ -228,10 +228,18 @@ function durations(entries: ReviewEntry[], span: (entry: ReviewEntry) => [Timest
   });
 }
 
-/** The pull request URL a task references as `pr:<url>`, or `null` when it has none. */
+/** A bare GitHub pull request URL, also with a path, query, or fragment after the number. */
+const githubPullRequestUrl = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+(?:[/?#].*)?$/i;
+
+/**
+ * The pull request URL a task references: the first ref, in ref order, that is either
+ * `pr:<url>` (returned without the prefix) or a bare GitHub pull request URL such as
+ * `https://github.com/acme/toodo/pull/7`; `null` when it has none.
+ */
 export function pullRequestRef(task: Pick<Task, "refs">): string | null {
   for (const ref of task.refs) {
     if (ref.startsWith("pr:") && /^https?:\/\//.test(ref.slice(3))) return ref.slice(3);
+    if (githubPullRequestUrl.test(ref)) return ref;
   }
   return null;
 }

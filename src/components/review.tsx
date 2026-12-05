@@ -12,6 +12,7 @@ import { TaskTypeBadge } from "@/components/task-type-badge";
 import { Button, IconButton } from "@/components/button";
 import { EmptyState } from "@/components/task-list";
 import { MissingPlanMark, TaskLabels } from "@/components/task-common";
+import { PullRequestLink } from "@/components/pull-request-link";
 import { TaskEditForm } from "@/components/task-edit-form";
 import { inputClass } from "@/components/workspace-list";
 import { When } from "@/components/when";
@@ -56,7 +57,6 @@ import {
   periodContaining,
   periodLabel,
   planVsActual,
-  pullRequestNumber,
   pullRequestRef,
   pullRequestStats,
   reviewLabels,
@@ -75,7 +75,6 @@ import type { Messages } from "@/locales/en";
 import { activeSeconds, formatDate, formatFull, waitingSeconds, workSegments } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { saveFile } from "@/web/files";
-import { openUrl } from "@/web/opener";
 
 const outcomeStyles: Record<ReviewOutcome, string> = {
   completed: toneText.success,
@@ -681,27 +680,6 @@ function TaskTime({ task, shown }: { task: Task; shown: Shown }) {
         </ul>
       )}
     </div>
-  );
-}
-
-function PullRequestLink({ url, stats }: { url: string; stats: ReviewEntry["pullRequest"] }) {
-  const m = useMessages();
-  const number = pullRequestNumber(url);
-  const open = (event: { preventDefault: () => void }) => {
-    event.preventDefault();
-    openUrl(url).catch((error: unknown) => console.error(`Failed to open ${url}`, error));
-  };
-  return (
-    <a
-      href={url}
-      title={stats ? `${url} \u00b7 ${pullRequestStats(stats, m)}` : url}
-      aria-label={number ? m.review.numberedPullRequest(number) : m.review.pullRequest}
-      onClick={open}
-      onAuxClick={open}
-      className="shrink-0 text-xs text-primary underline underline-offset-2 hover:no-underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-    >
-      {number ? `#${number}` : m.review.pullRequestShort}
-    </a>
   );
 }
 
