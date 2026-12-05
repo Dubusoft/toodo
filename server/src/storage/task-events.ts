@@ -19,10 +19,6 @@ export type StatusChanges = {
   readonly changes: readonly StatusChange[]; readonly ready: readonly ReadyTask[]; readonly cursor: StatusCursor;
 };
 
-export function minStatusCursor(a: StatusCursor, b: StatusCursor): StatusCursor {
-  return { statusChange: Math.min(a.statusChange, b.statusChange), adoption: Math.min(a.adoption, b.adoption) };
-}
-
 /** Records a move of a task to `status`; a move to done records the resolution it ended with. */
 export function recordEvent(db: Database, event: {
   readonly task: TaskId; readonly status: TaskStatus; readonly at: number; readonly reason?: string | null;
