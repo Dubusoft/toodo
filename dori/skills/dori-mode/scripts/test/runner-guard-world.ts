@@ -5,7 +5,7 @@ import type { Runner } from "../src/run.ts";
 import { RunnerGuardBoard } from "../src/runner/guard.ts";
 import { HUB_FILE, RunnerHub } from "../src/runner/hub.ts";
 import type { AnyRunnerEvent } from "../src/runner/protocol.ts";
-import { supervisorSweeps } from "../src/supervise-loop.ts";
+import { supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 export const T0 = 1_800_000_000_000;

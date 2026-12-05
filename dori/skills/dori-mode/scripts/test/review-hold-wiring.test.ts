@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { claimDone, type FlowDeps, watchTick } from "../src/done-flow.ts";
 import { type Lane, statusOf } from "../src/registry.ts";
 import { type PrInfo, ReviewGate } from "../src/review-gate.ts";
-import { supervisorSweeps, withReviewHold } from "../src/supervise-loop.ts";
+import { withReviewHold } from "../src/supervise-loop.ts";
+import { supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { depsFor, fakeClock, newWorld, withState, type World, withSqliteStore } from "./fakes.ts";
 
 /**

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { Supervisor } from "../src/supervise.ts";
 import { enqueueLaunch, launchQueue, launchQueueText, recordLaunchVerdict } from "../src/routing.ts";
-import { supervisorSweeps } from "../src/supervise-loop.ts";
+import { supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { RunnerGuardBoard } from "../src/runner/guard.ts";
 import type { AnyRunnerEvent } from "../src/runner/protocol.ts";
 import { SqliteStore } from "../src/store.ts";

@@ -8,7 +8,7 @@ import { eventClass } from "../src/event-policy.ts";
 import { checkMemory, itemRefs, MEMORY_CHECK_EVERY_MS, MEMORY_CHECK_GROWTH_BYTES, memorySizeTrigger, memorySweep, needsAction, openItems, renderMemoryReport } from "../src/memory-check.ts";
 import type { Lane } from "../src/registry.ts";
 import { type Ran, run, type RunOptions } from "../src/run.ts";
-import { runSweeps, supervisorSweeps } from "../src/supervise-loop.ts";
+import { runSweeps, supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-10-22T00:00:00.000Z");

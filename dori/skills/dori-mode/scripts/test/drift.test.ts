@@ -9,7 +9,7 @@ import { eventClass } from "../src/event-policy.ts";
 import type { OpenPull } from "../src/github-events.ts";
 import type { LaneReport, LaneReportStore } from "../src/lane-report-store.ts";
 import type { Lane } from "../src/registry.ts";
-import { supervisorSweeps } from "../src/supervise-loop.ts";
+import { supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const T0 = Date.parse("2026-01-01T12:00:00.000Z");
