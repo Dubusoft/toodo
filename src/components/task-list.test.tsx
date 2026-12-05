@@ -218,6 +218,29 @@ describe("TaskList of a workspace", () => {
     await waitFor(() => expect(status).toHaveTextContent("Showing 1 of 2 tasks."));
   });
 
+  it("orders the tasks filtered to Ready by what finishing each frees, and names it on the row", async () => {
+    renderTasks(app, [
+      task(3, app, "Write outline"),
+      task(4, app, "Draft summary"),
+      task(5, app, "Book venue"),
+      task(6, app, "Order snacks"),
+      task(7, app, "Review outline", { dependsOn: [3] }),
+      task(8, app, "Edit summary", { dependsOn: [4] }),
+      task(9, app, "Publish summary", { dependsOn: [8] }),
+      task(10, app, "Send invitations", { dependsOn: [5], dueDate: "2026-12-24" }),
+    ]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ready" }));
+
+    const rows = within(screen.getByRole("list", { name: "Task list" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.dataset.taskRow)).toEqual(["5", "4", "3", "6"]);
+    expect(
+      within(rows[0]).getByRole("note", { name: "#5 unblocks 1 waiting task; #10 is due first, on 2026-12-24" }),
+    ).toHaveTextContent("Unblocks 1 → #10 (due 2026-12-24)");
+    expect(within(rows[1]).getByRole("note", { name: "#4 unblocks 2 waiting tasks" })).toHaveTextContent("Unblocks 2");
+    expect(within(rows[3]).queryByRole("note")).toBeNull();
+  });
+
   it("shows the workspace repository as a link and saves edits to its details", async () => {
     mocked.updateWorkspace.mockResolvedValue(ok({ ...app, repository: null }));
     renderTasks(app, []);

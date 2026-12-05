@@ -694,7 +694,14 @@ The MCP server has 44 tools:
 - Workspaces: `list_workspaces`, `create_workspace`, `update_workspace`,
   `archive_workspace`.
 - Reading tasks: `list_tasks`, `search_tasks`, `get_task`, `current_task` (finds a task by
-  one of its refs, such as `lane:search`).
+  one of its refs, such as `lane:search`). `list_tasks` replies `{ "tasks": [...], "more" }`,
+  at most `limit` tasks (50 when omitted), with `more` true when the limit left matching
+  tasks out. Each task carries `ready`, `blockedBy`, `dependents`, `dependentCount` (the
+  unfinished tasks waiting on it, directly or not), and `unblocksDue` (the nearest due
+  date among them). `order` is `id` (the default: the newest matches by ascending ID),
+  `unblocks` (what to start next: work due soonest freed first, then the most tasks
+  freed), or `due` (the task's own due date, none last); `brief: true` lists only the
+  fields needed to choose, with links as IDs.
 - Planning: `create_task`, `create_plan`, `update_task`, `move_task`, `add_dependency`,
   `remove_dependency`, `add_related`, `remove_related`, `add_criterion`,
   `remove_criterion`.

@@ -1,6 +1,7 @@
 // Reading tasks: lists, search, details with their links, and the review report.
 
 import type * as B from "../../../../src/lib/api.ts";
+import { compareUnblocks, unblocksOf, type Unblocks } from "../../../../src/lib/unblocks.ts";
 import { attachment } from "../../commands/chat-types.ts";
 import { invalidInput, rejected } from "../../commands/errors.ts";
 import { attachToTask as attachFiles } from "../../commands/task-attachments.ts";
@@ -48,43 +49,123 @@ export type ListedTask = B.Task & {
   blockedBy: TaskLink[];
   /** Tasks that depend on this task, ordered by ascending ID. */
   dependents: TaskLink[];
+  /** How many unfinished tasks wait on this task, directly or through other unfinished tasks. */
+  dependentCount: number;
+  /** The earliest due date among those tasks; null when none has one. */
+  unblocksDue: string | null;
 };
 
-export function listTasks(storage: Storage, request: ReturnType<typeof R.listTasks>): ListedTask[] {
+/** A task as list_tasks returns it with brief: its links as IDs, without its history. */
+export type BriefTask = {
+  id: number;
+  workspaceId: number;
+  title: string;
+  status: TaskStatus;
+  ready: boolean;
+  dueDate: string | null;
+  /** The tasks it depends on, by ascending ID. */
+  dependsOn: number[];
+  /** The tasks it depends on that keep it from starting. */
+  blockedBy: number[];
+  /** The tasks that depend on it directly, by ascending ID. */
+  dependents: number[];
+  dependentCount: number;
+  unblocksDue: string | null;
+};
+
+/** What list_tasks replies: a page of tasks, and whether the limit left matching tasks out. */
+export type TaskList<T> = { tasks: T[]; more: boolean };
+
+/** A task list_tasks matched, with what it needs to order and render it. */
+type Matched = { id: TaskId; task: Task; blockedBy: TaskLink[]; ready: boolean; unblocks: Unblocks };
+
+/** Orders `a` and `b` by their own due date, those without one last, then by ascending ID. */
+function compareDue(a: Matched, b: Matched): number {
+  const dueA = a.task.dueDate;
+  const dueB = b.task.dueDate;
+  if (dueA !== null && dueB !== null) return dueA.compare(dueB) || a.id - b.id;
+  if (dueA !== null) return -1;
+  if (dueB !== null) return 1;
+  return a.id - b.id;
+}
+
+export function listTasks(
+  storage: Storage,
+  request: ReturnType<typeof R.listTasks>,
+): TaskList<ListedTask> | TaskList<BriefTask> {
   if (request.workspace_id !== null && storage.getWorkspace(workspaceId(request.workspace_id)) === null) {
     throw new StorageError({ kind: "workspace_not_found", workspace: request.workspace_id });
   }
-  if (request.limit !== null) taskPageLimit(request.limit);
+  const limit = request.limit ?? DEFAULT_LIST_LIMIT;
+  taskPageLimit(limit);
   let statuses: TaskStatus[] = request.status ?? [];
   if (request.ready === true) {
     // Only a planned task can be ready.
-    if (statuses.length > 0 && !statuses.includes("planned")) return [];
+    if (statuses.length > 0 && !statuses.includes("planned")) return { tasks: [], more: false };
     statuses = ["planned"];
   }
+  const byId = request.order === "id";
   const tasks = storage.queryTasks({
     workspace: request.workspace_id === null ? null : workspaceId(request.workspace_id),
     statuses,
     ids: null,
     before: request.before_id === null ? null : taskId(request.before_id),
-    // Readiness is known only once the prerequisites are loaded, so the limit then applies
-    // after filtering by it.
-    limit: request.ready === null ? request.limit : null,
+    // One more than the limit tells whether more match. Readiness is known only once the
+    // prerequisites are loaded, and the other orders rank every match, so the limit then
+    // applies afterwards.
+    limit: byId && request.ready === null ? limit + 1 : null,
     autopilot: request.autopilot,
   });
   const known = prerequisites(storage, tasks);
-  const dependents = new Links(storage);
-  const listed = tasks
+  const links = new Links(storage);
+  const unblocks = unblocksOf(
+    [...links.tasks.values()].map((task) => ({
+      id: task.id,
+      status: task.status,
+      dependsOn: task.dependsOn,
+      dueDate: task.dueDate === null ? null : task.dueDate.toString(),
+    })),
+  );
+  const matched: Matched[] = tasks
     .map((task) => {
       const blockedBy = blockedByOf(known, task);
-      return {
-        ...taskShape(task),
-        ready: isReady(task, blockedBy),
-        blockedBy,
-        dependents: dependents.links(dependents.dependents(task.id)),
-      };
+      return { id: task.id, task, blockedBy, ready: isReady(task, blockedBy), unblocks: unblocks(task.id) };
     })
     .filter((item) => request.ready === null || item.ready === request.ready);
-  return request.limit === null ? listed : listed.slice(Math.max(0, listed.length - request.limit));
+  if (request.order === "unblocks") matched.sort(compareUnblocks);
+  else if (request.order === "due") matched.sort(compareDue);
+  const more = matched.length > limit;
+  // By ID the page is the newest matches, still by ascending ID; otherwise the first ones.
+  const page = byId ? matched.slice(Math.max(0, matched.length - limit)) : matched.slice(0, limit);
+  if (request.brief) {
+    return {
+      tasks: page.map(({ id, task, blockedBy, ready, unblocks }) => ({
+        id,
+        workspaceId: task.workspaceId,
+        title: task.title,
+        status: task.status,
+        ready,
+        dueDate: task.dueDate === null ? null : task.dueDate.toString(),
+        dependsOn: ascending(task.dependsOn),
+        blockedBy: blockedBy.map((link) => link.id),
+        dependents: links.dependents(id),
+        dependentCount: unblocks.count,
+        unblocksDue: unblocks.due,
+      })),
+      more,
+    };
+  }
+  return {
+    tasks: page.map(({ id, task, blockedBy, ready, unblocks }) => ({
+      ...taskShape(task),
+      ready,
+      blockedBy,
+      dependents: links.links(links.dependents(id)),
+      dependentCount: unblocks.count,
+      unblocksDue: unblocks.due,
+    })),
+    more,
+  };
 }
 
 /** `tasks` and the tasks they depend on, by ID. */
@@ -198,6 +279,8 @@ export function currentTask(storage: Storage, request: ReturnType<typeof R.curre
   return taskShape(matches[0]);
 }
 
+/** How many tasks list_tasks returns when no limit is given. */
+const DEFAULT_LIST_LIMIT = 50;
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 100;
 

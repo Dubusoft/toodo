@@ -83,11 +83,16 @@ that every fragment appears in both texts and that no placeholder is left.
 1. List what can start now:
 
    ```json
-   { "workspace_id": 1, "ready": true }
+   { "workspace_id": 1, "ready": true, "order": "unblocks", "brief": true }
    ```
 
-   `list_tasks` marks each task `ready`, lists `blockedBy` (prerequisites that aren't done
-   yet), and `dependents` (tasks that depend on it).
+   `list_tasks` replies `{ "tasks": [...], "more": false }`. It marks each task `ready`,
+   lists `blockedBy` (prerequisites that aren't done yet) and `dependents` (tasks that
+   depend on it), and counts in `dependentCount` the unfinished tasks waiting on it,
+   directly or not, with `unblocksDue`, the nearest due date among them. `order:
+   "unblocks"` puts first the task to start next: the one freeing work due soonest, then
+   the one freeing the most tasks; `order: "due"` sorts by the task's own due date.
+   `brief: true` leaves out descriptions, notes, and history and lists links as IDs.
 
 2. Record the start with `start_task`, a reason, and refs that tie the task to where the
    work happens. Toodo moves it to `in_progress` and creates nothing else:
@@ -120,8 +125,9 @@ that every fragment appears in both texts and that no placeholder is left.
 
 ## Following Progress
 
-- `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` keeps the
-  overview short; page back with `before_id`.
+- `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` (50 when
+  omitted) keeps the overview short; `more: true` says the limit left tasks out, and by
+  ID you page back with `before_id`.
 - `get_task` shows a task's notes, refs, criteria, and status history. A blocker note
   means the worker needs someone; answer it or tell the user.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as

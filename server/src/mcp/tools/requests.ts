@@ -31,6 +31,8 @@ const concludeOutcome = variants("not_adopted", "shipped_with");
 export const reviewPeriodKind = variants("week", "month", "quarter", "year", "custom");
 export const reportFormat = variants("markdown", "csv");
 const progressNoteKind = variants("progress", "decision");
+/** The orders list_tasks lists tasks in: by ID, by what finishing each one frees, or by due date. */
+const listOrder = variants("id", "unblocks", "due");
 export const threadStatus = variants("open", "closed");
 
 export const estimate: Decoder<B.Estimate> = struct(
@@ -74,6 +76,8 @@ export const listTasks = struct("ListTasks", {
   limit: optional(u32),
   before_id: optional(i64),
   autopilot: optional(bool),
+  order: defaulted(listOrder, () => "id" as const),
+  brief: flag,
 });
 
 export const createWorkspace = struct("CreateWorkspace", {

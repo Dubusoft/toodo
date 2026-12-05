@@ -1372,7 +1372,7 @@
   },
   {
     "name": "list_tasks",
-    "description": "List tasks with status and depends_on, of one workspace or of all workspaces, by ascending ID. Each task has ready (planned, not waiting until a time, and nothing blocks it, so start_task or resume_task can begin it now), blockedBy (the tasks it depends on that are not done yet, or done as not_adopted, which never unblocks it), and dependents (the tasks that depend on it, by ascending ID). Narrow the list to keep it short: status (e.g. [\"planned\", \"in_progress\"]), ready (true for tasks to start now), autopilot (true for tasks marked for autopilot), and limit (the newest matching tasks). When a page holds limit tasks, pass its first ID as before_id to read older ones.",
+    "description": "List tasks with status and depends_on, of one workspace or of all workspaces. Replies {\"tasks\": [...], \"more\": true or false}: more is true when the limit (50 when omitted) left matching tasks out. Each task has ready (planned, not waiting until a time, and nothing blocks it, so start_task or resume_task can begin it now), blockedBy (the tasks it depends on that are not done yet, or done as not_adopted, which never unblocks it), dependents (the tasks that depend on it, by ascending ID), dependentCount (the unfinished tasks waiting on it, directly or not), and unblocksDue (the nearest due date among them, or null). brief true lists each task with only id, workspaceId, title, status, ready, dueDate, dependsOn, blockedBy, dependents (as IDs), dependentCount, and unblocksDue. order sorts them: id (default, ascending ID), unblocks (what to start next: the task freeing work with the nearest due date first, then the one freeing the most tasks), or due (own due date, tasks without one last). Narrow the list to keep it short: status (e.g. [\"planned\", \"in_progress\"]), ready (true for tasks to start now), autopilot (true for tasks marked for autopilot), and limit. list_tasks {\"ready\": true, \"order\": \"unblocks\", \"brief\": true} picks the next task. By ID, when more is true, pass the first ID as before_id to read older ones.",
     "inputSchema": {
       "$defs": {
         "TaskStatus": {
@@ -1406,15 +1406,30 @@
             "null"
           ]
         },
+        "brief": {
+          "default": false,
+          "description": "List each task with only its id, workspaceId, title, status, ready, dueDate, the IDs\nof dependsOn, blockedBy, and dependents, dependentCount, and unblocksDue.",
+          "type": "boolean"
+        },
         "limit": {
           "default": null,
-          "description": "At most this many tasks (1 to 500): the matching tasks with the highest IDs, still\nlisted by ascending ID. Every matching task when omitted.",
+          "description": "At most this many tasks (1 to 500), 50 when omitted. With order id, the matching tasks\nwith the highest IDs, still listed by ascending ID; with order unblocks or due, the first\nmatching tasks in that order. more is true when matching tasks were left out.",
           "format": "uint32",
           "minimum": 0,
           "type": [
             "integer",
             "null"
           ]
+        },
+        "order": {
+          "default": "id",
+          "description": "`id`: by ascending ID. `unblocks`: what to start next, the tasks whose unfinished\ndependents (direct or not) have the nearest due date first, then those with the most\ndependents, then by ID. `due`: by the task's own due date, those without one last, then\nby ID.",
+          "enum": [
+            "id",
+            "unblocks",
+            "due"
+          ],
+          "type": "string"
         },
         "ready": {
           "default": null,
