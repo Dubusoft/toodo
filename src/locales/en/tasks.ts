@@ -66,7 +66,7 @@ export const tasks = {
   tryAgain: "Try again",
   taskFilters: "Task filters",
   searchTasks: "Search tasks",
-  searchHint: "Search title, description, or #number",
+  searchHint: "Search title, description, notes, refs, or #number",
   statusFilter: "Status filter",
   typeFilter: "Type filter",
   autopilotFilter: "Only tasks marked for autopilot",
