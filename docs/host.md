@@ -78,6 +78,21 @@ log: a check logs `HOST_HEALTHCHECK <name> ok` or `HOST_HEALTHCHECK <name> faili
 <reason>` when its state changes, and `HOST_HEALTHCHECK_SEND_FAILED <name>: <status or
 error>` when a ping cannot be sent. Without the file the host logs `HOST_HEALTHCHECK_OFF`.
 
+The pings belong to the owner's own server, so the host pings only when its data directory
+is a default one: the directory the Toodo root holds without `TOODO_DATA_DIR`, or the one
+`toodo init` recorded in `~/.config/toodo/data-dir`. Paths are compared with symlinks
+resolved, so a unit that sets `TOODO_DATA_DIR` to the default path still pings. Any other
+data directory logs `HOST_HEALTHCHECK_OFF (non-default data dir <dir>; TOODO_HEALTHCHECK=on
+turns it on)` and reads no ping file. `TOODO_HEALTHCHECK=on` or `off` overrides this;
+anything else is refused at startup.
+
+To start a temporary server (QA, experiments), give it its own data directory; the health
+check stays off on its own:
+
+```sh
+TOODO_DATA_DIR=/tmp/toodo-qa TOODO_LISTEN=127.0.0.1:0 TOODO_SUPERVISOR=off TOODO_RELAY=off bun host/src/main.ts
+```
+
 When `toodo.service` stops, nothing pings, and healthchecks.io alerts the owner after the
 checks' grace time, without the Toodo chat.
 

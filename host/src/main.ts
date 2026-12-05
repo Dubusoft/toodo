@@ -17,7 +17,7 @@ import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";
 import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
-import { doriMaxAge, gatewayProbe, healthcheckPaths, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
+import { defaultDataDirs, doriMaxAge, gatewayProbe, healthcheckPaths, healthcheckSwitch, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
 
 /** Whether this runs as the binary `bun build --compile` made rather than from a checkout. */
@@ -189,11 +189,13 @@ export const runHost = async (): Promise<void> => {
   let mode: "on" | "off";
   let service: string;
   let relayOrigin: string;
+  let healthcheck: Awaited<ReturnType<typeof healthcheckSwitch>>;
   try {
     config = configFromEnv((name) => process.env[name]);
     mode = parseSupervisorSwitch(process.env.TOODO_SUPERVISOR, COMPILED, Boolean(process.env.DORI_BUN));
     service = parsePublicUrl(process.env.TOODO_REMOTE_SERVICE ?? DEFAULT_REMOTE_SERVICE);
     relayOrigin = parseRelay(process.env.TOODO_RELAY);
+    healthcheck = await healthcheckSwitch(process.env.TOODO_HEALTHCHECK, config.dataDir, await defaultDataDirs(process.env));
   } catch (e) {
     console.error(`toodo: ${message(e)}`);
     process.exit(2);
@@ -284,19 +286,23 @@ export const runHost = async (): Promise<void> => {
     remote.subscribe(follow);
     follow();
   }
-  const paths = healthcheckPaths(process.env);
-  const urls = await readPingFile(paths.pingFile);
-  // The core is probed over loopback, whatever address it listens on.
-  const local = new URL(host.url);
-  if (local.hostname === "0.0.0.0") local.hostname = "127.0.0.1";
-  if (local.hostname === "[::]") local.hostname = "[::1]";
-  health = urls.toodo === undefined && urls.dori === undefined ? undefined : startHealthcheck(urls, {
-    probes: { toodo: httpProbe(local), dori: gatewayProbe(paths.gatewayStatus, doriMaxAge(process.env.DORI_MAX_AGE_MS)) },
-    log: (line) => { console.log(line); },
-  });
-  console.log(health
-    ? `HOST_HEALTHCHECK_ON ${[urls.toodo && "toodo", urls.dori && "dori"].filter(Boolean).join(" and ")} every minute, ping URLs from ${paths.pingFile}`
-    : `HOST_HEALTHCHECK_OFF no HC_TOODO_URL or HC_DORI_URL in ${paths.pingFile}`);
+  if (healthcheck.on) {
+    const paths = healthcheckPaths(process.env);
+    const urls = await readPingFile(paths.pingFile);
+    // The core is probed over loopback, whatever address it listens on.
+    const local = new URL(host.url);
+    if (local.hostname === "0.0.0.0") local.hostname = "127.0.0.1";
+    if (local.hostname === "[::]") local.hostname = "[::1]";
+    health = urls.toodo === undefined && urls.dori === undefined ? undefined : startHealthcheck(urls, {
+      probes: { toodo: httpProbe(local), dori: gatewayProbe(paths.gatewayStatus, doriMaxAge(process.env.DORI_MAX_AGE_MS)) },
+      log: (line) => { console.log(line); },
+    });
+    console.log(health
+      ? `HOST_HEALTHCHECK_ON ${[urls.toodo && "toodo", urls.dori && "dori"].filter(Boolean).join(" and ")} every minute, ping URLs from ${paths.pingFile}`
+      : `HOST_HEALTHCHECK_OFF no HC_TOODO_URL or HC_DORI_URL in ${paths.pingFile}`);
+  } else {
+    console.log(`HOST_HEALTHCHECK_OFF (${healthcheck.reason})`);
+  }
   process.on("SIGHUP", () => { void host.reloadSupervisor(); });
 };
 

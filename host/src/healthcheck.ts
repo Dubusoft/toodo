@@ -5,9 +5,10 @@
 //   old: HC_DORI_URL, else its /fail.
 // The ping URLs are secrets of a kind (anyone holding one can ping), so they are read from their file and never logged.
 // This runs on the main thread, so it makes no *Sync calls (sync-check.test.ts).
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { resolveToodoHome } from "../../server/src/home/root.ts";
+import { join, resolve } from "node:path";
+import { resolveToodoHome, toodoDataDir } from "../../server/src/home/root.ts";
 
 export const PING_FILE = join(".config", "host-healthcheck.env");
 export const PING_INTERVAL_MS = 60_000;
@@ -136,6 +137,51 @@ export const healthcheckPaths = (env: Readonly<Record<string, string | undefined
     pingFile: env.TOODO_HEALTHCHECK_FILE || join(home, PING_FILE),
     gatewayStatus: join(resolveToodoHome(home, (name) => env[name]).state, "gateway-status.json"),
   };
+};
+
+/** The path with symlinks resolved when it exists, else just made absolute. */
+const canonical = async (path: string): Promise<string> => {
+  try {
+    return await realpath(path);
+  } catch {
+    return resolve(path);
+  }
+};
+
+/**
+ * The data directories a host owns by default: the one `toodoDataDir` gives without `TOODO_DATA_DIR`, and the one
+ * `toodo init` recorded in `$XDG_CONFIG_HOME/toodo/data-dir` (as `hostConfig` reads it) when that is not blank.
+ */
+export const defaultDataDirs = async (env: Readonly<Record<string, string | undefined>>): Promise<string[]> => {
+  const home = env.HOME || homedir();
+  const dirs = [toodoDataDir(home, (name) => (name === "TOODO_DATA_DIR" ? undefined : env[name]))];
+  const recorded = join(env.XDG_CONFIG_HOME || join(home, ".config"), "toodo", "data-dir");
+  const file = Bun.file(recorded);
+  if (await file.exists()) {
+    const dir = (await file.text()).trim();
+    if (dir) dirs.push(dir);
+  }
+  return dirs;
+};
+
+/**
+ * Whether the host pings healthchecks.io. `TOODO_HEALTHCHECK` `on` or `off` decides; unset, it is on only when the
+ * core's data directory is a default one, so a temporary server (`TOODO_DATA_DIR=/tmp/...`) never pings the owner's
+ * checks. Paths are compared made absolute with symlinks resolved. `reason` completes the `HOST_HEALTHCHECK_OFF` log line.
+ */
+export const healthcheckSwitch = async (
+  value: string | undefined,
+  dataDir: string,
+  defaults: readonly string[],
+): Promise<{ readonly on: boolean; readonly reason: string }> => {
+  if (value === "on") return { on: true, reason: "TOODO_HEALTHCHECK=on" };
+  if (value === "off") return { on: false, reason: "TOODO_HEALTHCHECK=off" };
+  if (value !== undefined && value !== "") throw new Error(`TOODO_HEALTHCHECK must be on or off, got ${JSON.stringify(value)}`);
+  const dir = await canonical(dataDir);
+  const isDefault = (await Promise.all(defaults.map(canonical))).includes(dir);
+  return isDefault
+    ? { on: true, reason: "default data dir" }
+    : { on: false, reason: `non-default data dir ${dataDir}; TOODO_HEALTHCHECK=on turns it on` };
 };
 
 /** `DORI_MAX_AGE_MS` as the timer script read it, else {@link DORI_MAX_AGE_MS}. */
