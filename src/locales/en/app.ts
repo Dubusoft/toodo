@@ -211,6 +211,7 @@ export const app = {
     firstTitle: "Create a workspace to start planning tasks.",
     firstHint: "A workspace groups tasks, e.g. those of one repository or project.",
     removeName: (name: string) => `Remove ${name}`,
+    more: (name: string) => `More for ${name}`,
     removeQuestion: (name: string) => `Remove ${name} and its tasks from Toodo? They move to Settings > Trash, where they can be restored.`,
     confirmRemove: (name: string) => `Confirm remove ${name}`,
     archiveTooltip: "Move the workspace and its tasks to the trash",

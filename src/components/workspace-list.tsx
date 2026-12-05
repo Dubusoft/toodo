@@ -1,11 +1,12 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Folder, FolderOpen, Plus, X } from "lucide-react";
+import { Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { AddMachineDialog } from "@/components/add-machine";
-import { Button, IconButton } from "@/components/button";
+import { Button } from "@/components/button";
 import { MachineSelector, MachineTree, WorkingCount } from "@/components/machine-tree";
+import { MoreMenu } from "@/components/more-menu";
 import { useServerDown } from "@/components/task-common";
 import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -154,7 +155,9 @@ type WorkspaceItemProps = {
 /**
  * A workspace in the list, with a folder icon and the count of its working lanes, so it reads
  * apart from the smaller lane rows under it. The selected one is tinted, with its folder open in
- * the primary colour, so it reads apart from a hovered row; removing it asks for confirmation first.
+ * the primary colour, so it reads apart from a hovered row. Its "More" button, holding Remove,
+ * shows on the selected row, and on another row only while it is hovered or has the focus within
+ * (or its menu is open), on every device; Remove asks for confirmation inline first.
  */
 function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
   const m = useMessages();
@@ -194,17 +197,28 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
         </button>
         <WorkingCount count={working} />
         {!confirming && (
-          <IconButton
-            size="sm"
+          <MoreMenu
+            label={copy.more(workspace.name)}
             variant="ghost"
-            label={copy.removeName(workspace.name)}
-            tooltip={copy.archiveTooltip}
-            icon={<X />}
-            className="mr-1 shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:min-h-11 max-md:min-w-11 [@media(hover:none)]:opacity-100"
-            onClick={() => {
-              deleteWorkspace.reset();
-              setConfirming(true);
-            }}
+            className={cn(
+              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 max-md:min-h-11 max-md:min-w-11",
+              selected ? "opacity-100" : "opacity-0",
+            )}
+            actions={[
+              {
+                key: "remove",
+                label: copy.remove,
+                ariaLabel: copy.removeName(workspace.name),
+                title: copy.archiveTooltip,
+                icon: <Trash2 />,
+                destructive: true,
+                changesData: true,
+                onSelect: () => {
+                  deleteWorkspace.reset();
+                  setConfirming(true);
+                },
+              },
+            ]}
           />
         )}
       </div>
