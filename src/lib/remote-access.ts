@@ -143,10 +143,8 @@ export type AccountReply = { readonly identities: readonly AccountIdentity[]; re
 /** `GET /api/v1/account/session`: the signed-in account, if any, and the providers this service offers. */
 export type AccountSessionReply = { readonly account: AccountReply | null; readonly providers: readonly SignInProvider[] };
 export type ConnectDetails = { readonly machine: string; readonly expiresAt: number };
-export type ConnectDeny = { readonly userCode: string };
 /** `POST /api/v1/connect/approve`: the {@link LinkedMachine} `id` the approval links, whose `hostId` shows once it uplinks. */
 export type ConnectApproveReply = { readonly machineId: number };
-export type SuspendRequest = { readonly reason: string };
 export type AdminHandleReply = Omit<RemoteStatus, "status"> & {
   readonly status: HandleStatus | "released";
   /** Unix seconds, or null for a handle that is not in quarantine. */
@@ -197,4 +195,3 @@ export type RemoteAccessView = RemoteAccessState & {
  * signs the machine out of the service. */
 export const REMOTE_OPS = ["connect", "disconnect", "forget"] as const;
 export type RemoteOp = (typeof REMOTE_OPS)[number];
-export type RemoteChange = { readonly op: RemoteOp };

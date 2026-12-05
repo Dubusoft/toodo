@@ -204,5 +204,3 @@ export function useTimelineViewport<N extends Node>({
     bar: (id: TaskId) => container.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`) ?? null,
   };
 }
-
-export type TimelineViewport = ReturnType<typeof useTimelineViewport>;

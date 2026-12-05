@@ -20,7 +20,6 @@ The CLI is a thin layer over typed modules you can import in your own scripts:
 
 | Module | What it gives you |
 |---|---|
-| `src/messenger/typing.ts` | `Timers`: the interval timers seam (`realTimers` in production) |
 | `src/messenger/voice.ts` | `transcribe`: voice note to text through your hook |
 | `src/doctor.ts` | `runDoctor`: read-only checks (units, hc, paths, config, Toodo chat, heartbeat, tools, disk) as OK/WARN/FAIL with the fix; `doctorMain` prints it and returns the exit code |
 | `src/status.ts` | `collectStatus` / `renderStatus`: the no-LLM one-screen summary behind `dori status` and the status panel |

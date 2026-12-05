@@ -150,5 +150,3 @@ export const pidAlive = (pid: number, sinceMs?: number, opts: AliveOptions = {})
   const stat = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim();
   return stat !== "" && !stat.startsWith("Z");
 };
-
-export const alive = pidAlive;
