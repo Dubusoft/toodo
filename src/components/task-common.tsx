@@ -3,6 +3,8 @@ import { en, type Messages } from "@/locales/en";
 import { lazy, useSyncExternalStore, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { Inbox } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { Button } from "@/components/button";
+import type { SheetNavigation } from "@/components/task-details/navigation";
 import type { Task, TaskId, TaskType, WorkspaceId } from "@/lib/bindings";
 import { shownStatus, type ShownStatus } from "@/lib/task-filter";
 import { dueState, formatDueDate, type MissingPlanField, missingPlan, missingPlanLabel } from "@/lib/plan";
@@ -148,6 +150,53 @@ export type TaskContext = {
 export function taskRef(id: TaskId, of: WorkspaceId, { byId, workspaceName }: TaskContext): string {
   const other = byId.get(id);
   return other === undefined || other.workspaceId === of ? `#${id}` : `${workspaceName(other.workspaceId)} #${id}`;
+}
+
+/**
+ * A task linked to the one shown, as a list item: a button with its reference and title that
+ * opens it in the sheet (disabled when the sheet cannot), then its status. `children` follow,
+ * such as a button that removes the link.
+ */
+export function LinkedTask({
+  id,
+  of,
+  context,
+  navigation,
+  openLabel,
+  tooltip,
+  className,
+  children,
+}: {
+  id: TaskId;
+  /** The workspace of the task shown, so references to other workspaces name theirs. */
+  of: WorkspaceId;
+  context: TaskContext;
+  navigation?: SheetNavigation;
+  /** The accessible name of the open button, from the task's reference. */
+  openLabel: (ref: string) => string;
+  /** Replaces the title as the button's tooltip. */
+  tooltip?: string;
+  className?: string;
+  children?: ReactNode;
+}) {
+  const other = context.byId.get(id);
+  const ref = taskRef(id, of, context);
+  return (
+    <li className={cn("inline-flex min-w-0 max-w-full items-center gap-1 max-md:gap-2", className)}>
+      <Button
+        size="sm"
+        variant="secondary"
+        label={other === undefined ? ref : `${ref} ${other.title}`}
+        aria-label={openLabel(ref)}
+        tooltip={tooltip ?? other?.title}
+        className="min-w-0 max-w-56 tabular-nums max-md:min-h-11 max-md:max-w-none"
+        isDisabled={navigation === undefined || !navigation.canOpen(id)}
+        onClick={() => navigation?.open(id)}
+      />
+      {other !== undefined && <StatusBadge task={other} byId={context.byId} />}
+      {children}
+    </li>
+  );
 }
 
 export function DetailField({ label, children }: { label: string; children: ReactNode }) {

@@ -44,7 +44,7 @@ describe("App: timeline", () => {
     });
     chooseOption(add, "#1 Add low level API");
     const dependencies = await screen.findByRole("group", { name: "Dependencies of #3" });
-    await waitFor(() => expect(within(dependencies).getByText("toodo #1")).toBeInTheDocument());
+    await waitFor(() => expect(within(dependencies).getByRole("button", { name: "Open toodo #1" })).toBeInTheDocument());
     expect(mocked.addDependency).toHaveBeenCalledWith(3, 1, false);
 
     fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
@@ -55,7 +55,9 @@ describe("App: timeline", () => {
     expect(within(tasks).getByText("Add low level API")).toBeInTheDocument();
     expect(within(tasks).getByText("Write docs")).toBeInTheDocument();
     const all = await openDetails("Build UI");
-    expect(within(within(all).getByRole("group", { name: "Dependencies of #3" })).getByText("toodo #1")).toBeInTheDocument();
+    expect(
+      within(within(all).getByRole("group", { name: "Dependencies of #3" })).getByRole("button", { name: "Open toodo #1" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "New task" })).not.toBeInTheDocument();
   });
 
