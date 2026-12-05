@@ -356,3 +356,4 @@ export type MachineAddresses = { readonly ok: true; readonly addresses: readonly
 export type MachineReply<O extends MachineOp = MachineOp> =
   | ({ readonly ok: true } & MachineResults[O])
   | { readonly ok: false; readonly error: string; readonly refused?: boolean };
+// ci trigger probe c
