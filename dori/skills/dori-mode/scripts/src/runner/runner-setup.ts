@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { configureKeys, pruneRunnerConfig, readSeenKeys, RUNNER_CONFIG_KEYS, RUNNER_UNASKED_KEYS, runnerConfigDefault, writeSeenKeys, type Json, type KeyPrompter } from "../config-keys.ts";
 import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home/root.ts";
+import { isRecord } from "../guards.ts";
 import { encodedPowerShell, sshArgv, type GuardMachine } from "../remote-guard.ts";
 import type { Ran, Runner } from "../run.ts";
 import { writeFileAtomic } from "../setup.ts";
@@ -138,7 +139,6 @@ export type RunnerSetupDeps = {
   readonly requireFile?: boolean;
 };
 
-const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * A runner-config whose `agents` lack the `review` profile refuses every review lane (`agent-profile`). When

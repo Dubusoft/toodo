@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 
+import { isRecord } from "./guards.ts";
 import { AUTO_REPORT_SCOPES, CONFIG_FILE_KEYS, DEFAULT_LANE_SANDBOX, defaultConfig, HOOK_KEYS, LEGACY_RUNNER_KEYS } from "./config.ts";
 import { DEFAULT_POLICY, effectiveWorktreeRoot, GUARD_KEYS, RUNNER_POLICY_KEYS } from "./runner/policy.ts";
 import { writeFileAtomic } from "./setup.ts";
@@ -73,7 +74,6 @@ export class ConfigKeyError extends Error {}
 
 export type Pruned = { readonly next: Json; readonly removed: readonly string[] };
 
-const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `value` without the subkeys outside `kept` (each pushed to `removed` as `<key>.<sub>`). */
 const pruneSub = (key: string, value: Json, keep: (sub: string) => boolean, removed: string[]): Json => {

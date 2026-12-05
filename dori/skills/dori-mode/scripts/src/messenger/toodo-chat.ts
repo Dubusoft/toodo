@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   type ToodoAttachment, type ToodoClientConfig, type ToodoFetch, type ToodoFile, ToodoMcp, TOODO_TOOL_NOT_FOUND, ToodoWriteFailed, toAttachment,
 } from "../toodo-client.ts";
+import { isRecord } from "../guards.ts";
 import { guardText } from "./http.ts";
 
 /*
@@ -62,7 +63,6 @@ export const TOODO_FILES_MAX = 10;
 /** A button under Dori's message (toodo-server's chat action): `key` comes back in the choice, `label` is shown. */
 export type ToodoAction = { readonly key: string; readonly label: string; readonly style?: "default" | "primary" | "danger" };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
 const toMessage = (raw: unknown, tool: string): ToodoChatMessage => {

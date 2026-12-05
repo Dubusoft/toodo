@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
 import { leadModels, qualifiedModel, type DoriConfig, type LeadModel } from "./config.ts";
-import { isRecord, readJsonState } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
+import { readJsonState } from "./durable-write.ts";
 
 export type LeadRestartRequest = {
   readonly id: string;

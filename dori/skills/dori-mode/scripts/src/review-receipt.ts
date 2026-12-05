@@ -1,6 +1,7 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
+import { sha256 } from "./hash.ts";
 /**
  * Review receipt contract (design 5.4, adjusted by the T1 report section 6).
  *
@@ -155,9 +156,6 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const TASK_FILE = /^([A-Za-z0-9_-]+)\.json$/;
 const MAX_JSON_DEPTH = 64;
-
-/** Lowercase sha256 hex of a UTF-8 string. */
-const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
 /**
  * The snapshot fields that make up what a review reviewed: the diff from the merge base to the head, into the base

@@ -76,15 +76,15 @@ type QueuedBranch = BranchTarget & { readonly settled?: string; readonly note?: 
  */
 export type CleanupQueue = { readonly worktrees: QueuedWorktree[]; readonly branches: QueuedBranch[]; readonly held?: Readonly<Record<string, string>> };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const isObjectLike = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 const BRANCH_FIELDS = ["repo", "n", "base", "branch", "sha", "root", "remote"] as const;
 
 /** The cleanup queue in a closed lane's receipt; empty for a lane an older dori closed (its `kept:` lines still count). */
 const cleanupQueue = (lane: Lane): CleanupQueue => {
-  const queue = isRecord(lane.receipt) ? lane.receipt.queue : undefined;
-  if (!isRecord(queue)) return { worktrees: [], branches: [] };
-  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isRecord) : []);
-  const held = isRecord(queue.held) ? Object.entries(queue.held).filter((e): e is [string, string] => typeof e[1] === "string") : [];
+  const queue = isObjectLike(lane.receipt) ? lane.receipt.queue : undefined;
+  if (!isObjectLike(queue)) return { worktrees: [], branches: [] };
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObjectLike) : []);
+  const held = isObjectLike(queue.held) ? Object.entries(queue.held).filter((e): e is [string, string] => typeof e[1] === "string") : [];
   return {
     worktrees: list(queue.worktrees).filter((w) => typeof w.path === "string" && typeof w.root === "string") as unknown as QueuedWorktree[],
     branches: list(queue.branches).filter((b) => BRANCH_FIELDS.every((k) => typeof b[k] === "string")) as unknown as QueuedBranch[],
@@ -282,7 +282,7 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
     }
     if (queue.worktrees.some((w) => gone.has(w.path)) || settled.size || heldChanged) {
       await deps.registry.patch(lane.key, (current) => {
-        if (!isRecord(current.receipt)) return undefined;
+        if (!isObjectLike(current.receipt)) return undefined;
         const now = cleanupQueue(current);
         return { receipt: { ...current.receipt, queue: {
           worktrees: now.worktrees.map((w) => (gone.has(w.path) ? { ...w, removed: true as const } : w)),

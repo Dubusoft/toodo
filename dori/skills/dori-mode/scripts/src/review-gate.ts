@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
+import { sha256 } from "./hash.ts";
 import { claimGate } from "./ci-follow.ts";
 import { type DoriConfig, laneModel } from "./config.ts";
 import { closeLane, type FlowDeps, objectDone } from "./done-flow.ts";
@@ -71,7 +72,6 @@ export const REVIEW_CRITERIA = [
   "- C5 Consistency: types, docs, config and callers match the changed code; no dead or contradictory paths are left behind.",
 ].join("\n");
 
-const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 const short = (sha: string): string => sha.slice(0, 7);
 const repoName = (repo: string): string => (repo.split("/")[1] ?? repo).toLowerCase().replace(/[^a-z0-9.-]/g, "-");
 const prUrl = (repo: string, n: number): string => `https://github.com/${repo}/pull/${n}`;

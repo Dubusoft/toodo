@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { isRecord } from "./guards.ts";
 import { LAUNCH_ACTION, OPEN_STATES, type Operation, type OperationStore, REARM_ACTION, settleOperation } from "./operations.ts";
 import { redactSecrets } from "./redact.ts";
 import { QUOTA_PROVIDER_IDS } from "./quota-providers.ts";
@@ -78,8 +79,6 @@ export const DEFAULT_AUTOPILOT: AutopilotConfig = {
   executor: false,
   mergeBase: "dev", tickSec: 300, quotaCacheSec: 90,
 };
-
-export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * Keys read as nothing so an older config still loads: the bundle design's, `mode` (autopilot is always on; `dori

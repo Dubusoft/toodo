@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 
 import type { FlowDeps } from "./done-flow.ts";
+import { isRecord } from "./guards.ts";
 import { syncDir } from "./durable-write.ts";
 import type { LaneOps } from "./lane-ops.ts";
 import type { Lane } from "./registry.ts";
@@ -63,7 +64,6 @@ type State = {
 };
 type Targets = { numbers: Set<number>; branches: Set<string> };
 const EMPTY: State = { repos: {}, failures: {} };
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The response fields the poll reads. The cache keeps only these: a cached PR is a few hundred bytes, not tens of KB. */
 const READ_FIELDS = new Set([

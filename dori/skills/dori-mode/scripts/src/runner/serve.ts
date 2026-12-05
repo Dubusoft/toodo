@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isRecord } from "../guards.ts";
 import { paneAlive, type Pane } from "../panes.ts";
 import type { Clock } from "../run.ts";
 import { backoffMs, HANDSHAKE_TIMEOUT_MS, type RunnerClient, yieldTurn } from "./client.ts";
@@ -791,7 +792,6 @@ export type DispatchDeps = {
   readonly effects?: { readonly [T in SupervisorCommandType]?: (command: Extract<AnySupervisorCommand, { readonly type: T }>) => Promise<EffectOutput<T>> };
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * The runner's command dispatcher. For every command the supervisor sends (`runner.rotate` is handled by the client):

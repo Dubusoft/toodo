@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
 import type { Finding, ReviewReceipt } from "./review-receipt.ts";
+import { isRecord } from "./guards.ts";
+import { sha256 } from "./hash.ts";
 import { oneLine } from "./line-text.ts";
 
 /**
@@ -29,10 +30,6 @@ export type ReviewResponse = {
 const RESPONSE_KEYS: readonly string[] = ["jobId", "responses"];
 const ANSWER_KEYS: readonly string[] = ["id", "status", "note", "evidence"];
 const ANSWER_REQUIRED: readonly string[] = ["id", "status", "note"];
-
-const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Collapse every run of whitespace to one space and trim the ends. */
 

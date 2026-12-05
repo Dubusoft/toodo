@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { platform } from "node:os";
 
 import { omoSessionsDir } from "../config.ts";
+import { isRecord } from "../guards.ts";
 import { type HostSample, sampleHost } from "../host-guard.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
 import { readProviderAccounts } from "../provider-login.ts";
@@ -224,7 +225,6 @@ export type QueryDispatchDeps = QueryDeps & {
   readonly log: (line: string) => void;
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * The runner's query dispatcher, for client.ts `onQuery`: each `q.*` frame is checked (policy.ts `checkQuery`: schema,

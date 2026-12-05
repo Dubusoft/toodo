@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { isRecord, readJsonState, replaceFileDurable } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
+import { readJsonState, replaceFileDurable } from "./durable-write.ts";
 import type { DoriConfig } from "./config.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { Repos } from "./repos.ts";

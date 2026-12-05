@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { isRecord } from "./guards.ts";
 import type { ToodoTask } from "./autopilot.ts";
 
 /**
@@ -46,7 +47,6 @@ export const readToken = (tokenFile: string, fail: (message: string) => Error): 
   return token;
 };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const STATUSES = new Set(["planned", "in_progress", "in_review", "done"]);
 const RESOLUTIONS = new Set(["merged", "completed", "not_adopted"]);

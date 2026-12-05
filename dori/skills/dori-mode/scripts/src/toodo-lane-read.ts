@@ -1,4 +1,5 @@
 import { redactSecrets } from "./redact.ts";
+import { isRecord } from "./guards.ts";
 import type { ToodoReadCommand } from "./toodo-client.ts";
 
 /**
@@ -36,7 +37,6 @@ export const LANE_TOODO_SEARCH_LIMIT = 50;
 const SEARCH_PAGES = 10;
 const PAGE = 500;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 
 /**

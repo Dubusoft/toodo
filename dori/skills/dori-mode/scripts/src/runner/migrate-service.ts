@@ -3,7 +3,7 @@ import type { Runner } from "../run.ts";
 import { realClock, run } from "../run.ts";
 import { HC_LAUNCHD_LABEL } from "../runtime/hc.ts";
 import { LAUNCHD_LABEL, RUNNER_UNIT } from "./service.ts";
-import { isRecord } from "../durable-write.ts";
+import { isRecord } from "../guards.ts";
 import { MigrationRefused } from "./migrate-config.ts";
 import type { MigrationFs } from "./migrate-fs.ts";
 

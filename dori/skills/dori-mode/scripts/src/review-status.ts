@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
-import { isRecord, readJsonState } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
+import { readJsonState } from "./durable-write.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type DecisionContext, type DecisionSpec, openedLine, openOwnerDecision, refIds, taskOfLane } from "./owner-decisions.ts";
 import type { Lane } from "./registry.ts";

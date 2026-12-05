@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-import { isRecord } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
 import { receiptSnapshot, SNAPSHOT_IDENTITY_FIELDS, snapshotKey, type ReviewErrorCode, type ReviewJob, type ReviewReceipt, type ReviewSnapshot } from "./review-receipt.ts";
 import { immediate, openStateDb } from "./store.ts";
 

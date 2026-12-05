@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { Database } from "bun:sqlite";
 import { DECISIONS_FILE, type DecisionsFile, importDecisions, type OwnerDecision, readDecisionRows } from "./decision-store.ts";
-import { isRecord } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
 import { importLaunchSlots, LAUNCH_SLOTS_FILE, type LaunchSlot, readLaunchSlotRows } from "./launch-admission.ts";
 import { importReviewJobs, readReviewJobRows, REVIEW_JOBS_FILE, type ReviewJobRecord } from "./review-jobs.ts";
 import { snapshotKey } from "./review-receipt.ts";

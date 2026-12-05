@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
-import { createHash } from "node:crypto";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../setup.ts";
 import { MAX_FRAME_BYTES, type BodyRef, type RunnerEventBodies, type RunnerEventType } from "./protocol.ts";
 import { checkManagedReport } from "./lane-files.ts";
 import { HOUR_MS } from "../time-ms.ts";
+import { sha256 } from "../hash.ts";
 
 /**
  * The runner outbox (`<runnerDir>/outbox.sqlite`, WAL): every runner event is appended here before it is sent, with
@@ -81,7 +81,6 @@ type Row = {
   body_path: string | null; body_sha: string | null; body_bytes: number | null; body_cut: number | null;
 };
 
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 /** Cuts `text` to at most `OUTBOX_BODY_CAP` bytes on a character boundary and appends the marker. */
 const capText = (text: string): { text: string; truncated: boolean } => {

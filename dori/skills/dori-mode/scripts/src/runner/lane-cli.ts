@@ -11,6 +11,7 @@ import { isReportKind } from "./report-kinds.ts";
 import { laneSecretExec, SECRET_NAMES_ENV, type ExecGrant } from "./lane-secret-exec.ts";
 import { realClock, run as realRun, type Clock, type Runner } from "../run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
+import { shellQuote } from "../line-text.ts";
 import type { Connector, Transport } from "./transport.ts";
 
 /**
@@ -199,8 +200,6 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
 };
 
 /** `text` as one single-quoted POSIX shell word. */
-const shellQuote = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
-
 export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): Promise<number> => {
   const [sub = "", ...rest] = args;
   if (!(LANE_CLI_COMMANDS as readonly string[]).includes(sub) || (sub === "lane" && rest[0] !== "status")) {

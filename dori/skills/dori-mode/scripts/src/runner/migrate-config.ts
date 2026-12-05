@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { resolveToodoHome, type ToodoRoot } from "../../../../../../server/src/home/root.ts";
-import { isRecord } from "../durable-write.ts";
+import { isRecord } from "../guards.ts";
 import { writeFileAtomic } from "../setup.ts";
 import { RUNNER_FILE_MODE } from "./fs-safety.ts";
 

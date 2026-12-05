@@ -1,7 +1,8 @@
-import { createHash } from "node:crypto";
 import { join } from "node:path";
 
-import { isRecord, readJsonState } from "./durable-write.ts";
+import { readJsonState } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
+import { sha256 } from "./hash.ts";
 import { isRepoRelativePath, type ReviewSnapshot, snapshotKey } from "./review-receipt.ts";
 import { withStateLockSync } from "./state-lock.ts";
 import { saveJsonFile } from "./store.ts";
@@ -33,8 +34,6 @@ const CONDITION_RULES = ["diff:modify-only", `limit:files<=${EXEMPT_MAX_FILES}`,
 
 /** Words naming install, deploy, permission, auth, security or operations steps: a changed line with one is reviewed. */
 const SENSITIVE = /install|deploy|permission|auth|token|secret|password|credential|sudo|chmod|security|설치|배포|권한|인증|보안|비밀/i;
-
-const sha256 = (text: string): string => createHash("sha256").update(text, "utf8").digest("hex");
 
 /** One hunk line: its kind and text (without the leading marker). */
 type HunkLine = { readonly kind: " " | "+" | "-"; readonly text: string };

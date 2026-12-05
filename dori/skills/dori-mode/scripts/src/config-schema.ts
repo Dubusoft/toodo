@@ -1,6 +1,8 @@
 // The version of config.json's layout and the table of key changes between versions. `dori setup` (pruneObsolete in
 // setup.ts) applies the steps a file has not had yet and stamps it with the current version. Pure: no file IO.
 
+import { isRecord } from "./guards.ts";
+
 type Json = Record<string, unknown>;
 
 /** The top-level key that holds a file's schema version; absent means version 0 (written before versions existed). */
@@ -114,7 +116,6 @@ export type SchemaMigrated = {
   readonly dropped: readonly (readonly [string, string])[];
 };
 
-const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * Applies every CONFIG_MIGRATIONS step newer than `raw`'s version. Removals are left to the caller (they are not in
