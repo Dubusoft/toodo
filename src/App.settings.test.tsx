@@ -83,12 +83,14 @@ describe("App: workspaces and settings", () => {
     await renderWorkspace();
 
     expect(await screen.findByText("Add storage")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove toodo" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for toodo" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove toodo" }));
     expect(mocked.deleteWorkspace).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.queryByRole("button", { name: "Confirm remove toodo" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove toodo" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for toodo" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove toodo" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm remove toodo" }));
     expect(await findAlert()).toHaveTextContent("database is locked");
     expect(screen.getByRole("region", { name: "Machines" })).toHaveTextContent("toodo");
