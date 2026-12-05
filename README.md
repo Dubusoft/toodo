@@ -215,3 +215,4 @@ the MIT License, which still applies to the code published there; in this reposi
 `AGPL-3.0-only` like the rest of Toodo. Parts of it derive from YeonGyu Kim's MIT-licensed
 Dori mode in [sisyphuslabs/dori-superagent](https://github.com/sisyphuslabs/dori-superagent);
 [`dori/NOTICE.md`](dori/NOTICE.md) keeps that copyright and permission notice.
+<!-- ci trigger probe g2 -->
