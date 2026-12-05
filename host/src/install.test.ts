@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
 import { VERSION } from "../../server/src/surface/version.ts";
-import { DATABASE_FILE } from "../../server/src/main.ts";
+import { DATABASE_FILE } from "../../server/src/home/data-files.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
 import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderTaskScript, renderTaskXml, renderUnit, taskName, uninstall, update } from "./install.ts";

@@ -23,15 +23,14 @@ import { Services } from "./http/services.ts";
 import { readPasswordHash, WEB_PASSWORD_FILE } from "./http/password.ts";
 import { loadSetupCode, SETUP_CODE_FILE } from "./http/setup.ts";
 import { anyDeviceRegistered } from "./storage/devices.ts";
-import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
+import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance } from "./http/tokens.ts";
 import { programVersion } from "./surface/version.ts";
+import { DATABASE_FILE, WEB_TOKEN_FILE } from "./home/data-files.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
 import { Push } from "./push/push.ts";
 import { PushWorker } from "./push/worker.ts";
 import { createDatabase, openConnections, openWriter } from "./storage/database.ts";
 import { Storage } from "./storage/storage.ts";
-
-export const DATABASE_FILE = "toodo.sqlite3";
 
 const WAIT_CHECK_PERIOD_MS = 5000;
 

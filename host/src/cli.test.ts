@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { VERSION } from "../../server/src/surface/version.ts";
 import { openWriter } from "../../server/src/storage/database.ts";
 import { createDatabase } from "../../server/src/storage/testing.ts";
-import { type Check, type DoctorDeps, hostConfig, logsArgs, ROOT, type Ran, renderUnit, runDoctor, serviceInstall, UNIT, updateArgs } from "./cli.ts";
+import { type Check, type DoctorDeps, hostConfig, logsArgs, ROOT, renderUnit, runDoctor, serviceInstall, updateArgs } from "./cli.ts";
+import { type Ran, UNIT } from "./util.ts";
 
 const TEMPLATE = readFileSync(join(ROOT, "host", UNIT), "utf8");
 

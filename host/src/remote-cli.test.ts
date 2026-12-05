@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { RemoteAccessView } from "../../src/lib/remote-access.ts";
-import { WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
+import { WEB_TOKEN_FILE } from "../../server/src/home/data-files.ts";
 import { remoteCommand } from "./remote-cli.ts";
 
 const dirs: string[] = [];

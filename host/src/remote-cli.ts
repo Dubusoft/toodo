@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { relayLink, type RemoteAccessView, type RemoteOp } from "../../src/lib/remote-access.ts";
-import { WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
+import { WEB_TOKEN_FILE } from "../../server/src/home/data-files.ts";
 
 export const REMOTE_USAGE = `Usage: toodo remote connect [--link CODE] | status | disconnect | forget
 

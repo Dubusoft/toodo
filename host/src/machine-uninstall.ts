@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { resolveToodoHome, RUNNER_DIR_PS1, RUNNER_DIR_SH, type Variable } from "../../server/src/home/root.ts";
 import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
 import type { Deps } from "./install.ts";
+import { errorMessage } from "./util.ts";
 
 /** The worker runner's systemd user unit and launchd label (runner/service.ts RUNNER_UNIT, runner/install.ts RUNNER_LAUNCHD_LABEL). */
 export const RUNNER_UNIT = "dori-runner.service";
@@ -40,8 +41,6 @@ const STOP_TRIES = 50;
 /** `runner/` in the Toodo root of `home` (resolveToodoHome: ~/.dori/runner on an install from before the move). */
 export const runnerDir = (home: string, variable?: Variable): string => resolveToodoHome(home, variable).runner;
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
 type MachineLink = { readonly service: string; readonly machineToken: string; readonly handle: string };
 
 const readLink = (path: string): MachineLink | undefined => {
@@ -60,7 +59,7 @@ export const forgetLink = async (d: Deps, path: string, what: string): Promise<s
   try {
     link = readLink(path);
   } catch (e) {
-    return `toodo: ${path} could not be read (${message(e)}); ${what} may still be listed on your toodo.dev account page`;
+    return `toodo: ${path} could not be read (${errorMessage(e)}); ${what} may still be listed on your toodo.dev account page`;
   }
   if (link === undefined) return undefined;
   try {
@@ -71,7 +70,7 @@ export const forgetLink = async (d: Deps, path: string, what: string): Promise<s
     });
     if (!response.ok && response.status !== 401) throw new Error(`${link.service} answered HTTP ${response.status}`);
   } catch (e) {
-    return `toodo: ${what} was not signed out of ${link.service} (${message(e)}); remove it on your account page there (${link.handle}), or run toodo uninstall again`;
+    return `toodo: ${what} was not signed out of ${link.service} (${errorMessage(e)}); remove it on your account page there (${link.handle}), or run toodo uninstall again`;
   }
   rmSync(path, { force: true });
   d.log(`Signed ${what} out of ${link.service} (${link.handle})`);

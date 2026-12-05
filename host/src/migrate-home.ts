@@ -25,8 +25,9 @@ import { parseArgs } from "node:util";
 
 import { parseEnvFile } from "../../dori/skills/dori-mode/scripts/src/credentials.ts";
 import { canonicalPath, LAYOUT_MARKER, rootRefusal, toodoDataDir } from "../../server/src/home/root.ts";
-import { WEB_TOKEN_FILE } from "../../server/src/http/tokens.ts";
-import { DATABASE_FILE } from "../../server/src/main.ts";
+import { DATABASE_FILE, WEB_TOKEN_FILE } from "../../server/src/home/data-files.ts";
+import { readText } from "./fs-sync.ts";
+import { errorMessage, type Run, UNIT } from "./util.ts";
 
 /** Where the migration reads and writes. The CLI fixes every path (`hostLayout`); tests point them at a scratch tree. */
 export type MigrateLayout = {
@@ -41,9 +42,6 @@ export type MigrateLayout = {
   /** $TMPDIR, which the destination root may not overlap (rootRefusal). */
   readonly tmpdir?: string;
 };
-
-export type Ran = { readonly code: number; readonly out: string };
-export type Run = (argv: readonly string[]) => Promise<Ran>;
 
 export type MigrateAdapter = {
   readonly fs: {
@@ -80,8 +78,6 @@ export type MigrateAdapter = {
 };
 
 export const JOURNAL_FILE = "migrate-journal.json";
-/** The unit the server and the supervisor run in; always stopped and started again when active. */
-export const SERVICE_UNIT = "toodo.service";
 
 /** The migration cannot start: nothing was changed. */
 export class MigrateRefused extends Error {
@@ -98,7 +94,7 @@ export class MigrateFailed extends Error {
     readonly failure: unknown,
     readonly rollback: readonly string[],
   ) {
-    super(`MIGRATE_FAILED at ${step}: ${message(failure)}; ${rollback.length ? `rollback incomplete: ${rollback.join("; ")}` : "rolled back"}`);
+    super(`MIGRATE_FAILED at ${step}: ${errorMessage(failure)}; ${rollback.length ? `rollback incomplete: ${rollback.join("; ")}` : "rolled back"}`);
     this.name = "MigrateFailed";
   }
 }
@@ -136,15 +132,12 @@ type Journal = {
   steps: Step[];
 };
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
 const lexists = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 const isRealDir = (path: string): boolean => {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   return stat !== undefined && stat.isDirectory();
 };
 const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
-const readText = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
 
 /** Writes through a temp file and a rename, keeping the mode of the file it replaces. */
 const writeAtomic = (path: string, text: string | Uint8Array, mode?: number): void => {
@@ -397,7 +390,7 @@ const runStep = async (p: Paths, j: Journal, a: MigrateAdapter, name: string, bo
     step.state = result === "skipped" ? "skipped" : "done";
   } catch (e) {
     step.state = "failed";
-    step.detail.error = message(e);
+    step.detail.error = errorMessage(e);
     writeJournal(p, j);
     throw e;
   }
@@ -612,7 +605,7 @@ export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter, options: 
     };
     await step("snapshot", (record) => snapshot(l, p, j, a, record));
     await step("stop", async (record) => {
-      const candidates = [...new Set([SERVICE_UNIT, ...j.units.map(unitOf)])];
+      const candidates = [...new Set([UNIT, ...j.units.map(unitOf)])];
       for (const unit of candidates) if (await a.units.isActive(unit)) j.stopped.push(unit);
       record({ units: j.stopped });
       if (j.stopped.length === 0) return "skipped";
@@ -633,7 +626,7 @@ export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter, options: 
   } catch (e) {
     j.status = "failed";
     writeJournal(p, j);
-    a.log(`toodo: ${current} failed: ${message(e)}; rolling back`);
+    a.log(`toodo: ${current} failed: ${errorMessage(e)}; rolling back`);
     throw new MigrateFailed(current, e, await rollback(l, p, j, a));
   }
   j.status = "done";
@@ -651,7 +644,7 @@ export const migrateHome = async (l: MigrateLayout, a: MigrateAdapter, options: 
 const rollback = async (l: MigrateLayout, p: Paths, j: Journal, a: MigrateAdapter): Promise<string[]> => {
   const problems: string[] = [];
   const attempt = async (what: string, body: () => void | Promise<void>) => {
-    try { await body(); } catch (e) { problems.push(`${what}: ${message(e)}`); }
+    try { await body(); } catch (e) { problems.push(`${what}: ${errorMessage(e)}`); }
   };
   const snap = () => snapshotDir(p, j);
   if (touched(j, "stop") && j.stopped.length) await attempt("stop", () => a.units.stop(j.stopped));
@@ -730,7 +723,7 @@ export const migrateHomeCommand = async (
     args: [...argv], options: { rollback: { type: "boolean" }, "allow-lane": { type: "string", multiple: true, default: [] } }, strict: true,
   });
   if (d.platform !== "linux") {
-    d.error(`toodo: migrate-home works on ${SERVICE_UNIT}, a systemd user service on a Linux host`);
+    d.error(`toodo: migrate-home works on ${UNIT}, a systemd user service on a Linux host`);
     return 1;
   }
   try {

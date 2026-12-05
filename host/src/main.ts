@@ -19,6 +19,7 @@ import type { DoriConfigStore } from "../../src/lib/dori-config.ts";
 import type { DoriSecretStore } from "../../src/lib/dori-secrets.ts";
 import { defaultDataDirs, doriMaxAge, gatewayProbe, healthcheckPaths, healthcheckSwitch, httpProbe, readPingFile, startHealthcheck } from "./healthcheck.ts";
 import { type SupervisorEvent, SupervisorHost, type SupervisorSnapshot, type SupervisorTunables, workerSpawner } from "./supervisor.ts";
+import { errorMessage } from "./util.ts";
 
 /** Whether this runs as the binary `bun build --compile` made rather than from a checkout. */
 export const COMPILED = inCompiledBinary(import.meta.url);
@@ -183,7 +184,6 @@ export const parseRelay = (value: string | undefined): string | "off" => {
 
 /** Runs the host until SIGTERM or SIGINT: `bun host/src/main.ts` in a checkout, `toodo serve` in a release. */
 export const runHost = async (): Promise<void> => {
-  const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   // The core reads the same TOODO_* environment as toodo-server (server/src/http/config.ts).
   let config: Config;
   let mode: "on" | "off";
@@ -197,7 +197,7 @@ export const runHost = async (): Promise<void> => {
     relayOrigin = parseRelay(process.env.TOODO_RELAY);
     healthcheck = await healthcheckSwitch(process.env.TOODO_HEALTHCHECK, config.dataDir, await defaultDataDirs(process.env));
   } catch (e) {
-    console.error(`toodo: ${message(e)}`);
+    console.error(`toodo: ${errorMessage(e)}`);
     process.exit(2);
   }
   let core: Core;
@@ -238,7 +238,7 @@ export const runHost = async (): Promise<void> => {
       hostStatus: () => host.status(),
     });
   } catch (e) {
-    console.error(`toodo: ${message(e)}`);
+    console.error(`toodo: ${errorMessage(e)}`);
     process.exit(1);
   }
   // Remote paths through the relay run only while remote access is on (signed in to toodo.dev and switched on).
