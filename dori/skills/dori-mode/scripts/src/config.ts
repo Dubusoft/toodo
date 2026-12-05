@@ -672,3 +672,4 @@ export const withThinking = (template: ArgvTemplate, values: Readonly<Record<str
   argv.splice(model < 0 ? 1 : template[model] === "--model" ? model + 2 : model + 1, 0, "--thinking", thinking);
   return argv;
 };
+// ci trigger probe e
