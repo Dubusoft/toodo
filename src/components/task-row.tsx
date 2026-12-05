@@ -32,11 +32,13 @@ import {
   rootBlockers,
   waitingPrerequisites,
 } from "@/lib/task-graph";
+import { shownStatus } from "@/lib/task-filter";
+import { unblocksOf } from "@/lib/unblocks";
 import { openBlocker } from "@/lib/attention";
 import { hasAutopilotLane } from "@/lib/task-chats";
 import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
-import type { MissingPlanField } from "@/lib/plan";
+import { formatDueDate, type MissingPlanField } from "@/lib/plan";
 import { firstParagraph } from "@/lib/markdown";
 import { toneChip, toneOutline, toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
@@ -134,6 +136,12 @@ export function TaskRow({
   // Where the wait starts; shown only when it reaches past the prerequisites the waiting note names.
   const roots = detailed && waitingOn.length > 0 ? rootBlockers(task, context.byId) : [];
   const showRoots = roots.some((id) => !task.dependsOn.includes(id));
+  // What finishing a ready task frees, by which the Ready list orders it; other rows skip the walk.
+  const unblocks = shownStatus(task, context.byId) === "ready" ? unblocksOf(tasks)(task.id) : null;
+  const unblocksDue =
+    unblocks === null || unblocks.due === null
+      ? undefined
+      : { task: unblocks.dueTask!, date: formatDueDate(unblocks.due, locale) };
   // What an agent reported blocks the work, or the prerequisites a pause waits on.
   const blocker = openBlocker(task, context.byId);
   const changingDependencies = addDependency.isPending || removeDependency.isPending;
@@ -363,8 +371,9 @@ export function TaskRow({
         </div>
       ) : (
         <div className={cn("flex min-w-0 flex-col", detailed ? "gap-1.5" : "gap-0.5")}>
-          {/* From md up the chips sit on the first line of a title that wraps, not between its lines. */}
-          <div className={cn("flex min-w-0 items-center gap-2", detailed ? "flex-wrap" : "max-md:flex-wrap max-md:gap-y-1 md:items-baseline")}>
+          {/* From md up the chips sit on the first line of a title that wraps, not between its lines; a title they
+              would leave narrower than its minimum takes the next line instead. */}
+          <div className={cn("flex min-w-0 flex-wrap items-center", detailed ? "gap-2" : "gap-x-2 gap-y-1 md:items-baseline")}>
             <StatusBadge task={task} byId={context.byId} />
             {/* In the sheet it keeps the 12px of the chips beside it, which the phone rule for `.text-xs` would grow. */}
             <span className={cn("shrink-0 tabular-nums text-muted-foreground", detailed ? "text-(length:--font-size-sm)" : "text-xs")}>#{task.id}</span>
@@ -398,11 +407,27 @@ export function TaskRow({
                 {m.tasks.autopilot}
               </span>
             )}
+            {unblocks !== null && unblocks.count > 0 && (
+              <span
+                role="note"
+                aria-label={m.tasks.taskUnblocks(task.id, unblocks.count, unblocksDue)}
+                title={m.tasks.taskUnblocks(task.id, unblocks.count, unblocksDue)}
+                // Cut short rather than widen a narrow row. In the sheet it keeps the 12px of the badges beside it, as
+                // the task number does.
+                className={cn(
+                  "max-w-full shrink-0 truncate rounded-md px-1.5 font-medium",
+                  detailed ? "text-(length:--font-size-sm)" : "text-xs",
+                  toneChip.attention,
+                )}
+              >
+                {m.tasks.unblocks(unblocks.count, unblocksDue)}
+              </span>
+            )}
             {!detailed && (
               // The title opens the details sheet. Below md it gets a line of its own under the chips.
               <button
                 type="button"
-                className="break-words-keep line-clamp-2 min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:order-last max-md:min-h-11 max-md:basis-full md:flex-1 md:text-sm"
+                className="break-words-keep line-clamp-2 min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:order-last max-md:min-h-11 max-md:basis-full md:min-w-32 md:flex-1 md:text-sm"
                 title={task.title}
                 data-task-title
                 onClick={onShowDetails}

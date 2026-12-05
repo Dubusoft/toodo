@@ -144,7 +144,7 @@ test("Autopilot is set on create, filterable, kept when marked again, and cleara
   expect(flagged.autopilot).toBe(true);
   const since = flagged.autopilotAt;
   expect(since).not.toBeNull();
-  const listed = (autopilot: boolean | null) => listTasks(storage, R.listTasks({ autopilot })).map((task) => task.id);
+  const listed = (autopilot: boolean | null) => listTasks(storage, R.listTasks({ autopilot })).tasks.map((task: { id: number }) => task.id);
   expect(listed(true)).toEqual([flagged.id]);
   expect(listed(false)).toEqual([plain.id]);
   expect(listed(null)).toEqual([plain.id, flagged.id]);

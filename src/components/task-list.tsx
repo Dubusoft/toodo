@@ -12,6 +12,7 @@ import { errorMessage } from "@/lib/error-messages";
 import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks, useWorkspaces } from "@/lib/queries";
 import { timelineOrder, type TimelineScale } from "@/lib/task-graph";
+import { compareUnblocks, unblocksOf } from "@/lib/unblocks";
 import {
   defaultTaskFilter,
   emptyTaskFilter,
@@ -119,6 +120,15 @@ export function TaskDetails({
 /** Whether two filter states are the same; a filter the user edits is a new object. */
 function sameFilters(a: ShownFilters, b: ShownFilters): boolean {
   return a.workspace === b.workspace && a.filter === b.filter;
+}
+
+/** `tasks` in the order of `compareUnblocks`, by what finishing each frees among `graph`. */
+function unblocksOrder(tasks: Task[], graph: Task[]): Task[] {
+  const unblocks = unblocksOf(graph);
+  return tasks
+    .map((task) => ({ task, id: task.id, unblocks: unblocks(task.id) }))
+    .sort(compareUnblocks)
+    .map(({ task }) => task);
 }
 
 export function TaskList({
@@ -274,11 +284,16 @@ export function TaskList({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   });
-  // The list runs top to bottom like the timeline's rows, oldest work first. Done tasks are
-  // folded away until asked for, or while a search or filter is narrowing the list.
+  // The list runs top to bottom like the timeline's rows, oldest work first, except that ready
+  // tasks alone come in the order of what finishing them frees, counted over every workspace,
+  // since a task waiting on one may be in another. Done tasks are folded away until asked for,
+  // or while a search or filter is narrowing the list.
   const doneListed = doneShown ?? isFilterActive(taskFilter);
   const finished = (task: Task) => ["done", "not_adopted"].includes(shownStatus(task, context.byId));
-  const ordered = timelineOrder(filtered ?? [], Date.now() / 1000);
+  const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
+  const ordered = readyOnly
+    ? unblocksOrder(filtered ?? [], allTasks.data ?? [])
+    : timelineOrder(filtered ?? [], Date.now() / 1000);
   const doneCount = ordered.filter(finished).length;
   const listed = doneListed ? ordered : ordered.filter((task) => !finished(task));
   // Prerequisites in other workspaces are drawn too, dimmed, so the wait is visible.
