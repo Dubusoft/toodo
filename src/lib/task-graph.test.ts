@@ -4,10 +4,13 @@ import {
   canAddDependency,
   dependenciesDone,
   dependencyEdges,
+  directDependents,
+  downstreamTasks,
   layoutTimeline,
   majorLabelOffset,
   openingViewport,
   relatedTasks,
+  rootBlockers,
   timelineAxis,
   timelineEdgePath,
   timelineOrder,
@@ -93,6 +96,57 @@ describe("relatedTasks", () => {
     expect([...relatedTasks(tasks, 2)].sort()).toEqual([1, 2, 3]);
     expect([...relatedTasks(tasks, 1)].sort()).toEqual([1, 2, 3, 4]);
     expect([...relatedTasks(tasks, 6)]).toEqual([6]);
+  });
+});
+
+describe("directDependents", () => {
+  it("lists the tasks that depend on the task directly", () => {
+    const tasks = [task(1), task(2, { dependsOn: [1] }), task(3, { dependsOn: [2] }), task(4, { dependsOn: [1, 2] })];
+    expect(directDependents(tasks, 1)).toEqual([2, 4]);
+    expect(directDependents(tasks, 3)).toEqual([]);
+  });
+});
+
+describe("downstreamTasks", () => {
+  it("collects every task that depends on the task, directly or not", () => {
+    const tasks = [task(1), task(2, { dependsOn: [1] }), task(3, { dependsOn: [2] }), task(4, { dependsOn: [3, 2] }), task(5)];
+    expect([...downstreamTasks(tasks, 1)].sort()).toEqual([2, 3, 4]);
+    expect(downstreamTasks(tasks, 4).size).toBe(0);
+  });
+
+  it("stops on a cycle and never counts the task itself", () => {
+    const tasks = [task(1, { dependsOn: [3] }), task(2, { dependsOn: [1] }), task(3, { dependsOn: [2] })];
+    expect([...downstreamTasks(tasks, 1)].sort()).toEqual([2, 3]);
+  });
+});
+
+describe("rootBlockers", () => {
+  const byIdOf = (tasks: ReturnType<typeof task>[]) => new Map(tasks.map((each) => [each.id, each]));
+
+  it("finds the unfinished upstream tasks that wait on nothing unfinished", () => {
+    const tasks = [
+      task(1, { status: "in_progress" }),
+      task(2, { dependsOn: [1] }),
+      task(3, { status: "done" }),
+      task(4, { dependsOn: [3] }),
+      task(5, { dependsOn: [2, 4] }),
+    ];
+    expect(rootBlockers(tasks[4], byIdOf(tasks))).toEqual([4, 1]);
+  });
+
+  it("names a direct prerequisite that waits on nothing as its own root", () => {
+    const tasks = [task(1), task(2, { dependsOn: [1] })];
+    expect(rootBlockers(tasks[1], byIdOf(tasks))).toEqual([1]);
+  });
+
+  it("is empty when every prerequisite is done or unknown", () => {
+    const tasks = [task(1, { status: "done" }), task(2, { dependsOn: [1, 99] })];
+    expect(rootBlockers(tasks[1], byIdOf(tasks))).toEqual([]);
+  });
+
+  it("terminates on a cycle of prerequisites, which has no root", () => {
+    const tasks = [task(1, { dependsOn: [2] }), task(2, { dependsOn: [1] }), task(3, { dependsOn: [1] })];
+    expect(rootBlockers(tasks[2], byIdOf(tasks))).toEqual([]);
   });
 });
 

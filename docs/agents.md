@@ -86,8 +86,8 @@ that every fragment appears in both texts and that no placeholder is left.
    { "workspace_id": 1, "ready": true }
    ```
 
-   `list_tasks` marks each task `ready` and lists `blockedBy`, the prerequisites that
-   aren't done yet.
+   `list_tasks` marks each task `ready`, lists `blockedBy` (prerequisites that aren't done
+   yet), and `dependents` (tasks that depend on it).
 
 2. Record the start with `start_task`, a reason, and refs that tie the task to where the
    work happens. Toodo moves it to `in_progress` and creates nothing else:

@@ -17,7 +17,7 @@ import {
 import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { formatEstimate } from "@/lib/plan";
-import { type TaskContext, taskRef, DueDate, DetailField, TaskLabels, useServerDown } from "@/components/task-common";
+import { type TaskContext, DueDate, DetailField, LinkedTask, TaskLabels, useServerDown } from "@/components/task-common";
 import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
 
@@ -230,34 +230,27 @@ export function RelatedTasks({
   return (
     <DetailField label={m.details.fields.related}>
       <ul aria-label={m.details.fields.relatedOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-        {related.map((id) => {
-          const other = context.byId.get(id);
-          const label = taskRef(id, task.workspaceId, context);
-          return (
-            <li key={id} className="inline-flex min-w-0 items-center max-md:gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                label={other === undefined ? label : `${label} ${other.title}`}
-                aria-label={m.details.fields.openRelated(label)}
-                tooltip={other?.title}
-                className="min-w-0 max-w-56 tabular-nums max-md:min-h-11 max-md:max-w-none"
-                isDisabled={navigation === undefined || !navigation.canOpen(id)}
-                onClick={() => navigation?.open(id)}
-              />
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label={m.details.fields.removeRelated(id, task.id)}
-                tooltip={m.details.fields.removeRelatedHint}
-                icon={<X />}
-                className="max-md:min-h-11 max-md:min-w-11"
-                isDisabled={busy}
-                onClick={() => removeRelation.mutate({ taskId: task.id, relatedId: id })}
-              />
-            </li>
-          );
-        })}
+        {related.map((id) => (
+          <LinkedTask
+            key={id}
+            id={id}
+            of={task.workspaceId}
+            context={context}
+            navigation={navigation}
+            openLabel={m.details.fields.openRelated}
+          >
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={m.details.fields.removeRelated(id, task.id)}
+              tooltip={m.details.fields.removeRelatedHint}
+              icon={<X />}
+              className="max-md:min-h-11 max-md:min-w-11"
+              isDisabled={busy}
+              onClick={() => removeRelation.mutate({ taskId: task.id, relatedId: id })}
+            />
+          </LinkedTask>
+        ))}
         {picker}
       </ul>
       {error}

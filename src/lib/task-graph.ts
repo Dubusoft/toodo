@@ -139,29 +139,69 @@ export function canAddDependency(tasks: Task[], source: TaskId, target: TaskId):
   return true;
 }
 
+/** Every task reached from `id` by repeatedly following `next`, without `id` itself; safe on cycles. */
+function reachable(id: TaskId, next: (current: TaskId) => TaskId[]): Set<TaskId> {
+  const reached = new Set<TaskId>();
+  const pending = [id];
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    for (const other of next(current)) {
+      if (other !== id && !reached.has(other)) {
+        reached.add(other);
+        pending.push(other);
+      }
+    }
+  }
+  return reached;
+}
+
+/** Tasks among `tasks` that depend on `id` directly, in the order of `tasks`. */
+export function directDependents(tasks: Iterable<Task>, id: TaskId): TaskId[] {
+  return [...tasks].filter((task) => task.dependsOn.includes(id)).map((task) => task.id);
+}
+
+/** Every task among `tasks` that depends on `id`, directly or through other tasks. */
+export function downstreamTasks(tasks: Iterable<Task>, id: TaskId): Set<TaskId> {
+  const list = [...tasks];
+  return reachable(id, (current) => directDependents(list, current));
+}
+
+/**
+ * Where the wait of `task` starts: the unfinished tasks it reaches through unfinished
+ * prerequisites that wait on no unfinished prerequisite themselves, in the order they are
+ * found. Tasks missing from `byId` are skipped; prerequisites in a cycle have no root.
+ */
+export function rootBlockers(task: Task, byId: ReadonlyMap<TaskId, Task>): TaskId[] {
+  const unfinished = (current: TaskId) =>
+    (byId.get(current)?.dependsOn ?? []).filter((other) => {
+      const prerequisite = byId.get(other);
+      return prerequisite !== undefined && prerequisite.status !== "done";
+    });
+  const pending = unfinished(task.id);
+  const seen = new Set<TaskId>([task.id, ...pending]);
+  const roots: TaskId[] = [];
+  for (const current of pending) {
+    const next = unfinished(current);
+    if (next.length === 0) {
+      roots.push(current);
+    }
+    for (const other of next) {
+      if (!seen.has(other)) {
+        seen.add(other);
+        pending.push(other);
+      }
+    }
+  }
+  return roots;
+}
+
 /**
  * `id` with every task it transitively depends on and every task that transitively depends
  * on it, among `tasks`.
  */
 export function relatedTasks(tasks: Task[], id: TaskId): Set<TaskId> {
-  const related = new Set<TaskId>([id]);
-  const walk = (next: (current: TaskId) => TaskId[]) => {
-    const pending = [id];
-    const seen = new Set<TaskId>([id]);
-    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-      for (const other of next(current)) {
-        if (!seen.has(other)) {
-          seen.add(other);
-          related.add(other);
-          pending.push(other);
-        }
-      }
-    }
-  };
   const byId = new Map(tasks.map((task) => [task.id, task]));
-  walk((current) => byId.get(current)?.dependsOn.filter((other) => byId.has(other)) ?? []);
-  walk((current) => tasks.filter((task) => task.dependsOn.includes(current)).map((task) => task.id));
-  return related;
+  const upstream = reachable(id, (current) => byId.get(current)?.dependsOn.filter((other) => byId.has(other)) ?? []);
+  return new Set([id, ...upstream, ...downstreamTasks(tasks, id)]);
 }
 
 export type TimelineScale = "hour" | "day" | "week" | "month";

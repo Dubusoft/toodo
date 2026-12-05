@@ -63,8 +63,12 @@ test("Tasks are listed across workspaces or for a requested workspace", () => {
   expect(all).toHaveLength(2);
   expect(all[0]?.ready).toBe(true);
   expect(all[0]?.blockedBy).toEqual([]);
+  expect(all[0]?.dependents).toEqual([
+    { id: 2, workspaceId: ws.id, title: "API", status: "planned", resolution: null },
+  ]);
   expect(all[1]?.ready).toBe(false);
   expect(all[1]?.blockedBy[0]?.id).toBe(schema.id);
+  expect(all[1]?.dependents).toEqual([]);
   expect(all[1]?.title).toBe("API");
   expect(all[1]?.blockedBy[0]?.title).toBe("Schema");
   expect(toolFailure(() => listTasks(storage, R.listTasks({ workspace_id: 99 }))).kind).toBe("notFound");

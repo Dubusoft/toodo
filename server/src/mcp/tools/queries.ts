@@ -46,6 +46,8 @@ export type ListedTask = B.Task & {
   /** The tasks it depends on that keep it from starting: not done yet, or done as
    * not_adopted, which never unblocks it. */
   blockedBy: TaskLink[];
+  /** Tasks that depend on this task, ordered by ascending ID. */
+  dependents: TaskLink[];
 };
 
 export function listTasks(storage: Storage, request: ReturnType<typeof R.listTasks>): ListedTask[] {
@@ -70,10 +72,16 @@ export function listTasks(storage: Storage, request: ReturnType<typeof R.listTas
     autopilot: request.autopilot,
   });
   const known = prerequisites(storage, tasks);
+  const dependents = new Links(storage);
   const listed = tasks
     .map((task) => {
       const blockedBy = blockedByOf(known, task);
-      return { ...taskShape(task), ready: isReady(task, blockedBy), blockedBy };
+      return {
+        ...taskShape(task),
+        ready: isReady(task, blockedBy),
+        blockedBy,
+        dependents: dependents.links(dependents.dependents(task.id)),
+      };
     })
     .filter((item) => request.ready === null || item.ready === request.ready);
   return request.limit === null ? listed : listed.slice(Math.max(0, listed.length - request.limit));
