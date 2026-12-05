@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { writeFileAtomic } from "../setup.ts";
+import { writeFileAtomic } from "../durable-write.ts";
 import { MAX_FRAME_BYTES, type BodyRef, type RunnerEventBodies, type RunnerEventType } from "./protocol.ts";
 import { checkManagedReport } from "./lane-files.ts";
 import { HOUR_MS } from "../time-ms.ts";

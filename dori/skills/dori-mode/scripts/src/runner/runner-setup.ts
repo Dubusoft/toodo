@@ -10,7 +10,7 @@ import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home
 import { isRecord } from "../guards.ts";
 import { encodedPowerShell, sshArgv, type GuardMachine } from "../remote-guard.ts";
 import type { Ran, Runner } from "../run.ts";
-import { writeFileAtomic } from "../setup.ts";
+import { writeFileAtomic } from "../durable-write.ts";
 import { RUNNER_FILE_MODE } from "./fs-safety.ts";
 import { parsePolicy, POLICY_FILE } from "./policy.ts";
 

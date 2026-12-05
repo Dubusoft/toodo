@@ -5,7 +5,7 @@ import {
 } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { renameWithRetry } from "../setup.ts";
+import { renameWithRetry } from "../durable-write.ts";
 import { ensureRunnerSubdir, lockDownDatabase, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { HUB_FILE } from "./hub.ts";
 import {
