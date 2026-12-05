@@ -236,7 +236,7 @@ test("Notes are trimmed and a blank note or an unknown task adds none", () => {
 test("Unknown arguments are rejected with the accepted ones", () => {
   expect(() => R.updateTask({ id: 1, dueDate: "2026-11-01" })).toThrow(ArgumentError);
   expect(() => R.updateTask({ id: 1, dueDate: "2026-11-01" })).toThrow(
-    new ArgumentError("unknown field `dueDate`, expected one of `id`, `task_type`, `status`, `title`, `description`, `estimate`, `due_date`, `labels`, `refs`, `remove_refs`, `autopilot`, `criteria`"),
+    new ArgumentError("unknown field `dueDate`, expected one of `id`, `task_type`, `status`, `title`, `description`, `estimate`, `due_date`, `labels`, `refs`, `remove_refs`, `autopilot`, `criteria`, `verbose`"),
   );
   const nested = { id: 1, criteria: [{ idd: 7, text: "Docs updated", kind: "manual" }] };
   expect(() => R.updateTask(nested)).toThrow(ArgumentError);

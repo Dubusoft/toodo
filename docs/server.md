@@ -727,6 +727,22 @@ Two of them help an agent wire a plan:
   dependencies form a cycle, or a failure in any one task rejects the call and creates no
   task. The reply lists the created tasks with their keys, in the order given.
 
+Tool replies that are JSON are written compactly, on one line. The tools that change a
+task's fields, criteria, notes, or status reply with a small receipt rather than the whole
+task: `{ "id", "status", "ready" }` of the task, `ready` computed as `list_tasks` computes
+it, plus what the call changed:
+
+- `add_progress_note`, `report_blocker`: `noteId` and `at` of the note added. Notes have no
+  ID of their own, so `noteId` is the note's position in the task's `notes` (from 0,
+  oldest first).
+- `add_criterion`, `check_criterion`: `criterionId` and `state` of the new or checked
+  criterion; `remove_criterion`: `criterionId` of the removed one.
+- `update_task`, `pause_task`, `end_wait`, `resume_task`: nothing more; `wait_task` adds
+  `wait`, `complete_task` adds `resolution`, and `start_task` adds `guidelines`.
+
+Each of them takes `"verbose": true` to reply with the whole task instead, as before. The
+other tools reply as they did, and `get_task` reads the whole task.
+
 `start_task` only records the start: it moves a ready task to `in_progress` with an
 optional reason and refs, and creates nothing else. The agent doing the work moves the
 task to review with `update_task` (`status: "in_review"`) and finishes it with

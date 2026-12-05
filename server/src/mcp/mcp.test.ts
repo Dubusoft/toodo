@@ -7,6 +7,7 @@ import { createChatAttachment } from "../storage/chat-attachments.ts";
 import { chooseChatAction, deleteUserMessage, postUserMessage } from "../storage/chat.ts";
 import type { Storage } from "../storage/storage.ts";
 import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
+import { rustJson } from "../commands/review.ts";
 import { VERSION } from "../http/version.ts";
 import { tokenHash } from "../http/auth.ts";
 import { ownerKey, parseScopes, READ_SCOPES, type Scopes } from "../oauth/scopes.ts";
@@ -135,7 +136,7 @@ test("Files the agent uploaded go onto a task, and get_task lists them", async (
 test("A ready start records reason and refs and announces the change", async () => {
   const [storage, task] = storageWithTask();
   const { served, changed } = endpoint(storage);
-  const started = await value(served, "start_task", { id: task.id, reason: "Ready", refs: ["lane:test"] });
+  const started = await value(served, "start_task", { id: task.id, reason: "Ready", refs: ["lane:test"], verbose: true });
   expect(started.status).toBe("in_progress");
   expect(started.guidelines).toEqual([]);
   expect(started.refs).toEqual(["lane:test"]);
@@ -153,14 +154,71 @@ test("Review status, pause, and resume go through the task history", async () =>
   const [storage, task] = storageWithTask();
   const { served } = endpoint(storage);
   await value(served, "start_task", { id: task.id });
-  const reviewed = await value(served, "update_task", { id: task.id, status: "in_review", refs: ["review:ready"] });
+  const reviewed = await value(served, "update_task", { id: task.id, status: "in_review", refs: ["review:ready"], verbose: true });
   expect(reviewed.status).toBe("in_review");
   expect(reviewed.milestones.reviewAt).not.toBeNull();
   await value(served, "pause_task", { id: task.id, reason: "Waiting" });
-  const resumed = await value(served, "resume_task", { id: task.id, note: "Ready again" });
+  const resumed = await value(served, "resume_task", { id: task.id, note: "Ready again", verbose: true });
   expect(resumed.status).toBe("in_progress");
   expect(resumed.refs).toEqual(["review:ready"]);
   expect(resumed.notes.at(-1).body).toBe("Resumed: Ready again");
+});
+
+test("Task changes reply with a receipt, and with the whole task when verbose", async () => {
+  const [storage, task] = storageWithTask();
+  const { served, changed } = endpoint(storage);
+  const id = task.id;
+  const full = async () => (await value(served, "get_task", { id })).task;
+
+  expect(await value(served, "start_task", { id })).toEqual({ id, status: "in_progress", ready: false, guidelines: [] });
+  const noted = await value(served, "add_progress_note", { task_id: id, note: "Plan: log in" });
+  const blocked = await value(served, "report_blocker", { task_id: id, note: "Needs a key" });
+  const notes = (await full()).notes;
+  expect([noted, blocked]).toEqual([
+    { id, status: "in_progress", ready: false, noteId: notes.length - 2, at: notes.at(-2).at },
+    { id, status: "in_progress", ready: false, noteId: notes.length - 1, at: notes.at(-1).at },
+  ]);
+  expect(notes.at(-1).body).toBe("Needs a key");
+
+  const added = await value(served, "add_criterion", { task_id: id, text: "Reviewed", kind: "manual" });
+  const criterionId = (await full()).criteria.at(-1).id;
+  expect(added).toEqual({ id, status: "in_progress", ready: false, criterionId, state: "pending" });
+  const checked = await value(served, "check_criterion", { criterion_id: criterionId, evidence: "Approved" });
+  expect(checked).toEqual({ id, status: (await full()).status, ready: false, criterionId, state: "met" });
+  const extra = await value(served, "add_criterion", { task_id: id, text: "Extra", kind: "manual" });
+  expect(await value(served, "remove_criterion", { criterion_id: extra.criterionId })).toEqual({
+    id, status: (await full()).status, ready: false, criterionId: extra.criterionId,
+  });
+
+  const updated = await value(served, "update_task", { id, title: "Add sign-in" });
+  expect(updated).toEqual({ id, status: (await full()).status, ready: false });
+  expect(await value(served, "pause_task", { id, reason: "Waiting" })).toEqual({ id, status: "planned", ready: true });
+  const until = "2099-01-01T00:00:00Z";
+  expect(await value(served, "wait_task", { id, until })).toEqual({
+    id, status: "planned", ready: false, wait: { until: Date.parse(until) / 1000, status: "planned" },
+  });
+  expect(await value(served, "end_wait", { id })).toEqual({ id, status: "planned", ready: true });
+  expect(await value(served, "resume_task", { id })).toEqual({ id, status: "in_progress", ready: false });
+  const completed = await value(served, "complete_task", { id });
+  expect(completed).toEqual({ id, status: "done", ready: false, resolution: (await full()).resolution });
+  expect(completed.resolution).not.toBeNull();
+  expect(changed.every((workspace) => workspace === task.workspaceId)).toBe(true);
+
+  // verbose replies with exactly what get_task reads as the task.
+  const other = storage.createTask(newTask(workspace(storage, "Other"), "Write docs"));
+  const verbose = await value(served, "update_task", { id: other.id, title: "Write the docs", verbose: true });
+  expect(verbose).toEqual((await value(served, "get_task", { id: other.id })).task);
+  expect(verbose.title).toBe("Write the docs");
+});
+
+test("JSON tool replies are compact, with estimate amounts kept as floats", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  await value(served, "update_task", { id: task.id, estimate: { unit: "days", amount: 2 } });
+  const text = (await call(served, "get_task", { id: task.id })).content[0].text as string;
+  expect(text).not.toContain("\n");
+  expect(text).toContain('"amount":2.0');
+  expect(text).toBe(rustJson(JSON.parse(text)));
 });
 
 test("Only requests with the token reach the tools", async () => {
@@ -493,7 +551,7 @@ test("Arguments that do not fit the tool fail with the serde message", async () 
   });
   const unknown = await call(served, "check_criterion", { criterion_id: 1, bogus: 1 });
   expect(unknown.content[0].text).toBe(
-    "failed to deserialize parameters: unknown field `bogus`, expected one of `task_id`, `criterion_id`, `id`, `met`, `evidence`",
+    "failed to deserialize parameters: unknown field `bogus`, expected one of `task_id`, `criterion_id`, `id`, `met`, `evidence`, `verbose`",
   );
   expect((await rpc(served, "tools/call", { name: "no_such_tool", arguments: {} })).error).toEqual({ code: -32602, message: "tool not found" });
 });

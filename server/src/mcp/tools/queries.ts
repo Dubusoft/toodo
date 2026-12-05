@@ -14,7 +14,7 @@ import { taskAttachments } from "../../storage/chat-attachments.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type * as R from "./requests.ts";
-import { taskGuidelines } from "./workspaces.ts";
+import { storedTask, taskGuidelines } from "./workspaces.ts";
 
 export function reviewReport(storage: Storage, request: ReturnType<typeof R.reviewReport>): B.ReviewReport {
   return renderReport(storage, {
@@ -118,6 +118,20 @@ function taskLinks(tasks: ReadonlyMap<TaskId, Task>, ids: Iterable<TaskId>): Tas
  * nothing blocks it. A wait that ends makes it ready again. */
 function isReady(task: Task, blockedBy: readonly TaskLink[]): boolean {
   return task.status === "planned" && task.wait === null && blockedBy.length === 0;
+}
+
+/** What a tool that changes a task replies by default instead of the whole task. */
+export type Receipt = {
+  id: number;
+  status: TaskStatus;
+  /** Whether the task can start now, as list_tasks reports it. */
+  ready: boolean;
+};
+
+/** The receipt of task `id` as it is stored now. */
+export function receipt(storage: Storage, id: number): Receipt {
+  const stored = storedTask(storage, id);
+  return { id: stored.id, status: stored.status, ready: isReady(stored, blockedByOf(prerequisites(storage, [stored]), stored)) };
 }
 
 /** `links` as a list such as "#3 (planned), #4 (done as not_adopted)". */

@@ -107,7 +107,10 @@ that every fragment appears in both texts and that no placeholder is left.
    `progress` for a milestone and kind `decision` for a choice and its reason,
    `report_blocker` when someone has to step in, and `pause_task` with a reason when the
    work stops. `resume_task` continues it. `wait_task` pauses it until a time, after
-   which it returns on its own; `end_wait` returns it sooner.
+   which it returns on its own; `end_wait` returns it sooner. These tools reply with a
+   receipt, the task's `id`, `status`, and `ready` with what the call added (such as
+   `noteId` or `criterionId`), and the whole task with `"verbose": true`; see
+   [Agent MCP Tools](server.md#agent-mcp-tools).
 
 5. When the work awaits review, move the task with `update_task`:
 

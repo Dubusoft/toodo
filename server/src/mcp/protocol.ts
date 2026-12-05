@@ -15,7 +15,7 @@ import type { Storage } from "../storage/storage.ts";
 import { canWrite, type Scopes } from "../oauth/scopes.ts";
 import { ArgumentError, numbersFromStrings } from "./args.ts";
 import { CHAT_INSTRUCTIONS, INSTRUCTIONS } from "./instructions.ts";
-import { rustJsonPretty } from "../commands/review.ts";
+import { rustJson } from "../commands/review.ts";
 import { sortedKeys } from "./json.ts";
 import * as resources from "./resources.ts";
 import TOOL_LIST from "./tools.json" with { type: "json" };
@@ -497,9 +497,9 @@ type Answer =
   | { error: ErrorData }
   | { stream: (send: (message: unknown) => Promise<boolean>, signal: AbortSignal) => Promise<void> };
 
-/** A tool reply: its value as pretty JSON, or its text as it is. */
+/** A tool reply: its value as compact JSON, or its text as it is. */
 function toolSuccess(value: unknown): JsonObject {
-  const body = value instanceof Text ? value.text : rustJsonPretty(value);
+  const body = value instanceof Text ? value.text : rustJson(value);
   return { content: [{ type: "text", text: body }], isError: false };
 }
 
