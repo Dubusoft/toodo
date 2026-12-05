@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-export const FORBIDDEN = /\/src\/(store-import|supervise[^/]*|claude-quota)\.ts$/;
+export const FORBIDDEN = /\/src\/(store-import|supervise[^/]*|claude-quota|setup)\.ts$/;
 
 /** Breadth-first walk of relative imports under `srcRoot`; maps each reached file to its import chain from `entry`. */
 export function walk(entry: string, srcRoot: string): Map<string, string[]> {

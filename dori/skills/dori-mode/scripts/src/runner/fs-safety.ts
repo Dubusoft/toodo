@@ -2,7 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { resolveToodoHome } from "../../../../../../server/src/home/root.ts";
-import { writeFileAtomic } from "../setup.ts";
+import { writeFileAtomic } from "../durable-write.ts";
 import { tryStateLock } from "../state-lock.ts";
 import { currentUserSid, evaluateSddl, IO_REPARSE_TAG_AF_UNIX, readSddl, type AclInfo } from "./win-acl.ts";
 import { LANE_KEY } from "../registry.ts";

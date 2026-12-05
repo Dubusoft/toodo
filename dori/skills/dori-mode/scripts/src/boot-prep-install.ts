@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, existsSync, readFileSync, renameSync, writeFil
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BOOT_PREP, renderTemplate } from "./setup.ts";
+import { BOOT_PREP, renderTemplate } from "./setup-template.ts";
 
 export const BOOT_PREP_TEMPLATE = fileURLToPath(new URL(`../templates/${BOOT_PREP}`, import.meta.url));
 

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { isRecord } from "./guards.ts";
 import { AUTO_REPORT_SCOPES, CONFIG_FILE_KEYS, DEFAULT_LANE_SANDBOX, defaultConfig, HOOK_KEYS, LEGACY_RUNNER_KEYS } from "./config.ts";
 import { DEFAULT_POLICY, effectiveWorktreeRoot, GUARD_KEYS, RUNNER_POLICY_KEYS } from "./runner/policy.ts";
-import { writeFileAtomic } from "./setup.ts";
+import { writeFileAtomic } from "./durable-write.ts";
 
 export type Json = Record<string, unknown>;
 export type KeyKind = "string" | "list" | "json" | "enum" | "bool";

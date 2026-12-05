@@ -16,7 +16,7 @@ import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { laneEventsAfter } from "./runner/lanes-hub.ts";
 import { machineRunner } from "./lane-ops.ts";
-import { writeFileAtomic } from "./setup.ts";
+import { writeFileAtomic } from "./durable-write.ts";
 import { acquireStateLock } from "./state-lock.ts";
 import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
 

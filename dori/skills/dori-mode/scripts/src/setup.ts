@@ -1,20 +1,20 @@
-import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 
 import { configureKeys, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
 import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, type NoOpValues, removalReason } from "./config-schema.ts";
 import { defaultConfig, expandHome } from "./config.ts";
+import { writeFileAtomic } from "./durable-write.ts";
 import { isRecord } from "./guards.ts";
 import { hostServices, pruneLocalRunnerConfig } from "./host-runtimes.ts";
 import { LEGACY_PANE_KEYS, resolveManagedPanes } from "./managed-panes.ts";
 import { Repos } from "./repos.ts";
 import { HC_CORE_UNIT, HC_INSTALL_URL } from "./runtime/hc.ts";
 import type { Runner } from "./run.ts";
+import { BOOT_PREP, renderTemplate, SetupError } from "./setup-template.ts";
 
-export class SetupError extends Error {}
+export { BOOT_PREP, renderTemplate, SetupError } from "./setup-template.ts";
 
-/** The script the supervisor unit runs first (ExecStartPre), rendered from templates/dori-boot-prep.sh. */
-export const BOOT_PREP = "dori-boot-prep.sh";
 /** Started by OnFailure= of the host's units (hostServices); never enabled itself. */
 export const NOTIFY_UNIT = "dori-failure-notify@.service";
 export const FAILURE_NOTIFY = "dori-failure-notify.sh";
@@ -169,50 +169,6 @@ export const pruneObsolete = (d: Pick<SetupDeps, "log" | "home">, stateDir: stri
   return { [CONFIG_SCHEMA_KEY]: CONFIG_SCHEMA_VERSION, ...keepPending(migrated.next, next, pending) };
 };
 
-/** Seams for `renameWithRetry`: the platform (default `process.platform`), the rename itself, and the pause between tries. */
-export type RenameDeps = {
-  readonly platform?: NodeJS.Platform;
-  readonly rename?: (from: string, to: string) => void;
-  readonly sleep?: (ms: number) => void;
-};
-
-/** Retries after the first failed rename on Windows, where antivirus and the indexer briefly hold files open. */
-export const RENAME_RETRIES = 5;
-export const RENAME_RETRY_MS = 50;
-const RENAME_BUSY: ReadonlySet<string> = new Set(["EPERM", "EACCES", "EBUSY"]);
-
-/**
- * `renameSync(from, to)`. On win32 an `EPERM`, `EACCES` or `EBUSY` failure is retried up to `RENAME_RETRIES` times,
- * `RENAME_RETRY_MS` apart; any other error, or the last one, is thrown. Elsewhere it is a plain rename.
- */
-export const renameWithRetry = (from: string, to: string, deps: RenameDeps = {}): void => {
-  const rename = deps.rename ?? renameSync;
-  if ((deps.platform ?? process.platform) !== "win32") {
-    rename(from, to);
-    return;
-  }
-  const sleep = deps.sleep ?? Bun.sleepSync;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      rename(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      if (attempt >= RENAME_RETRIES || !code || !RENAME_BUSY.has(code)) throw error;
-      sleep(RENAME_RETRY_MS);
-    }
-  }
-};
-
-export const writeFileAtomic = (path: string, content: string, mode: number, deps: RenameDeps = {}): void => {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
-  const fd = openSync(tmp, "w", mode);
-  try { writeFileSync(fd, content); fsyncSync(fd); } finally { closeSync(fd); }
-  chmodSync(tmp, mode);
-  renameWithRetry(tmp, path, deps);
-};
-
 export const readConfigObject = (path: string): Json => {
   if (!existsSync(path)) return {};
   let parsed: unknown;
@@ -289,14 +245,6 @@ const modeOf = (path: string): number => statSync(path).mode & 0o777;
 
 /** The distinct entries of a comma- or space-separated list. */
 export const parseList = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean))];
-
-export const renderTemplate = (text: string, values: Readonly<Record<string, string>>): string =>
-  text.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
-    const v = values[name];
-    if (v === undefined) throw new SetupError(`template value {{${name}}} is missing`);
-    if (/[\n\r]/.test(v)) throw new SetupError(`template value {{${name}}} spans lines`);
-    return v;
-  });
 
 /** Fills a template's `@NAME@` markers (the format templates/hc-core.service shares with `dori runner install`). */
 export const fillMarkers = (text: string, values: Readonly<Record<string, string>>): string =>

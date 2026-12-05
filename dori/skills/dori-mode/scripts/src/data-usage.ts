@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import type { Clock, Runner } from "./run.ts";
 import { discoverRepos } from "./runner/workspaces.ts";
-import { writeFileAtomic } from "./setup.ts";
+import { writeFileAtomic } from "./durable-write.ts";
 
 /**
  * Read-only views of what the Toodo root holds: the git worktree records of its repos (and the lead's checkout) against

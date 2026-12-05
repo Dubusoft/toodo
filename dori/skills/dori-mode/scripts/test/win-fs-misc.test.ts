@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expandHome } from "../src/config.ts";
-import { RENAME_RETRIES, RENAME_RETRY_MS, renameWithRetry, writeFileAtomic } from "../src/setup.ts";
+import { RENAME_RETRIES, RENAME_RETRY_MS, renameWithRetry, writeFileAtomic } from "../src/durable-write.ts";
 
 const roots: string[] = [];
 const temp = (): string => { const d = mkdtempSync(join(tmpdir(), "dori-win-fs-")); roots.push(d); return d; };
