@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { doriMaxAge, gatewayProbe, httpProbe, parsePingFile, type Probe, sendPing, startHealthcheck } from "./healthcheck.ts";
+import { defaultDataDirs, doriMaxAge, gatewayProbe, healthcheckSwitch, httpProbe, parsePingFile, type Probe, sendPing, startHealthcheck } from "./healthcheck.ts";
 
 type Ping = { readonly path: string; readonly body: string };
 
@@ -33,6 +33,47 @@ describe("ping file", () => {
     expect(parsePingFile("HC_TOODO_URL=https://hc-ping.com/a\nexport HC_DORI_URL=\"https://hc-ping.com/b\"\n"))
       .toEqual({ toodo: "https://hc-ping.com/a", dori: "https://hc-ping.com/b" });
     expect(parsePingFile("# HC_TOODO_URL=x\nHC_TOODO_URL=\nOTHER=1\n")).toEqual({ toodo: undefined, dori: undefined });
+  });
+});
+
+describe("healthcheckSwitch", () => {
+  const setup = async () => {
+    const dir = await mkdtemp(join(tmpdir(), "toodo-health-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const data = join(dir, "data");
+    await mkdir(data);
+    return { dir, data };
+  };
+
+  test("unset is on for the default dir and a symlink to it, off for another dir", async () => {
+    const { dir, data } = await setup();
+    const link = join(dir, "link");
+    await symlink(data, link);
+    expect((await healthcheckSwitch(undefined, data, [data])).on).toBe(true);
+    expect((await healthcheckSwitch("", link, [data])).on).toBe(true);
+    const other = await healthcheckSwitch(undefined, join(dir, "qa"), [data]);
+    expect(other.on).toBe(false);
+    expect(other.reason).toBe(`non-default data dir ${join(dir, "qa")}; TOODO_HEALTHCHECK=on turns it on`);
+  });
+
+  test("on and off override the data dir, anything else throws", async () => {
+    const { dir, data } = await setup();
+    expect((await healthcheckSwitch("on", join(dir, "qa"), [data])).on).toBe(true);
+    expect(await healthcheckSwitch("off", data, [data])).toEqual({ on: false, reason: "TOODO_HEALTHCHECK=off" });
+    await expect(healthcheckSwitch("maybe", data, [data])).rejects.toThrow('TOODO_HEALTHCHECK must be on or off, got "maybe"');
+  });
+
+  test("the data dir toodo init recorded is a default, and TOODO_DATA_DIR is not", async () => {
+    const { dir, data } = await setup();
+    const recorded = join(dir, "recorded");
+    await mkdir(join(dir, "config", "toodo"), { recursive: true });
+    await writeFile(join(dir, "config", "toodo", "data-dir"), `${recorded}\n`);
+    const env = { HOME: dir, XDG_CONFIG_HOME: join(dir, "config"), TOODO_DATA_DIR: data };
+    const defaults = await defaultDataDirs(env);
+    expect(defaults).toContain(recorded);
+    expect(defaults).not.toContain(data);
+    expect((await healthcheckSwitch(undefined, recorded, defaults)).on).toBe(true);
+    expect((await healthcheckSwitch(undefined, data, defaults)).on).toBe(false);
   });
 });
 
