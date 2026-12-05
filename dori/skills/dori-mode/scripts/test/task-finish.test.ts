@@ -350,6 +350,39 @@ test("a repo-less autopilot lane is completed with its installed report as evide
   expect(attemptData()).toMatchObject({ toodo: "done" });
 });
 
+/** Installs `report.md` plus a sibling `review.md` into a clean lane output dir, finishes the lane, and removes the dir again. */
+const finishWithReview = async (task: Task, review: string) => {
+  const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
+  rmSync(dirname(report), { recursive: true, force: true });
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, "# result\nThe verdict is below.\n");
+  writeFileSync(join(dirname(report), "review.md"), review);
+  try {
+    return await finishRepoless(task);
+  } finally {
+    rmSync(dirname(report), { recursive: true, force: true });
+  }
+};
+
+test("a repo-less lane whose installed review file says VERDICT: FAIL leaves the task open with a blocker and its criteria unchecked", async () => {
+  const task = inProgress([manual(1), manual(2)]);
+  const { report, finish } = await finishWithReview(task, "**VERDICT: FAIL**\n\n1. broken\n");
+  expect(finish?.tag).toBe("failed");
+  expect(finish?.lines[0]).toStartWith("TOODO_TASK_NOT_COMPLETED ap-951-1 #951");
+  expect(finish?.lines[0]).toContain(`${join(dirname(report), "review.md")} says VERDICT: FAIL`);
+  expect(task.status).toBe("in_progress");
+  expect(task.criteria.map((c) => c.state)).toEqual(["pending", "pending"]);
+  expect(task.notes.map((n) => n.kind)).toEqual(["blocker"]);
+});
+
+test("a repo-less lane whose installed review file says VERDICT: PASS is completed on its report", async () => {
+  const task = inProgress([manual(1)]);
+  const { report, finish } = await finishWithReview(task, "VERDICT: PASS\n");
+  expect(finish?.tag).toBe("done");
+  expect(finish?.lines[0]).toStartWith(`TOODO_TASK_COMPLETED ap-951-1 #951 report=${report}`);
+  expect(task.status).toBe("done");
+});
+
 /**
  * Autopilot lane `ap-951-1` (Done = a PR from autopilot/951) claims done with no PR, with or without the `not-adopted.md`
  * and `report.md` its claim installs, and the claim settles five minutes later with the supervisor's finisher.

@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
 import { pullRequestRef } from "./lane-toodo.ts";
@@ -19,7 +20,8 @@ import { errLine, oneLine } from "./line-text.ts";
  * An autopilot lane's close is told the same way: its AUTOPILOT_LANE_DONE is rewritten `toodo=done` (digest) once the
  * supervisor completed the task (finishedOutcome). A repo-less autopilot lane has no PR, nor has a repo lane that closed
  * on its report (work with no PR to make, its `report.md` installed; done-flow.ts): the report its claim installed stands
- * in for the merge (reportFinish). A lane whose task was opened for it at its launch (Lane.taskCreated) and that closed
+ * in for the merge (reportFinish), unless a file installed beside it declares a gate verdict other than PASS (its first
+ * line `VERDICT: <V>`): then nothing is checked or completed and the task is left to the lead (`toodo=failed`). A lane whose task was opened for it at its launch (Lane.taskCreated) and that closed
  * with no PR completes that task on its report, or on its close note when it has none (closedFinish). An autopilot lane that closed not adopted (no PR, its `not-adopted.md`
  * installed; done-flow.ts) has its task concluded `not_adopted` with that conclusion as the note (notAdoptedFinish), and
  * its AUTOPILOT_LANE_DONE is rewritten `toodo=not-adopted` (digest). An autopilot task the supervisor did not finish, or whose lane closed
@@ -209,8 +211,45 @@ const noPrFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, done
   }
 };
 
-/** A lane closed with its report installed and no PR (repo-less, a repo lane closed on its report, or one its task was opened for). */
-const reportFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => noPrFinish(deps, lane, task, {
+/** The first installed file beside `report` (report.md included) whose first non-empty line declares a `VERDICT:` other than PASS. Unreadable files are skipped. */
+const failedVerdict = (report: string): { readonly file: string; readonly verdict: string } | undefined => {
+  const dir = dirname(report);
+  let names: string[];
+  try {
+    names = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith(".")).map((e) => e.name).sort();
+  } catch {
+    return undefined;
+  }
+  for (const name of names) {
+    let text: string;
+    try {
+      text = readFileSync(join(dir, name), "utf8");
+    } catch {
+      continue;
+    }
+    const first = (text.split("\n").map((l) => l.trim()).find(Boolean) ?? "").replace(/^[#\s*_]+/, "");
+    const m = /^VERDICT:[\s*_]*(\S+)/i.exec(first);
+    const verdict = m?.[1]?.replace(/\W+$/, "").toUpperCase();
+    if (verdict && verdict !== "PASS") return { file: join(dir, name), verdict };
+  }
+  return undefined;
+};
+
+/**
+ * A lane closed with its report installed and no PR (repo-less, a repo lane closed on its report, or one its task was opened for).
+ * A file installed beside the report whose first line is a `VERDICT:` other than PASS blocks completion: no criterion is
+ * checked and the task is left to the lead.
+ */
+const reportFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => {
+  const failed = failedVerdict(report);
+  if (failed) {
+    const why = `${failed.file} says VERDICT: ${failed.verdict}; criteria not checked`;
+    return Promise.resolve({ tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${oneLine(why, 200)}; the lead decides: re-review the task, or conclude it (conclude_task)`] });
+  }
+  return reportCompletion(deps, lane, task, report);
+};
+
+const reportCompletion = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => noPrFinish(deps, lane, task, {
   evidence: `report ${report} (lane ${lane.key} closed with its report installed)`,
   note: `Report: ${report}. Completed by the dori supervisor when lane ${lane.key} closed.`,
   head: `TOODO_TASK_COMPLETED ${lane.key} #${task} report=${report}`,
