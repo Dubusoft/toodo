@@ -9,6 +9,7 @@
 import type * as B from "../../../src/lib/api.ts";
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
 import type { Notifier } from "../commands/events.ts";
+import { json, text } from "../surface/auth.ts";
 import { VERSION } from "../surface/version.ts";
 import type { Grant } from "../storage/oauth.ts";
 import type { Storage } from "../storage/storage.ts";
@@ -121,17 +122,11 @@ type Message =
 
 const JSON_TYPE = "application/json";
 const EVENT_STREAM = "text/event-stream";
+/** What Bun.serve sends for a string body with no content-type; MCP's plain refusals keep it. */
+const PLAIN = { "content-type": "text/plain;charset=utf-8" } as const;
 
 const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
-
-function text(status: number, body: string, headers: Record<string, string> = {}): Response {
-  return new Response(body, { status, headers });
-}
-
-function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": JSON_TYPE } });
-}
 
 function errorResponse(status: number, id: RequestId | null, error: ErrorData): Response {
   return json(status, id === null ? { jsonrpc: "2.0", error } : { jsonrpc: "2.0", id, error });
@@ -194,13 +189,13 @@ function checkHost(request: Request, allowedHosts: readonly string[]): void {
   const header = request.headers.get("host") ?? new URL(request.url).host;
   const host = authority(header);
   if (host === null) {
-    throw new Rejected(text(400, "Bad Request: Invalid Host header", { "content-type": "text/plain; charset=utf-8" }));
+    throw new Rejected(text(400, "Bad Request: Invalid Host header"));
   }
   const allowed = allowedHosts.some((entry) => {
     const parsed = authority(entry.trim()) ?? { host: entry.trim().toLowerCase(), port: null };
     return parsed.host === host.host && (parsed.port === null || parsed.port === host.port);
   });
-  if (!allowed) throw new Rejected(text(403, "Forbidden: Host header is not allowed"));
+  if (!allowed) throw new Rejected(text(403, "Forbidden: Host header is not allowed", PLAIN));
 }
 
 /** Where JSON text stops being valid, as `serde_json` reports it. */
@@ -326,9 +321,9 @@ function parseMessage(body: string): Message {
     value = JSON.parse(body);
   } catch {
     const reason = jsonSyntaxError(body) ?? "expected value at line 1 column 1";
-    throw new Rejected(text(415, `fail to deserialize request body ${reason}`));
+    throw new Rejected(text(415, `fail to deserialize request body ${reason}`, PLAIN));
   }
-  const unrecognized = () => new Rejected(text(415, "fail to deserialize request body unrecognized JSON-RPC message"));
+  const unrecognized = () => new Rejected(text(415, "fail to deserialize request body unrecognized JSON-RPC message", PLAIN));
   if (!isObject(value) || value.jsonrpc !== "2.0") throw unrecognized();
   const id = value.id;
   const validId = typeof id === "string" || (typeof id === "number" && Number.isInteger(id));
@@ -394,7 +389,7 @@ function decodeHeader(value: string): string | null {
 function checkVersionHeader(headers: Headers, allowUnknown: boolean): void {
   const version = headers.get("mcp-protocol-version");
   if (version !== null && !allowUnknown && !KNOWN_VERSIONS.includes(version)) {
-    throw new Rejected(text(400, `Bad Request: Unsupported MCP-Protocol-Version: ${version}`));
+    throw new Rejected(text(400, `Bad Request: Unsupported MCP-Protocol-Version: ${version}`, PLAIN));
   }
 }
 
@@ -543,7 +538,7 @@ export class McpService {
     try {
       checkHost(request, this.#allowedHosts());
       if (request.method !== "POST") {
-        return text(405, "Method Not Allowed", { allow: "POST" });
+        return text(405, "Method Not Allowed", { ...PLAIN, allow: "POST" });
       }
       return await this.#post(request, access);
     } catch (error) {
@@ -555,15 +550,15 @@ export class McpService {
   async #post(request: Request, access: Access): Promise<Response> {
     const types = acceptedTypes(request.headers).map((type) => type.toLowerCase());
     if (!types.includes(JSON_TYPE) || !types.includes(EVENT_STREAM)) {
-      return text(406, "Not Acceptable: Client must accept both application/json and text/event-stream");
+      return text(406, "Not Acceptable: Client must accept both application/json and text/event-stream", PLAIN);
     }
     const contentType = request.headers.get("content-type");
     if (contentType === null || contentType.split(";")[0].trim().toLowerCase() !== JSON_TYPE) {
-      return text(415, "Unsupported Media Type: Content-Type must be application/json");
+      return text(415, "Unsupported Media Type: Content-Type must be application/json", PLAIN);
     }
     const bytes = new Uint8Array(await request.arrayBuffer());
     if (bytes.length > MAX_BODY_BYTES) {
-      return text(413, `Payload Too Large: request body exceeds ${MAX_BODY_BYTES} bytes`);
+      return text(413, `Payload Too Large: request body exceeds ${MAX_BODY_BYTES} bytes`, PLAIN);
     }
     const message = parseMessage(new TextDecoder().decode(bytes));
     const { headers } = request;

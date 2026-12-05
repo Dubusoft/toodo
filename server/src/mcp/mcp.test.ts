@@ -830,3 +830,36 @@ test("In public mode chat apps reach the tools their OAuth grant allows from any
 test("no MCP tool reads or changes Dori secrets: they stay on the web app's /api/dori/secrets", () => {
   for (const tool of TOOL_LIST) expect(`${tool.name} ${tool.description}`).not.toMatch(/secret/i);
 });
+
+test("The wire replies of text() and json() carry exactly these content types", async () => {
+  const { served } = endpoint(memoryStorage());
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => served.handle(request, "127.0.0.1") });
+  try {
+    const url = `http://127.0.0.1:${server.port}/mcp`;
+    const base = { authorization: "Bearer secret", "content-type": "application/json", accept: "application/json, text/event-stream" };
+    const send = async (init: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }) => {
+      const response = await fetch(url, { method: "POST", ...init, headers: { ...base, ...init.headers } });
+      return { status: response.status, body: await response.text(), type: response.headers.get("content-type"), allow: response.headers.get("allow") };
+    };
+    const body = JSON.stringify(initialize);
+    const plain = "text/plain;charset=utf-8";
+
+    expect(await send({ body, headers: { host: "evil.example" } })).toEqual({ status: 403, body: "Forbidden: Host header is not allowed", type: plain, allow: null });
+    expect(await send({ body, headers: { host: "bad host" } })).toEqual({ status: 400, body: "Bad Request: Invalid Host header", type: "text/plain; charset=utf-8", allow: null });
+    expect(await send({ method: "GET", headers: { accept: "*/*" } })).toEqual({ status: 405, body: "Method Not Allowed", type: plain, allow: "POST" });
+    expect(await send({ body, headers: { accept: "application/json" } })).toEqual({
+      status: 406, body: "Not Acceptable: Client must accept both application/json and text/event-stream", type: plain, allow: null,
+    });
+    expect(await send({ body, headers: { "content-type": "text/plain" } })).toEqual({
+      status: 415, body: "Unsupported Media Type: Content-Type must be application/json", type: plain, allow: null,
+    });
+    expect(await send({ body: new Uint8Array(4 * 1024 * 1024 + 1) })).toEqual({
+      status: 413, body: "Payload Too Large: request body exceeds 4194304 bytes", type: plain, allow: null,
+    });
+    const ok = await send({ body: JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list", params: {} }) });
+    expect([ok.status, ok.type, ok.allow]).toEqual([200, "application/json", null]);
+    expect((JSON.parse(ok.body) as Json).id).toBe(7);
+  } finally {
+    server.stop(true);
+  }
+});
