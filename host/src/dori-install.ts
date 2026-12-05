@@ -15,7 +15,9 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync,
 import { dirname, join } from "node:path";
 
 import { resolveToodoHome } from "../../server/src/home/root.ts";
-import { type Deps, homeOf, protectWindowsDir } from "./install.ts";
+import type { Deps } from "./install/lifecycle.ts";
+import { homeOf } from "./install/paths.ts";
+import { protectWindowsDir } from "./install/task-windows.ts";
 
 /** The directory of a release bundle that holds Dori's source, laid out as in the repository. */
 export const DORI_SRC = "dori-src";

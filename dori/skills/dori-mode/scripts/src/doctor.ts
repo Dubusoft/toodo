@@ -77,7 +77,7 @@ const startHc = (d: DoctorDeps): string => (windowsHost(d) ? "hc server start" :
 /**
  * The logon task `toodo init` registers for the Windows user running this: \toodo\toodo-server-<user>, the user name
  * (USERNAME, else the account's) reduced to [A-Za-z0-9._-], anything else becoming `_`, one per character. The same rule
- * is in host/src/install.ts (taskName).
+ * is in host/src/install/task-windows.ts (taskName).
  */
 export const windowsTaskName = (env: Readonly<Record<string, string | undefined>>): string => {
   const user = (env.USERNAME || userInfo().username).replace(/[^A-Za-z0-9._-]/gu, "_");

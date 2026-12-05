@@ -142,7 +142,7 @@ export type UnitInputs = {
  * checkout's `dist-web`, and `DORI_CONFIG` and `PATH` of dori-supervisor.service. Nothing else is carried, so neither an
  * `EnvironmentFile` nor a secret of the old units reaches the new one.
  */
-export const renderUnit = (template: string, inputs: UnitInputs): string => {
+export const renderCheckoutUnit = (template: string, inputs: UnitInputs): string => {
   const env = new Map<string, string>();
   for (const [name, value] of unitEnvironment(inputs.server)) {
     if (name.startsWith("TOODO_") && name !== "TOODO_WEB_DIR") env.set(name, value);
@@ -166,7 +166,7 @@ export const serviceInstall = async (d: InstallDeps): Promise<number> => {
   }
   const dir = unitDir(d.env);
   const target = join(dir, UNIT);
-  const text = renderUnit(readFileSync(join(ROOT, "host", UNIT), "utf8"), {
+  const text = renderCheckoutUnit(readFileSync(join(ROOT, "host", UNIT), "utf8"), {
     src: ROOT, bun: d.bun, path: d.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     server: unitWithDropIns(dir, LEGACY_UNITS[0]), supervisor: unitWithDropIns(dir, LEGACY_UNITS[1]),
   });
