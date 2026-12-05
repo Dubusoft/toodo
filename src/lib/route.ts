@@ -8,17 +8,20 @@ import { entryState } from "@/lib/close-on-back";
  *
  * - `?view=review`: the review page.
  * - `?view=agents`: who is working on what, the phone's first screen.
+ * - `?view=work`: the live terminal of each working lane, in tabs, beside its task; `lane=<key>` names the
+ *   lane shown, else the first working one shows.
  * - `?workspace=<id>`: a workspace's task list.
  * - neither: every workspace, on the timeline or, with `view=list`, in the list, or, with
  *   `view=plan`, as the work planned per quarter or year. The timeline is the default, and
  *   `view=timeline` names it explicitly, as a phone writes it, where an empty address opens
  *   the agents page instead.
  *
- * `task=<id>` adds the task selected there, whose details are open.
+ * `task=<id>` adds the task selected there, whose details are open; the review and work pages select none.
  */
 export type Route =
   | { page: "review" }
   | { page: "agents"; task: TaskId | null }
+  | { page: "work"; lane: string | null }
   | { page: "all"; view: AllView; task: TaskId | null }
   | { page: "workspace"; workspace: WorkspaceId; task: TaskId | null };
 
@@ -35,6 +38,9 @@ export function parseRoute(search: string): Route {
   const view = params.get("view");
   if (view === "review") {
     return { page: "review" };
+  }
+  if (view === "work") {
+    return { page: "work", lane: params.get("lane") || null };
   }
   const task = idParam(params.get("task"));
   if (view === "agents") {
@@ -53,14 +59,17 @@ export function parseRoute(search: string): Route {
  */
 export function routeSearch(route: Route, explicitTimeline = false): string {
   const params = new URLSearchParams();
-  if (route.page === "review" || route.page === "agents") {
+  if (route.page === "review" || route.page === "agents" || route.page === "work") {
     params.set("view", route.page);
   } else if (route.page === "workspace") {
     params.set("workspace", String(route.workspace));
   } else if (route.view !== "timeline" || explicitTimeline) {
     params.set("view", route.view);
   }
-  if (route.page !== "review" && route.task !== null) {
+  if (route.page === "work" && route.lane !== null) {
+    params.set("lane", route.lane);
+  }
+  if ("task" in route && route.task !== null) {
     params.set("task", String(route.task));
   }
   const search = params.toString();
@@ -107,8 +116,7 @@ export function useRoute(onEnter: (route: Route) => void, { phone = false }: { p
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   const navigate = (requested: Route) => {
-    const closingTask =
-      requested.page !== "review" && requested.task === null && route.page !== "review" && route.task !== null;
+    const closingTask = "task" in requested && requested.task === null && "task" in route && route.task !== null;
     const routeFrom = (history.state as RouteState | null)?.routeFrom;
     // On a phone, closing a task of every workspace that the app was opened at (a notification's
     // `?task=`) goes to the agents page in that entry's place, so back from there still leaves the app.

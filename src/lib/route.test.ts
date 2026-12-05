@@ -13,6 +13,8 @@ describe("route", () => {
       [{ page: "review" }, "?view=review"],
       [{ page: "agents", task: null }, "?view=agents"],
       [{ page: "agents", task: 5 }, "?view=agents&task=5"],
+      [{ page: "work", lane: null }, "?view=work"],
+      [{ page: "work", lane: "ap-7-1" }, "?view=work&lane=ap-7-1"],
     ];
     for (const [route, search] of routes) {
       expect(routeSearch(route)).toBe(search);
@@ -27,6 +29,10 @@ describe("route", () => {
     expect(routeSearch({ page: "all", view: "list", task: null }, true)).toBe("?view=list");
     expect(parseRoute("?view=timeline")).toEqual(timeline);
     expect(parseRoute("?view=timeline&task=4")).toEqual({ ...timeline, task: 4 });
+  });
+
+  it("opens no task on the work page, and no lane for an empty one", () => {
+    expect(parseRoute("?view=work&lane=&task=3")).toEqual({ page: "work", lane: null });
   });
 
   it("falls back to the timeline for parameters it does not understand", () => {
