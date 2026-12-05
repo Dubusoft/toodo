@@ -51,6 +51,7 @@ export const app = {
     list: "Show the task list of all workspaces",
     plan: "Show the quarter and year plan of all workspaces",
     review: "Show the review",
+    work: "Show the terminals of the working lanes",
     newTask: "New task in this workspace",
     settings: "Open settings",
     shortcuts: "Show keyboard shortcuts",
@@ -117,6 +118,16 @@ export const app = {
     setUp: "Set up Dori",
     /** The phone header's button that opens the chat threads waiting on an answer. */
     needsAnswerButton: (count: number) => `Needs answer: ${count} ${count === 1 ? "thread" : "threads"}`,
+  },
+  /** The Work page: the live terminal of each working lane in a tab of its own, beside the lane's task. */
+  work: {
+    title: "Work",
+    lanes: "Working lanes",
+    hideDetails: "Hide task details",
+    showDetails: "Show task details",
+    noTask: "This lane works on no task.",
+    emptyTitle: "No lane is working right now.",
+    emptyHint: "Give Dori work in the chat; each lane working on it opens here with its live terminal.",
   },
   attention: {
     title: "Needs attention",

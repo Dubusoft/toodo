@@ -17,6 +17,7 @@ import {
   Plus,
   Search,
   Settings,
+  SquareTerminal,
   Sun,
   SunMoon,
   X,
@@ -41,6 +42,7 @@ import { SettingsDialog, type SettingsSection } from "@/components/settings-dial
 import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
+import { WorkScreen } from "@/components/work-screen";
 import type { ChatChannelId, ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
@@ -160,7 +162,7 @@ export default function App() {
   const [loneLane, setLoneLane] = useState<string | null>(null);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
   const showLoneLane = (key: string) => {
-    if (route.page !== "review" && route.task !== null) navigate({ ...route, task: null });
+    if ("task" in route && route.task !== null) navigate({ ...route, task: null });
     setLoneLane(key);
     setMenuOpen(false);
   };
@@ -172,7 +174,7 @@ export default function App() {
       showTask(lane.task as TaskId);
     }
   };
-  const routeTask = route.page === "review" ? null : route.task;
+  const routeTask = "task" in route ? route.task : null;
   // A task shown closes a lone lane.
   useEffect(() => {
     if (routeTask !== null) setLoneLane(null);
@@ -241,6 +243,7 @@ export default function App() {
   const addFirstButton = useRef<HTMLButtonElement>(null);
   const showingAll = route.page === "all";
   const showingAgents = route.page === "agents";
+  const showingWork = route.page === "work";
   const selected =
     workspaces.data?.find((workspace) => workspace.id === selectedId) ?? workspaces.data?.[0];
   const showTimeline = () => openPage({ page: "all", view: "timeline", task: null });
@@ -297,6 +300,7 @@ export default function App() {
         icon: <CalendarRange />,
         run: () => openPage({ page: "all", view: "plan", task: null }),
       },
+      { id: "work", label: m.app.palette.work, icon: <SquareTerminal />, run: () => openPage({ page: "work", lane: null }) },
       { id: "review", label: m.app.palette.review, icon: <ChartColumn />, run: () => openPage({ page: "review" }) },
       newTask !== null && {
         id: "new-task",
@@ -403,6 +407,14 @@ export default function App() {
                 onClick={() => openPage({ page: "agents", task: null })}
               />
               <Button
+                variant={showingWork ? "secondary" : "ghost"}
+                className="justify-start max-md:min-h-11"
+                label={m.app.work.title}
+                icon={<SquareTerminal />}
+                aria-pressed={showingWork}
+                onClick={() => openPage({ page: "work", lane: null })}
+              />
+              <Button
                 variant={reviewing ? "secondary" : "ghost"}
                 className="justify-start max-md:min-h-11"
                 label={m.app.review}
@@ -459,7 +471,13 @@ export default function App() {
               </Button>
             )}
           </header>
-          <main className="relative flex min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4 md:px-8 md:py-6 print:block print:overflow-visible print:p-0">
+          <main
+            className={cn(
+              "relative flex min-w-0 flex-1 flex-col print:block print:overflow-visible print:p-0",
+              // The work page fills it edge to edge, so its terminal gets the most room, and scrolls inside itself.
+              showingWork ? "overflow-hidden" : "overflow-y-auto px-4 py-4 md:px-8 md:py-6",
+            )}
+          >
             <div className="contents print:hidden">
               <InstallBanner />
             </div>
@@ -472,6 +490,12 @@ export default function App() {
                   onOpenChat={() => setChatOpen(true)}
                   onShowTimeline={showTimeline}
                   onSetUpDori={() => openSettings("dori-setup")}
+                />
+              ) : route.page === "work" ? (
+                <WorkScreen
+                  laneKey={route.lane}
+                  onSelectLane={(lane) => navigate({ page: "work", lane })}
+                  onOpenTask={showTask}
                 />
               ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>

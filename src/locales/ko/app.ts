@@ -52,6 +52,7 @@ export const app: Partial<Messages["app"]> = {
     list: "모든 워크스페이스의 태스크 목록 보기",
     plan: "모든 워크스페이스의 분기 및 연간 계획 보기",
     review: "리뷰 보기",
+    work: "작업 중인 레인의 터미널 보기",
     newTask: "이 워크스페이스에 태스크 만들기",
     settings: "설정 열기",
     shortcuts: "키보드 단축키 보기",
@@ -254,6 +255,15 @@ export const app: Partial<Messages["app"]> = {
     setUpHint: "에이전트는 Dori를 통해 일합니다. 설정을 마치면 누가 무엇을 하는지 여기서 볼 수 있습니다.",
     setUp: "Dori 설정하기",
     needsAnswerButton: (count) => `답변 필요: 스레드 ${count}개`,
+  },
+  work: {
+    title: "작업",
+    lanes: "작업 중인 레인",
+    hideDetails: "태스크 상세 숨기기",
+    showDetails: "태스크 상세 보기",
+    noTask: "이 레인은 태스크 없이 작업 중입니다.",
+    emptyTitle: "지금 작업 중인 레인이 없습니다.",
+    emptyHint: "채팅에서 Dori에게 일을 맡기면, 그 일을 하는 레인이 라이브 터미널과 함께 여기에 열립니다.",
   },
   machines: {
     title: "머신",
