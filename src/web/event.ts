@@ -14,6 +14,8 @@
  * A token the server rejects is forgotten, so the app asks for it again.
  * A listener that throws or rejects, or an event whose payload is not JSON, is logged and
  * skipped: the stream stays open and the other listeners and events are still delivered.
+ * The other streams of the app (the Dori status, machine jobs, lane terminals) read their
+ * events with `readServerSentEvents`, open with `openSignedStream` and retry with `followWithRetry`.
  */
 import { platform } from "@/platform";
 import { onReachable, recoveryCount, serverFetch } from "@/web/connection";
@@ -23,7 +25,7 @@ export type Event<T> = { event: string; id: number; payload: T };
 export type EventCallback<T> = (event: Event<T>) => void;
 export type UnlistenFn = () => void;
 
-type ServerSentEvent = { event: string; data: string; id?: string };
+export type ServerSentEvent = { event: string; data: string; id?: string };
 
 /** Tells the client it missed events and has to refetch everything. */
 const RESYNC = "resync";
@@ -75,6 +77,71 @@ export function parseServerSentEvents(buffer: string): { events: ServerSentEvent
     }
   }
   return { events, rest };
+}
+
+/**
+ * Reads the server-sent events of `body` and calls `on` with each in order; resolves when the stream ends, or at once
+ * after `on` returns true, cancelling the stream and skipping the events left. What `on` throws is passed on.
+ */
+export async function readServerSentEvents(
+  body: ReadableStream<Uint8Array<ArrayBuffer>>,
+  on: (event: ServerSentEvent) => boolean | void,
+): Promise<void> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    const parsed = parseServerSentEvents(buffer + value);
+    buffer = parsed.rest;
+    for (const event of parsed.events) {
+      if (on(event) === true) {
+        await reader.cancel();
+        return;
+      }
+    }
+  }
+}
+
+/**
+ * Opens the signed-in stream at `path`: throws `errors.noToken()` without a token, and `errors.failed` with the status
+ * when the server refuses it. A token the server rejects is forgotten.
+ */
+export async function openSignedStream(
+  path: string,
+  signal: AbortSignal,
+  errors: { noToken: () => Error; failed: (status: number) => Error },
+): Promise<ReadableStream<Uint8Array<ArrayBuffer>>> {
+  const signedIn = credentials();
+  if (signedIn === null) throw errors.noToken();
+  const response = await serverFetch(path, { headers: signedIn, signal });
+  if (await rejectedByServer(response)) forgetRejected(signedIn);
+  if (!response.ok || response.body === null) throw errors.failed(response.status);
+  return response.body;
+}
+
+/**
+ * Runs `follow` again and again until `signal` aborts, waiting a delay that doubles up to `MAX_RETRY_MS` after each
+ * end or failure (told to `onError`); `follow` calls `received` on each item, which brings the delay back to the first.
+ */
+export async function followWithRetry(
+  signal: AbortSignal,
+  follow: (received: () => void) => Promise<void>,
+  onError?: (error: unknown) => void,
+): Promise<void> {
+  let delay = FIRST_RETRY_MS;
+  while (!signal.aborted) {
+    try {
+      await follow(() => {
+        delay = FIRST_RETRY_MS;
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      onError?.(error);
+    }
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    delay = Math.min(delay * 2, MAX_RETRY_MS);
+  }
 }
 
 /** Calls `listener`, logging what it throws or rejects with instead of passing it on. */
