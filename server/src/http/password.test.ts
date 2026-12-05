@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { PASSWORD_ATTEMPTS_IN_ALL, PASSWORD_ATTEMPTS_PER_PEER } from "./devices.ts";
-import { hashPassword, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
+import {
+  hashPassword,
+  PASSWORD_ATTEMPTS_IN_ALL,
+  PASSWORD_ATTEMPTS_PER_PEER,
+  WEB_PASSWORD_FILE,
+  writePasswordHash,
+} from "./password.ts";
 import { signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 
 let servers: TestServer[] = [];

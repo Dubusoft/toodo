@@ -20,18 +20,19 @@ import { CommandError, commandError, invalidInput, rejected } from "../commands/
 import { anyDeviceRegistered } from "../storage/devices.ts";
 import { failed } from "./auth.ts";
 import { json, sameSecret } from "../surface/auth.ts";
+import { type Gate, objectBody, register } from "./devices.ts";
 import {
-  type Gate,
-  objectBody,
+  hashPassword,
   passwordAllowed,
   passwordLockout,
+  passwordProblem,
   passwordRequest,
   type PasswordConnection,
   type PasswordSignIn,
+  readPasswordHash,
   recordPasswordAttempt,
-  register,
-} from "./devices.ts";
-import { hashPassword, passwordProblem, readPasswordHash, writePasswordHash } from "./password.ts";
+  writePasswordHash,
+} from "./password.ts";
 import type { RemoteBridge } from "./remote.ts";
 import { badArguments } from "./rpc.ts";
 import { groupCode, normalizeSignInCode, randomCode } from "./sign-in.ts";

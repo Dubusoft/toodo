@@ -20,7 +20,16 @@ import type { DoriSecretStore } from "../../../src/lib/dori-secrets.ts";
 import * as devices from "./devices.ts";
 import { DoriConfigRoutes } from "./dori-config.ts";
 import { DORI_SECRETS_BODY_LIMIT, DoriSecretsRoutes } from "./dori-secrets.ts";
-import { serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
+import {
+  PASSWORD_ALL_WINDOW_MS,
+  PASSWORD_ATTEMPTS_IN_ALL,
+  PASSWORD_ATTEMPTS_PER_PEER,
+  PASSWORD_PEER_WINDOW_MS,
+  type PasswordSignIn,
+  passwordSignIn,
+  passwordState,
+} from "./password.ts";
+import { accountSignIn, accountState, serverPlatform, SignIns, signInCommands } from "./sign-in.ts";
 import * as files from "./files.ts";
 import { LANE_ACTION_BODY_LIMIT, LANE_OPEN_BODY_LIMIT, type LaneBridge, LaneRoutes } from "./lane-terminal.ts";
 import * as machines from "./machines.ts";
@@ -178,11 +187,11 @@ export function createHandler(options: RouterOptions): Handler {
   const signInStarts = new FailedAttempts(SIGN_IN_STARTS_PER_MINUTE);
   const platform = serverPlatform();
   const commands = (code: string) => signInCommands(code, options.signIn.origin(), options.signIn.webTokenFile);
-  const password: devices.PasswordSignIn = {
+  const password: PasswordSignIn = {
     file: options.signIn.passwordFile,
     overPrivateHttp: options.signIn.passwordOverPrivateHttp,
-    perPeer: new FailedAttempts(devices.PASSWORD_ATTEMPTS_PER_PEER, undefined, devices.PASSWORD_PEER_WINDOW_MS),
-    all: new FailedAttempts(devices.PASSWORD_ATTEMPTS_IN_ALL, undefined, devices.PASSWORD_ALL_WINDOW_MS),
+    perPeer: new FailedAttempts(PASSWORD_ATTEMPTS_PER_PEER, undefined, PASSWORD_PEER_WINDOW_MS),
+    all: new FailedAttempts(PASSWORD_ATTEMPTS_IN_ALL, undefined, PASSWORD_ALL_WINDOW_MS),
   };
   const supervisorStatus = new SupervisorStatusFeed();
   const scheduleBridge = options.schedules ?? null;
@@ -310,10 +319,10 @@ export function createHandler(options: RouterOptions): Handler {
         : setup.startLink(gate, password, remoteBridge, options.signIn.setupCode, body, connection);
     }
     if (pathname === "/api/sign-in/password" && (request.method === "GET" || request.method === "HEAD")) {
-      return devices.passwordState(password, connection);
+      return passwordState(password, connection);
     }
     if (pathname === "/api/sign-in/account" && (request.method === "GET" || request.method === "HEAD")) {
-      return devices.accountState(remoteBridge);
+      return accountState(remoteBridge);
     }
     if (
       pathname === "/api/sign-in" ||
@@ -326,8 +335,8 @@ export function createHandler(options: RouterOptions): Handler {
       }
       const body = await smallBody(request, SIGN_IN_BODY_LIMIT);
       if (body === null) return text(413, `Toodo API: a sign-in request is at most ${SIGN_IN_BODY_LIMIT} bytes.\n`);
-      if (pathname === "/api/sign-in/account") return devices.accountSignIn(gate, remoteBridge, body, connection.peer);
-      if (pathname === "/api/sign-in/password") return devices.passwordSignIn(gate, password, body, connection);
+      if (pathname === "/api/sign-in/account") return accountSignIn(gate, remoteBridge, body, connection.peer);
+      if (pathname === "/api/sign-in/password") return passwordSignIn(gate, password, body, connection);
       return pathname === "/api/sign-in"
         ? devices.startSignIn(gate.attempts, signInStarts, signIns, body, platform, commands, connection.peer)
         : devices.collectSignIn(services, signIns, body);

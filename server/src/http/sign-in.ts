@@ -5,13 +5,27 @@
 // proves what reading the token proves, so nothing is pasted into the browser and the shared
 // token never leaves the machine. Sign-ins live in memory only: a restart drops the ones still
 // waiting, which only means showing a new command.
+//
+// - `POST /api/sign-in/account` with the fields of `POST /api/sign-in`, `"grant"`, and an optional
+//   `"browserKey"` (up to 64 characters that tell the browser from others of its kind, which may
+//   share its label), which needs no token, registers a browser signed in to the toodo.dev account this machine is linked to:
+//   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
+//   before the browser gets its device token. Wrong grants count toward the lockout.
+// - `GET /api/sign-in/account`, which needs no token, answers `{ "host": string | null }`: the relay host id of this
+//   machine's toodo.dev link while it is online, which a browser that opened the server directly uses to offer
+//   the toodo.dev account sign-in, and `null` otherwise.
 
 import { randomInt } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
+import { CommandError, rejected } from "../commands/errors.ts";
 import type { DeviceLabel, DeviceScope } from "../domain/device.ts";
-import { tokenHash } from "../surface/auth.ts";
+import { json, text, tokenHash, tooMany } from "../surface/auth.ts";
+import { failed } from "./auth.ts";
 import type { Listen } from "./config.ts";
+import { deviceRequest, type Gate, objectBody, register } from "./devices.ts";
+import type { RemoteBridge } from "./remote.ts";
+import { badArguments } from "./rpc.ts";
 import { randomToken } from "../surface/tokens.ts";
 
 /** How long a code may be approved after it is shown. */
@@ -192,4 +206,34 @@ export function signInCommands(code: string, origin: string, tokenFile: string, 
     macos: posix,
     windows: `Invoke-RestMethod -Method Post -Uri '${url}' -Headers @{ Authorization = "Bearer $((Get-Content -Raw ${powershellFile}).Trim())" }`,
   };
+}
+
+/** The relay host id a browser can sign in through with its toodo.dev account, `null` while this server is not linked and online. */
+export function accountState(bridge: RemoteBridge | null): Response {
+  const view = bridge?.view();
+  return json(200, { host: view?.state === "online" ? (view.relayHost ?? null) : null });
+}
+
+/** Registers a browser that brought a grant from its toodo.dev sign-in, once the service used it up for this machine. */
+export async function accountSignIn(gate: Gate, bridge: RemoteBridge | null, body: string, peer: string): Promise<Response> {
+  if (bridge === null) return text(404, "Toodo API: this server runs without remote access, so no toodo.dev account signs in here; run the sign-in command instead.\n");
+  const wait = gate.attempts.lockedOut(peer);
+  if (wait !== null) return tooMany("API", wait);
+  const value = objectBody(body, "AccountSignIn");
+  if (typeof value === "string") return badArguments(value);
+  const { grant, ...fields } = value;
+  if (typeof grant !== "string") return badArguments(grant === undefined ? "missing field `grant`" : "invalid type, expected a string");
+  const asked = deviceRequest(JSON.stringify(fields));
+  if (asked instanceof Response) return asked;
+  let accepted: boolean;
+  try {
+    accepted = await bridge.redeemGrant(grant);
+  } catch (error) {
+    return failed(new CommandError("external", `could not check the sign-in with toodo.dev: ${error instanceof Error ? error.message : String(error)}`));
+  }
+  if (!accepted) {
+    gate.attempts.record(peer);
+    return json(403, rejected("toodo.dev did not confirm this sign-in for this machine; sign in on toodo.dev again, or run the sign-in command on the server's machine"));
+  }
+  return register(gate.services, asked);
 }
