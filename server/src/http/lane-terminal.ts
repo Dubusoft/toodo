@@ -46,6 +46,7 @@ import { isExpiredAt } from "../domain/device.ts";
 import { type Task, taskId, workspaceId, type WorkspaceId } from "../domain/model.ts";
 import { listDevices } from "../storage/devices.ts";
 import { requireTask } from "../storage/task-query.ts";
+import { json, text } from "../surface/auth.ts";
 import type { Caller } from "./auth.ts";
 import type { Services } from "./services.ts";
 
@@ -91,23 +92,15 @@ function keyTask(key: string): number | null {
 
 const NO_STORE = { "cache-control": "no-store" } as const;
 
-function text(status: number, body: string): Response {
-  return new Response(`${body}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8", ...NO_STORE } });
-}
-
-function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...NO_STORE } });
-}
-
 /**
  * A 5xx the server itself decided. The web app takes a non-JSON 502/503/504 for a failing gateway in front of the server
  * (`isGatewayFailure`) and starts its reachability probe, so these carry a JSON `message` instead of text.
  */
-const serverFailure = (status: 502 | 503, message: string): Response => json(status, { message });
+const serverFailure = (status: 502 | 503, message: string): Response => json(status, { message }, NO_STORE);
 
 /** A manual start that can open no lane though nothing failed (`ManualLaneStartNoLane`): the task stays as it was, and the message says what to fix. */
 const noLane = (status: 503, code: ManualLaneStartNoLane["code"], message: string): Response =>
-  json(status, { code, message } satisfies ManualLaneStartNoLane);
+  json(status, { code, message } satisfies ManualLaneStartNoLane, NO_STORE);
 
 const UNAVAILABLE = (): Response => serverFailure(503, "Toodo API: the Dori supervisor does not run in this server or cannot answer now; retry once it runs.");
 
@@ -121,7 +114,7 @@ const REFUSAL_STATUS: Record<LaneTerminalRefusal, number> = {
 
 const refused = (reply: Extract<LaneTerminalReply, { ok: false }>): Response => {
   const message = `Toodo API: the lane terminal refused (${reply.code}): ${reply.detail}`;
-  return reply.code === "unavailable" ? serverFailure(503, message) : text(REFUSAL_STATUS[reply.code], message);
+  return reply.code === "unavailable" ? serverFailure(503, message) : text(REFUSAL_STATUS[reply.code], `${message}\n`, NO_STORE);
 };
 
 const isSize = (value: unknown): value is number =>
@@ -239,21 +232,21 @@ export class LaneRoutes {
   async endManualLane(caller: Caller, reach: Reach, key: string, body: string | null): Promise<Response> {
     const refusal = this.#refuse(caller, reach);
     if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a manual lane end is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    if (body === null) return text(413, `Toodo API: a manual lane end is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
     const parsed = parseJson(body);
     const task = isObject(parsed) ? parsed.task : undefined;
     if (typeof task !== "number" || !Number.isSafeInteger(task) || task <= 0)
-      return text(400, "Toodo API: the body is not a manual lane end: send { \"task\": <task id> }.");
+      return text(400, "Toodo API: the body is not a manual lane end: send { \"task\": <task id> }.\n", NO_STORE);
     const found = this.#services.storage.getTask(taskId(task));
-    if (found === null) return text(404, `Toodo API: there is no task ${task}.`);
+    if (found === null) return text(404, `Toodo API: there is no task ${task}.\n`, NO_STORE);
     if (keyTask(key) !== task || !found.refs.includes(`lane:${key}`))
-      return text(409, `Toodo API: task ${task} does not name this manual lane.`);
+      return text(409, `Toodo API: task ${task} does not name this manual lane.\n`, NO_STORE);
     if (this.#bridge === null) return UNAVAILABLE();
     const end = { task, laneKey: key };
     let reply: ManualLaneEndReply;
     try { reply = await this.#bridge.end(end); } catch { return UNAVAILABLE(); }
     if (reply.outcome === "ended") this.#manualLaneEnded(end, "owner");
-    return json(200, reply);
+    return json(200, reply, NO_STORE);
   }
 
   #manualLaneEnded({ task, laneKey }: ManualLaneEnd, cause: "owner" | "exited"): void {
@@ -304,7 +297,7 @@ export class LaneRoutes {
   /** The refusal response for `mode`, or `null` when `caller` may go on. */
   #refuse(caller: Caller, reach: Reach, mode: Mode = "writer"): Response | null {
     const refusal = mode === "watch" ? this.#watchRefusal(caller) : this.#refusal(caller, reach);
-    return refusal === null ? null : text(refusal.status, `Toodo API: ${refusal.message}.`);
+    return refusal === null ? null : text(refusal.status, `Toodo API: ${refusal.message}.\n`, NO_STORE);
   }
 
   /** The task whose start linked lane `key`: in progress with the ref `lane:<key>`; `null` for any other lane. */
@@ -319,11 +312,11 @@ export class LaneRoutes {
   async manualStart(caller: Caller, reach: Reach, id: number, body: string | null): Promise<Response> {
     const refusal = this.#refuse(caller, reach);
     if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    if (body === null) return text(413, `Toodo API: a manual start is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
     const parsed = parseJson(body);
     const requestId = isObject(parsed) ? parsed.requestId : undefined;
     if (typeof requestId !== "string" || !MANUAL_START_REQUEST_ID.test(requestId)) {
-      return text(400, "Toodo API: the body is not a manual start: send { \"requestId\": <8 to 64 of A-Z a-z 0-9 _ -> }.");
+      return text(400, "Toodo API: the body is not a manual start: send { \"requestId\": <8 to 64 of A-Z a-z 0-9 _ -> }.\n", NO_STORE);
     }
     const bridge = this.#bridge;
     if (bridge === null) {
@@ -331,14 +324,14 @@ export class LaneRoutes {
     }
     const { storage } = this.#services;
     const current = storage.getTask(taskId(id));
-    if (current === null) return text(404, `Toodo API: there is no task ${id}.`);
+    if (current === null) return text(404, `Toodo API: there is no task ${id}.\n`, NO_STORE);
     const laneKey = manualLaneKey(id, requestId);
     if (current.status === "in_progress" && current.refs.includes(`lane:${laneKey}`)) {
-      return json(200, { outcome: "started", task: taskView(current), laneKey } satisfies ManualLaneStartReply);
+      return json(200, { outcome: "started", task: taskView(current), laneKey } satisfies ManualLaneStartReply, NO_STORE);
     }
-    if (this.#starting.has(id)) return text(409, `Toodo API: task ${id} is being started already.`);
+    if (this.#starting.has(id)) return text(409, `Toodo API: task ${id} is being started already.\n`, NO_STORE);
     const preflight = this.#startable(current, current.workspaceId);
-    if (preflight !== null) return text(409, `Toodo API: ${preflight}.`);
+    if (preflight !== null) return text(409, `Toodo API: ${preflight}.\n`, NO_STORE);
     const workspace = storage.getWorkspace(current.workspaceId);
     this.#starting.add(id);
     try {
@@ -352,9 +345,9 @@ export class LaneRoutes {
       audit(`start ${staged.outcome}`, { caller: callerName(caller), task: id, ...(staged.outcome === "staged" || staged.outcome === "unconfirmed" ? { lane: staged.laneKey } : {}) });
       switch (staged.outcome) {
         case "held":
-          return json(200, staged satisfies ManualLaneStartReply);
+          return json(200, staged satisfies ManualLaneStartReply, NO_STORE);
         case "unconfirmed":
-          return json(200, staged satisfies ManualLaneStartReply);
+          return json(200, staged satisfies ManualLaneStartReply, NO_STORE);
         case "failed":
           return serverFailure(502, `Toodo API: the lane did not start: ${staged.detail}`);
         case "staged":
@@ -404,11 +397,11 @@ export class LaneRoutes {
     if (started !== null) {
       this.#services.tasksChanged(workspaceId(started.workspaceId));
       this.#services.pushWorker?.tasksSeen();
-      return json(200, { outcome: "started", task: started, laneKey } satisfies ManualLaneStartReply);
+      return json(200, { outcome: "started", task: started, laneKey } satisfies ManualLaneStartReply, NO_STORE);
     }
     const now = storage.getTask(taskId(id));
     if (now !== null && now.status === "in_progress" && now.refs.includes(`lane:${laneKey}`)) {
-      return json(200, { outcome: "started", task: taskView(now), laneKey } satisfies ManualLaneStartReply);
+      return json(200, { outcome: "started", task: taskView(now), laneKey } satisfies ManualLaneStartReply, NO_STORE);
     }
     let discarded: ManualLaneDiscardReply;
     try {
@@ -418,9 +411,9 @@ export class LaneRoutes {
     }
     audit(`start lost, lane ${discarded.outcome}`, { task: id, lane: laneKey });
     if (discarded.outcome === "unconfirmed") {
-      return json(200, { outcome: "unconfirmed", laneKey, detail: discarded.detail } satisfies ManualLaneStartReply);
+      return json(200, { outcome: "unconfirmed", laneKey, detail: discarded.detail } satisfies ManualLaneStartReply, NO_STORE);
     }
-    return text(409, `Toodo API: task ${id} changed or was started elsewhere while its lane opened; the lane was closed.`);
+    return text(409, `Toodo API: task ${id} changed or was started elsewhere while its lane opened; the lane was closed.\n`, NO_STORE);
   }
 
   #dropExpiredTickets(): void {
@@ -443,7 +436,7 @@ export class LaneRoutes {
     };
     this.#tickets.set(lease.ticket, { ticket: lease.ticket, lease: lease.id, laneKey: key, caller, mode, gen, cols, rows, expiresAt: lease.expiresAt });
     audit("reserved", { caller, lane: key, lease: lease.id, mode });
-    return json(200, lease);
+    return json(200, lease, NO_STORE);
   }
 
   /** The size of a terminal open body, or `null` for one that is not. */
@@ -456,17 +449,17 @@ export class LaneRoutes {
   watch(caller: Caller, reach: Reach, key: string, body: string | null): Response {
     const refusal = this.#refuse(caller, reach, "watch");
     if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
     const size = this.#openSize(body);
     if (size === null) {
-      return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.`);
+      return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.\n`, NO_STORE);
     }
     if (this.#bridge === null) return UNAVAILABLE();
     this.#dropExpiredTickets();
     let watching = 0;
     for (const lease of this.#leases.values()) if (lease.mode === "watch") watching++;
     for (const held of this.#tickets.values()) if (held.mode === "watch") watching++;
-    if (watching >= LANE_WATCH_MAX) return text(409, "Toodo API: too many lane terminals are watched now; close one and retry.");
+    if (watching >= LANE_WATCH_MAX) return text(409, "Toodo API: too many lane terminals are watched now; close one and retry.\n", NO_STORE);
     return this.#reserve(callerName(caller), "watch", key, null, size.cols, size.rows);
   }
 
@@ -474,20 +467,20 @@ export class LaneRoutes {
   async open(caller: Caller, reach: Reach, key: string, body: string | null): Promise<Response> {
     const refusal = this.#refuse(caller, reach);
     if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.`);
+    if (body === null) return text(413, `Toodo API: a terminal open is at most ${LANE_OPEN_BODY_LIMIT} bytes.\n`, NO_STORE);
     const size = this.#openSize(body);
     if (size === null) {
-      return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.`);
+      return text(400, `Toodo API: send { "cols", "rows" }, whole numbers from ${LANE_TERMINAL_MIN_SIZE} to ${LANE_TERMINAL_MAX_SIZE}.\n`, NO_STORE);
     }
     const bridge = this.#bridge;
     if (bridge === null) return UNAVAILABLE();
-    if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.");
+    if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.\n", NO_STORE);
     this.#dropExpiredTickets();
     const name = callerName(caller);
-    if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
+    if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.\n", NO_STORE);
     for (const [ticket, held] of this.#tickets) {
       if (held.laneKey !== key || held.mode !== "writer") continue;
-      if (held.caller !== name) return text(409, "Toodo API: someone is taking control of this lane's terminal.");
+      if (held.caller !== name) return text(409, "Toodo API: someone is taking control of this lane's terminal.\n", NO_STORE);
       this.#tickets.delete(ticket);
     }
     let checked: LaneTerminalReply;
@@ -510,19 +503,19 @@ export class LaneRoutes {
     // A watch ticket asks only that its caller may watch; any other request is held to the writer's rule.
     const refusal = this.#refuse(caller, reach, presented === null ? "writer" : this.#tickets.get(presented)?.mode ?? "writer");
     if (refusal !== null) return refusal;
-    if (presented === null) return text(400, `Toodo API: send the lease's ticket in ${LANE_TERMINAL_TICKET_HEADER}.`);
+    if (presented === null) return text(400, `Toodo API: send the lease's ticket in ${LANE_TERMINAL_TICKET_HEADER}.\n`, NO_STORE);
     const bridge = this.#bridge;
     if (bridge === null) return UNAVAILABLE();
     this.#dropExpiredTickets();
     const name = callerName(caller);
     const held = this.#tickets.get(presented);
     if (held === undefined || held.caller !== name || held.laneKey !== key) {
-      return text(409, "Toodo API: the ticket is unknown, used, expired, or not this lane's; take control again.");
+      return text(409, "Toodo API: the ticket is unknown, used, expired, or not this lane's; take control again.\n", NO_STORE);
     }
     this.#tickets.delete(presented);
     if (held.mode === "writer") {
-      if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.");
-      if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.");
+      if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.\n", NO_STORE);
+      if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.\n", NO_STORE);
     }
 
     const lease: Lease = {
@@ -572,22 +565,22 @@ export class LaneRoutes {
     const watch = own !== undefined && own.mode === "watch" && callerName(own.caller) === callerName(caller);
     const refusal = this.#refuse(caller, reach, watch ? "watch" : "writer");
     if (refusal !== null) return refusal;
-    if (body === null) return text(413, `Toodo API: a terminal action is at most ${LANE_ACTION_BODY_LIMIT} bytes.`);
+    if (body === null) return text(413, `Toodo API: a terminal action is at most ${LANE_ACTION_BODY_LIMIT} bytes.\n`, NO_STORE);
     const parsed = parseAction(body);
-    if (parsed === 413) return text(413, `Toodo API: one input carries at most ${LANE_TERMINAL_INPUT_MAX_BYTES} bytes.`);
-    if (parsed === 400) return text(400, "Toodo API: the body is not a terminal action.");
+    if (parsed === 413) return text(413, `Toodo API: one input carries at most ${LANE_TERMINAL_INPUT_MAX_BYTES} bytes.\n`, NO_STORE);
+    if (parsed === 400) return text(400, "Toodo API: the body is not a terminal action.\n", NO_STORE);
     const bridge = this.#bridge;
     if (bridge === null) return UNAVAILABLE();
     const lease = this.#leases.get(id);
     if (lease === undefined || !lease.attached || lease.closed || lease.laneKey !== key || callerName(lease.caller) !== callerName(caller)) {
-      return text(404, "Toodo API: no such terminal lease of yours on this lane.");
+      return text(404, "Toodo API: no such terminal lease of yours on this lane.\n", NO_STORE);
     }
     const { action, bytes } = parsed;
     if (lease.mode === "watch") {
-      if (action.type === "input" || action.type === "resize") return text(403, "Toodo API: a watch-only terminal takes no input.");
+      if (action.type === "input" || action.type === "resize") return text(403, "Toodo API: a watch-only terminal takes no input.\n", NO_STORE);
     } else if (this.#linkedTask(key) === null) {
       this.#end(lease, "lane", true);
-      return text(404, "Toodo API: the task no longer runs in this lane.");
+      return text(404, "Toodo API: the task no longer runs in this lane.\n", NO_STORE);
     }
     let request: LaneTerminalRequest;
     switch (action.type) {
@@ -598,7 +591,7 @@ export class LaneRoutes {
         request = { op: "resize", lease: id, seq: action.seq, cols: action.cols, rows: action.rows };
         break;
       case "credit":
-        if (action.through > lease.sent) return text(400, "Toodo API: the credit is past the output sent.");
+        if (action.through > lease.sent) return text(400, "Toodo API: the credit is past the output sent.\n", NO_STORE);
         request = { op: "credit", lease: id, through: action.through };
         break;
       case "close":

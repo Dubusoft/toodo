@@ -527,3 +527,38 @@ describe("lane terminal watch", () => {
     expect([writer.id, second.id]).not.toContain(watcher.id);
   });
 });
+
+describe("lane terminal reply shapes", () => {
+  test("a text refusal is the message plus a newline, as plain text that is never cached", async () => {
+    const server = await start(new FakeLanes().bridge);
+    const response = await server.fetch("/api/lanes/ap-2088-1/terminal", { body: { cols: 80, rows: 24 } });
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("Toodo API: no task in progress was started from the web app in this lane.\n");
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("a forged ticket is refused with a 409 text reply of the same shape", async () => {
+    const server = await start(new FakeLanes().bridge);
+    const response = await server.fetch("/api/lanes/ap-2088-1/terminal", { method: "GET", headers: { "x-toodo-terminal-ticket": "forged" } });
+    expect(response.status).toBe(409);
+    expect(await response.text()).toBe("Toodo API: the ticket is unknown, used, expired, or not this lane's; take control again.\n");
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("a server failure is a JSON message, a reservation a JSON lease, both never cached", async () => {
+    const failed = await (await start(null)).fetch("/api/lanes/ap-2088-1/terminal/watch", { body: { cols: 80, rows: 24 } });
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("content-type")).toBe("application/json");
+    expect(failed.headers.get("cache-control")).toBe("no-store");
+    expect(await failed.json()).toEqual({ message: "Toodo API: the Dori supervisor does not run in this server or cannot answer now; retry once it runs." });
+
+    const server = await start(new FakeLanes().bridge);
+    const reserved = await server.fetch("/api/lanes/ap-2088-1/terminal/watch", { body: { cols: 80, rows: 24 } });
+    expect(reserved.status).toBe(200);
+    expect(reserved.headers.get("content-type")).toBe("application/json");
+    expect(reserved.headers.get("cache-control")).toBe("no-store");
+    expect(Object.keys((await reserved.json()) as object).sort()).toEqual(["expiresAt", "id", "ticket"]);
+  });
+});
