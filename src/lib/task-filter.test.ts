@@ -39,6 +39,18 @@ describe("matchesFilter", () => {
     expect(matchesFilter(storage, { ...emptyTaskFilter, query: "storage timeline" }, noTasks)).toBe(false);
   });
 
+  it("finds every word of the query in refs, notes, and the completion note", () => {
+    const referenced = task({
+      refs: ["pr:Dubusoft/toodo#412", "lane:refund-rounding"],
+      notes: [{ kind: "decision", body: "Use banker rounding", at: 1 }],
+      completionNote: "Shipped with half-even rounding",
+    });
+    for (const query of ["banker", "412", "refund-rounding", "half-even", "banker 412"]) {
+      expect(matchesFilter(referenced, { ...emptyTaskFilter, query }, noTasks)).toBe(true);
+    }
+    expect(matchesFilter(referenced, { ...emptyTaskFilter, query: "banker nowhere" }, noTasks)).toBe(false);
+  });
+
   it("tells paused and not adopted tasks apart from their stored status", () => {
     const paused = task({ milestones: { ...task().milestones, startedAt: 1 } });
     const notAdopted = task({ status: "done", resolution: "not_adopted" });
