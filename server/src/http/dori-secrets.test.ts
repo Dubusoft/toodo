@@ -8,10 +8,9 @@ import {
   type DoriSecretStore,
   type DoriSecretsView,
 } from "../../../src/lib/dori-secrets.ts";
-import { PASSWORD_ATTEMPTS_PER_PEER } from "./devices.ts";
 import { NEEDS_ENCRYPTION, NEEDS_PASSWORD, WRONG_PASSWORD } from "./dori-secrets.ts";
 import { signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
-import { hashPassword, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
+import { hashPassword, PASSWORD_ATTEMPTS_PER_PEER, WEB_PASSWORD_FILE, writePasswordHash } from "./password.ts";
 
 const PASSWORD = "correct horse battery";
 /** A fake value no answer may ever hold. */

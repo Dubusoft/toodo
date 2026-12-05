@@ -14,14 +14,16 @@ import {
 import { listDevices } from "../storage/devices.ts";
 import { type Caller, readOnlyRefused } from "./auth.ts";
 import { json, text } from "../surface/auth.ts";
+import type { Gate } from "./devices.ts";
 import {
-  type Gate,
+  MAX_PASSWORD_LENGTH,
   passwordAllowed,
   passwordLockout,
   type PasswordSignIn,
+  readPasswordHash,
   recordPasswordAttempt,
-} from "./devices.ts";
-import { MAX_PASSWORD_LENGTH, readPasswordHash, verifyPassword } from "./password.ts";
+  verifyPassword,
+} from "./password.ts";
 
 /** The largest body of a secrets request. */
 export const DORI_SECRETS_BODY_LIMIT = 64 * 1024;

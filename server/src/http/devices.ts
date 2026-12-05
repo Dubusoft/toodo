@@ -17,27 +17,13 @@
 // - `POST /api/sign-in/approve/{code}` with the shared token approves the sign-in of `code`.
 // - `POST /api/sign-in/wait` with `{ "request": string }`, which needs no token, answers `202`
 //   while the sign-in waits, then once as a registration, and `410` once it expired or was used.
-// - `POST /api/sign-in/account` with the fields of `POST /api/sign-in`, `"grant"`, and an optional
-//   `"browserKey"` (up to 64 characters that tell the browser from others of its kind, which may
-//   share its label), which needs no token, registers a browser signed in to the toodo.dev account this machine is linked to:
-//   toodo.dev gave the browser the grant for this machine, and the host has the service use it up
-//   before the browser gets its device token. Wrong grants count toward the lockout.
-// - `GET /api/sign-in/account`, which needs no token, answers `{ "host": string | null }`: the relay host id of this
-//   machine's toodo.dev link while it is online, which a browser that opened the server directly uses to offer
-//   the toodo.dev account sign-in, and `null` otherwise.
-// - `GET /api/sign-in/password`, which needs no token, answers `{ "enabled": boolean, "available": boolean }`:
-//   whether a server password is set (`password.ts`), and whether this request's connection may send it.
-// - `POST /api/sign-in/password` with the fields of `POST /api/sign-in` and `"password"`, which needs no
-//   token, registers a browser that knows the server password. It is refused unless the request came from
-//   this machine, over HTTPS through a proxy on it, or over plain HTTP from a private network (unless
-//   `TOODO_PASSWORD_OVER_HTTP` is `off`), and every attempt counts toward its limits before the password is
-//   checked, so neither guessing in parallel nor a right password gets past them.
+// - `POST`/`GET /api/sign-in/account` and `GET`/`POST /api/sign-in/password` (`sign-in.ts`, `password.ts`) sign a browser in with a toodo.dev account or the server password.
 // - `GET /api/setup`, `POST /api/setup/password`, and `POST /api/setup/link`, which need no token, let a
 //   browser claim a fresh server by setting the server password or linking it to a toodo.dev account (`setup.ts`).
 // - `/api/pairing` and `/api/pairing/redeem`, the pairing codes sign-in by command replaced,
 //   answer `410`.
 
-import { CommandError, commandError, invalidInput, rejected } from "../commands/errors.ts";
+import { commandError, invalidInput, rejected } from "../commands/errors.ts";
 import {
   DEFAULT_LIFETIME_DAYS,
   type Device,
@@ -65,9 +51,7 @@ import {
   tooMany,
   unauthorized,
 } from "../surface/auth.ts";
-import { MAX_PASSWORD_LENGTH, readPasswordHash, verifyPassword } from "./password.ts";
 import { type DeviceRequest, type SignInCommands, type SignInPlatform, type SignIns } from "./sign-in.ts";
-import type { RemoteBridge } from "./remote.ts";
 import { badArguments, READ_COMMANDS } from "./rpc.ts";
 import type { Services } from "./services.ts";
 import { randomToken } from "../surface/tokens.ts";
@@ -133,7 +117,7 @@ function deviceView(device: Device, caller: Caller) {
 }
 
 /** Runs `run`, answering with a failure as the command error it is. */
-function answer(run: () => Response): Response {
+export function answer(run: () => Response): Response {
   try {
     return run();
   } catch (error) {
@@ -180,7 +164,7 @@ function newDevice(body: string): NewDevice | string {
 }
 
 /** The device a registration body asks for, or the answer refusing it. */
-function deviceRequest(body: string): DeviceRequest | Response {
+export function deviceRequest(body: string): DeviceRequest | Response {
   const asked = newDevice(body);
   if (typeof asked === "string") return badArguments(asked);
   const label = deviceLabel(asked.label);
@@ -298,168 +282,6 @@ export function register(services: Services, { label, scope, lifetimeDays, brows
     );
     return json(201, { device: deviceView(device, { kind: "device", id: device.id }), token });
   });
-}
-
-/** The relay host id a browser can sign in through with its toodo.dev account, `null` while this server is not linked and online. */
-export function accountState(bridge: RemoteBridge | null): Response {
-  const view = bridge?.view();
-  return json(200, { host: view?.state === "online" ? (view.relayHost ?? null) : null });
-}
-
-/** Registers a browser that brought a grant from its toodo.dev sign-in, once the service used it up for this machine. */
-export async function accountSignIn(gate: Gate, bridge: RemoteBridge | null, body: string, peer: string): Promise<Response> {
-  if (bridge === null) return text(404, "Toodo API: this server runs without remote access, so no toodo.dev account signs in here; run the sign-in command instead.\n");
-  const wait = gate.attempts.lockedOut(peer);
-  if (wait !== null) return tooMany("API", wait);
-  const value = objectBody(body, "AccountSignIn");
-  if (typeof value === "string") return badArguments(value);
-  const { grant, ...fields } = value;
-  if (typeof grant !== "string") return badArguments(grant === undefined ? "missing field `grant`" : "invalid type, expected a string");
-  const asked = deviceRequest(JSON.stringify(fields));
-  if (asked instanceof Response) return asked;
-  let accepted: boolean;
-  try {
-    accepted = await bridge.redeemGrant(grant);
-  } catch (error) {
-    return failed(new CommandError("external", `could not check the sign-in with toodo.dev: ${error instanceof Error ? error.message : String(error)}`));
-  }
-  if (!accepted) {
-    gate.attempts.record(peer);
-    return json(403, rejected("toodo.dev did not confirm this sign-in for this machine; sign in on toodo.dev again, or run the sign-in command on the server's machine"));
-  }
-  return register(gate.services, asked);
-}
-
-/** Password attempts one address may make within `PASSWORD_PEER_WINDOW_MS`. */
-export const PASSWORD_ATTEMPTS_PER_PEER = 5;
-export const PASSWORD_PEER_WINDOW_MS = 15 * 60_000;
-
-/** Password attempts every address together may make within `PASSWORD_ALL_WINDOW_MS`: guesses spread over
- * many addresses meet this one. Reaching it stops only password sign-in; the command still signs in. */
-export const PASSWORD_ATTEMPTS_IN_ALL = 20;
-export const PASSWORD_ALL_WINDOW_MS = 60 * 60_000;
-
-/** The address the attempts of every address are counted under. */
-const EVERY_ADDRESS = "*";
-
-/** What password sign-in reads: the hash's file, whether plain HTTP from a private network may send the password,
- * and the attempts per address and in all. */
-export type PasswordSignIn = {
-  readonly file: string;
-  readonly overPrivateHttp: boolean;
-  readonly perPeer: FailedAttempts;
-  readonly all: FailedAttempts;
-};
-
-/** How a request reached the server, as far as password sign-in cares (`Connection`). */
-export type PasswordConnection = { readonly secure: boolean; readonly privateNetwork: boolean };
-
-/**
- * Whether a request may send the server password: it did not cross the network in clear (`secure`), or it crossed
- * only a private network, such as a home LAN or a VPN, where the owner has not turned that off. Plain HTTP from the
- * internet never may.
- */
-export function passwordAllowed(password: PasswordSignIn, { secure, privateNetwork }: PasswordConnection): boolean {
-  return secure || (password.overPrivateHttp && privateNetwork);
-}
-
-const PASSWORD_OFF =
-  "Toodo API: password sign-in is off on this server. Run `toodo password` on the server's machine to set a password, or sign in with the command the sign-in screen shows.\n";
-
-/** Whether a server password is set and this request may send it, which the sign-in screen asks before it offers
- * the password field. */
-export function passwordState(password: PasswordSignIn, connection: PasswordConnection): Response {
-  return answer(() => json(200, { enabled: readPasswordHash(password.file) !== null, available: passwordAllowed(password, connection) }));
-}
-
-function tooManyPasswords(waitMs: number, everyAddress: boolean): Response {
-  const seconds = Math.ceil(waitMs / 1000);
-  const who = everyAddress ? "this server" : "this address";
-  return text(
-    429,
-    `Toodo API: too many password attempts reached ${who}. Wait ${seconds} seconds, or sign in with the command the sign-in screen shows, which these attempts do not hold up.\n`,
-    { "retry-after": String(seconds) },
-  );
-}
-
-/** The answer refusing `peer` while it, or every address, is over the password attempt limits, else `null`. */
-export function passwordLockout(gate: Gate, password: PasswordSignIn, peer: string): Response | null {
-  const locked = gate.attempts.lockedOut(peer);
-  if (locked !== null) return tooMany("API", locked);
-  const own = password.perPeer.lockedOut(peer);
-  if (own !== null) return tooManyPasswords(own, false);
-  const every = password.all.lockedOut(EVERY_ADDRESS);
-  if (every !== null) return tooManyPasswords(every, true);
-  return null;
-}
-
-/** Counts one password attempt of `peer` toward its limit and toward that of every address. */
-export function recordPasswordAttempt(password: PasswordSignIn, peer: string): void {
-  password.perPeer.record(peer);
-  password.all.record(EVERY_ADDRESS);
-}
-
-/** The password and the device a password body asks for, or the answer refusing it. */
-export function passwordRequest(body: string): { presented: string; asked: DeviceRequest } | Response {
-  const value = objectBody(body, "PasswordSignIn");
-  if (typeof value === "string") return badArguments(value);
-  const { password: presented, ...fields } = value;
-  if (typeof presented !== "string") {
-    return badArguments(presented === undefined ? "missing field `password`" : "invalid type, expected a string");
-  }
-  const asked = deviceRequest(JSON.stringify(fields));
-  if (asked instanceof Response) return asked;
-  return { presented, asked };
-}
-
-/**
- * Registers a browser that sent the server password. Refused while no password is set, unless the connection may
- * send it (`passwordAllowed`), and while `peer` or every address is over the attempt limits. An attempt counts
- * before its password is checked.
- */
-export async function passwordSignIn(
-  gate: Gate,
-  password: PasswordSignIn,
-  body: string,
-  connection: PasswordConnection & { readonly peer: string },
-): Promise<Response> {
-  const { peer } = connection;
-  let hash: string | null;
-  try {
-    hash = readPasswordHash(password.file);
-  } catch (error) {
-    return failed(commandError(error));
-  }
-  if (hash === null) return text(404, PASSWORD_OFF);
-  if (!passwordAllowed(password, connection)) {
-    return json(
-      403,
-      rejected(
-        password.overPrivateHttp
-          ? "password sign-in needs HTTPS: this request reached the server over plain HTTP from outside a private network, where the password would cross the internet in clear. Open Toodo through an HTTPS reverse proxy on the server's machine, over a LAN or VPN address, or an SSH tunnel to its loopback address, or sign in with the command the sign-in screen shows"
-          : "password sign-in needs HTTPS: this request reached the server over plain HTTP from another machine, and TOODO_PASSWORD_OVER_HTTP set to off keeps the password off plain HTTP. Open Toodo through an HTTPS reverse proxy on the server's machine, or an SSH tunnel to its loopback address, or sign in with the command the sign-in screen shows",
-      ),
-    );
-  }
-  const lockout = passwordLockout(gate, password, peer);
-  if (lockout !== null) return lockout;
-  const parsed = passwordRequest(body);
-  if (parsed instanceof Response) return parsed;
-  const { presented, asked } = parsed;
-  recordPasswordAttempt(password, peer);
-  let matches: boolean;
-  try {
-    matches = [...presented].length <= MAX_PASSWORD_LENGTH && (await verifyPassword(presented, hash));
-  } catch (error) {
-    return failed(
-      new CommandError(
-        "internal",
-        `the server password file is not a password hash (${error instanceof Error ? error.message : String(error)}); run \`toodo password\` on the server's machine to set the password again`,
-      ),
-    );
-  }
-  if (!matches) return json(403, rejected("the password is wrong"));
-  return register(gate.services, asked);
 }
 
 const PAIRING_GONE =
