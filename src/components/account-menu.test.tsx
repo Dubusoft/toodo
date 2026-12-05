@@ -27,7 +27,7 @@ vi.mock("@/platform", async (actual) => {
   };
 });
 
-vi.mock("@/web/devices", () => ({ devicesKey: ["devices"], listDevices: vi.fn(), revokeDevice: vi.fn(), signOutOfAccount: vi.fn() }));
+vi.mock("@/web/devices", () => ({ listDevices: vi.fn(), revokeDevice: vi.fn(), signOutOfAccount: vi.fn() }));
 vi.mock("@/web/server", async (actual) => ({
   ...(await actual<typeof import("@/web/server")>()),
   get relayHost() {

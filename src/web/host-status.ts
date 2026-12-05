@@ -6,6 +6,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { useMessages } from "@/lib/i18n";
+import { hostSupervisorKey } from "@/lib/queries/keys";
 import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
 import { credentials } from "@/web/session";
@@ -54,7 +55,7 @@ export function supervisorDown(supervisor: HostSupervisor | undefined): supervis
 /** The host's supervisor state, followed while a Dori panel is `active`; undefined until known. */
 export function useHostSupervisor(active: boolean): HostSupervisor | undefined {
   return useQuery({
-    queryKey: ["host-supervisor"],
+    queryKey: hostSupervisorKey,
     queryFn: hostSupervisor,
     enabled: active,
     retry: false,

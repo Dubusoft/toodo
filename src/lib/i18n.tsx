@@ -8,6 +8,7 @@ import { en, type Messages } from "@/locales/en";
 import { ko } from "@/locales/ko";
 import { commands, type AppLanguage } from "@/lib/bindings";
 import { DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
+import { doriConfigKey } from "@/lib/queries/keys";
 import { setDisplayTimeZone } from "@/lib/timeline";
 import { fetchDoriConfig } from "@/web/dori-config";
 
@@ -109,9 +110,6 @@ export function useI18n(): { locale: Locale; m: Messages } {
 export function useMessages(): Messages {
   return useContext(I18nContext).messages;
 }
-
-/** The query of the Dori config, shared with the Settings page that edits it. */
-export const doriConfigKey = ["dori-config"];
 
 /** The query of Dori's secrets, which the Settings page lists and changes. */
 export const doriSecretsKey = ["dori-secrets"];
