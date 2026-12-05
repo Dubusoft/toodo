@@ -1,6 +1,6 @@
 import { fill, useMessages } from "@/lib/i18n";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Bot, Check, ChevronDown, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -14,7 +14,6 @@ import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks
 import { timelineOrder, type TimelineScale } from "@/lib/task-graph";
 import { compareUnblocks, unblocksOf } from "@/lib/unblocks";
 import {
-  defaultTaskFilter,
   emptyTaskFilter,
   isFilterActive,
   matchesFilter,
@@ -61,8 +60,11 @@ const TaskDetailsSheet = lazy(() =>
 /** A request to select a task on the timeline; each request is a new object. */
 export type ShownTask = { id: TaskId };
 
-/** The workspace the views are narrowed to and the filter the user set, as `TaskList` keeps them. */
-type ShownFilters = { workspace: WorkspaceId | null; filter: TaskFilter | null };
+/**
+ * The workspace the views are narrowed to, the filter the user set, and whether the timeline shows
+ * finished tasks while no status is chosen, as `TaskList` keeps them.
+ */
+type ShownFilters = { workspace: WorkspaceId | null; filter: TaskFilter; finished: boolean };
 
 /** The loaded tasks by ID and the workspaces' names, which task rows read. */
 export function taskContext(tasks: readonly Task[] | undefined, workspaces: readonly Workspace[] | undefined, m: Messages): TaskContext {
@@ -119,7 +121,7 @@ export function TaskDetails({
 
 /** Whether two filter states are the same; a filter the user edits is a new object. */
 function sameFilters(a: ShownFilters, b: ShownFilters): boolean {
-  return a.workspace === b.workspace && a.filter === b.filter;
+  return a.workspace === b.workspace && a.filter === b.filter && a.finished === b.finished;
 }
 
 /** `tasks` in the order of `compareUnblocks`, by what finishing each frees among `graph`. */
@@ -165,10 +167,12 @@ export function TaskList({
   const m = useMessages();
   const workspaces = useWorkspaces();
   const [timelineWorkspace, setTimelineWorkspace] = useState<WorkspaceId | null>(null);
-  // The filter the user set; until then the timeline leaves finished tasks out and the list shows every status.
-  const [chosenFilter, setTaskFilter] = useState<TaskFilter | null>(null);
+  // The filter the user set; every view opens with none.
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>(emptyTaskFilter);
+  // While no status is chosen the timeline leaves finished tasks out until Show finished is on.
+  const [showFinished, setShowFinished] = useState(false);
   // A task a link shows or a number search names loads even when it is older than the loaded pages.
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(chosenFilter?.query ?? "")]);
+  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query)]);
   // On a phone the filters fold behind a button so the view gets most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const narrow = useNarrow();
@@ -181,30 +185,43 @@ export function TaskList({
   const showPlan = workspace === null && view === "plan";
   // The timeline and the plan can be narrowed to one workspace.
   const narrowable = showTimeline || showPlan;
-  const taskFilter = chosenFilter ?? (showTimeline ? defaultTaskFilter : emptyTaskFilter);
+  const finished = (task: Task) => ["done", "not_adopted"].includes(shownStatus(task, context.byId));
+  // Chosen statuses alone decide what the timeline shows; with none, finished tasks wait for Show finished.
+  const hidesFinished = showTimeline && taskFilter.statuses.length === 0 && !showFinished;
   // Workspaces the timeline can be narrowed to; a filter whose workspace has no tasks left falls back to all.
   const filterOptions = [...new Set(allTasks.data?.map((task) => task.workspaceId))].sort((a, b) =>
     context.workspaceName(a).localeCompare(context.workspaceName(b)),
   );
   const filter = timelineWorkspace !== null && filterOptions.includes(timelineWorkspace) ? timelineWorkspace : null;
-  // Narrowings in effect, counted on the folded filters button: workspace, search, status, and type.
+  // Narrowings that differ from the view's default, counted on the folded filters button; Clear
+  // filters is offered while there is any.
   const activeFilters = [
     narrowable && filter !== null,
     taskFilter.query.trim() !== "",
     taskFilter.statuses.length > 0,
     taskFilter.type !== null,
+    taskFilter.autopilot,
+    showTimeline && showFinished,
   ].filter(Boolean).length;
+  const clearFilters = () => {
+    setTaskFilter(emptyTaskFilter);
+    if (showTimeline) setShowFinished(false);
+    if (narrowable) setTimelineWorkspace(null);
+  };
   // A search for a task number finds that task in any workspace, shown first, ahead of the text matches.
   const numberedId = taskNumber(taskFilter.query);
   const numberedCandidate = numberedId === null ? undefined : context.byId.get(numberedId);
   const numbered =
-    numberedCandidate !== undefined && matchesFilter(numberedCandidate, { ...taskFilter, query: "" }, context.byId)
+    numberedCandidate !== undefined &&
+    !(hidesFinished && finished(numberedCandidate)) &&
+    matchesFilter(numberedCandidate, { ...taskFilter, query: "" }, context.byId)
       ? numberedCandidate
       : undefined;
   const filtered = tasks?.filter(
     (task) =>
       task !== numbered &&
       (!narrowable || filter === null || task.workspaceId === filter) &&
+      !(hidesFinished && finished(task)) &&
       matchesFilter(task, taskFilter, context.byId),
   );
   const detailsOpen = detailId !== null && context.byId.has(detailId);
@@ -213,7 +230,9 @@ export function TaskList({
   // up to the top of the list, or into the past on the timeline. Hidden again, they are dropped,
   // so showing them later loads the newest page only.
   const finishedShown = narrowable
-    ? taskFilter.statuses.length === 0 || taskFilter.statuses.some((status) => status === "done" || status === "not_adopted")
+    ? taskFilter.statuses.length === 0
+      ? !hidesFinished
+      : taskFilter.statuses.some((status) => status === "done" || status === "not_adopted")
     : (doneShown ?? isFilterActive(taskFilter));
   useOlderTasksWhileShown(finishedShown);
   const loadOlder =
@@ -227,17 +246,18 @@ export function TaskList({
   const shownTaskData = shownTask === null ? undefined : context.byId.get(shownTask.id);
   // The filters a shown task cleared to come into view, and what it left in their place:
   // closing its details puts them back, unless the user changed them while the details were open.
+  // A shown task goes to the timeline, so a finished one turns Show finished on there.
   const clearedFilters = useRef<{ before: ShownFilters; after: ShownFilters } | null>(null);
   useEffect(() => {
     if (shownTaskData === undefined) {
       return;
     }
-    const now: ShownFilters = { workspace: timelineWorkspace, filter: chosenFilter };
+    const now: ShownFilters = { workspace: timelineWorkspace, filter: taskFilter, finished: showFinished };
+    const nextFilter = matchesFilter(shownTaskData, taskFilter, context.byId) ? taskFilter : emptyTaskFilter;
     const next: ShownFilters = {
       workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
-      filter: matchesFilter(shownTaskData, chosenFilter ?? defaultTaskFilter, context.byId)
-        ? chosenFilter
-        : emptyTaskFilter,
+      filter: nextFilter,
+      finished: showFinished || (nextFilter.statuses.length === 0 && finished(shownTaskData)),
     };
     if (sameFilters(now, next)) {
       return;
@@ -250,6 +270,7 @@ export function TaskList({
     };
     setTimelineWorkspace(next.workspace);
     setTaskFilter(next.filter);
+    setShowFinished(next.finished);
     // Only a new request moves the view; later changes to the task do not.
   }, [shownTask, shownTaskData === undefined]);
   useEffect(() => {
@@ -258,9 +279,10 @@ export function TaskList({
       return;
     }
     clearedFilters.current = null;
-    if (sameFilters({ workspace: timelineWorkspace, filter: chosenFilter }, cleared.after)) {
+    if (sameFilters({ workspace: timelineWorkspace, filter: taskFilter, finished: showFinished }, cleared.after)) {
       setTimelineWorkspace(cleared.before.workspace);
       setTaskFilter(cleared.before.filter);
+      setShowFinished(cleared.before.finished);
     }
   }, [detailId]);
   // In the list, j and k move the focus between task titles, where Enter opens the details;
@@ -289,7 +311,6 @@ export function TaskList({
   // since a task waiting on one may be in another. Done tasks are folded away until asked for,
   // or while a search or filter is narrowing the list.
   const doneListed = doneShown ?? isFilterActive(taskFilter);
-  const finished = (task: Task) => ["done", "not_adopted"].includes(shownStatus(task, context.byId));
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
     ? unblocksOrder(filtered ?? [], allTasks.data ?? [])
@@ -388,6 +409,10 @@ export function TaskList({
             >
               {m.tasks.filters}
             </Button>
+            {/* Folded filters keep their Clear button in reach, beside the button that unfolds them. */}
+            {narrow && activeFilters > 0 && (
+              <Button size="sm" variant="secondary" label={m.tasks.clearFilters} icon={<X />} onClick={clearFilters} />
+            )}
             <div id="task-filters" className={cn("contents", !filtersOpen && "max-md:hidden")}>
               {narrowable && (
                 <Selector
@@ -402,7 +427,12 @@ export function TaskList({
                   onChange={(value) => setTimelineWorkspace(value === "all" ? null : Number(value))}
                 />
               )}
-              <TaskFilterBar filter={taskFilter} onChange={setTaskFilter} />
+              <TaskFilterBar
+                filter={taskFilter}
+                onChange={setTaskFilter}
+                finished={showTimeline ? { shown: showFinished, onChange: setShowFinished } : undefined}
+                onClear={!narrow && activeFilters > 0 ? clearFilters : undefined}
+              />
             </div>
           </div>
           {/* An open details sheet keeps its view mounted when completing the shown task leaves no match. */}
@@ -411,12 +441,6 @@ export function TaskList({
               icon={<Search />}
               title={m.tasks.noMatches}
               hint={m.tasks.noMatchesHint}
-              // On a phone the folded filters hide their own Clear button; wider, the filter bar shows it.
-              action={
-                narrow ? (
-                  <Button size="sm" variant="secondary" label={m.tasks.clearFilters} icon={<X />} onClick={() => setTaskFilter(emptyTaskFilter)} />
-                ) : undefined
-              }
             />
           ) : !showTimeline ? (
             <>
@@ -609,8 +633,21 @@ function filterChipStyle(tone: Tone, pressed: boolean, filled: string = toneChip
   );
 }
 
-/** Search text and status and type filters narrowing the task list and the timeline. */
-function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (filter: TaskFilter) => void }) {
+/**
+ * Search text and status and type filters narrowing the task list and the timeline. `finished` adds
+ * the timeline's Show finished chip; `onClear` adds Clear filters.
+ */
+function TaskFilterBar({
+  filter,
+  onChange,
+  finished,
+  onClear,
+}: {
+  filter: TaskFilter;
+  onChange: (filter: TaskFilter) => void;
+  finished?: { shown: boolean; onChange: (shown: boolean) => void };
+  onClear?: () => void;
+}) {
   const m = useMessages();
   return (
     <div
@@ -675,9 +712,20 @@ function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (fi
       >
         {m.tasks.autopilot}
       </ToggleButton>
-      {isFilterActive(filter) && (
-        <Button size="sm" variant="ghost" label={m.tasks.clearFilters} icon={<X />} onClick={() => onChange(emptyTaskFilter)} />
+      {finished && (
+        <ToggleButton
+          size="sm"
+          label={m.tasks.showFinished}
+          tooltip={m.tasks.showFinishedHint}
+          icon={<CircleCheck aria-hidden />}
+          className={filterChipStyle("success", finished.shown)}
+          isPressed={finished.shown}
+          onPressedChange={finished.onChange}
+        >
+          {m.tasks.showFinished}
+        </ToggleButton>
       )}
+      {onClear && <Button size="sm" variant="ghost" label={m.tasks.clearFilters} icon={<X />} onClick={onClear} />}
     </div>
   );
 }

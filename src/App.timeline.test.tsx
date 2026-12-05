@@ -97,7 +97,7 @@ describe("App: timeline", () => {
     expect(await within(timeline).findByText("Add UI")).toBeInTheDocument();
     // The timeline leaves finished tasks out until they are asked for.
     expect(within(timeline).queryByText("Add storage")).not.toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("group", { name: "Status filter" })).getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show finished" }));
     expect(await within(timeline).findByText("Add storage")).toBeInTheDocument();
     const unplaced = within(timeline).getByRole("complementary", { name: "Tasks without a planned date" });
     expect(within(unplaced).getByText("Write docs")).toBeInTheDocument();
@@ -170,12 +170,54 @@ describe("App: timeline", () => {
     const timeline = await screen.findByRole("region", { name: "Task timeline" });
     const bars = timeline.querySelector(".react-flow__nodes") as HTMLElement;
     expect(await within(bars).findByText("Write docs")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Status filter" })).getByRole("button", { name: "Ready" }));
     expect(await within(bars).findByText("Add UI")).toBeInTheDocument();
     expect(within(bars).getByText("Ready")).toBeInTheDocument();
     expect(within(bars).queryByText("Write docs")).not.toBeInTheDocument();
     expect(within(bars).queryByText("Add storage")).not.toBeInTheDocument();
+  });
+
+  it("opens every view with no status chosen and offers Clear filters only while a filter differs from the default", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 5, 15));
+    const plannedAt = new Date(2026, 5, 1).getTime() / 1000;
+    const planned = { ...task(0, 1, "").milestones, plannedAt };
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({
+      status: "ok",
+      data: [
+        task(1, 1, "Add storage", { status: "done", milestones: { ...planned, completedAt: plannedAt + 3600 } }),
+        task(2, 1, "Add UI", { milestones: planned }),
+      ],
+    });
+    await renderWorkspace();
+    const chosenStatuses = () =>
+      within(screen.getByRole("group", { name: "Status filter" }))
+        .getAllByRole("button")
+        .filter((chip) => chip.getAttribute("aria-pressed") === "true");
+
+    await taskList();
+    expect(chosenStatuses()).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show finished" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    const timeline = await screen.findByRole("region", { name: "Task timeline" });
+    expect(await within(timeline).findByText("Add UI")).toBeInTheDocument();
+    expect(within(timeline).queryByText("Add storage")).not.toBeInTheDocument();
+    expect(chosenStatuses()).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+
+    const showFinished = screen.getByRole("button", { name: "Show finished" });
+    expect(showFinished).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(showFinished);
+    expect(await within(timeline).findByText("Add storage")).toBeInTheDocument();
+    expect(showFinished).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(within(timeline).queryByText("Add storage")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Show finished" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
   });
 
   it("opens the details of a task clicked on the timeline and fades tasks outside its chain", async () => {
@@ -203,7 +245,7 @@ describe("App: timeline", () => {
         .getByText(title)
         .closest(".react-flow__node") as HTMLElement;
     await within(timeline).findByText("Add UI");
-    fireEvent.click(within(screen.getByRole("group", { name: "Status filter" })).getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show finished" }));
     await within(timeline).findByText("Add storage");
     expect(within(timeline).queryByRole("complementary", { name: "Task details" })).not.toBeInTheDocument();
 
@@ -261,7 +303,7 @@ describe("App: timeline", () => {
         .getByText(title)
         .closest(".react-flow__node") as HTMLElement;
     await within(timeline).findByText("Write docs");
-    fireEvent.click(within(screen.getByRole("group", { name: "Status filter" })).getByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show finished" }));
     await within(timeline).findByText("Add storage");
 
     fireEvent.mouseEnter(bar("Add storage"));
