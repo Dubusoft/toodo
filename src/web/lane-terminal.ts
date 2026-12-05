@@ -22,7 +22,7 @@ import {
   type ManualLaneStartRequest,
   type TaskId,
 } from "@/lib/api";
-import { parseServerSentEvents } from "@/web/event";
+import { readServerSentEvents } from "@/web/event";
 import { apiRequest } from "@/web/session";
 
 /** How long typed input gathers before it is sent: one request per key would queue up behind each other. */
@@ -80,23 +80,12 @@ export async function streamLaneTerminal(
 ): Promise<void> {
   const response = await apiRequest(terminalPath(key), { headers: { [LANE_TERMINAL_TICKET_HEADER]: lease.ticket }, signal });
   if (response.body === null) return;
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    const parsed = parseServerSentEvents(buffer + value);
-    buffer = parsed.rest;
-    for (const { event, data } of parsed.events) {
-      if (!STREAM_EVENTS.has(event)) continue;
-      const sent = JSON.parse(data) as LaneTerminalEvent;
-      on(sent);
-      if (sent.type === "closed") {
-        await reader.cancel();
-        return;
-      }
-    }
-  }
+  await readServerSentEvents(response.body, ({ event, data }) => {
+    if (!STREAM_EVENTS.has(event)) return;
+    const sent = JSON.parse(data) as LaneTerminalEvent;
+    on(sent);
+    return sent.type === "closed";
+  });
 }
 
 export async function sendLaneTerminalAction(key: string, lease: string, action: LaneTerminalAction): Promise<void> {

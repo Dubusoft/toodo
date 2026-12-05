@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { parseServerSentEvents } from "@/web/event";
+import { parseServerSentEvents, readServerSentEvents, type ServerSentEvent } from "@/web/event";
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -331,6 +331,46 @@ describe("parseServerSentEvents", () => {
   it("reads the event id", () => {
     const { events } = parseServerSentEvents("id: ab-3\nevent: tasks-changed\ndata: {}\n\n");
     expect(events).toEqual([{ event: "tasks-changed", data: "{}", id: "ab-3" }]);
+  });
+});
+
+describe("readServerSentEvents", () => {
+  it("delivers events split across chunks in order and resolves when the stream ends", async () => {
+    const chunks = ["event: a\nda", "ta: 1\n\nevent: b\n", "data: 2\n\n"];
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+        controller.close();
+      },
+    });
+    const events: ServerSentEvent[] = [];
+
+    await readServerSentEvents(body, (event) => {
+      events.push(event);
+    });
+    expect(events).toEqual([
+      { event: "a", data: "1" },
+      { event: "b", data: "2" },
+    ]);
+  });
+
+  it("cancels the stream and skips the events left once the callback returns true", async () => {
+    const cancelled = vi.fn();
+    // The stream stays open: only the cancel lets the read resolve.
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("event: a\ndata: 1\n\nevent: stop\ndata: 2\n\nevent: c\ndata: 3\n\n"));
+      },
+      cancel: cancelled,
+    });
+    const events: string[] = [];
+
+    await readServerSentEvents(body, ({ event }) => {
+      events.push(event);
+      return event === "stop";
+    });
+    expect(events).toEqual(["a", "stop"]);
+    expect(cancelled).toHaveBeenCalledTimes(1);
   });
 });
 

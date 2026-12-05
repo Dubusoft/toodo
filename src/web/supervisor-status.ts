@@ -9,12 +9,7 @@ import { useEffect, useState } from "react";
 import { useMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
 import { SUPERVISOR_STATUS_EVENT, type SupervisorLane, type SupervisorStatusSnapshot } from "@/lib/supervisor-status";
-import { serverFetch } from "@/web/connection";
-import { parseServerSentEvents } from "@/web/event";
-import { credentials, forgetRejected, rejectedByServer } from "@/web/session";
-
-const FIRST_RETRY_MS = 1000;
-const MAX_RETRY_MS = 30_000;
+import { followWithRetry, openSignedStream, readServerSentEvents } from "@/web/event";
 
 export type SupervisorStatusState = {
   /** The latest snapshot, kept while the stream reconnects; `null` before the first. */
@@ -37,22 +32,14 @@ async function follow(
   watch: boolean,
   onSnapshot: (snapshot: SupervisorStatusSnapshot) => void,
 ): Promise<void> {
-  const signedIn = credentials();
-  if (signedIn === null) throw new StatusStreamError((m) => m.settings.schedules.noToken);
-  const response = await serverFetch(`/api/supervisor/status${watch ? "" : "?watch=0"}`, { headers: signedIn, signal });
-  if (await rejectedByServer(response)) forgetRejected(signedIn);
-  if (!response.ok || response.body === null) throw new StatusStreamError((m) => m.settings.supervisorPanel.streamFailed(response.status));
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) throw new StatusStreamError((m) => m.settings.supervisorPanel.streamEnded);
-    const parsed = parseServerSentEvents(buffer + value);
-    buffer = parsed.rest;
-    for (const event of parsed.events) {
-      if (event.event === SUPERVISOR_STATUS_EVENT) onSnapshot(JSON.parse(event.data) as SupervisorStatusSnapshot);
-    }
-  }
+  const body = await openSignedStream(`/api/supervisor/status${watch ? "" : "?watch=0"}`, signal, {
+    noToken: () => new StatusStreamError((m) => m.settings.schedules.noToken),
+    failed: (status) => new StatusStreamError((m) => m.settings.supervisorPanel.streamFailed(status)),
+  });
+  await readServerSentEvents(body, (event) => {
+    if (event.event === SUPERVISOR_STATUS_EVENT) onSnapshot(JSON.parse(event.data) as SupervisorStatusSnapshot);
+  });
+  throw new StatusStreamError((m) => m.settings.supervisorPanel.streamEnded);
 }
 
 export function useSupervisorStatus(active: boolean, { watch = true }: { watch?: boolean } = {}): SupervisorStatusState {
@@ -61,22 +48,15 @@ export function useSupervisorStatus(active: boolean, { watch = true }: { watch?:
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    void (async () => {
-      let delay = FIRST_RETRY_MS;
-      while (!controller.signal.aborted) {
-        try {
-          await follow(controller.signal, watch, (snapshot) => {
-            delay = FIRST_RETRY_MS;
-            setState({ snapshot, error: null });
-          });
-        } catch (error) {
-          if (controller.signal.aborted) return;
-          setState((previous) => ({ ...previous, error }));
-        }
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, MAX_RETRY_MS);
-      }
-    })();
+    void followWithRetry(
+      controller.signal,
+      (received) =>
+        follow(controller.signal, watch, (snapshot) => {
+          received();
+          setState({ snapshot, error: null });
+        }),
+      (error) => setState((previous) => ({ ...previous, error })),
+    );
     return () => controller.abort();
   }, [active, watch]);
   const { error, snapshot } = state;

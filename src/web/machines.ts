@@ -20,7 +20,7 @@ import {
 } from "@/lib/machines";
 import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
-import { parseServerSentEvents } from "@/web/event";
+import { followWithRetry, openSignedStream, readServerSentEvents } from "@/web/event";
 import { credentials, forgetRejected, rejectedByServer } from "@/web/session";
 
 const MACHINES_PATH = "/api/machines";
@@ -30,8 +30,6 @@ const configKey = (machine: string) => ["machines", machine, "config"] as const;
 const REFRESH_MS = 30_000;
 /** While a pasted enrollment waits for its computer to connect. */
 const WAITING_REFRESH_MS = 5_000;
-const FIRST_RETRY_MS = 1000;
-const MAX_RETRY_MS = 30_000;
 
 type Texts = Messages["settings"]["machines"];
 
@@ -183,22 +181,13 @@ export function useMachineJobAction() {
 }
 
 async function follow(signal: AbortSignal, t: Texts, onJob: (job: MachineJob) => void): Promise<void> {
-  const signedIn = credentials();
-  if (signedIn === null) throw new Error(t.noToken);
-  const response = await serverFetch(`${MACHINES_PATH}/jobs`, { headers: signedIn, signal });
-  if (await rejectedByServer(response)) forgetRejected(signedIn);
-  if (!response.ok || response.body === null) throw new Error(t.requestFailed(response.status, ""));
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    const parsed = parseServerSentEvents(buffer + value);
-    buffer = parsed.rest;
-    for (const event of parsed.events) {
-      if (event.event === MACHINE_JOB_EVENT) onJob(JSON.parse(event.data) as MachineJob);
-    }
-  }
+  const body = await openSignedStream(`${MACHINES_PATH}/jobs`, signal, {
+    noToken: () => new Error(t.noToken),
+    failed: (status) => new Error(t.requestFailed(status, "")),
+  });
+  await readServerSentEvents(body, (event) => {
+    if (event.event === MACHINE_JOB_EVENT) onJob(JSON.parse(event.data) as MachineJob);
+  });
 }
 
 /**
@@ -212,23 +201,14 @@ export function useMachineJobs(active: boolean, listed: readonly MachineJob[]): 
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    void (async () => {
-      let delay = FIRST_RETRY_MS;
-      while (!controller.signal.aborted) {
-        try {
-          await follow(controller.signal, t, (job) => {
-            delay = FIRST_RETRY_MS;
-            setStreamed((previous) => new Map(previous).set(job.id, job));
-            // A job that ended may have changed a version the list shows.
-            if (job.state !== "running") void queryClient.invalidateQueries({ queryKey: machinesKey });
-          });
-        } catch {
-          if (controller.signal.aborted) return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        delay = Math.min(delay * 2, MAX_RETRY_MS);
-      }
-    })();
+    void followWithRetry(controller.signal, (received) =>
+      follow(controller.signal, t, (job) => {
+        received();
+        setStreamed((previous) => new Map(previous).set(job.id, job));
+        // A job that ended may have changed a version the list shows.
+        if (job.state !== "running") void queryClient.invalidateQueries({ queryKey: machinesKey });
+      }),
+    );
     return () => controller.abort();
   }, [active, t, queryClient]);
   const byId = new Map(listed.map((job) => [job.id, job]));
