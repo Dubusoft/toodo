@@ -5,7 +5,8 @@ import { join } from "node:path";
 
 import { BACKOFF_MAX_MS, BACKOFF_MIN_MS, RetryingDelivery, STUCK_AFTER_MS, SuperviseError, Supervisor, TransientSuperviseError } from "../src/supervise.ts";
 import { recordLaunchVerdict } from "../src/routing.ts";
-import { runSweeps, supervise, supervisorSweeps, WARN_REPEAT_MS } from "../src/supervise-loop.ts";
+import { supervise } from "../src/supervise-loop.ts";
+import { runSweeps, supervisorSweeps, WARN_REPEAT_MS } from "../src/supervise-sweeps.ts";
 import { LaneOpsError } from "../src/lane-ops.ts";
 import { RunnerGuardBoard } from "../src/runner/guard.ts";
 import type { AnyRunnerEvent } from "../src/runner/protocol.ts";

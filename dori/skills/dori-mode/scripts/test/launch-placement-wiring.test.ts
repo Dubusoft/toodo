@@ -8,7 +8,7 @@ import { type MachineCheck, planLaunch, type RunnerPlacement } from "../src/plac
 import { enqueueLaunch, launchHeld, launchQueue, type QueuedLaunch, recordLaunchVerdict } from "../src/routing.ts";
 import type { Runner } from "../src/run.ts";
 import { Supervisor } from "../src/supervise.ts";
-import { runSweeps, supervisorSweeps } from "../src/supervise-loop.ts";
+import { runSweeps, supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { RunnerGuardBoard } from "../src/runner/guard.ts";
 import { depsFor, fakeClock, newWorld, readJournal, withState } from "./fakes.ts";
 import { enrollRunners, runnerSample } from "./runner-guard-world.ts";

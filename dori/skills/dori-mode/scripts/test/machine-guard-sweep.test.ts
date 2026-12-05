@@ -6,7 +6,7 @@ import type { Lane } from "../src/registry.ts";
 import { clearShellModes } from "../src/remote-guard.ts";
 import type { Runner } from "../src/run.ts";
 import { MACHINE_GUARD_STATE_FILE } from "../src/supervise-guard.ts";
-import { supervisorSweeps } from "../src/supervise-loop.ts";
+import { supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { RunnerGuardBoard } from "../src/runner/guard.ts";
 import type { AnyRunnerEvent } from "../src/runner/protocol.ts";
 import { depsFor, fakeClock, newWorld, sent, withState } from "./fakes.ts";

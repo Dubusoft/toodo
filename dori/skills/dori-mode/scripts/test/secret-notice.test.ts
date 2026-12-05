@@ -9,7 +9,7 @@ import { redactSecrets, replaceKnownSecrets } from "../src/redact.ts";
 import type { Lane } from "../src/registry.ts";
 import { diffSecrets, secretNoticeText } from "../src/secret-notice.ts";
 import { SecretStore } from "../src/secret-store.ts";
-import { watchSecretStore } from "../src/supervise-loop.ts";
+import { watchSecretStore } from "../src/supervise-secrets.ts";
 
 const OLD = "dori-test-canary-old-41b2";
 const NEW = "dori-test-canary-new-88d0";

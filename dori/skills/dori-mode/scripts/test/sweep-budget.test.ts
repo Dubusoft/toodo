@@ -6,7 +6,7 @@ import { Registry, type Lane } from "../src/registry.ts";
 import type { LaneOps } from "../src/lane-ops.ts";
 import type { Pane } from "../src/panes.ts";
 import type { Ran } from "../src/run.ts";
-import { runSweeps, supervisorSweeps } from "../src/supervise-loop.ts";
+import { runSweeps, supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { boundedCalls, newSweepCache, SWEEP_SCREEN_MAX_AGE_MS, sweepRound } from "../src/sweep-view.ts";
 import { fakeClock, fakeLaneOps, newWorld, testTunables, withState } from "./fakes.ts";
 

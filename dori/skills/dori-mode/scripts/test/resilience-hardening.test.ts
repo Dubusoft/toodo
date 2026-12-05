@@ -3,7 +3,8 @@ import { afterEach, expect, test } from "bun:test";
 import { diskGuardPath } from "../src/host-guard.ts";
 import { type Lane, Registry, updateRegistry } from "../src/registry.ts";
 import { DEFAULT_RUN_TIMEOUT_MS, defaultRunTimeout, run, RUN_TIMEOUT_CODE, type Runner, setDefaultRunTimeout } from "../src/run.ts";
-import { sdNotify, supervisorSweeps } from "../src/supervise-loop.ts";
+import { sdNotify } from "../src/supervise-loop.ts";
+import { supervisorSweeps } from "../src/supervise-sweeps.ts";
 import { depsFor, fakeClock, newWorld, withState } from "./fakes.ts";
 
 const cleanups: (() => void)[] = [];
