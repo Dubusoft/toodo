@@ -703,3 +703,18 @@ function ThreadPlace({
     </li>
   );
 }
+
+/**
+ * The threads archived: closed ones, those of finished tasks, those that follow no task (opened by
+ * hand before threads followed tasks, or unlinked from theirs), and the open ones of unfinished
+ * tasks that `listed` does not list under Opened (planned, paused, or in progress without a lane),
+ * so they never vanish; the latest active first. A thread waiting on an answer is never archived:
+ * Needs answer lists it.
+ */
+export function pastThreads(threads: readonly ChatThread[], listed: TaskChats): ChatThread[] {
+  const listedIds = new Set([...listed.needsAnswer, ...listed.inProgress].map((chat) => chat.thread?.id));
+  const activity = (thread: ChatThread) => thread.lastMessageAt ?? thread.closedAt ?? thread.createdAt;
+  return threads
+    .filter((thread) => !awaitsAnswer(thread) && (thread.status !== "open" || !listedIds.has(thread.id)))
+    .sort((a, b) => activity(b) - activity(a) || b.id - a.id);
+}
