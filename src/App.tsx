@@ -24,7 +24,8 @@ import {
 } from "lucide-react";
 import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
-import { Chat, type ChatOpening, MentionInChannel } from "@/components/chat-panel";
+import { Chat, type ChatOpening } from "@/components/chat-panel";
+import { MentionInChannel } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";

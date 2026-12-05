@@ -1,0 +1,439 @@
+import {
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus, SendHorizontal } from "lucide-react";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import { Thumbnail } from "@astryxdesign/core/Thumbnail";
+import { Token } from "@astryxdesign/core/Token";
+import {
+  ChatComposerInput,
+  ChatDictationButton,
+  ChatMessage as Message,
+  ChatMessageBubble,
+  ChatMessageList,
+  ChatMessageMetadata,
+  type ChatComposerInputHandle,
+} from "@astryxdesign/core/Chat";
+import { Button, IconButton } from "@/components/button";
+import {
+  defaultAgent,
+  grow,
+  inlineImages,
+  Messages,
+  OutboxNote,
+  size,
+  TypingMessage,
+  useTyping,
+  useTypingReply,
+  type Size,
+} from "@/components/chat/messages";
+import { storeDraft, storedDraft } from "@/components/chat/storage";
+import { DeleteMessageDialog } from "@/components/chat/dialogs";
+import {
+  fileDigest,
+  hasTouchKeyboard,
+  MentionButton,
+  namedPaste,
+  taskTrigger,
+  useTriggerMenuAboveComposer,
+  type Upload,
+} from "@/components/chat/composer";
+import { type ChatChannelId, type ChatMessage, type ChatPlace, type Task, type TaskId } from "@/lib/bindings";
+import { chatOutbox, queueChatMessage, samePlace, subscribeChatOutbox } from "@/lib/chat-outbox";
+import { randomId } from "@/lib/random-id";
+import {
+  chatMessages,
+  queryKeys,
+  uploadChatAttachment,
+  useChat,
+  useMarkChatRead,
+  showChatRead,
+  useTasks,
+} from "@/lib/queries";
+import { useI18n, useMessages } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { useVoiceInput } from "@/lib/voice";
+
+/**
+ * Opens the chat on `channel` with a finished task's number started in its composer, as the task's
+ * thread in the chat does. Null where the app provides no chat.
+ */
+export const MentionInChannel = createContext<((id: TaskId, channel: ChatChannelId) => void) | null>(null);
+
+/**
+ * The messages of one channel or thread with a composer, which a closed thread replaces
+ * with a note, or, given `onMention`, with a button that follows the thread's finished task up in
+ * a channel, picked from a menu when there are several. `focused` focuses the composer, its caret
+ * after the draft, as it opens. What it shows counts as read. Give it a `key` per place.
+ */
+export function Conversation({
+  place,
+  open = true,
+  label,
+  onMention,
+  focused = false,
+  onShowTask,
+}: {
+  place: ChatPlace;
+  open?: boolean;
+  label: string;
+  onMention?: (channel: ChatChannelId) => void;
+  focused?: boolean;
+  onShowTask?: (id: TaskId) => void;
+}) {
+  const { locale, m } = useI18n();
+  const chat = useChat(place);
+  const queryClient = useQueryClient();
+  const refreshChat = () => queryClient.invalidateQueries({ queryKey: queryKeys.chat });
+  const markRead = useMarkChatRead();
+  const outbox = useSyncExternalStore(subscribeChatOutbox, chatOutbox);
+  // The person's own message whose deletion waits on their confirmation.
+  const [deleting, setDeleting] = useState<ChatMessage | null>(null);
+  // What was typed here and not sent stays for when the place opens again; an empty draft is not kept.
+  const [draft, setDraft] = useState(() => storedDraft(place));
+  useEffect(() => {
+    storeDraft(place, draft);
+  }, [draft]);
+  // What auto-send sends: the draft as it is when the countdown ends, set once `sendDraft` exists below.
+  const sendDictated = useRef(() => {});
+  const voice = useVoiceInput(setDraft, m, () => sendDictated.current());
+  const tasks = useTasks();
+  const loadedTasks = useRef<readonly Task[]>([]);
+  loadedTasks.current = tasks.data ?? [];
+  const triggers = useMemo(() => [taskTrigger(() => loadedTasks.current, m.chat)], [m]);
+  const [uploads, setUploads] = useState<readonly Upload[]>([]);
+  // The digests of the files held for the next message, kept outside state so a paste that lands while an
+  // earlier one is still being read sees it.
+  const heldDigests = useRef(new Set<string>());
+  const picker = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  useTriggerMenuAboveComposer(composer);
+  const input = useRef<ChatComposerInputHandle>(null);
+  useEffect(() => {
+    if (focused) input.current?.focus();
+  }, []);
+  const messages = useMemo(() => (chat.data === undefined ? [] : chatMessages(chat.data)), [chat.data]);
+  const storedClientIds = new Set(messages.map((message) => message.clientId));
+  const outgoing = outbox.filter((message) => samePlace(message.place, place) && !storedClientIds.has(message.clientId));
+  const latest = chat.data?.pages[0];
+  const agent = latest?.agent ?? defaultAgent;
+  const typing = useTyping(place, latest?.typingUntil);
+  const { dots, reply } = useTypingReply(typing, messages.filter((message) => message.author === "agent").at(-1)?.id);
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const marked = useRef<number | null>(null);
+  const newest = messages.at(-1)?.id;
+  const followBottom = () => {
+    const element = scroller.current;
+    if (element !== null && atBottom.current) element.scrollTop = element.scrollHeight;
+  };
+  // The dots' bubble as last shown, which the reply grows out of.
+  const dotsBubble = useRef<Size | null>(null);
+  const measureDots = (bubble: HTMLDivElement | null) => {
+    if (bubble !== null) dotsBubble.current = size(bubble);
+  };
+  const growReply = useMemo(
+    () => (bubble: HTMLDivElement | null) => {
+      if (bubble !== null && dotsBubble.current !== null) grow(bubble, dotsBubble.current, followBottom);
+    },
+    [reply],
+  );
+
+  // It follows new messages while it is scrolled to the bottom, as it opens.
+  useLayoutEffect(followBottom, [newest, outgoing.length, dots]);
+
+  // Opening it clears its unread count at once, before its messages load to mark them read.
+  useEffect(() => void showChatRead(queryClient, [place]), []);
+
+  // A stale page can show during a refresh, but wait for the refresh before recording the read.
+  const refreshingStale = chat.isStale && chat.isRefetching;
+  useEffect(() => {
+    if (refreshingStale || newest === undefined || newest === marked.current) return;
+    marked.current = newest;
+    markRead.mutate({ place, upTo: newest });
+  }, [newest, refreshingStale]);
+
+  // A file whose bytes are already held for the next message, such as the same screenshot pasted twice,
+  // attaches once; a failed upload lets it go, so pasting it again tries again.
+  const pick = async (files: readonly File[]) => {
+    for (const file of files) {
+      const digest = await fileDigest(file);
+      if (heldDigests.current.has(digest)) continue;
+      heldDigests.current.add(digest);
+      const key = randomId();
+      const preview = inlineImages.includes(file.type) ? URL.createObjectURL(file) : null;
+      setUploads((current) => [...current, { key, file, digest, preview, attachment: null, error: null }]);
+      const settle = (change: Partial<Upload>) =>
+        setUploads((current) => current.map((upload) => (upload.key === key ? { ...upload, ...change } : upload)));
+      uploadChatAttachment(file).then(
+        (attachment) => settle({ attachment }),
+        (error: unknown) => {
+          heldDigests.current.delete(digest);
+          settle({ error: error instanceof Error ? error.message : String(error) });
+        },
+      );
+    }
+  };
+  const attach = (files: readonly File[]) => void pick(files).catch((error: unknown) => console.error("toodo: reading a file to attach failed", error));
+  const unpick = (key: string) =>
+    setUploads((current) => {
+      const removed = current.find((upload) => upload.key === key);
+      if (removed?.preview) URL.revokeObjectURL(removed.preview);
+      if (removed?.error === null) heldDigests.current.delete(removed.digest);
+      return current.filter((upload) => upload.key !== key);
+    });
+  const uploading = uploads.some((upload) => upload.attachment === null && upload.error === null);
+  const failedUpload = uploads.find((upload): upload is Upload & { error: string } => upload.error !== null);
+  // As in other messengers, the microphone holds the send button's place until there is something to send,
+  // and keeps it while it listens, so dictation can be stopped once its first phrase lands in the draft.
+  const showsMicrophone = voice.speech.isSupported && (voice.speech.isListening || (draft.trim() === "" && uploads.length === 0));
+  const sendDraft = (value: string) => {
+    const body = value.trim();
+    const attachments = uploads.flatMap((upload) => (upload.attachment === null ? [] : [upload.attachment]));
+    if (uploading || (body === "" && attachments.length === 0)) return;
+    // Speech still being recognized would land in the emptied draft.
+    voice.speech.abort();
+    atBottom.current = true;
+    void queueChatMessage({ clientId: randomId(), place, body, attachments }, refreshChat);
+    setDraft("");
+    for (const upload of uploads) if (upload.preview) URL.revokeObjectURL(upload.preview);
+    heldDigests.current.clear();
+    setUploads([]);
+  };
+  sendDictated.current = () => sendDraft(draft);
+
+  const content = (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scroller}
+        aria-label={m.chat.messagesIn(label)}
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2"
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+        }}
+      >
+        {chat.hasNextPage && (
+          <div className="flex justify-center pb-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              label={m.chat.earlierMessages}
+              isDisabled={chat.isFetchingNextPage}
+              onClick={() => {
+                atBottom.current = false;
+                void chat.fetchNextPage();
+              }}
+            />
+          </div>
+        )}
+        {chat.isError ? (
+          <LoadFailed message={m.chat.loadFailed(chat.error.message)} onRetry={() => void chat.refetch()} />
+        ) : messages.length === 0 && outgoing.length === 0 && !dots ? (
+          <p className="m-auto max-w-64 text-center text-sm text-muted-foreground">
+            {chat.isPending ? (
+              m.chat.loading
+            ) : (
+              <>
+                <span className="block">{m.chat.empty}</span>
+                <span className="block">{m.chat.emptyHint}</span>
+              </>
+            )}
+          </p>
+        ) : (
+          // New messages start at the bottom, as in other chats.
+          <div className="mt-auto">
+            <ChatMessageList density="compact">
+              <Messages
+                agent={agent}
+                messages={messages}
+                reply={reply}
+                growReply={growReply}
+                onShowTask={onShowTask}
+                onDelete={setDeleting}
+              />
+              {outgoing.map((item) => (
+                <Message key={item.clientId} sender="user">
+                  <ChatMessageBubble
+                    metadata={
+                      <ChatMessageMetadata
+                        status={item.refused !== null ? "error" : "sending"}
+                        footer={
+                          item.refused !== null || item.waiting ? (
+                            <OutboxNote message={item} refresh={refreshChat} />
+                          ) : undefined
+                        }
+                      />
+                    }
+                  >
+                    <span className="whitespace-pre-wrap break-words-keep">{item.body}</span>
+                    {item.attachments.length > 0 && (
+                      <p className="text-xs opacity-80">
+                        {item.attachments.map((attachment) => attachment.name).join(", ")}
+                      </p>
+                    )}
+                  </ChatMessageBubble>
+                </Message>
+              ))}
+              {dots && <TypingMessage agent={agent} bubbleRef={measureDots} />}
+            </ChatMessageList>
+          </div>
+        )}
+      </div>
+      <div className="border-t p-2">
+        {open ? (
+          <>
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              hidden
+              aria-label={m.chat.filesToAttach}
+              onChange={(event) => {
+                attach([...(event.currentTarget.files ?? [])]);
+                event.currentTarget.value = "";
+              }}
+            />
+            {uploads.length > 0 && (
+              <ul aria-label={m.chat.filesToSend} className="flex flex-wrap items-center gap-1.5 px-1 pb-2">
+                {uploads.map((upload) => (
+                  <li key={upload.key}>
+                    {upload.preview !== null ? (
+                      <Thumbnail
+                        src={upload.preview}
+                        alt={upload.file.name}
+                        label={upload.file.name}
+                        isLoading={upload.attachment === null && upload.error === null}
+                        onRemove={() => unpick(upload.key)}
+                      />
+                    ) : (
+                      <Token
+                        size="sm"
+                        color={upload.error !== null ? "red" : "default"}
+                        label={upload.attachment === null && upload.error === null ? m.chat.uploading(upload.file.name) : upload.file.name}
+                        onRemove={() => unpick(upload.key)}
+                      />
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {voice.countdown !== null ? (
+              <div className="flex items-center gap-2 px-1 pb-1 text-xs text-muted-foreground">
+                <span role="status" className="min-w-0 flex-1 truncate">
+                  {m.chat.autoSendCountdown(voice.countdown)}
+                </span>
+                <Button variant="secondary" size="sm" label={m.chat.cancelAutoSend} onClick={voice.cancelAutoSend} />
+              </div>
+            ) : (
+              voice.speech.isListening && (
+                <p className="truncate px-1 pb-1 text-xs text-muted-foreground">
+                  {voice.speech.interimTranscript || m.chat.listening}
+                </p>
+              )
+            )}
+            <div
+              ref={composer}
+              className="relative flex items-end gap-1 rounded-2xl border border-input bg-background p-1 focus-within:border-ring"
+            >
+              <IconButton
+                variant="ghost"
+                size="sm"
+                label={m.chat.attachFiles}
+                icon={<Plus />}
+                changesData
+                onClick={() => picker.current?.click()}
+              />
+              <ChatComposerInput
+                handleRef={input}
+                // A phone's font size scales the input's text and line height (Android's WebView zooms text by
+                // it) but not Astryx's fixed 22px minimum height, so one line sat at the top of the input, above
+                // the buttons' middle. There the input is as tall as its lines instead, so `self-center` centers it.
+                className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh"
+                placeholder={m.chat.messageAgent(agent.name)}
+                maxRows={6}
+                triggers={triggers}
+                value={draft}
+                onChange={(value) => {
+                  // Typing takes the draft over from dictation, so it does not send by itself.
+                  if (voice.countdown !== null || voice.speech.isListening) voice.cancelAutoSend();
+                  setDraft(value);
+                }}
+                onSubmit={sendDraft}
+                // Files pasted or dropped on the input attach as the + button's do; pasted text stays text.
+                onFiles={(files) => {
+                  const at = new Date();
+                  attach(files.map((file) => namedPaste(file, at)));
+                }}
+                enterKeyHint={hasTouchKeyboard() ? "enter" : "send"}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing || !hasTouchKeyboard()) return;
+                  event.preventDefault();
+                  // The input's own Enter sends, so the line break is inserted here instead.
+                  document.execCommand("insertLineBreak");
+                }}
+              />
+              {showsMicrophone ? (
+                <ChatDictationButton dictation={voice.speech} size="sm" label={m.chat.voiceInput} />
+              ) : (
+                // Not paused while the server is unreachable: the outbox keeps the message until it answers.
+                <IconButton
+                  variant="primary"
+                  size="sm"
+                  label={m.chat.send}
+                  icon={<SendHorizontal />}
+                  isDisabled={uploading || (draft.trim() === "" && uploads.every((upload) => upload.attachment === null))}
+                  onClick={() => sendDraft(draft)}
+                />
+              )}
+            </div>
+            {failedUpload !== undefined ? (
+              <p role="alert" className="px-1 pt-1 text-xs text-destructive">
+                {m.chat.uploadFailed(failedUpload.file.name, failedUpload.error)}
+              </p>
+            ) : (
+              voice.error !== null && (
+                <p role="status" className="px-1 pt-1 text-xs text-warning">
+                  {voice.error}
+                </p>
+              )
+            )}
+          </>
+        ) : onMention !== undefined ? (
+          <div className="flex flex-col items-center gap-1.5 px-1 py-1">
+            <p className="text-center text-xs text-muted-foreground">{m.chat.taskFinished}</p>
+            <MentionButton onMention={onMention} />
+          </div>
+        ) : (
+          <p className="px-1 py-2 text-center text-xs text-muted-foreground">
+            {m.chat.threadClosed}
+          </p>
+        )}
+      </div>
+      {deleting !== null && <DeleteMessageDialog message={deleting} onClose={() => setDeleting(null)} />}
+    </div>
+  );
+  return (
+    <InternationalizationProvider locale={locale} overrides={{ [locale]: m.chat.astryx }}>
+      {content}
+    </InternationalizationProvider>
+  );
+}
+
+/** Why something could not be loaded, with a button that loads it again. */
+export function LoadFailed({ message, onRetry, className }: { message: string; onRetry: () => void; className?: string }) {
+  const m = useMessages();
+  return (
+    <div role="alert" className={cn("flex flex-col items-start gap-2 text-sm text-destructive", className)}>
+      <p className="break-words-keep text-destructive">{message}</p>
+      <Button variant="secondary" size="sm" label={m.common.retry} onClick={onRetry} />
+    </div>
+  );
+}
