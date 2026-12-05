@@ -7,9 +7,15 @@ import { PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
 import { VERSION } from "../../server/src/surface/version.ts";
 import { DATABASE_FILE } from "../../server/src/home/data-files.ts";
+import { localUrl } from "../../server/src/home/install-record.ts";
 import { createDatabase, openWriter } from "../../server/src/storage/database.ts";
 import { HC_VERSION, OMO_VERSION } from "./dori-install.ts";
-import { type Deps, init, type Install, installCommand, localUrl, MARKER, paths, readInstall, renderPlist, renderTaskScript, renderTaskXml, renderUnit, taskName, uninstall, update } from "./install.ts";
+import { init, installCommand, uninstall, update } from "./install.ts";
+import type { Deps } from "./install/lifecycle.ts";
+import { type Install, paths, readInstall } from "./install/paths.ts";
+import { renderTaskScript, renderTaskXml, taskName } from "./install/task-windows.ts";
+import { renderPlist } from "./install/unit-launchd.ts";
+import { MARKER, renderUnit } from "./install/unit-systemd.ts";
 import { JOURNAL_FILE } from "./migrate-home.ts";
 
 const INSTALL: Install = { manager: "systemd", listen: "127.0.0.1:47616", dataDir: "/home/me/data dir", lib: "/home/me/.local/lib/toodo" };

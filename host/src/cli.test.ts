@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { VERSION } from "../../server/src/surface/version.ts";
 import { openWriter } from "../../server/src/storage/database.ts";
 import { createDatabase } from "../../server/src/storage/testing.ts";
-import { type Check, type DoctorDeps, hostConfig, logsArgs, ROOT, renderUnit, runDoctor, serviceInstall, updateArgs } from "./cli.ts";
+import { type Check, type DoctorDeps, hostConfig, logsArgs, ROOT, renderCheckoutUnit, runDoctor, serviceInstall, updateArgs } from "./cli.ts";
 import { type Ran, UNIT } from "./util.ts";
 
 const TEMPLATE = readFileSync(join(ROOT, "host", UNIT), "utf8");
@@ -88,7 +88,7 @@ describe("service install", () => {
   });
 
   test("quotes a value with spaces", () => {
-    const unit = renderUnit(TEMPLATE, { src: "/s", bun: "/b", path: "/p", server: "Environment=\"TOODO_CHAT_AGENT_NAME=Dori Bot\"\n", supervisor: "" });
+    const unit = renderCheckoutUnit(TEMPLATE, { src: "/s", bun: "/b", path: "/p", server: "Environment=\"TOODO_CHAT_AGENT_NAME=Dori Bot\"\n", supervisor: "" });
     expect(unit).toContain('Environment="TOODO_CHAT_AGENT_NAME=Dori Bot"\n');
   });
 });

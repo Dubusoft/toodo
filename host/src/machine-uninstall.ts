@@ -19,7 +19,7 @@ import { join } from "node:path";
 
 import { resolveToodoHome, RUNNER_DIR_PS1, RUNNER_DIR_SH, type Variable } from "../../server/src/home/root.ts";
 import { STATE_FILE as REMOTE_STATE_FILE } from "./remote/remote-access.ts";
-import type { Deps } from "./install.ts";
+import type { Deps } from "./install/lifecycle.ts";
 import { errorMessage } from "./util.ts";
 
 /** The worker runner's systemd user unit and launchd label (runner/service.ts RUNNER_UNIT, runner/install.ts RUNNER_LAUNCHD_LABEL). */
