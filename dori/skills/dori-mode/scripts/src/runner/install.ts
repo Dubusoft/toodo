@@ -18,6 +18,7 @@ import { HC_PANE_PREFIX } from "../runtime/types.ts";
 import { OMO_INSTALL_URL, OMO_WINDOWS_INSTALL_URL } from "../tool-jobs.ts";
 import { ENROLL_DIR_UNSAFE_EXIT } from "./fs-safety.ts";
 import { RUNNER_DIR_PS1, RUNNER_DIR_SH } from "../../../../../../server/src/home/root.ts";
+import { sha256 } from "../hash.ts";
 
 /**
  * Installs or upgrades the runner on a remote Linux or macOS machine over ssh, as design 3.2 and 5.4 lay out. The ssh
@@ -571,7 +572,6 @@ export const winRun = (remoteName: string): string =>
 
 const psq = (value: string): string => `'${value.replace(/'/g, "''")}'`;
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
-const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
 const TASK = `-TaskPath '${WIN_TASK_PATH}' -TaskName '${WIN_TASK_NAME}'`;
 
 /**

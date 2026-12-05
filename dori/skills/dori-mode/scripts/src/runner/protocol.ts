@@ -21,6 +21,7 @@ import type { HostSample } from "../host-guard.ts";
 import type { Pane } from "../panes.ts";
 import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
+import { isRecord } from "../guards.ts";
 
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
@@ -710,7 +711,6 @@ export const SUPERVISOR_CONTROL_TYPES = Object.keys(SUPERVISOR_CONTROL_SCHEMAS) 
 export const QUERY_TYPES = Object.keys(QUERY_SCHEMAS) as QueryType[];
 export const isQueryType = (type: string): type is QueryType => has(QUERY_SCHEMAS, type);
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isInt = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
 const checkValue = (path: string, spec: Spec, value: unknown): void => {

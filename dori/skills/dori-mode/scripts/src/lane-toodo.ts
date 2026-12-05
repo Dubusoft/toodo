@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import type { FlowDeps } from "./done-flow.ts";
+import { isRecord } from "./guards.ts";
 import { laneOutputDir } from "./lane-files.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
 import type { ClaimedPull, Lane } from "./registry.ts";
@@ -16,7 +17,6 @@ import type { AppendOutcome } from "./task-finish.ts";
 
 type LaneToodoDeps = Pick<FlowDeps, "config" | "tunables" | "registry">;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const pullRequestRef = (repo: string, number: number): string =>
   `pr:https://github.com/${repo.toLowerCase()}/pull/${number}`;

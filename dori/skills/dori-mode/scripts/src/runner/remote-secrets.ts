@@ -3,6 +3,7 @@ import type { SecretGrant } from "./lane-socket.ts";
 import type { SecretRunResult } from "./secret-run.ts";
 import { SECRET_NAME } from "../secret-name.ts";
 import type { LaneToodoReader } from "../toodo-lane-read.ts";
+import { isRecord } from "../guards.ts";
 
 export type RemoteSecretDeps = {
   readonly client: Pick<RunnerClient, "secretRequest">;
@@ -10,7 +11,6 @@ export type RemoteSecretDeps = {
   readonly log: (line: string) => void;
   readonly onGranted?: (values: readonly string[]) => void;
 };
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Pull every value over the authenticated, sealed supervisor link. */
 export const remoteSecretGranter = (deps: RemoteSecretDeps) => async (key: string): Promise<SecretGrant> => {

@@ -6,6 +6,7 @@ import { writeFileAtomic } from "../setup.ts";
 import { tryStateLock } from "../state-lock.ts";
 import { currentUserSid, evaluateSddl, IO_REPARSE_TAG_AF_UNIX, readSddl, type AclInfo } from "./win-acl.ts";
 import { LANE_KEY } from "../registry.ts";
+import { shellQuote } from "../line-text.ts";
 
 /**
  * The runner directory and its safety rules. The directory (default `runner/` in the Toodo root) and every directory under it
@@ -245,8 +246,6 @@ export const lockDownDatabase = (path: string, options: Pick<FsSafetyOptions, "p
 };
 
 export type StartupIo = { readonly stderr: (text: string) => void; readonly exit: (code: number) => void };
-
-const shellQuote = (path: string): string => `'${path.replace(/'/g, `'\\''`)}'`;
 
 /** How to make the entry `e` names safe, as one line for the owner of the machine. */
 export const unsafeFix = (e: RunnerDirUnsafe): string => {

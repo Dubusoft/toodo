@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 import type { UpdateCheck } from "../../../../../src/lib/api.ts";
 import { channelOf, checkUpdate, PACKAGE } from "../../../../../server/src/commands/updates.ts";
-import { isRecord, readJsonState, replaceFileAtomic } from "./durable-write.ts";
+import { isRecord } from "./guards.ts";
+import { readJsonState, replaceFileAtomic } from "./durable-write.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import type { Ran, Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";

@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { isRecord } from "./guards.ts";
 import type { DoriConfigAccess, DoriConfigEntry, DoriConfigStore, DoriConfigView, DoriModelList } from "../../../../../src/lib/dori-config.ts";
 import { configPath, defaultConfig, loadConfig } from "./config.ts";
 import { ConfigKeyError, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, formatValue, type Json, type KeySpec, parseValue } from "./config-keys.ts";
@@ -25,7 +26,6 @@ export const HOST_ONLY_KEYS: ReadonlySet<string> = new Set([
 /** Keys shown by their entry names alone: each secret operation names the secrets it gets. */
 export const MASKED_KEYS: ReadonlySet<string> = new Set(["secretCommands"]);
 
-const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve as resolvePath, sep, win32 } from "node:path";
 import { laneSubtrees, legacyHome, resolveToodoHome, type ToodoRoot, type Variable } from "../../../../../../server/src/home/root.ts";
+import { isRecord } from "../guards.ts";
 import { defaultRunnerDir, RUNNER_PATHS } from "./fs-safety.ts";
 import { hostCommands as parseHostCommands, type SecretCommand } from "../config.ts";
 import { validateFileKey } from "../lane-file-contract.ts";
@@ -117,7 +118,6 @@ export type CheckResult = { readonly ok: true; readonly command: AnySupervisorCo
 /** The `detail` a rejected command reports in its `cmd.result`. */
 export const rejectionText = (rule: string): string => `RUNNER_CMD_REJECTED ${rule}`;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `~` or `~/...` (also `~\...` on win32) under `home`; any other path unchanged. */
 const expandHome = (path: string, home: string, p: typeof posix): string =>

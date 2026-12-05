@@ -3,6 +3,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, 
 import { isAbsolute, join } from "node:path";
 
 import { DEFAULT_EVENT_POLICY, type EventPolicy, eventKind } from "./event-policy.ts";
+import { isRecord } from "./guards.ts";
 import { redactSecrets } from "./redact.ts";
 import type { Runner } from "./run.ts";
 import { replaceFileDurable } from "./durable-write.ts";
@@ -208,8 +209,6 @@ export const queueEmit = (stateDir: string, kind: string, text: string, now: num
 };
 
 export type SourceStatusFile = { readonly at: number; readonly sources: Readonly<Record<string, SourceStatus>> };
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 export const readSourceStatus = (stateDir: string): SourceStatusFile | undefined => {
   try {

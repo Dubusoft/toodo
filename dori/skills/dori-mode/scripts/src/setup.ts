@@ -4,6 +4,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { configureKeys, DORI_CONFIG_KEYS, DORI_FIXED_KEYS, doriConfigDefault, formatValue, KEY_INPUT_HINT, keyLabel, pruneDoriConfig, readSeenKeys, writeSeenKeys } from "./config-keys.ts";
 import { CONFIG_SCHEMA_KEY, CONFIG_SCHEMA_VERSION, ConfigSchemaError, migrateConfigSchema, type NoOpValues, removalReason } from "./config-schema.ts";
 import { defaultConfig, expandHome } from "./config.ts";
+import { isRecord } from "./guards.ts";
 import { hostServices, pruneLocalRunnerConfig } from "./host-runtimes.ts";
 import { LEGACY_PANE_KEYS, resolveManagedPanes } from "./managed-panes.ts";
 import { Repos } from "./repos.ts";
@@ -79,7 +80,6 @@ const labelOf = (key: string): string => {
 /** In `<stateDir>`: the obsolete config keys already warned about; the next run that still finds one removes it. */
 export const CONFIG_REMOVALS_FILE = "config-removals.json";
 
-const isRecord = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** `pruned` with the `pending` keys (top-level or `<key>.<sub>`) put back as `source` has them, in `source`'s order. */
 const keepPending = (source: Json, pruned: Json, pending: readonly string[]): Json => {

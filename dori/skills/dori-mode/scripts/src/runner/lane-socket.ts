@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isRecord } from "../guards.ts";
 
 import { RUNNER_PATHS } from "./fs-safety.ts";
 import { isReportKind } from "./report-kinds.ts";
@@ -70,7 +71,6 @@ export type LaneSocketLanes = {
 /** A `secretCommands` op name. */
 const SECRET_OP = /^[a-z][a-z0-9-]{0,63}$/;
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string";
 
 /** Serves the lane socket on `listener`; returns the unsubscribe function (the caller closes the listener). */

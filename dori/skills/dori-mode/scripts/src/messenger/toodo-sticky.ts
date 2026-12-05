@@ -1,4 +1,5 @@
 import { type ToodoMcp, ToodoWriteFailed } from "../toodo-client.ts";
+import { isRecord } from "../guards.ts";
 import { ToodoChatError, toodoErrorText } from "./toodo-chat.ts";
 
 /*
@@ -12,7 +13,6 @@ import { ToodoChatError, toodoErrorText } from "./toodo-chat.ts";
 /** A sticky note as the supervisor journals it; `autopilot` is the value its tasks take (a server that does not send it counts as on). */
 export type ToodoStickyNote = { readonly id: number; readonly workspaceId: number | null; readonly autopilot: boolean; readonly body: string };
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isId = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
 
 const toNotes = (raw: unknown, tool: string): ToodoStickyNote[] => {
