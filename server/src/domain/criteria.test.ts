@@ -5,10 +5,8 @@ import {
   type Criterion,
   type CriterionState,
   InvalidCriterion,
-  canConfirm,
   criterionId,
   decide,
-  doneWhenItems,
   parseNewCriterion,
 } from "./criteria.ts";
 
@@ -34,9 +32,6 @@ describe("criteria", () => {
     );
     expect(decide([criterion("url", "met"), criterion("manual", "pending")])).toBe("wait");
     expect(decide([criterion("url", "failed")])).toBe("wait");
-    expect(canConfirm([])).toBe(true);
-    expect(canConfirm([criterion("manual", "met")])).toBe(true);
-    expect(canConfirm([criterion("manual", "met"), criterion("url", "failed")])).toBe(false);
   });
 
   test("new criteria need a text and a target only where one is checked", () => {
@@ -60,19 +55,4 @@ describe("criteria", () => {
     expect(() => parseNewCriterion(" ", "manual", null)).toThrow(InvalidCriterion);
   });
 
-  test("done when items come from that section only", () => {
-    const description =
-      "## Purpose\n- [ ] not a criterion\n\n## Done when\n" +
-      "- [ ] Tests pass\n  - [x] Docs `updated`\n* [X] Reviewed\n- plain item\n" +
-      "```\n- [ ] in a fence\n```\n- [ ]   \n### Done when:\n+ [ ] Deployed\n" +
-      "## Notes\n- [ ] later\n";
-    expect(doneWhenItems(description)).toEqual([
-      { text: "Tests pass", checked: false },
-      { text: "Docs `updated`", checked: true },
-      { text: "Reviewed", checked: true },
-      { text: "Deployed", checked: false },
-    ]);
-    expect(doneWhenItems("Done when\n- [ ] no heading")).toEqual([]);
-    expect(doneWhenItems("#Done when\n- [ ] not a heading")).toEqual([]);
-  });
 });

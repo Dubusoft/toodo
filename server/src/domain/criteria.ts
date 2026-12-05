@@ -6,7 +6,7 @@
 // automatic is done right away, while one with a manual criterion waits for the user (or an
 // agent acting for them) to confirm.
 
-import { debugString, isWhitespace, lines, trim, trimStart } from "./rust.ts";
+import { debugString, isWhitespace, trim } from "./rust.ts";
 
 export type CriterionId = number & { readonly __brand: "CriterionId" };
 
@@ -121,73 +121,6 @@ export function decide(criteria: readonly Criterion[]): Decision {
     : "await_confirmation";
 }
 
-/** Whether confirming completes the task: every criterion is met, or it has none. */
-export function canConfirm(criteria: readonly Criterion[]): boolean {
-  return criteria.every(isMet);
-}
-
 export function isMet(criterion: Criterion): boolean {
   return criterion.state === "met";
-}
-
-/** A `- [ ]` or `- [x]` item of the `Done when` section of a description. */
-export type DoneWhenItem = { readonly text: string; readonly checked: boolean };
-
-/** The `- [ ]` and `- [x]` items of the `Done when` section of a Markdown description, with
- * whether each was checked, in order. The section runs from a `Done when` heading of any
- * level to the next heading. */
-export function doneWhenItems(description: string): DoneWhenItem[] {
-  const items: DoneWhenItem[] = [];
-  let inSection = false;
-  let inFence = false;
-  for (const line of lines(description)) {
-    const trimmed = trim(line);
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    const heading = headingText(trimmed);
-    if (heading !== null) {
-      inSection = isDoneWhen(heading);
-      continue;
-    }
-    if (!inSection) continue;
-    const item = checkbox(trimmed);
-    if (item !== null) items.push(item);
-  }
-  return items;
-}
-
-/** `Done when`, in any ASCII letter case, after dropping trailing colons. */
-function isDoneWhen(heading: string): boolean {
-  return trim(heading.replace(/:+$/, "")).replace(/[A-Z]/g, (c) => c.toLowerCase()) === "done when";
-}
-
-/** The text of an ATX heading (`#` to `######` followed by a space). */
-function headingText(line: string): string | null {
-  const hashes = /^#*/.exec(line)?.[0].length ?? 0;
-  if (hashes < 1 || hashes > 6) return null;
-  const rest = line.slice(hashes);
-  if (rest === "") return "";
-  return rest.startsWith(" ") || rest.startsWith("\t") ? trim(rest.slice(1)) : null;
-}
-
-/** A task list item: `-`, `*`, or `+`, a space, `[ ]` or `[x]`, and a non-blank text. */
-function checkbox(line: string): DoneWhenItem | null {
-  const marker = line[0];
-  if (marker !== "-" && marker !== "*" && marker !== "+") return null;
-  const separator = line[1];
-  if (separator !== " " && separator !== "\t") return null;
-  const rest = trimStart(line.slice(2));
-  let checked: boolean;
-  if (rest.startsWith("[ ]")) {
-    checked = false;
-  } else if (rest.startsWith("[x]") || rest.startsWith("[X]")) {
-    checked = true;
-  } else {
-    return null;
-  }
-  const text = trim(rest.slice(3));
-  return text === "" ? null : { text, checked };
 }
