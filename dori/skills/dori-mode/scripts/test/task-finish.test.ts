@@ -130,8 +130,9 @@ test("a task-linked lane with a legacy Discord thread closing after its merge ha
   // The pending manual criterion is checked with the merge as evidence; the one already met keeps its own evidence.
   expect(task.criteria.map((c) => [c.state, c.evidence?.includes(`${PR} merged into its base as ${SHA}`) ?? false])).toEqual([["met", true], ["met", false]]);
   expect(task.status).toBe("done");
-  expect(task.refs).toEqual([PR]);
+  expect(task.refs).toEqual(["pr:https://github.com/acme/app/pull/1"]);
   const complete = calls.find((c) => c.name === "complete_task");
+  expect(complete?.args.refs).toEqual(["pr:https://github.com/acme/app/pull/1"]);
   expect(String(complete?.args.note)).toContain(`${PR} merged into its base as ${SHA}`);
   expect(calls.slice(calls.findIndex(({ name }) => name === "complete_task")).map(({ name }) => name))
     .toEqual(["complete_task", "get_task", "list_threads", "reply_in_chat"]);
@@ -289,7 +290,7 @@ test("an autopilot lane closing after its merge has its task completed with the 
   expect(done).toBe("AUTOPILOT_LANE_DONE #951 lane=ap-951-1 attempt=1 toodo=done: toodo task #951 completed and read back by the supervisor");
   expect(eventClass(done ?? "")).toBe("lead-digest");
   expect(task.status).toBe("done");
-  expect(task.refs).toEqual([PR]);
+  expect(task.refs).toEqual(["pr:https://github.com/acme/app/pull/1"]);
   expect(task.criteria[0]?.evidence).toContain(`${PR} merged into its base as ${SHA}`);
   expect(attemptData()).toMatchObject({ outcome: "done", toodo: "done" });
 });

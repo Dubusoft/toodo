@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARKER } from "../src/lane-file-contract.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
-import { laneOutputFiles, laneTaskFiles, recordLaneMilestone, recordLaneTransition } from "../src/lane-toodo.ts";
+import { laneOutputFiles, laneTaskFiles, pullRequestRef, recordLaneMilestone, recordLaneTransition } from "../src/lane-toodo.ts";
 import type { Lane } from "../src/registry.ts";
 import { ToodoWriteFailed } from "../src/toodo-client.ts";
 import { fakeLaneTaskWriter, testTunables } from "./fakes.ts";
@@ -13,6 +13,10 @@ const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 const taskLane: Lane = { key: "ap-12-1", title: "t", thread: "toodo:task/12", brief: "/b.md", done: "merged acme/app#7", openedAt: "2026-01-01T00:00:00.000Z", task: 12 };
+
+test("pullRequestRef lowercases the repository", () => {
+  expect(pullRequestRef("Dubusoft/Toodo", 636)).toBe("pr:https://github.com/dubusoft/toodo/pull/636");
+});
 
 test("each lane transition is one status write on the lane's task, and a lane with no task writes nothing", async () => {
   const { writer, calls } = fakeLaneTaskWriter();

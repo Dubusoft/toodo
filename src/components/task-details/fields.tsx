@@ -18,6 +18,7 @@ import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { formatEstimate } from "@/lib/plan";
 import { type TaskContext, taskRef, DueDate, DetailField, TaskLabels, useServerDown } from "@/components/task-common";
+import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
 
 /** What a status change with a reason did, e.g. `Started` or `Paused`. */
@@ -61,12 +62,15 @@ function TaskReasons({ task }: { task: Task }) {
   );
 }
 
-/** The prefixes of references Toodo names, e.g. `lane:search` as Lane `search`. */
+const httpUrl = /^https?:\/\//i;
 
-/** One reference of a task: a URL as a link, a known `<kind>:<value>` with its kind as a label. */
+/**
+ * One reference of a task: a URL as a link, a known `<kind>:<value>` with its kind as a label,
+ * and a `pr:<url>` as a link to the pull request that shows its number.
+ */
 function TaskRef({ value }: { value: string }) {
   const m = useMessages();
-  if (/^https?:\/\//i.test(value)) {
+  if (httpUrl.test(value)) {
     const open = (event: { preventDefault: () => void }) => {
       event.preventDefault();
       openUrl(value).catch((error: unknown) => console.error(`Failed to open ${value}`, error));
@@ -90,10 +94,15 @@ function TaskRef({ value }: { value: string }) {
   if (kind === undefined) {
     return <code className="min-w-0 wrap-anywhere">{value}</code>;
   }
+  const target = value.slice(separator + 1);
   return (
     <span className="flex min-w-0 items-baseline gap-1">
       <span className="shrink-0 text-muted-foreground">{kind}</span>
-      <code className="min-w-0 wrap-anywhere">{value.slice(separator + 1)}</code>
+      {prefix === "pr" && httpUrl.test(target) ? (
+        <PullRequestLink url={target} stats={null} />
+      ) : (
+        <code className="min-w-0 wrap-anywhere">{target}</code>
+      )}
     </span>
   );
 }

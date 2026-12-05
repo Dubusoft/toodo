@@ -14,6 +14,7 @@ import {
   oneLine,
   OUTCOMES,
   outcomeLabel,
+  pullRequestRefs,
   pullRequestStats,
   segments,
   segmentSeconds,
@@ -162,7 +163,7 @@ export class Report {
     const due = nonEmpty(task.dueDate);
     if (due !== null) details.push(`due ${due}`);
     if (task.issue !== null) details.push(task.issue.url);
-    details.push(...task.refs.filter((ref) => ref.startsWith("pr:")).map((ref) => ref.slice(3)));
+    details.push(...pullRequestRefs(task.refs));
     if (entry.pullRequest !== null) details.push(pullRequestStats(entry.pullRequest));
     lines.push(`- [${typeName(task.taskType)}] ${task.title} (${details.join(", ")})`);
     const note = nonEmpty(task.completionNote);

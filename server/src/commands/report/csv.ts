@@ -2,7 +2,16 @@
 
 import { displayFloat } from "../../domain/rust.ts";
 import type { ReviewEntry } from "../../../../src/lib/api.ts";
-import { activeSeconds, oneLine, outcomeLabel, resolutionLabel, round, typeName, waitingSeconds } from "./format.ts";
+import {
+  activeSeconds,
+  oneLine,
+  outcomeLabel,
+  pullRequestRefs,
+  resolutionLabel,
+  round,
+  typeName,
+  waitingSeconds,
+} from "./format.ts";
 import type { DueState, Report } from "./report.ts";
 
 const CSV_COLUMNS = [
@@ -83,7 +92,7 @@ function row(report: Report, entry: ReviewEntry): Array<string | null> {
     time(milestones.reviewAt),
     time(milestones.completedAt),
     null,
-    task.refs.find((ref) => ref.startsWith("pr:"))?.slice(3) ?? null,
+    pullRequestRefs(task.refs).join(" ") || null,
     task.issue?.url ?? null,
     String(entry.commits.length),
     active === null ? null : hours(active),

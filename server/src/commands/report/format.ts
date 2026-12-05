@@ -54,6 +54,27 @@ export function plural(count: number, noun: string): string {
   return count === 1 ? `${count} ${noun}` : `${count} ${noun}s`;
 }
 
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)(?:[/?#].*)?$/i;
+
+/** A task's distinct pull requests in ref order: `pr:` refs without the prefix, and bare GitHub
+ * pull request URLs. The same pull request stored in both forms (or with another owner case)
+ * counts once and keeps its first spelling. */
+export function pullRequestRefs(refs: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const found: string[] = [];
+  for (const ref of refs) {
+    const prefixed = ref.startsWith("pr:");
+    const value = prefixed ? ref.slice(3) : ref;
+    const match = PULL_REQUEST_URL.exec(value);
+    if (!prefixed && match === null) continue;
+    const key = match === null ? value : `${match[1]}/${match[2]}#${match[3]}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push(value);
+  }
+  return found;
+}
+
 /** `value` with `digits` decimals, rounding halves up as JavaScript's `toFixed` does for
  * the positive values reports show. */
 export function fixed(value: number, digits: number): string {
