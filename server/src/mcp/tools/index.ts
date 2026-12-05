@@ -4,6 +4,7 @@
 // this one, over the same storage and commands as the web app, so agents follow the rules
 // the app follows.
 
+import type * as B from "../../../../src/lib/api.ts";
 import type { Notifier } from "../../commands/events.ts";
 import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
@@ -48,6 +49,29 @@ function plain(run: (context: ToolContext) => unknown): Tool {
 function changed<T>(context: ToolContext, task: { workspaceId: number }, value: T): T {
   context.notifier.tasksChanged(workspaceId(task.workspaceId));
   return value;
+}
+
+/** Announces that `task` changed and replies with it whole when `verbose` is true, else with
+ * its receipt and what `extra` adds to it. */
+function changedTask<T extends B.Task>(
+  context: ToolContext,
+  verbose: boolean | null,
+  task: T,
+  extra: (task: T) => Record<string, unknown> = () => ({}),
+): unknown {
+  changed(context, task, null);
+  return verbose === true ? task : { ...queries.receipt(context.storage, task.id), ...extra(task) };
+}
+
+/** The receipt fields of the note a tool just added: its position in the task's notes, which
+ * have no ID of their own, and when it was left. */
+function addedNote(task: B.Task) {
+  return { noteId: task.notes.length - 1, at: task.notes.at(-1)!.at };
+}
+
+/** The receipt fields of a criterion of `task`. */
+function criterionState(task: B.Task, id: number) {
+  return { criterionId: id, state: task.criteria.find((criterion) => criterion.id === id)!.state };
 }
 
 function guidelineChanged<T extends { workspaceId: number | null }>(context: ToolContext, guideline: T): T {
@@ -115,22 +139,18 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     for (const workspace of touched) context.notifier.tasksChanged(workspaceId(workspace));
     return plan;
   }),
-  check_criterion: tool(R.checkCriterion, (context, args) => {
-    const task = edits.checkCriterion(context.storage, args);
-    return changed(context, task, task);
-  }),
-  add_criterion: tool(R.addCriterion, (context, args) => {
-    const task = edits.addCriterion(context.storage, args);
-    return changed(context, task, task);
-  }),
-  remove_criterion: tool(R.removeCriterion, (context, args) => {
-    const task = edits.removeCriterion(context.storage, args);
-    return changed(context, task, task);
-  }),
-  update_task: tool(R.updateTask, (context, args) => {
-    const task = edits.updateTask(context.storage, args);
-    return changed(context, task, task);
-  }),
+  check_criterion: tool(R.checkCriterion, (context, args) =>
+    changedTask(context, args.verbose, edits.checkCriterion(context.storage, args), (task) =>
+      criterionState(task, args.criterion_id))),
+  add_criterion: tool(R.addCriterion, (context, args) =>
+    changedTask(context, args.verbose, edits.addCriterion(context.storage, args), (task) =>
+      criterionState(task, task.criteria.at(-1)!.id))),
+  remove_criterion: tool(R.removeCriterion, (context, args) =>
+    changedTask(context, args.verbose, edits.removeCriterion(context.storage, args), () => ({
+      criterionId: args.criterion_id,
+    }))),
+  update_task: tool(R.updateTask, (context, args) =>
+    changedTask(context, args.verbose, edits.updateTask(context.storage, args))),
   move_task: tool(R.moveTask, (context, args) => {
     const moved = edits.moveTask(context.storage, args);
     context.notifier.tasksChanged(workspaceId(moved.fromWorkspaceId));
@@ -140,30 +160,23 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const reply = edits.addDependencies(context.storage, args);
     return changed(context, reply.task.task, reply);
   }),
-  add_progress_note: tool(R.addProgressNote, (context, args) => {
-    const task = edits.addNote(context.storage, args.kind === "decision" ? "decision" : "progress", args);
-    return changed(context, task, task);
-  }),
-  report_blocker: tool(R.addNote, (context, args) => {
-    const task = edits.addNote(context.storage, "blocker", args);
-    return changed(context, task, task);
-  }),
-  pause_task: tool(R.pauseTask, (context, args) => {
-    const task = lifecycle.pauseTask(context.storage, args);
-    return changed(context, task, task);
-  }),
-  wait_task: tool(R.waitTask, (context, args) => {
-    const task = lifecycle.waitTask(context.storage, args);
-    return changed(context, task, task);
-  }),
-  end_wait: tool(R.endWait, (context, args) => {
-    const task = lifecycle.endWait(context.storage, args);
-    return changed(context, task, task);
-  }),
-  resume_task: tool(R.resumeTask, (context, args) => {
-    const task = lifecycle.resumeTask(context.storage, args);
-    return changed(context, task, task);
-  }),
+  add_progress_note: tool(R.addProgressNote, (context, args) =>
+    changedTask(
+      context,
+      args.verbose,
+      edits.addNote(context.storage, args.kind === "decision" ? "decision" : "progress", args),
+      addedNote,
+    )),
+  report_blocker: tool(R.addNote, (context, args) =>
+    changedTask(context, args.verbose, edits.addNote(context.storage, "blocker", args), addedNote)),
+  pause_task: tool(R.pauseTask, (context, args) =>
+    changedTask(context, args.verbose, lifecycle.pauseTask(context.storage, args))),
+  wait_task: tool(R.waitTask, (context, args) =>
+    changedTask(context, args.verbose, lifecycle.waitTask(context.storage, args), (task) => ({ wait: task.wait }))),
+  end_wait: tool(R.endWait, (context, args) =>
+    changedTask(context, args.verbose, lifecycle.endWait(context.storage, args))),
+  resume_task: tool(R.resumeTask, (context, args) =>
+    changedTask(context, args.verbose, lifecycle.resumeTask(context.storage, args))),
   delete_task: tool(R.deleteTask, (context, args) => {
     const change = lifecycle.deleteTask(context.storage, args);
     return change.confirmed ? changed(context, change.task, change) : change;
@@ -177,14 +190,14 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     const change = lifecycle.reopenTask(context.storage, args);
     return change.confirmed ? changed(context, change.task, change) : change;
   }),
-  start_task: tool(R.startTask, (context, args) => {
-    const started = lifecycle.startTask(context.storage, args);
-    return changed(context, started, started);
-  }),
-  complete_task: tool(R.completeTask, async (context, args) => {
-    const task = await lifecycle.completeTask(context.storage, args);
-    return changed(context, task, task);
-  }),
+  start_task: tool(R.startTask, (context, args) =>
+    changedTask(context, args.verbose, lifecycle.startTask(context.storage, args), (started) => ({
+      guidelines: started.guidelines,
+    }))),
+  complete_task: tool(R.completeTask, async (context, args) =>
+    changedTask(context, args.verbose, await lifecycle.completeTask(context.storage, args), (task) => ({
+      resolution: task.resolution,
+    }))),
   conclude_task: tool(R.concludeTask, (context, args) => {
     const concluded = lifecycle.concludeTask(context.storage, args);
     return changed(context, concluded, concluded);

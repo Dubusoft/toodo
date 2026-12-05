@@ -56,6 +56,7 @@ function criteriaEdit(id: number, criteria: B.CriterionInput[]): R.UpdateTask {
     remove_refs: null,
     autopilot: null,
     criteria,
+    verbose: null,
   };
 }
 

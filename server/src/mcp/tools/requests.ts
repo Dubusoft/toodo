@@ -150,6 +150,7 @@ export const updateTask = struct("UpdateTask", {
   remove_refs: optional(vec(string)),
   autopilot: optional(bool),
   criteria: optional(vec(criterionInput)),
+  verbose: optional(bool),
 });
 
 export type UpdateTask = ReturnType<typeof updateTask>;
@@ -159,6 +160,7 @@ export const checkCriterion = struct("CheckCriterion", {
   criterion_id: aliased(required(i64), "id"),
   met: optional(bool),
   evidence: optional(string),
+  verbose: optional(bool),
 });
 
 export const addCriterion = struct("AddCriterion", {
@@ -166,18 +168,20 @@ export const addCriterion = struct("AddCriterion", {
   text: required(string),
   kind: required(checkKind),
   target: optional(string),
+  verbose: optional(bool),
 });
 
 export const removeCriterion = struct("RemoveCriterion", {
   task_id: optional(i64),
   criterion_id: aliased(required(i64), "id"),
+  verbose: optional(bool),
 });
 
 export const addDependencies = struct("AddDependencies", { task_id: required(i64), depends_on: required(taskIds) });
 
 export const dependency = struct("Dependency", { task_id: required(i64), depends_on: required(taskIds) });
 
-export const addNote = struct("AddNote", { task_id: required(i64), note: required(string) });
+export const addNote = struct("AddNote", { task_id: required(i64), note: required(string), verbose: optional(bool) });
 
 export type AddNote = ReturnType<typeof addNote>;
 
@@ -185,17 +189,23 @@ export const addProgressNote = struct("AddProgressNote", {
   task_id: required(i64),
   note: required(string),
   kind: optional(progressNoteKind),
+  verbose: optional(bool),
 });
 
-export const pauseTask = struct("PauseTask", { id: required(i64), reason: required(string) });
+export const pauseTask = struct("PauseTask", { id: required(i64), reason: required(string), verbose: optional(bool) });
 
 export const moveTask = struct("MoveTask", { id: required(i64), workspace_id: required(i64) });
 
-export const waitTask = struct("WaitTask", { id: required(i64), until: required(string), reason: optional(string) });
+export const waitTask = struct("WaitTask", {
+  id: required(i64),
+  until: required(string),
+  reason: optional(string),
+  verbose: optional(bool),
+});
 
-export const endWait = struct("EndWait", { id: required(i64), note: optional(string) });
+export const endWait = struct("EndWait", { id: required(i64), note: optional(string), verbose: optional(bool) });
 
-export const resumeTask = struct("ResumeTask", { id: required(i64), note: optional(string) });
+export const resumeTask = struct("ResumeTask", { id: required(i64), note: optional(string), verbose: optional(bool) });
 
 export const deleteTask = struct("DeleteTask", { id: required(i64), confirm: flag });
 
@@ -209,9 +219,15 @@ export const startTask = struct("StartTask", {
   refs: list(string),
   // What the Rust server's lead sent with a start; nothing reads it.
   request_id: ignored,
+  verbose: optional(bool),
 });
 
-export const completeTask = struct("CompleteTask", { id: required(i64), note: optional(string), refs: list(string) });
+export const completeTask = struct("CompleteTask", {
+  id: required(i64),
+  note: optional(string),
+  refs: list(string),
+  verbose: optional(bool),
+});
 
 export const searchTasks = struct("SearchTasks", {
   query: required(string),
