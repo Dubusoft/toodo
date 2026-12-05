@@ -7,6 +7,7 @@ on:
     paths:
       - "push/**"
       - "src/lib/push-gateway/**"
+      - "src/lib/bytes.ts"
       - "src/lib/relay/wire.ts"
       - ".github/workflows/push-gateway.yml"
   workflow_dispatch:

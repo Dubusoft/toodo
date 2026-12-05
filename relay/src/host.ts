@@ -24,6 +24,7 @@ import {
   uplinkSigned,
   utf8,
 } from "../../src/lib/relay/wire.ts";
+import { verifyEd25519 } from "../../src/lib/bytes.ts";
 import { type Env, numberVar } from "./env.ts";
 
 /** What the Worker hands the Durable Object about an upgrade, as request headers. */
@@ -413,14 +414,5 @@ export class HostRelay extends DurableObject<Env> {
         this.#dropSession(ws, CloseCode.Timeout, "the host did not answer", true);
     }
     this.#arm();
-  }
-}
-
-async function verifyEd25519(publicKey: Uint8Array<ArrayBuffer>, signature: Uint8Array<ArrayBuffer>, message: Uint8Array<ArrayBuffer>): Promise<boolean> {
-  try {
-    const key = await crypto.subtle.importKey("raw", publicKey, { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message);
-  } catch {
-    return false;
   }
 }

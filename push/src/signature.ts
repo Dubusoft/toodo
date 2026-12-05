@@ -6,6 +6,7 @@ import {
   SignatureHeader,
   signedRequest,
 } from "../../src/lib/push-gateway/wire.ts";
+import { verifyEd25519 } from "../../src/lib/bytes.ts";
 import { fail, ok, type Outcome } from "./errors.ts";
 
 /** A request whose signature holds: the signing server's id and the nonce its Durable Object has yet to admit. */
@@ -42,13 +43,4 @@ export async function verifySignature(
   const signed = await signedRequest(method, path, time, nonce, body);
   if (!(await verifyEd25519(key, signature, signed))) return fail("unauthorized", "bad signature");
   return ok({ serverId: await serverIdOf(key), nonce });
-}
-
-async function verifyEd25519(publicKey: Uint8Array<ArrayBuffer>, signature: Uint8Array<ArrayBuffer>, message: Uint8Array<ArrayBuffer>): Promise<boolean> {
-  try {
-    const key = await crypto.subtle.importKey("raw", publicKey, { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, message);
-  } catch {
-    return false;
-  }
 }
