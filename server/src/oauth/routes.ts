@@ -2,7 +2,6 @@
 // discovery metadata, dynamic registration, the consent page, the token and revocation
 // endpoints, and the short-lived, server-side consent requests and authorization codes.
 
-import { createHash } from "node:crypto";
 import { FailedAttempts, sameSecret, tokenHash } from "../surface/auth.ts";
 import { randomToken } from "../surface/tokens.ts";
 import {
@@ -27,6 +26,8 @@ import {
   validateMetadata,
 } from "./clients.ts";
 import { jsonResponse, OAuthError } from "./errors.ts";
+import { consentPage, escape, html, lockedOut } from "./pages.ts";
+import { s256Challenge, verifierMatches } from "./pkce.ts";
 import {
   formatScopes,
   hasScope,
@@ -166,60 +167,6 @@ async function form<K extends string>(request: Request, known: readonly K[]): Pr
   return fields(new URLSearchParams(new TextDecoder().decode(bytes)), known);
 }
 
-function escape(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-/** A page of the consent flow, framed and sent so no other site can embed or read it. */
-function html(status: number, content: string): Response {
-  return new Response(
-    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Toodo connection</title><style>
-body { font: 1rem system-ui; margin: 3rem auto; padding: 0 1rem; max-width: 32rem; line-height: 1.6; color: #222; background: #fff; }
-label { display: block; margin: 1rem 0; } input[type=password] { box-sizing: border-box; width: 100%; padding: .6rem; } button { padding: .6rem 1rem; margin-right: .5rem; }
-@media (prefers-color-scheme: dark) { body { background: #171717; color: #eee; } input, button { background: #333; color: #eee; } }
-</style><main><h1>Connect to Toodo</h1>${content}</main></html>`,
-    {
-      status,
-      headers: {
-        "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
-        "x-frame-options": "DENY",
-        "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-        "referrer-policy": "no-referrer",
-      },
-    },
-  );
-}
-
-/** `429` for an address that entered too many wrong sign-in tokens, with `Retry-After`. */
-function lockedOut(waitMs: number): Response {
-  const seconds = Math.ceil(waitMs / 1000);
-  const response = html(
-    429,
-    `Too many incorrect sign-in tokens came from this address. Wait ${seconds} seconds, then go back and approve again with the web sign-in token from the server data directory.`,
-  );
-  response.headers.set("retry-after", String(seconds));
-  return response;
-}
-
-function consentPage(id: string, pending: Pending, error: string): Response {
-  const host = new URL(pending.redirect).hostname;
-  let checkboxes = '<label><input type="checkbox" checked disabled> Read workspaces and tasks (toodo.read)</label>';
-  if (hasScope(pending.scopes, "write")) {
-    checkboxes +=
-      '<label><input type="checkbox" name="write" value="yes" checked> Create and update workspaces and tasks (toodo.write)</label>';
-  }
-  return html(
-    200,
-    `<p><strong>${escape(pending.client.clientName ?? pending.client.clientId)}</strong> requests access. Return to ${escape(host)}.</p><p>${escape(error)}</p><form method="post" action="/oauth/authorize"><input type="hidden" name="pending_id" value="${escape(id)}">${checkboxes}<label>Web sign-in token<input type="password" name="web_token" required autocomplete="off"></label><button name="decision" value="approve">Approve</button><button name="decision" value="deny" formnovalidate>Deny</button></form>`,
-  );
-}
-
 /** Basic credentials: `client_id:client_secret`, each form-urlencoded before base64. */
 function decodeBasic(value: string): [string, string] | null {
   if (!value.startsWith("Basic ")) return null;
@@ -246,21 +193,6 @@ function decodeBasic(value: string): [string, string] | null {
   const id = unescape(decoded.slice(0, colon));
   const secret = unescape(decoded.slice(colon + 1));
   return id === null || secret === null ? null : [id, secret];
-}
-
-function verifierMatches(verifier: string, challenge: string): boolean {
-  return (
-    /^[A-Za-z0-9\-._~]{43,128}$/.test(verifier) &&
-    sameSecret(createHash("sha256").update(verifier).digest("base64url"), challenge)
-  );
-}
-
-/** Whether `challenge` is the unpadded base64url of a SHA-256 digest. */
-function s256Challenge(challenge: string): boolean {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) return false;
-  // 43 characters carry 258 bits; the two past the digest must be zero.
-  const last = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".indexOf(challenge[42]!);
-  return (last & 3) === 0;
 }
 
 /** The authorization server, mounted only in public mode. */
