@@ -11,6 +11,9 @@ export type ChatChannelId = number & { readonly __brand: "ChatChannelId" };
 export type ChatThreadId = number & { readonly __brand: "ChatThreadId" };
 export type ChatAttachmentId = number & { readonly __brand: "ChatAttachmentId" };
 
+/** The agent's latest message in a thread. */
+export type LatestMessage = { readonly id: number; readonly body: string };
+
 export function chatMessageId(id: number): ChatMessageId {
   return id as ChatMessageId;
 }

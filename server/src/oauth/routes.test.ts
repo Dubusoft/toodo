@@ -5,7 +5,7 @@ import { oauthClient, oauthListGrants } from "../storage/oauth.ts";
 import { memoryStorage } from "../storage/storage-fixtures.ts";
 import type { Storage } from "../storage/storage.ts";
 import { CONSENT_FAILURES, OAuthServer, resolveAccessToken } from "./routes.ts";
-import { ALL_SCOPES, canWrite, hasScope, parseScopes, READ_SCOPES, serverOwner } from "./scopes.ts";
+import { ALL_SCOPES, canWrite, hasScope, parseScopes, READ_SCOPES, serverOwner } from "../domain/scopes.ts";
 
 const VERIFIER = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
 const REDIRECT = "https://client.example/callback";

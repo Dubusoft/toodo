@@ -20,10 +20,9 @@ import {
   threadFilter,
   threadTitle,
 } from "../../commands/chat-types.ts";
-import { FIRST_CHANNEL, chatMessageId, chatThreadId } from "../../domain/chat.ts";
+import { FIRST_CHANNEL, chatMessageId, chatThreadId, type LatestMessage } from "../../domain/chat.ts";
 import { taskId } from "../../domain/model.ts";
 import * as channels from "../../storage/chat-channels.ts";
-import type { LatestMessage } from "../../push/alerts.ts";
 import type { ChatNotice } from "../../storage/chat-channels.ts";
 import { CHAT_PAGE_LIMIT, listChatMessages } from "../../storage/chat-messages.ts";
 import { searchChat as findMessages } from "../../storage/chat-search.ts";

@@ -6,7 +6,7 @@ import { publicTarget } from "../net.ts";
 import type { Storage } from "../storage/storage.ts";
 import { type Client, oauthClient } from "../storage/oauth.ts";
 import { OAuthError } from "./errors.ts";
-import { parseScopes, ScopesError } from "./scopes.ts";
+import { parseScopes, ScopesError } from "../domain/scopes.ts";
 
 /** Fetches the client metadata document at `url`; throws when there is none to read. */
 export type ClientMetadataFetcher = (url: string) => Promise<Uint8Array>;

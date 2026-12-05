@@ -3,8 +3,8 @@
 
 import type * as B from "../../../src/lib/api.ts";
 import type { Events } from "../../../src/lib/api.ts";
+import type { LatestMessage } from "../domain/chat.ts";
 import type { WorkspaceId } from "../domain/model.ts";
-import type { LatestMessage } from "../push/alerts.ts";
 import type { ChatNotice } from "../storage/chat-channels.ts";
 
 export type {

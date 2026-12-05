@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { ALL_SCOPES, READ_SCOPES, ownerKey } from "../oauth/scopes.ts";
+import { ALL_SCOPES, READ_SCOPES, ownerKey } from "../domain/scopes.ts";
 import {
   type Client,
   oauthAccess,
