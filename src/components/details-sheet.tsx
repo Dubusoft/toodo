@@ -139,7 +139,7 @@ export function DetailsSheet({
       {banner}
       {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. A full sheet's
           list is a column, so the lane in it grows to its foot (`LoneLane`). */}
-      <ul className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-14", full && "lg:flex lg:flex-col")}>
+      <ul className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20", full && "lg:flex lg:flex-col")}>
         <ErrorBoundary label="the task details" as="li" className="m-4">
           {children}
         </ErrorBoundary>

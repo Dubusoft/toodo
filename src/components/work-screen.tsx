@@ -2,6 +2,8 @@ import { useId, useState } from "react";
 import { PanelRightClose, PanelRightOpen, SquareTerminal } from "lucide-react";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { IconButton } from "@/components/button";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import { DoriSetupEmptyState } from "@/components/dori-setup-empty-state";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { LaneView } from "@/components/lane-view";
 import { taskContext } from "@/components/task-list";
@@ -27,11 +29,14 @@ export function WorkScreen({
   laneKey,
   onSelectLane,
   onOpenTask,
+  onSetUpDori,
 }: {
   laneKey: string | null;
   onSelectLane: (key: string) => void;
   /** Opens another task, as a related task in the details asks; without it the details open none. */
   onOpenTask?: (id: TaskId) => void;
+  /** Leads to Dori's setup, which the page offers while Dori is not set up. */
+  onSetUpDori?: () => void;
 }) {
   const m = useMessages();
   const t = m.app.work;
@@ -39,7 +44,8 @@ export function WorkScreen({
   const narrow = useNarrow(belowLg);
   const [detailsHidden, setDetailsHidden] = useState(false);
   const [taskTab, setTaskTab] = useState(false);
-  const { snapshot, error } = useSupervisorStatus(true, { watch: true });
+  const doriConnected = useDoriConnected();
+  const { snapshot, error } = useSupervisorStatus(doriConnected !== false, { watch: true });
   const lanes = snapshot === null ? [] : workingLanes(snapshot);
   // A lane's task may be older than the loaded pages.
   const tasks = useTasks(lanes.map((lane) => lane.task));
@@ -54,7 +60,9 @@ export function WorkScreen({
         <h2 id={titleId} className="text-xl font-semibold tracking-tight">
           {t.title}
         </h2>
-        {snapshot === null ? (
+        {doriConnected === false ? (
+          <DoriSetupEmptyState onSetUpDori={onSetUpDori} />
+        ) : snapshot === null ? (
           <>
             <p role="status" className="text-sm text-muted-foreground">
               {m.settings.supervisorPanel.waiting}

@@ -618,16 +618,18 @@ function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (fi
       aria-label={m.tasks.taskFilters}
       className="flex flex-1 flex-wrap items-center justify-end gap-2 max-md:grid max-md:basis-full max-md:grid-cols-2"
     >
-      <TextInput
-        type="search"
-        label={m.tasks.searchTasks}
-        isLabelHidden
-        size="sm"
-        placeholder={m.tasks.searchHint}
-        containerClassName="w-56 max-md:col-span-2 max-md:w-full"
-        value={filter.query}
-        onChange={(query) => onChange({ ...filter, query })}
-      />
+      <div title={m.tasks.searchHint} className="w-56 max-md:col-span-2 max-md:w-full">
+        <TextInput
+          type="search"
+          label={m.tasks.searchTasks}
+          isLabelHidden
+          size="sm"
+          placeholder={m.tasks.searchPlaceholder}
+          containerClassName="w-full"
+          value={filter.query}
+          onChange={(query) => onChange({ ...filter, query })}
+        />
+      </div>
       {/* From md up the status chips take a row of their own, so the bar wraps the same way in every language. */}
       <div
         role="group"

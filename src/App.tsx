@@ -476,7 +476,7 @@ export default function App() {
             className={cn(
               "relative flex min-w-0 flex-1 flex-col print:block print:overflow-visible print:p-0",
               // The work page fills it edge to edge, so its terminal gets the most room, and scrolls inside itself.
-              showingWork ? "overflow-hidden" : "overflow-y-auto px-4 py-4 md:px-8 md:py-6",
+              showingWork ? "overflow-hidden" : "overflow-y-auto px-4 pt-4 pb-20 md:px-8 md:pt-6",
             )}
           >
             <div className="contents print:hidden">
@@ -497,6 +497,7 @@ export default function App() {
                   laneKey={route.lane}
                   onSelectLane={(lane) => navigate({ page: "work", lane })}
                   onOpenTask={showTask}
+                  onSetUpDori={() => openSettings("dori-setup")}
                 />
               ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
