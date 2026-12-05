@@ -1,6 +1,8 @@
 import { useMessages } from "@/lib/i18n";
 import { useContext, useState } from "react";
-import { Conversation, MentionInChannel, ThreadActions, ThreadStatusBadge, taskName } from "@/components/chat-panel";
+import { Conversation, MentionInChannel, taskName } from "@/components/chat-panel";
+import { ThreadActions } from "@/components/chat/place-header";
+import { ThreadStatusBadge } from "@/components/chat/place-list";
 import { DetailField } from "@/components/task-common";
 import type { ChatThreadId, Task } from "@/lib/bindings";
 import { useChatChannels, useChatThreads } from "@/lib/queries";

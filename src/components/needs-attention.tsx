@@ -1,7 +1,7 @@
 import { BellRing } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
 import { Tooltip } from "@astryxdesign/core/Tooltip";
-import { DecisionMark } from "@/components/chat-panel";
+import { DecisionMark } from "@/components/chat/place-list";
 import { toneBadges } from "@/components/task-common";
 import { needsAttention, type AttentionReason } from "@/lib/attention";
 import type { TaskId } from "@/lib/bindings";

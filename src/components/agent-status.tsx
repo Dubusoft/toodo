@@ -1,7 +1,7 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { ChartGantt, MessageCircle, Plug } from "lucide-react";
 import { Button } from "@/components/button";
-import { DecisionFlag, decisionFill } from "@/components/chat-panel";
+import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
