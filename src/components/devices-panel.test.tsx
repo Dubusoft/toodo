@@ -5,7 +5,6 @@ import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
 import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
 
 vi.mock("@/web/devices", () => ({
-  devicesKey: ["devices"],
   listDevices: vi.fn(),
   passwordSignInState: vi.fn(),
   revokeDevice: vi.fn(),

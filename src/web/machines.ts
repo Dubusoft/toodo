@@ -8,6 +8,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMessages } from "@/lib/i18n";
+import { machineAddressesKey } from "@/lib/queries/keys";
 import {
   MACHINE_JOB_EVENT,
   type MachineAddresses,
@@ -76,7 +77,7 @@ export function useMachines(active: boolean, waiting = false) {
 export function useServerAddresses(active: boolean) {
   const t = useMessages().settings.machines;
   return useQuery({
-    queryKey: ["machines", "addresses"] as const,
+    queryKey: machineAddressesKey,
     queryFn: async () => (await answer<MachineAddresses>(t, `${MACHINES_PATH}/addresses`)).addresses,
     enabled: active,
     retry: false,

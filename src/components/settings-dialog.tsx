@@ -20,6 +20,7 @@ import { Button, IconButton } from "@/components/button";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { commands, type UpdateCheck } from "@/lib/bindings";
 import { fill, useMessages } from "@/lib/i18n";
+import { appInfoKey, updateCheckKey } from "@/lib/queries/keys";
 import { en, type Messages } from "@/locales/en";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
@@ -93,7 +94,7 @@ const sectionLabel = (id: SettingsSection, m: Messages) => m.settings.sections[i
 
 /** Whether a newer Toodo is published; the server asks the npm registry, so once in a while is enough. */
 function useUpdateCheck() {
-  return useQuery({ queryKey: ["update-check"], queryFn: () => commands.checkUpdate(), staleTime: 6 * 60 * 60 * 1000 });
+  return useQuery({ queryKey: updateCheckKey, queryFn: () => commands.checkUpdate(), staleTime: 6 * 60 * 60 * 1000 });
 }
 
 function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefined; onShowAbout: () => void }) {
@@ -141,7 +142,7 @@ function DoriFloatSetting({ doriFloat }: { doriFloat: DoriFloat }) {
 
 function AboutSettings({ update }: { update: UpdateCheck | undefined }) {
   const m = useMessages();
-  const appInfo = useQuery({ queryKey: ["app-info"], queryFn: () => commands.appInfo() });
+  const appInfo = useQuery({ queryKey: appInfoKey, queryFn: () => commands.appInfo() });
   return (
     <section aria-label={m.settings.sections.about} className="break-words-keep flex flex-col gap-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">

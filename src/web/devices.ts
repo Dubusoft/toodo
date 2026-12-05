@@ -185,9 +185,6 @@ function browserKey(): string {
   return tag;
 }
 
-/** The query the devices list is cached under. */
-export const devicesKey = ["devices"];
-
 export async function listDevices(): Promise<Device[]> {
   return (await (await apiRequest("/api/devices")).json()) as Device[];
 }

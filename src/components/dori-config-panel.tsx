@@ -18,7 +18,8 @@ import {
   type DoriModelList,
 } from "@/lib/dori-config";
 import { commands } from "@/lib/bindings";
-import { appLanguageKey, doriConfigKey, fill, useAppLanguage, useI18n, useMessages } from "@/lib/i18n";
+import { appLanguageKey, fill, useAppLanguage, useI18n, useMessages } from "@/lib/i18n";
+import { doriConfigKey } from "@/lib/queries/keys";
 import type { Messages } from "@/locales/en";
 import { fetchDoriConfig, fetchDoriModels, saveDoriConfig } from "@/web/dori-config";
 

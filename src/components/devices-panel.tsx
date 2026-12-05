@@ -5,7 +5,8 @@ import { Button } from "@/components/button";
 import { RemoteAccessPanel } from "@/components/remote-access-panel";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
-import { devicesKey, listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
+import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
+import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
 
 function DeviceRow({ device, canRevoke }: { device: Device; canRevoke: boolean }) {
   const { locale, m } = useI18n();
@@ -111,7 +112,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   const t = m.settings.devicesPanel;
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
   const current = devices.data?.find((device) => device.current);
-  const password = useQuery({ queryKey: ["sign-in-password"], queryFn: passwordSignInState, enabled: active });
+  const password = useQuery({ queryKey: signInPasswordKey, queryFn: passwordSignInState, enabled: active });
 
   return (
     <section aria-label={m.settings.sections.devices} className="flex flex-col gap-2 text-sm break-words-keep">
