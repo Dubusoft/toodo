@@ -33,9 +33,10 @@ import { formatScopes } from "../domain/scopes.ts";
 import { appLanguage, setAppLanguage } from "../storage/app-language.ts";
 import { oauthListGrants, oauthRevokeGrant } from "../storage/oauth.ts";
 import { removeAttachmentFiles } from "./attachments.ts";
-import { failed, json } from "./auth.ts";
+import { failed } from "./auth.ts";
+import { json } from "../surface/auth.ts";
 import type { Services } from "./services.ts";
-import { VERSION } from "./version.ts";
+import { VERSION } from "../surface/version.ts";
 
 type Name = keyof Commands;
 

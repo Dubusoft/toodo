@@ -10,7 +10,7 @@ import {
   type ScheduleRequest,
   type ScheduleTiming,
 } from "../../../src/lib/supervisor-schedules.ts";
-import { json } from "./auth.ts";
+import { json } from "../surface/auth.ts";
 
 /** Hands a request to the supervisor and resolves with its answer; rejects when it cannot. */
 export type ScheduleBridge = (request: ScheduleRequest) => Promise<ScheduleReply>;

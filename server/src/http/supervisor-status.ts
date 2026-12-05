@@ -11,7 +11,7 @@ import {
   type SupervisorStatusSnapshot,
   type SupervisorStatusWatchers,
 } from "../../../src/lib/supervisor-status.ts";
-import { json, text } from "./auth.ts";
+import { json, text } from "../surface/auth.ts";
 import { EventLog } from "./event-log.ts";
 
 /** The largest snapshot a push may carry, in bytes: lane screens are the bulk of it. */

@@ -5,7 +5,7 @@
 // agent's chat attachments on `/mcp/attachments` behind the same guard.
 
 import type * as B from "../../../src/lib/api.ts";
-import { bearer, FailedAttempts, isLoopback, type Rejection, sameSecret, text, tooMany, unauthorized } from "../http/auth.ts";
+import { bearer, FailedAttempts, isLoopback, type Rejection, sameSecret, text, tooMany, unauthorized } from "../surface/auth.ts";
 import { resolveAccessToken } from "../oauth/routes.ts";
 import { type Access, McpService, type Backend } from "./protocol.ts";
 

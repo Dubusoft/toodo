@@ -11,7 +11,7 @@ import { mainPortClient } from "../../server/src/http/auth.ts";
 import { ADMIN_TOKEN_FILE, loadToken } from "../../server/src/http/tokens.ts";
 import { type Core, openCore, SERVE_OPTIONS, stopServing } from "../../server/src/main.ts";
 import { channelOf } from "../../server/src/commands/updates.ts";
-import { inCompiledBinary, VERSION } from "../../server/src/http/version.ts";
+import { inCompiledBinary, VERSION } from "../../server/src/surface/version.ts";
 import { DEFAULT_REMOTE_SERVICE, RELAY_APPS } from "../../src/lib/remote-access.ts";
 import { RemoteAccess } from "./remote/remote-access.ts";
 import { DEFAULT_RELAY, loadRelayKey, RelayUplink, type RelayState, relayForward } from "./relay/uplink.ts";

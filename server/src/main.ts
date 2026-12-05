@@ -24,7 +24,7 @@ import { readPasswordHash, WEB_PASSWORD_FILE } from "./http/password.ts";
 import { loadSetupCode, SETUP_CODE_FILE } from "./http/setup.ts";
 import { anyDeviceRegistered } from "./storage/devices.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance, WEB_TOKEN_FILE } from "./http/tokens.ts";
-import { programVersion } from "./http/version.ts";
+import { programVersion } from "./surface/version.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
 import { Push, PushWorker } from "./push/push.ts";
 import { createDatabase, openConnections, openWriter } from "./storage/database.ts";

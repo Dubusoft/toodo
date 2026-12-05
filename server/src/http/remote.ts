@@ -7,7 +7,8 @@
 import type { RunnerRelayLink } from "../../../src/lib/machines.ts";
 import { REMOTE_OPS, type RemoteAccessView, type RemoteOp } from "../../../src/lib/remote-access.ts";
 import { CommandError, invalidInput } from "../commands/errors.ts";
-import { type Caller, failed, json } from "./auth.ts";
+import { type Caller, failed } from "./auth.ts";
+import { json } from "../surface/auth.ts";
 
 /** The host's remote access: its state now, and one change, resolved once the change is under way. */
 export type RemoteBridge = {

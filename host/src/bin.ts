@@ -4,7 +4,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { VERSION } from "../../server/src/http/version.ts";
+import { VERSION } from "../../server/src/surface/version.ts";
 import { installCommand } from "./install.ts";
 import { runHost } from "./main.ts";
 

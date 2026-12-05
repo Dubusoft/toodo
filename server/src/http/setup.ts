@@ -18,7 +18,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { CommandError, commandError, invalidInput, rejected } from "../commands/errors.ts";
 import { anyDeviceRegistered } from "../storage/devices.ts";
-import { failed, json, sameSecret } from "./auth.ts";
+import { failed } from "./auth.ts";
+import { json, sameSecret } from "../surface/auth.ts";
 import {
   type Gate,
   objectBody,

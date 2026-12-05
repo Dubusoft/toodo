@@ -20,7 +20,7 @@ import { localUrl, toodoConfigDir } from "../../server/src/home/install-record.t
 import { canonicalPath, legacyHome, resolveToodoHome } from "../../server/src/home/root.ts";
 import { serverAddresses } from "../../server/src/http/machines.ts";
 import { SETUP_CODE_FILE } from "../../server/src/http/setup.ts";
-import { VERSION } from "../../server/src/http/version.ts";
+import { VERSION } from "../../server/src/surface/version.ts";
 import { DATABASE_FILE } from "../../server/src/main.ts";
 import { exportTo } from "../../server/src/storage/backup.ts";
 import { openReader } from "../../server/src/storage/database.ts";

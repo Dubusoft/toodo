@@ -1,9 +1,9 @@
 // The secrets and files of the data directory the HTTP server starts from: the access
 // tokens (`web-token`, `mcp-token`) and the directory that holds them.
 
-import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { randomToken } from "../surface/tokens.ts";
 
 /** The file in the data directory that holds the token of the web app. */
 export const WEB_TOKEN_FILE = "web-token";
@@ -13,11 +13,6 @@ export const MCP_TOKEN_FILE = "mcp-token";
 
 /** The file in the data directory that holds the token of the host's loopback admin endpoints (host/src/main.ts). */
 export const ADMIN_TOKEN_FILE = "admin-token";
-
-/** 32 random bytes, in hex. */
-export function randomToken(): string {
-  return randomBytes(32).toString("hex");
-}
 
 /** A new server instance id: tells this server apart from other Toodo servers, e.g. the
  * one a proxy or an old config reached instead. */

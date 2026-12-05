@@ -3,8 +3,8 @@
 // endpoints, and the short-lived, server-side consent requests and authorization codes.
 
 import { createHash } from "node:crypto";
-import { FailedAttempts, sameSecret, tokenHash } from "../http/auth.ts";
-import { randomToken } from "../http/tokens.ts";
+import { FailedAttempts, sameSecret, tokenHash } from "../surface/auth.ts";
+import { randomToken } from "../surface/tokens.ts";
 import {
   type Client,
   type Grant,

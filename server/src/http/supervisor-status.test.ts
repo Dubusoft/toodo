@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import type { SupervisorStatusSnapshot } from "../../../src/lib/supervisor-status.ts";
-import { isLoopback } from "./auth.ts";
+import { isLoopback } from "../surface/auth.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { createHandler } from "./server.ts";
 

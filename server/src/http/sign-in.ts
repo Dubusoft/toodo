@@ -10,9 +10,9 @@ import { randomInt } from "node:crypto";
 import { homedir } from "node:os";
 import { isAbsolute, relative, sep } from "node:path";
 import type { DeviceLabel, DeviceScope } from "../domain/device.ts";
-import { tokenHash } from "./auth.ts";
+import { tokenHash } from "../surface/auth.ts";
 import type { Listen } from "./config.ts";
-import { randomToken } from "./tokens.ts";
+import { randomToken } from "../surface/tokens.ts";
 
 /** How long a code may be approved after it is shown. */
 export const SIGN_IN_LIFETIME_MS = 5 * 60_000;
