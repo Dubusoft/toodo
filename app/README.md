@@ -14,9 +14,9 @@ environment, the `toodo-app-dev` Worker, serves the same app on `dev.toodo.dev`.
 | dev (`1.2.4-dev.5`) | `https://dev.toodo.dev` | on every push to `dev` that touches the web app |
 
 A link `https://<app>/#host=<hostId>` names the host, at the app of its channel (`RELAY_APPS` in
-[`src/lib/remote-access.ts`](../src/lib/remote-access.ts)). The host's Settings > Machines & accounts > Remote access
-shows it and its QR code while remote access is on, `toodo remote status` prints it, and a sign-in on toodo.dev opens
-the one of the account's primary machine: the host names its app to toodo.dev when it turns remote access on.
+[`src/lib/remote-access.ts`](../src/lib/remote-access.ts)). `toodo remote status` prints it while the relay is
+online, and a sign-in on toodo.dev opens the one of the account's primary machine: the host names its app to toodo.dev
+when its relay comes on, which it does by itself while the machine is signed in to toodo.dev.
 
 ## Android App Links and iOS Universal Links
 

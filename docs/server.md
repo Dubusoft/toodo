@@ -1160,21 +1160,27 @@ The quickest way is the install command on your account page on toodo.dev,
 it is missing and links the machine to your account (`toodo remote connect --link <code>`),
 with no code to approve; where Toodo is already installed it only links it. From then on,
 signing in to your account on toodo.dev opens this machine on any device, with no sign-in
-command to run here (see [Devices](#devices)). Otherwise:
+command to run here (see [Devices](#devices)). The relay stays on by itself while the
+machine is signed in to toodo.dev; there's no switch for it in Settings. Otherwise:
 
-1. In **Settings > Devices & sign-in > Remote access**, turn on remote access. On a server
-   whose web app you cannot open yet (no screen, no inbound port), run this in a terminal
-   on the server instead:
+1. Sign the machine in to toodo.dev. On a server whose web app you can't open yet (no
+   screen, no inbound port), run this in a terminal on the server:
    ```sh
    toodo remote connect
    ```
    It prints the approval link and code, then waits until the relay is online.
 2. Follow the link to toodo.dev on any device and sign in with your Toodo account. Check
    that the approval page shows the same code as the host, then approve this machine.
-3. Once the relay is online, open the app link shown in Settings or printed by
-   `toodo remote connect`, or scan the QR code in Settings. On the new device, choose
-   **Sign in with your toodo.dev account**, or follow the [sign-in command](#devices) shown
+3. Once the relay is online, sign in with the same toodo.dev account on the new device:
+   in the mobile or desktop app, choose **Sign in with your toodo.dev account**; in a
+   browser, sign in on toodo.dev, which opens this machine. You can also open the app link
+   that `toodo remote connect` and `toodo remote status` print. Or follow the [sign-in command](#devices) shown
    in the app and run it on the server so the shared web token stays there.
+
+`toodo remote status` prints what the relay is doing and exits 0 when it's online, 3 when
+it isn't. `toodo remote disconnect` turns it off but keeps the machine signed in, so
+`toodo remote connect` turns it back on. `toodo remote forget` turns it off and signs the
+machine out of toodo.dev.
 
 The link opens the relay web app and identifies this host. The app sends its
 requests, including its event stream, over an end-to-end encrypted relay session. Web Push
