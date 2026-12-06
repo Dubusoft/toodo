@@ -20,7 +20,7 @@
 //   then does not get. Any signed-in browser may report, with or without a device of its own.
 //
 // Notifications are per device: a browser signed in with the shared token gets `403` for the
-// routes that need a device. It must sign in by command before subscribing.
+// routes that need a device. It must sign in again, which makes it a device, before subscribing.
 
 import { CommandError, commandError, invalidInput, notFound, rejected } from "../commands/errors.ts";
 import { sealEnvelope } from "../../../src/lib/push-gateway/envelope.ts";
@@ -96,7 +96,7 @@ function device(caller: Caller): DeviceId | Response {
   return json(
     403,
     rejected(
-      "notifications belong to a device, and this browser is signed in without one; sign out and sign in again by command",
+      "notifications belong to a device, and this browser is signed in without one; sign in again to register this browser as a device",
     ),
   );
 }

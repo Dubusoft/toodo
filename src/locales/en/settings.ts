@@ -526,6 +526,7 @@ export const settings = {
     disabled: "Notifications are off for this device.",
     enableDevice: "Enable notifications on this device",
     enable: "Enable notifications",
+    signInAgain: "Sign in again",
     sent: "Test notification sent.",
     testTitle: "Toodo",
     testBody: "This is a test notification.",
