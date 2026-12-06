@@ -310,21 +310,22 @@ const npmPackageOf = (exe: string): string | undefined => {
 };
 
 /**
- * `toodo update`: an npm install installs the newest version of its npm channel globally and runs that version's
- * `toodo init`; an install.sh install hands over to `dori update` of the installed bundle, which runs the newest
- * release's install.sh (dori/skills/dori-mode/scripts/src/update.ts).
+ * `toodo update`: with Dori set up, either kind of install hands over to `dori update` of the installed bundle
+ * (dori/skills/dori-mode/scripts/src/update.ts), which updates the install (an npm install: `npm install -g` and that
+ * version's `toodo init` when npm has a newer version; an install.sh install: the newest release's install.sh) and then,
+ * newer or not, migrates Dori's config and upgrades its runners. Without Dori, an npm install installs the newest
+ * version of its npm channel globally and runs that version's `toodo init`; an install.sh install must run install.sh again.
  */
 export const update = async (d: Deps, argv: readonly string[]): Promise<number> => {
   const { values } = parseArgs({ args: [...argv], options: { force: { type: "boolean", default: false } }, strict: true });
   const install = installed(d);
-  const noService = install.manager === "process" ? ["--no-service"] : [];
-  if (npmPackageOf(d.exe) === undefined) {
-    if (!install.dori) throw new Error("Dori, whose dori update updates this install, is not set up; run install.sh again to update");
-    const cli = doriCli(install.lib);
+  if (install.dori) {
     const args = ["update", ...(channelOf(VERSION) === "dev" ? ["--dev"] : []), ...(values.force ? ["--force"] : [])];
     d.log(`toodo: dori ${args.join(" ")} (release ${install.lib})`);
-    return d.attach([install.dori.bun, cli, ...args], { PATH: install.dori.path, DORI_BUN: install.dori.bun });
+    return d.attach([install.dori.bun, doriCli(install.lib), ...args], { PATH: install.dori.path, DORI_BUN: install.dori.bun });
   }
+  if (npmPackageOf(d.exe) === undefined) throw new Error("Dori, whose dori update updates this install, is not set up; run install.sh again to update");
+  const noService = install.manager === "process" ? ["--no-service"] : [];
   const check = await checkUpdate(VERSION, d.env.TOODO_NPM_REGISTRY || undefined);
   if (check.latest === null) throw new Error(check.error ?? `npm has no ${check.channel} version of ${PACKAGE}`);
   if (!check.newer && !values.force) {
