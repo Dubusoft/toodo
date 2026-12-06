@@ -22,8 +22,6 @@ import {
 } from "@/lib/bindings";
 import { LocalizedError } from "@/lib/error-messages";
 import { randomId } from "@/lib/random-id";
-import type { ManualLaneStartNoLane } from "@/lib/api";
-import type { Messages } from "@/locales/en";
 import { ApiFailure } from "@/web/session";
 import { startManualLane } from "@/web/lane-terminal";
 import { unwrap } from "./command";
@@ -162,11 +160,6 @@ export function useTasks(wanted: readonly (TaskId | null | undefined)[] = []) {
  */
 const unansweredStarts = new Map<TaskId, string>();
 
-/** What the owner is told to fix when a manual start can open no lane at all (`ManualLaneStartNoLane`). */
-const NO_LANE: Record<ManualLaneStartNoLane["code"], (m: Messages) => string> = {
-  "no-supervisor": (m) => m.tasks.startNoSupervisor,
-};
-
 /** The mutation key of task `id`'s Starts (`useStartTask`), which its lane's view reads (`TaskWithLane`). */
 export const startTaskKey = (id: TaskId) => ["startTask", id] as const;
 
@@ -178,11 +171,12 @@ export type TaskStart = { task: Task; laneKey: string | null };
 
 /**
  * Starts planned task `id` from the web app: the server opens a lane for it whose agent waits for the owner, then puts
- * the task in progress in that lane (`startManualLane`). When no machine has room (`held`), the lane's start could not
- * be confirmed, or no lane can open at all (the server runs no supervisor, or the workspace names no repository or
- * machine), the task stays as it was and the start fails with that. A paused (started once, then paused or reopened)
- * manual task resumes the same way, reusing its still-open lane; only a paused task that carries an autopilot lane
- * (`resumeInPlace`) resumes directly, its lane picking the work up again. Every Start of the task carries
+ * the task in progress in that lane (`startManualLane`). When the server runs no supervisor, no agent can start, so the
+ * task only changes status: it goes in progress with no lane. When no machine has room (`held`), the lane's start could
+ * not be confirmed, or the workspace names no repository or machine, the task stays as it was and the start fails with
+ * that. A paused (started once, then paused or reopened) manual task resumes the same way, reusing its still-open lane;
+ * only a paused task that carries an autopilot lane (`resumeInPlace`) resumes directly, its lane picking the work up
+ * again. Every Start of the task carries
  * `startTaskKey(id)`, so the task's details can follow one started anywhere.
  */
 export function useStartTask(id: TaskId) {
@@ -197,14 +191,14 @@ export function useStartTask(id: TaskId) {
         // Only a request that got no answer at all (a network error) may have opened a lane.
         if (!(error instanceof TypeError)) {
           unansweredStarts.delete(id);
-          throw error instanceof ApiFailure && error.code !== null && Object.hasOwn(NO_LANE, error.code)
-            ? new LocalizedError(NO_LANE[error.code as ManualLaneStartNoLane["code"]])
-            : error;
+          if (error instanceof ApiFailure && error.code === "no-supervisor") return null;
+          throw error;
         }
         throw new LocalizedError((m) => m.app.connection.disconnected);
       });
+      if (reply === null) return { task: await unwrap(commands.startTask(id, null, null)), laneKey: null };
       if (reply.outcome === "unconfirmed") {
-        throw new LocalizedError((m) => m.tasks.startUnconfirmed(reply.laneKey, reply.detail));
+        throw new LocalizedError((m) => m.tasks.startUnconfirmed(reply.detail));
       }
       unansweredStarts.delete(id);
       if (reply.outcome === "held") throw new LocalizedError((m) => m.tasks.startHeld(reply.detail));
