@@ -1,6 +1,6 @@
 // `toodo remote`: remote access from a terminal on the server, for a machine whose web app is not reachable yet (a server
 // with no screen and no inbound port). It asks the running server's `/api/remote` on loopback (server/src/http/remote.ts)
-// with the web token of its data directory, as Settings > Machines & accounts > Remote access does.
+// with the web token of its data directory.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -9,8 +9,8 @@ import { WEB_TOKEN_FILE } from "../../server/src/home/data-files.ts";
 
 export const REMOTE_USAGE = `Usage: toodo remote connect [--link CODE] | status | disconnect | forget
 
-Turns remote access through toodo.dev on and off from a terminal on this machine, the same switch
-as Settings > Machines & accounts > Remote access in the web app. The server must be running.
+Turns remote access through toodo.dev on and off from a terminal on this machine. It stays on
+while the machine is signed in to toodo.dev. The server must be running.
 
   connect     sign this machine in to toodo.dev and turn remote access on: prints the approval
               link and code to open on any device, then waits until the relay is online (Ctrl-C

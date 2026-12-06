@@ -141,10 +141,10 @@ function PasteForm({ source, finding, onConnected, t }: { source: EnrollSource |
 
 /**
  * Add a computer: the name and the commands to paste on the new one, and nothing else. While this server keeps a relay
- * uplink (remote access on), the commands download toodo.dev's bootstrap, which reaches this server through the relay
+ * uplink (while it is signed in to toodo.dev), the commands download toodo.dev's bootstrap, which reaches this server through the relay
  * at its host id from any network. Without one they download from this server's own address: the page's, or, on its
  * loopback, the first private address the server found for itself (`useServerAddresses`); with neither there is no
- * command, only a note to turn remote access on.
+ * command, only a note to link this server to a toodo.dev account.
  */
 function AddMachine({ onConnected }: { onConnected: () => void }) {
   const t = useMessages().settings.machines;

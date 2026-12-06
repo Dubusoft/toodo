@@ -67,8 +67,8 @@ Commands:
   logs             print the journal of ${UNIT}; --follow keeps printing new lines,
                    --lines N starts N lines back (default 100)
   restart          restart ${UNIT} (the core and the supervisor)
-  remote           turn remote access through toodo.dev on or off from this terminal,
-                   as Settings > Machines & accounts > Remote access does: connect prints
+  remote           turn remote access through toodo.dev on or off from this terminal
+                   (it stays on while signed in to toodo.dev): connect prints
                    the approval link and code and waits until the relay is online; status,
                    disconnect, and forget (also signs the machine out); see toodo remote --help
   password         set the server password, which signs a new browser in from another

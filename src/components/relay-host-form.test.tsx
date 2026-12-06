@@ -141,7 +141,7 @@ describe("RelayHostForm", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle.compareDocumentPosition(screen.getByLabelText(LINK))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.getByText(t.relayHostLinked)).toBeInTheDocument();
-    expect(screen.getByText(t.relayHostWhere(en.settings.sections.devices, en.settings.remoteAccess.title))).toBeInTheDocument();
+    expect(screen.getByText(t.relayHostWhere)).toBeInTheDocument();
     expect(screen.getByLabelText(LINK)).toHaveAttribute("placeholder", t.relayHostPlaceholder);
     expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("data-variant", "secondary");
   });
@@ -533,7 +533,7 @@ describe("RelayHostForm", () => {
 
     expect(screen.getByLabelText(LINK)).toHaveAttribute("placeholder", t.relayHostPlaceholder);
     expect(screen.getByText(t.relayHostIntro)).toBeInTheDocument();
-    expect(screen.getByText(t.relayHostWhere(en.settings.sections.devices, en.settings.remoteAccess.title))).toBeInTheDocument();
+    expect(screen.getByText(t.relayHostWhere)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: t.relayHostToggle })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sign in with your toodo.dev account" })).toBeNull();
     expect(screen.queryByText(whole(t.accountHint))).toBeNull();

@@ -368,7 +368,7 @@ export function RelayHostForm() {
   const linkField = (
     <>
       <p className="text-sm text-muted-foreground">{signInInBrowser ? t.relayHostLinked : t.relayHostIntro}</p>
-      <p className="text-sm text-muted-foreground">{t.relayHostWhere(m.settings.sections.devices, m.settings.remoteAccess.title)}</p>
+      <p className="text-sm text-muted-foreground">{t.relayHostWhere}</p>
       <TextInput
         label={t.relayHost}
         placeholder={t.relayHostPlaceholder}

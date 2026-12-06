@@ -2,7 +2,7 @@
  * The `toodo-server` the app talks to. The app a server serves reaches that server with relative URLs. The app built
  * for the relay (`VITE_TOODO_RELAY` names the relay; the origins in `RELAY_APPS` serve it) reaches a host through an
  * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
- * (the pairing QR code, the link Settings shows while remote access is on, or the one a sign-in on toodo.dev opens),
+ * (the pairing QR code, the app link `toodo remote status` prints, or the one a sign-in on toodo.dev opens),
  * kept in local storage, and the app's local storage keys are that host's own. In a native shell the OS hands the app
  * such a link (`followOpenedLinks`). In demo mode (`enterDemo`) the app talks to the demo server instead, which holds
  * sample data in memory and needs no network (`src/web/demo/`).

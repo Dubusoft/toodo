@@ -115,8 +115,8 @@ On Windows, macOS, and Linux, an app that knows no host yet opens on **Sign in w
 toodo.dev account**, with a folded **Connect with a server link instead** toggle below it as the
 other way in. The toggle is closed by default; it opens the **Server link or host ID** field, which
 is only needed for a server that is not linked to the toodo.dev account, with where to get the
-value (on that server, Settings > Devices & sign-in > Remote access: copy the relay link or scan
-its QR code; the 26-character host ID works too). A toodo.dev
+value (on that server, `toodo remote status` prints the app link while the relay is online;
+the 26-character host ID works too). A toodo.dev
 account has one server, and the sign-in opens it directly. When the account's server is linked
 but not online (`toodo://open#error=machine&server=offline`), the app stays on the sign-in and
 says to check that Toodo runs there, or to disconnect it on toodo.dev first to use another

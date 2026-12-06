@@ -1,11 +1,11 @@
 /**
- * Remote access in Settings > Machines & accounts: `GET /api/remote` reads what the host's remote
- * access is doing (404 on a server without the host) and `POST /api/remote` turns it on or off.
+ * The host's relay connection to toodo.dev: `GET /api/remote` reads what it is doing (404 on a server without the
+ * host), for the account it is signed in as and the host id the relay reaches it at.
  */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { RemoteAccessView, RemoteOp } from "@/lib/remote-access";
+import { useQuery } from "@tanstack/react-query";
+import type { RemoteAccessView } from "@/lib/remote-access";
 import { serverFetch } from "@/web/connection";
-import { apiRequest, credentials, failureMessage } from "@/web/session";
+import { credentials, failureMessage } from "@/web/session";
 
 const REMOTE_PATH = "/api/remote";
 const remoteKey = ["remote-access"] as const;
@@ -32,16 +32,5 @@ export function useRemoteAccess(active: boolean) {
     },
     // The approval page opens in another tab, which hides this one: keep asking so the online address is shown on return.
     refetchIntervalInBackground: true,
-  });
-}
-
-export function useRemoteAccessChange() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (op: RemoteOp) =>
-      (await (
-        await apiRequest(REMOTE_PATH, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op }) })
-      ).json()) as RemoteAccessView,
-    onSuccess: (view) => { queryClient.setQueryData(remoteKey, view); },
   });
 }

@@ -194,10 +194,10 @@ against a server), and the event stream arrives event by event as on a direct co
 the host by command inside the session, as anywhere else (`server/src/http/sign-in.ts`), and keeps its device token in
 `app.toodo.dev`'s local storage under the host's id; the token never reaches the relay or the Worker.
 
-The app learns the host from its link, `#host=<hostId>`, and keeps it. While remote access is on, the host's
-Settings > Devices & sign-in > Remote access shows `https://app.toodo.dev/#host=<hostId>` and the QR code a phone
-scans opens it: the phone reaches the host from anywhere, the host id in the link is the one its identity check pins,
-and the phone signs in with the command its screen shows. A build without a host asks for the link and starts nothing
+The app learns the host from its link, `#host=<hostId>`, and keeps it. The relay stays on by itself while the host is
+signed in to toodo.dev, and signing in with that account on toodo.dev or in an app opens
+`https://app.toodo.dev/#host=<hostId>`: the device reaches the host from anywhere, the host id in the link is the one its identity check pins,
+and the device signs in with the command its screen shows. A build without a host asks for the link and starts nothing
 else. The Capacitor shell (`mobile/`, whose `build:web` sets `VITE_TOODO_RELAY`) bundles this build: a link the OS
 opens it with (`https://app.toodo.dev/#host=<hostId>` or `toodo://...#host=<hostId>`) reloads it with the link's hash,
 and going to the background closes its session, so the first request after it returns opens a new one. The Tauri
