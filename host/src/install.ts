@@ -13,7 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
-import { channelOf, checkUpdate, PACKAGE } from "../../server/src/commands/updates.ts";
+import { channelOf, checkNpm, PACKAGE } from "../../server/src/commands/updates.ts";
 import { configFromEnv, DEFAULT_PORT, type Listen, listensBeyondLoopback, PLAIN_HTTP_WARNING } from "../../server/src/http/config.ts";
 import { DATABASE_FILE } from "../../server/src/home/data-files.ts";
 import { localUrl } from "../../server/src/home/install-record.ts";
@@ -326,7 +326,7 @@ export const update = async (d: Deps, argv: readonly string[]): Promise<number> 
   }
   if (npmPackageOf(d.exe) === undefined) throw new Error("Dori, whose dori update updates this install, is not set up; run install.sh again to update");
   const noService = install.manager === "process" ? ["--no-service"] : [];
-  const check = await checkUpdate(VERSION, d.env.TOODO_NPM_REGISTRY || undefined);
+  const check = await checkNpm(VERSION, (argv) => d.run(argv));
   if (check.latest === null) throw new Error(check.error ?? `npm has no ${check.channel} version of ${PACKAGE}`);
   if (!check.newer && !values.force) {
     d.log(`Toodo ${VERSION} is the newest ${check.channel} version of ${PACKAGE}`);

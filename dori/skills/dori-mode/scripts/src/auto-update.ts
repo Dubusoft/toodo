@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { UpdateCheck } from "../../../../../src/lib/api.ts";
-import { channelOf, checkUpdate, PACKAGE } from "../../../../../server/src/commands/updates.ts";
+import { channelOf, checkNpm, checkUpdate, PACKAGE } from "../../../../../server/src/commands/updates.ts";
 import { isRecord } from "./guards.ts";
 import { readJsonState, replaceFileAtomic } from "./durable-write.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
@@ -10,12 +10,14 @@ import type { Ran, Runner } from "./run.ts";
 import type { EventMeta } from "./supervise-journal.ts";
 import { oneLine } from "./line-text.ts";
 import { toodoVersion } from "./runner/version.ts";
+import { npmPrefixOf } from "./update.ts";
 
 /**
  * The supervisor's automatic `dori update`. A checkout updates after the supervisor merges a PR of dori's own repo into
  * dev: the merge only records itself (noteDevMerge, a list in <stateDir>/auto-update.json, so merges in a row become one
- * run). A Toodo release install merges nothing into itself, so it asks npm instead: every RELEASE_CHECK_MS the sweep
- * compares the release's version with the newest one of its channel (dist-tag `dev` for a prerelease, else `latest`)
+ * run). A Toodo release install merges nothing into itself, so it asks GitHub's releases instead (an npm install asks
+ * npm, which it updates from): every RELEASE_CHECK_MS the sweep compares the release's version with the newest one of
+ * its channel (the `dev` channel for a prerelease, else `latest`)
  * and records a newer one as `@dubusoft/toodo@<version>`, once per version (`tried`), so a failed update waits for the
  * next version instead of failing every check. The supervisor's auto-update sweep (AutoUpdate.tick) starts the update
  * on its next pass, whatever lanes are open: nothing the update restarts stops a lane (the lanes run in hc, apart from
@@ -37,7 +39,7 @@ export const AUTO_UPDATE_LOG = "auto-update.log";
 export const AUTO_UPDATE_TASK = "\\toodo\\toodo-update";
 /** The script that task runs, in the state directory. */
 export const AUTO_UPDATE_SCRIPT = "auto-update.ps1";
-/** How often a release install asks npm for a newer version of its channel. */
+/** How often a release install asks GitHub's releases for a newer version of its channel. */
 export const RELEASE_CHECK_MS = 5 * 60_000;
 /**
  * The least time between two release updates the supervisor starts. Every update restarts the server, and the dev
@@ -120,14 +122,22 @@ const releaseVersionOf = (ref: string): string | undefined => (ref.startsWith(`$
 export type ReleaseUpdates = {
   /** The version the release runs (its bin/toodo --version), undefined when it prints none. */
   readonly installed: () => Promise<string | undefined>;
-  /** The newest version of the channel of `installed` on npm (server/src/commands/updates.ts checkUpdate). */
+  /**
+   * The newest version of the channel of `installed` on GitHub's releases (server/src/commands/updates.ts checkUpdate),
+   * or on npm for an npm install (checkNpm).
+   */
   readonly check: (installed: string) => Promise<UpdateCheck>;
 };
 
-/** The release updates of the bundle at `bundle`: its toodo's version against the npm registry's dist-tags. */
+/**
+ * The release updates of the bundle at `bundle`: its toodo's version against GitHub's releases or, when the bundle is
+ * an npm install (update.ts npmPrefixOf), against npm's dist-tag of its channel. `dori update` installs an npm install's
+ * version from npm, which publishes it only after its GitHub release, so a GitHub version npm lacks would be `tried`
+ * and skipped.
+ */
 export const releaseUpdates = (run: Runner, bundle: string): ReleaseUpdates => ({
   installed: () => toodoVersion(run, bundle),
-  check: (installed) => checkUpdate(installed),
+  check: async (installed) => ((await npmPrefixOf(run, installed)) === undefined ? checkUpdate(installed) : checkNpm(installed, run)),
 });
 
 export type AutoUpdateDeps = {
@@ -143,7 +153,7 @@ export type AutoUpdateDeps = {
   readonly log: (line: string) => void;
   /** The platform the unit runs on: `darwin` starts a launchd job, `win32` a scheduled task, anything else a systemd unit. */
   readonly platform: string;
-  /** Set for a Toodo release install, which checks npm instead of waiting for merges. */
+  /** Set for a Toodo release install, which checks GitHub's releases instead of waiting for merges. */
   readonly release?: ReleaseUpdates;
   /** Also told each `AUTO_UPDATE_FAILED` line the lead gets, for the owner's own channel. */
   readonly alert?: (line: string) => void;

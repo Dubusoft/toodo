@@ -19,7 +19,7 @@ export function makeCommands(invoke: Invoke) {
 	return {
 		appInfo: () => invoke<AppInfo>("app_info"),
 		/**
-		 *  Asks the npm registry (`TOODO_NPM_REGISTRY`, else the public one) for the newest
+		 *  Asks GitHub's releases (`TOODO_RELEASES_API`, else Dubusoft/toodo's) for the newest
 		 *  version on the channel of the running server.
 		 */
 		checkUpdate: () => invoke<UpdateCheck>("check_update"),
@@ -1479,13 +1479,13 @@ export type TasksChanged = {
 /**  Seconds since the Unix epoch (UTC). */
 export type Timestamp = number;
 
-/**  The version this server runs and the newest one on the npm channel it follows. */
+/**  The version this server runs and the newest one released on the channel it follows. */
 export type UpdateCheck = {
 	/**  The version this server runs. */
 	current: string,
-	/**  The npm dist-tag the version follows: `dev` for a prerelease, else `latest`. */
+	/**  The release channel the version follows: `dev` for a prerelease, else `latest`. */
 	channel: string,
-	/**  The version on the channel, when the registry told it. */
+	/**  The newest version on the channel, when GitHub's releases told it. */
 	latest: string | null,
 	/**  Whether `latest` is newer than `current`. */
 	newer: boolean,
