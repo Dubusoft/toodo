@@ -185,7 +185,9 @@ build (see [macOS Release](#macos-release)). The app checks at startup and again
 hours while it runs; when an update exists it shows a notification (once per version found)
 and relabels the tray item **Install update &lt;version&gt;**, but installs nothing. Choosing
 that item, or **Check for updates**, downloads and installs the update and
-restarts. One update operation runs at a time. Every outcome is logged with the `updater:`
+restarts. A deb or rpm install can't update itself (the updater only has the AppImage), so there
+the item reads **Download update &lt;version&gt;** and opens that version's GitHub release page
+instead. One update operation runs at a time. Every outcome is logged with the `updater:`
 prefix.
 
 Updates must be signed with the release's minisign key, which the owner holds. The

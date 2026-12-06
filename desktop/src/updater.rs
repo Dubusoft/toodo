@@ -6,8 +6,11 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use tauri::utils::config::BundleType;
+use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::tray;
@@ -31,6 +34,16 @@ enum Trigger {
     Scheduled,
     /// Installs the update and restarts: the person asked for it from the tray.
     Tray,
+}
+
+/// True for a .deb or .rpm install: the plugin can only update from the AppImage there and
+/// rejects the update, so these installs download the new package from the release page.
+fn installed_from_package() -> bool {
+    matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm))
+}
+
+fn release_page(version: &str) -> String {
+    format!("https://github.com/Dubusoft/toodo/releases/tag/v{version}")
 }
 
 /// Checks now, then again every `CHECK_INTERVAL` while the app runs.
@@ -114,9 +127,20 @@ async fn update(
         }
     };
 
+    let by_package = installed_from_package();
     if trigger == Trigger::Scheduled {
-        tray::set_update_label(app, &format!("Install update {}", update.version));
+        let action = if by_package { "Download" } else { "Install" };
+        tray::set_update_label(app, &format!("{action} update {}", update.version));
         *state.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(update);
+        return Ok(());
+    }
+
+    if by_package {
+        let url = release_page(&update.version);
+        log::info!("updater: opening {url} for {}", update.version);
+        if let Err(err) = app.opener().open_url(&url, None::<&str>) {
+            log::warn!("updater: could not open {url}: {err}");
+        }
         return Ok(());
     }
 
@@ -150,8 +174,16 @@ fn notify(app: &AppHandle, version: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::first_notice;
+    use super::{first_notice, release_page};
     use std::sync::Mutex;
+
+    #[test]
+    fn release_page_names_the_version_tag() {
+        assert_eq!(
+            release_page("2.0.1-dev.556"),
+            "https://github.com/Dubusoft/toodo/releases/tag/v2.0.1-dev.556"
+        );
+    }
 
     #[test]
     fn first_notice_is_true_once_per_version() {
