@@ -5,6 +5,10 @@ web app bundled into it, keeps running in the tray, and adds what a browser can'
 keychain, app updates, notifications, `toodo:` deep links, a single instance, and the commands
 that install and update a local Toodo server.
 
+The app gets no Web Push: its `tauri://` page cannot register a service worker. Notifications
+turned on in Settings > Notifications are local to the computer and show while the app runs
+(see [Notifications](server.md#notifications)).
+
 The window always loads the bundled `dist-web` built by `npm run build:shell`. It never loads a
 remote UI URL. That build sets `VITE_TOODO_RELAY=wss://relay.toodo.dev`, so the app reaches
 hosts through the relay (see [architecture.md](architecture.md#native-shells)).

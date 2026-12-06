@@ -5,6 +5,10 @@
  *
  * The mobile app registers its OS push token instead (`PUT /api/push/native`, see
  * `docs/push-gateway.md`), with the device key the server seals each notification to.
+ *
+ * The desktop app gets no pushes: its page, served from `tauri://`, cannot register a service
+ * worker. There notifications are local, kept in this computer's `localStorage` and shown by the
+ * page while the app runs (see `pageShows`).
  */
 import { en, type Messages } from "@/locales/en";
 import type { ChatChannelId, ChatThreadId, TaskId } from "@/lib/bindings";
@@ -66,6 +70,17 @@ function nativePush(): boolean {
   return platform.kind === "capacitor";
 }
 
+/** Whether this runtime is the desktop app, whose notifications are local to this computer. */
+function localNotifications(): boolean {
+  return platform.kind === "tauri";
+}
+
+/** Where the desktop app keeps this computer's notification settings; absent while notifications are off. */
+export const LOCAL_SETTINGS_KEY = "toodo-notification-settings";
+
+/** What notifications start with when turned on, as `DEFAULT_PUSH_SETTINGS` in `server/src/domain/push.ts`. */
+const defaultSettings: PushSettings = { important: true, messages: true, started: false, completion: true, finished: false };
+
 /**
  * Whether this browser can get pushes. iOS and iPadOS (16.4 or later) offer them only to web
  * apps added to the Home Screen, so there Toodo has to be installed first.
@@ -73,8 +88,8 @@ function nativePush(): boolean {
 export type PushSupport = "supported" | "needs-install" | "unsupported";
 
 export function pushSupport(): PushSupport {
-  // The app asks the OS for its token; the web view needs no service worker for it.
-  if (nativePush()) {
+  // The mobile app asks the OS for its token and the desktop app shows its notifications itself; neither needs a service worker.
+  if (nativePush() || localNotifications()) {
     return "supported";
   }
   if ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window) {
@@ -83,18 +98,89 @@ export function pushSupport(): PushSupport {
   return isAppleMobile() && !runsInstalled() ? "needs-install" : "unsupported";
 }
 
-/** The settings of this device's subscription, null while the server does not push to it. */
+/** This device's notification settings, null while notifications are off for it. */
 let pushed: PushSettings | null = null;
 
-/** Whether the server pushes alerts to this device. */
+/** Whether `pushed` reflects this device yet, rather than the start of the page. */
+let known = false;
+
+function remember(settings: PushSettings | null): void {
+  pushed = settings;
+  known = true;
+}
+
+/** Whether notifications are on for this device. */
 export function pushActive(): boolean {
   return pushed !== null;
 }
 
-/** Whether the server pushes the alerts of setting `kind` to this device (see
- * `server/src/push/alerts.ts`), so the page need not show them as well. */
-export function pushCovers(kind: keyof PushSettings): boolean {
-  return pushed?.[kind] === true;
+/**
+ * Whether the page shows an alert of setting `kind` (null for one the server never pushes, see
+ * `server/src/push/alerts.ts`) as a notification of its own. Nothing shows while notifications are
+ * off for this device. On the web and in the mobile app the server pushes the alerts of every
+ * setting and the service worker or the OS shows them, so the page shows only the others. The
+ * desktop app gets no pushes and shows each alert its settings allow. Call `knowPushState` first.
+ */
+export function pageShows(kind: keyof PushSettings | null): boolean {
+  if (pushed === null) {
+    return false;
+  }
+  if (localNotifications()) {
+    return kind === null || pushed[kind];
+  }
+  return kind === null;
+}
+
+/** The load of this device's notification state that is running, so alerts raised meanwhile wait for it. */
+let loading: Promise<void> | null = null;
+
+/**
+ * Loads whether notifications are on for this device once per page, unless the Notifications
+ * settings did already. Never rejects: a device whose state cannot be read counts as off, and the
+ * next call tries again.
+ */
+export function knowPushState(): Promise<void> {
+  if (known) {
+    return Promise.resolve();
+  }
+  if (pushSupport() !== "supported") {
+    remember(null);
+    return Promise.resolve();
+  }
+  loading ??= getPushState()
+    .then(
+      () => undefined,
+      (error: unknown) => console.warn("toodo: could not tell whether notifications are on for this device; showing none", error),
+    )
+    .finally(() => {
+      loading = null;
+    });
+  return loading;
+}
+
+function storedSettings(): PushSettings | null {
+  const text = localStorage.getItem(LOCAL_SETTINGS_KEY);
+  if (text === null) {
+    return null;
+  }
+  let value: unknown = null;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    // Reported below with the other unusable values.
+  }
+  if (isSettings(value)) {
+    return value;
+  }
+  console.warn("toodo: ignoring unreadable notification settings", text);
+  return null;
+}
+
+/** Keeps the desktop app's settings, which turns its notifications on. */
+function storeSettings(settings: PushSettings): DeviceSubscription {
+  localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(settings));
+  remember(settings);
+  return { settings, lastFailure: null };
 }
 
 export function decodeBase64Url(text: string): Uint8Array<ArrayBuffer> {
@@ -216,11 +302,21 @@ async function sendSubscription(subscription: PushSubscription, t: PushMessages)
  * device yet has no subscription the server could keep.
  */
 export async function getPushState(t: PushMessages = en.settings.pushPanel): Promise<PushState> {
+  if (localNotifications()) {
+    const settings = storedSettings();
+    remember(settings);
+    return {
+      publicKey: "",
+      device: true,
+      permission: notificationPermission(),
+      subscription: settings && { settings, lastFailure: null },
+    };
+  }
   const server = await answer("GET /api/push", await apiRequest("/api/push"), isServerPush, t);
   if (nativePush()) {
     // The app's registration is the device's subscription; the OS asks for permission after sign-in or when push is turned on.
     const subscription = server.device ? (server.native ?? null) : null;
-    pushed = subscription?.settings ?? null;
+    remember(subscription?.settings ?? null);
     return { publicKey: server.publicKey, device: server.device, permission: notificationPermission(), subscription };
   }
   const browser = await browserSubscription(decodeBase64Url(server.publicKey));
@@ -230,7 +326,7 @@ export async function getPushState(t: PushMessages = en.settings.pushPanel): Pro
       : browser.endpoint === server.subscription?.endpoint
         ? server.subscription
         : await sendSubscription(browser, t);
-  pushed = subscription?.settings ?? null;
+  remember(subscription?.settings ?? null);
   return { publicKey: server.publicKey, device: server.device, permission: Notification.permission, subscription };
 }
 
@@ -261,7 +357,7 @@ async function registerNative(
   const isRegistered = (value: unknown): value is ServerPush & { native: NativeSubscription } =>
     isServerPush(value) && isNative(value.native);
   const { native } = await answer("PUT /api/push/native", response, isRegistered, t);
-  pushed = native.settings;
+  remember(native.settings);
   return native;
 }
 
@@ -309,6 +405,9 @@ export async function enablePush(
   if ((await permission) !== "granted") {
     throw new Error(t.notAllowed);
   }
+  if (localNotifications()) {
+    return storeSettings(defaultSettings);
+  }
   if ((await registration()) === undefined) {
     throw new Error(t.needWorker);
   }
@@ -319,7 +418,7 @@ export async function enablePush(
     (await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
   try {
     const sent = await sendSubscription(subscription, t);
-    pushed = sent.settings;
+    remember(sent.settings);
     return sent;
   } catch (error) {
     // A subscription the server refused would be sent again, and refused, on every start.
@@ -359,18 +458,26 @@ async function promptIfUndecided(t: PushMessages): Promise<void> {
  * stops getting pushes even when the server cannot be told.
  */
 export async function disablePush(): Promise<void> {
+  if (localNotifications()) {
+    localStorage.removeItem(LOCAL_SETTINGS_KEY);
+    remember(null);
+    return;
+  }
   if (nativePush()) {
-    pushed = null;
+    remember(null);
     await apiRequest("/api/push/native", { method: "DELETE" });
     return;
   }
   const subscription = await (await registration())?.pushManager.getSubscription();
   await subscription?.unsubscribe();
-  pushed = null;
+  remember(null);
   await apiRequest("/api/push/subscription", { method: "DELETE" });
 }
 
 export async function saveSettings(settings: PushSettings, t: PushMessages = en.settings.pushPanel): Promise<DeviceSubscription> {
+  if (localNotifications()) {
+    return storeSettings(settings);
+  }
   const response = await apiRequest("/api/push/settings", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -378,11 +485,16 @@ export async function saveSettings(settings: PushSettings, t: PushMessages = en.
   });
   // The server answers with the device's subscription or its app registration, whichever it has.
   const saved = await answer<DeviceSubscription>("PUT /api/push/settings", response, nativePush() ? isNative : isSubscription, t);
-  pushed = saved.settings;
+  remember(saved.settings);
   return saved;
 }
 
-export async function sendTest(): Promise<void> {
+/** Sends this device a test notification; the desktop app shows it itself. */
+export async function sendTest(t: PushMessages = en.settings.pushPanel): Promise<void> {
+  if (localNotifications()) {
+    new Notification(t.testTitle, { body: t.testBody });
+    return;
+  }
   await apiRequest("/api/push/test", { method: "POST" });
 }
 

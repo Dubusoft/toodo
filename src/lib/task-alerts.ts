@@ -2,7 +2,7 @@ import { isPermissionGranted, requestPermission, sendNotification } from "@/web/
 import type { Task, TaskStatus } from "@/lib/bindings";
 import { currentMessages } from "@/lib/i18n";
 import type { Messages } from "@/locales/en";
-import type { PushSettings } from "@/web/push";
+import { knowPushState, pageShows, type PushSettings } from "@/web/push";
 
 /** `pushedAs`: the setting under which the server also pushes the change, if any. */
 export type TaskAlert = { title: string; body: string; pushedAs: keyof PushSettings | null };
@@ -61,16 +61,25 @@ export function taskStatusAlerts(
   });
 }
 
-/** Shows the alerts as browser notifications, asking for permission if needed. */
+/**
+ * Shows the alerts this device shows from the page (see `pageShows`) as browser notifications,
+ * asking for permission only when there is one to show, so a device with notifications off is
+ * never asked.
+ */
 export async function notify(alerts: readonly TaskAlert[]): Promise<void> {
   if (alerts.length === 0) {
+    return;
+  }
+  await knowPushState();
+  const shown = alerts.filter((alert) => pageShows(alert.pushedAs));
+  if (shown.length === 0) {
     return;
   }
   const granted = (await isPermissionGranted()) || (await requestPermission()) === "granted";
   if (!granted) {
     return;
   }
-  for (const alert of alerts) {
+  for (const alert of shown) {
     sendNotification(alert);
   }
 }

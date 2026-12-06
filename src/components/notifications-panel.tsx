@@ -5,6 +5,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Button } from "@/components/button";
 import { serverText } from "@/lib/server-text";
 import { formatFull, formatWhen } from "@/lib/timeline";
+import { platform } from "@/platform";
 import {
   askPermission,
   disablePush,
@@ -66,7 +67,7 @@ function PushControls({ state }: { state: PushState }) {
   const disable = useMutation({ mutationFn: disablePush, onSuccess: () => show(null), onError: recheck });
   const save = useMutation({ mutationFn: (settings: PushSettings) => saveSettings(settings, t), onSuccess: show });
   // A test notification records its outcome as the device's last delivery failure or clears it.
-  const test = useMutation({ mutationFn: sendTest, onSettled: recheck });
+  const test = useMutation({ mutationFn: () => sendTest(t), onSettled: recheck });
   // Only the outcome of the latest action shows.
   const latest = [enable, disable, save, test].reduce((last, mutation) =>
     mutation.submittedAt > last.submittedAt ? mutation : last,
@@ -200,7 +201,7 @@ export function NotificationsPanel() {
   return (
     <section aria-label={m.settings.sections.notifications} className="break-words-keep flex flex-col gap-2 text-sm">
       <p className="text-muted-foreground">
-        {support === "supported" ? t.supported : t.unavailable[support]}
+        {support !== "supported" ? t.unavailable[support] : platform.kind === "tauri" ? t.supportedDesktop : t.supported}
       </p>
       {state.isLoading && <p className="text-muted-foreground">{t.checking}</p>}
       {state.error && (

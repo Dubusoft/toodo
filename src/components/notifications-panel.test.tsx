@@ -4,6 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
 
+const runtime = vi.hoisted(() => ({ kind: "web" }));
+
+vi.mock("@/platform", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/platform")>()),
+  platform: runtime,
+}));
+
 vi.mock("@/web/push", async (importOriginal) => ({
   // The real one, so the click still asks the browser for permission.
   askPermission: (await importOriginal<typeof import("@/web/push")>()).askPermission,
@@ -32,6 +39,25 @@ describe("NotificationsPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(pushSupport).mockReturnValue("supported");
+    runtime.kind = "web";
+  });
+
+  it("promises notifications while Toodo is closed only where the server pushes them", async () => {
+    vi.mocked(getPushState).mockResolvedValue(off);
+    renderPanel();
+
+    expect(screen.getByText("Alerts reach this device even while Toodo is closed.")).toBeInTheDocument();
+    await screen.findByRole("button", { name: "Enable notifications on this device" });
+  });
+
+  it("tells the desktop app that alerts show while it runs", async () => {
+    runtime.kind = "tauri";
+    vi.mocked(getPushState).mockResolvedValue({ ...off, publicKey: "" });
+    renderPanel();
+
+    expect(screen.getByText("Alerts show on this computer while the Toodo app is running.")).toBeInTheDocument();
+    expect(screen.queryByText(/even while Toodo is closed/)).not.toBeInTheDocument();
+    await screen.findByRole("button", { name: "Enable notifications on this device" });
   });
 
   afterEach(() => {

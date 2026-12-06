@@ -559,7 +559,9 @@ never fetched from a remote address. `npm run build:shell` builds it into `dist-
 relative asset URLs (`tauri://` and `capacitor://` origins have no server root). `src/platform/`
 detects the runtime (`window.__TAURI_INTERNALS__`, then `window.Capacitor.isNativePlatform()`,
 else web) and reaches the shell through those injected globals. Only the web registers the
-service worker and the install offer. The page's origin is the bundle, not a Toodo server, so
+service worker and the install offer. The desktop app's `tauri://` page cannot register a service
+worker, so it gets no Web Push: its notifications are local to the computer, their settings kept in
+`localStorage`, and the page shows them while the app runs (`src/web/push.ts`). The page's origin is the bundle, not a Toodo server, so
 the shell must build with `VITE_TOODO_RELAY` or otherwise provide the server
 (`src/web/server.ts`); `src/platform/server-compat.ts` checks the server's version. The
 desktop shell lives in `desktop/`; see [desktop.md](desktop.md).
