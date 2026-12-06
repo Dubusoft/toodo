@@ -9,6 +9,9 @@
 /** The service that issues remote access, unless `TOODO_REMOTE_SERVICE` names another. */
 export const DEFAULT_REMOTE_SERVICE = "https://toodo.dev";
 
+/** The account page on toodo.dev, where a signed-in account is managed in a browser. */
+export const ACCOUNT_URL = `${DEFAULT_REMOTE_SERVICE}/account/`;
+
 /** The page where a signed-in account deletes itself (its `#delete` section). Deleting happens on toodo.dev, in a browser,
  * so the apps only link to it. */
 export const ACCOUNT_DELETE_URL = `${DEFAULT_REMOTE_SERVICE}/account/#delete`;

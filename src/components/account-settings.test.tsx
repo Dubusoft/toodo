@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountSettings } from "@/components/account-settings";
 import { I18nProvider } from "@/lib/i18n";
-import { ACCOUNT_DELETE_URL, ACCOUNT_SERVER_URL } from "@/lib/remote-access";
+import { ACCOUNT_DELETE_URL, ACCOUNT_SERVER_URL, ACCOUNT_URL } from "@/lib/remote-access";
 import { openUrl } from "@/web/opener";
 import { useRemoteAccess } from "@/web/remote-access";
 import { leaveServer } from "@/web/server";
@@ -32,33 +32,69 @@ describe("AccountSettings", () => {
     vi.mocked(leaveServer).mockReset();
   });
 
-  it("hands the server's disconnect to toodo.dev after a confirmation that keeps its data, then leaves the server here", async () => {
+  function openAdvanced() {
+    fireEvent.click(screen.getByText("Advanced"));
+  }
+
+
+  it("opens the account page on toodo.dev from the manage button and keeps the risky actions collapsed", async () => {
+    vi.mocked(openUrl).mockResolvedValue();
+    renderPanel();
+
+    expect(screen.getByText("Advanced").closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(screen.getByRole("button", { name: "Manage account on toodo.dev" }));
+
+    await waitFor(() => expect(openUrl).toHaveBeenCalledWith(ACCOUNT_URL));
+    expect(ACCOUNT_URL).toBe("https://toodo.dev/account/");
+  });
+
+  it("says why the account page did not open", async () => {
+    vi.mocked(openUrl).mockRejectedValue(new Error("No browser to open."));
+    renderPanel();
+
+    fireEvent.click(screen.getByRole("button", { name: "Manage account on toodo.dev" }));
+
+    expect(await screen.findByText("No browser to open.")).toBeInTheDocument();
+  });
+
+  it("opens the server's disconnect page after a confirmation without leaving the server until the owner says it is done", async () => {
     vi.mocked(openUrl).mockResolvedValue();
     const reload = vi.fn();
     vi.stubGlobal("location", { ...location, reload });
     renderPanel();
 
+    openAdvanced();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect server" }));
     const confirm = screen.getByRole("alertdialog", { name: "Disconnect this server?" });
+    expect(confirm).toHaveTextContent("this app returns to its first screen");
     expect(confirm).toHaveTextContent("The server's tasks and data stay on that machine");
     expect(openUrl).not.toHaveBeenCalled();
     fireEvent.click(within(confirm).getByRole("button", { name: "Open toodo.dev" }));
 
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    const note = (await screen.findByText("Finish disconnecting the server on toodo.dev. When it is done, return this app to its first screen.")).closest('[role="status"]');
+    expect(note).not.toBeNull();
     expect(openUrl).toHaveBeenCalledWith(ACCOUNT_SERVER_URL);
     expect(ACCOUNT_SERVER_URL).toBe("https://toodo.dev/account/#server");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(leaveServer).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "I disconnected it - go to first screen" }));
     expect(leaveServer).toHaveBeenCalledOnce();
+    expect(reload).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 
-  it("keeps the server when toodo.dev could not be opened to disconnect it", async () => {
+  it("keeps the server and shows no finish button when toodo.dev could not be opened to disconnect it", async () => {
     vi.mocked(openUrl).mockRejectedValue(new Error("No browser to open."));
     renderPanel();
 
+    openAdvanced();
     fireEvent.click(screen.getByRole("button", { name: "Disconnect server" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Open toodo.dev" }));
 
     expect(await screen.findByText("No browser to open.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "I disconnected it - go to first screen" })).toBeNull();
     expect(leaveServer).not.toHaveBeenCalled();
   });
 
@@ -67,6 +103,7 @@ describe("AccountSettings", () => {
     renderPanel();
 
     expect(screen.getByText("Signed in as dubu.")).toBeInTheDocument();
+    openAdvanced();
     fireEvent.click(screen.getByRole("button", { name: "Delete toodo.dev account" }));
     const confirm = screen.getByRole("alertdialog", { name: "Delete your toodo.dev account?" });
     expect(openUrl).not.toHaveBeenCalled();
@@ -81,6 +118,7 @@ describe("AccountSettings", () => {
     vi.mocked(openUrl).mockRejectedValue(new Error("No browser to open."));
     renderPanel();
 
+    openAdvanced();
     fireEvent.click(screen.getByRole("button", { name: "Delete toodo.dev account" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Open toodo.dev" }));
 
