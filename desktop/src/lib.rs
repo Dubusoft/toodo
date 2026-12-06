@@ -43,7 +43,7 @@ pub fn run() {
             let app = app.handle();
             setup_deep_links(app)?;
             tray::build(app)?;
-            updater::check_on_startup(app.clone());
+            updater::check_on_schedule(app.clone());
             server::ensure_on_startup(app.clone());
             Ok(())
         })
