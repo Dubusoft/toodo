@@ -27,7 +27,12 @@ vi.mock("@/platform", async (actual) => {
   };
 });
 
-vi.mock("@/web/devices", () => ({ listDevices: vi.fn(), revokeDevice: vi.fn(), signOutOfAccount: vi.fn() }));
+vi.mock("@/web/devices", () => ({
+  listDevices: vi.fn(),
+  revokeDevice: vi.fn(),
+  signOutOfAccount: vi.fn(),
+  accountSignInInBrowser: () => relay.kind !== "web",
+}));
 vi.mock("@/web/server", async (actual) => ({
   ...(await actual<typeof import("@/web/server")>()),
   get relayHost() {
@@ -233,17 +238,62 @@ describe("AccountMenu", () => {
     expect(within(menu).queryByRole("menuitem", { name: "Delete toodo.dev account" })).toBeNull();
   });
 
-  it("stays signed in and says why when toodo.dev cannot end the account session", async () => {
+  it("in the desktop shell, revokes the device without calling the toodo.dev account logout", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
-    vi.mocked(signOutOfAccount).mockRejectedValue(new Error("The service could not complete the request. Try again."));
+    relay.kind = "tauri";
+    vi.mocked(revokeDevice).mockResolvedValue({ ...laptop, revokedAt: 1_791_972_000 });
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
 
-    expect(await screen.findByText("The service could not complete the request. Try again.")).toBeInTheDocument();
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
+    expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
+    expect(signOutOfAccount).not.toHaveBeenCalled();
+  });
+
+  it("still revokes the device and forgets the token when toodo.dev cannot end the account session", async () => {
+    relay.host = "abcdefghijklmnopqrstuvwxya";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(signOutOfAccount).mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.mocked(revokeDevice).mockResolvedValue({ ...laptop, revokedAt: 1_791_972_000 });
+    renderMenu();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
+
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
+    expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
+    expect(warn).toHaveBeenCalledWith("toodo: ending the toodo.dev account session failed", expect.any(TypeError));
+    warn.mockRestore();
+  });
+
+  it("forgets the token even when revoking the device fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(revokeDevice).mockRejectedValue(new Error("offline"));
+    renderMenu();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
+
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
+    expect(warn).toHaveBeenCalledWith("toodo: revoking this browser's device failed", expect.any(Error));
+    warn.mockRestore();
+  });
+
+  it("forgets the token even when listing the devices fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    renderMenu();
+    fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
+    vi.mocked(listDevices).mockRejectedValue(new Error("offline"));
+    fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
+
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
     expect(revokeDevice).not.toHaveBeenCalled();
-    expect(forgetToken).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });
