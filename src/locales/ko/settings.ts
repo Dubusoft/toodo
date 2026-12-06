@@ -382,6 +382,8 @@ export const settings: Partial<Messages["settings"]> = {
     signedIn: (count: number) => `${count}대 로그인 중`,
     browser: "브라우저",
     browserOn: (browser: string, system: string) => `${system}의 ${browser}`,
+    app: "Toodo 앱",
+    appOn: (system: string) => `${system}의 Toodo 앱`,
     signInOther: "휴대폰이나 다른 브라우저에 로그인하려면 그곳에서 Toodo를 열고, 표시되는 명령어를 서버 컴퓨터에서 실행하세요.",
   },
   remoteAccess: {
