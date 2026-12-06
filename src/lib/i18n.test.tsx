@@ -10,13 +10,20 @@ describe("currentMessages", () => {
     vi.restoreAllMocks();
   });
 
-  it("starts in English for a browser that has shown no language, whatever its own language is", () => {
+  it("starts in Korean for a Korean browser that has shown no language", () => {
     vi.spyOn(navigator, "language", "get").mockReturnValue("ko-KR");
+    localStorage.removeItem("toodo-locale");
+    expect(currentMessages().settings.title).toBe(ko.settings?.title);
+  });
+
+  it.each(["en-US", "fr-FR"])("starts in English for a %s browser that has shown no language", (language) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(language);
     localStorage.removeItem("toodo-locale");
     expect(currentMessages()).toBe(en);
   });
 
-  it("keeps the language this browser last showed", () => {
+  it("keeps the language this browser last showed, whatever its own language is", () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("en-US");
     localStorage.setItem("toodo-locale", "ko");
     expect(currentMessages().settings.title).toBe(ko.settings?.title);
   });
