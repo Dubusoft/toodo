@@ -2,14 +2,11 @@ import { en, type Messages } from "@/locales/en";
 import { useMessages } from "@/lib/i18n";
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
-import { Selector } from "@astryxdesign/core/Selector";
+import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
 import type { CheckKind, Criterion, CriterionId, CriterionInput, TaskId } from "@/lib/bindings";
 
-
-/** The kinds a criterion can have, in the order the editor offers them. */
-const criterionKinds: CheckKind[] = ["manual", "url"];
 
 /** Kinds checked against a target their author gives: the URL to fetch. */
 export function takesTarget(kind: CheckKind): boolean {
@@ -53,9 +50,9 @@ export function targetProblem(draft: CriterionDraft, m: Messages = en): string |
 }
 
 /**
- * The completion criteria of a new or an edited task: one row per criterion with what has
- * to hold, how it is checked, and the URL a check fetches. In the edit form
- * of a task, `taskId` ends the labels with ` of #id`.
+ * The completion criteria of a new or an edited task: a checklist with one row per criterion
+ * holding what has to hold. "Add automatic check" adds a row that also takes a web address
+ * Toodo checks by itself. In the edit form of a task, `taskId` ends the labels with ` of #id`.
  */
 export function CriteriaEditor({
   criteria,
@@ -72,8 +69,8 @@ export function CriteriaEditor({
   const update = (key: number, change: Partial<CriterionDraft>) =>
     onChange(criteria.map((draft) => (draft.key === key ? { ...draft, ...change } : draft)));
 
-  function add() {
-    const draft = criterionDraft();
+  function add(kind: CheckKind = "manual") {
+    const draft = { ...criterionDraft(), kind };
     setAddedKey(draft.key);
     onChange([...criteria, draft]);
   }
@@ -86,7 +83,7 @@ export function CriteriaEditor({
             const n = index + 1;
             const problem = targetProblem(draft, m);
             return (
-              // Below md each criterion is a block: its text on the first line, kind and remove on the next.
+              // Below md each criterion is a block: its text on the first line, web address label and field on the next, and remove beside the text.
               <li
                 key={draft.key}
                 className="flex items-start gap-1 max-md:grid max-md:grid-cols-[1rem_1fr_auto] max-md:items-center max-md:gap-2 max-md:rounded-lg max-md:border max-md:p-2"
@@ -98,7 +95,7 @@ export function CriteriaEditor({
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:contents">
                   <TextInput
                     size="sm"
-                    containerClassName="flex-1 basis-48 max-md:col-span-2"
+                    containerClassName="flex-1 basis-48"
                     label={m.details.criteria.text(n, taskId)}
                     isLabelHidden
                     placeholder={m.details.criteria.textPlaceholder}
@@ -106,16 +103,12 @@ export function CriteriaEditor({
                     onChange={(text) => update(draft.key, { text })}
                     hasAutoFocus={draft.key === addedKey}
                   />
-                  <span className="max-md:col-start-2 max-md:row-start-2" title={m.details.criteria.kindHint}>
-                    <Selector
-                      size="sm"
-                      label={m.details.criteria.kind(n, taskId)}
-                      isLabelHidden
-                      value={draft.kind}
-                      options={criterionKinds.map((kind) => ({ value: kind, label: m.details.criterionKind[kind] }))}
-                      onChange={(kind) => update(draft.key, { kind: kind as CheckKind })}
+                  {takesTarget(draft.kind) && (
+                    <Badge
+                      className="shrink-0 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:justify-self-start"
+                      label={m.details.criterionKind[draft.kind]}
                     />
-                  </span>
+                  )}
                   {takesTarget(draft.kind) && (
                     <span
                       className="flex-1 basis-40 max-md:col-span-2 max-md:col-start-2 max-md:row-start-3"
@@ -142,7 +135,7 @@ export function CriteriaEditor({
                   label={m.details.criteria.remove(n, taskId)}
                   tooltip={m.details.criteria.removeTooltip}
                   icon={<X />}
-                  className="max-md:col-start-3 max-md:row-start-2"
+                  className="max-md:col-start-3 max-md:row-start-1"
                   onClick={() => onChange(criteria.filter((other) => other.key !== draft.key))}
                 />
               </li>
@@ -150,16 +143,26 @@ export function CriteriaEditor({
           })}
         </ol>
       )}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="self-start"
-        label={m.details.criteria.add}
-        icon={<Plus />}
-        aria-label={taskId === undefined ? undefined : m.details.criteria.addTo(taskId)}
-        onClick={add}
-      />
+      <div className="flex flex-wrap gap-1">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          label={m.details.criteria.add}
+          icon={<Plus />}
+          aria-label={taskId === undefined ? undefined : m.details.criteria.addTo(taskId)}
+          onClick={() => add()}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="text-muted-foreground"
+          label={m.details.criteria.addAutoCheck}
+          aria-label={taskId === undefined ? undefined : m.details.criteria.addAutoCheckTo(taskId)}
+          onClick={() => add("url")}
+        />
+      </div>
     </div>
   );
 }

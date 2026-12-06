@@ -37,8 +37,6 @@ const app: Workspace = {
   archivedAt: null,
 };
 
-const kinds = ["Manual", "URL responds"];
-
 function ok<T>(data: T) {
   return { status: "ok" as const, data };
 }
@@ -131,16 +129,6 @@ function renderTasks(workspace: Workspace, tasks: Task[]) {
       <Page />
     </QueryClientProvider>,
   );
-}
-
-/** The labels of the options of a criterion kind picker, an Astryx Selector opened to read them. */
-function kindOptions(combobox: HTMLElement) {
-  fireEvent.click(combobox);
-  const names = within(document.getElementById(combobox.getAttribute("aria-controls")!)!)
-    .getAllByRole("option")
-    .map((option) => option.textContent);
-  fireEvent.click(combobox);
-  return names;
 }
 
 beforeAll(() => {
@@ -271,7 +259,7 @@ describe("TaskList of a workspace", () => {
     await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith({ ...bare, repository: "acme/app" }));
   });
 
-  it("offers a new task only manual and URL criteria", async () => {
+  it("offers a new task a plain checklist with an automatic check on the side", async () => {
     mocked.createTask.mockResolvedValue(ok(task(9, app, "Write docs")));
     renderTasks(app, []);
 
@@ -281,7 +269,8 @@ describe("TaskList of a workspace", () => {
     expect(within(form).queryByRole("checkbox", { name: "Done when merged" })).not.toBeInTheDocument();
     expect(within(form).queryByLabelText("Issue number")).not.toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Add criterion" }));
-    expect(kindOptions(within(form).getByRole("combobox", { name: "Criterion 1 kind" }))).toEqual(kinds);
+    expect(within(form).queryByRole("combobox", { name: /^Criterion 1 kind/ })).not.toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Add automatic check" })).toBeInTheDocument();
     fireEvent.change(within(form).getByLabelText("Criterion 1 text"), { target: { value: "Docs reviewed" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add task" }));
 
@@ -295,7 +284,7 @@ describe("TaskList of a workspace", () => {
     );
   });
 
-  it("offers an edited task only manual and URL criteria", async () => {
+  it("offers an edited task a plain checklist with an automatic check on the side", async () => {
     renderTasks(app, [task(5, app, "Write docs")]);
 
     await openMenu(5);
@@ -303,7 +292,8 @@ describe("TaskList of a workspace", () => {
     const form = await screen.findByRole("form", { name: "Edit task #5" });
     expect(within(form).queryByRole("checkbox", { name: "Done when merged, #5" })).not.toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Add criterion to #5" }));
-    expect(kindOptions(within(form).getByRole("combobox", { name: "Criterion 1 kind of #5" }))).toEqual(kinds);
+    expect(within(form).queryByRole("combobox", { name: /^Criterion 1 kind/ })).not.toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Add automatic check to #5" })).toBeInTheDocument();
   });
 
   it("shows a started task's lifecycle actions and its references, without execution details", async () => {

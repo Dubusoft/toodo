@@ -103,13 +103,12 @@ describe("App: creating and editing tasks", () => {
     const add = within(form).getByRole("button", { name: "Add criterion" });
     fireEvent.click(add);
     fireEvent.change(within(form).getByLabelText("Criterion 1 text"), { target: { value: " Docs reviewed " } });
-    fireEvent.click(add);
+    expect(within(form).queryByLabelText("Criterion 1 web address")).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: "Add automatic check" }));
     fireEvent.change(within(form).getByLabelText("Criterion 2 text"), { target: { value: "Tests pass" } });
-    expect(within(form).queryByLabelText("Criterion 2 target")).not.toBeInTheDocument();
-    chooseOption(within(form).getByRole("combobox", { name: "Criterion 2 kind" }), "URL responds");
     // A URL criterion cannot be added without an http(s) URL.
     expect(isDisabled(within(form).getByRole("button", { name: "Add task" }))).toBe(true);
-    fireEvent.change(within(form).getByLabelText("Criterion 2 target"), { target: { value: "https://example.com/health" } });
+    fireEvent.change(within(form).getByLabelText("Criterion 2 web address"), { target: { value: "https://example.com/health" } });
     // A row left blank is not sent.
     fireEvent.click(add);
     fireEvent.click(within(form).getByRole("button", { name: "Add task" }));
@@ -304,10 +303,9 @@ describe("App: creating and editing tasks", () => {
     fireEvent.change(within(form).getByLabelText("Criterion 2 text of #1"), {
       target: { value: "Docs and changelog reviewed" },
     });
-    fireEvent.click(within(form).getByRole("button", { name: "Add criterion to #1" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Add automatic check to #1" }));
     fireEvent.change(within(form).getByLabelText("Criterion 3 text of #1"), { target: { value: "Search answers" } });
-    chooseOption(within(form).getByRole("combobox", { name: "Criterion 3 kind of #1" }), "URL responds");
-    fireEvent.change(within(form).getByLabelText("Criterion 3 target of #1"), {
+    fireEvent.change(within(form).getByLabelText("Criterion 3 web address of #1"), {
       target: { value: "https://example.com/search" },
     });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
