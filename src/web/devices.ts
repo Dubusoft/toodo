@@ -6,6 +6,7 @@
 import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
 import { en, type Messages } from "@/locales/en";
 import { platform } from "@/platform";
+import type { PlatformKind } from "@/platform/types";
 import { activeServer } from "@/web/server";
 import { apiRequest, failureMessage } from "@/web/session";
 
@@ -194,16 +195,12 @@ export async function revokeDevice(id: number): Promise<Device> {
   return (await response.json()) as Device;
 }
 
-/** A name for this browser to start from, e.g. "Chrome on Android". */
-export function guessDeviceLabel(userAgent: string, m: Messages = en): string {
+/**
+ * A name for this device to start from: "Chrome on Android" for a browser, or "Toodo app on Windows" in the desktop or mobile
+ * app (`kind` "tauri" or "capacitor"), whose WebView user agent says nothing reliable about the browser.
+ */
+export function guessDeviceLabel(userAgent: string, m: Messages = en, kind: PlatformKind = platform.kind): string {
   const t = m.settings.devicesPanel;
-  const browser =
-    [
-      ["Edg/", "Edge"],
-      ["Firefox/", "Firefox"],
-      ["Chrome/", "Chrome"],
-      ["Safari/", "Safari"],
-    ].find(([marker]) => userAgent.includes(marker))?.[1] ?? t.browser;
   const system = [
     ["Android", "Android"],
     ["iPhone", "iOS"],
@@ -212,5 +209,13 @@ export function guessDeviceLabel(userAgent: string, m: Messages = en): string {
     ["Mac OS", "macOS"],
     ["Linux", "Linux"],
   ].find(([marker]) => userAgent.includes(marker))?.[1];
+  if (kind !== "web") return system ? t.appOn(system) : t.app;
+  const browser =
+    [
+      ["Edg/", "Edge"],
+      ["Firefox/", "Firefox"],
+      ["Chrome/", "Chrome"],
+      ["Safari/", "Safari"],
+    ].find(([marker]) => userAgent.includes(marker))?.[1] ?? t.browser;
   return system ? t.browserOn(browser, system) : browser;
 }

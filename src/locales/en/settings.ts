@@ -384,6 +384,8 @@ export const settings = {
     signedIn: (count: number) => `${count} signed in`,
     browser: "Browser",
     browserOn: (browser: string, system: string) => `${browser} on ${system}`,
+    app: "Toodo app",
+    appOn: (system: string) => `Toodo app on ${system}`,
     signInOther: "To sign in a phone or another browser, open Toodo there and run the command it shows on the server's machine.",
     passwordOn: "Password sign-in is on: a browser that opens this server directly over HTTPS or from a private network (a LAN or VPN address) can also sign in with the server password. {command} on the server's machine turns it off.",
     passwordOff: "To let a browser away from the server's machine sign in with a password instead, run {command} there. The password is asked for only over HTTPS or from a private network.",

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServerAccess } from "@/components/server-access";
 import { overPlainHttp } from "@/components/server-access-shared";
+import { en } from "@/locales/en";
 import { reachability, retryNow } from "@/web/connection";
 import { accountSignInUrl, guessDeviceLabel } from "@/web/devices";
 import { getToken } from "@/web/session";
@@ -471,6 +472,18 @@ describe("guessDeviceLabel", () => {
     expect(guessDeviceLabel(iphone)).toBe("Safari on iOS");
     expect(guessDeviceLabel(edge)).toBe("Edge on Windows");
     expect(guessDeviceLabel("curl/8.5")).toBe("Browser");
+  });
+
+  it("names the app, not a browser, inside the desktop and mobile shells", () => {
+    const webview2 =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36 Edg/129.0";
+    const wkwebview = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+    const androidWebview =
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/129.0 Mobile Safari/537.36";
+    expect(guessDeviceLabel(webview2, en, "tauri")).toBe("Toodo app on Windows");
+    expect(guessDeviceLabel(wkwebview, en, "tauri")).toBe("Toodo app on macOS");
+    expect(guessDeviceLabel(androidWebview, en, "capacitor")).toBe("Toodo app on Android");
+    expect(guessDeviceLabel("unknown", en, "tauri")).toBe("Toodo app");
   });
 });
 
