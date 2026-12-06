@@ -266,33 +266,41 @@ describe("a release install", () => {
   /**
    * A bundle whose toodo is `installed`; curl answers `latest` with the release page of `newest` and fetches install.sh.
    * npm's global prefix is <dir>/npm, holding @dubusoft/toodo `npmPackage` when set; its dist-tags have `newest`.
+   * On `platform` win32 the package sits in <prefix>/node_modules (`npmLayout` "posix" keeps it in lib/node_modules
+   * instead), the bin is <prefix>/toodo.cmd, and the release script is install.ps1 run by powershell.exe.
    */
-  const releaseUpdate = (installed: string, newest: string, branch: "main" | "dev" = "main", npmPackage?: string) => {
+  const releaseUpdate = (
+    installed: string, newest: string, branch: "main" | "dev" = "main", npmPackage?: string,
+    platform?: string, npmLayout: "posix" | "win32" = platform === "win32" ? "win32" : "posix",
+  ) => {
+    const win = platform === "win32";
     const bundle = join(dir, "bundle");
     mkdirSync(join(bundle, "bin"), { recursive: true });
     writeFileSync(join(bundle, "bin", "toodo"), `#!/bin/sh\necho toodo ${installed}\n`, { mode: 0o755 });
     const prefix = join(dir, "npm");
     if (npmPackage !== undefined) {
-      mkdirSync(join(prefix, "lib", "node_modules", "@dubusoft", "toodo"), { recursive: true });
-      writeFileSync(join(prefix, "lib", "node_modules", "@dubusoft", "toodo", "package.json"), JSON.stringify({ name: "@dubusoft/toodo", version: npmPackage }));
+      const modules = npmLayout === "win32" ? join(prefix, "node_modules") : join(prefix, "lib", "node_modules");
+      mkdirSync(join(modules, "@dubusoft", "toodo"), { recursive: true });
+      writeFileSync(join(modules, "@dubusoft", "toodo", "package.json"), JSON.stringify({ name: "@dubusoft/toodo", version: npmPackage }));
     }
+    const npmBin = win ? join(prefix, "toodo.cmd") : join(prefix, "bin", "toodo");
     const recording: Runner = async (argv, opts) => {
-      if (argv[0] === "npm" || argv[0] === join(prefix, "bin", "toodo")) {
+      if (win && argv[0] === join(bundle, "bin", "toodo.exe")) return { code: 0, out: `toodo ${installed}\n`, err: "" };
+      if (argv[0] === "npm" || argv[0] === npmBin) {
         calls.push(argv.join(" "));
         if (argv[1] === "prefix") return { code: 0, out: `${prefix}\n`, err: "" };
         if (argv[1] === "view") return { code: 0, out: `${newest.replace(/^v/, "")}\n`, err: "" };
         return { code: 0, out: argv[1] === "init" ? "Toodo is running\n" : "", err: "" };
       }
-      if (argv[0] === "curl" || argv[0] === "bash") {
+      if (argv[0] === "curl" || argv[0] === "bash" || argv[0] === "powershell.exe") {
         calls.push(argv.join(" "));
         if (argv.includes("%{url_effective}")) return { code: 0, out: `${RELEASES}/tag/${newest}`, err: "" };
-        const out = argv[argv.indexOf("-o") + 1]!;
-        if (argv[0] === "curl") writeFileSync(out, "#!/usr/bin/env bash\n");
+        if (argv[0] === "curl") writeFileSync(argv[argv.indexOf("-o") + 1]!, "#!/usr/bin/env bash\n");
         return { code: 0, out: "Toodo is running\n", err: "" };
       }
       return run(argv, opts);
     };
-    return updateInstall({ run: recording, sleep: async () => undefined, log: (l) => lines.push(l) },
+    return updateInstall({ run: recording, sleep: async () => undefined, log: (l) => lines.push(l), ...(platform ? { platform } : {}) },
       { packageDir: pkg, branch, force: false, release: { bundle, releases: RELEASES } });
   };
 
@@ -410,6 +418,23 @@ describe("a release install", () => {
     ]);
     expect(lines).toContain("UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292");
     expect(lines.at(-1)).toBe("UPDATE_SUMMARY changed: release v2.0.1-dev.290..v2.0.1-dev.292; failed: none");
+  });
+
+  test("on Windows an npm install (<prefix>\\node_modules) updates through npm and runs <prefix>\\toodo.cmd init", async () => {
+    expect(await releaseUpdate("2.0.1-dev.290", "2.0.1-dev.292", "dev", "2.0.1-dev.290", "win32")).toBe(0);
+    expect(calls).toEqual([
+      "npm prefix -g",
+      "npm view @dubusoft/toodo@dev version",
+      "npm install -g @dubusoft/toodo@2.0.1-dev.292",
+      `${join(dir, "npm", "toodo.cmd")} init`,
+    ]);
+    expect(lines).toContain("UPDATED release v2.0.1-dev.290 -> v2.0.1-dev.292");
+  });
+
+  test("on Windows a package only at the POSIX lib/node_modules path is not an npm install: install.ps1 updates it", async () => {
+    expect(await releaseUpdate("2.0.0", "v2.0.1", "main", "2.0.0", "win32", "posix")).toBe(0);
+    expect(calls).toContainEqual(expect.stringMatching(/^powershell\.exe .* -File \S+install\.ps1 -Version v2\.0\.1$/));
+    expect(calls.some((c) => c.startsWith("npm install"))).toBe(false);
   });
 
   test("installed from npm, never moves to a dist-tag older than the running version", async () => {

@@ -289,14 +289,25 @@ const settle = async (s: UpdateSteps): Promise<number> => {
 };
 
 /**
+ * Where npm's global prefix keeps packages and the package's bin on `platform`: POSIX has `<prefix>/lib/node_modules`
+ * and `<prefix>/bin/toodo`, Windows has `<prefix>\node_modules` and the `<prefix>\toodo.cmd` shim.
+ */
+const npmLayoutOf = (prefix: string, platform: string): { readonly modules: string; readonly bin: string } =>
+  platform === "win32"
+    ? { modules: join(prefix, "node_modules"), bin: join(prefix, "toodo.cmd") }
+    : { modules: join(prefix, "lib", "node_modules"), bin: join(prefix, "bin", "toodo") };
+
+/**
  * The global npm prefix whose `@dubusoft/toodo` is `version`, i.e. the npm install `toodo init` copied this bundle from;
- * undefined when npm is missing or its global package is absent or another version (an install.sh install).
+ * undefined when npm is missing or its global package is absent or another version (an install.sh install). The package
+ * is looked up in the global node_modules of the platform's layout (npmLayoutOf): `<prefix>/lib/node_modules` on POSIX,
+ * `<prefix>\node_modules` on Windows.
  */
 export const npmPrefixOf = async (d: UpdateDeps, version: string): Promise<string | undefined> => {
   const r = await d.run(["npm", "prefix", "-g"], { timeoutMs: 30_000 });
   const prefix = r.code === 0 ? r.out.trim().split("\n")[0] : undefined;
   if (!prefix) return undefined;
-  const manifest = join(prefix, "lib", "node_modules", ...PACKAGE.split("/"), "package.json");
+  const manifest = join(npmLayoutOf(prefix, d.platform ?? process.platform).modules, ...PACKAGE.split("/"), "package.json");
   if (!existsSync(manifest)) return undefined;
   return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown }).version === version ? prefix : undefined;
 };
@@ -326,7 +337,7 @@ const updateNpm = async (
     d.log(`UPDATE_FAILED npm install -g ${spec} exited ${installed.code}: ${(installed.err || installed.out).trim().split("\n").at(-1)}`);
     return 1;
   }
-  const init = await d.run([join(prefix, "bin", "toodo"), "init", ...(noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
+  const init = await d.run([npmLayoutOf(prefix, d.platform ?? process.platform).bin, "init", ...(noService ? ["--no-service"] : [])], { timeoutMs: 1_800_000 });
   for (const line of `${init.out}${init.err}`.trim().split("\n").slice(-12)) d.log(`  ${line}`);
   if (init.code !== 0) { d.log(`UPDATE_FAILED toodo init of ${spec} exited ${init.code}`); return 1; }
   d.log(`UPDATED release v${current} -> v${target}`);
