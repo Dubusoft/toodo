@@ -1,11 +1,10 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { BellOff, CheckCheck, Flag, Plus } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
-import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
 import { Collapse, CollapseChevron } from "@/components/collapse";
+import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { storedSectionShown, storeSectionShown, type Section, type Selection } from "@/components/chat/storage";
 import { threadsUnread, threadUnread, type SectionUnread } from "@/components/chat/unread";
 import { useReorderDrag } from "@/components/use-reorder-drag";
@@ -149,18 +148,8 @@ function placeItem(selected: boolean, { waiting = false, unread = false }: { wai
 
 /**
  * A listed place's button. While its `data-place-title` text is cut, a hover or keyboard focus
- * shows the full `title` in the app's tooltip. The tooltip mounts only then and unmounts as it
- * closes, so a long list mounts no tooltips up front.
- *
- * A pointer hover opens it like a native browser tooltip: its top-left corner sits just below and
- * right of the cursor, fixed where the cursor was when the hover delay ended (it does not follow
- * later movement). It is anchored to an invisible zero-size point there, so the pointer leaving the
- * button, pressing it, or the button losing focus closes it, and it never blocks a click on the item
- * under it. Near the bottom it opens above the cursor; near the right edge it aligns its end to the cursor.
- *
- * A keyboard focus opens it beside the item (to its end, over the conversation) rather than above
- * it, so it never covers the item above. When the item spans the chat, as in a one-column chat,
- * there is no room beside it, so it opens below.
+ * shows the full `title` in the cursor tooltip (`useCursorTooltip`); a keyboard focus opens it
+ * beside the item, over the conversation, or below it when the item spans the chat.
  */
 function PlaceButton({
   title,
@@ -177,41 +166,7 @@ function PlaceButton({
   onClick: () => void;
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  const pending = useRef<number | undefined>(undefined);
-  const spot = useRef<HTMLSpanElement>(null);
-  const cursor = useRef({ x: 0, y: 0 });
-  const [tip, setTip] = useState<"end" | "below" | { x: number; top: number; above: boolean; end: boolean } | null>(null);
-  const forget = () => window.clearTimeout(pending.current);
-  const close = () => {
-    forget();
-    setTip(null);
-  };
-  const track = (event: ReactPointerEvent) => {
-    cursor.current = { x: event.clientX, y: event.clientY };
-  };
-  // Waits as long as the tooltip's own hover delay, so a pointer passing over the list shows nothing.
-  // A pointer hover (`atCursor`) opens at the cursor's position when the delay ends.
-  const want = (delay: number, atCursor = false) => {
-    const row = ref.current;
-    const shown = row?.querySelector("[data-place-title]");
-    if (row == null || shown == null || shown.scrollWidth <= shown.clientWidth) return;
-    const room = (row.closest("[data-chat]")?.getBoundingClientRect().right ?? window.innerWidth) - row.getBoundingClientRect().right;
-    forget();
-    pending.current = window.setTimeout(
-      () => {
-        if (atCursor) {
-          const { x, y } = cursor.current;
-          const above = window.innerHeight - y < 120;
-          setTip({ x, top: above ? y - 4 : y + 14, above, end: window.innerWidth - x < 320 });
-        } else {
-          setTip(room >= 240 ? "end" : "below");
-        }
-      },
-      delay,
-    );
-  };
-  useEffect(() => forget, []);
+  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: title, gate: titleCut, boundary: "[data-chat]" });
   return (
     <>
       <button
@@ -222,40 +177,19 @@ function PlaceButton({
         aria-describedby={describedBy}
         aria-keyshortcuts={describedBy === undefined ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
         onClick={onClick}
-        onPointerEnter={(event) => {
-          if (event.pointerType === "touch") return;
-          track(event);
-          want(200, true);
-        }}
-        onPointerMove={track}
-        onPointerLeave={close}
-        onPointerDown={close}
-        onFocus={(event) => event.currentTarget.matches(":focus-visible") && want(0)}
-        onBlur={close}
+        {...triggerProps}
       >
         {children}
       </button>
-      {tip !== null &&
-        (typeof tip === "string" ? (
-          <Tooltip anchorRef={ref} content={title} placement={tip} isOpen onOpenChange={(open) => !open && setTip(null)} />
-        ) : (
-          <>
-            {createPortal(
-              <span ref={spot} aria-hidden style={{ position: "fixed", left: tip.x, top: tip.top, width: 0, height: 0, pointerEvents: "none" }} />,
-              document.body,
-            )}
-            <Tooltip
-              anchorRef={spot}
-              content={title}
-              placement={tip.above ? "above" : "below"}
-              alignment={tip.end ? "end" : "start"}
-              isOpen
-              onOpenChange={(open) => !open && setTip(null)}
-            />
-          </>
-        ))}
+      {tooltip}
     </>
   );
+}
+
+/** Whether a listed place's `data-place-title` text is cut. */
+function titleCut(row: HTMLElement): boolean {
+  const shown = row.querySelector("[data-place-title]");
+  return shown !== null && shown.scrollWidth > shown.clientWidth;
 }
 
 /** A listed task: its number and title, and under them the latest message of its thread. */
