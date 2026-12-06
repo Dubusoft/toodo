@@ -15,6 +15,8 @@ import { environment } from "./unit-systemd.ts";
 export type Manager = "systemd" | "launchd" | "task" | "process";
 
 const HEALTH_SECONDS = 30;
+// Above launchd's ExitTimeOut of 20 s, after which it kills a server that has not left on SIGTERM.
+const LAUNCHD_STOP_SECONDS = 30;
 
 export type Deps = {
   readonly env: Env;
@@ -81,6 +83,17 @@ const must = async (d: Deps, argv: readonly string[]): Promise<void> => {
   if (ran.code !== 0) throw new Error(`${argv.join(" ")} failed (exit ${ran.code}): ${ran.out.trim()}`);
 };
 
+/** Boots the job out and waits until it has left the domain: bootout can return while the server still shuts down. */
+const stopLaunchd = async (d: Deps): Promise<void> => {
+  const target = `gui/${d.uid}/${LAUNCHD_LABEL}`;
+  await d.run(["launchctl", "bootout", target]);
+  for (let i = 0; i < LAUNCHD_STOP_SECONDS * 2; i++) {
+    if ((await d.run(["launchctl", "print", target])).code !== 0) return;
+    await d.sleep(500);
+  }
+  throw new Error(`${LAUNCHD_LABEL} is still loaded in launchd ${LAUNCHD_STOP_SECONDS} s after launchctl bootout`);
+};
+
 export const start = async (d: Deps, install: Install): Promise<void> => {
   const p = paths(d.env, d.platform);
   switch (install.manager) {
@@ -90,7 +103,7 @@ export const start = async (d: Deps, install: Install): Promise<void> => {
       await must(d, ["systemctl", "--user", "restart", UNIT]);
       return;
     case "launchd":
-      await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
+      await stopLaunchd(d);
       await must(d, ["launchctl", "bootstrap", `gui/${d.uid}`, p.plist]);
       return;
     case "task":
@@ -125,7 +138,7 @@ export const stop = async (d: Deps, install: Install): Promise<void> => {
       await must(d, ["systemctl", "--user", "stop", UNIT]);
       return;
     case "launchd":
-      await d.run(["launchctl", "bootout", `gui/${d.uid}/${LAUNCHD_LABEL}`]);
+      await stopLaunchd(d);
       return;
     case "task":
       await mustPowershell(d, `stopping the task ${TASK_PATH}${taskName(d.env)}`, stopTaskScript(d.env, install, await ownsLegacyTask(d)));

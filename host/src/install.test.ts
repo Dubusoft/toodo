@@ -586,13 +586,16 @@ describe("uninstall", () => {
   /**
    * `deps` over a HOME with everything toodo init and install.sh leave for an install run by `manager`, with a database
    * in `home/data`; the server answers until a command in `stops` runs. With `signedIn` the data directory holds a
-   * toodo.dev sign-in; toodo.dev answers each sign-out with `forget`, and `ps` lists `processes()`.
+   * toodo.dev sign-in; toodo.dev answers each sign-out with `forget`, and `ps` lists `processes()`. After a launchd bootout the job still
+   * shows in `launchctl print` for `lingers` more polls.
    */
   const installedDeps = (
     manager: Install["manager"], ran: string[][], lines: string[], signedIn = false,
-    forget: () => Response = () => Response.json({ ok: true }), processes: () => string = () => "",
+    forget: () => Response = () => Response.json({ ok: true }), processes: () => string = () => "", lingers = 0,
   ): Deps => {
     let running = true;
+    let bootedOut = false;
+    let lingering = lingers;
     const d = deps(() => running, lines);
     const p = paths(d.env);
     const data = join(home, "data");
@@ -630,6 +633,8 @@ describe("uninstall", () => {
       run: async (argv) => {
         ran.push([...argv]);
         if (stops.includes(argv.join(" "))) running = false;
+        if (argv.join(" ") === "launchctl bootout gui/501/dev.toodo.server") bootedOut = true;
+        if (argv.join(" ") === "launchctl print gui/501/dev.toodo.server") return { code: bootedOut && lingering-- <= 0 ? 113 : 0, out: "" };
         return { code: 0, out: argv[0] === "ps" ? processes() : "" };
       },
       fetch: async (input, init) => {
@@ -671,6 +676,23 @@ describe("uninstall", () => {
     expect(ran[0]).toEqual(["launchctl", "bootout", "gui/501/dev.toodo.server"]);
     expect(existsSync(paths(d.env).plist)).toBe(false);
     expect(existsSync(join(home, "data", DATABASE_FILE))).toBe(true);
+  });
+
+  test("waits for a launchd agent that stays loaded after bootout before it removes the plist", async () => {
+    const ran: string[][] = [];
+    const d = installedDeps("launchd", ran, [], false, undefined, undefined, 3);
+    expect(await uninstall(d, [])).toBe(0);
+    expect(ran.filter((argv) => argv[1] === "print")).toHaveLength(4);
+    expect(existsSync(paths(d.env).plist)).toBe(false);
+  });
+
+  test("names the launchd job when it is still loaded 30 s after bootout", async () => {
+    const ran: string[][] = [];
+    const lines: string[] = [];
+    const d = installedDeps("launchd", ran, lines, false, undefined, undefined, Infinity);
+    await uninstall(d, []);
+    expect(lines.some((line) => line.startsWith("toodo: stopping the server:") && line.includes("dev.toodo.server"))).toBe(true);
+    expect(ran.filter((argv) => argv[1] === "print")).toHaveLength(60);
   });
 
   test("--purge changes nothing without a terminal to ask on or --yes, or when the answer is no", async () => {
