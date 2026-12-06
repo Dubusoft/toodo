@@ -35,7 +35,8 @@ describe("ConnectionGate", () => {
     });
 
     const banner = await screen.findByRole("alert");
-    expect(banner).toHaveTextContent("Can't reach the Toodo server");
+    expect(banner).toHaveTextContent("Connection lost");
+    expect(banner.querySelector("details")).toHaveTextContent("No connection to the server.");
     // Astryx disables a button with aria-disabled, not the native attribute.
     expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: "Look" })).not.toHaveAttribute("aria-disabled", "true");

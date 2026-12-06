@@ -47,10 +47,15 @@ function OfflineBanner({ retrying }: { retrying: boolean }) {
           {signIn ? copy.signIn : copy.unreachable}
         </p>
         <p className="text-xs">
-          {reason}{" "}
           {loadedAt ? fill(copy.readOnly, { when: <When at={Math.floor(loadedAt / 1000)} /> }) : copy.stale}{" "}
           {signIn ? copy.pausedSignIn : copy.paused}
         </p>
+        {reason && (
+          <details className="mt-1">
+            <summary className="cursor-pointer text-xs underline-offset-2 hover:underline">{copy.details}</summary>
+            <p className="text-xs">{reason}</p>
+          </details>
+        )}
       </div>
       {signIn ? (
         <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.app.reload} onClick={() => location.reload()} />
