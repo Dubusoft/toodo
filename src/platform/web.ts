@@ -59,6 +59,5 @@ export function createWebPlatform(): Platform {
     // Scanning in a browser needs a camera view of its own; the web app offers none yet.
     scanQr: async () => null,
     server: null,
-    doriFloat: null,
   };
 }

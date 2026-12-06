@@ -5,7 +5,7 @@ import type { Platform, PlatformKind } from "@/platform/types";
 import { createWebPlatform } from "@/platform/web";
 
 export type * from "@/platform/types";
-export { isDoriFloatWindow, PlatformError } from "@/platform/types";
+export { PlatformError } from "@/platform/types";
 
 export function detectPlatformKind(win: Window = window): PlatformKind {
   if (win.__TAURI_INTERNALS__) return "tauri";
