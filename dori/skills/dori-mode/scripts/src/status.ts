@@ -21,7 +21,7 @@ import type { RecoveryLane } from "./recover.ts";
 import { type Lane, type LaneStatus, type Registry, statusOf } from "./registry.ts";
 import { Repos } from "./repos.ts";
 import type { Clock, Runner } from "./run.ts";
-import { procTable, resolveSession, sessionDirFor } from "./session-id.ts";
+import { procTable, resolveSession, sessionDirOf } from "./session-id.ts";
 import { readStoreView, readWakes } from "./store.ts";
 import { readRunnerRows, RUNNER_OFFLINE_MS, RUNNER_STALE_MS, type RunnerMachine, type RunnerRow } from "./runner/hub.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
@@ -328,7 +328,7 @@ const leadState = async (d: StatusDeps): Promise<LeadState> => {
     const cwd = found.cwd ?? d.config.leadCwd;
     const hit = await resolveSession(pane, cwd, await procTable(d.run), { run: d.run, sessionsDir: d.tunables.sessionsDir });
     if (!hit.id) return { pane, state: "unknown", note: "cannot resolve the lead session" };
-    const dir = sessionDirFor(d.tunables.sessionsDir, cwd);
+    const dir = sessionDirOf(hit, d.tunables.sessionsDir, cwd);
     const files = await Array.fromAsync(new Bun.Glob("*.jsonl").scan({ cwd: dir, absolute: true, onlyFiles: true }));
     const started = existsSync(hit.id) ? hit.id :
       files.find((path) => path.endsWith(`_${hit.id}.jsonl`) || path.endsWith(`/${hit.id}.jsonl`));

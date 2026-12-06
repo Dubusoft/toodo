@@ -10,7 +10,7 @@ import { eventClass } from "./event-policy.ts";
 import { paneRow, type Pane, quoteForPane, readScreen } from "./panes.ts";
 import type { Runner } from "./run.ts";
 import { readCarried, writeCarried } from "./inbox.ts";
-import { processPwd, procTable, resolveSession, sessionDirFor } from "./session-id.ts";
+import { processPwd, procTable, resolveSession, sessionDirFor, sessionDirOf, type SessionHit } from "./session-id.ts";
 import { completeLeadRestart, type StoredLeadRestartRequest } from "./lead-restart.ts";
 import { awaitStartupEvidence, confirmLead, hasStartupEvidence, heldSession, killTargets, LEAD_STAYS, leadPermissionArgs, ownedTargets, plainShell, processInfo, stopHung, stopLead, supervisorLaunch, UNCONFIRMED_LIMIT } from "./lead-process.ts";
 import { softCommand, softEvidence, softLive, softSessionStarted, sessionModel } from "./lead-soft-restart.ts";
@@ -159,12 +159,17 @@ export class LeadLifecycle {
     console.log(`LEAD_MODEL_OVERRIDE_CLEARED ${changed.join(", ")} changed in config.json; the next lead start uses the configured model`);
   }
 
+  /** The lead's resolved session and the directory its session files are in. */
+  private async leadSession(cwd: string): Promise<{ readonly hit: SessionHit; readonly dir: string }> {
+    const hit = await resolveSession(this.deps.config.leadPane, cwd, await procTable(this.deps.run), { run: this.deps.run, sessionsDir: this.deps.tunables.sessionsDir });
+    return { hit, dir: sessionDirOf(hit, this.deps.tunables.sessionsDir, cwd) };
+  }
+
   /** The lead's session id and file; either is empty/undefined when it cannot be resolved. */
   private async sessionFile(cwd: string): Promise<{ readonly id: string; readonly file?: string }> {
-    const hit = await resolveSession(this.deps.config.leadPane, cwd, await procTable(this.deps.run), { run: this.deps.run, sessionsDir: this.deps.tunables.sessionsDir });
+    const { hit, dir } = await this.leadSession(cwd);
     if (!hit.id) return { id: "" };
     if (existsSync(hit.id)) return { id: hit.id, file: hit.id };
-    const dir = sessionDirFor(this.deps.tunables.sessionsDir, cwd);
     const files = await Array.fromAsync(new Bun.Glob("*.jsonl").scan({ cwd: dir, absolute: true, onlyFiles: true }));
     return heldSession(dir, hit.pid) ?? { id: hit.id, file: files.find((path) => path.endsWith(`_${hit.id}.jsonl`) || path.endsWith(`/${hit.id}.jsonl`)) };
   }
@@ -533,6 +538,7 @@ export class LeadLifecycle {
     // prompt is removed once the restart is confirmed, which can be before the new lead's first tool call reads it.
     const softPrompt = this.startupPrompt(restart).split("\n").join(" ");
     try {
+      const { dir } = await this.leadSession((await paneRow(deps.run, deps.config.leadPane))?.cwd ?? deps.config.leadCwd);
       if (startedAt !== undefined) {
         this.carryOver(restart);
         const entry = leadModels(this.leadConfig())[0];
@@ -540,7 +546,7 @@ export class LeadLifecycle {
         await softCommand(deps, "/new");
         // The editor is back before omo has switched to the new session; anything typed meanwhile lands in the old
         // session or is lost, so the next command waits until the new session has finished starting.
-        const started = await softSessionStarted(deps, old, startedAt);
+        const started = await softSessionStarted(deps, dir, old, startedAt);
         if (!started) throw new TransientSuperviseError("new session did not start after /new");
         // /new keeps the process's model and thinking. A bare lead model is compared, and typed, as provider/model:
         // omo's /model picker does not submit a bare name on the first Enter.
@@ -554,7 +560,7 @@ export class LeadLifecycle {
         await softCommand(deps, softPrompt, true);
       }
       // A soft start journaled before the prompt was typed inline is recognised by its file path.
-      const session = await softEvidence(deps, old, [JSON.stringify(softPrompt).slice(1, -1), promptPath], startedAt);
+      const session = await softEvidence(deps, dir, old, [JSON.stringify(softPrompt).slice(1, -1), promptPath], startedAt);
       if (!session) throw new TransientSuperviseError("no new session containing the startup prompt path");
       const table = await procTable(deps.run);
       const pane = await paneRow(deps.run, deps.config.leadPane);

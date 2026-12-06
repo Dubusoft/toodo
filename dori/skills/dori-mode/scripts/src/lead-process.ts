@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { FlowDeps } from "./done-flow.ts";
 import { paneRow, readScreen } from "./panes.ts";
 import { infoOf, sessionRuntime } from "./runtime/index.ts";
-import { procTable, resolveSession, sessionDirFor } from "./session-id.ts";
+import { procTable, resolveSession, sessionDirFor, sessionDirOf } from "./session-id.ts";
 import { LANE_PERMISSION_FLAGS } from "./runner/lane-launch.ts";
 import { TransientSuperviseError } from "./supervise-journal.ts";
 
@@ -174,7 +174,7 @@ export const stopLead = async (deps: FlowDeps, force = false): Promise<boolean> 
     if (!proc) throw new TransientSuperviseError("cannot verify an available shell in the lead pane");
     if (proc.foreground_process_group_id && proc.foreground_process_group_id !== proc.shell_pid) throw new TransientSuperviseError("lead pane contains a non-agent foreground process; refusing to type into it");
   }
-  const current = heldSession(sessionDirFor(sessionsDir, pane.cwd ?? leadCwd), hit.pid);
+  const current = heldSession(sessionDirOf(hit, sessionsDir, pane.cwd ?? leadCwd), hit.pid);
   const targets = await ownedTargets(deps, table, hit.pid, current?.id ?? hit.id);
   const latest = await paneRow(deps.run, leadPane);
   if (!latest) throw new TransientSuperviseError("lead pane disappeared during process resolution");
