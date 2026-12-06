@@ -29,7 +29,7 @@ export const settings = {
     about: "About",
     advanced: "Advanced",
   },
-  groups: { mine: "My settings", connections: "Connections", dori: "Dori", data: "Data" },
+  groups: { mine: "My settings", data: "Data", advanced: "Advanced" },
   theme: "Theme",
   inAccountMenu: "The theme, the app's language and Dori's language are in the account menu: choose your name at the foot of the sidebar.",
   themes: { light: "Light theme", dark: "Dark theme", system: "System theme" },

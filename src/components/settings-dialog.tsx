@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AccountSettings } from "@/components/account-settings";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
@@ -49,8 +49,8 @@ type Section = {
   status?: ReactNode;
 };
 
-/** A run of sections under a heading; the last run, About and Advanced, has none. */
-type Group = { id: keyof Messages["settings"]["groups"] | null; sections: Section[] };
+/** A run of sections under a heading; the Advanced run is collapsed in the list until opened. */
+type Group = { id: keyof Messages["settings"]["groups"]; sections: Section[] };
 
 const SECTIONS = {
   general: { id: "general", icon: <SlidersHorizontal /> },
@@ -70,17 +70,28 @@ const SECTIONS = {
 } satisfies Record<string, Section>;
 
 /**
- * The sections, most used first: the Dori group only once the server has Dori, and in its place
- * a Set up Dori entry once it is known not to. Account, with deleting the toodo.dev account, only
- * in the app built for the relay, which signs in with that account. Advanced comes last.
+ * The sections in three groups, most used first: My settings, with About last; Data; and Advanced,
+ * which holds the connections, Dori's sections only once the server has Dori (a Set up Dori entry
+ * in their place once it is known not to), the global guidelines, and Advanced. Account, with
+ * deleting the toodo.dev account, only in the app built for the relay, which signs in with that account.
  */
 function groupsFor(doriConnected: boolean | null, relayed: boolean): Group[] {
   return [
-    { id: "mine", sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices, ...(relayed ? [SECTIONS.account] : [])] },
-    { id: "connections", sections: doriConnected === false ? [SECTIONS.connections, SECTIONS.doriSetup] : [SECTIONS.connections] },
-    ...(doriConnected ? [{ id: "dori" as const, sections: [SECTIONS.dori, SECTIONS.machines, SECTIONS.secrets] }] : []),
-    { id: "data", sections: [SECTIONS.guidelines, SECTIONS.backups, SECTIONS.trash] },
-    { id: null, sections: [SECTIONS.about, SECTIONS.advanced] },
+    {
+      id: "mine",
+      sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices, ...(relayed ? [SECTIONS.account] : []), SECTIONS.about],
+    },
+    { id: "data", sections: [SECTIONS.backups, SECTIONS.trash] },
+    {
+      id: "advanced",
+      sections: [
+        SECTIONS.connections,
+        ...(doriConnected === false ? [SECTIONS.doriSetup] : []),
+        ...(doriConnected ? [SECTIONS.dori, SECTIONS.machines, SECTIONS.secrets] : []),
+        SECTIONS.guidelines,
+        SECTIONS.advanced,
+      ],
+    },
   ];
 }
 
@@ -174,15 +185,23 @@ export function SettingsDialog({
   const contentHeading = useRef<HTMLHeadingElement>(null);
   // Null shows the list below `md`.
   const [section, setSection] = useState<SettingsSection | null>(null);
+  // The Advanced group starts collapsed on each opening.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setSection(openAt);
+    if (open) {
+      setSection(openAt);
+      setAdvancedOpen(false);
+    }
   }
   const groups = groupsFor(useDoriConnected(), relayHost !== null);
   const sections = groups.flatMap((group) => group.sections);
   // A section that went away (Dori's, once the server turns out to have none) shows General.
   const shown = sections.some((item) => item.id === section) ? (section ?? "general") : "general";
+  // The Advanced group lists its sections while opened, and always while the shown one is its own.
+  const expanded = (group: Group) => group.id !== "advanced" || advancedOpen || group.sections.some((item) => item.id === shown);
+  const visible = groups.filter(expanded).flatMap((group) => group.sections);
   const update = useUpdateCheck();
   const close = useRef(onClose);
   close.current = onClose;
@@ -231,20 +250,20 @@ export function SettingsDialog({
   };
 
   const onTabKeyDown = (event: ReactKeyboardEvent) => {
-    const index = sections.findIndex((item) => item.id === shown);
+    const index = visible.findIndex((item) => item.id === shown);
     const next =
       event.key === "ArrowDown"
-        ? (index + 1) % sections.length
+        ? (index + 1) % visible.length
         : event.key === "ArrowUp"
-          ? (index - 1 + sections.length) % sections.length
+          ? (index - 1 + visible.length) % visible.length
           : event.key === "Home"
             ? 0
             : event.key === "End"
-              ? sections.length - 1
+              ? visible.length - 1
               : null;
     if (next === null) return;
     event.preventDefault();
-    const id = sections[next].id;
+    const id = visible[next].id;
     setSection(id);
     document.getElementById(tabId(id))?.focus();
   };
@@ -291,15 +310,23 @@ export function SettingsDialog({
           </div>
           <div role="tablist" aria-orientation="vertical" aria-label={m.settings.sectionsLabel} className="flex flex-col gap-0.5" onKeyDown={onTabKeyDown}>
             {groups.map((group) => (
-              <Fragment key={group.id ?? "more"}>
-                {group.id === null ? (
-                  <div role="presentation" className="mx-2.5 my-2 border-t" />
+              <Fragment key={group.id}>
+                {group.id === "advanced" ? (
+                  <button
+                    type="button"
+                    aria-expanded={expanded(group)}
+                    onClick={() => setAdvancedOpen(!advancedOpen)}
+                    className="mt-3 flex items-center gap-1 rounded-md px-2.5 pt-0 pb-0 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0"
+                  >
+                    <ChevronDown aria-hidden className={cn("transition-transform", !expanded(group) && "-rotate-90")} />
+                    <span>{m.settings.groups[group.id]}</span>
+                  </button>
                 ) : (
                   <div role="presentation" className="px-2.5 pt-3 pb-1 text-xs font-medium text-muted-foreground first:pt-0">
                     {m.settings.groups[group.id]}
                   </div>
                 )}
-                {group.sections.map((item) => {
+                {expanded(group) && group.sections.map((item) => {
                   const selected = item.id === shown;
                   return (
                     <button
