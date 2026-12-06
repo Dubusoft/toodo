@@ -89,6 +89,11 @@ function DeviceRow({ device, canRevoke }: { device: Device; canRevoke: boolean }
   );
 }
 
+/** Whether `device`'s token still works at `now`, in Unix seconds: it is neither revoked nor expired. */
+function isSignedIn(device: Device, now: number): boolean {
+  return device.revokedAt === null && (device.expiresAt === null || device.expiresAt > now);
+}
+
 /**
  * How many listed devices have working tokens, shown next to the Devices settings once known.
  */
@@ -98,13 +103,13 @@ export function DevicesStatus() {
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
   if (!devices.data) return null;
   const now = Date.now() / 1000;
-  const signedIn = devices.data.filter((device) => device.revokedAt === null && (device.expiresAt === null || device.expiresAt > now));
+  const signedIn = devices.data.filter((device) => isSignedIn(device, now));
   return <>{t.signedIn(signedIn.length)}</>;
 }
 
 /**
- * Settings > Devices: the browsers signed in to this server and whether the server password signs a browser in; the
- * latter is asked of the server only while shown (`active`).
+ * Settings > Devices: the browsers signed in to this server, with those revoked or expired folded away below them, and
+ * whether the server password signs a browser in; the latter is asked of the server only while shown (`active`).
  */
 export function DevicesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
@@ -112,6 +117,10 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
   const current = devices.data?.find((device) => device.current);
   const password = useQuery({ queryKey: signInPasswordKey, queryFn: passwordSignInState, enabled: active });
+  const now = Date.now() / 1000;
+  const signedIn = devices.data?.filter((device) => isSignedIn(device, now)) ?? [];
+  const signedOut = devices.data?.filter((device) => !isSignedIn(device, now)) ?? [];
+  const row = (device: Device) => <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} />;
 
   return (
     <section aria-label={m.settings.sections.devices} className="flex flex-col gap-2 text-sm break-words-keep">
@@ -147,12 +156,18 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           })}
         </p>
       )}
-      {devices.data && (
+      {signedIn.length > 0 && (
         <ul aria-label={t.list} className="flex flex-col gap-2">
-          {devices.data.map((device) => (
-            <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} />
-          ))}
+          {signedIn.map(row)}
         </ul>
+      )}
+      {signedOut.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t.signedOut(signedOut.length)}</summary>
+          <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
+            {signedOut.map(row)}
+          </ul>
+        </details>
       )}
     </section>
   );

@@ -10,6 +10,7 @@ import {
   DeviceLabel,
   type DeviceScope,
   LAST_SEEN_PRECISION,
+  SUPERSEDED_IDLE,
   deviceId,
   deviceScopeAsStr,
   expiry,
@@ -189,6 +190,36 @@ export function markDeviceSeen(db: Database, id: DeviceId, at: number): void {
        AND (expires_at IS NULL OR expires_at > ?2)`,
     [id, at, LAST_SEEN_PRECISION, DAY],
   );
+}
+
+/**
+ * Revokes, at `at`, every device that a newer sign-in superseded and that went unused for
+ * `SUPERSEDED_IDLE` since: it has a lifetime, is not revoked, was last seen at least that
+ * long before `at`, and another device that is not revoked has its name and was created
+ * after it was last seen. Like `revokeDevice` it drops their push subscriptions; devices
+ * registered to never expire are left alone, and no row is deleted. Returns the revoked ids.
+ */
+export function retireSupersededDevices(db: Database, at: number): DeviceId[] {
+  return db.transaction(() => {
+    const ids = db
+      .query<{ id: number }, [number]>(
+        `SELECT a.id FROM devices a
+         WHERE a.revoked_at IS NULL AND a.lifetime_days IS NOT NULL AND a.last_seen_at <= ?1
+           AND EXISTS (
+             SELECT 1 FROM devices b
+             WHERE b.id <> a.id AND b.revoked_at IS NULL AND b.label = a.label
+               AND b.created_at > a.last_seen_at)
+         ORDER BY a.id`,
+      )
+      .all(at - SUPERSEDED_IDLE)
+      .map((row) => deviceId(row.id));
+    for (const id of ids) {
+      db.run("UPDATE devices SET revoked_at = ?2 WHERE id = ?1", [id, at]);
+      db.run("DELETE FROM push_subscriptions WHERE device_id = ?", [id]);
+      db.run("DELETE FROM native_push_devices WHERE device_id = ?", [id]);
+    }
+    return ids;
+  })();
 }
 
 /**

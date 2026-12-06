@@ -70,6 +70,10 @@ export const MAX_LIFETIME_DAYS = 3650;
 /** Seconds in a day of a token's lifetime. */
 export const DAY = 24 * 60 * 60;
 
+/** How long, in seconds, a device must stay unused after a newer device with its name
+ * signed in before the server revokes it as superseded. */
+export const SUPERSEDED_IDLE = 7 * DAY;
+
 /** When a token issued at `at` for `days` days expires; `null` days never expire. */
 export function expiry(at: number, days: number | null): number | null {
   return days === null ? null : at + days * DAY;

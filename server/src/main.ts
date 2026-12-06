@@ -22,7 +22,7 @@ import type { ScheduleBridge } from "./http/supervisor-schedules.ts";
 import { Services } from "./http/services.ts";
 import { readPasswordHash, WEB_PASSWORD_FILE } from "./http/password.ts";
 import { loadSetupCode, SETUP_CODE_FILE } from "./http/setup.ts";
-import { anyDeviceRegistered } from "./storage/devices.ts";
+import { anyDeviceRegistered, retireSupersededDevices } from "./storage/devices.ts";
 import { createPrivateDir, loadToken, MCP_TOKEN_FILE, newInstance } from "./http/tokens.ts";
 import { programVersion } from "./surface/version.ts";
 import { DATABASE_FILE, WEB_TOKEN_FILE } from "./home/data-files.ts";
@@ -33,6 +33,7 @@ import { createDatabase, openConnections, openWriter } from "./storage/database.
 import { Storage } from "./storage/storage.ts";
 
 const WAIT_CHECK_PERIOD_MS = 5000;
+const SUPERSEDED_CHECK_PERIOD_MS = 60 * 60 * 1000;
 
 /** How long open requests may finish once shutdown starts. Event streams never end on
  * their own, so without it one open browser tab would keep the server running. */
@@ -195,6 +196,15 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   // Waits that ended while the server was stopped end on start.
   endDueWaits();
   const waitChecks = setInterval(endDueWaits, WAIT_CHECK_PERIOD_MS);
+  const retireSuperseded = () => {
+    try {
+      retireSupersededDevices(storage.db, storage.now());
+    } catch (error) {
+      console.error(`toodo: cannot revoke superseded devices: ${storageMessage(error)}`);
+    }
+  };
+  retireSuperseded();
+  const supersededChecks = setInterval(retireSuperseded, SUPERSEDED_CHECK_PERIOD_MS);
 
   const machineJobs = new MachineJobFeed();
   // Port 0 listens on a free port, which the sign-in commands name once it is known.
@@ -252,6 +262,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     },
     close: async () => {
       clearInterval(waitChecks);
+      clearInterval(supersededChecks);
       stopBackups();
       await pushWorker.close();
       connections.close();
