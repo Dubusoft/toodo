@@ -20,6 +20,7 @@ import { displayTime } from "../src/display-time.ts";
 import { writeDataUsage } from "../src/data-usage.ts";
 import { collectStatus, machineLines, renderStatus, runnerViews, shortModel, STATUS_MAX_CHARS, statusPage, statusPages, waitFireMs, type Status, type StatusDeps } from "../src/status.ts";
 import { unsandboxedReason } from "../src/runner-sandbox.ts";
+import { sessionDirFor } from "../src/session-id.ts";
 import { fakeClock, storePath, withState, writeJournal, writeWakes } from "./fakes.ts";
 import { builtInTunables } from "../src/tunables.ts";
 
@@ -160,6 +161,33 @@ test("status shows open owner decisions and answered decisions awaiting close", 
   const text = renderStatus(s);
   expect(text).toContain("오너 답 대기 결정 1개: d1 #889 2일");
   expect(text).toContain("오너가 답한 결정 1개를 아직 닫지 않음 (dori decision close)");
+});
+
+test("lead state reads the session file from the lead's --session-dir, and from the pane cwd without one", async () => {
+  const paneCwd = "/home/admin/work/dori";
+  const f = await fixture([{ pane_id: "hc:t1", agent: "omo", agent_status: "idle", cwd: paneCwd }]);
+  const session = "11111111-1111-4111-8111-111111111111";
+  const sessionsDir = join(f.dir, "sessions");
+  const launched = join(sessionsDir, "--home-admin-.toodo-dori--");
+  const write = (dir: string, tokens: number) => {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `2026-10-19T01-00-00-000Z_${session}.jsonl`);
+    writeFileSync(file, `${JSON.stringify({ message: { usage: { totalTokens: tokens } } })}\n`);
+    utimesSync(file, NOW / 1000, NOW / 1000);
+  };
+  write(launched, 1234);
+  write(sessionDirFor(sessionsDir, paneCwd), 7);
+  const lead = async (flags: string) => (await collectStatus({
+    ...f.deps,
+    tunables: { ...f.deps.tunables, sessionsDir },
+    run: async (argv) => {
+      if (argv[0] === "hc" && argv[2] === "get") return ok(JSON.stringify({ ...terminal({ pane_id: "hc:t1", agent: "omo", agent_status: "idle", cwd: paneCwd }), pid: 10 }));
+      if (argv[0] === "ps" && argv[1] === "-A") return ok(`101 10 /usr/bin/omo --session-id ${session}${flags}`);
+      return f.deps.run(argv);
+    },
+  })).lead;
+  expect(await lead(` --session-dir ${launched}`)).toMatchObject({ state: "warm", tokens: 1234 });
+  expect(await lead("")).toMatchObject({ state: "warm", tokens: 7 });
 });
 
 test("lead state: missing pane, and a pane with no agent is cold; cap and ttl come from config", async () => {

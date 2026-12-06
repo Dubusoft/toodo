@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { FlowDeps } from "./done-flow.ts";
 import { ALIVE_STATUSES, paneRow, readScreen, sendGuarded } from "./panes.ts";
 import { sessionRuntime } from "./runtime/index.ts";
-import { sessionDirFor } from "./session-id.ts";
 import { plainShell, processInfo, STARTUP_ERROR, STARTUP_EVIDENCE_MS } from "./lead-process.ts";
 import { TransientSuperviseError } from "./supervise-journal.ts";
 
@@ -93,10 +92,8 @@ const softLiveCheck = (deps: FlowDeps): (() => Promise<boolean>) => {
   };
 };
 
-/** The new session's file once it has started and settled with its agent back, or undefined at the deadline. */
-export const softSessionStarted = async (deps: FlowDeps, old: string, startedAt: number | undefined): Promise<string | undefined> => {
-  const pane = await paneRow(deps.run, deps.config.leadPane);
-  const dir = sessionDirFor(deps.tunables.sessionsDir, pane?.cwd ?? deps.config.leadCwd);
+/** The new session's file in the lead's session `dir` once it has started and settled with its agent back, or undefined at the deadline. */
+export const softSessionStarted = async (deps: FlowDeps, dir: string, old: string, startedAt: number | undefined): Promise<string | undefined> => {
   const deadline = deps.clock.now() + STARTUP_EVIDENCE_MS;
   const live = softLiveCheck(deps);
   let seen: { readonly file: string; readonly size: number; readonly since: number } | undefined;
@@ -126,9 +123,7 @@ export const softSessionStarted = async (deps: FlowDeps, old: string, startedAt:
 };
 
 /** A new session must have persisted the unique startup-file pointer, not merely a holder directory. */
-export const softEvidence = async (deps: FlowDeps, old: string, markers: readonly string[], startedAt: number | undefined): Promise<string | undefined> => {
-  const pane = await paneRow(deps.run, deps.config.leadPane);
-  const dir = sessionDirFor(deps.tunables.sessionsDir, pane?.cwd ?? deps.config.leadCwd);
+export const softEvidence = async (deps: FlowDeps, dir: string, old: string, markers: readonly string[], startedAt: number | undefined): Promise<string | undefined> => {
   const deadline = deps.clock.now() + STARTUP_EVIDENCE_MS;
   const live = softLiveCheck(deps);
   for (let attempt = 0; attempt <= STARTUP_EVIDENCE_MS / 500; attempt++) {

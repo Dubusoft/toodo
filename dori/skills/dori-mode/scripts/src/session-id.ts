@@ -6,7 +6,7 @@ import type { Lane } from "./registry.ts";
 import { infoOf, sessionRuntime } from "./runtime/index.ts";
 
 export type Proc = { readonly pid: number; readonly ppid: number; readonly cmd: string };
-export type SessionHit = { readonly id: string; readonly via: "argv" | "child-env" | "start-time" | "none"; readonly pid?: number };
+export type SessionHit = { readonly id: string; readonly via: "argv" | "child-env" | "start-time" | "none"; readonly pid?: number; readonly dir?: string };
 
 const AGENT = /senpi\/dist\/bundle\/cli\.js|(^|\/)omo(\s|$)/;
 const ENV_ID = /(?:^|\s)PI_SESSION_ID=([0-9a-f-]{36})(?:\s|$)/;
@@ -57,8 +57,17 @@ const sessionFlag = (argv: readonly string[]): string | undefined => {
   return at >= 0 ? argv[at + 1] : undefined;
 };
 
+const sessionDirFlag = (argv: readonly string[]): { readonly dir?: string } => {
+  const at = argv.indexOf("--session-dir");
+  const dir = at >= 0 ? argv[at + 1] : undefined;
+  return dir ? { dir } : {};
+};
+
 /** omo's session directory for `cwd` (its sessionDirectoryName): a leading separator dropped, each `/`, `\` and `:` a `-`. */
 export const sessionDirFor = (sessionsDir: string, cwd: string): string => join(sessionsDir, `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
+
+/** The agent's session directory: its `--session-dir` when launched with one, else omo's directory for `cwd`. */
+export const sessionDirOf = (hit: Pick<SessionHit, "dir">, sessionsDir: string, cwd: string): string => hit.dir ?? sessionDirFor(sessionsDir, cwd);
 
 export type SessionDeps = { readonly run: Runner; readonly sessionsDir: string; readonly listDir?: (dir: string) => readonly string[] };
 
@@ -70,7 +79,7 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
       const argv = process.argv ?? [];
       if (!argv.some((arg) => AGENT.test(arg))) continue;
       const id = sessionFlag(argv);
-      if (id) return { id, via: "argv", ...(process.pid ? { pid: process.pid } : {}) };
+      if (id) return { id, via: "argv", ...(process.pid ? { pid: process.pid } : {}), ...sessionDirFlag(argv) };
     }
     return { id: "", via: "none" };
   }
@@ -78,8 +87,9 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
   const agent = shellPid ? descendants(table, shellPid).find((p) => AGENT.test(p.cmd) && !/\bmcp\b/.test(p.cmd)) : undefined;
   if (!agent) return { id: "", via: "none" };
   const argv = agent.cmd.split(/\s+/);
+  const flagDir = sessionDirFlag(argv);
   const fromFlag = sessionFlag(argv);
-  if (fromFlag) return { id: fromFlag, via: "argv", pid: agent.pid };
+  if (fromFlag) return { id: fromFlag, via: "argv", pid: agent.pid, ...flagDir };
   const children = descendants(table, agent.pid).slice(0, 40);
   if (children.length > 0) {
     // One ps for every child; exited pids make ps exit nonzero but the rest still print.
@@ -92,16 +102,16 @@ export const resolveSession = async (pane: string, cwd: string, table: readonly 
     }
     for (const child of children) {
       const id = idByPid.get(child.pid);
-      if (id) return { id, via: "child-env", pid: agent.pid };
+      if (id) return { id, via: "child-env", pid: agent.pid, ...flagDir };
     }
   }
   const started = Date.parse((await deps.run(["ps", "-o", "lstart=", "-p", String(agent.pid)])).out);
-  if (Number.isNaN(started)) return { id: "", via: "none", pid: agent.pid };
+  if (Number.isNaN(started)) return { id: "", via: "none", pid: agent.pid, ...flagDir };
   const list = deps.listDir ?? ((d: string) => { try { return readdirSync(d); } catch { return []; } });
-  const near = list(sessionDirFor(deps.sessionsDir, cwd)).flatMap((name) => {
+  const near = list(sessionDirOf(flagDir, deps.sessionsDir, cwd)).flatMap((name) => {
     const m = SESSION_FILE.exec(name);
     const at = m ? Date.parse(`${m[1]}:${m[2]}:${m[3]}.${m[4]}Z`) : Number.NaN;
     return m?.[5] && at >= started - 5_000 && at <= started + START_WINDOW_MS ? [{ id: m[5], at }] : [];
   }).sort((a, b) => a.at - b.at);
-  return near[0] ? { id: near[0].id, via: "start-time", pid: agent.pid } : { id: "", via: "none", pid: agent.pid };
+  return near[0] ? { id: near[0].id, via: "start-time", pid: agent.pid, ...flagDir } : { id: "", via: "none", pid: agent.pid, ...flagDir };
 };
