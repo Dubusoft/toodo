@@ -513,6 +513,23 @@ describe("lane terminal watch", () => {
     expect(await next()).toEqual({ type: "closed", reason: "closed" });
   });
 
+  test("counts a credit before the output it frees, which may come ahead of the supervisor's reply", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const { id, next } = await watch(server, "ap-2088-1");
+    const chunk = 16 * 1024;
+    for (let offset = 0; offset < 64 * 1024; offset += chunk) lanes.emit({ type: "data", lease: id, offset, bytes: new Uint8Array(chunk) });
+    for (let offset = 0; offset < 64 * 1024; offset += chunk) expect(await next()).toMatchObject({ type: "data", offset });
+
+    // The supervisor sends the queued output the credit frees before it answers the credit, as its pump does.
+    lanes.terminalReply = (request) => {
+      if (request.op === "credit") lanes.emit({ type: "data", lease: id, offset: 64 * 1024, bytes: new Uint8Array(chunk) });
+      return { ok: true };
+    };
+    expect((await server.fetch(`/api/lanes/ap-2088-1/terminal/${id}/actions`, { body: { type: "credit", through: chunk } })).status).toBe(204);
+    expect(await next()).toMatchObject({ type: "data", offset: 64 * 1024 });
+  });
+
   test("never blocks the lane's writer, nor is blocked by it", async () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);

@@ -1,7 +1,7 @@
-import { lazy, Suspense, useId, useLayoutEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutationState, type MutationState } from "@tanstack/react-query";
-import { Power, SquareTerminal, XIcon } from "lucide-react";
+import { Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -12,7 +12,7 @@ import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { Progress } from "@/components/progress";
 import { toneBadges } from "@/components/task-common";
 import { TerminalScreen } from "@/components/terminal-screen";
-import type { ManualLaneEndReply } from "@/lib/api";
+import type { LaneTerminalCloseReason, ManualLaneEndReply } from "@/lib/api";
 import type { TaskId } from "@/lib/bindings";
 import { errorMessage } from "@/lib/error-messages";
 import { bringToFront } from "@/lib/front-panel";
@@ -26,6 +26,8 @@ import { cn } from "@/lib/utils";
 import type { Messages } from "@/locales/en";
 import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
+import { SessionClosed } from "@/lib/relay/session";
+import { ApiFailure } from "@/web/session";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 // xterm.js loads with the first lane terminal shown live or taken control of.
@@ -273,13 +275,66 @@ function ScreenSection({ status, children }: { status: ReactNode; children: Reac
   );
 }
 
+/** How long a watch may take to attach, from asking for it to `ready`: past the supervisor's own 20 s attach deadline. */
+const WATCH_READY_MS = 30_000;
+/** The waits before each automatic reconnect in a row, the last repeating. */
+const WATCH_RETRY_MS = [1_000, 2_000, 5_000, 10_000];
+/** How many automatic reconnects in a row a watch makes, none of them staying live, before it waits for Reconnect. */
+const WATCH_RETRIES = 6;
+/** How long a watch stays live before its reconnects count from the first again. */
+const WATCH_STABLE_MS = 10_000;
+
+/** Why a watch is not live that may pass by itself, so it reconnects on its own: a dropped stream, a stream that fell behind, no `ready` in time, or a server or supervisor that could not answer now. */
+type TransientReason = "lost" | "overflow" | "timeout" | "unavailable";
+/** Why a watch is not live: as the server closed it, a transient reason, no terminal to watch (`notEligible`), or too many watches (`busy`). */
+type WatchReason = LaneTerminalCloseReason | TransientReason | "notEligible" | "busy";
+/** Why a watch is not live, or a refusal the view can only quote (no sign-in, a request the server would not take). */
+type WatchProblem = { readonly reason: WatchReason } | { readonly reason: "refused"; readonly error: Error };
+
+const TRANSIENT: ReadonlySet<string> = new Set<TransientReason>(["lost", "overflow", "timeout", "unavailable"]);
+const isTransient = (reason: string): reason is TransientReason => TRANSIENT.has(reason);
+
+/**
+ * Why a watch ended (`TerminalEnding`). A refusal is told by its status: a 5xx, or a 409 for a ticket used up or a lane
+ * that changed under the attach, could pass; a 404 says the lane has no terminal to watch (or the server watches none);
+ * a 409 for too many watches says so (`busy`). A credit the server no longer takes (404, 409, 5xx) lost its lease. No
+ * connection, or a relay session that closed, is a lost stream. The rest, such as no sign-in, are quoted as they are.
+ */
+function watchProblem(ending: TerminalEnding): WatchProblem {
+  if (ending.kind === "closed") return { reason: ending.reason };
+  const { error } = ending;
+  if (error instanceof TypeError || error instanceof SessionClosed) return { reason: "lost" };
+  if (!(error instanceof ApiFailure)) return { reason: "refused", error };
+  if (ending.kind === "failed") return error.status >= 500 || error.status === 404 || error.status === 409 ? { reason: "lost" } : { reason: "refused", error };
+  if (error.status >= 500) return { reason: "unavailable" };
+  if (error.status === 404) return { reason: "notEligible" };
+  if (error.status === 409) return /\(busy\)|too many/.test(error.message) ? { reason: "busy" } : { reason: "unavailable" };
+  return { reason: "refused", error };
+}
+
+/**
+ * A watch of a lane's terminal as its screen follows it: `connecting` (attempt `attempt`, its `LaneWatch` mounted
+ * under that key), `live`, `waiting` to reconnect, or `stopped` until Reconnect; `retries` counts the automatic
+ * reconnects in a row, and `problem` says why the watch is not live, `null` before anything went wrong.
+ */
+type WatchState = {
+  readonly phase: "connecting" | "live" | "waiting" | "stopped";
+  readonly attempt: number;
+  readonly retries: number;
+  readonly problem: WatchProblem | null;
+};
+
 /**
  * A working lane's screen: its terminal live and watch-only (`LaneWatch`), marked Live; or else `recent`, the screen
- * the status snapshot read, with `updated`, how old that is: while the watch connects, and for good once the watch was
- * refused or ended, as by a supervisor that cannot be watched. While the watch connects its terminal lies hidden over
+ * the status snapshot read, with `updated`, how old that is. While the watch connects its terminal lies hidden over
  * the recent screen, laid out so xterm.js can measure its room. Live, the stream has no age to state, so only
- * `warning`, the stale or error line when there is one, shows beside the badge. The watch is asked for once per mount
- * (callers key it by lane): one that ended is asked for again only when the lane's view opens anew, never on a timer.
+ * `warning`, the stale or error line when there is one, shows beside the badge.
+ * A watch that ends for a reason that may pass (`TransientReason`: a dropped stream, one that fell behind, a server
+ * that could not answer, or no `ready` within `WATCH_READY_MS`) is asked for anew, with a fresh terminal, after
+ * `WATCH_RETRY_MS` and at once when the page shows again or the browser comes back online; meanwhile the recent screen
+ * says it is reconnecting. After `WATCH_RETRIES` in a row, none live for `WATCH_STABLE_MS`, or a watch that ended for
+ * good (the device lost access, the lane changed or ended, it has no terminal to watch, too many watches, a closed
+ * watch), the recent screen says why, with Reconnect to ask again. Callers key it by lane.
  */
 function LiveLaneScreen({
   laneKey,
@@ -292,9 +347,66 @@ function LiveLaneScreen({
   warning: ReactNode;
   recent: ReactNode;
 }) {
-  const t = useMessages().details.lane;
-  const [watch, setWatch] = useState<"connecting" | "live" | "ended">("connecting");
-  const live = watch === "live";
+  const m = useMessages();
+  const t = m.details.lane;
+  const [watch, setWatch] = useState<WatchState>({ phase: "connecting", attempt: 0, retries: 0, problem: null });
+  // When the current watch went live, to tell whether it stayed live long enough to count its reconnects afresh.
+  const liveSince = useRef<number | null>(null);
+  const live = watch.phase === "live";
+  const fail = (problem: WatchProblem) => {
+    const stable = liveSince.current !== null && Date.now() - liveSince.current >= WATCH_STABLE_MS;
+    liveSince.current = null;
+    setWatch((current) => {
+      const retries = stable ? 0 : current.retries;
+      return isTransient(problem.reason) && retries < WATCH_RETRIES
+        ? { phase: "waiting", attempt: current.attempt, retries: retries + 1, problem }
+        : { phase: "stopped", attempt: current.attempt, retries, problem };
+    });
+  };
+  /** Asks for a new watch; Reconnect (`manual`) also starts the count of automatic reconnects over. */
+  const reconnect = (manual: boolean) =>
+    setWatch((current) =>
+      current.phase === "waiting" || current.phase === "stopped"
+        ? { phase: "connecting", attempt: current.attempt + 1, retries: manual ? 0 : current.retries, problem: manual ? null : current.problem }
+        : current,
+    );
+  const { phase, attempt, retries } = watch;
+  useEffect(() => {
+    if (phase !== "connecting") return;
+    const timer = setTimeout(() => fail({ reason: "timeout" }), WATCH_READY_MS);
+    return () => clearTimeout(timer);
+  }, [phase, attempt]);
+  useEffect(() => {
+    if (phase !== "waiting") return;
+    // A hidden page or one offline waits to show again, or to come back online, rather than reconnect unseen.
+    const wake = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) reconnect(false);
+    };
+    const timer = setTimeout(wake, WATCH_RETRY_MS[Math.min(retries, WATCH_RETRY_MS.length) - 1]);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [phase, attempt, retries]);
+  const { problem } = watch;
+  const notice =
+    problem === null || live ? null : phase === "stopped" ? (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p role="status" className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
+          {problem.reason === "refused" ? t.watchRefused(failureReason(problem.error, m)) : t.watchEnded[problem.reason]}
+        </p>
+        <Button size="sm" variant="secondary" label={t.reconnect} icon={<RefreshCw />} onClick={() => reconnect(true)} />
+      </div>
+    ) : (
+      isTransient(problem.reason) && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t.watchRetrying[problem.reason]}
+        </p>
+      )
+    );
   return (
     <ScreenSection
       status={
@@ -308,19 +420,24 @@ function LiveLaneScreen({
         )
       }
     >
+      {notice}
       <div className="relative flex grow flex-col overflow-clip">
         {!live && recent}
-        {watch !== "ended" && (
+        {(phase === "connecting" || live) && (
           <LiveTerminalBox className={cn(!live && "invisible absolute inset-x-0 top-0")}>
             <Suspense fallback={null}>
               <LaneWatch
+                key={attempt}
                 laneKey={laneKey}
                 label={t.liveScreenOf(laneKey)}
-                onReady={() => setWatch("live")}
+                onReady={() => {
+                  liveSince.current = Date.now();
+                  setWatch((current) => ({ ...current, phase: "live", problem: null }));
+                }}
                 onEnd={(ending) => {
                   // A refusal or an end is expected (an older supervisor, a lane that moved on); a refused credit is not.
                   if (ending.kind === "failed") console.warn(`toodo: the live view of lane ${laneKey} failed`, ending.error);
-                  setWatch("ended");
+                  fail(watchProblem(ending));
                 }}
               />
             </Suspense>
