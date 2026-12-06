@@ -25,9 +25,12 @@ function DeviceRow({ device, canRevoke }: { device: Device; canRevoke: boolean }
     <li aria-label={t.device(device.label)} data-revoked={revoked} className="flex flex-col gap-0.5">
       <span className="min-w-0 break-words">
         <span className={revoked ? "text-muted-foreground line-through" : "font-medium"}>{device.label}</span>
-        {device.current && <span className="ml-1.5 whitespace-nowrap text-muted-foreground">{t.current}</span>}
+        {device.current && (
+          <span className="ml-1.5 whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{t.current}</span>
+        )}
         {device.scope === "read" && <span className="ml-1.5 whitespace-nowrap text-muted-foreground">{t.readOnly}</span>}
       </span>
+      {device.current && device.scope === "read" && <span className="text-muted-foreground">{t.readOnlyNote}</span>}
       <span className="text-muted-foreground">
         {device.revokedAt !== null ? (
           time(device.revokedAt, t.revoked)
@@ -108,8 +111,9 @@ export function DevicesStatus() {
 }
 
 /**
- * Settings > Devices: the browsers signed in to this server, with those revoked or expired folded away below them, and
- * whether the server password signs a browser in; the latter is asked of the server only while shown (`active`).
+ * Settings > Devices: a one-line intro, then the devices signed in to this server (this one badged) with those revoked
+ * or expired folded away below them. Closed "For server admins" help follows, saying how a browser signs in and whether
+ * the server password does; the latter is asked of the server only while shown (`active`).
  */
 export function DevicesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
@@ -133,29 +137,12 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void devices.refetch()} />
         </div>
       )}
-      {current && (
-        <div role="group" aria-label={t.thisBrowser} className="flex flex-col gap-1 rounded-md bg-muted px-2 py-1.5">
-          <p>
-            <span className="text-muted-foreground">{t.thisBrowserPrefix}</span>
-            <span className="font-medium break-words">{current.label}</span>
-          </p>
-          {current.scope === "read" && <p className="text-muted-foreground">{t.readOnlyNote}</p>}
-        </div>
-      )}
       {devices.isPending && (
         <p role="status" className="text-muted-foreground">
           {t.loading}
         </p>
       )}
       {devices.data?.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
-      {devices.data && <p className="text-muted-foreground">{t.signInOther}</p>}
-      {password.data !== undefined && (
-        <p className="text-muted-foreground">
-          {fill(password.data.enabled ? t.passwordOn : t.passwordOff, {
-            command: <code className="whitespace-nowrap font-mono">toodo password</code>,
-          })}
-        </p>
-      )}
       {signedIn.length > 0 && (
         <ul aria-label={t.list} className="flex flex-col gap-2">
           {signedIn.map(row)}
@@ -167,6 +154,21 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
           <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
             {signedOut.map(row)}
           </ul>
+        </details>
+      )}
+      {devices.data && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t.adminHelp}</summary>
+          <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
+            <p>{t.signInHelp}</p>
+            {password.data !== undefined && (
+              <p>
+                {fill(password.data.enabled ? t.passwordOn : t.passwordOff, {
+                  command: <code className="whitespace-nowrap font-mono">toodo password</code>,
+                })}
+              </p>
+            )}
+          </div>
         </details>
       )}
     </section>

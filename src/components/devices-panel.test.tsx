@@ -43,7 +43,7 @@ describe("DevicesPanel", () => {
     const list = await screen.findByRole("list", { name: "Signed-in devices" });
     expect(deviceNames(list)).toEqual(["Device Laptop", "Device Phone"]);
     expect(list.closest("details")).toBeNull();
-    expect(within(list).getByRole("listitem", { name: "Device Laptop" })).toHaveTextContent("(this device)");
+    expect(within(list).getByRole("listitem", { name: "Device Laptop" })).toHaveTextContent("This device");
     expect(within(list).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Last seen");
     expect(screen.getByText("2 signed in")).toBeInTheDocument();
 
@@ -78,12 +78,17 @@ describe("DevicesPanel", () => {
     expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(1);
   });
 
-  it("names this browser's device", async () => {
+  it("has no This browser box and keeps the admin instructions in a closed disclosure", async () => {
     renderPanel();
 
-    const group = await screen.findByRole("group", { name: "This browser" });
-    expect(group).toHaveTextContent("This browser: Laptop");
-    expect(within(group).queryByRole("button")).toBeNull();
+    await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(screen.queryByRole("group", { name: "This browser" })).toBeNull();
+    expect(screen.queryByText(/This browser:/)).toBeNull();
+    const help = screen.getByText(/run the command its sign-in screen shows on the server's machine/);
+    const details = help.closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
+    expect(details).toContainElement(screen.getByText("For server admins"));
   });
 
   it("counts no signed-in devices when the only listed device was revoked", async () => {
@@ -115,7 +120,7 @@ describe("DevicesPanel", () => {
   it("tells how to sign in another browser by command", async () => {
     renderPanel();
 
-    expect(await screen.findByText(/run the command it shows on the server's machine/)).toBeInTheDocument();
+    expect(await screen.findByText(/run the command its sign-in screen shows on the server's machine/)).toBeInTheDocument();
   });
 
   it("says while shown whether password sign-in is on and how to turn it on or off", async () => {
