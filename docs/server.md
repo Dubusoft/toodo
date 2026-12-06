@@ -266,8 +266,9 @@ Windows its install.ps1 in Windows PowerShell (`--dev` takes prereleases too); i
 version the release runs), it runs `npm install -g @dubusoft/toodo@<version>` of the
 `latest` dist-tag (`--dev`: `dev`) and that version's `toodo init` instead, and never
 moves to an older version. The supervisor updates a release by itself: every 5 minutes
-it asks npm for the newest version of the release's channel (`dev` for a `-dev` version,
-else `latest`), and when it is newer runs that `dori update` outside the service (the
+it reads the newest published GitHub release of the release's channel (any version for a
+`-dev` version, else the latest stable release; drafts don't count; installed with npm, npm's dist-tag of
+that channel), and when it is newer runs that `dori update` outside the service (the
 systemd user unit `dori-auto-update` on Linux, the launchd job of that label on macOS,
 the one-shot task `\toodo\toodo-update` on Windows, which deletes itself once it ran; the
 last two log to `~/.toodo/state/auto-update.log`), whatever lanes are open. It starts at most

@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { eventClass } from "../src/event-policy.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import {
   AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
-  readAutoUpdateState, RELEASE_CHECK_MS, RELEASE_UPDATE_INTERVAL_MS, writeUpdateResult,
+  readAutoUpdateState, RELEASE_CHECK_MS, RELEASE_UPDATE_INTERVAL_MS, releaseUpdates, writeUpdateResult,
 } from "../src/auto-update.ts";
 
 let dir = "";
@@ -52,7 +52,7 @@ const auto = (env: Record<string, string> = { PATH: "/usr/bin", HOME: "/home/u" 
   command: ["/bin/bun", "/dori/src/cli.ts", "update", "--dev"],
   ...more,
 });
-/** A release install running `installed`, whose npm channel has `latest`; the checks it made. */
+/** A release install running `installed`, whose channel's newest GitHub release is `latest`; the checks it made. */
 let installed = "";
 let latest = "";
 let checks = 0;
@@ -79,6 +79,32 @@ beforeEach(() => {
   installed = "2.0.1-dev.290"; latest = "2.0.1-dev.290"; checks = 0;
 });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
+
+test("an npm install's release check reads npm's dist-tag of its channel, any other install GitHub's releases", async () => {
+  const prefix = join(dir, "npm");
+  const pkg = join(prefix, "lib", "node_modules", "@dubusoft", "toodo");
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@dubusoft/toodo", version: "2.0.1-dev.290" }));
+  const seen: string[] = [];
+  const npm: Runner = async (argv) => {
+    const line = argv.join(" ");
+    seen.push(line);
+    if (line === "npm prefix -g") return { code: 0, out: `${prefix}\n`, err: "" };
+    if (line === "npm view @dubusoft/toodo@dev version") return { code: 0, out: "2.0.1-dev.291\n", err: "" };
+    return { code: 1, out: "", err: "" };
+  };
+  const { check } = releaseUpdates(npm, dir);
+  expect(await check("2.0.1-dev.290")).toEqual({ current: "2.0.1-dev.290", channel: "dev", latest: "2.0.1-dev.291", newer: true, error: null });
+  // The global package is another version, so the bundle came from install.sh: GitHub's releases (a closed port here).
+  const api = process.env.TOODO_RELEASES_API;
+  process.env.TOODO_RELEASES_API = "http://127.0.0.1:1";
+  try {
+    expect((await check("2.0.1-dev.289")).error).toStartWith("cannot reach GitHub releases http://127.0.0.1:1");
+  } finally {
+    if (api === undefined) delete process.env.TOODO_RELEASES_API; else process.env.TOODO_RELEASES_API = api;
+  }
+  expect(seen).toEqual(["npm prefix -g", "npm view @dubusoft/toodo@dev version", "npm prefix -g"]);
+});
 
 test("the supervisor's GitHub tokens reach the update unit by name, never by value", async () => {
   noteDevMerge(dir, "Dubusoft/dori-mode#7");
@@ -216,7 +242,7 @@ test("a state file left by an older supervisor with lanes recorded as blockers s
   expect(readAutoUpdateState(dir)).toEqual({ pending: [], running: { at: 1_000, merges: ["Dubusoft/dori-mode#5"] } });
 });
 
-test("a release install starts dori update --dev once npm's dev channel has a newer version, and tries each version once", async () => {
+test("a release install starts dori update --dev once the dev channel has a newer release, and tries each version once", async () => {
   const a = release();
   await a.tick(emit);
   expect(starts()).toEqual([]);

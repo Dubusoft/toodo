@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { compareVersions, PACKAGE } from "../../../../../server/src/commands/updates.ts";
+import { checkNpm, PACKAGE } from "../../../../../server/src/commands/updates.ts";
 import { toodoConfigDir } from "../../../../../server/src/home/install-record.ts";
 import { replaceFileAtomic } from "./durable-write.ts";
 import { HOST_UNIT } from "./host-runtimes.ts";
@@ -303,11 +303,11 @@ const npmLayoutOf = (prefix: string, platform: string): { readonly modules: stri
  * is looked up in the global node_modules of the platform's layout (npmLayoutOf): `<prefix>/lib/node_modules` on POSIX,
  * `<prefix>\node_modules` on Windows.
  */
-export const npmPrefixOf = async (d: UpdateDeps, version: string): Promise<string | undefined> => {
-  const r = await d.run(["npm", "prefix", "-g"], { timeoutMs: 30_000 });
+export const npmPrefixOf = async (run: Runner, version: string, platform: string = process.platform): Promise<string | undefined> => {
+  const r = await run(["npm", "prefix", "-g"], { timeoutMs: 30_000 });
   const prefix = r.code === 0 ? r.out.trim().split("\n")[0] : undefined;
   if (!prefix) return undefined;
-  const manifest = join(npmLayoutOf(prefix, d.platform ?? process.platform).modules, ...PACKAGE.split("/"), "package.json");
+  const manifest = join(npmLayoutOf(prefix, platform).modules, ...PACKAGE.split("/"), "package.json");
   if (!existsSync(manifest)) return undefined;
   return (JSON.parse(readFileSync(manifest, "utf8")) as { version?: unknown }).version === version ? prefix : undefined;
 };
@@ -320,15 +320,14 @@ export const npmPrefixOf = async (d: UpdateDeps, version: string): Promise<strin
 const updateNpm = async (
   d: UpdateDeps, branch: "main" | "dev", force: boolean, current: string, prefix: string, noService: boolean, s: UpdateSteps,
 ): Promise<number> => {
-  const tag = branch === "dev" ? "dev" : "latest";
-  const viewed = await d.run(["npm", "view", `${PACKAGE}@${tag}`, "version"], { timeoutMs: 60_000 });
-  const target = viewed.code === 0 ? viewed.out.trim() : "";
-  if (compareVersions(target, current) === null) {
-    d.log(`UPDATE_FAILED npm view ${PACKAGE}@${tag} version: ${(viewed.err || viewed.out).trim().split("\n")[0] || "no version"}`);
+  const check = await checkNpm(current, d.run, branch === "dev" ? "dev" : "latest");
+  const target = check.latest;
+  if (target === null) {
+    d.log(`UPDATE_FAILED ${check.error}`);
     return 1;
   }
-  if (!force && (compareVersions(target, current) ?? 0) <= 0) {
-    d.log(`UP_TO_DATE npm ${PACKAGE}@${current}${target === current ? "" : ` (${tag} is ${target})`}`);
+  if (!force && !check.newer) {
+    d.log(`UP_TO_DATE npm ${PACKAGE}@${current}${target === current ? "" : ` (${check.channel} is ${target})`}`);
     return settle(s);
   }
   const spec = `${PACKAGE}@${target}`;
@@ -360,7 +359,7 @@ const updateRelease = async (
   const platform = d.platform ?? process.platform;
   const current = await toodoVersion(d.run, release.bundle, platform);
   if (current === undefined) { d.log(`UPDATE_FAILED ${releaseBinary(release.bundle, platform)} --version printed no version`); return 1; }
-  const prefix = await npmPrefixOf(d, current);
+  const prefix = await npmPrefixOf(d.run, current, d.platform);
   if (prefix !== undefined) return updateNpm(d, branch, force, current, prefix, release.noService === true, s);
   const tag = await releaseTag(d, release.releases, branch, platform);
   if (tag === undefined) { d.log(`UPDATE_FAILED found no ${branch === "dev" ? "release or prerelease" : "release"} at ${release.releases}`); return 1; }

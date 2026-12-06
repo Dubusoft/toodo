@@ -39,7 +39,7 @@ in a new data directory.
 - The checkout reports the version of its branch (Settings > About, `toodo --version`): on
   `main` the version in `package.json`; on any other branch the dev channel's next patch
   with the commit, e.g. `2.0.1-dev+2dc7be1`. npm publishes no such build, so the update
-  check says the checkout updates with `toodo update` instead of comparing it with npm.
+  check says the checkout updates with `toodo update` instead of comparing it with the GitHub releases.
 - With remote access on (Settings > Devices & sign-in, or `toodo remote connect` in a
   terminal on the host), the host keeps its uplink to
   `relay.toodo.dev`, and the app of its channel opens the web app built for the relay at it:

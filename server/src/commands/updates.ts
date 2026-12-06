@@ -1,17 +1,23 @@
-// Whether a newer Toodo is published on npm: the web app shows it in its settings.
+// Whether a newer Toodo is released on GitHub: the web app shows it in its settings, and Dori's
+// supervisor updates a release install from it.
 
 import { STATUS_CODES } from "node:http";
 
 // The reply type straight from the shared API, which imports nothing: Dori's update imports this module too.
 import type { UpdateCheck } from "../../../src/lib/api.ts";
 
-/** The npm package Toodo is published as. */
+/** The npm package Toodo is published as; Dori's pending release updates are named `<PACKAGE>@<version>`. */
 export const PACKAGE = "@dubusoft/toodo";
-/** The registry the server asks, unless `TOODO_NPM_REGISTRY` names another one. */
-const DEFAULT_REGISTRY = "https://registry.npmjs.org";
+/** The GitHub REST API of the repository the server asks, unless `TOODO_RELEASES_API` names another one. */
+const DEFAULT_RELEASES_API = "https://api.github.com/repos/Dubusoft/toodo";
+/** Where people see every release. */
+const RELEASES_PAGE = "https://github.com/Dubusoft/toodo/releases";
+/** How many of the newest releases the dev channel looks through: the npm workflow keeps the newest 10 dev
+ * prereleases (plus the v1.x ones), and a newer stable release is newer than all of them. */
+const RELEASES_PAGE_SIZE = 100;
 const TIMEOUT_MS = 10_000;
 
-/** The npm dist-tag an installed `version` follows: prereleases come from `dev`. */
+/** The channel an installed `version` follows: prereleases follow `dev`, releases `latest`. */
 export function channelOf(version: string): "dev" | "latest" {
   return version.includes("-") ? "dev" : "latest";
 }
@@ -71,31 +77,66 @@ export function compareVersions(version: string, installed: string): number | nu
   return comparePre(a.pre, b.pre);
 }
 
-/** The check of `current` against the registry's dist-tags document of `PACKAGE`, e.g.
- * `{"latest":"1.3.2","dev":"1.3.3-dev.70"}`. */
-export function fromDistTags(current: string, tags: unknown): UpdateCheck {
+/**
+ * The version of a GitHub release a channel can update to, else `null`: the release's tag is `v<semver>` (which
+ * leaves out `updater-dev`, the desktop updater feed) and it is not a draft. The npm workflow
+ * (.github/workflows/npm.yml, job release) creates each release as a draft, uploads every platform's archive and
+ * checksum and then install.sh and install.ps1, and only then publishes it (`gh release edit --draft=false`), so a
+ * release that is not a draft has its install assets; a run that fails halfway leaves a draft, which a re-run
+ * finishes. Drafts are only listed to a token that can push, hence the check. No asset is required by name: the
+ * v1.x releases, still the newest stable ones, predate install.sh.
+ */
+function releaseVersion(release: unknown, channel: "dev" | "latest"): string | null {
+  if (typeof release !== "object" || release === null) return null;
+  const { tag_name: tag, draft, prerelease } = release as Record<string, unknown>;
+  if (draft !== false || typeof tag !== "string" || !tag.startsWith("v")) return null;
+  const version = tag.slice(1);
+  const parsed = parseVersion(version);
+  if (parsed === null) return null;
+  // The latest channel takes only releases; the dev channel takes prereleases and releases alike.
+  if (channel === "latest" && (prerelease !== false || parsed.pre.length > 0)) return null;
+  return version;
+}
+
+/** The check of `current` against `releases`, GitHub release objects (`tag_name`, `draft`, `prerelease`):
+ * the newest version among those its channel can update to. */
+export function fromReleases(current: string, releases: readonly unknown[]): UpdateCheck {
   const channel = channelOf(current);
-  const tag = typeof tags === "object" && tags !== null ? (tags as Record<string, unknown>)[channel] : undefined;
-  const latest = typeof tag === "string" ? tag : null;
+  let latest: string | null = null;
+  for (const release of releases) {
+    const version = releaseVersion(release, channel);
+    if (version !== null && (latest === null || (compareVersions(version, latest) ?? 0) > 0)) latest = version;
+  }
   return {
     current,
     channel,
     latest,
     newer: latest !== null && (compareVersions(latest, current) ?? 0) > 0,
-    error: latest === null
-      ? `npm has no ${channel} version of ${PACKAGE}; see the releases at https://github.com/Dubusoft/toodo/releases`
-      : null,
+    error: latest === null ? `GitHub has no complete ${channel} release of Toodo; see the releases at ${RELEASES_PAGE}` : null,
   };
 }
 
-async function distTags(registry: string): Promise<unknown> {
-  const url = new URL(`${registry.replace(/\/+$/, "")}/-/package/${PACKAGE}/dist-tags`).href;
+/** The releases the channel picks from: the latest release (GitHub skips prereleases and drafts there; none
+ * when it answers 404) for `latest`, the newest releases for `dev`. */
+async function releases(api: string, channel: "dev" | "latest"): Promise<unknown[]> {
+  const base = api.replace(/\/+$/, "");
+  const url = new URL(channel === "latest" ? `${base}/releases/latest` : `${base}/releases?per_page=${RELEASES_PAGE_SIZE}`).href;
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
   let response: Response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: "follow" });
+    response = await fetch(url, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: "follow",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "toodo",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
   } catch {
     throw new Error(`error sending request for url (${url})`);
   }
+  if (channel === "latest" && response.status === 404) return [];
   if (!response.ok) {
     throw new Error(`GET ${url} answered ${response.status} ${STATUS_CODES[response.status] ?? "<unknown status code>"}`);
   }
@@ -105,36 +146,62 @@ async function distTags(registry: string): Promise<unknown> {
   } catch {
     throw new Error(`request or response body error for url (${url})`);
   }
+  let json: unknown;
   try {
-    return JSON.parse(body);
+    json = JSON.parse(body);
   } catch (error) {
     throw new Error(`GET ${url} sent no JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (channel === "latest") return [json];
+  if (!Array.isArray(json)) throw new Error(`GET ${url} sent no list of releases`);
+  return json;
 }
 
-/** Asks the npm registry (`TOODO_NPM_REGISTRY`, else the public one) for the newest version
- * on the channel of `current`, the version the server runs. */
+/** Asks GitHub's releases (`TOODO_RELEASES_API`, else Dubusoft/toodo's; `GH_TOKEN` or `GITHUB_TOKEN`, when set,
+ * raises the rate limit) for the newest version on the channel of `current`, the version the server runs. */
 export async function checkUpdate(
   current: string,
-  registry = process.env.TOODO_NPM_REGISTRY || DEFAULT_REGISTRY,
+  api = process.env.TOODO_RELEASES_API || DEFAULT_RELEASES_API,
 ): Promise<UpdateCheck> {
+  const channel = channelOf(current);
   try {
-    return fromDistTags(current, await distTags(registry));
+    return fromReleases(current, await releases(api, channel));
   } catch (cause) {
     return {
       current,
-      channel: channelOf(current),
+      channel,
       latest: null,
       newer: false,
-      error: `cannot reach the npm registry ${registry}: ${cause instanceof Error ? cause.message : String(cause)}; check the server's network`,
+      error: `cannot reach GitHub releases ${api}: ${cause instanceof Error ? cause.message : String(cause)}; check the server's network`,
     };
   }
 }
 
+/** The check of an npm install running `current` against npm's dist-tag `channel` (the channel of `current` unless
+ * given), read with `npm view <PACKAGE>@<channel> version` through `run`. An npm install updates from npm, which
+ * publishes a version only after its GitHub release (.github/workflows/npm.yml, job publish), so GitHub's releases may
+ * name a version npm does not have yet. */
+export async function checkNpm(
+  current: string,
+  run: (argv: readonly string[]) => Promise<{ readonly code: number; readonly out: string; readonly err?: string }>,
+  channel: "dev" | "latest" = channelOf(current),
+): Promise<UpdateCheck> {
+  const spec = `${PACKAGE}@${channel}`;
+  const viewed = await run(["npm", "view", spec, "version"]);
+  // The version is the first line: a caller's `out` may be stdout followed by stderr, where npm prints its warnings.
+  const latest = viewed.code === 0 ? (viewed.out.trim().split("\n")[0] ?? "") : "";
+  const order = compareVersions(latest, current);
+  if (order === null) {
+    const why = (viewed.err || viewed.out).trim().split("\n")[0] || "no version";
+    return { current, channel, latest: null, newer: false, error: `npm view ${spec} version: ${why}` };
+  }
+  return { current, channel, latest, newer: order > 0, error: null };
+}
+
 /** The update check the web app shows for `current`. A dev checkout's version carries its commit
- * as build metadata (`2.0.1-dev+2dc7be1`, server/src/http/version.ts), which npm never publishes,
- * so there is nothing on npm to compare it with: git updates it. Any other version asks the
- * registry. */
+ * as build metadata (`2.0.1-dev+2dc7be1`, server/src/http/version.ts), which no release is built
+ * from, so there is nothing released to compare it with: git updates it. Any other version asks
+ * GitHub's releases. */
 export async function appUpdateCheck(current: string): Promise<UpdateCheck> {
   if (!current.includes("+")) return checkUpdate(current);
   return {
@@ -142,6 +209,6 @@ export async function appUpdateCheck(current: string): Promise<UpdateCheck> {
     channel: channelOf(current),
     latest: null,
     newer: false,
-    error: `Toodo ${current} runs from a source checkout, which toodo update updates from git; npm publishes no build to compare it with`,
+    error: `Toodo ${current} runs from a source checkout, which toodo update updates from git; no release is built from it to compare it with`,
   };
 }
