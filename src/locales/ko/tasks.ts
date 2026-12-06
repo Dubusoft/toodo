@@ -2,15 +2,17 @@ import type { Messages } from "@/locales/en";
 
 export const tasks: Partial<Messages["tasks"]> = {
   statuses: {
-    planned: "진행 불가",
+    planned: "차단됨",
     ready: "시작 가능",
-    waiting: "계획됨",
+    waiting: "예약됨",
     paused: "일시 중지",
     in_progress: "진행 중",
     in_review: "완료 대기",
     done: "완료",
     not_adopted: "미채택"
   },
+  moreStatuses: "더 보기",
+  fewerStatuses: "접기",
   plannedOn: "계획일",
   dueStates: {
     on_time: "기한 내 완료",
@@ -73,7 +75,7 @@ export const tasks: Partial<Messages["tasks"]> = {
   typeFilter: "유형 필터",
   autopilotFilter: "자동 실행으로 표시된 태스크만 보기",
   showFinished: "완료 보기",
-  showFinishedHint: "완료·채택 안 됨 태스크도 타임라인에 표시",
+  showFinishedHint: "완료·미채택 태스크도 타임라인에 표시",
   clearFilters: "필터 지우기",
   back: "뒤로",
   deleteDone: "완료 태스크 삭제",

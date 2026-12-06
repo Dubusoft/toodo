@@ -88,7 +88,7 @@ export function ArchivePanel() {
           <ArchiveItem
             key={task.id}
             name={`#${task.id} ${task.title}`}
-            detail={m.alerts.statuses[task.status]}
+            detail={m.tasks.statuses[task.status === "done" && task.resolution === "not_adopted" ? "not_adopted" : task.status]}
             busy={busy}
             onRestore={() => {
               reset();

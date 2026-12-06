@@ -18,7 +18,7 @@ describe("taskStatusAlerts", () => {
         [{ ...login, status: "in_progress" }, { ...logout, status: "done", resolution: "merged" }, task(3, "Add search", "planned")],
       ),
     ).toEqual([
-      { title: "Task started", body: "#1 Add login: Planned -> In progress", pushedAs: "started" },
+      { title: "Task started", body: "#1 Add login: Blocked -> In progress", pushedAs: "started" },
       { title: "Task done", body: "#2 Add logout: Awaiting completion -> Done", pushedAs: "finished" },
     ]);
   });
@@ -35,7 +35,7 @@ describe("taskStatusAlerts", () => {
       { title: "Task done", body: "#1 Add login: In progress -> Completed", pushedAs: "finished" },
     ]);
     expect(taskStatusAlerts([started], [login])).toEqual([
-      { title: "Task paused", body: "#1 Add login: In progress -> Planned", pushedAs: null },
+      { title: "Task paused", body: "#1 Add login: In progress -> Blocked", pushedAs: null },
     ]);
   });
 
@@ -49,8 +49,8 @@ describe("taskStatusAlerts", () => {
 describe("notify", () => {
   const shown = vi.fn();
   const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
-  const paused: TaskAlert = { title: "Task paused", body: "#1 Add login: In progress -> Planned", pushedAs: null };
-  const started: TaskAlert = { title: "Task started", body: "#1 Add login: Planned -> In progress", pushedAs: "started" };
+  const paused: TaskAlert = { title: "Task paused", body: "#1 Add login: In progress -> Blocked", pushedAs: null };
+  const started: TaskAlert = { title: "Task started", body: "#1 Add login: Blocked -> In progress", pushedAs: "started" };
 
   /** A browser whose notification permission stands at `permission`. */
   function stubNotification(permission: NotificationPermission) {

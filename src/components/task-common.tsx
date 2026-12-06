@@ -71,7 +71,7 @@ export function taskTypeOptions(m: Messages) {
 /**
  * The status of `task`, naming a planned task that can be started now "Ready", one still
  * waiting on a prerequisite "Blocked", one that was worked on before "Paused", a task that
- * waits until a time "Planned" with the time left, e.g. "Planned ~7d", and a task concluded
+ * waits until a time "Scheduled" with the time left, e.g. "Scheduled ~7d", and a task concluded
  * without merging "Not adopted".
  */
 export function statusLabel(task: Task, byId: ReadonlyMap<TaskId, Task>, m: Messages = en): string {

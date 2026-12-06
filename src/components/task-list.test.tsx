@@ -241,6 +241,41 @@ describe("TaskList of a workspace", () => {
     expect(within(rows[3]).queryByRole("note")).toBeNull();
   });
 
+  it("shows only the Ready, In progress and Done status chips until More is pressed", async () => {
+    renderTasks(app, [task(3, app, "Write outline")]);
+
+    const group = await screen.findByRole("group", { name: "Status filter" });
+    const hidden = ["Blocked", "Scheduled", "Paused", "Awaiting completion", "Not adopted"];
+    for (const name of ["Ready", "In progress", "Done", "More"]) {
+      expect(within(group).getByRole("button", { name })).toBeInTheDocument();
+    }
+    for (const name of hidden) expect(within(group).queryByRole("button", { name })).toBeNull();
+
+    const more = within(group).getByRole("button", { name: "More" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    for (const name of [...hidden, "Fewer"]) {
+      expect(within(group).getByRole("button", { name })).toBeInTheDocument();
+    }
+
+    fireEvent.click(more);
+    for (const name of hidden) expect(within(group).queryByRole("button", { name })).toBeNull();
+  });
+
+  it("keeps a selected status chip visible while the other statuses are collapsed", async () => {
+    renderTasks(app, [task(3, app, "Write outline")]);
+
+    const group = await screen.findByRole("group", { name: "Status filter" });
+    const more = within(group).getByRole("button", { name: "More" });
+    fireEvent.click(more);
+    fireEvent.click(within(group).getByRole("button", { name: "Paused" }));
+    fireEvent.click(more);
+
+    expect(within(group).getByRole("button", { name: "Paused" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).queryByRole("button", { name: "Blocked" })).toBeNull();
+  });
+
   it("shows the workspace repository as a link and saves edits to its details", async () => {
     mocked.updateWorkspace.mockResolvedValue(ok({ ...app, repository: null }));
     renderTasks(app, []);

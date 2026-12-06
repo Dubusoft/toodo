@@ -59,16 +59,6 @@ export const details: Partial<Messages["details"]> = {
     week: "주",
     month: "월",
   },
-  status: {
-    planned: "차단됨",
-    ready: "시작 가능",
-    waiting: "계획됨",
-    paused: "일시 중지",
-    in_progress: "진행 중",
-    in_review: "완료 대기",
-    done: "완료",
-    not_adopted: "미채택",
-  },
   due: {
     on_time: "기한 내 완료",
     late: "기한 후 완료",
@@ -104,7 +94,6 @@ export const details: Partial<Messages["details"]> = {
     count: (n: number) => `메모 (${n}개)`,
   },
   fields: {
-    inReview: "리뷰 중",
     reasons: (id: number) => `#${id} 상태 변경 사유`,
     refsOf: (id: number) => `#${id} 참조`,
     timelineOf: (id: number) => `#${id} 타임라인`,

@@ -197,7 +197,7 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
   const m = useMessages();
   const { task, thread } = chat;
   const supervisorAwaited = task.status === "in_review" && (thread === null || !awaitsAnswer(thread)) && awaitsSupervisor(task, Date.now() / 1000);
-  const status = thread?.lastMessage ?? (task.status === "in_review" && !supervisorAwaited ? m.chat.inReview : "");
+  const status = thread?.lastMessage ?? (task.status === "in_review" && !supervisorAwaited ? m.tasks.statuses.in_review : "");
   return (
     <li>
       <PlaceButton

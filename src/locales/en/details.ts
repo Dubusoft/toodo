@@ -58,16 +58,6 @@ export const details = {
     week: "Week",
     month: "Month",
   },
-  status: {
-    planned: "Blocked",
-    ready: "Ready",
-    waiting: "Planned",
-    paused: "Paused",
-    in_progress: "In progress",
-    in_review: "Awaiting completion",
-    done: "Done",
-    not_adopted: "Not adopted",
-  },
   due: {
     on_time: "On time",
     late: "Late",
@@ -103,7 +93,6 @@ export const details = {
     count: (n: number) => `Notes (${n})`,
   },
   fields: {
-    inReview: "In review",
     reasons: (id: number) => `Reasons of #${id}`,
     refsOf: (id: number) => `Refs of #${id}`,
     timelineOf: (id: number) => `Timeline of #${id}`,

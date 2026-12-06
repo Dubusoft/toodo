@@ -1,12 +1,9 @@
 // Browser notifications about task status changes.
 export const alerts = {
+  /** A done task by its resolution where an alert tells them apart; other statuses are `tasks.statuses`. */
   statuses: {
-    planned: "Planned",
-    in_progress: "In progress",
-    in_review: "Awaiting completion",
     done: "Done",
     completed: "Completed",
-    not_adopted: "Not adopted",
   },
   started: "Task started",
   awaitingCompletion: "Task awaiting completion",

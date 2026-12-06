@@ -3,13 +3,15 @@ export const tasks = {
   statuses: {
     planned: "Blocked",
     ready: "Ready",
-    waiting: "Planned",
+    waiting: "Scheduled",
     paused: "Paused",
     in_progress: "In progress",
     in_review: "Awaiting completion",
     done: "Done",
     not_adopted: "Not adopted"
   },
+  moreStatuses: "More",
+  fewerStatuses: "Fewer",
   plannedOn: "Planned on",
   dueStates: {
     on_time: "On time",

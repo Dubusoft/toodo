@@ -15,7 +15,7 @@ import { cachedTasks } from "./tasks";
  */
 export function useServerEvents() {
   const queryClient = useQueryClient();
-  const { alerts } = useMessages();
+  const m = useMessages();
   useEffect(() => watchUnreadChat(queryClient), [queryClient]);
   useEffect(() => {
     const subscriptions = [
@@ -27,7 +27,7 @@ export function useServerEvents() {
           return;
         }
         const next = cachedTasks(queryClient) ?? [];
-        notify(taskStatusAlerts(previous, next, alerts)).catch((error: unknown) =>
+        notify(taskStatusAlerts(previous, next, m)).catch((error: unknown) =>
           console.error("toodo: failed to show status notifications", error),
         );
       }),
@@ -44,5 +44,5 @@ export function useServerEvents() {
         void subscription.then((unlisten) => unlisten());
       }
     };
-  }, [queryClient, alerts]);
+  }, [queryClient, m]);
 }

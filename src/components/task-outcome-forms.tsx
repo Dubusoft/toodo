@@ -189,7 +189,7 @@ export function OutcomeForm({ task, onDone }: { task: Task; onDone: () => void }
       onKeyDown={guard.onKeyDown}
     >
       <p className="text-xs text-muted-foreground">
-        {m.details.outcome.outcomeDescription(task.id, (task.resolution === null ? m.details.status.done : m.details.resolution[task.resolution]).toLowerCase())}
+        {m.details.outcome.outcomeDescription(task.id, (task.resolution === null ? m.tasks.statuses.done : m.details.resolution[task.resolution]).toLowerCase())}
       </p>
       <Selector
         label={m.details.outcome.newOutcome(task.id)}

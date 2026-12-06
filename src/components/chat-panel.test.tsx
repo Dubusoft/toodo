@@ -159,7 +159,7 @@ describe("Chat", () => {
     expect(working).toHaveTextContent("#7Task 7[progress] ap-7 Tests pass");
     expect(working).not.toHaveTextContent("#9");
     const waiting = screen.getByRole("list", { name: "Needs answer" });
-    expect(waiting).toHaveTextContent("#8Task 8In review");
+    expect(waiting).toHaveTextContent("#8Task 8Awaiting completion");
 
     fireEvent.click(within(waiting).getByRole("button", { name: /#8/ }));
     await waitFor(() =>
