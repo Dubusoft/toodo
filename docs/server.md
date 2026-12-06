@@ -407,6 +407,10 @@ because it clears site data on exit, signs in again and keeps one device; older 
 that share the name are revoked. Two browsers that should both stay signed in need
 different names.
 
+A device that went unused for 7 days after a newer device with the same name signed in is
+revoked by the server, checked hourly; devices registered to never expire are kept. It signs
+in again as usual.
+
 A device token expires once it goes unused for its lifetime: 90 days unless the
 registration picks another one (30 days, a year, or never in the web app). Each use moves
 its expiry to that long after the use, so a device in use stays signed in, and one left

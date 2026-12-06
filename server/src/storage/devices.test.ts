@@ -1,12 +1,13 @@
 import { beforeEach, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 
-import { type Device, DeviceLabel, LAST_SEEN_PRECISION, deviceId } from "../domain/device.ts";
+import { type Device, DeviceLabel, LAST_SEEN_PRECISION, SUPERSEDED_IDLE, deviceId } from "../domain/device.ts";
 import {
   authenticateDevice,
   createDevice,
   listDevices,
   markDeviceSeen,
+  retireSupersededDevices,
   revokeDevice,
 } from "./devices.ts";
 import { StorageError } from "./errors.ts";
@@ -241,4 +242,72 @@ test("signing in again drops the push subscription of the lost state", () => {
   subscribe(phone.id);
   revokeDevice(db, phone.id, 3_000);
   expect(subscriptions()).toBe(0);
+});
+
+function signIn(browserKey: string, tokenHash: string, at: number, lifetimeDays: number | null = 90): Device {
+  return createDevice(
+    db,
+    { label: DeviceLabel.parse("Chrome"), tokenHash, scope: "full", lifetimeDays, browserKey },
+    at,
+  );
+}
+
+const TOKENS = ["a", "b", "c"].map((c) => c.repeat(64));
+const SUPERSEDED_AT = 1_000 + 10 * DAY;
+
+test("an idle device superseded by a newer sign-in is revoked", () => {
+  const old = signIn("old", TOKENS[0]!, 1_000);
+  const fresh = signIn("new", TOKENS[1]!, 2_000);
+  expect(retireSupersededDevices(db, SUPERSEDED_AT)).toEqual([old.id]);
+  const devices = listDevices(db);
+  expect(devices.map((d) => [d.id, d.revokedAt])).toEqual([
+    [fresh.id, null],
+    [old.id, SUPERSEDED_AT],
+  ]);
+  expect(retireSupersededDevices(db, SUPERSEDED_AT + 1)).toEqual([]);
+});
+
+test("a device used after the newer sign-in is kept", () => {
+  const old = signIn("old", TOKENS[0]!, 1_000);
+  signIn("new", TOKENS[1]!, 2_000);
+  markDeviceSeen(db, old.id, 3_000);
+  expect(retireSupersededDevices(db, 3_000 + SUPERSEDED_IDLE - 1)).toEqual([]);
+});
+
+test("a superseded device idle for less than seven days is kept", () => {
+  signIn("old", TOKENS[0]!, 1_000);
+  signIn("new", TOKENS[1]!, 2_000);
+  expect(retireSupersededDevices(db, 1_000 + SUPERSEDED_IDLE - 1)).toEqual([]);
+});
+
+test("a device registered to never expire is kept", () => {
+  signIn("old", TOKENS[0]!, 1_000, null);
+  signIn("new", TOKENS[1]!, 2_000);
+  expect(retireSupersededDevices(db, SUPERSEDED_AT)).toEqual([]);
+});
+
+test("a device whose only namesake is revoked is kept", () => {
+  signIn("old", TOKENS[0]!, 1_000);
+  const fresh = signIn("new", TOKENS[1]!, 2_000);
+  revokeDevice(db, fresh.id, 3_000);
+  expect(retireSupersededDevices(db, SUPERSEDED_AT)).toEqual([]);
+});
+
+test("revoking a superseded device drops its push subscription", () => {
+  const old = signIn("old", TOKENS[0]!, 1_000);
+  signIn("new", TOKENS[1]!, 2_000);
+  db.run(
+    `INSERT INTO push_subscriptions (device_id, endpoint, p256dh, auth, created_at)
+     VALUES (?, 'https://push.example/1', zeroblob(65), zeroblob(16), 1000)`,
+    [old.id],
+  );
+  retireSupersededDevices(db, SUPERSEDED_AT);
+  expect(db.query<{ n: number }, []>("SELECT count(*) AS n FROM push_subscriptions").get()?.n).toBe(0);
+});
+
+test("every superseded device is revoked and its id returned", () => {
+  const first = signIn("one", TOKENS[0]!, 1_000);
+  const second = signIn("two", TOKENS[1]!, 2_000);
+  signIn("three", TOKENS[2]!, 3_000);
+  expect(retireSupersededDevices(db, SUPERSEDED_AT)).toEqual([first.id, second.id]);
 });

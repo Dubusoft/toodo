@@ -13,6 +13,7 @@ vi.mock("@/web/devices", () => ({
 const phone: Device = { id: 1, label: "Phone", createdAt: 1_791_970_000, lastSeenAt: 1_791_970_205, revokedAt: null, expiresAt: null, scope: "full", current: false };
 const laptop: Device = { id: 2, label: "Laptop", createdAt: 1_791_960_000, lastSeenAt: 1_791_971_000, revokedAt: null, expiresAt: null, scope: "full", current: true };
 const tablet: Device = { id: 3, label: "Tablet", createdAt: 1_791_900_000, lastSeenAt: 1_791_900_000, revokedAt: 1_791_950_000, expiresAt: null, scope: "full", current: false };
+const desktop: Device = { id: 4, label: "Desktop", createdAt: 1_791_800_000, lastSeenAt: 1_791_850_000, revokedAt: null, expiresAt: 1_791_940_000, scope: "full", current: false };
 
 function renderPanel(active = false) {
   render(
@@ -23,6 +24,11 @@ function renderPanel(active = false) {
   );
 }
 
+/** The names of the device rows in `list`, in order. */
+function deviceNames(list: HTMLElement) {
+  return within(list).getAllByRole("listitem").map((row) => row.getAttribute("aria-label"));
+}
+
 describe("DevicesPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -30,16 +36,29 @@ describe("DevicesPanel", () => {
     vi.mocked(passwordSignInState).mockResolvedValue({ enabled: false, available: true });
   });
 
-  it("lists devices with this one marked and revoked ones without a revoke button", async () => {
+  it("lists signed-in devices with this one marked and folds revoked and expired ones into a closed group", async () => {
+    vi.mocked(listDevices).mockResolvedValue([laptop, phone, tablet, desktop]);
     renderPanel();
 
     const list = await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(deviceNames(list)).toEqual(["Device Laptop", "Device Phone"]);
+    expect(list.closest("details")).toBeNull();
     expect(within(list).getByRole("listitem", { name: "Device Laptop" })).toHaveTextContent("(this device)");
     expect(within(list).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Last seen");
-    const revoked = within(list).getByRole("listitem", { name: "Device Tablet" });
+    expect(screen.getByText("2 signed in")).toBeInTheDocument();
+
+    const signedOut = screen.getByRole("list", { name: "Signed-out devices" });
+    const group = signedOut.closest("details");
+    expect(group).not.toHaveAttribute("open");
+    expect(group).toContainElement(screen.getByText("Signed out (2)"));
+    expect(deviceNames(signedOut)).toEqual(["Device Tablet", "Device Desktop"]);
+    const revoked = within(signedOut).getByRole("listitem", { name: "Device Tablet" });
+    expect(revoked).not.toBeVisible();
     expect(revoked).toHaveTextContent("Revoked");
     expect(within(revoked).queryByRole("button")).toBeNull();
-    expect(screen.getByText("2 signed in")).toBeInTheDocument();
+    const expired = within(signedOut).getByRole("listitem", { name: "Device Desktop" });
+    expect(expired).toHaveTextContent("expired");
+    expect(within(expired).getByRole("button", { name: "Revoke Desktop" })).toBeInTheDocument();
   });
 
   it("revokes a device only after confirmation and refetches the list", async () => {
@@ -52,7 +71,9 @@ describe("DevicesPanel", () => {
     vi.mocked(listDevices).mockResolvedValue([laptop, { ...phone, revokedAt: 1_791_972_000 }, tablet]);
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
 
-    await waitFor(() => expect(screen.getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Revoked"));
+    await waitFor(() => expect(screen.getByText("Signed out (2)")).toBeInTheDocument());
+    const signedOut = screen.getByRole("list", { name: "Signed-out devices" });
+    expect(within(signedOut).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Revoked");
     expect(screen.getByText("1 signed in")).toBeInTheDocument();
     expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(1);
   });
@@ -70,6 +91,15 @@ describe("DevicesPanel", () => {
     renderPanel();
 
     expect(await screen.findByText("0 signed in")).toBeInTheDocument();
+  });
+
+  it("shows no signed-out group while every device is signed in", async () => {
+    vi.mocked(listDevices).mockResolvedValue([laptop, phone]);
+    renderPanel();
+
+    expect(deviceNames(await screen.findByRole("list", { name: "Signed-in devices" }))).toEqual(["Device Laptop", "Device Phone"]);
+    expect(screen.queryByRole("list", { name: "Signed-out devices" })).toBeNull();
+    expect(screen.queryByText(/^Signed out \(/)).toBeNull();
   });
 
   it("warns that revoking this device signs this browser out", async () => {
