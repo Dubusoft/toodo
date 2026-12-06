@@ -79,8 +79,10 @@ moving a 1.x server and a standalone dori-mode over.
 starts `toodo serve` as the systemd user service `toodo.service` on Linux, or as the launchd
 agent `dev.toodo.server` on macOS (log in `<data dir>/server.log`); where neither is
 available, or with `--no-service`, it starts a background process with `server.pid` in the
-data directory. It waits until the server answers, then prints the web app URL, the file
-holding the web access token, and the commands that connect Claude Code and Codex over MCP.
+data directory. It waits until the server answers, then prints the web app URL, the addresses
+other devices on the network open, the setup code while the server is fresh (see
+[Devices](#devices)), the file holding the web access token, and the commands that connect
+Claude Code and Codex over MCP.
 `~/.local/bin/toodo` links to the installed binary.
 
 Options after the script's own `--version vX.Y.Z` go to `toodo init`: `--port N` or
@@ -444,7 +446,7 @@ name) and approves the code over loopback (`POST /api/sign-in/approve/{code}` wi
 shared token, which only that token may do: `403` for a device token). Its answer names
 the device it signed in. Meanwhile the browser asks every two seconds
 (`POST /api/sign-in/wait` with the secret it got with the code, which never leaves it) and,
-once approved, gets its device token, once. Running the command proves what reading
+once approved, gets its device token, once; Settings > Devices & sign-in lists it. Running the command proves what reading
 `web-token` proves, so nothing is pasted into the browser and the shared token stays on the
 server. A code works once, for 5 minutes (an approved sign-in waits a minute
 more for its browser); a wrong, used, or expired code is `404`, and a sign-in that expired

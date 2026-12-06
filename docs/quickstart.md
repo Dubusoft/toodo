@@ -1,107 +1,40 @@
 # Quickstart
 
-From installing Toodo to a first completed task, on one Linux, macOS, or Windows machine. Plan
-on about ten minutes.
+From installing the Toodo desktop app to a first completed task. Plan on about ten minutes.
 
 Toodo tracks work; it doesn't run it. You or your agents do the work wherever you like,
 and record its start, progress, and completion in Toodo.
 
 ## 1. Check the Prerequisites
 
-A machine to run the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
-arm64, with `curl` and `tar`, or Windows 10 1809 or later or Windows 11 on x64, with
-Windows PowerShell or PowerShell 7. Nothing else: the release is one binary with the web
-app.
+You need two things:
 
-## 2. Install and Start the Server
+- A computer that runs the desktop app: Windows 10 1809 or later or Windows 11 on x64, or
+  Linux on x86_64 or aarch64 (AppImage, deb, or rpm). macOS builds show up on toodo.dev
+  once signed DMGs are published.
+- A [toodo.dev](https://toodo.dev) account.
 
-### Desktop App
+## 2. Install the Desktop App
 
-Don't want a terminal? Download the desktop app for your system from
-[toodo.dev](https://toodo.dev/#install) and open it. On first launch, sign in with your
-toodo.dev account: when the account has a server, the app opens it. When it has none, the
-app asks whether to install one or connect to one; choose **1. Install a server** > **1) Install
-on this computer** and it installs and starts the server here, then shows Link this computer
-and sign in: approve the machine and you're signed in. The app installs no server on its
-own; one already installed is updated at startup when the bundled version is newer and
-started if it is down. macOS DMGs show up on that page once signed builds
-are published. See [Downloads on toodo.dev](desktop.md#downloads-on-toododev) and
-[Local Server](desktop.md#local-server) in `docs/desktop.md`, then skip to
-[4. Create a Workspace](#4-create-a-workspace).
-
-### Install Script
-
-```sh
-curl -fsSL https://toodo.dev/install.sh | bash
-```
-
-To read the script first, download it with `curl -fsSLO` (same URL), read it, then run
-`bash install.sh`.
-
-The script checks the SHA-256 of the download and runs `toodo init`, which installs Toodo to
-`~/.local/lib/toodo`, creates the data directory (`~/.local/share/toodo-server` by default),
-and starts the server on `0.0.0.0:47616` (every interface, so other devices on your network
-reach it) as the systemd user service `toodo.service` (on macOS, the launchd agent
-`dev.toodo.server`), also after a reboot. It prints the web app URL, the addresses other
-devices open, the setup code (below), the file that holds the web access token, and the
-commands that connect Claude Code and Codex over MCP. To keep the server to this machine,
-install with `--listen 127.0.0.1:47616`; an update keeps the address an install has.
-`toodo status` shows whether it runs, and `toodo update` updates it. `toodo
-uninstall` removes it, signs the machine out of toodo.dev, and removes a Dori runner
-installed on it and the runners its Dori installed on other machines, but keeps the data; `toodo uninstall --purge` deletes the data too
-([docs/server.md](server.md#install-and-update)).
-
-On Windows, run this in Windows PowerShell or PowerShell 7 instead:
-
-```powershell
-irm https://toodo.dev/install.ps1 | iex
-```
-
-It installs Toodo to `%LOCALAPPDATA%\Programs\toodo`, keeps the data in
-`%LOCALAPPDATA%\toodo-server`, puts `toodo` on your `PATH`, and starts the server on
-`127.0.0.1:47616` (this machine only) as the scheduled task `\toodo\toodo-server-<your Windows user name>`, which
-starts each time you sign in to Windows and opens no console window. To pass options such
-as `-Listen` or `-DataDir`, run it as a script block:
-`& ([scriptblock]::Create((irm <same URL>))) -Listen 0.0.0.0:47616`. The release is not
-code-signed, so antivirus or SmartScreen may ask about `toodo.exe`. See
-[Windows](server.md#windows) in `docs/server.md`; `toodo uninstall` removes it here too.
-
-The script also sets up Dori, the agent that runs coding agents for you and part of every
-Toodo install. It installs omo and hc (and the bun Dori runs on), connects omo to this
-server over MCP, and starts Dori with the server. It needs git (on Windows, Git for
-Windows). If Dori's setup stops,
-`toodo init` prints why and running it again finishes it. See
-[docs/server.md](server.md#dori) and [dori/README.md](../dori/README.md).
+Download the app for your system from [toodo.dev](https://toodo.dev/#install), install it,
+and open it. The page lists only the builds that are available and highlights yours.
 
 ## 3. Sign In
 
-Open `http://127.0.0.1:47616` in a browser on the same machine. To use the app from
-another device over the internet, see
-[Remote Access through toodo.dev](server.md#remote-access-through-toododev) in
-`docs/server.md`. On a server with no screen and no inbound port, turn remote access on
-from its terminal:
+The app opens on **Sign in with your toodo.dev account**. Choose it, and finish signing in
+in the browser window that opens.
 
-```sh
-toodo remote connect
-```
+- If your account already has a server, the app opens it and you're done with this step.
+- If it has none, the app says so and asks what to do. Choose **1. Install a server** >
+  **1) Install on this computer**. The app installs and starts Toodo on this computer,
+  which takes a moment.
 
-Open the link it prints on any device, approve the code it shows with your toodo.dev
-account, and it waits until the relay is online, then prints the app link to open. With a
-toodo.dev account, the install command on your account page does both at once: it installs
-Toodo and links the machine, and signing in to the account then opens it on any device.
+When the app offers **Link this computer and sign in**, choose it. toodo.dev opens in your
+browser: sign in, check that the approval code matches the one in the app, and approve
+this computer. The browser then opens Toodo again and you're signed in. No terminal needed.
 
-The sign-in screen shows a command for Linux, macOS, and Windows. Copy the one for the
-server's system and run it in a terminal on the server; it reads the server's access token
-there, and the waiting browser signs in on its own within a few seconds. The browser then
-gets a device token of its own, which Settings > Devices & sign-in lists.
-
-A fresh server opened from another device on the LAN shows the setup screen instead. Enter
-the setup code `toodo init` printed (also in the server's log and in `setup-code` in its
-data directory), then link the server to your toodo.dev account (recommended): sign in on
-toodo.dev, approve the machine, and from then on sign in with that account from anywhere.
-If you'd rather not use toodo.dev, set a server password there instead and that browser
-is signed in. Until then, other devices reach only the sign-in screen and this setup. See
-[Devices](server.md#devices) for when setup is offered.
+Quitting the app leaves the server running, so your tasks stay reachable. More on the app
+in [desktop.md](desktop.md#account-sign-in).
 
 ## 4. Create a Workspace
 
@@ -150,3 +83,14 @@ That's the whole loop. Next:
   through Toodo's MCP tools.
 - [troubleshooting.md](troubleshooting.md) covers the errors new setups run into most.
 - [workflow.md](workflow.md) describes every step of the task lifecycle in detail.
+
+## Other Ways to Run Toodo
+
+- A headless Linux or macOS server through the install script, and its updates:
+  [Install and Update](server.md#install-and-update); on Windows, see [Windows](server.md#windows).
+- Opening the server from other devices, the setup code, and the server password:
+  [Devices](server.md#devices).
+- Remote access without an inbound port, including `toodo remote connect`:
+  [Remote Access through toodo.dev](server.md#remote-access-through-toododev).
+- Dori, the agent that runs coding agents for you: [Dori](server.md#dori).
+- Connecting Claude Code, Codex, and other agents over MCP: [Agents](server.md#agents).
