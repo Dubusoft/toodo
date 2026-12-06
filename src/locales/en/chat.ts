@@ -71,6 +71,8 @@ export const chat = {
     `Every thread and message in #${channel}, with their attachments, is deleted with it. This cannot be undone.`,
   deleting: "Deleting...",
   deleteChannel: "Delete channel",
+  messageActions: "Message actions",
+  copyMessage: "Copy",
   deleteMessage: "Delete message",
   confirmDeleteMessage: "Delete this message?",
   deleteMessageExplanation: "The message and its attachments are deleted. This cannot be undone.",

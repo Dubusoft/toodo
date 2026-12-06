@@ -72,6 +72,8 @@ export const chat: Partial<Messages["chat"]> = {
     `#${channel} 채널의 스레드와 메시지, 첨부 파일도 모두 함께 삭제됩니다. 삭제한 뒤에는 되돌릴 수 없습니다.`,
   deleting: "삭제 중...",
   deleteChannel: "채널 삭제",
+  messageActions: "메시지 메뉴",
+  copyMessage: "복사",
   deleteMessage: "메시지 삭제",
   confirmDeleteMessage: "이 메시지를 삭제할까요?",
   deleteMessageExplanation: "메시지와 첨부 파일이 함께 삭제됩니다. 삭제한 뒤에는 되돌릴 수 없습니다.",

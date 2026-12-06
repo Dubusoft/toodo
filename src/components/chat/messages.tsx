@@ -1,5 +1,5 @@
 import { memo, Suspense, useEffect, useState, type ReactNode, type Ref } from "react";
-import { Download, Paperclip, Trash2 } from "lucide-react";
+import { Download, Paperclip } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Carousel } from "@astryxdesign/core/Carousel";
 import { useLightbox } from "@astryxdesign/core/Lightbox";
@@ -14,6 +14,7 @@ import {
 import { Button, IconButton } from "@/components/button";
 import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
 import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
 import { Markdown } from "@/components/task-common";
 import { PlainTaskText } from "@/components/task-links";
 import { TypingDots } from "@/components/typing-dots";
@@ -291,6 +292,66 @@ export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRe
 }
 
 /**
+ * A message the person sent. Unless it records a choice, which stays as the agent's message shows it chosen, it
+ * has a menu to copy or delete it, opened from its "More" button, a right-click, or a long-press.
+ */
+function UserMessage({
+  message,
+  onShowTask,
+  onDelete,
+}: {
+  message: ChatMessage;
+  onShowTask?: (id: TaskId) => void;
+  onDelete: (message: ChatMessage) => void;
+}) {
+  const m = useMessages();
+  const menu = useMessageMenu();
+  const { status, note } = receipt(message, m);
+  const metadata = (
+    <ChatMessageMetadata
+      timestamp={<Time at={message.at} />}
+      status={status}
+      footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
+    />
+  );
+  const text = message.body === "" || photosAlone(message) ? null : message.body;
+  const deletable = message.choiceOf === null;
+  return (
+    <Message
+      sender="user"
+      // A long-press opens the menu, so the browser's own callout and selection stay off it on a touch screen.
+      className={cn("group/message", deletable && "[-webkit-touch-callout:none] [@media(hover:none)]:select-none")}
+      {...(deletable ? menu.handlers : {})}
+    >
+      <Bubbles
+        content={
+          !deletable ? (
+            <span className="whitespace-pre-wrap break-words-keep">
+              {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
+            </span>
+          ) : text === null ? null : (
+            <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
+              <PlainTaskText text={text} onShowTask={onShowTask} />
+            </span>
+          )
+        }
+        attachments={message.attachments}
+        metadata={
+          deletable ? (
+            <span className="flex items-center justify-end gap-1">
+              <MessageMenu message={message} text={text} menu={menu} onDelete={onDelete} />
+              {metadata}
+            </span>
+          ) : (
+            metadata
+          )
+        }
+      />
+    </Message>
+  );
+}
+
+/**
  * One message. It is memoized, so a render of the conversation that changes nothing of this message,
  * such as a keystroke in the draft or a new message after it, does not render it, nor parse its Markdown, again.
  * `growReply` is given to the reply alone, so the other messages' props stay the same.
@@ -309,7 +370,6 @@ const ConversationMessage = memo(function ConversationMessage({
   /** Asks before deleting the person's own message. */
   onDelete: (message: ChatMessage) => void;
 }) {
-  const m = useMessages();
   switch (message.author) {
     case "system":
       return (
@@ -342,54 +402,8 @@ const ConversationMessage = memo(function ConversationMessage({
           />
         </Message>
       );
-    case "user": {
-      const { status, note } = receipt(message, m);
-      const metadata = (
-        <ChatMessageMetadata
-          timestamp={<Time at={message.at} />}
-          status={status}
-          footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
-        />
-      );
-      return (
-        <Message sender="user" className="group/message">
-          <Bubbles
-            content={
-              message.choiceOf !== null ? (
-                <span className="whitespace-pre-wrap break-words-keep">
-                  {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
-                </span>
-              ) : message.body === "" || photosAlone(message) ? null : (
-                <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
-                  <PlainTaskText text={message.body} onShowTask={onShowTask} />
-                </span>
-              )
-            }
-            attachments={message.attachments}
-            metadata={
-              // A message that records a choice stays, as the agent's message shows it chosen.
-              message.choiceOf !== null ? (
-                metadata
-              ) : (
-                <span className="flex items-center justify-end gap-1">
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    label={m.chat.deleteMessage}
-                    icon={<Trash2 />}
-                    changesData
-                    // Shown while the pointer is on the message or the focus in it, and always on a touch screen.
-                    className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100"
-                    onClick={() => onDelete(message)}
-                  />
-                  {metadata}
-                </span>
-              )
-            }
-          />
-        </Message>
-      );
-    }
+    case "user":
+      return <UserMessage message={message} onShowTask={onShowTask} onDelete={onDelete} />;
   }
 });
 

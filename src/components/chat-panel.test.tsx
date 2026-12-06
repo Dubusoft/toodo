@@ -262,7 +262,8 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete message" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Message actions" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete message" }));
     const confirm = await screen.findByRole("dialog", { name: "Delete this message?" });
     expect(within(confirm).getByText("Rename the weekly report")).toBeInTheDocument();
     expect(mocked.deleteChatMessage).not.toHaveBeenCalled();
@@ -275,7 +276,7 @@ describe("Chat", () => {
     expect(mocked.deleteChatMessage.mock.calls).toEqual([[2]]);
   });
 
-  it("offers the delete on the person's own message alone, not on the agent's, Toodo's, or one recording a choice", async () => {
+  it("offers the message menu on the person's own message alone, not on the agent's, Toodo's, or one recording a choice", async () => {
     serve([
       message(1, "agent", "Which week?", {
         actions: [{ key: "this", label: "This week" }],
@@ -291,8 +292,55 @@ describe("Chat", () => {
     expect(await screen.findByText("Thanks")).toBeInTheDocument();
     expect(screen.getByText("The thread was closed.")).toBeInTheDocument();
     // One button alone: getByRole throws on a second.
-    const remove = screen.getByRole("button", { name: "Delete message" });
-    expect(screen.getByText("Thanks").closest("article")).toContainElement(remove);
+    const more = screen.getByRole("button", { name: "Message actions" });
+    expect(screen.getByText("Thanks").closest("article")).toContainElement(more);
+  });
+
+  it("opens the message menu by a long-press on the person's own message, and copies its text", async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    serve([message(2, "user", "Rename the weekly report")]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    const bubble = await screen.findByText("Rename the weekly report");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    // A finger that moves is scrolling, so its press opens nothing.
+    fireEvent.pointerDown(bubble, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(bubble, { pointerId: 1, pointerType: "touch", clientX: 10, clientY: 40 });
+    act(() => void vi.advanceTimersByTime(600));
+    fireEvent.pointerUp(bubble, { pointerId: 1, pointerType: "touch", clientX: 10, clientY: 40 });
+    expect(screen.getByRole("button", { name: "Message actions" })).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.pointerDown(bubble, { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 10, clientY: 10 });
+    act(() => void vi.advanceTimersByTime(499));
+    expect(screen.getByRole("button", { name: "Message actions" })).toHaveAttribute("aria-expanded", "false");
+    act(() => void vi.advanceTimersByTime(1));
+    vi.useRealTimers();
+
+    const menu = await screen.findByRole("menu");
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Delete message"]);
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith("Rename the weekly report");
+  });
+
+  it("opens no menu on a message recording a choice", async () => {
+    serve([
+      message(1, "agent", "Which week?", {
+        actions: [{ key: "this", label: "This week" }],
+        chosen: { key: "this", at: 1700000002, choiceId: 2 },
+      }),
+      message(2, "user", "This week", { choiceOf: { messageId: 1, key: "this" } }),
+    ]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const choice = (await screen.findByText("Chose", { exact: false })).closest("article");
+    expect(choice).not.toBeNull();
+    fireEvent.contextMenu(choice!);
+    expect(screen.queryByRole("button", { name: "Message actions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
   it("keeps the confirmation open with the reason when the server refuses the deletion", async () => {
@@ -304,7 +352,8 @@ describe("Chat", () => {
     renderChat();
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete message" }));
+    fireEvent.contextMenu(await screen.findByText("Rename the weekly report"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete message" }));
     const confirm = await screen.findByRole("dialog", { name: "Delete this message?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Delete message" }));
 

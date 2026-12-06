@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState, type MouseEvent, type PointerEvent, type TouchEvent } from "react";
+import { Copy, Trash2 } from "lucide-react";
+import { MoreMenu, type Action } from "@/components/more-menu";
+import type { ChatMessage } from "@/lib/bindings";
+import { useMessages } from "@/lib/i18n";
+
+/** How long a finger rests on a message before its menu opens. */
+const LONG_PRESS_MS = 500;
+/** How far, in CSS pixels, the finger may move before the press counts as a scroll instead. */
+const LONG_PRESS_SLOP_PX = 10;
+
+type Press = { pointerId: number; x: number; y: number; timer: ReturnType<typeof setTimeout> };
+
+/**
+ * The open state of a message's menu, and the handlers that open it from the message itself: a right-click, or
+ * on a touch screen a finger held still on it. The press ends when the finger lifts, moves away, or the browser
+ * takes it for a scroll. The context menu the browser would open instead, such as Android's for the same
+ * long-press, is prevented.
+ */
+export function useMessageMenu() {
+  const [open, setOpen] = useState(false);
+  const press = useRef<Press | null>(null);
+  /** Whether the finger still down opened the menu, so lifting it must not click and close the menu again. */
+  const opened = useRef(false);
+  const cancel = () => {
+    if (press.current === null) return;
+    clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => cancel, []);
+  const handlers = {
+    onPointerDown(event: PointerEvent) {
+      if (event.pointerType !== "touch" || !event.isPrimary) return;
+      cancel();
+      press.current = {
+        pointerId: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        timer: setTimeout(() => {
+          press.current = null;
+          opened.current = true;
+          setOpen(true);
+        }, LONG_PRESS_MS),
+      };
+    },
+    onPointerMove(event: PointerEvent) {
+      const start = press.current;
+      if (start === null || start.pointerId !== event.pointerId) return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > LONG_PRESS_SLOP_PX) cancel();
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onTouchEnd(event: TouchEvent) {
+      if (!opened.current) return;
+      opened.current = false;
+      event.preventDefault();
+    },
+    onContextMenu(event: MouseEvent) {
+      event.preventDefault();
+      cancel();
+      setOpen(true);
+    },
+  };
+  return { open, setOpen, handlers };
+}
+
+function copyLogged(text: string) {
+  void navigator.clipboard.writeText(text).catch((error: unknown) => console.error("toodo: copy failed", error));
+}
+
+/**
+ * The menu of the person's own message: a "More" button, shown while the pointer is on the message or the focus
+ * in it, with Copy (when the message has `text`) and Delete, which asks through `onDelete` first. A touch screen
+ * opens it by a long-press instead, so there the button stays transparent and lets taps through, while it keeps its box
+ * for the menu to hang off and stays in the accessibility tree for a screen reader to activate.
+ */
+export function MessageMenu({
+  message,
+  text,
+  menu,
+  onDelete,
+}: {
+  message: ChatMessage;
+  /** The text Copy copies, or null for a message without any. */
+  text: string | null;
+  menu: { open: boolean; setOpen: (open: boolean) => void };
+  onDelete: (message: ChatMessage) => void;
+}) {
+  const m = useMessages();
+  const actions: Action[] = [
+    ...(text === null
+      ? []
+      : [{ key: "copy", label: m.chat.copyMessage, ariaLabel: m.chat.copyMessage, icon: <Copy />, onSelect: () => copyLogged(text) }]),
+    {
+      key: "delete",
+      label: m.chat.deleteMessage,
+      ariaLabel: m.chat.deleteMessage,
+      icon: <Trash2 />,
+      destructive: true,
+      changesData: true,
+      onSelect: () => onDelete(message),
+    },
+  ];
+  return (
+    <MoreMenu
+      label={m.chat.messageActions}
+      actions={actions}
+      variant="ghost"
+      open={menu.open}
+      onOpenChange={menu.setOpen}
+      className="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:pointer-events-none"
+    />
+  );
+}
