@@ -50,6 +50,13 @@ name: npm
 # with its .sha256 and the -setup.exe.sig when signed (Windows), to the release, then
 # latest.json for the updater (scripts/desktop-latest-json.mjs) with the signed macOS, Linux,
 # and Windows entries. npm publishing never waits on them.
+#
+# Each channel's desktop builds read their own updater feed (plan's updater-endpoint output,
+# set as plugins.updater.endpoints): latest reads releases/latest/download/latest.json, the
+# newest stable release. GitHub's latest skips prereleases, so dev reads the latest.json on
+# the prerelease updater-dev instead: desktop-release creates it when missing and copies each
+# dev run's latest.json there, unless the feed already holds a newer version. Its URLs still
+# point at the files on v<version>.
 on:
   push:
     branches:
@@ -90,6 +97,7 @@ jobs:
       desktop: ${{ steps.desktop.outputs.desktop }}
       macos-missing: ${{ steps.desktop.outputs.macos-missing }}
       updater: ${{ steps.desktop.outputs.updater }}
+      updater-endpoint: ${{ steps.plan.outputs.updater-endpoint }}
     steps:
       - uses: actions/checkout@v4
 
@@ -112,9 +120,12 @@ jobs:
           base=$(jq -r .version package.json)
           if [ "$tag" = latest ]; then
             version="$base"
+            endpoint=https://github.com/Dubusoft/toodo/releases/latest/download/latest.json
           else
             IFS=. read -r major minor patch <<<"${base%%[-+]*}"
             version="$major.$minor.$((patch + 1))-dev.${GITHUB_RUN_NUMBER}"
+            # GitHub's latest release skips prereleases, so dev apps read the updater-dev feed.
+            endpoint=https://github.com/Dubusoft/toodo/releases/download/updater-dev/latest.json
           fi
           mode=skip
           if [ -n "$NPM_TOKEN" ]; then
@@ -138,7 +149,8 @@ jobs:
           echo "version=$version" >>"$GITHUB_OUTPUT"
           echo "dist-tag=$tag" >>"$GITHUB_OUTPUT"
           echo "mode=$mode" >>"$GITHUB_OUTPUT"
-          echo "version=$version dist-tag=$tag mode=$mode"
+          echo "updater-endpoint=$endpoint" >>"$GITHUB_OUTPUT"
+          echo "version=$version dist-tag=$tag mode=$mode updater-endpoint=$endpoint"
 
       - name: Check the desktop signing secrets
         id: desktop
@@ -467,6 +479,7 @@ jobs:
         env:
           TOODO_VERSION: ${{ needs.plan.outputs.version }}
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ needs.plan.outputs.updater-endpoint }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -476,7 +489,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
-            '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
+            --arg endpoint "$UPDATER_ENDPOINT" \
+            '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint]}}}')
           npx tauri build --target "$TARGET" --bundles app --config "$config"
 
       # Without the Apple secrets or the updater key pair: no APPLE_* variable, so Tauri
@@ -674,12 +688,14 @@ jobs:
         working-directory: desktop
         env:
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ needs.plan.outputs.updater-endpoint }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           if [ "$UPDATER" = true ]; then
             config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
-              '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
+              --arg endpoint "$UPDATER_ENDPOINT" \
+              '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint]}}}')
           else
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
             config=$(jq -nc --arg version "$VERSION" \
@@ -770,12 +786,14 @@ jobs:
         env:
           TOODO_VERSION: ${{ needs.plan.outputs.version }}
           TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ needs.plan.outputs.updater-endpoint }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           if [ "$UPDATER" = true ]; then
             config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
-              '{version: $version, plugins: {updater: {pubkey: $pubkey}}}')
+              --arg endpoint "$UPDATER_ENDPOINT" \
+              '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint]}}}')
           else
             unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
             config=$(jq -nc --arg version "$VERSION" \
@@ -959,3 +977,29 @@ jobs:
           if [ -f dist-desktop/latest.json ]; then
             gh release upload "$tag" dist-desktop/latest.json --clobber
           fi
+
+      # GitHub's latest release skips prereleases, so dev builds read their updater feed from
+      # the prerelease updater-dev (plan's updater-endpoint), which only holds latest.json.
+      - name: Publish latest.json to the dev updater feed
+        if: needs.plan.outputs.dist-tag == 'dev' && hashFiles('dist-desktop/latest.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          FEED: updater-dev
+        run: |
+          if ! gh release view "$FEED" >/dev/null 2>&1; then
+            gh release create "$FEED" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Dev desktop updater feed" \
+              --notes "Holds only latest.json, the updater feed of the dev desktop builds. It points at the newest dev prerelease v<version>, which has the files."
+          fi
+          # A re-run of an older run must not move installed apps back to its version.
+          current=$(gh release download "$FEED" --pattern latest.json --output - 2>/dev/null |
+            jq -r '.version // empty' || true)
+          if [ -n "$current" ] && [ "$current" != "$VERSION" ] &&
+            [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n1)" = "$current" ]; then
+            echo "::notice::The dev updater feed already holds $current, newer than $VERSION; it is left as is."
+            exit 0
+          fi
+          gh release upload "$FEED" dist-desktop/latest.json --clobber
+          echo "The dev updater feed now holds $VERSION (was ${current:-empty})."

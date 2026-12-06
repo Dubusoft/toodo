@@ -3,30 +3,62 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
+use tauri::utils::config::BundleType;
+use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::tray;
 
-/// Keeps one update operation at a time and the update a startup check found.
+/// How long a running app waits between its scheduled checks.
+const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Keeps one update operation at a time, the update a scheduled check found, and the version
+/// last notified about.
 #[derive(Default)]
 pub struct UpdaterState {
     busy: AtomicBool,
     pending: Mutex<Option<Update>>,
+    notified: Mutex<Option<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Trigger {
-    /// Only tells about an update, since nobody asked for a restart.
-    Startup,
+    /// The check at startup and every `CHECK_INTERVAL` after: only tells about an update,
+    /// since nobody asked for a restart.
+    Scheduled,
     /// Installs the update and restarts: the person asked for it from the tray.
     Tray,
 }
 
-pub fn check_on_startup(app: AppHandle) {
-    tauri::async_runtime::spawn(run(app, Trigger::Startup));
+/// True for a .deb or .rpm install: the plugin can only update from the AppImage there and
+/// rejects the update, so these installs download the new package from the release page.
+fn installed_from_package() -> bool {
+    matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm))
+}
+
+fn release_page(version: &str) -> String {
+    format!("https://github.com/Dubusoft/toodo/releases/tag/v{version}")
+}
+
+/// Checks now, then again every `CHECK_INTERVAL` while the app runs.
+pub fn check_on_schedule(app: AppHandle) {
+    let spawned = thread::Builder::new()
+        .name("updater-schedule".into())
+        .spawn(move || {
+            loop {
+                tauri::async_runtime::block_on(run(app.clone(), Trigger::Scheduled));
+                thread::sleep(CHECK_INTERVAL);
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("updater: could not start the scheduled checks: {err}");
+    }
 }
 
 pub fn check_from_tray(app: AppHandle) {
@@ -63,31 +95,52 @@ async fn update(
     state: &UpdaterState,
     trigger: Trigger,
 ) -> tauri_plugin_updater::Result<()> {
-    let pending = state
-        .pending
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
+    // A scheduled check leaves the pending update in place, so a failed check keeps it for the
+    // tray; a newer one it finds replaces it below.
+    let pending = match trigger {
+        Trigger::Tray => state
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(),
+        Trigger::Scheduled => None,
+    };
     let update = match pending {
-        // The startup check already found it: install without checking again.
-        Some(update) if trigger == Trigger::Tray => {
+        // A scheduled check already found it: install without checking again.
+        Some(update) => {
             tray::set_update_label(app, tray::CHECK_FOR_UPDATES);
             update
         }
-        _ => {
+        None => {
             let Some(update) = app.updater()?.check().await? else {
-                log::info!("updater: no update (running {})", app.package_info().version);
+                log::info!(
+                    "updater: no update (running {})",
+                    app.package_info().version
+                );
                 return Ok(());
             };
             log::info!("updater: found {}", update.version);
-            notify(app, &update.version);
+            if first_notice(&state.notified, &update.version) {
+                notify(app, &update.version);
+            }
             update
         }
     };
 
-    if trigger == Trigger::Startup {
-        tray::set_update_label(app, &format!("Install update {}", update.version));
+    let by_package = installed_from_package();
+    if trigger == Trigger::Scheduled {
+        let action = if by_package { "Download" } else { "Install" };
+        tray::set_update_label(app, &format!("{action} update {}", update.version));
         *state.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(update);
+        return Ok(());
+    }
+
+    if by_package {
+        let url = release_page(&update.version);
+        log::info!("updater: opening {url} for {}", update.version);
+        if let Err(err) = app.opener().open_url(&url, None::<&str>) {
+            log::warn!("updater: could not open {url}: {err}");
+        }
         return Ok(());
     }
 
@@ -95,6 +148,17 @@ async fn update(
     update.download_and_install(|_, _| {}, || {}).await?;
     log::info!("updater: installed {}, restarting", update.version);
     app.restart();
+}
+
+/// Records `version` as notified about; false when it already was, so each version found
+/// shows one notification however many checks find it.
+fn first_notice(notified: &Mutex<Option<String>>, version: &str) -> bool {
+    let mut notified = notified.lock().unwrap_or_else(PoisonError::into_inner);
+    if notified.as_deref() == Some(version) {
+        return false;
+    }
+    *notified = Some(version.to_owned());
+    true
 }
 
 fn notify(app: &AppHandle, version: &str) {
@@ -105,5 +169,29 @@ fn notify(app: &AppHandle, version: &str) {
         .show();
     if let Err(err) = shown {
         log::warn!("updater: could not show the notification: {err}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{first_notice, release_page};
+    use std::sync::Mutex;
+
+    #[test]
+    fn release_page_names_the_version_tag() {
+        assert_eq!(
+            release_page("2.0.1-dev.556"),
+            "https://github.com/Dubusoft/toodo/releases/tag/v2.0.1-dev.556"
+        );
+    }
+
+    #[test]
+    fn first_notice_is_true_once_per_version() {
+        let notified = Mutex::new(None);
+
+        assert!(first_notice(&notified, "2.0.1-dev.556"));
+        assert!(!first_notice(&notified, "2.0.1-dev.556"));
+        assert!(first_notice(&notified, "2.0.1-dev.557"));
+        assert!(!first_notice(&notified, "2.0.1-dev.557"));
     }
 }
