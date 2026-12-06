@@ -34,8 +34,6 @@ export const settings: Partial<Messages["settings"]> = {
   voiceAutoSend: "음성 메시지 자동 전송",
   voiceAutoSendDescription:
     "채팅에서 말을 멈추면 짧은 카운트다운 뒤 메시지를 자동으로 보냅니다. 끄면 보내기 버튼으로 보냅니다. 이 기기에만 적용됩니다.",
-  doriFloat: "도리를 화면 위에 띄우기",
-  doriFloatDescription: "도리의 채팅 버튼이 이 창 밖, 다른 앱 위에 떠 있습니다. 트레이 아이콘에서도 끌 수 있습니다.",
   version: "버전",
   connecting: "백엔드에 연결하는 중...",
   newVersion: (version: string) => `Toodo ${version} 업데이트가 나왔습니다`,

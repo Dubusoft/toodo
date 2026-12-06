@@ -110,27 +110,6 @@ describe("tauri platform", () => {
     expect(internals.invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://toodo.dev" });
   });
 
-  it("drives the floating Dori window with the shell's commands and arguments", async () => {
-    const internals = fakeTauri();
-    const doriFloat = createTauriPlatform(internals).doriFloat!;
-
-    await doriFloat.setEnabled(false);
-    await doriFloat.setLayout("expanded");
-    await doriFloat.openTask(42);
-    await doriFloat.openChat({ channel: 2, thread: null });
-    await doriFloat.openChat(null);
-    await doriFloat.startDragging();
-
-    expect(internals.invoke.mock.calls).toEqual([
-      ["dori_float_set_enabled", { enabled: false }],
-      ["dori_float_layout", { layout: "expanded" }],
-      ["dori_float_open_task", { id: 42 }],
-      ["dori_float_open_chat", { target: { channel: 2, thread: null } }],
-      ["dori_float_open_chat", { target: null }],
-      ["plugin:window|start_dragging", { label: "dori-float" }],
-    ]);
-  });
-
   /** A shell that launched the app with `launch` and hands each `deep-link` event to the handlers the page registered. */
   function deepLinkShell(launch: string[] | null) {
     const handlers: ((message: unknown) => void)[] = [];

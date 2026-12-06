@@ -1,7 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Switch } from "@astryxdesign/core/Switch";
 import { Activity, Bell, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AccountSettings } from "@/components/account-settings";
 import { AdvancedSettings } from "@/components/advanced-settings";
@@ -10,7 +9,6 @@ import { ArchivePanel } from "@/components/archive-panel";
 import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
 import { TimeZoneSettingField, useDoriConnected } from "@/components/dori-config-panel";
-import { useDoriFloatEnabled } from "@/components/dori-float";
 import { DoriPanel } from "@/components/dori-panel";
 import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
 import { MachinesPanel } from "@/components/machines-panel";
@@ -27,7 +25,6 @@ import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
 import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
 import { cn } from "@/lib/utils";
-import { platform, type DoriFloat } from "@/platform";
 import { relayHost } from "@/web/server";
 
 export type SettingsSection =
@@ -101,7 +98,6 @@ function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefi
     <section aria-label={m.settings.sections.general} className="break-words-keep flex flex-col gap-5 text-sm">
       <p className="text-muted-foreground">{m.settings.inAccountMenu}</p>
       <TimeZoneSettingField />
-      {platform.doriFloat !== null && <DoriFloatSetting doriFloat={platform.doriFloat} />}
       {voiceInputSupported() && (
         <CheckboxInput
           label={m.settings.voiceAutoSend}
@@ -117,23 +113,6 @@ function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefi
         </div>
       )}
     </section>
-  );
-}
-
-/** Turns the desktop shell's floating Dori window on or off; the shell tells the new state back, as the tray does. */
-function DoriFloatSetting({ doriFloat }: { doriFloat: DoriFloat }) {
-  const m = useMessages();
-  const enabled = useDoriFloatEnabled();
-  return (
-    <Switch
-      label={m.settings.doriFloat}
-      description={m.settings.doriFloatDescription}
-      value={enabled ?? false}
-      isDisabled={enabled === null}
-      changeAction={(next) =>
-        doriFloat.setEnabled(next).catch((error: unknown) => console.error("Toodo: could not change whether Dori floats", error))
-      }
-    />
   );
 }
 

@@ -10,7 +10,6 @@
     "beforeBuildCommand": "node scripts/web.mjs build"
   },
   "app": {
-    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",

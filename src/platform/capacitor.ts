@@ -208,6 +208,5 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     openUrl: (url) => plugin("Browser").open({ url }),
     scanQr,
     server: null,
-    doriFloat: null,
   };
 }
