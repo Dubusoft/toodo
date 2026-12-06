@@ -67,7 +67,12 @@ function renderAccess() {
   );
 }
 
+async function openOtherWays() {
+  fireEvent.click(await screen.findByText("Other ways"));
+}
+
 async function enterPassword(password: string, confirm: string) {
+  await openOtherWays();
   fireEvent.click(await screen.findByRole("button", { name: "Use a server password instead" }));
   fireEvent.change(screen.getByLabelText("Server password"), { target: { value: password } });
   fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: confirm } });
@@ -94,9 +99,11 @@ describe("SetupWizard", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/self.?hosted|\bhosted\b/i)).toBeNull();
     expect(screen.getAllByRole("button", { name: "Link to your toodo.dev account" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Use a server password instead" })).toBeInTheDocument();
+    expect(screen.getByText("Other ways").closest("details")).not.toHaveAttribute("open");
     expect(requests(server, "/api/sign-in")).toEqual([]);
 
+    await openOtherWays();
+    expect(screen.getByRole("button", { name: "Use a server password instead" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign in another way" }));
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
   });
@@ -107,6 +114,7 @@ describe("SetupWizard", () => {
     vi.stubGlobal("fetch", server);
     renderAccess();
 
+    await openOtherWays();
     fireEvent.click(await screen.findByRole("button", { name: "Use a server password instead" }));
     expect(screen.getByText(/the password crosses the network as plain text/)).toBeInTheDocument();
     expect(screen.getByText("toodo password")).toBeInTheDocument();
@@ -193,12 +201,14 @@ describe("SetupWizard", () => {
     vi.stubGlobal("fetch", fakeServer({ "/api/setup": () => reply(200, { needed: true, password: false, link: false }) }));
     renderAccess();
 
+    await openOtherWays();
     fireEvent.click(await screen.findByRole("button", { name: "Use a server password instead" }));
     expect(screen.getByText(/This page cannot set the server password/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Server password")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("button", { name: "Link to your toodo.dev account" })).toBeInTheDocument();
 
+    await openOtherWays();
     fireEvent.click(screen.getByRole("button", { name: "Use a server password instead" }));
     fireEvent.click(screen.getByRole("button", { name: "Sign in another way" }));
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
