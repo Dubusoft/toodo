@@ -12,9 +12,23 @@ It ships as a skill (`skills/dori-mode/SKILL.md` plus references) and a small bu
 
 ## Install
 
-Dori is part of Toodo: Toodo's install script (`toodo init`) sets it up with the server, installs omo, hc, and the bun Dori runs on, connects omo to the Toodo server over MCP, and starts Dori with the server. `toodo init` again finishes a setup that stopped, and `dori update` updates Toodo and Dori from the newest release. See [Dori in docs/server.md](../docs/server.md#dori).
+Dori is part of Toodo, so you install Toodo and get Dori with it. On macOS or Linux:
 
-To run Dori from a source checkout instead:
+```sh
+curl -fsSL https://toodo.dev/install.sh | bash
+```
+
+On Windows (PowerShell):
+
+```powershell
+irm https://toodo.dev/install.ps1 | iex
+```
+
+The script runs `toodo init`, which sets Dori up with the server, installs omo, hc, and the bun Dori runs on, connects omo to the Toodo server over MCP, and starts Dori with the server. `toodo init` again finishes a setup that stopped, and `toodo update` updates Toodo and Dori from the newest release. See [Dori in docs/server.md](../docs/server.md#dori).
+
+### For contributors: run from a source checkout
+
+To work on Dori itself, run it from a checkout instead:
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"

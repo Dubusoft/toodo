@@ -119,18 +119,19 @@ signed builds are published.
 From a terminal, install the latest release:
 
 ```sh
-curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
+curl -fsSL https://toodo.dev/install.sh | bash
 ```
 
 On Windows, in Windows PowerShell or PowerShell 7:
 
 ```powershell
-irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
+irm https://toodo.dev/install.ps1 | iex
 ```
 
 To read the script before it runs: `curl -fsSLO <same URL>`, read `install.sh`, then
-`bash install.sh`. npm installs the same binary: `npx @dubusoft/toodo init`. Run the
-script again to update; `toodo uninstall` removes it (`--purge` deletes the data too). See [Install and Update](docs/server.md#install-and-update), and
+`bash install.sh`. `toodo update` updates it (running the script again does too), and a
+release's own `install.sh` on GitHub pins that version for a reproducible install;
+`toodo uninstall` removes it (`--purge` deletes the data too). See [Install and Update](docs/server.md#install-and-update), and
 continue with [docs/quickstart.md](docs/quickstart.md) to sign in and plan a first task.
 
 ## End-to-End Tests
@@ -177,8 +178,8 @@ See [Versions and Releases](docs/server.md#versions-and-releases) and the releas
   `scripts/build-binary.sh <platform> <dir>`, `scripts/package-release.sh`,
   `node scripts/package-npm.mjs`, and `node scripts/smoke-npm.mjs` (see
   [docs/server.md](docs/server.md#npm)).
-- The owner host runs the server from a checkout as `toodo.service` (see
-  [docs/host.md](docs/host.md)). There `toodo` is the command for people (`toodo update`,
+- A source checkout is the contributor setup: a host can run the server from one as
+  `toodo.service` (see [docs/host.md](docs/host.md)). There `toodo` is the command for people (`toodo update`,
   `status`, `quota`, `doctor`, `logs`, `restart`, `review`), and `dori` is the internal
   command of the Dori lead, its lanes, and runners; `toodo` runs `dori`'s code for the
   commands both need.

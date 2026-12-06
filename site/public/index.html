@@ -75,7 +75,7 @@
         <div class="hero-cta rise" style="--delay: 180ms">
           <div class="cmd">
             <span class="cmd-prompt" aria-hidden="true">$</span>
-            <code id="hero-command">npx @dubusoft/toodo@dev init</code>
+            <code id="hero-command">curl -fsSL https://toodo.dev/install.sh | bash</code>
             <button class="copy" type="button" data-copy-target="hero-command" aria-label="Copy the install command" title="Copy">
               <svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg>
             </button>
@@ -169,7 +169,7 @@
         <p class="kicker rise"><span class="num">05</span><span class="rule"></span>Dori<span class="dot"></span></p>
         <h2 id="dori-title" class="h2 rise">Tell Dori the job. <span class="soft">It follows the work to the merge.</span></h2>
         <p class="lede rise">Dori is the always-on agent that ships with Toodo. You write to it in the Toodo chat; it opens a lane for each job, a coding-agent session in its own worktree, links the lane to a task, and posts progress in that task's thread. A lane closes only when the work is actually done: the pull request merged, the issue closed, the version published.</p>
-        <p class="release-note rise"><span class="pill">Next release</span>Coming with the next Toodo release. Try it now on the dev channel, <code>npx @dubusoft/toodo@dev init</code>.</p>
+        <p class="release-note rise"><span class="pill">Next release</span>Coming with the next Toodo release. Try it now on the dev channel, with the install script: <code>curl -fsSL https://toodo.dev/install.sh | bash</code>.</p>
         <p class="caption rise"><a href="https://github.com/Dubusoft/toodo/tree/dev/dori">Read about Dori</a></p>
       </div>
       <div class="dori-col">
@@ -245,15 +245,10 @@
         <p class="lede rise">Install the server, open the web app it prints, and plan your first task. The install script sets Dori up with it, with omo and hc.</p>
         <div class="install rise" data-tabs>
           <div class="install-tabs" role="tablist" aria-label="Install method">
-            <button type="button" role="tab" id="tab-npx" aria-controls="panel-npx" aria-selected="true">npx</button>
-            <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="false" tabindex="-1">Install script</button>
+            <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="true">Install script</button>
             <button type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows</button>
           </div>
-          <div class="install-panel" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx">
-            <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo@dev init</code></pre>
-            <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the npx command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
-          </div>
-          <div class="install-panel" role="tabpanel" id="panel-script" aria-labelledby="tab-script" hidden>
+          <div class="install-panel" role="tabpanel" id="panel-script" aria-labelledby="tab-script">
             <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://toodo.dev/install.sh | bash</code></pre>
             <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
@@ -261,7 +256,7 @@
             <pre><code id="install-windows"><span class="p" aria-hidden="true">PS> </span>irm https://toodo.dev/install.ps1 | iex</code></pre>
             <button class="copy" type="button" data-copy-target="install-windows" aria-label="Copy the Windows install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
-          <p class="install-meta">Linux (x86_64, aarch64), macOS, or Windows 10 1809 or later and Windows 11 (x64). npx needs Node.js 18 or later; the script needs only curl, and the Windows command runs in Windows PowerShell or PowerShell 7. Toodo 2 is on the dev channel until its release, so all three install its newest build. Toodo runs as a systemd user service, a launchd agent, or on Windows a task that starts when you sign in. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
+          <p class="install-meta">Linux (x86_64, aarch64), macOS, or Windows 10 1809 or later and Windows 11 (x64). The script needs only curl, and the Windows command runs in Windows PowerShell or PowerShell 7. Toodo 2 is on the dev channel until its release, so both install its newest build. Toodo runs as a systemd user service, a launchd agent, or on Windows a task that starts when you sign in. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
         </div>
         <div class="desktop rise" id="desktop" aria-labelledby="desktop-title" role="group">
           <h3 id="desktop-title" class="desktop-title">Or get the desktop app</h3>

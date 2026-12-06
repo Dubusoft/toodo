@@ -11,7 +11,7 @@ and record its start, progress, and completion in Toodo.
 A machine to run the server: Linux x86_64 or aarch64 (glibc or musl), or macOS x86_64 or
 arm64, with `curl` and `tar`, or Windows 10 1809 or later or Windows 11 on x64, with
 Windows PowerShell or PowerShell 7. Nothing else: the release is one binary with the web
-app. Node.js is needed only to install through npm instead.
+app.
 
 ## 2. Install and Start the Server
 
@@ -32,11 +32,11 @@ are published. See [Downloads on toodo.dev](desktop.md#downloads-on-toododev) an
 ### Install Script
 
 ```sh
-curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
+curl -fsSL https://toodo.dev/install.sh | bash
 ```
 
 To read the script first, download it with `curl -fsSLO` (same URL), read it, then run
-`bash install.sh`. With npm, `npx @dubusoft/toodo init` does the same.
+`bash install.sh`.
 
 The script checks the SHA-256 of the download and runs `toodo init`, which installs Toodo to
 `~/.local/lib/toodo`, creates the data directory (`~/.local/share/toodo-server` by default),
@@ -46,7 +46,7 @@ reach it) as the systemd user service `toodo.service` (on macOS, the launchd age
 devices open, the setup code (below), the file that holds the web access token, and the
 commands that connect Claude Code and Codex over MCP. To keep the server to this machine,
 install with `--listen 127.0.0.1:47616`; an update keeps the address an install has.
-`toodo status` shows whether it runs; running the script again updates it. `toodo
+`toodo status` shows whether it runs, and `toodo update` updates it. `toodo
 uninstall` removes it, signs the machine out of toodo.dev, and removes a Dori runner
 installed on it and the runners its Dori installed on other machines, but keeps the data; `toodo uninstall --purge` deletes the data too
 ([docs/server.md](server.md#install-and-update)).
@@ -54,7 +54,7 @@ installed on it and the runners its Dori installed on other machines, but keeps 
 On Windows, run this in Windows PowerShell or PowerShell 7 instead:
 
 ```powershell
-irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
+irm https://toodo.dev/install.ps1 | iex
 ```
 
 It installs Toodo to `%LOCALAPPDATA%\Programs\toodo`, keeps the data in

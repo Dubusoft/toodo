@@ -12,9 +12,23 @@ Dori モードは、コーディングエージェントのセッションひと
 
 ## インストール
 
-Dori は Toodo の一部です。Toodo のインストールスクリプト(`toodo init`)がサーバーと一緒に Dori をセットアップし、omo と hc、Dori が使う bun を入れて、omo を MCP で Toodo サーバーにつなぎ、サーバーと一緒に Dori を起動します。セットアップが途中で止まった場合は `toodo init` をもう一度実行すれば完了し、`dori update` は最新リリースから Toodo と Dori を更新します。[docs/server.md の Dori](../docs/server.md#dori) を参照してください。
+Dori は Toodo の一部なので、Toodo をインストールすれば Dori も入ります。macOS か Linux では:
 
-ソースチェックアウトから Dori を動かす場合は、代わりに次を実行します。
+```sh
+curl -fsSL https://toodo.dev/install.sh | bash
+```
+
+Windows(PowerShell)では:
+
+```powershell
+irm https://toodo.dev/install.ps1 | iex
+```
+
+スクリプトが実行する `toodo init` がサーバーと一緒に Dori をセットアップし、omo と hc、Dori が使う bun を入れて、omo を MCP で Toodo サーバーにつなぎ、サーバーと一緒に Dori を起動します。セットアップが途中で止まった場合は `toodo init` をもう一度実行すれば完了し、`toodo update` は最新リリースから Toodo と Dori を更新します。[docs/server.md の Dori](../docs/server.md#dori) を参照してください。
+
+### コントリビューター向け: ソースチェックアウトから動かす
+
+Dori 自体を開発する場合は、代わりにチェックアウトから動かします。
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"

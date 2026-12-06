@@ -1,5 +1,9 @@
 # Owner Host: One Service
 
+This page describes a host that runs Toodo from a checkout of this repository, the setup for
+contributors and lanes. To install Toodo as a user, run the toodo.dev install script instead
+(see [server.md](server.md)).
+
 On the owner's host, Toodo and Dori run as one systemd user service, `toodo.service`, from
 one checkout of this repository: `~/.toodo/src` on the `dev` branch, the checkout `dori`
 itself runs from. It replaces two services that ran from two places:
@@ -168,6 +172,19 @@ after a merge, which runs it outside the service) fast-forwards `~/.toodo/src` a
 
 A failed `npm ci` or web build stops the update before the restart, with the checkout
 already moved; fix the cause and run `toodo update` again.
+
+### Moving a Checkout Host to a Release
+
+To move a checkout host onto a release install:
+
+1. Stop and remove the checkout's `toodo.service`
+   (`systemctl --user disable --now toodo.service`, then delete the unit file). `toodo init`
+   refuses to touch a unit it didn't write.
+2. Run the install script: `curl -fsSL https://toodo.dev/install.sh | bash`.
+3. Keep `~/.toodo/src` in place. It's your rollback until the release install has proven
+   itself.
+4. Remove any global npm copy with `npm rm -g @dubusoft/toodo`, so the `toodo` on your PATH
+   is the release one.
 
 ## Switching Over
 

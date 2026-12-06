@@ -12,9 +12,23 @@ Dori 모드는 코딩 에이전트 세션 하나를 늘 켜져 있는 메신저 
 
 ## 설치
 
-Dori는 Toodo의 일부입니다. Toodo 설치 스크립트(`toodo init`)가 서버와 함께 Dori를 설정해 omo와 hc, Dori가 쓰는 bun을 설치한 뒤 omo를 MCP로 Toodo 서버에 연결하고 서버와 함께 Dori를 시작합니다. 설정이 중간에 멈췄다면 `toodo init`을 다시 실행해 마무리하고, `dori update`는 최신 릴리스로 Toodo와 Dori를 함께 업데이트합니다. [docs/server.md의 Dori](../docs/server.md#dori)를 참고하세요.
+Dori는 Toodo의 일부라서 Toodo를 설치하면 Dori도 함께 들어옵니다. macOS나 리눅스에서는:
 
-소스 체크아웃에서 Dori를 실행하려면 대신 다음을 실행합니다.
+```sh
+curl -fsSL https://toodo.dev/install.sh | bash
+```
+
+Windows(PowerShell)에서는:
+
+```powershell
+irm https://toodo.dev/install.ps1 | iex
+```
+
+스크립트가 실행하는 `toodo init`이 서버와 함께 Dori를 설정해 omo와 hc, Dori가 쓰는 bun을 설치한 뒤 omo를 MCP로 Toodo 서버에 연결하고 서버와 함께 Dori를 시작합니다. 설정이 중간에 멈췄다면 `toodo init`을 다시 실행해 마무리하고, `toodo update`는 최신 릴리스로 Toodo와 Dori를 함께 업데이트합니다. [docs/server.md의 Dori](../docs/server.md#dori)를 참고하세요.
+
+### 기여자용: 소스 체크아웃에서 실행하기
+
+Dori 자체를 고치려면 대신 체크아웃에서 실행합니다.
 
 ```sh
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Dubusoft/toodo/main/dori/install.sh)"
