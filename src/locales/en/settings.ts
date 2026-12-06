@@ -518,7 +518,7 @@ export const settings = {
     },
     deliveryNote: "Last delivery failure",
     notDelivered: "The last notification did not reach this device",
-    retryHelp: "Send a test notification to check again. If it keeps failing, disable and enable notifications to subscribe this device anew.",
+    retryHelp: "Send a test notification to check again. If it keeps failing, turn notifications off and on again on this device.",
     enabled: "Notifications are on for this device.",
     test: "Send test notification",
     disableDevice: "Disable notifications on this device",
@@ -535,7 +535,9 @@ export const settings = {
     supportedDesktop: "Alerts show on this computer while the Toodo app is running.",
     checking: "Checking this device...",
     notAllowed: "Notifications were not allowed.",
-    needWorker: "Notifications are not ready on this page yet. Reload Toodo and try again.",
+    needWorker: "This page has no service worker.",
+    notReady: "Notifications could not be set up. Reload and try again.",
+    details: "Details",
     unavailable: {
       "needs-install": "Add Toodo to the Home Screen to get notifications (iOS 16.4 or later).",
       unsupported: "This browser cannot get notifications from Toodo.",
@@ -547,7 +549,7 @@ export const settings = {
     },
     notJson: (request: string) => `The answer to ${request} is not JSON; a proxy in front of the Toodo server may have answered instead.`,
     wrongData: (request: string) => `The answer to ${request} is not the push data this app expects; the Toodo server may be older or newer than the app. Reload the app.`,
-    workerTimeout: (seconds: number) => `The service worker did not become active within ${seconds} seconds. Reload the app and try again.`,
+    workerTimeout: (seconds: number) => `The service worker did not become active within ${seconds} seconds.`,
   },
   doriPanel: {
     status: "Status",

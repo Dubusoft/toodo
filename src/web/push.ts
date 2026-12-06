@@ -361,6 +361,20 @@ async function registerNative(
   return native;
 }
 
+/**
+ * A failure of turning push on that people can act on without knowing why: `message` is the one plain
+ * sentence to show, `detail` the internal cause to keep behind a disclosure.
+ */
+export class PushSetupError extends Error {
+  constructor(
+    message: string,
+    readonly detail: string,
+  ) {
+    super(message);
+    this.name = "PushSetupError";
+  }
+}
+
 /** How long turning push on waits for the service worker to become active. */
 const workerReadyMs = 10_000;
 
@@ -373,9 +387,7 @@ async function activeWorker(t: PushMessages): Promise<ServiceWorkerRegistration>
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
       () =>
-        reject(
-          new Error(t.workerTimeout(workerReadyMs / 1000)),
-        ),
+        reject(new PushSetupError(t.notReady, t.workerTimeout(workerReadyMs / 1000))),
       workerReadyMs,
     );
   });
@@ -409,7 +421,7 @@ export async function enablePush(
     return storeSettings(defaultSettings);
   }
   if ((await registration()) === undefined) {
-    throw new Error(t.needWorker);
+    throw new PushSetupError(t.notReady, t.needWorker);
   }
   const { pushManager } = await activeWorker(t);
   const key = decodeBase64Url(publicKey);

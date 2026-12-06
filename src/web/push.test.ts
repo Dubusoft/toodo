@@ -364,8 +364,11 @@ describe("push on this device", () => {
       const fetch = serve({});
       const push = await freshPush();
 
-      const enabling = expect(push.enablePush(Promise.resolve("granted"), publicKey)).rejects.toThrow(
-        "did not become active within 10 seconds",
+      const enabling = expect(push.enablePush(Promise.resolve("granted"), publicKey)).rejects.toSatisfy(
+        (error: unknown) =>
+          error instanceof push.PushSetupError &&
+          error.message === "Notifications could not be set up. Reload and try again." &&
+          error.detail.includes("did not become active within 10 seconds"),
       );
       await vi.advanceTimersByTimeAsync(10_000);
       await enabling;

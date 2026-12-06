@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { forgetToken } from "@/web/session";
-import { enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
+import { PushSetupError, enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
 
 vi.mock("@/web/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/web/session")>()),
@@ -19,6 +19,7 @@ vi.mock("@/platform", async (importOriginal) => ({
 
 vi.mock("@/web/push", async (importOriginal) => ({
   // The real one, so the click still asks the browser for permission.
+  PushSetupError: (await importOriginal<typeof import("@/web/push")>()).PushSetupError,
   askPermission: (await importOriginal<typeof import("@/web/push")>()).askPermission,
   pushSupport: vi.fn(),
   getPushState: vi.fn(),
@@ -68,6 +69,23 @@ describe("NotificationsPanel", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("shows one plain sentence for a setup failure and the cause only under Details", async () => {
+    vi.stubGlobal("Notification", { requestPermission: vi.fn(async (): Promise<NotificationPermission> => "granted") });
+    vi.mocked(getPushState).mockResolvedValue(off);
+    vi.mocked(enablePush).mockRejectedValue(
+      new PushSetupError("Notifications could not be set up. Reload and try again.", "This page has no service worker."),
+    );
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Enable notifications on this device" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Notifications could not be set up. Reload and try again.");
+    expect(alert).not.toHaveTextContent("service worker");
+    const details = screen.getByText("Details").closest("details")!;
+    expect(details).toHaveTextContent("This page has no service worker.");
   });
 
   it("asks for permission within the click and then shows the settings", async () => {

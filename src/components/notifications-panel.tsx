@@ -19,6 +19,7 @@ import {
   type PushSettings,
   type DeviceSubscription,
   type PushState,
+  PushSetupError,
 } from "@/web/push";
 import { forgetToken, isSignedIn, subscribeToken } from "@/web/session";
 
@@ -29,6 +30,24 @@ const settingSections = [
   { section: "chat", keys: ["important", "messages"] },
   { section: "tasks", keys: ["started", "completion", "finished"] },
 ] as const satisfies readonly { section: string; keys: readonly (keyof PushSettings)[] }[];
+
+/** A failure in an alert; a setup failure keeps its internal cause behind a disclosure. */
+function ErrorAlert({ error, text }: { error: Error; text: string }) {
+  const t = useMessages().settings.pushPanel;
+  return (
+    <>
+      <p role="alert" className="break-words text-destructive">
+        {text}
+      </p>
+      {error instanceof PushSetupError && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t.details}</summary>
+          <p className="break-words text-muted-foreground">{error.detail}</p>
+        </details>
+      )}
+    </>
+  );
+}
 
 /** Why notifications stopped reaching this device, and what to try. */
 function LastFailure({ failure }: { failure: PushFailure }) {
@@ -149,11 +168,7 @@ function PushControls({ state }: { state: PushState }) {
           {t.sent}
         </p>
       )}
-      {latest.error && (
-        <p role="alert" className="break-words text-destructive">
-          {serverText(latest.error.message, m, locale)}
-        </p>
-      )}
+      {latest.error && <ErrorAlert error={latest.error} text={serverText(latest.error.message, m, locale)} />}
     </>
   );
 }
@@ -209,11 +224,7 @@ export function NotificationsPanel() {
         {support !== "supported" ? t.unavailable[support] : platform.kind === "tauri" ? t.supportedDesktop : t.supported}
       </p>
       {state.isLoading && <p className="text-muted-foreground">{t.checking}</p>}
-      {state.error && (
-        <p role="alert" className="break-words text-destructive">
-          {state.error.message}
-        </p>
-      )}
+      {state.error && <ErrorAlert error={state.error} text={state.error.message} />}
       {state.data && <PushControls state={state.data} />}
     </section>
   );
