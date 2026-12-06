@@ -40,14 +40,16 @@ const SetupWizard = lazy(() => import("@/components/setup-wizard").then((module)
 let unusedGrant = isSignedIn() ? null : accountGrant;
 
 /**
- * Shows the app once the browser holds an access token; otherwise the sign-in screen shows a command per
+ * Shows the app once the browser is signed in; otherwise the sign-in screen shows a command per
  * system that, run on the server's machine, approves this browser's one-time code. The browser
- * then gets a device token of its own without the server's token ever being pasted here. A server reached
+ * then gets a device token of its own without anything being pasted here. A server reached
  * directly that has a password set also takes it where the server allows: over HTTPS, on its own machine, or over
  * plain HTTP from a private network, where the screen warns that the password crosses it unencrypted. A server the
  * app reaches through the relay is linked to a toodo.dev account, so its screen offers only that account's
- * sign-in, and the command only once that sign-in failed. A server reached directly that nobody has set up yet
- * shows its first-run setup instead.
+ * sign-in, and the command only once that sign-in failed. A server reached directly that is linked to an account
+ * offers that sign-in too, with the password and the command folded under "Other ways to sign in" for its admins; the
+ * command is issued when that section is first opened. A server reached directly that nobody has set up yet shows its
+ * first-run setup instead.
  */
 export function ServerAccess({ children }: { children: ReactNode }) {
   const signedIn = useSyncExternalStore(subscribeToken, isSignedIn);
@@ -158,6 +160,12 @@ function DifferentServer() {
   );
 }
 
+/**
+ * The sign-in screen. A server opened directly is first asked whether it is linked to a toodo.dev account (`directHost`
+ * is undefined meanwhile, and no command is shown or issued): a linked one folds the password, the command, and the
+ * device settings under a section that issues the command on its first opening and keeps it; an unlinked one shows them
+ * at once with a command issued on load. A relay host shows them only after its account sign-in failed.
+ */
 function SignIn() {
   const { locale, m } = useI18n();
   const t = m.settings.serverAccess;
@@ -171,15 +179,20 @@ function SignIn() {
   const [accountSigningIn, setAccountSigningIn] = useState(unusedGrant !== null);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [passwordState, setPasswordState] = useState<PasswordSignInState | null>(null);
-  const [directHost, setDirectHost] = useState<string | null>(null);
+  // undefined while a server opened directly is still asked whether it is linked to a toodo.dev account.
+  const [directHost, setDirectHost] = useState<string | null | undefined>(relayHost === null ? undefined : null);
+  const [otherWaysOpened, setOtherWaysOpened] = useState(false);
   const [password, setPassword] = useState("");
   const [passwordSigningIn, setPasswordSigningIn] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const id = useId();
   const panelId = `${id}-command`;
-  const commandSignIn = relayHost === null || accountError !== null;
+  // A server opened directly offers the command and the password once it has answered; a linked one folds them under
+  // "Other ways to sign in" behind its account sign-in, and a relay host shows them only after its account sign-in failed.
+  const commandSignIn = relayHost === null ? directHost !== undefined : accountError !== null;
+  const folded = relayHost === null && typeof directHost === "string";
   // The host whose toodo.dev account signs this browser in: the relay's, or that of a linked server opened directly.
-  const signInHost = relayHost ?? directHost;
+  const signInHost = relayHost ?? directHost ?? null;
 
   async function start() {
     setStarting(true);
@@ -222,10 +235,11 @@ function SignIn() {
     }
   }
 
-  // The first command is for the defaults, so the screen opens with something to run.
+  // The first command is for the defaults, so the screen opens with something to run. A folded one waits until the
+  // section is first opened and is kept from then on.
   useEffect(() => {
-    if (commandSignIn) void start();
-  }, [commandSignIn]);
+    if (commandSignIn && (!folded || otherWaysOpened)) void start();
+  }, [commandSignIn, folded, otherWaysOpened]);
 
   // A page opened from a toodo.dev sign-in signs this browser in with its grant, with nothing to run on the server.
   useEffect(() => {
@@ -272,6 +286,90 @@ function SignIn() {
   const command = pending?.commands[platform] ?? "";
   const canCopy = typeof navigator.clipboard?.writeText === "function";
 
+  const signInByCommand = (
+    <>
+      {passwordState?.enabled && relayHost === null && (
+        !passwordState.available ? (
+          <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
+            <PasswordUnencrypted />
+            <TextInput
+              type="password"
+              label={t.password}
+              value={password}
+              autoComplete="current-password"
+              onChange={setPassword}
+              onKeyDown={(event) => {
+                // Enter signs in with the password rather than submitting the form, which shows a new command.
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                void signInByPassword();
+              }}
+            />
+            {passwordError && <p role="alert" className="text-xs text-destructive">{passwordError}</p>}
+            <Button
+              variant="primary"
+              className="self-start"
+              label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
+              isDisabled={passwordSigningIn || password === "" || !device.label.trim()}
+              onClick={() => void signInByPassword()}
+            />
+            <p className="mt-2 text-sm font-medium">{t.passwordOr}</p>
+          </div>
+        )
+      )}
+      <p className="text-sm text-muted-foreground">{t.intro}</p>
+      {pending && (
+        <div className="flex flex-col gap-2">
+          <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
+            {SIGN_IN_PLATFORMS.map((name) => (
+              <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
+            ))}
+          </TabList>
+          <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
+            <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
+            {canCopy && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="self-start"
+                label={copied ? t.copied : t.copy}
+                onClick={() => {
+                  void navigator.clipboard.writeText(command).then(
+                    () => setCopied(true),
+                    (failure: unknown) => setError(failureText(failure, m)),
+                  );
+                }}
+              />
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">{t.codeExpires(pending.code, formatFull(pending.expiresAt, locale))}</p>
+          {over ? (
+            <p role="alert" className="text-sm text-destructive">{t.over}</p>
+          ) : (
+            <p role="status" className="text-sm">{t.waiting}</p>
+          )}
+        </div>
+      )}
+      <DeviceSettings choice={device}>
+        <p className="text-xs text-muted-foreground">{t.settingsHelp}</p>
+      </DeviceSettings>
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+      <Button
+        type="submit"
+        variant={over || pending === null ? "primary" : "secondary"}
+        label={starting ? t.starting : t.newCommand}
+        isDisabled={starting || !device.label.trim()}
+      />
+    </>
+  );
+
   return (
     <AccessCard title={t.title} onSubmit={() => void start()}>
       {signInHost !== null && (
@@ -292,88 +390,20 @@ function SignIn() {
           {accountError && <p role="alert" className="text-sm text-destructive">{accountError}</p>}
         </div>
       )}
-      {commandSignIn && (
-        <>
-          {passwordState?.enabled && relayHost === null && (
-            !passwordState.available ? (
-              <p className="text-sm text-muted-foreground">{t.passwordNeedsHttps}</p>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <p className="text-sm text-muted-foreground">{t.passwordIntro}</p>
-                <PasswordUnencrypted />
-                <TextInput
-                  type="password"
-                  label={t.password}
-                  value={password}
-                  autoComplete="current-password"
-                  onChange={setPassword}
-                  onKeyDown={(event) => {
-                    // Enter signs in with the password rather than submitting the form, which shows a new command.
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    void signInByPassword();
-                  }}
-                />
-                {passwordError && <p role="alert" className="text-xs text-destructive">{passwordError}</p>}
-                <Button
-                  variant="primary"
-                  className="self-start"
-                  label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
-                  isDisabled={passwordSigningIn || password === "" || !device.label.trim()}
-                  onClick={() => void signInByPassword()}
-                />
-                <p className="mt-2 text-sm font-medium">{t.passwordOr}</p>
-              </div>
-            )
-          )}
-          <p className="text-sm text-muted-foreground">{t.intro}</p>
-          {pending && (
-            <div className="flex flex-col gap-2">
-              <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
-                {SIGN_IN_PLATFORMS.map((name) => (
-                  <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
-                ))}
-              </TabList>
-              <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
-                <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
-                {canCopy && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="self-start"
-                    label={copied ? t.copied : t.copy}
-                    onClick={() => {
-                      void navigator.clipboard.writeText(command).then(
-                        () => setCopied(true),
-                        (failure: unknown) => setError(failureText(failure, m)),
-                      );
-                    }}
-                  />
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground">{t.codeExpires(pending.code, formatFull(pending.expiresAt, locale))}</p>
-              {over ? (
-                <p role="alert" className="text-sm text-destructive">{t.over}</p>
-              ) : (
-                <p role="status" className="text-sm">{t.waiting}</p>
-              )}
-            </div>
-          )}
-          <DeviceSettings choice={device}>
-            <p className="text-xs text-muted-foreground">{t.settingsHelp}</p>
-          </DeviceSettings>
-          {error && (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          )}
-          <Button
-            type="submit"
-            variant={over || pending === null ? "primary" : "secondary"}
-            label={starting ? t.starting : t.newCommand}
-            isDisabled={starting || !device.label.trim()}
-          />
-        </>
+      {directHost === undefined ? (
+        <p role="status" className="text-sm text-muted-foreground">{m.settings.setup.checking}</p>
+      ) : folded ? (
+        <details
+          className="text-sm"
+          onToggle={(event) => {
+            if (event.currentTarget.open) setOtherWaysOpened(true);
+          }}
+        >
+          <summary className="cursor-pointer py-3.5 text-sm text-muted-foreground">{t.otherWays}</summary>
+          {otherWaysOpened && <div className="flex flex-col gap-3">{signInByCommand}</div>}
+        </details>
+      ) : (
+        commandSignIn && signInByCommand
       )}
     </AccessCard>
   );
