@@ -162,7 +162,7 @@ export const details: Partial<Messages["details"]> = {
     show: "레인 상세 보기",
     taskTab: "태스크",
     laneTab: "레인",
-    machine: "머신",
+    machine: "작업용 컴퓨터",
     model: "모델",
     opened: "시작",
     ago: (age) => `${age} 전`,
