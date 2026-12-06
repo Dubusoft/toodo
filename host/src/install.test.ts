@@ -900,15 +900,15 @@ describe("update", () => {
   };
 
   /** A win32 npm install with Dori set up whose attach runs `onAttach` and answers `code`. */
-  const windowsNpmWithDori = (lines: string[], onAttach: (exe: string) => void, code: number): { d: Deps; stop: () => Promise<void> } => {
+  const windowsNpmWithDori = (lines: string[], onAttach: (exe: string) => void, code: number): Deps => {
     const base = updateDeps({ dori: { bun: "/opt/bun", path: "/opt:/usr/bin" } }, [], lines);
-    const { d, stop } = npmInstall(base, { latest: VERSION, dev: VERSION }, join(home, "npm"));
+    const d = npmInstall(base, { latest: VERSION, dev: VERSION }, join(home, "npm"));
     writeFileSync(d.exe, "old");
     // A win32 install keeps its record where paths() puts it for win32.
     const record = paths(d.env, "win32");
     mkdirSync(record.config, { recursive: true });
     writeFileSync(join(record.config, "install.json"), JSON.stringify({ ...INSTALL, lib: record.lib, dori: { bun: "/opt/bun", path: "/opt:/usr/bin" } }));
-    return { d: { ...d, platform: "win32", attach: async () => { onAttach(d.exe); return code; } }, stop };
+    return { ...d, platform: "win32", attach: async () => { onAttach(d.exe); return code; } };
   };
 
   test("a Windows npm install with Dori moves its running toodo.exe out of the package during dori update and puts it back", async () => {
@@ -916,12 +916,8 @@ describe("update", () => {
       const parked = join(tmp, `toodo-update-${process.pid}.exe`);
       const seen: boolean[] = [];
       const lines: string[] = [];
-      const { d, stop } = windowsNpmWithDori(lines, (exe) => { seen.push(existsSync(exe), existsSync(parked)); }, 7);
-      try {
-        expect(await update(d, [])).toBe(7);
-      } finally {
-        await stop();
-      }
+      const d = windowsNpmWithDori(lines, (exe) => { seen.push(existsSync(exe), existsSync(parked)); }, 7);
+      expect(await update(d, [])).toBe(7);
       expect(seen).toEqual([false, true]);
       expect(readFileSync(d.exe, "utf8")).toBe("old");
       expect(existsSync(parked)).toBe(false);
@@ -933,14 +929,10 @@ describe("update", () => {
     await inScratchTmp(async (tmp) => {
       const parked = join(tmp, `toodo-update-${process.pid}.exe`);
       const lines: string[] = [];
-      const { d, stop } = windowsNpmWithDori(lines, (exe) => { writeFileSync(exe, "new"); }, 0);
+      const d = windowsNpmWithDori(lines, (exe) => { writeFileSync(exe, "new"); }, 0);
       const leftover = join(tmp, "toodo-update-1.exe");
       writeFileSync(leftover, "earlier");
-      try {
-        expect(await update(d, [])).toBe(0);
-      } finally {
-        await stop();
-      }
+      expect(await update(d, [])).toBe(0);
       expect(readFileSync(d.exe, "utf8")).toBe("new");
       expect(readFileSync(parked, "utf8")).toBe("old");
       expect(existsSync(leftover)).toBe(false);
