@@ -276,7 +276,7 @@ function SignIn() {
     <AccessCard title={t.title} onSubmit={() => void start()}>
       {signInHost !== null && (
         <div className="flex flex-col gap-2">
-          <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : accountSignInInBrowser() ? t.accountIntroApp : t.accountIntro}</p>
+          <p className="text-sm text-muted-foreground">{relayHost === null ? t.accountDirectIntro : t.accountIntro}</p>
           {accountSigningIn ? (
             <p role="status" className="text-sm">{t.accountSigningIn}</p>
           ) : accountSignInInBrowser() ? (
