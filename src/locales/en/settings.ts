@@ -615,7 +615,7 @@ export const settings = {
     confirmInstall: (tool: string, machine: string) => `Install ${tool} on ${machine}? The log shows here while it runs.`,
     confirmUpdate: (tool: string, machine: string) => `Update ${tool} on ${machine} to its newest release? The log shows here while it runs.`,
     jobsUnavailable: {
-      "runner-outdated": "Installing and updating hc and omo here needs a newer runner. Update it on that machine with dori update.",
+      "runner-outdated": "Installing and updating hc and omo here needs a newer runner. Run toodo update on the Toodo server; it upgrades its runners.",
       "unsupported-os": "On Windows, hc and omo are installed and updated on that computer itself, not from here.",
     },
     run: "Run",
@@ -644,7 +644,7 @@ export const settings = {
         "Cannot be signed in from here: this sign-in returns only to a browser on that machine. Sign in on that machine with omo itself.",
     },
     loginsUnknown:
-      "The providers omo signs in here are unknown: omo did not answer, or this runner needs an update (dori update on that machine).",
+      "The providers omo signs in here are unknown: omo did not answer, or this runner needs an update (toodo update on the Toodo server upgrades it).",
     jobs: "Recent jobs",
     jobTitle: {
       install: (tool: string) => `Install or update ${tool}`,
@@ -760,7 +760,7 @@ export const settings = {
     screen: "Recent screen",
     readingScreen: "Reading the screen...",
     waiting: "Waiting for the supervisor's first report...",
-    notConnected: "Dori is not connected: this server runs without the Dori supervisor. Dori runs in the host service, toodo.service (see docs/host.md).",
+    notConnected: "Dori is not connected: this server runs without the Dori supervisor. A release install runs Dori with the server (toodo init sets it up); a checkout runs it in toodo.service.",
     off: "Dori is off on this server. A release install turns it on with toodo init; a checkout runs it unless toodo.service sets TOODO_SUPERVISOR=off (safe mode), so remove that setting and restart the service.",
     notResponding: (state: string, retryMinutes: number | null) =>
       `The Dori supervisor is not responding (${state}${retryMinutes === null ? "" : `; the host tries again in ${retryMinutes} min`}). Check journalctl --user -u toodo.service or run toodo doctor.`,

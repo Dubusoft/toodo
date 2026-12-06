@@ -56,19 +56,21 @@ a working server.
 ## Install and Update
 
 ```sh
-curl -fsSL https://github.com/Dubusoft/toodo/releases/latest/download/install.sh | bash
+curl -fsSL https://toodo.dev/install.sh | bash
 ```
 
 To read the script before running it:
 
 ```sh
-curl -fsSLO https://github.com/Dubusoft/toodo/releases/latest/download/install.sh
+curl -fsSLO https://toodo.dev/install.sh
 less install.sh
 bash install.sh
 ```
 
-While the latest release is still 1.x, that URL has no `install.sh`: install a named 2.x
-release with `--version` as in [v2.0.0](releases/v2.0.0.md#install), which also covers
+`https://toodo.dev/install.sh` runs the script of the newest Toodo 2 release. For a
+reproducible install, pin a version with the release's own script:
+`curl -fsSL https://github.com/Dubusoft/toodo/releases/download/<tag>/install.sh | bash -s -- --version <tag>`.
+A 1.x release has no `install.sh` there; [v2.0.0](releases/v2.0.0.md#install) covers
 moving a 1.x server and a standalone dori-mode over.
 
 `install.sh` (`scripts/install.sh`) picks the asset of the machine, downloads it with its
@@ -85,22 +87,26 @@ Options after the script's own `--version vX.Y.Z` go to `toodo init`: `--port N`
 `--listen HOST:PORT` (default `0.0.0.0:47616` for a new install; running it again keeps the
 address the install has, and `--port` changes only its port), `--data-dir DIR` (default
 `~/.local/share/toodo-server`), `--no-service`, `--no-mcp`, and `--no-dori` (the server
-alone, without Dori and its supervisor; see [Windows](#windows)). With npm:
-
-```sh
-npx @dubusoft/toodo init         # or: npm i -g @dubusoft/toodo && toodo init
-```
+alone, without Dori and its supervisor; see [Windows](#windows)).
 
 `toodo status` prints whether the server runs and answers (exit `0`, else `3`), and
-`toodo start`, `toodo stop`, and `toodo restart` control it. `toodo update` updates it to
-the newest version of its channel (prereleases when it runs a `-dev` version); the data
-directory stays. Installed with npm, it runs `npm install -g @dubusoft/toodo@<version>` and
+`toodo start`, `toodo stop`, and `toodo restart` control it. `toodo update` is the update
+command of every install: it updates it to the newest version of its channel (prereleases
+when it runs a `-dev` version), and the data directory stays. How it does that depends on
+how Toodo was installed. Installed with npm, it runs `npm install -g @dubusoft/toodo@<version>` and
 that version's `toodo init`; installed with `install.sh`, it runs `dori update` (below),
 which runs the new release's `install.sh`. `--force` reinstalls the newest version.
 Running `install.sh` again, or `toodo init` of a newer npm package, updates it too. `toodo init`
 refuses a `toodo.service` it did not write (a checkout's, see [host.md](host.md)), a 1.x
 `toodo-server.service` or `toodo-server` agent that is still installed, and an address a
 server already answers on.
+
+### npm (existing installs)
+
+Servers installed with `npx @dubusoft/toodo init` or `npm i -g @dubusoft/toodo` keep
+working, and `toodo update` keeps updating them. To move one onto the install script, run
+the script, then `npm rm -g @dubusoft/toodo` so the npm command can't shadow the release on
+`PATH`. The layout and the data directory stay the same.
 
 `toodo uninstall` takes out what `toodo init` and `install.sh` installed: it stops the
 server and removes its service (`toodo.service` with its `toodo.service.d` drop-ins, or the
@@ -181,7 +187,7 @@ On Windows 10 1809 or later and Windows 11 (x64), `scripts/install.ps1` is the c
 on the other systems:
 
 ```powershell
-irm https://github.com/Dubusoft/toodo/releases/latest/download/install.ps1 | iex
+irm https://toodo.dev/install.ps1 | iex
 ```
 
 `irm ... | iex` passes no parameters, so parameters need the script-block form, such as
@@ -194,7 +200,6 @@ failure does not close the window it runs in; it ends in an error instead.
 command of a toodo.dev account page is
 `& ([scriptblock]::Create((irm https://toodo.dev/install.ps1))) -Link CODE`. The release is
 not code-signed, so antivirus or Windows Defender SmartScreen may warn about `toodo.exe`.
-npx installs on Windows too (`npx @dubusoft/toodo init`).
 
 `toodo init` on Windows copies the release to `%LOCALAPPDATA%\Programs\toodo`, keeps
 `install.json` and `data-dir` in `%APPDATA%\toodo`, and keeps the data in
@@ -253,7 +258,7 @@ so keep both. Sign in an AI account in Settings > Machines & accounts, then writ
 in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and exits 1;
 until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
 remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
-`dori update` on a release install installs the newest release with its install.sh, or on
+`dori update` is the internal command that `toodo update` and auto-update run. On a release install it installs the newest release with its install.sh, or on
 Windows its install.ps1 in Windows PowerShell (`--dev` takes prereleases too); installed with npm (the global `@dubusoft/toodo` is the
 version the release runs), it runs `npm install -g @dubusoft/toodo@<version>` of the
 `latest` dist-tag (`--dev`: `dev`) and that version's `toodo init` instead, and never

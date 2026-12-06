@@ -611,7 +611,7 @@ export const settings: Partial<Messages["settings"]> = {
     confirmInstall: (tool: string, machine: string) => `${machine}에 ${tool}을(를) 설치할까요? 실행하는 동안 로그가 여기에 표시됩니다.`,
     confirmUpdate: (tool: string, machine: string) => `${machine}의 ${tool}을(를) 최신 릴리스로 업데이트할까요? 실행하는 동안 로그가 여기에 표시됩니다.`,
     jobsUnavailable: {
-      "runner-outdated": "여기서 hc와 omo를 설치·업데이트하려면 더 새 러너가 필요합니다. 그 머신에서 dori update로 러너를 업데이트하세요.",
+      "runner-outdated": "여기서 hc와 omo를 설치·업데이트하려면 더 새 러너가 필요합니다. Toodo 서버에서 toodo update를 실행하면 러너가 업데이트됩니다.",
       "unsupported-os": "Windows에서는 hc와 omo를 여기서가 아니라 그 컴퓨터에서 직접 설치하고 업데이트합니다.",
     },
     run: "실행",
@@ -639,7 +639,7 @@ export const settings: Partial<Messages["settings"]> = {
       "browser-only": "여기서는 로그인할 수 없습니다. 이 로그인은 그 머신의 브라우저로만 돌아옵니다. 그 머신에서 omo로 직접 로그인하세요.",
     },
     loginsUnknown:
-      "이 머신에서 omo가 로그인하는 프로바이더를 알 수 없습니다. omo가 응답하지 않았거나 러너 업데이트가 필요합니다(그 머신에서 dori update).",
+      "이 머신에서 omo가 로그인하는 프로바이더를 알 수 없습니다. omo가 응답하지 않았거나 러너 업데이트가 필요합니다(Toodo 서버에서 toodo update를 실행하면 러너가 업데이트됩니다).",
     jobs: "최근 작업",
     jobTitle: {
       install: (tool: string) => `${tool} 설치 또는 업데이트`,
@@ -754,7 +754,7 @@ export const settings: Partial<Messages["settings"]> = {
     screen: "최근 화면",
     readingScreen: "화면을 불러오는 중...",
     waiting: "슈퍼바이저의 첫 보고를 기다리는 중...",
-    notConnected: "Dori가 연결되어 있지 않습니다. 이 서버는 Dori 슈퍼바이저 없이 실행 중입니다. Dori는 호스트 서비스 toodo.service에서 실행됩니다(docs/host.md 참고).",
+    notConnected: "Dori가 연결되어 있지 않습니다. 이 서버는 Dori 슈퍼바이저 없이 실행 중입니다. 릴리스 설치본은 toodo init으로 서버와 함께 Dori를 실행하고, 체크아웃은 toodo.service에서 실행합니다.",
     off: "이 서버에서 Dori가 꺼져 있습니다. 릴리스 설치본은 toodo init으로 켭니다. 체크아웃은 toodo.service에 TOODO_SUPERVISOR=off(안전 모드)가 없으면 Dori를 실행하므로, 이 설정을 지우고 서비스를 다시 시작하세요.",
     notResponding: (state: string, retryMinutes: number | null) =>
       `Dori 슈퍼바이저가 응답하지 않습니다(${state}${retryMinutes === null ? "" : `, ${retryMinutes}분 뒤 다시 시도`}). journalctl --user -u toodo.service를 확인하거나 toodo doctor를 실행하세요.`,
