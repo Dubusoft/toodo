@@ -885,6 +885,61 @@ describe("update", () => {
     expect(attached).toEqual([{ argv: ["/opt/bun", cli, "update", ...(dev ? ["--dev"] : []), "--force"], env: { PATH: "/opt:/usr/bin", DORI_BUN: "/opt/bun" } }]);
   });
 
+  /** Runs `body` with the temporary directory redirected into `home`, so a test never touches the real one. */
+  const inScratchTmp = async (body: (tmp: string) => Promise<void>): Promise<void> => {
+    const tmp = join(home, "tmp");
+    mkdirSync(tmp, { recursive: true });
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = tmp;
+    try {
+      await body(tmp);
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+    }
+  };
+
+  /** A win32 npm install with Dori set up whose attach runs `onAttach` and answers `code`. */
+  const windowsNpmWithDori = (lines: string[], onAttach: (exe: string) => void, code: number): Deps => {
+    const base = updateDeps({ dori: { bun: "/opt/bun", path: "/opt:/usr/bin" } }, [], lines);
+    const d = npmInstall(base, { latest: VERSION, dev: VERSION }, join(home, "npm"));
+    writeFileSync(d.exe, "old");
+    // A win32 install keeps its record where paths() puts it for win32.
+    const record = paths(d.env, "win32");
+    mkdirSync(record.config, { recursive: true });
+    writeFileSync(join(record.config, "install.json"), JSON.stringify({ ...INSTALL, lib: record.lib, dori: { bun: "/opt/bun", path: "/opt:/usr/bin" } }));
+    return { ...d, platform: "win32", attach: async () => { onAttach(d.exe); return code; } };
+  };
+
+  test("a Windows npm install with Dori moves its running toodo.exe out of the package during dori update and puts it back", async () => {
+    await inScratchTmp(async (tmp) => {
+      const parked = join(tmp, `toodo-update-${process.pid}.exe`);
+      const seen: boolean[] = [];
+      const lines: string[] = [];
+      const d = windowsNpmWithDori(lines, (exe) => { seen.push(existsSync(exe), existsSync(parked)); }, 7);
+      expect(await update(d, [])).toBe(7);
+      expect(seen).toEqual([false, true]);
+      expect(readFileSync(d.exe, "utf8")).toBe("old");
+      expect(existsSync(parked)).toBe(false);
+      expect(lines.some((line) => line.startsWith("Moved the running toodo.exe"))).toBe(false);
+    });
+  });
+
+  test("a Windows npm install keeps the new toodo.exe when dori update replaced the package, and says where the running one went", async () => {
+    await inScratchTmp(async (tmp) => {
+      const parked = join(tmp, `toodo-update-${process.pid}.exe`);
+      const lines: string[] = [];
+      const d = windowsNpmWithDori(lines, (exe) => { writeFileSync(exe, "new"); }, 0);
+      const leftover = join(tmp, "toodo-update-1.exe");
+      writeFileSync(leftover, "earlier");
+      expect(await update(d, [])).toBe(0);
+      expect(readFileSync(d.exe, "utf8")).toBe("new");
+      expect(readFileSync(parked, "utf8")).toBe("old");
+      expect(existsSync(leftover)).toBe(false);
+      expect(lines).toContain(`Moved the running toodo.exe to ${parked}; delete it once this command has exited: Remove-Item '${parked}'`);
+    });
+  });
+
   test("an install.sh install without Dori is told to run install.sh again", async () => {
     const d = updateDeps({}, []);
     await expect(update(d, [])).rejects.toThrow("run install.sh again to update");

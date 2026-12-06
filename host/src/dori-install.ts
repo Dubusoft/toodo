@@ -87,11 +87,25 @@ const must = async (d: Deps, argv: readonly string[], what: string): Promise<str
 
 const shellWord = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
-/** Installs bun `version` into ~/.local/lib/toodo-bun unless it is there; returns its path. */
+/**
+ * Installs bun `version` into ~/.local/lib/toodo-bun unless it is there; returns its path. On Windows a running bun.exe
+ * cannot be replaced but can be renamed, and `dori update` runs on this bun when it runs the new release's `toodo init`,
+ * so the old one is moved aside to bun.exe.old-<time> first and the path stays bin\bun.exe.
+ */
 export const installBun = async (d: Deps, home: string, version: string, asset: string): Promise<string> => {
   const dir = bunDir(home);
   const exe = windowsOf(d) ? "bun.exe" : "bun";
   const bun = join(dir, "bin", exe);
+  if (windowsOf(d) && existsSync(dirname(bun))) {
+    for (const name of readdirSync(dirname(bun))) {
+      if (!name.startsWith(`${exe}.old-`)) continue;
+      try {
+        rmSync(join(dirname(bun), name));
+      } catch {
+        // Expected: a bun moved aside by an earlier install can still be running, and Windows refuses to delete a running image; a later install removes it.
+      }
+    }
+  }
   if ((await d.run([bun, "--version"])).out.trim() === version) return bun;
   d.log(`Installing bun ${version} (${asset}) for Dori to ${dir}`);
   const work = `${dir}.download`;
@@ -110,7 +124,15 @@ export const installBun = async (d: Deps, home: string, version: string, asset: 
     // Windows has no unzip; its tar (bsdtar, in System32 since Windows 10 1803) reads a zip.
     await must(d, windowsOf(d) ? ["tar", "-xf", join(work, zip), "-C", work] : ["unzip", "-q", "-o", join(work, zip), "-d", work], `unpacking ${zip}${windowsOf(d) ? "" : " (needs unzip)"}`);
     mkdirSync(dirname(bun), { recursive: true });
-    renameSync(join(work, asset, exe), bun);
+    const aside = `${bun}.old-${Date.now()}`;
+    const moved = windowsOf(d) && existsSync(bun);
+    if (moved) renameSync(bun, aside);
+    try {
+      renameSync(join(work, asset, exe), bun);
+    } catch (error) {
+      if (moved) renameSync(aside, bun);
+      throw error;
+    }
     if (!windowsOf(d)) chmodSync(bun, 0o755);
   } finally {
     rmSync(work, { recursive: true, force: true });

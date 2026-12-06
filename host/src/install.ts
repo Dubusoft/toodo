@@ -313,8 +313,10 @@ const npmPackageOf = (exe: string): string | undefined => {
  * `toodo update`: with Dori set up, either kind of install hands over to `dori update` of the installed bundle
  * (dori/skills/dori-mode/scripts/src/update.ts), which updates the install (an npm install: `npm install -g` and that
  * version's `toodo init` when npm has a newer version; an install.sh install: the newest release's install.sh) and then,
- * newer or not, migrates Dori's config and upgrades its runners. Without Dori, an npm install installs the newest
- * version of its npm channel globally and runs that version's `toodo init`; an install.sh install must run install.sh again.
+ * newer or not, migrates Dori's config and upgrades its runners. On Windows an npm install first moves its own running
+ * toodo.exe out of the package, which `npm install -g` cannot replace while it runs, and puts it back if the package
+ * stays. Without Dori, an npm install installs the newest version of its npm channel globally and runs that version's
+ * `toodo init`; an install.sh install must run install.sh again.
  */
 export const update = async (d: Deps, argv: readonly string[]): Promise<number> => {
   const { values } = parseArgs({ args: [...argv], options: { force: { type: "boolean", default: false } }, strict: true });
@@ -322,7 +324,32 @@ export const update = async (d: Deps, argv: readonly string[]): Promise<number> 
   if (install.dori) {
     const args = ["update", ...(channelOf(VERSION) === "dev" ? ["--dev"] : []), ...(values.force ? ["--force"] : [])];
     d.log(`toodo: dori ${args.join(" ")} (release ${install.lib})`);
-    return d.attach([install.dori.bun, doriCli(install.lib), ...args], { PATH: install.dori.path, DORI_BUN: install.dori.bun });
+    let parked: string | undefined;
+    if (d.platform === "win32" && npmPackageOf(d.exe) !== undefined) {
+      for (const left of readdirSync(tmpdir()).filter((name) => /^toodo-update-.*\.exe$/.test(name))) {
+        try {
+          rmSync(join(tmpdir(), left));
+        } catch {
+          // Expected: the toodo.exe of an update still running is locked by Windows; it is deleted by a later update.
+        }
+      }
+      const target = join(tmpdir(), `toodo-update-${process.pid}.exe`);
+      try {
+        renameSync(d.exe, target);
+        parked = target;
+      } catch (e) {
+        d.log(`toodo: could not move ${d.exe} out of the npm package (${errorMessage(e)}); npm install -g may fail while it runs`);
+      }
+    }
+    try {
+      return await d.attach([install.dori.bun, doriCli(install.lib), ...args], { PATH: install.dori.path, DORI_BUN: install.dori.bun });
+    } finally {
+      if (parked !== undefined) {
+        // Nothing at the old path in a directory that is still there: the package was not replaced (up to date, or npm failed and restored it).
+        if (!existsSync(d.exe) && existsSync(dirname(d.exe))) renameSync(parked, d.exe);
+        else d.log(`Moved the running toodo.exe to ${parked}; delete it once this command has exited: Remove-Item '${parked}'`);
+      }
+    }
   }
   if (npmPackageOf(d.exe) === undefined) throw new Error("Dori, whose dori update updates this install, is not set up; run install.sh again to update");
   const noService = install.manager === "process" ? ["--no-service"] : [];
