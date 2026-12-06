@@ -93,9 +93,12 @@ alone, without Dori and its supervisor; see [Windows](#windows)).
 `toodo start`, `toodo stop`, and `toodo restart` control it. `toodo update` is the update
 command of every install: it updates it to the newest version of its channel (prereleases
 when it runs a `-dev` version), and the data directory stays. How it does that depends on
-how Toodo was installed. Installed with npm, it runs `npm install -g @dubusoft/toodo@<version>` and
-that version's `toodo init`; installed with `install.sh`, it runs `dori update` (below),
-which runs the new release's `install.sh`. `--force` reinstalls the newest version.
+how Toodo was installed. With Dori set up, it runs `dori update` (below): installed with npm, that
+runs `npm install -g @dubusoft/toodo@<version>` and that version's `toodo init` when npm has a
+newer version; installed with `install.sh`, it runs the new release's `install.sh`. Then, newer or not,
+`dori update` migrates Dori's config and upgrades its runners. Without Dori, an npm install runs
+only the `npm install -g` and `toodo init`, and an `install.sh` install must run `install.sh` again.
+`--force` reinstalls the newest version.
 Running `install.sh` again, or `toodo init` of a newer npm package, updates it too. `toodo init`
 refuses a `toodo.service` it did not write (a checkout's, see [host.md](host.md)), a 1.x
 `toodo-server.service` or `toodo-server` agent that is still installed, and an address a

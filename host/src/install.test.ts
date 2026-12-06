@@ -854,6 +854,19 @@ describe("update", () => {
     expect(attached).toEqual([{ argv: ["/opt/bun", cli, "update", ...(dev ? ["--dev"] : []), "--force"], env: { PATH: "/opt:/usr/bin", DORI_BUN: "/opt/bun" } }]);
   });
 
+  test("an npm install with Dori set up hands over to dori update and installs nothing with npm", async () => {
+    const attached: { argv: string[]; env?: Readonly<Record<string, string | undefined>> }[] = [];
+    const base = updateDeps({ dori: { bun: "/opt/bun", path: "/opt:/usr/bin" } }, attached);
+    const { d, stop } = npmInstall(base, { latest: VERSION, dev: VERSION }, join(home, "npm"));
+    try {
+      expect(await update(d, ["--force"])).toBe(0);
+    } finally {
+      await stop();
+    }
+    const cli = join(paths(d.env).lib, "dori-src", "dori", "skills", "dori-mode", "scripts", "src", "cli.ts");
+    expect(attached).toEqual([{ argv: ["/opt/bun", cli, "update", ...(dev ? ["--dev"] : []), "--force"], env: { PATH: "/opt:/usr/bin", DORI_BUN: "/opt/bun" } }]);
+  });
+
   test("an install.sh install without Dori is told to run install.sh again", async () => {
     const d = updateDeps({}, []);
     await expect(update(d, [])).rejects.toThrow("run install.sh again to update");
