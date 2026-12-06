@@ -169,7 +169,7 @@ export const app: Partial<Messages["app"]> = {
       body === "" ? `푸시 서비스가 알림을 거부했습니다(${status}).` : `푸시 서비스가 알림을 거부했습니다(${status}): ${body}`,
     pushUnreachable: (cause) => `푸시 서비스에 연결할 수 없습니다: ${cause}`,
     pushNeedsDevice:
-      "이 브라우저에서 알림을 받으려면 로그아웃한 뒤 명령어로 다시 로그인하세요.",
+      "이 브라우저는 기기로 등록되지 않은 채 로그인되어 있어 알림을 받을 수 없습니다. 다시 로그인하면 기기로 등록됩니다.",
   },
   workspace: {
     add: "워크스페이스 추가",

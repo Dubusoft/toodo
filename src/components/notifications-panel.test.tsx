@@ -2,7 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationsPanel } from "@/components/notifications-panel";
+import { forgetToken } from "@/web/session";
 import { enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
+
+vi.mock("@/web/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/session")>()),
+  forgetToken: vi.fn(),
+}));
 
 const runtime = vi.hoisted(() => ({ kind: "web" }));
 
@@ -116,8 +122,12 @@ describe("NotificationsPanel", () => {
     vi.mocked(getPushState).mockResolvedValue({ ...off, device: false });
     renderPanel();
 
-    expect(await screen.findByText(/sign out and sign in again by command/i)).toBeInTheDocument();
+    expect(await screen.findByText(/signed in without a device of its own.*Sign in again to register it as a device/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enable notifications on this device" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+
+    expect(forgetToken).toHaveBeenCalledOnce();
   });
 
   it("confirms a test notification the server sent", async () => {

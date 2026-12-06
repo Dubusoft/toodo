@@ -523,6 +523,7 @@ export const settings: Partial<Messages["settings"]> = {
     disabled: "이 기기의 알림이 꺼져 있습니다.",
     enableDevice: "이 기기의 알림 켜기",
     enable: "알림 켜기",
+    signInAgain: "다시 로그인",
     sent: "테스트 알림을 보냈습니다.",
     testTitle: "Toodo",
     testBody: "테스트 알림입니다.",

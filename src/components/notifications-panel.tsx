@@ -20,7 +20,7 @@ import {
   type DeviceSubscription,
   type PushState,
 } from "@/web/push";
-import { isSignedIn, subscribeToken } from "@/web/session";
+import { forgetToken, isSignedIn, subscribeToken } from "@/web/session";
 
 const pushKey = ["push"];
 
@@ -121,7 +121,12 @@ function PushControls({ state }: { state: PushState }) {
           </div>
         </>
       ) : !state.device ? (
-        <p>{m.app.serverText.pushNeedsDevice}</p>
+        <>
+          <p>{m.app.serverText.pushNeedsDevice}</p>
+          <Button size="sm" variant="primary" className="self-start" label={t.signInAgain} onClick={forgetToken}>
+            {t.signInAgain}
+          </Button>
+        </>
       ) : state.permission === "denied" ? (
         <p>{t.blockedHelp}</p>
       ) : (
