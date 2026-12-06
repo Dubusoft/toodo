@@ -37,7 +37,7 @@ or another agent records their work over MCP the same way.
 
 ## Getting Started
 
-[docs/quickstart.md](docs/quickstart.md) goes from installing the server to a first
+[docs/quickstart.md](docs/quickstart.md) goes from installing the desktop app to a first
 completed task, and [docs/troubleshooting.md](docs/troubleshooting.md) covers the errors
 new setups run into most.
 
@@ -88,7 +88,7 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 ## Documentation
 
 - [toodo.dev](https://toodo.dev): website landing page; see [site/README.md](site/README.md) for preview and deployment.
-- [docs/quickstart.md](docs/quickstart.md): from install to a first completed task.
+- [docs/quickstart.md](docs/quickstart.md): from installing the desktop app to a first completed task.
 - [docs/troubleshooting.md](docs/troubleshooting.md): common errors and what to do.
 - [AGENTS.md](AGENTS.md): contributor and AI-agent guidelines, including the language policy.
 - [docs/architecture.md](docs/architecture.md): domain model and system components.
@@ -132,7 +132,8 @@ To read the script before it runs: `curl -fsSLO <same URL>`, read `install.sh`, 
 `bash install.sh`. `toodo update` updates it (running the script again does too), and a
 release's own `install.sh` on GitHub pins that version for a reproducible install;
 `toodo uninstall` removes it (`--purge` deletes the data too). See [Install and Update](docs/server.md#install-and-update), and
-continue with [docs/quickstart.md](docs/quickstart.md) to sign in and plan a first task.
+then sign in from the desktop app or a browser and plan a first task as in
+[docs/quickstart.md](docs/quickstart.md#4-create-a-workspace).
 
 ## End-to-End Tests
 
