@@ -109,8 +109,7 @@ describe("ServerAccess", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign in with your toodo.dev account" }));
 
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
-    expect(screen.getByText(/signs this app in/)).toBeInTheDocument();
-    expect(screen.queryByText(/signs this browser in/)).toBeNull();
+    expect(screen.getByText("Sign in with your toodo.dev account to open your tasks.")).toBeInTheDocument();
     expect(shell.openUrl).toHaveBeenCalledOnce();
     expect(shell.openUrl).toHaveBeenCalledWith(`https://toodo.dev/api/v1/account/open?host=${host}&native=1`);
     expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
@@ -125,7 +124,7 @@ describe("ServerAccess", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Sign in with your toodo.dev account" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Your browser could not be opened. Try signing in again.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your browser could not be opened. Check your default browser, then try signing in again.");
     expect(screen.getByText("no browser")).toBeInTheDocument();
     expect(screen.queryByText(/Finish signing in/)).toBeNull();
   });
@@ -152,14 +151,14 @@ describe("ServerAccess", () => {
     renderAccess();
 
     expect(screen.getByText("Connecting to the server...")).toHaveAttribute("role", "status");
-    expect(screen.queryByText(/linked to a toodo.dev account/)).toBeNull();
+    expect(screen.queryByText("Sign in with your toodo.dev account to open your tasks.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
     expect(screen.getByRole("button", { name: "Use a different server" })).toBeInTheDocument();
 
     await act(async () => answer(reply(404, "not found")));
 
     expect(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
-    expect(screen.getByText(/signs this browser in/)).toBeInTheDocument();
+    expect(screen.getByText("Sign in with your toodo.dev account to open your tasks.")).toBeInTheDocument();
     expect(screen.queryByText("Connecting to the server...")).toBeNull();
   });
 
@@ -184,7 +183,7 @@ describe("ServerAccess", () => {
     expect(raw.closest("details")).not.toHaveAttribute("open");
     expect(screen.getByText("Error details").tagName).toBe("SUMMARY");
     expect(screen.queryByRole("button", { name: "Retry now" })).toBeNull();
-    expect(screen.queryByText(/linked to a toodo.dev account/)).toBeNull();
+    expect(screen.queryByText("Sign in with your toodo.dev account to open your tasks.")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Use a different server" }));
     expect(localStorage.getItem("toodo-relay-host")).toBeNull();
