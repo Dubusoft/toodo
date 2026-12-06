@@ -601,8 +601,15 @@ belong to the device, beside its subscription, so a phone and a laptop each choo
 Chat notifications come only from channels whose notifications are on, and opening one
 opens the [chat](#chat) at that channel or thread; opening a task notification opens its
 task. Task notifications come from changes agents make over MCP, not from your own changes
-in the app. While notifications are on, the app shows no notifications of its own on that
-device for what the server pushes, so nothing arrives twice.
+in the app. While notifications are off for a device, the app shows none there either. While
+they are on, the open app shows on its own only the task changes the server never pushes, such
+as a task paused, and only while its window is not focused; the server's pushes cover the rest,
+so nothing arrives twice.
+
+The desktop app gets no pushes, since its page cannot register a service worker. Its
+notifications belong to the computer: Settings > Notifications keeps them in the app's storage,
+with the same settings and defaults, and the app shows the task changes they allow while it
+runs and its window is not focused.
 
 While you use Toodo on one device, your other devices stay quiet for chat: the open app
 tells the server (`PUT /api/push/activity`) whether it is shown, focused, and used in the

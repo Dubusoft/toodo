@@ -12,6 +12,9 @@ const keyBytes = [4, 255, 0, 251, 252];
 
 const settings = { important: true, messages: true, started: false, completion: true, finished: false };
 
+/** Every alert the page may raise: one the server never pushes, then each setting's. */
+const allKinds = [null, "important", "messages", "started", "completion", "finished"] as const;
+
 /** A fresh copy of the module, since it remembers whether push is on. */
 async function freshPush() {
   vi.resetModules();
@@ -245,26 +248,67 @@ describe("push on this device", () => {
     expect(push.pushActive()).toBe(false);
   });
 
-  it("leaves to the server only the alerts it pushes for this device's settings", async () => {
+  it("has the page show only the alerts the server never pushes, and only while push is on", async () => {
     const browser = browserSubscription("https://push.example/a");
     installServiceWorker(browser);
-    const off = { ...settings, completion: false, finished: true };
+    const changed = { ...settings, completion: false, finished: true };
     serve({
       "GET /api/push": () => json({ publicKey, device: true, subscription: { endpoint: browser.endpoint, settings, lastFailure: null } }),
-      "PUT /api/push/settings": () => json({ endpoint: browser.endpoint, settings: off, lastFailure: null }),
+      "PUT /api/push/settings": () => json({ endpoint: browser.endpoint, settings: changed, lastFailure: null }),
       "DELETE /api/push/subscription": () => json(null),
     });
     const push = await freshPush();
-    const kinds = ["important", "messages", "started", "completion", "finished"] as const;
-    const covered = () => kinds.map((kind) => push.pushCovers(kind));
+    const shown = () => allKinds.map((kind) => push.pageShows(kind));
 
-    expect(covered()).toEqual([false, false, false, false, false]);
+    expect(shown()).toEqual([false, false, false, false, false, false]);
     await push.getPushState();
-    expect(covered()).toEqual([true, true, false, true, false]);
-    await push.saveSettings(off);
-    expect(covered()).toEqual([true, true, false, false, true]);
+    expect(shown()).toEqual([true, false, false, false, false, false]);
+    await push.saveSettings(changed);
+    expect(shown()).toEqual([true, false, false, false, false, false]);
     await push.disablePush();
-    expect(covered()).toEqual([false, false, false, false, false]);
+    expect(shown()).toEqual([false, false, false, false, false, false]);
+  });
+
+  it("loads the device's state once for alerts raised at the same time", async () => {
+    const browser = browserSubscription("https://push.example/a");
+    installServiceWorker(browser);
+    vi.stubGlobal("PushManager", class {});
+    const fetch = serve({
+      "GET /api/push": () => json({ publicKey, device: true, subscription: { endpoint: browser.endpoint, settings, lastFailure: null } }),
+    });
+    const push = await freshPush();
+
+    await Promise.all([push.knowPushState(), push.knowPushState()]);
+    await push.knowPushState();
+
+    expect(requests(fetch)).toEqual(["GET /api/push"]);
+    expect(push.pageShows(null)).toBe(true);
+  });
+
+  it("counts a device whose state cannot be read as off, and tries again next time", async () => {
+    installServiceWorker(null);
+    vi.stubGlobal("PushManager", class {});
+    const fetch = serve({ "GET /api/push": () => new Response("<!doctype html>", { headers: { "Content-Type": "text/html" } }) });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const push = await freshPush();
+
+    await expect(push.knowPushState()).resolves.toBeUndefined();
+    expect(push.pageShows(null)).toBe(false);
+    expect(warn).toHaveBeenCalledOnce();
+    await push.knowPushState();
+
+    expect(requests(fetch)).toEqual(["GET /api/push", "GET /api/push"]);
+    warn.mockRestore();
+  });
+
+  it("asks nothing of a browser that cannot get notifications", async () => {
+    const fetch = serve({});
+    const push = await freshPush();
+
+    await push.knowPushState();
+
+    expect(requests(fetch)).toEqual([]);
+    expect(push.pageShows(null)).toBe(false);
   });
 
   it("saves the settings of this device", async () => {
@@ -537,7 +581,123 @@ describe("push in the mobile app", () => {
     await expect(push.saveSettings(changed)).resolves.toEqual({ ...native, settings: changed });
 
     expect(body(fetch, 0)).toEqual(changed);
-    expect(push.pushCovers("started")).toBe(true);
+    expect(allKinds.map((kind) => push.pageShows(kind))).toEqual([true, false, false, false, false, false]);
+  });
+});
+
+describe("notifications in the desktop app", () => {
+  const shown = vi.fn();
+  const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
+
+  /** The Tauri shell, whose page has no service worker, with the notification permission at `permission`. */
+  function installDesktop(permission: NotificationPermission = "default") {
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn(), transformCallback: vi.fn() });
+    vi.stubGlobal(
+      "Notification",
+      Object.assign(
+        class {
+          constructor(title: string, options?: NotificationOptions) {
+            shown(title, options);
+          }
+        },
+        { permission, requestPermission },
+      ),
+    );
+  }
+
+  beforeEach(() => {
+    shown.mockReset();
+    requestPermission.mockClear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("is supported and off until turned on, without asking the server", async () => {
+    installDesktop();
+    const fetch = serve({});
+    const push = await freshPush();
+
+    expect("serviceWorker" in navigator).toBe(false);
+    expect(push.pushSupport()).toBe("supported");
+    await expect(push.getPushState()).resolves.toEqual({ publicKey: "", device: true, permission: "default", subscription: null });
+    await push.knowPushState();
+    expect(allKinds.map((kind) => push.pageShows(kind))).toEqual([false, false, false, false, false, false]);
+    expect(requests(fetch)).toEqual([]);
+  });
+
+  it("turns on with the settings a new device gets once notifications are allowed", async () => {
+    installDesktop();
+    const fetch = serve({});
+    const push = await freshPush();
+
+    const subscription = await push.enablePush(push.askPermission(), "");
+
+    expect(requestPermission).toHaveBeenCalledOnce();
+    expect(subscription).toEqual({ settings, lastFailure: null });
+    expect(JSON.parse(localStorage.getItem(push.LOCAL_SETTINGS_KEY) ?? "null")).toEqual(settings);
+    expect(allKinds.map((kind) => push.pageShows(kind))).toEqual([true, true, true, false, true, false]);
+    expect(requests(fetch)).toEqual([]);
+  });
+
+  it("stays off when notifications are not allowed", async () => {
+    installDesktop();
+    const push = await freshPush();
+
+    await expect(push.enablePush(Promise.resolve("denied"), "")).rejects.toThrow("not allowed");
+
+    expect(localStorage.getItem(push.LOCAL_SETTINGS_KEY)).toBeNull();
+    expect(push.pageShows(null)).toBe(false);
+  });
+
+  it("keeps saved settings for the next start and forgets them when turned off", async () => {
+    installDesktop("granted");
+    const changed = { ...settings, completion: false, started: true };
+    const fetch = serve({});
+    let push = await freshPush();
+    await push.enablePush(Promise.resolve("granted"), "");
+
+    await expect(push.saveSettings(changed)).resolves.toEqual({ settings: changed, lastFailure: null });
+    push = await freshPush();
+    await expect(push.getPushState()).resolves.toEqual({
+      publicKey: "",
+      device: true,
+      permission: "granted",
+      subscription: { settings: changed, lastFailure: null },
+    });
+    expect(allKinds.map((kind) => push.pageShows(kind))).toEqual([true, true, true, true, false, false]);
+
+    await push.disablePush();
+
+    expect(localStorage.getItem(push.LOCAL_SETTINGS_KEY)).toBeNull();
+    expect(push.pageShows(null)).toBe(false);
+    expect(requests(fetch)).toEqual([]);
+  });
+
+  it("counts unreadable settings as off", async () => {
+    installDesktop();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem("toodo-notification-settings", "{\"important\": \"yes\"}");
+    const push = await freshPush();
+
+    await expect(push.getPushState()).resolves.toMatchObject({ subscription: null });
+
+    expect(push.pageShows(null)).toBe(false);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it("shows the test notification itself", async () => {
+    installDesktop("granted");
+    const fetch = serve({});
+    const push = await freshPush();
+
+    await push.sendTest();
+
+    expect(shown).toHaveBeenCalledWith("Toodo", { body: "This is a test notification." });
+    expect(requests(fetch)).toEqual([]);
   });
 });
 

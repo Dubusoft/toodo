@@ -1,5 +1,5 @@
 /** Browser notifications for the alerts the page shows. */
-import { pushCovers, type PushSettings } from "@/web/push";
+import { pageShows, type PushSettings } from "@/web/push";
 
 export async function isPermissionGranted(): Promise<boolean> {
   return "Notification" in window && Notification.permission === "granted";
@@ -10,12 +10,13 @@ export async function requestPermission(): Promise<NotificationPermission> {
 }
 
 /**
- * Shows a notification, unless the server pushes the same alert to this device: it would
- * then show twice. `pushedAs` is the setting under which the server pushes it; alerts the
- * server does not push still show here.
+ * Shows a notification when this device shows the alert from the page (see `pageShows`): never
+ * while notifications are off for this device, and not when the server pushes the same alert to
+ * it, which would then show twice. `pushedAs` is the setting under which the server pushes it,
+ * null or absent for an alert it never pushes.
  */
 export function sendNotification(options: { title: string; body?: string; pushedAs?: keyof PushSettings | null }): void {
-  if (options.pushedAs && pushCovers(options.pushedAs)) {
+  if (!pageShows(options.pushedAs ?? null)) {
     return;
   }
   new Notification(options.title, { body: options.body });

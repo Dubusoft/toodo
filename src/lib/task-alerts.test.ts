@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { taskStatusAlerts } from "@/lib/task-alerts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { notify, taskStatusAlerts, type TaskAlert } from "@/lib/task-alerts";
 import type { Task } from "@/lib/bindings";
+import { knowPushState, pageShows } from "@/web/push";
+
+vi.mock("@/web/push", () => ({ knowPushState: vi.fn(), pageShows: vi.fn() }));
 
 describe("taskStatusAlerts", () => {
   const task = (id: number, title: string, status: Task["status"], extra: Partial<Task> = {}) =>
@@ -40,5 +43,78 @@ describe("taskStatusAlerts", () => {
     expect(taskStatusAlerts([login], [login])).toEqual([]);
     expect(taskStatusAlerts([], [login])).toEqual([]);
     expect(taskStatusAlerts([login], [])).toEqual([]);
+  });
+});
+
+describe("notify", () => {
+  const shown = vi.fn();
+  const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
+  const paused: TaskAlert = { title: "Task paused", body: "#1 Add login: In progress -> Planned", pushedAs: null };
+  const started: TaskAlert = { title: "Task started", body: "#1 Add login: Planned -> In progress", pushedAs: "started" };
+
+  /** A browser whose notification permission stands at `permission`. */
+  function stubNotification(permission: NotificationPermission) {
+    vi.stubGlobal(
+      "Notification",
+      Object.assign(
+        class {
+          constructor(title: string, options?: NotificationOptions) {
+            shown(title, options);
+          }
+        },
+        { permission, requestPermission },
+      ),
+    );
+  }
+
+  beforeEach(() => {
+    shown.mockReset();
+    requestPermission.mockClear();
+    vi.mocked(knowPushState).mockReset().mockResolvedValue();
+    vi.mocked(pageShows).mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("neither asks for permission nor shows anything while notifications are off for this device", async () => {
+    stubNotification("default");
+    vi.mocked(pageShows).mockReturnValue(false);
+
+    await notify([paused, started]);
+
+    expect(knowPushState).toHaveBeenCalledOnce();
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(shown).not.toHaveBeenCalled();
+  });
+
+  it("learns the device's state before deciding", async () => {
+    stubNotification("granted");
+    vi.mocked(pageShows).mockReturnValue(true);
+
+    await notify([paused]);
+
+    expect(vi.mocked(knowPushState).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(pageShows).mock.invocationCallOrder[0]);
+  });
+
+  it("shows the alert the server does not push and leaves the pushed one to it", async () => {
+    stubNotification("default");
+    vi.mocked(pageShows).mockImplementation((kind) => kind === null);
+
+    await notify([paused, started]);
+
+    expect(requestPermission).toHaveBeenCalledOnce();
+    expect(shown.mock.calls).toEqual([[paused.title, { body: paused.body }]]);
+  });
+
+  it("shows nothing when the permission is refused", async () => {
+    stubNotification("default");
+    requestPermission.mockResolvedValueOnce("denied");
+    vi.mocked(pageShows).mockReturnValue(true);
+
+    await notify([paused]);
+
+    expect(shown).not.toHaveBeenCalled();
   });
 });

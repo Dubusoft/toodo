@@ -88,7 +88,8 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     onNetwork: onNetworkEvents,
     // The shell registers the `toodo` scheme and sends each link it is opened with as the `deep-link` event.
     onOpenUrl,
-    // The desktop app gets Web Push, whose clicks come through the service worker.
+    // The desktop app gets no pushes: its `tauri://` page cannot register a service worker, so the page shows its
+    // notifications itself while the app runs (`src/web/push.ts`), and nothing reports their clicks.
     onNotificationOpen: () => () => {},
     clearChatNotifications: closeReadChatNotifications,
     // A desktop window has no back button; it closes from its title bar or tray.
