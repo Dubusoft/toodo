@@ -7,6 +7,7 @@ import { Tooltip } from "@astryxdesign/core/Tooltip";
 import { Bot, Laptop, Monitor, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { Button, IconButton } from "@/components/button";
 import { Collapse, CollapseChevron } from "@/components/collapse";
+import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { MoreMenu } from "@/components/more-menu";
 import { laneStatus, LaneStatusBadge, laneTones } from "@/components/lane-view";
 import { MachineStateIcon, onServerHost, useMachineName } from "@/components/machine-state";
@@ -177,37 +178,39 @@ function LaneItem({ lane, onShowLane }: { lane: SupervisorLane; onShowLane: (lan
   // A lane is named by its task; the lane key, also in the tooltip, names one without a task.
   const line = laneLine(lane);
   const title = line === null ? lane.key : `${lane.key}: ${line}`;
+  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: title });
   return (
     <li data-lane={lane.key}>
-      <Tooltip content={title} placement="end" hasHoverIndication={false}>
-        <button
-          type="button"
-          aria-label={t.showLane(lane.key)}
-          className="flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
-          onClick={() => onShowLane(lane)}
-        >
-          <span className="flex w-full min-w-0 items-center gap-1.5">
-            <Bot aria-hidden className={cn("size-3.5 shrink-0", working ? toneText[laneTones.working] : "text-muted-foreground")} />
-            <span className={cn("min-w-0 flex-1 truncate", working ? "font-medium" : "text-muted-foreground")}>
-              {lane.task === null ? lane.key : `#${lane.task}`}
-            </span>
-            {working && (
-              <span
-                role="img"
-                data-lane-working
-                aria-label={t.laneStatus.working}
-                className={cn("flex shrink-0 items-center gap-0.5 px-1", toneText[laneTones.working])}
-              >
-                <TypingDots className="size-1" />
-              </span>
-            )}
-            {!working && <LaneStatusBadge lane={lane} className="shrink-0" />}
+      <button
+        ref={ref}
+        type="button"
+        {...triggerProps}
+        aria-label={t.showLane(lane.key)}
+        className="flex w-full min-w-0 flex-col justify-center rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
+        onClick={() => onShowLane(lane)}
+      >
+        <span className="flex w-full min-w-0 items-center gap-1.5">
+          <Bot aria-hidden className={cn("size-3.5 shrink-0", working ? toneText[laneTones.working] : "text-muted-foreground")} />
+          <span className={cn("min-w-0 flex-1 truncate", working ? "font-medium" : "text-muted-foreground")}>
+            {lane.task === null ? lane.key : `#${lane.task}`}
           </span>
-          {working && line !== null && (
-            <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{line}</span>
+          {working && (
+            <span
+              role="img"
+              data-lane-working
+              aria-label={t.laneStatus.working}
+              className={cn("flex shrink-0 items-center gap-0.5 px-1", toneText[laneTones.working])}
+            >
+              <TypingDots className="size-1" />
+            </span>
           )}
-        </button>
-      </Tooltip>
+          {!working && <LaneStatusBadge lane={lane} className="shrink-0" />}
+        </span>
+        {working && line !== null && (
+          <span className="w-full truncate pl-5 text-[11px] text-muted-foreground">{line}</span>
+        )}
+      </button>
+      {tooltip}
     </li>
   );
 }
