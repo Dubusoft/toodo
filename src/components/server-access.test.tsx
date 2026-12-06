@@ -272,7 +272,7 @@ describe("ServerAccess", () => {
     );
   }
 
-  it("offers the toodo.dev sign-in on a linked server opened directly, above the password and the command", async () => {
+  it("offers only the toodo.dev sign-in on a linked server opened directly, with the password and the command folded away", async () => {
     vi.stubGlobal("isSecureContext", true);
     const host = "abcdefghijklmnopqrstuvwxya";
     const server = linkedServer(host);
@@ -282,9 +282,17 @@ describe("ServerAccess", () => {
     const account = await screen.findByRole("link", { name: "Sign in with your toodo.dev account" });
     expect(account.getAttribute("href")).toBe(accountSignInUrl(host));
     expect(account.getAttribute("href")).toBe(`https://toodo.dev/api/v1/account/open?host=${host}`);
+    const summary = screen.getByText("Other ways to sign in (for server admins)");
+    expect(screen.queryByLabelText("Server password")).toBeNull();
+    expect(screen.queryByText("macos approves 7K2M-9QXD-4TRB")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show a new command" })).toBeNull();
+    expect(server.mock.calls.some(([path, init]) => path === "/api/sign-in" && init?.method === "POST")).toBe(false);
+
+    fireEvent.click(summary);
     expect(await screen.findByLabelText("Server password")).toBeInTheDocument();
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
     expect(account.compareDocumentPosition(screen.getByLabelText("Server password")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(server.mock.calls.filter(([path, init]) => path === "/api/sign-in" && init?.method === "POST")).toHaveLength(1);
   });
 
   it("offers no toodo.dev sign-in on a server opened directly that is not linked", async () => {
@@ -386,7 +394,7 @@ describe("ServerAccess", () => {
     fireEvent.change(screen.getByLabelText("Device name"), { target: { value: " Work laptop " } });
     fireEvent.click(screen.getByRole("combobox", { name: "Access" }));
     fireEvent.click(await screen.findByRole("option", { name: "Read-only" }));
-    fireEvent.click(screen.getByRole("combobox", { name: "Token expires when unused for" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Sign-in expires when unused for" }));
     fireEvent.click(await screen.findByRole("option", { name: "Never expires" }));
     fireEvent.click(screen.getByRole("button", { name: "Show a new command" }));
 
