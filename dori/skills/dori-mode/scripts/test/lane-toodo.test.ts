@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MARKER } from "../src/lane-file-contract.ts";
 import { laneOutputDir } from "../src/lane-files.ts";
-import { laneOutputFiles, laneTaskFiles, pullRequestRef, recordLaneMilestone, recordLaneTransition } from "../src/lane-toodo.ts";
+import type { ToodoTask } from "../src/autopilot.ts";
+import { laneOutputFiles, laneTaskFiles, pullRequestRef, recordLaneMilestone, recordLaneTransition, resumeWaitingLaneTasks } from "../src/lane-toodo.ts";
 import type { Lane } from "../src/registry.ts";
-import { ToodoWriteFailed } from "../src/toodo-client.ts";
+import { type ToodoTaskMoves, ToodoWriteFailed } from "../src/toodo-client.ts";
 import { fakeLaneTaskWriter, testTunables } from "./fakes.ts";
 
 const dirs: string[] = [];
@@ -69,6 +70,72 @@ test("a failing milestone note is one TOODO_TASK_NOTE_FAILED line, never thrown"
   } finally {
     logged.mockRestore();
   }
+});
+
+const toodoTask = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
+  id, workspaceId: 1, title: `t${id}`, description: "", status: "planned", resolution: null, dependsOn: [], refs: [], criteria: [],
+  wait: null, autopilot: false, dueDate: null, pausedAt: null, waitSetAt: null, ...over,
+});
+const DEPENDENCY_PAUSED: ToodoTaskMoves = {
+  task: toodoTask(12, { dependsOn: [11] }), startedAt: 1_700_000_000,
+  latest: { status: "planned", reason: "Waiting on #11 Parser (in_review)" },
+};
+
+/** resumeWaitingLaneTasks over `lanes` with task 12 read as `moves` and prerequisite #11 as `dep`; returns the resumes and log lines. */
+const resumeOver = async (lanes: readonly Lane[], moves: ToodoTaskMoves = DEPENDENCY_PAUSED, dep: ToodoTask = toodoTask(11, { status: "done", resolution: "merged" })) => {
+  const { writer, calls } = fakeLaneTaskWriter();
+  const logs: string[] = [];
+  await resumeWaitingLaneTasks(lanes, {
+    taskMoves: async (id) => (id === moves.task.id ? moves : undefined),
+    tasksByIds: async (ids) => (ids.includes(dep.id) ? [dep] : []),
+  }, writer, (line) => { logs.push(line); });
+  return { calls, logs };
+};
+
+test("a live lane's task paused by toodo-server for a prerequisite now done is resumed", async () => {
+  const { calls, logs } = await resumeOver([taskLane, { ...taskLane, key: "ap-12-2", status: "not-done" }]);
+  expect(calls).toEqual([
+    ["resume", 12, "Lane ap-12-1 is running and its prerequisites are done; resumed after a dependency pause"],
+    ["resume", 12, "Lane ap-12-2 is running and its prerequisites are done; resumed after a dependency pause"],
+  ]);
+  expect(logs).toEqual(["LANE_TASK_RESUMED ap-12-1 #12", "LANE_TASK_RESUMED ap-12-2 #12"]);
+});
+
+test("a dependency-paused task stays paused while a prerequisite is open or not done as merged or completed", async () => {
+  for (const dep of [toodoTask(11, { status: "in_review" }), toodoTask(11, { status: "done", resolution: "not_adopted" })]) {
+    expect(await resumeOver([taskLane], DEPENDENCY_PAUSED, dep)).toEqual({ calls: [], logs: [] });
+  }
+  expect(await resumeOver([taskLane], { ...DEPENDENCY_PAUSED, task: toodoTask(12, { dependsOn: [11, 10] }) })).toEqual({ calls: [], logs: [] });
+});
+
+test("a task whose latest pause is not toodo-server's dependency pause, or that never started, is never resumed", async () => {
+  for (const latest of [{ status: "planned" as const, reason: "Owner said wait" }, { status: "planned" as const, reason: null }, null]) {
+    expect(await resumeOver([taskLane], { ...DEPENDENCY_PAUSED, latest })).toEqual({ calls: [], logs: [] });
+  }
+  expect(await resumeOver([taskLane], { ...DEPENDENCY_PAUSED, startedAt: null })).toEqual({ calls: [], logs: [] });
+});
+
+test("a paused, claimed, closed or taskless lane, and a task already in progress, are left alone", async () => {
+  const { task: _, ...noTask } = taskLane;
+  const idle: Lane[] = [
+    { ...taskLane, status: "paused" }, { ...taskLane, status: "done-claimed" }, { ...taskLane, status: "verified-done" },
+    { ...taskLane, closedAt: "2026-01-02T00:00:00.000Z" }, noTask,
+  ];
+  expect(await resumeOver(idle)).toEqual({ calls: [], logs: [] });
+  const started = { ...DEPENDENCY_PAUSED, task: toodoTask(12, { status: "in_progress", dependsOn: [11] }), latest: { status: "in_progress" as const, reason: null } };
+  expect(await resumeOver([taskLane], started)).toEqual({ calls: [], logs: [] });
+});
+
+test("a failing read or resume is one TOODO_TASK_STATUS_FAILED line per lane, never thrown", async () => {
+  const { writer } = fakeLaneTaskWriter(new Error("toodo down"));
+  const logs: string[] = [];
+  const reader = { taskMoves: async () => DEPENDENCY_PAUSED, tasksByIds: async () => [toodoTask(11, { status: "done", resolution: "completed" })] };
+  await resumeWaitingLaneTasks([taskLane], reader, writer, (line) => { logs.push(line); });
+  await resumeWaitingLaneTasks([{ ...taskLane, key: "ap-12-2" }], { ...reader, taskMoves: async () => { throw new Error("unreadable"); } }, writer, (line) => { logs.push(line); });
+  expect(logs).toEqual([
+    expect.stringMatching(/^TOODO_TASK_STATUS_FAILED ap-12-1 resume-ready: .*toodo down/),
+    expect.stringMatching(/^TOODO_TASK_STATUS_FAILED ap-12-2 resume-ready: .*unreadable/),
+  ]);
 });
 
 test("a lane's output attaches its images, GIFs and videos to the thread and its report too to the task, never secrets, data or dot files", () => {

@@ -235,6 +235,29 @@ test("switch on: a pause and an empty set still call execute with no ids, and a 
   expect(h.lines).toEqual(["AUTOPILOT_READY #12 slots=1"]);
 });
 
+test("resumeLanes runs on every due pass, even paused or with the executor off, and a throw is logged once", async () => {
+  let resumed = 0;
+  let fail = false;
+  const logs: string[] = [];
+  let now = T0;
+  const tick = new AutopilotTick({
+    tickMs: () => AUTOPILOT_TICK_MS, judge: async () => report([launch(12)], 1, true), enqueue: () => {}, now: () => now,
+    executorOn: () => false, resumeLanes: async () => { resumed++; if (fail) throw new Error("toodo down"); },
+    log: (line) => { logs.push(line); },
+  });
+  await tick.tick();
+  now = T0 + 1_000;
+  await tick.tick();
+  expect(resumed).toBe(1);
+  fail = true;
+  now = T0 + AUTOPILOT_TICK_MS;
+  await tick.tick();
+  now = T0 + 2 * AUTOPILOT_TICK_MS;
+  await tick.tick();
+  expect(resumed).toBe(3);
+  expect(logs).toEqual(["AUTOPILOT_RESUME_LANES_ERROR toodo down"]);
+});
+
 test("the tick period is the configured tickMs", async () => {
   const h = harness(report([]), 60_000);
   await h.at(0);

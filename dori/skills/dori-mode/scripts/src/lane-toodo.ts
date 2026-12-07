@@ -1,13 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 
+import { depSatisfied } from "./autopilot.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
 import { laneOutputDir } from "./lane-files.ts";
 import { TOODO_FILES_MAX, toodoChat, toodoErrorText, toodoRef } from "./messenger/toodo-chat.ts";
-import type { ClaimedPull, Lane } from "./registry.ts";
+import { type ClaimedPull, type Lane, type LaneStatus, statusOf } from "./registry.ts";
 import { doneRepos } from "./signals.ts";
-import { type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
+import { type ToodoClient, type ToodoFile, ToodoMcp, ToodoWriter, toAttachment } from "./toodo-client.ts";
 import type { AppendOutcome } from "./task-finish.ts";
 
 /*
@@ -113,6 +114,45 @@ export const recordLaneTransition = async (
     }
   } catch (e) {
     console.error(`TOODO_TASK_STATUS_FAILED ${lane.key} ${transition.kind}: ${toodoErrorText(e)}`);
+  }
+};
+
+/** The lane statuses of a lane at work: not paused by dori and with no done claim pending (`not-done` is a lane back at work after an objection). */
+export const LIVE_LANE_STATUSES: ReadonlySet<LaneStatus> = new Set(["working", "not-done"]);
+
+/** The reason toodo-server records when it pauses an in-progress task that gains an unfinished prerequisite (task-dependencies.ts). */
+const DEPENDENCY_PAUSE = "Waiting on ";
+
+/** Whether `task` is planned, was started, its latest move is toodo-server's dependency pause, and every prerequisite is done. */
+const dependencyPauseCleared = async (reader: Pick<ToodoClient, "taskMoves" | "tasksByIds">, task: number): Promise<boolean> => {
+  const moves = await reader.taskMoves(task);
+  if (!moves || moves.task.status !== "planned" || moves.startedAt === null) return false;
+  if (moves.latest?.status !== "planned" || !moves.latest.reason?.startsWith(DEPENDENCY_PAUSE)) return false;
+  const deps = await reader.tasksByIds(moves.task.dependsOn);
+  return moves.task.dependsOn.every((id) => deps.some((d) => d.id === id && depSatisfied(d)));
+};
+
+/**
+ * Resumes the task of every live lane (LIVE_LANE_STATUSES) that toodo-server paused for a newly added prerequisite once
+ * every prerequisite is done (merged or completed): the task is planned, was started, and its latest move is that
+ * `Waiting on ` pause, so a manual pause or a dori lane pause is never undone. A resume is one LANE_TASK_RESUMED line;
+ * a lane whose task cannot be read or resumed is one TOODO_TASK_STATUS_FAILED line, never thrown. A task left as it is
+ * logs nothing.
+ */
+export const resumeWaitingLaneTasks = async (
+  lanes: readonly Lane[], reader: Pick<ToodoClient, "taskMoves" | "tasksByIds">, writer: Pick<ToodoWriter, "resume">,
+  log: (line: string) => void = (line) => { console.error(line); },
+): Promise<void> => {
+  for (const lane of lanes) {
+    const task = lane.task;
+    if (task === undefined || !LIVE_LANE_STATUSES.has(statusOf(lane))) continue;
+    try {
+      if (!await dependencyPauseCleared(reader, task)) continue;
+      await writer.resume(task, `Lane ${lane.key} is running and its prerequisites are done; resumed after a dependency pause`);
+      log(`LANE_TASK_RESUMED ${lane.key} #${task}`);
+    } catch (e) {
+      log(`TOODO_TASK_STATUS_FAILED ${lane.key} resume-ready: ${toodoErrorText(e)}`);
+    }
   }
 };
 
