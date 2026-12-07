@@ -33,7 +33,7 @@ function endpoint(storage: Storage, publicUrl: string | null = null) {
   const backend: Backend = {
     storage,
     reader: storage,
-    mcp: { url: "http://127.0.0.1:0/mcp", token: "secret", error: null, instance: "0123456789ab", lastRejection: null },
+    mcp: { url: "http://127.0.0.1:0/mcp", token: "secret", error: null, instance: "0123456789ab", lastRejection: null, lastAgentAt: null },
     publicUrl,
     tasksChanged: (id) => {
       changed.push(id);
@@ -252,6 +252,15 @@ test("Only requests with the token reach the tools", async () => {
   // The scheme is case-insensitive.
   expect((await post(served, initialize, { authorization: "bearer secret" })).status).toBe(200);
   expect(backend.mcp.lastRejection?.count).toBe(5);
+});
+
+test("lastAgentAt is set by an admitted request and not by a rejected one", async () => {
+  const { served, backend } = endpoint(memoryStorage());
+  expect(backend.mcp.lastAgentAt).toBeNull();
+  expect((await post(served, initialize, { authorization: "Bearer wrong" })).status).toBe(401);
+  expect(backend.mcp.lastAgentAt).toBeNull();
+  expect((await post(served, initialize)).status).toBe(200);
+  expect(typeof backend.mcp.lastAgentAt).toBe("number");
 });
 
 test("An address that keeps sending a wrong token is locked out", async () => {

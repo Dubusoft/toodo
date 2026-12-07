@@ -1,16 +1,18 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { workspaces } from "./server";
+import { workspaces, type ScratchServer } from "./server";
 
 type Guideline = { id: number; workspaceId: number | null; kind: "rule" | "memory"; body: string };
 
-/** Opens Settings on Global guidelines from the account menu. */
-async function openGlobalGuidelines(app: Page) {
+/** Opens Settings on AI guidelines from the account menu, listed once an agent has read them over MCP. */
+async function openGlobalGuidelines(app: Page, server: ScratchServer) {
+  await server.mcp("get_guidelines", { scope: "global" });
   await app.getByRole("button", { name: /^Account/ }).click();
   await app.getByRole("menuitem", { name: "Settings" }).click();
   const dialog = app.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("tab", { name: "Global guidelines" }).click();
-  return dialog.getByRole("region", { name: "Global guidelines" });
+  await dialog.getByRole("button", { name: "Advanced" }).click();
+  await dialog.getByRole("tab", { name: "AI guidelines" }).click();
+  return dialog.getByRole("region", { name: "AI guidelines" });
 }
 
 /** Opens the workspace `name` and its guidelines, which rest folded to their counts. */
@@ -23,8 +25,8 @@ async function workspaceGuidelines(app: Page, name: string, summary: string) {
 }
 
 test("adds, edits, and deletes a global guideline in Settings", async ({ app, server }) => {
-  const panel = await openGlobalGuidelines(app);
-  await expect(panel.getByText("No global guidelines yet.")).toBeVisible();
+  const panel = await openGlobalGuidelines(app, server);
+  await expect(panel.getByText("No AI guidelines yet.")).toBeVisible();
 
   await panel.getByRole("button", { name: "Add guideline" }).click();
   const add = panel.getByRole("form", { name: "Add guideline" });
@@ -49,7 +51,7 @@ test("adds, edits, and deletes a global guideline in Settings", async ({ app, se
 
   await rule.getByRole("button", { name: "Delete rule 1" }).click();
   await panel.getByRole("button", { name: "Confirm delete rule 1" }).click();
-  await expect(panel.getByText("No global guidelines yet.")).toBeVisible();
+  await expect(panel.getByText("No AI guidelines yet.")).toBeVisible();
   expect(await server.rpc<Guideline[]>("list_effective_guidelines")).toEqual([]);
 });
 
@@ -87,7 +89,7 @@ test("keeps a guideline edited in a workspace there, below the global ones it sh
 
 test("shows a global guideline added in Settings in every workspace", async ({ app, server }) => {
   await app.getByRole("button", { name: /^alpha/ }).click();
-  const panel = await openGlobalGuidelines(app);
+  const panel = await openGlobalGuidelines(app, server);
   await panel.getByRole("button", { name: "Add guideline" }).click();
   const add = panel.getByRole("form", { name: "Add guideline" });
   await add.getByRole("combobox", { name: "Kind" }).click();

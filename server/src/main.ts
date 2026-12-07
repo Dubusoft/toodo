@@ -179,7 +179,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     publicUrl: config.publicUrl,
     backups,
     events: new EventLog(),
-    mcp: { url: "", token: mcpToken, error: null, instance, lastRejection: null },
+    mcp: { url: "", token: mcpToken, error: null, instance, lastRejection: null, lastAgentAt: null },
     push,
     pushWorker,
     chat: new ChatState(config.chatAgent),

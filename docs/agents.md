@@ -35,7 +35,7 @@ to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` an
 lists the same. An agent records a new lesson with `add_guideline` (kind `memory`, the
 default) and keeps memories current with `update_guideline` and `remove_guideline`; it
 leaves rules to the user. It can't add, change, or remove a global guideline: the owner
-edits those in Settings > Global guidelines.
+edits those in Settings > AI guidelines.
 
 Rules both texts state, such as the task description format, how completion criteria are
 checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template

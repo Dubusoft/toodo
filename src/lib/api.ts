@@ -951,6 +951,8 @@ export type McpServerInfo = {
 	instance: string,
 	/**  The last request `/mcp` turned away, from agents here or on SSH machines. */
 	lastRejection: McpRejection | null,
+	/**  When `/mcp` last let an agent's request through (MCP token or OAuth access token) since the server started; `null` until then. */
+	lastAgentAt: Timestamp | null,
 };
 
 /**  The thread of a task that has none yet, opened in the default room. */

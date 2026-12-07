@@ -30,7 +30,7 @@ export type GuidelineScope = "global" | Workspace;
  * any, so the tasks stay in view, and unfolded while there are none, to say what they are for.
  * Folding only hides them: open forms keep their text.
  *
- * For "global", the global guidelines, as the Settings section that changes them.
+ * For "global", the global guidelines, as the AI guidelines section of Settings that changes them.
  */
 export function Guidelines({ scope }: { scope: GuidelineScope }) {
   const m = useMessages();

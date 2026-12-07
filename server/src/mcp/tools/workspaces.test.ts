@@ -84,7 +84,7 @@ test("Tasks read the global guidelines with their workspace's, which agents cann
   ]) {
     const error = toolFailure(run);
     expect(error.code).toBe("rejected");
-    expect(error.message).toContain("Settings > Global guidelines");
+    expect(error.message).toContain("Settings > AI guidelines");
     expect(error.message).toContain("add_guideline");
   }
   expect(storage.listGlobalGuidelines().map(guideline)).toEqual([global, globalMemory]);

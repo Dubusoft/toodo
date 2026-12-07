@@ -49,7 +49,7 @@ not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
 - `memory`: a durable lesson or fact about the workspace, often recorded by an agent.
 
 A guideline with no workspace (`workspaceId: null`) is **global**: it applies to every
-workspace. Only the owner writes global guidelines, in Settings > Global guidelines.
+workspace. Only the owner writes global guidelines, in Settings > AI guidelines.
 A workspace's **effective** guidelines are the global ones plus its own, listed global
 rules, workspace rules, global memories, then workspace memories, each by ascending id.
 A workspace's own list alone is rules first, then memories. `get_task` and the
