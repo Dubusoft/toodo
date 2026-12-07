@@ -14,6 +14,7 @@ export function exitDemo(): void {
 /**
  * Says the app shows the demo's sample data, and offers to leave it for getting started. Fixed over the top, since the app fills the screen:
  * centered on a wide screen, and at the right on a phone, where the header's title takes the left.
+ * On a phone it sits below the drawer and the sheets, so it never covers their controls.
  */
 export function DemoBanner() {
   const t = useMessages().demo;
@@ -22,7 +23,7 @@ export function DemoBanner() {
       role="region"
       aria-label={t.region}
       className={cn(
-        "fixed right-2 top-[max(0.25rem,env(safe-area-inset-top))] z-50 flex max-w-[calc(100%-1rem)] items-center md:right-auto md:left-1/2 md:-translate-x-1/2 gap-2 rounded-full py-1 pl-3 pr-1 text-xs shadow-md print:hidden",
+        "fixed right-2 top-[max(0.25rem,env(safe-area-inset-top))] z-20 md:z-50 flex max-w-[calc(100%-1rem)] items-center md:right-auto md:left-1/2 md:-translate-x-1/2 gap-2 rounded-full py-1 pl-3 pr-1 text-xs shadow-md print:hidden",
         tonePanel.info,
       )}
     >
