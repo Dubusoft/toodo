@@ -13,8 +13,8 @@ import { WebTerminals } from "../src/web-terminal.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
 // the attach reply and multiple frames in the same write.
-// A first paint with history: more than the browser window, within hc's initial credit.
-const HISTORY_BYTES = 200 * 1024;
+// A first paint with history: more than the browser window and hc's initial credit, which hc sends as it is credited.
+const HISTORY_BYTES = 2 * LANE_TERMINAL_WINDOW_BYTES + 3 * 4096;
 const historyByte = (i: number) => i % 251;
 const fakeHc = `
 const mode = process.env.MODE;
@@ -33,6 +33,15 @@ let credit = 0;
 let size;
 let observe = false;
 let paintTail;
+const history = Buffer.from(Array.from({length: ${HISTORY_BYTES}}, (_, i) => i % 251));
+let historySent = -1;
+const sendHistory = () => {
+  const until = Math.min(history.length, ${HC_INITIAL_CREDIT} + credit);
+  const frames = [];
+  for (; historySent < until; historySent += 4096) frames.push(frame(7, 0, history.subarray(historySent, Math.min(historySent + 4096, until))));
+  historySent = Math.min(historySent, until);
+  if (frames.length) process.stdout.write(Buffer.concat(frames));
+};
 for await (const bytes of Bun.stdin.stream()) {
   buf = Buffer.concat([buf, bytes]);
   if (!hello) {
@@ -72,10 +81,9 @@ for await (const bytes of Bun.stdin.stream()) {
       const reply = frame(0, 0, Buffer.from(JSON.stringify({jsonrpc: "2.0", id: rpc.id, result})));
       if (get) process.stdout.write(reply);
       else if (mode === "history") {
-        const history = Buffer.from(Array.from({length: ${HISTORY_BYTES}}, (_, i) => i % 251));
-        const frames = [];
-        for (let i = 0; i < history.length; i += 4096) frames.push(frame(7, 0, history.subarray(i, i + 4096)));
-        process.stdout.write(Buffer.concat([reply, ...frames]));
+        process.stdout.write(reply);
+        historySent = 0;
+        sendHistory();
       } else if (observe) process.stdout.write(Buffer.concat([
         paint, reply, frame(7, 3, Buffer.from([101, 0, 33, 0])), frame(7, 0, Buffer.from("replacement")),
       ]));
@@ -88,7 +96,10 @@ for await (const bytes of Bun.stdin.stream()) {
     } else if (ch === 7) {
       if (kind === 2) process.exit(0);
       if (observe && (kind === 0 || kind === 3)) process.exit(5);
-      if (kind === 1) credit += data.readUInt32LE();
+      if (kind === 1) {
+        credit += data.readUInt32LE();
+        if (historySent >= 0) sendHistory();
+      }
       if (kind === 3) {
         size = [data.readUInt16LE(0), data.readUInt16LE(2)];
         if (paintTail) process.stdout.write(paintTail);
@@ -263,7 +274,7 @@ test("contiguous output replenishes hc credit only for confirmed consumption net
   }
   const echo = f.next((event) => event.type === "data");
   await f.input(14, "probe");
-  expect(JSON.parse(text(await echo)).credit).toBe(LANE_TERMINAL_DATA_MAX_BYTES + Buffer.byteLength("\u20ac paint"));
+  expect(JSON.parse(text(await echo)).credit).toBe(through + LANE_TERMINAL_WINDOW_BYTES - HC_INITIAL_CREDIT);
 });
 
 test.each([["eof", "lost"], ["overflow", "overflow"]] as const)(

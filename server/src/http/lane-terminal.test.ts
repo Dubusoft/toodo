@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
-import type {
-  LaneTerminalEvent,
-  LaneTerminalOutput,
-  LaneTerminalReply,
-  LaneTerminalRequest,
-  ManualLaneDiscardReply,
-  ManualLaneEnd,
-  ManualLaneEndReply,
-  ManualLaneStageReply,
+import {
+  LANE_TERMINAL_WINDOW_BYTES,
+  type LaneTerminalEvent,
+  type LaneTerminalOutput,
+  type LaneTerminalReply,
+  type LaneTerminalRequest,
+  type ManualLaneDiscardReply,
+  type ManualLaneEnd,
+  type ManualLaneEndReply,
+  type ManualLaneStageReply,
 } from "../../../src/lib/api.ts";
 import { remoteClient } from "./auth.ts";
 import { AGENT, signInDevice, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
@@ -443,7 +444,7 @@ describe("lane terminal", () => {
     expect(await first.next()).toEqual({ type: "closed", reason: "lost" });
 
     const second = await attach(server, key);
-    for (let offset = 0; offset <= 64 * 1024; offset += 16 * 1024) {
+    for (let offset = 0; offset <= LANE_TERMINAL_WINDOW_BYTES; offset += 16 * 1024) {
       lanes.emit({ type: "data", lease: second.id, offset, bytes: new Uint8Array(16 * 1024) });
     }
     let last: LaneTerminalEvent | null;
@@ -518,16 +519,16 @@ describe("lane terminal watch", () => {
     const server = await start(lanes.bridge);
     const { id, next } = await watch(server, "ap-2088-1");
     const chunk = 16 * 1024;
-    for (let offset = 0; offset < 64 * 1024; offset += chunk) lanes.emit({ type: "data", lease: id, offset, bytes: new Uint8Array(chunk) });
-    for (let offset = 0; offset < 64 * 1024; offset += chunk) expect(await next()).toMatchObject({ type: "data", offset });
+    for (let offset = 0; offset < LANE_TERMINAL_WINDOW_BYTES; offset += chunk) lanes.emit({ type: "data", lease: id, offset, bytes: new Uint8Array(chunk) });
+    for (let offset = 0; offset < LANE_TERMINAL_WINDOW_BYTES; offset += chunk) expect(await next()).toMatchObject({ type: "data", offset });
 
     // The supervisor sends the queued output the credit frees before it answers the credit, as its pump does.
     lanes.terminalReply = (request) => {
-      if (request.op === "credit") lanes.emit({ type: "data", lease: id, offset: 64 * 1024, bytes: new Uint8Array(chunk) });
+      if (request.op === "credit") lanes.emit({ type: "data", lease: id, offset: LANE_TERMINAL_WINDOW_BYTES, bytes: new Uint8Array(chunk) });
       return { ok: true };
     };
     expect((await server.fetch(`/api/lanes/ap-2088-1/terminal/${id}/actions`, { body: { type: "credit", through: chunk } })).status).toBe(204);
-    expect(await next()).toMatchObject({ type: "data", offset: 64 * 1024 });
+    expect(await next()).toMatchObject({ type: "data", offset: LANE_TERMINAL_WINDOW_BYTES });
   });
 
   test("never blocks the lane's writer, nor is blocked by it", async () => {
