@@ -49,6 +49,16 @@ type Terminal = "launched" | "review" | "failed" | "ambiguous";
 export const LAUNCH_READBACK_GRACE_MS = 10 * 60_000;
 
 /**
+ * Starts of one execution, SANDBOX_RETRY_DELAY_MS apart, that a runner's sandbox check timing out may take. The check
+ * runs under the runner's own 30 s limit, which a loaded host overruns; nothing started, so the execution is kept
+ * open and admitted again instead of failing the task's attempt.
+ */
+export const SANDBOX_START_ATTEMPTS = 3;
+export const SANDBOX_RETRY_DELAY_MS = 2 * 60_000;
+
+const sandboxTimedOut = (e: SandboxRefusal): boolean => e.code === "SANDBOX_UNAVAILABLE" && /timed out/.test(e.message);
+
+/**
  * An execution's current result. Held and paused executions retain their original reservation. A throw is kept to its
  * task: `error` before any execution existed (nothing started), `interrupted` inside an open one (the next pass resumes it).
  */
@@ -94,6 +104,8 @@ type Execution = {
   readonly notStarted?: boolean;
   /** Binding admission returned HOLD after placement passed; no launch effect happened. */
   readonly heldAdmission?: true;
+  /** A start refused by a timed-out sandbox check is admitted again no earlier than this. */
+  readonly sandboxRetryAt?: number;
   readonly notified?: boolean;
   readonly outcome?: Terminal;
   readonly reasons?: readonly string[];
@@ -230,6 +242,7 @@ const launchReadback = async (deps: ExecutorDeps, row: Operation): Promise<Obser
 const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Promise<ExecutorResult> => {
   let data = dataOf(deps.store.get(row.id)!);
   if (data.outcome) return finish(deps, row);
+  if (data.sandboxRetryAt !== undefined && deps.now() < data.sandboxRetryAt) return resultOf(data, "held");
   // Read back an attempted launch before pause or scope checks: its effect may already exist.
   const priorLaunch = deps.store.get(stepId(row, "admit"));
   if (priorLaunch && priorLaunch.state !== "planned") {
@@ -324,6 +337,7 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
       async () => deps.queue().some((q) => q.key === data.laneKey) ? "done" : "not-done");
     return held.op.state === "ambiguous" ? stop(deps, row, "ambiguous", [held.op.detail]) : resultOf(data, "held");
   }
+  let sandboxBusy = false;
   const admitted = await perform(deps.store, deps.now, step(row, "admit", { input: launch, placed, base: data.contract.base }),
     async () => {
       try {
@@ -332,11 +346,19 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
         else save(deps, row, { heldAdmission: true });
         return { ok: result.kind === "launched" && result.startup.startsWith("STARTUP_OK"), detail: result.kind === "held" ? "queued HOLD" : result.startup };
       } catch (e) {
-        if (e instanceof SandboxRefusal) save(deps, row, { notStarted: true });
+        if (e instanceof SandboxRefusal) {
+          sandboxBusy = sandboxTimedOut(e);
+          save(deps, row, { notStarted: true });
+        }
         throw e;
       }
     }, () => launchReadback(deps, row));
   if (dataOf(deps.store.get(row.id)!).heldAdmission) return resultOf(data, "held");
+  if (sandboxBusy && admitted.op.state === "failed" && admitted.op.attempts < SANDBOX_START_ATTEMPTS) {
+    deps.store.put({ ...admitted.op, state: "planned", updatedAt: deps.now() });
+    save(deps, row, { notStarted: undefined, sandboxRetryAt: deps.now() + SANDBOX_RETRY_DELAY_MS });
+    return { ...resultOf(data, "held"), reasons: [admitted.op.detail] };
+  }
   return stop(deps, row, admitted.op.state === "verified" ? "launched" : admitted.op.state === "failed" ? "failed" : "ambiguous",
     admitted.op.state === "verified" ? undefined : [admitted.op.detail]);
 };

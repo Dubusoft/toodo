@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { autopilotLaneKey, DEFAULT_AUTOPILOT, ledgerRows, type ToodoTask } from "../src/autopilot.ts";
-import { type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor } from "../src/autopilot-executor.ts";
+import {
+  type ExecutorDeps, type ExecutorResult, LAUNCH_READBACK_GRACE_MS, reconcileExecutions, runExecutor, SANDBOX_RETRY_DELAY_MS, SANDBOX_START_ATTEMPTS,
+} from "../src/autopilot-executor.ts";
 import { AutopilotTick } from "../src/autopilot-tick.ts";
 import { type LaunchInput, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
@@ -130,7 +132,7 @@ const harness = (initial = task(), attempt = 1) => {
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
     observe: (value: Observed) => { observed = value; }, startup: (value: string) => { startup = value; },
-    failAdmission: (error: Error) => { admissionError = error; }, failValidation: () => { validationError = new Error("checkout is shared"); },
+    failAdmission: (error: Error | undefined) => { admissionError = error; }, failValidation: () => { validationError = new Error("checkout is shared"); },
     crashAfter: (step: string) => { crashAfter = step; }, crashed: () => crashed,
     changeOnStart: () => { mutateOnStart = true; }, guidelines: (value: ToodoGuideline[]) => { guidelines = value; },
     dependencies: (value: ToodoTask[]) => { dependencies = value; },
@@ -561,6 +563,29 @@ test("a sandbox refusal proves no startup and records a blocker; uncertain start
   const h = harness(); h.failAdmission(new SandboxRefusal("SANDBOX_MISSING", KEY, "not installed"));
   expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("failed");
   expect(h.calls.blocker).toBe(1);
+  expect(ledgerRows(store)[0]?.state).toBe("failed");
+});
+
+const sandboxTimeout = new SandboxRefusal("SANDBOX_UNAVAILABLE", KEY,
+  "machine mac-mini refused the sandboxed start (lane.start RUNNER_CMD_FAILED RUNNER_CMD_REJECTED sandbox-unavailable timed out after 30000 ms: lane-sandbox --check)");
+
+test("a start refused by a timed-out sandbox check is admitted again by the same execution once SANDBOX_RETRY_DELAY_MS has passed", async () => {
+  const h = harness(); h.failAdmission(sandboxTimeout);
+  expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("held");
+  expect((await reconcileExecutions(h.fresh()))[0]?.kind).toBe("held");
+  expect(h.calls.admit).toBe(1);
+  h.failAdmission(undefined);
+  expect((await reconcileExecutions({ ...h.fresh(), now: () => T0 + SANDBOX_RETRY_DELAY_MS }))[0]?.kind).toBe("launched");
+  expect([h.calls.start, h.calls.admit, h.calls.launch, h.calls.blocker]).toEqual([1, 2, 1, 0]);
+  expect(ledgerRows(store)[0]?.state).toBe("verified");
+});
+
+test("a sandbox check that keeps timing out fails the attempt with a blocker after SANDBOX_START_ATTEMPTS starts", async () => {
+  const h = harness(); h.failAdmission(sandboxTimeout);
+  const results: (string | undefined)[] = [(await runExecutor(h.fresh(), [12]))[0]?.kind];
+  for (let i = 1; i < SANDBOX_START_ATTEMPTS; i++) results.push((await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * SANDBOX_RETRY_DELAY_MS }))[0]?.kind);
+  expect(results).toEqual([...Array<string>(SANDBOX_START_ATTEMPTS - 1).fill("held"), "failed"]);
+  expect([h.calls.admit, h.calls.blocker]).toEqual([SANDBOX_START_ATTEMPTS, 1]);
   expect(ledgerRows(store)[0]?.state).toBe("failed");
 });
 
