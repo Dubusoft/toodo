@@ -198,7 +198,10 @@ export async function showSettings() {
 export async function openSettings(section: string) {
   await showSettings();
   const dialog = screen.getByRole("dialog", { name: "Settings" });
-  fireEvent.click(within(dialog).getByRole("tab", { name: new RegExp(`^${section}`) }));
+  const name = new RegExp(`^${section}`);
+  // A section of the collapsed Advanced group needs the group opened first.
+  if (within(dialog).queryByRole("tab", { name }) === null) fireEvent.click(within(dialog).getByRole("button", { name: "Advanced", expanded: false }));
+  fireEvent.click(within(dialog).getByRole("tab", { name }));
   return dialog;
 }
 

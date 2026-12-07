@@ -105,7 +105,7 @@ The token `toodo init` gave the agent was replaced, or the agent reaches another
 server. The `401` body names the server's instance. Run `toodo stop` and `toodo start`:
 they register the endpoint and the current token again with Claude Code and Codex where
 `toodo init` registered them. For other clients, copy the configuration from Settings >
-AI app connections again.
+External AI connections again.
 
 ### The agent cannot reach Toodo from another machine
 

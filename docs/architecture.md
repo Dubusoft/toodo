@@ -523,7 +523,7 @@ or guessed by an agent.
     `{{name}}`; see [agents.md](agents.md). They tell agents to search before planning,
     record decisions and blockers as they work, and use `add_dependency` only for real
     prerequisites. Toodo never prompts agents itself.
-  - The coding agents card under Settings > AI app connections copies the Claude Code and
+  - The coding agents card under Settings > External AI connections copies the Claude Code and
     Codex commands or an MCP client config with the URL and token (`mcp_server_info`), tests that the server accepts that
     token, and shows the last request `/mcp` turned away with its reason; Settings >
     Advanced names the server instance agents reach.

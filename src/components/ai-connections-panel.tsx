@@ -4,7 +4,7 @@ import { ChatAppsCard } from "@/components/connected-apps-panel";
 import { useMessages } from "@/lib/i18n";
 
 /**
- * Settings > AI app connections: the other AI apps that read and change the tasks, coding agents
+ * Settings > External AI connections: the other AI apps that read and change the tasks, coding agents
  * and, in public mode, chat apps.
  */
 export function AiConnectionsPanel() {

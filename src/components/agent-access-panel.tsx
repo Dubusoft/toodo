@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { Button } from "@/components/button";
+import { onServerHost } from "@/components/machine-state";
 import type { McpServerInfo } from "@/lib/bindings";
 import { useMcpServerInfo } from "@/lib/queries";
 import { formatFull, formatWhen } from "@/lib/timeline";
@@ -82,8 +83,8 @@ export function breakableUrl(url: string) {
 }
 
 /**
- * Coding agents in AI app connections: copy the connection settings an agent needs, and test
- * them. The address and the token itself wait behind Show details; the token's background is in
+ * Coding agents in External AI connections: copy the command an agent needs, and test it. The
+ * address, the connection settings and the token itself wait behind Show details; the token's background is in
  * Advanced (`AgentConnectionDetails`).
  */
 export function CodingAgentsCard() {
@@ -111,6 +112,8 @@ export function CodingAgentsCard() {
     }
   }
 
+  // The agent address is a loopback one, useful only on the server's own computer.
+  const onServer = onServerHost(location.hostname);
   const data = info.data;
   const rejection = data?.lastRejection;
 
@@ -118,6 +121,11 @@ export function CodingAgentsCard() {
     <section aria-label={m.settings.connections.codingAgents} className="flex flex-col gap-2">
       <h4 className="font-medium">{m.settings.connections.codingAgents}</h4>
       <p className="text-muted-foreground">{m.settings.connections.codingAgentsIntro}</p>
+      <ol className="list-decimal pl-5 text-muted-foreground">
+        {m.settings.connections.codingAgentsSteps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
       {info.isPending && <p role="status">{m.settings.connecting}</p>}
       {info.error && (
         <div className="flex flex-wrap items-center gap-1.5">
@@ -139,12 +147,6 @@ export function CodingAgentsCard() {
                 <Button
                   size="sm"
                   variant="primary"
-                  label={t.copyConfig}
-                  onClick={() => void copy(mcpConfig(data), t.copiedConfig)}
-                />
-                <Button
-                  size="sm"
-                  variant="secondary"
                   label={t.copyClaude}
                   onClick={() => void copy(claudeCommand(data), t.copiedClaude)}
                 />
@@ -174,12 +176,28 @@ export function CodingAgentsCard() {
           <details>
             <summary className="cursor-pointer text-muted-foreground">{m.settings.connections.details}</summary>
             <div className="flex flex-col gap-2 pt-2">
-              <code
-                className="overflow-x-auto break-normal rounded bg-muted px-1.5 py-1 [overflow-wrap:normal]"
-                aria-label={t.url}
-              >
-                {breakableUrl(data.url)}
-              </code>
+              {onServer ? (
+                <code
+                  className="overflow-x-auto break-normal rounded bg-muted px-1.5 py-1 [overflow-wrap:normal]"
+                  aria-label={t.url}
+                >
+                  {breakableUrl(data.url)}
+                </code>
+              ) : (
+                <p className="text-muted-foreground">{m.settings.connections.serverOnly}</p>
+              )}
+              {onServer && data.token && !data.error && (
+                <>
+                  <p className="text-muted-foreground">{m.settings.connections.configNote}</p>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="self-start"
+                    label={t.copyConfig}
+                    onClick={() => void copy(mcpConfig(data), t.copiedConfig)}
+                  />
+                </>
+              )}
               {data.token && !data.error && (
                 <Button
                   size="sm"
