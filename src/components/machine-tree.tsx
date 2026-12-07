@@ -151,14 +151,18 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
           sample.diskFreeGb === undefined ? undefined : t.diskFree(sample.diskFreeGb.toFixed(0)),
         ]),
   ].filter((fact) => fact !== undefined);
-  // Each fact stays on one line, so a narrow sidebar wraps between facts, never inside one. Like the rows of
-  // `MACHINE_LIST`, it starts under the machine's icon.
+  // Each fact stays on one line with the dot that follows it, so a narrow sidebar wraps between facts, never inside
+  // one, and a dot ends a line rather than starting the next. Like the rows of `MACHINE_LIST`, it starts under the
+  // machine's icon.
   return (
     <p className="pr-2.5 pl-7 text-xs text-muted-foreground max-md:pl-5">
       {facts.map((fact, index) => (
         <Fragment key={index}>
-          {index > 0 && " · "}
-          <span className="whitespace-nowrap">{fact}</span>
+          {index > 0 && " "}
+          <span className="whitespace-nowrap">
+            {fact}
+            {index < facts.length - 1 && " ·"}
+          </span>
         </Fragment>
       ))}
     </p>
@@ -303,13 +307,15 @@ const MACHINE_LIST = "ml-4 flex flex-col gap-1 border-l pl-px max-md:ml-2";
 /**
  * The machine row's toggle, which folds the machine down to its running lanes or unfolds it: one
  * button around the chevron, the machine's icon and its name, so it adds only the chevron's width
- * to the row and a phone's narrow row still has room for the name.
+ * to the row and a phone's narrow row still has room for the name, which wraps there onto a second
+ * line rather than being cut to a few characters. Its tooltip opens below the toggle, from its start,
+ * for a pointer and a keyboard focus alike, so it never covers the row's state, count, or buttons.
  */
 function CollapseButton({ label, name, collapsed, onToggle }: { label: string; name: string; collapsed: boolean; onToggle: (label: string) => void }) {
   const t = useMessages().app.machines;
   const text = collapsed ? t.expand(name) : t.collapse(name);
   return (
-    <Tooltip content={text} placement="end" hasHoverIndication={false}>
+    <Tooltip content={text} placement="below" alignment="start" hasHoverIndication={false}>
       <button
         type="button"
         aria-label={text}
@@ -321,7 +327,7 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
         {/* The icon sits 4px after the chevron on every width, as `MACHINE_LIST` needs; a phone's name sits tighter to leave it room. */}
         <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground max-md:mr-0.5" />
         <MachineIcon label={label} />
-        <span className="min-w-0 truncate text-sm font-medium">{name}</span>
+        <span className="min-w-0 break-words-keep text-sm font-medium md:truncate max-md:line-clamp-2">{name}</span>
       </button>
     </Tooltip>
   );
@@ -329,22 +335,36 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
 
 /**
  * A machine row's buttons, at the row's right edge: they show on hover or focus with a pointer
- * that hovers, and always on a touch screen or a phone. Hidden, they take no room but stay in the
- * tab order, and focusing one shows them.
+ * that hovers, and always on a touch screen or a phone. With a pointer that hovers, from `md` up,
+ * they lie over the end of the row (which is `relative`) on the sidebar's colour, faded in over
+ * what they cover, so showing them moves nothing in the row; hidden, they stay in the tab order,
+ * and focusing one shows them. On a touch screen or a phone they take their own room in the row.
  */
 function RowButtons({ children }: { children: ReactNode }) {
-  // A phone's buttons are a fingertip wide already, so they sit with no gap between them.
-  return <span className="ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0 machine-idle:max-w-0 machine-idle:overflow-hidden">{children}</span>;
+  return (
+    <span
+      className={cn(
+        // A phone's buttons are a fingertip wide already, so they sit with no gap between them.
+        "ml-auto flex shrink-0 items-center gap-1.5 max-md:gap-0 machine-idle:max-w-0 machine-idle:overflow-hidden",
+        "md:[@media(hover:hover)]:absolute md:[@media(hover:hover)]:inset-y-0 md:[@media(hover:hover)]:right-0 md:[@media(hover:hover)]:bg-sidebar",
+        // The fade, left of the buttons; at rest it is clipped with them.
+        "md:[@media(hover:hover)]:before:absolute md:[@media(hover:hover)]:before:inset-y-0 md:[@media(hover:hover)]:before:right-full md:[@media(hover:hover)]:before:w-4 md:[@media(hover:hover)]:before:bg-linear-to-l md:[@media(hover:hover)]:before:from-sidebar",
+      )}
+    >
+      {children}
+    </span>
+  );
 }
+
+/** A machine name short enough for a dialog's title and text: at most 40 characters. */
+const shortName = (name: string) => ([...name].length > 40 ? `${[...name].slice(0, 39).join("")}…` : name);
 
 /**
  * A machine's menu: Rename gives it a name of its own, shown in place of its label here and in
- * Dori, and Remove, for an added machine only, removes it: refused, saying so, while a lane that
- * is not closed runs there, and otherwise confirmed first. Its workspaces then move to Machine not set.
+ * Dori, and Remove, for an added machine only, removes it once confirmed. Its workspaces then move
+ * to Machine not set. While a lane that is not closed runs there, Remove says to close the lanes
+ * first and, chosen, opens a notice saying why instead of removing anything.
  */
-/** A machine name short enough for a dialog's title and question: at most 40 characters. */
-const shortName = (name: string) => ([...name].length > 40 ? `${[...name].slice(0, 39).join("")}…` : name);
-
 function MachineMenu({ label, name, custom, lanes, removable }: {
   label: string;
   /** The name shown for it. */
@@ -357,7 +377,8 @@ function MachineMenu({ label, name, custom, lanes, removable }: {
   const m = useMessages();
   const t = m.app.machines;
   const revoke = useRevokeMachine();
-  const [open, setOpen] = useState<"rename" | "remove" | null>(null);
+  // A refused Remove keeps the count of lanes it was refused for, so its notice does not change while it is read.
+  const [open, setOpen] = useState<"rename" | "remove" | { refused: number } | null>(null);
   const running = lanes.filter((lane) => laneStatus(lane) !== "closed").length;
   const close = () => !revoke.isPending && setOpen(null);
   return (
@@ -380,11 +401,16 @@ function MachineMenu({ label, name, custom, lanes, removable }: {
             label: running > 0 ? t.removeBlocked(running) : t.remove,
             ariaLabel: t.removeName(name),
             title: running > 0 ? t.removeRefused(name, running) : undefined,
-            disabled: running > 0,
             icon: <Trash2 />,
-            destructive: true,
-            changesData: true,
+            // Refused, it changes nothing and only says why: drawn plain, so its label stays readable, and working while the
+            // server is unreachable.
+            destructive: running === 0,
+            changesData: running === 0,
             onSelect: () => {
+              if (running > 0) {
+                setOpen({ refused: running });
+                return;
+              }
               revoke.reset();
               setOpen("remove");
             },
@@ -405,7 +431,29 @@ function MachineMenu({ label, name, custom, lanes, removable }: {
           onAction={() => revoke.mutate(label, { onSuccess: () => setOpen(null) })}
         />
       )}
+      {typeof open === "object" && open !== null && (
+        <RemoveRefusedDialog name={name} lanes={open.refused} onClose={() => setOpen(null)} />
+      )}
     </>
+  );
+}
+
+/**
+ * Says why machine `name` is not removed: `lanes` lanes that are not closed still run there. Its one
+ * button closes it, as do Escape, a click beside it, and back.
+ */
+function RemoveRefusedDialog({ name, lanes, onClose }: { name: string; lanes: number; onClose: () => void }) {
+  const m = useMessages();
+  const t = m.app.machines;
+  useCloseOnBack(true, onClose);
+  return (
+    <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()}>
+      <DialogHeader title={t.removeName(shortName(name))} />
+      <p className="break-words-keep py-4 text-sm">{t.removeRefused(shortName(name), lanes)}</p>
+      <div className="flex shrink-0 justify-end border-t pt-3">
+        <Button variant="secondary" label={m.common.close} onClick={onClose} />
+      </div>
+    </Dialog>
   );
 }
 
@@ -542,7 +590,7 @@ export function MachineTree({
             );
           return (
             <li key={node.label} aria-label={t.machine(name)} data-machine={node.label} className="flex flex-col gap-1">
-              <div className="group/machine flex min-w-0 items-center gap-1.5 pl-1 max-md:gap-1 max-md:pl-0">
+              <div className="group/machine relative flex min-w-0 items-center gap-1.5 pl-1 max-md:gap-1 max-md:pl-0">
                 <CollapseButton label={node.label} name={name} collapsed={folded} onToggle={toggle} />
                 {node.machine && <MachineStateIcon state={node.machine.state} label={t.states[node.machine.state]} />}
                 {/* On a phone the row's buttons always show, so the count sits tighter to leave the name room. */}
@@ -573,7 +621,7 @@ export function MachineTree({
         })}
         {tree.unassigned.length > 0 && (
           <li aria-label={t.noMachine} data-machine="" className="flex flex-col gap-1">
-            <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5 max-md:pl-0.5">
+            <div className="group/machine relative flex min-w-0 items-center gap-1.5 pl-2.5 max-md:pl-0.5">
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">{t.noMachine}</span>
               <RowButtons>
                 <AddWorkspaceButton name={t.noMachine} machine={null} onAdd={onAddWorkspace} />
