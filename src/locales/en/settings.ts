@@ -346,6 +346,8 @@ export const settings = {
   accountPanel: {
     intro: "This app signs in with your toodo.dev account, which links your machines to the app on your phone and the web.",
     signedInAs: (handle: string) => `Signed in as ${handle}.`,
+    manageAccount: "Manage account on toodo.dev",
+    advanced: "Advanced",
     deleteAccount: "Delete toodo.dev account",
     deleteAccountTitle: "Delete your toodo.dev account?",
     deleteAccountDescription:
@@ -356,8 +358,10 @@ export const settings = {
     disconnectServer: "Disconnect server",
     disconnectServerTitle: "Disconnect this server?",
     disconnectServerDescription:
-      "You disconnect the server on toodo.dev, in your browser. Signing in then no longer opens it, and this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
+      "You disconnect the server on toodo.dev, in your browser. Signing in then no longer opens it. Once the disconnect is finished, this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
     disconnectServerAction: "Open toodo.dev",
+    disconnectServerPending: "Finish disconnecting the server on toodo.dev. When it is done, return this app to its first screen.",
+    disconnectServerFinished: "I disconnected it - go to first screen",
   },
   devicesPanel: {
     loading: "Loading devices…",

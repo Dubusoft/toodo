@@ -342,6 +342,8 @@ export const settings: Partial<Messages["settings"]> = {
   accountPanel: {
     intro: "이 앱은 toodo.dev 계정으로 로그인합니다. 이 계정이 내 머신을 휴대폰과 웹의 앱에 연결합니다.",
     signedInAs: (handle: string) => `${handle} 계정으로 로그인되어 있습니다.`,
+    manageAccount: "toodo.dev에서 계정 관리",
+    advanced: "고급",
     deleteAccount: "toodo.dev 계정 삭제",
     deleteAccountTitle: "toodo.dev 계정을 삭제할까요?",
     deleteAccountDescription:
@@ -352,8 +354,10 @@ export const settings: Partial<Messages["settings"]> = {
     disconnectServer: "서버 연결 해제",
     disconnectServerTitle: "이 서버의 연결을 해제할까요?",
     disconnectServerDescription:
-      "서버 연결 해제는 브라우저에서 toodo.dev로 이동해 진행합니다. 해제하면 로그인해도 이 서버가 열리지 않고, 이 앱은 첫 화면으로 돌아가 새 서버를 설치하거나 연결하도록 안내합니다. 서버의 태스크와 데이터는 그 머신에 그대로 남으며, 나중에 다시 연결할 수 있습니다.",
+      "서버 연결 해제는 브라우저에서 toodo.dev로 이동해 진행합니다. 해제하면 로그인해도 이 서버가 열리지 않습니다. 해제를 마치면 앱이 처음 화면으로 돌아가 새 서버를 설치하거나 연결하도록 안내합니다. 서버의 태스크와 데이터는 그 머신에 그대로 남으며, 나중에 다시 연결할 수 있습니다.",
     disconnectServerAction: "toodo.dev 열기",
+    disconnectServerPending: "toodo.dev에서 서버 연결 해제를 마치세요. 끝나면 이 앱을 처음 화면으로 되돌리세요.",
+    disconnectServerFinished: "해제를 마쳤어요 - 처음 화면으로",
   },
   devicesPanel: {
     loading: "기기 목록을 불러오는 중…",
