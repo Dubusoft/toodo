@@ -193,8 +193,8 @@ describe("App: workspaces and settings", () => {
 
     fireEvent.click(await within(guidelines).findByRole("button", { name: "Guidelines 1 rule" }));
     expect(within(guidelines).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
-    const dialog = await openSettings("Global guidelines");
-    const global = within(dialog).getByRole("region", { name: "Global guidelines" });
+    const dialog = await openSettings("AI guidelines");
+    const global = within(dialog).getByRole("region", { name: "AI guidelines" });
     expect(await within(global).findByRole("listitem", { name: "Rule 1" })).toHaveTextContent("Write English.");
   });
 
@@ -203,6 +203,15 @@ describe("App: workspaces and settings", () => {
     let global: Guideline[] = [];
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo, herdr] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    // An agent has reached the MCP server, so Settings list the AI guidelines before any exists.
+    mocked.mcpServerInfo.mockResolvedValue({
+      url: "http://127.0.0.1:47615/mcp",
+      token: "secret",
+      error: null,
+      instance: "0123456789ab",
+      lastRejection: null,
+      lastAgentAt: 1700000000,
+    });
     // Neither workspace has guidelines of its own, so each lists the global ones alone.
     mocked.listEffectiveGuidelines.mockImplementation(async () => ({ status: "ok", data: global }));
     mocked.addGlobalGuideline.mockImplementation(async () => {
@@ -213,9 +222,9 @@ describe("App: workspaces and settings", () => {
     const guidelines = await screen.findByRole("region", { name: "Guidelines" });
     expect(await within(guidelines).findByText(/agents read them/)).toBeInTheDocument();
 
-    const dialog = await openSettings("Global guidelines");
-    const panel = within(dialog).getByRole("region", { name: "Global guidelines" });
-    expect(within(panel).getByText("No global guidelines yet.")).toBeInTheDocument();
+    const dialog = await openSettings("AI guidelines");
+    const panel = within(dialog).getByRole("region", { name: "AI guidelines" });
+    expect(within(panel).getByText("No AI guidelines yet.")).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "Add guideline" }));
     const form = within(panel).getByRole("form", { name: "Add guideline" });
     fireEvent.change(within(form).getByRole("textbox", { name: "Guideline" }), { target: { value: "Write English." } });
@@ -241,6 +250,32 @@ describe("App: workspaces and settings", () => {
     fireEvent.click(await within(other).findByRole("button", { name: "Guidelines 1 rule" }));
     expect(within(other).getByRole("listitem", { name: "Global rule 1" })).toHaveTextContent("Write English.");
     expect(mocked.listEffectiveGuidelines).toHaveBeenLastCalledWith(2);
+  });
+
+  it("lists the AI guidelines in Settings only once an agent is connected", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
+    renderApp();
+    // Without Dori, an agent that reached the MCP server, or a global guideline, nothing reads them.
+    await waitFor(() => expect(mocked.mcpServerInfo).toHaveBeenCalled());
+    await waitFor(() => expect(mocked.listEffectiveGuidelines).toHaveBeenCalledWith(null));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
+    await showSettings();
+    const dialog = screen.getByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced", expanded: false }));
+    expect(within(dialog).getByRole("tab", { name: "External AI connections" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("tab", { name: "AI guidelines" })).not.toBeInTheDocument();
+
+    mocked.mcpServerInfo.mockResolvedValue({
+      url: "http://127.0.0.1:47615/mcp",
+      token: "secret",
+      error: null,
+      instance: "0123456789ab",
+      lastRejection: null,
+      lastAgentAt: 1700000000,
+    });
+    // Coming back to the page refetches the server info, which now reports an agent.
+    act(() => void window.dispatchEvent(new Event("visibilitychange")));
+    expect(await within(dialog).findByRole("tab", { name: "AI guidelines" })).toBeInTheDocument();
   });
 
   it("copies the MCP config for agents", async () => {
@@ -307,6 +342,7 @@ describe("App: workspaces and settings", () => {
       error: null,
       instance: "0123456789ab",
       lastRejection: { reason: "wrong_token", at: Math.floor(Date.now() / 1000) - 120, count: 3 },
+      lastAgentAt: null,
     });
     const fetch = vi.fn(async (_path: string, init?: RequestInit) => {
       const authorization = new Headers(init?.headers).get("Authorization");
@@ -344,6 +380,7 @@ describe("App: workspaces and settings", () => {
       error: "could not listen on port 47615: address in use",
       instance: "0123456789ab",
       lastRejection: null,
+      lastAgentAt: null,
     });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();

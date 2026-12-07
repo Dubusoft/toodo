@@ -737,7 +737,7 @@ The MCP server has 44 tools:
   global guidelines with `workspaceId: null`, then the workspace's own. Sending both or
   neither is refused. Agents can't write global guidelines: `add_guideline` needs a
   `workspace_id`, and `update_guideline` or `remove_guideline` on a global guideline's id
-  is refused with code `rejected`. The owner edits them in Settings > Global guidelines.
+  is refused with code `rejected`. The owner edits them in Settings > AI guidelines.
 - Review: `review_report`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
   `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,

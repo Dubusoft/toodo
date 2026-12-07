@@ -59,12 +59,16 @@ export class McpEndpoint {
     if (presented === "no_header" || presented === "not_bearer") {
       rejection = presented;
     } else if (sameSecret(presented, this.#tokens.mcp)) {
+      this.#backend.mcp.lastAgentAt = Math.floor(Date.now() / 1000);
       return { kind: "static" };
     } else {
       if (issuer !== null) {
         try {
           const grant = resolveAccessToken(this.#backend.storage, presented);
-          if (grant !== null) return { kind: "oauth", grant };
+          if (grant !== null) {
+            this.#backend.mcp.lastAgentAt = Math.floor(Date.now() / 1000);
+            return { kind: "oauth", grant };
+          }
         } catch (error) {
           console.error(
             `toodo: failed to look up an MCP OAuth access token: ${error instanceof Error ? error.message : String(error)}`,

@@ -109,7 +109,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     publicUrl: options.publicUrl ?? null,
     backups: Backups.load(dir),
     events: new EventLog("ab12"),
-    mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null },
+    mcp: { url: "http://127.0.0.1:0/mcp", token: null, error: null, instance: "0123456789ab", lastRejection: null, lastAgentAt: null },
     push: await testPush(transport, undefined, options.nativePush === false ? null : await testGateway(gateway)),
     pushWorker: null,
     chat: new ChatState({ name: "Agent", avatarUrl: null }),

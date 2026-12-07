@@ -333,6 +333,7 @@ beforeEach(async () => {
     error: null,
     instance: "0123456789ab",
     lastRejection: null,
+    lastAgentAt: null,
   });
   mocked.getBackupSettings.mockResolvedValue({ enabled: true, intervalHours: 24, keep: 7, directory: null });
   mocked.getBackupStatus.mockResolvedValue({ lastFailure: null });

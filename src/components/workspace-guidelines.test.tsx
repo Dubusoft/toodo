@@ -43,7 +43,7 @@ function renderGuidelines(entries: Guideline[], scope: GuidelineScope = app) {
       <Guidelines scope={scope} />
     </QueryClientProvider>,
   );
-  return screen.getByRole("region", { name: scope === "global" ? "Global guidelines" : "Guidelines" });
+  return screen.getByRole("region", { name: scope === "global" ? "AI guidelines" : "Guidelines" });
 }
 
 /** Unfolds the guidelines, which rest folded to their counts once loaded. */
@@ -113,7 +113,7 @@ describe("Guidelines", () => {
     expect(items[2]).toHaveTextContent("The owner reviews on Fridays.");
     expect(within(items[1]).getByRole("button", { name: "Edit rule 1" })).toBeInTheDocument();
     expect(within(items[3]).getByRole("button", { name: "Delete memory 1" })).toBeInTheDocument();
-    expect(within(section).getByText(/change them in Settings > Global guidelines/)).toBeInTheDocument();
+    expect(within(section).getByText(/change them in Settings > AI guidelines/)).toBeInTheDocument();
   });
 
   it("says what guidelines are for while there are none and adds one of the chosen kind", async () => {
@@ -227,7 +227,7 @@ describe("Guidelines", () => {
     const section = renderGuidelines([], "global");
 
     // Nothing to unfold: Settings show them all.
-    expect(await within(section).findByText("No global guidelines yet.")).toBeInTheDocument();
+    expect(await within(section).findByText("No AI guidelines yet.")).toBeInTheDocument();
     expect(within(section).queryByRole("button", { name: /^Guidelines/ })).not.toBeInTheDocument();
     expect(mocked.listEffectiveGuidelines).toHaveBeenCalledWith(null);
 
@@ -262,6 +262,6 @@ describe("Guidelines", () => {
     fireEvent.click(within(section).getByRole("button", { name: "Confirm delete memory 1" }));
 
     await waitFor(() => expect(mocked.deleteGuideline).toHaveBeenCalledWith(7));
-    expect(await within(section).findByText("No global guidelines yet.")).toBeInTheDocument();
+    expect(await within(section).findByText("No AI guidelines yet.")).toBeInTheDocument();
   });
 });

@@ -116,7 +116,7 @@ function workspaceGuideline(storage: Storage, id: number): Guideline {
   const found = storedGuideline(storage, id);
   if (found.workspaceId === null) {
     throw rejected(
-      `guideline ${id} is a global guideline, which only the owner changes, in Settings > Global guidelines of the Toodo app; ask the user to change it there, or record what you learned for your workspace with add_guideline {"workspace_id": <the workspaceId of your task>, "body": "..."}`,
+      `guideline ${id} is a global guideline, which only the owner changes, in Settings > AI guidelines of the Toodo app; ask the user to change it there, or record what you learned for your workspace with add_guideline {"workspace_id": <the workspaceId of your task>, "body": "..."}`,
     );
   }
   return found;

@@ -18,6 +18,7 @@ import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { commands, type UpdateCheck } from "@/lib/bindings";
+import { useGuidelines, useMcpServerInfo } from "@/lib/queries";
 import { fill, useMessages } from "@/lib/i18n";
 import { appInfoKey, updateCheckKey } from "@/lib/queries/keys";
 import { en, type Messages } from "@/locales/en";
@@ -64,10 +65,11 @@ const SECTIONS = {
 /**
  * The sections in three groups, most used first: My settings, with About last; Data; and Advanced,
  * which holds the connections, Dori's section only once the server has Dori (Advanced says how to
- * turn it on once it is known not to), the global guidelines, and Advanced. My settings holds
- * Account & devices, which in the app built for the relay also carries the toodo.dev account and its deletion.
+ * turn it on once it is known not to), the AI guidelines only once an agent is connected, and
+ * Advanced. My settings holds Account & devices, which in the app built for the relay also carries
+ * the toodo.dev account and its deletion.
  */
-function groupsFor(doriConnected: boolean | null): Group[] {
+function groupsFor(doriConnected: boolean | null, agentConnected: boolean): Group[] {
   return [
     {
       id: "mine",
@@ -79,7 +81,7 @@ function groupsFor(doriConnected: boolean | null): Group[] {
       sections: [
         SECTIONS.connections,
         ...(doriConnected ? [SECTIONS.dori] : []),
-        SECTIONS.guidelines,
+        ...(agentConnected ? [SECTIONS.guidelines] : []),
         SECTIONS.advanced,
       ],
     },
@@ -87,6 +89,16 @@ function groupsFor(doriConnected: boolean | null): Group[] {
 }
 
 const sectionLabel = (id: SettingsSection, m: Messages) => m.settings.sections[id];
+
+/**
+ * Whether an AI agent reads the AI guidelines, which only agents read, through MCP: Dori is set up,
+ * an agent has reached the MCP server, or guidelines were already written, so they stay reachable.
+ */
+function useAgentConnected(doriConnected: boolean | null) {
+  const lastAgentAt = useMcpServerInfo().data?.lastAgentAt;
+  const guidelines = useGuidelines(null).data;
+  return doriConnected === true || lastAgentAt != null || (guidelines?.length ?? 0) > 0;
+}
 
 /** Whether a newer Toodo is published; the server asks the npm registry, so once in a while is enough. */
 function useUpdateCheck() {
@@ -208,9 +220,11 @@ export function SettingsDialog({
       setAdvancedOpen(false);
     }
   }
-  const groups = groupsFor(useDoriConnected());
+  const doriConnected = useDoriConnected();
+  const groups = groupsFor(doriConnected, useAgentConnected(doriConnected));
   const sections = groups.flatMap((group) => group.sections);
-  // A section that went away (Dori's, once the server turns out to have none) shows General.
+  // A section that went away (Dori's, once the server turns out to have none) or is not listed
+  // (the AI guidelines while no agent is connected) shows General.
   const shown = sections.some((item) => item.id === section) ? (section ?? "general") : "general";
   // The Advanced group lists its sections while opened, and always while the shown one is its own.
   const expanded = (group: Group) => group.id !== "advanced" || advancedOpen || group.sections.some((item) => item.id === shown);

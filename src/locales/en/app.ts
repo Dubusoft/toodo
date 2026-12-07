@@ -259,7 +259,7 @@ export const app = {
     loadFailed: (error: string) => `Failed to load guidelines: ${error}`,
     loading: "Loading guidelines...",
     empty: "No rules or memory yet; agents read them before working on a task in this workspace.",
-    emptyGlobal: "No global guidelines yet.",
+    emptyGlobal: "No AI guidelines yet.",
     count: {
       rule: (n: number) => `${n} ${n === 1 ? "rule" : "rules"}`,
       memory: (n: number) => `${n} ${n === 1 ? "memory" : "memories"}`,
@@ -273,7 +273,7 @@ export const app = {
     /** A global guideline among a workspace's, read-only there, e.g. "Global rule 1". */
     globalItem: (kind: string, position: number) => `Global ${kind} ${position}`,
     global: "Global",
-    globalNote: "Global guidelines apply to every workspace; change them in Settings > Global guidelines.",
+    globalNote: "These apply to every workspace; change them in Settings > AI guidelines.",
     edit: (name: string) => `Edit ${name}`,
     delete: (name: string) => `Delete ${name}`,
     deleteLabel: (name: string) => `Delete ${name}?`,
