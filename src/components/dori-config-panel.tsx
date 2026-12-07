@@ -4,6 +4,8 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
+import koKR from "@astryxdesign/core/locales/ko-KR.generated.js";
 import { Button } from "@/components/button";
 import {
   DORI_LANGUAGE_KEY,
@@ -27,6 +29,7 @@ import { ApiFailure } from "@/web/session";
 /** The languages the account menu offers for Dori, beside leaving it unset. */
 const LANGUAGES = ["Korean", "English"] as const;
 const UNSET = "";
+const controlMessages = { "ko-KR": koKR };
 
 function savedNotice(saved: DoriConfigSaved, m: Messages): string {
   return saved.restart ? m.settings.savedAfterRestart : m.settings.savedNow;
@@ -222,6 +225,7 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
   save: (value: string) => Promise<string>;
   readOnlyNote: string;
 }) {
+  const { locale } = useI18n();
   const m = useMessages();
   const [draft, setDraft] = useState(entry.value);
   const [base, setBase] = useState(entry.value);
@@ -243,29 +247,31 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
     save.reset();
   };
   return (
-    <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={ROW}>
-      <EntryMeta entry={entry} />
-      {entry.kind === "json" ? <TextArea {...field} onChange={onChange} /> : <TextInput {...field} size="sm" onChange={onChange} />}
-      {editable && changed && (
-        <div className="flex gap-1">
-          <Button
-            changesData
-            size="sm"
-            variant="primary"
-            label={m.settings.saveKey(label)}
-            isDisabled={save.isPending}
-            onClick={() => save.mutate(draft)}
-          >
-            {m.common.save}
-          </Button>
-          <Button size="sm" variant="ghost" label={m.settings.revertKey(label)} onClick={() => onChange(entry.value)}>
-            {m.settings.revert}
-          </Button>
-        </div>
-      )}
-      {notice && !changed && <p role="status" className="text-muted-foreground">{notice}</p>}
-      {save.error && <p role="alert" className="break-words text-destructive">{save.error.message}</p>}
-    </li>
+    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+      <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={ROW}>
+        <EntryMeta entry={entry} />
+        {entry.kind === "json" ? <TextArea {...field} onChange={onChange} /> : <TextInput {...field} size="sm" onChange={onChange} />}
+        {editable && changed && (
+          <div className="flex gap-1">
+            <Button
+              changesData
+              size="sm"
+              variant="primary"
+              label={m.settings.saveKey(label)}
+              isDisabled={save.isPending}
+              onClick={() => save.mutate(draft)}
+            >
+              {m.common.save}
+            </Button>
+            <Button size="sm" variant="ghost" label={m.settings.revertKey(label)} onClick={() => onChange(entry.value)}>
+              {m.settings.revert}
+            </Button>
+          </div>
+        )}
+        {notice && !changed && <p role="status" className="text-muted-foreground">{notice}</p>}
+        {save.error && <p role="alert" className="break-words text-destructive">{save.error.message}</p>}
+      </li>
+    </InternationalizationProvider>
   );
 }
 
@@ -406,7 +412,7 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
             const title = m.settings.doriConfig.groups[group];
             return (
               <div key={group} className="flex flex-col gap-2">
-                <h5 className="text-xs font-medium uppercase text-muted-foreground">{title}</h5>
+                <h5 className="text-xs font-medium text-muted-foreground">{title}</h5>
                 <EntryList label={title} entries={rows} models={models} />
               </div>
             );
