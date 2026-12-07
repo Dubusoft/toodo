@@ -306,7 +306,7 @@ function SignIn() {
             {passwordError && <p role="alert" className="text-xs text-destructive">{passwordError}</p>}
             <Button
               variant="primary"
-              className="self-start"
+              className="self-start max-md:min-h-11"
               label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
               isDisabled={passwordSigningIn || password === "" || !device.label.trim()}
               onClick={() => void signInByPassword()}
@@ -318,18 +318,19 @@ function SignIn() {
       <p className="text-sm text-muted-foreground">{t.intro}</p>
       {pending && (
         <div className="flex flex-col gap-2">
-          <TabList role="tablist" size="sm" hasDivider value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
+          <TabList role="tablist" size="sm" hasDivider className="max-md:[&_[role=tab]]:min-h-11" value={platform} onChange={(value) => { setPlatform(value as SignInPlatform); setCopied(false); }}>
             {SIGN_IN_PLATFORMS.map((name) => (
-              <Tab key={name} value={name} label={t.platforms[name]} panelId={panelId} />
+              <Tab key={name} value={name} label={t.platformTabs[name]} panelId={panelId} />
             ))}
           </TabList>
           <div id={panelId} role="tabpanel" aria-label={t.command} className="flex flex-col gap-2">
-            <code className="block select-all whitespace-pre-wrap break-all rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
+            <code className="block select-all whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-muted p-3 font-mono text-xs">{command}</code>
+            {platform === "windows" && <p className="text-xs text-muted-foreground">{t.windowsHint}</p>}
             {canCopy && (
               <Button
                 size="sm"
                 variant="secondary"
-                className="self-start"
+                className="self-start max-md:min-h-11"
                 label={copied ? t.copied : t.copy}
                 onClick={() => {
                   void navigator.clipboard.writeText(command).then(
@@ -358,6 +359,7 @@ function SignIn() {
       )}
       <Button
         type="submit"
+        className="max-md:min-h-11"
         variant={over || pending === null ? "primary" : "secondary"}
         label={starting ? t.starting : t.newCommand}
         isDisabled={starting || !device.label.trim()}

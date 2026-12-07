@@ -425,6 +425,12 @@ export const settings: Partial<Messages["settings"]> = {
       macos: "macOS",
       windows: "Windows (PowerShell)",
     },
+    platformTabs: {
+      linux: "Linux",
+      macos: "macOS",
+      windows: "Windows",
+    },
+    windowsHint: "PowerShell에서 실행하세요.",
     command: "로그인 명령어",
     copy: "복사",
     copied: "복사됨",

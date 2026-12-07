@@ -230,7 +230,7 @@ describe("ServerAccess", () => {
     expect(screen.queryByLabelText("Access token")).toBeNull();
     expect(screen.queryByRole("button", { name: "Use a pairing code" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Windows (PowerShell)" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Windows" }));
     expect(screen.getByText("windows approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith("windows approves 7K2M-9QXD-4TRB"));

@@ -430,6 +430,12 @@ export const settings = {
       macos: "macOS",
       windows: "Windows (PowerShell)",
     },
+    platformTabs: {
+      linux: "Linux",
+      macos: "macOS",
+      windows: "Windows",
+    },
+    windowsHint: "Run this in PowerShell.",
     command: "Sign-in command",
     copy: "Copy",
     copied: "Copied",
