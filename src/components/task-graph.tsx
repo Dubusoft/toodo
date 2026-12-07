@@ -1,6 +1,6 @@
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, ChevronLeft, ChevronsLeft, TriangleAlert } from "lucide-react";
+import { Bot, ChevronLeft, ChevronsLeft, Search, TriangleAlert } from "lucide-react";
 import { Collapsible } from "@astryxdesign/core/Collapsible";
 import { Selector } from "@astryxdesign/core/Selector";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
@@ -134,6 +134,7 @@ function useNow(): Timestamp {
 
 export function TaskGraph({
   tasks,
+  filtered = false,
   allTasks,
   dimmed,
   workspaceLabel,
@@ -152,6 +153,8 @@ export function TaskGraph({
 }: {
   /** Tasks drawn on the timeline. */
   tasks: Task[];
+  /** Whether filters, not a lack of planned tasks, left `tasks` empty. */
+  filtered?: boolean;
   /** Tasks of every workspace, which new dependencies are checked against. */
   allTasks: Task[];
   /** Tasks drawn only for context, such as prerequisites outside the shown workspace. */
@@ -396,8 +399,11 @@ export function TaskGraph({
           // Captured: React Flow stops the wheel events it pans with from bubbling.
           onWheelCapture={(event) => viewport.scrollUpAtTop(event.nativeEvent)}
         >
-          {layout.bars.length === 0 ? (
+          {layout.bars.length === 0 && filtered ? (
+            <EmptyState bordered={false} icon={<Search />} title={m.tasks.noMatches} hint={m.tasks.noMatchesHint} />
+          ) : layout.bars.length === 0 ? (
             <EmptyState
+              bordered={false}
               title={year === null ? m.details.graph.empty : m.details.graph.emptyYear(year)}
               hint={
                 year === null
