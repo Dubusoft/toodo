@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 import { bytes, checkLaneFilesBody, compare, fileSize, hash, invalidFiles, LaneFileError, limit, portableComponent, portablePath, totalSize, treeDigest, validateFileKey, validateLaneTree } from "../lane-file-contract.ts";
 import { RUNNER_LANE_CLI } from "../launch-footer.ts";
@@ -201,9 +201,14 @@ export const captureOutput = (runnerDir: string, key: string, run: LaneFileRun, 
       const st = io.lstat(path);
       if (!st.isDirectory() || st.isSymbolicLink() || platform === "win32" && io.acl(path).reparseTag !== undefined) unsafe(path, "symlink");
     }
-    const rootStat = inspect(root);
+    let rootStat = inspect(root);
     if (!rootStat.isDirectory()) unsafe(root, "special-file");
-    if (platform !== "win32" && (rootStat.mode & 0o777) !== 0o700) unsafe(root, "owner-or-acl");
+    if (platform !== "win32" && (rootStat.mode & 0o777) !== 0o700) {
+      // The lane owns its output root and may have loosened it; inspect() verified it is ours and not a link.
+      chmodSync(root, 0o700);
+      rootStat = io.lstat(root);
+      if ((rootStat.mode & 0o777) !== 0o700) unsafe(root, "owner-or-acl");
+    }
     walk(root, "");
     directories.sort(compare); files.sort((a, b) => compare(a.path, b.path));
     const tree = { directories, files };

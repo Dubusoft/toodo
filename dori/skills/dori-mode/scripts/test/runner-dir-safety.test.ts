@@ -29,7 +29,8 @@ test("only exact own-key .out roots exempt untrusted children; capture still ref
   expect(() => captureOutput(dir, "lane-a", { id: "00000000-0000-4000-8000-000000000001", requiredReport: false })).toThrow("(symlink)");
   chmodSync(out, 0o755);
   expect(reasonOf(() => checkRunnerDir(dir))).toBe("mode");
-  chmodSync(out, 0o700);
+  ensureRunnerDir(dir);
+  expect(mode(out)).toBe(0o700);
   for (const name of ["lane-a.files", "lane-a.out-extra", "con.out", "bad..out"]) {
     const control = join(briefs, name);
     mkdirSync(control, { mode: 0o700 });
@@ -56,12 +57,25 @@ test("a lane's own lanes/<key> directory is audited itself, never what the lane 
   checkRunnerDir(dir);
   chmodSync(lane, 0o755);
   expect(reasonOf(() => checkRunnerDir(dir))).toBe("mode");
+  ensureRunnerDir(dir);
+  expect(mode(lane)).toBe(0o700);
   rmSync(lane, { recursive: true });
   symlinkSync("/etc", lane);
   expect(reasonOf(() => checkRunnerDir(dir))).toBe("symlink");
   rmSync(lane);
   chmodSync(lanes, 0o755);
   expect(reasonOf(() => checkRunnerDir(dir))).toBe("mode");
+  expect(reasonOf(() => ensureRunnerDir(dir))).toBe("mode");
+});
+
+test("capture tightens a lane-loosened .out root and still reads its report", () => {
+  const dir = goodDir(), out = join(ensureRunnerSubdir(dir, "briefs"), "lane-a.out");
+  mkdirSync(out, { mode: 0o700 });
+  writeFileSync(join(out, "report.md"), "done", { mode: 0o644 });
+  chmodSync(out, 0o755);
+  const tree = captureOutput(dir, "lane-a", { id: "00000000-0000-4000-8000-000000000001", requiredReport: true });
+  expect(tree.files.map((f) => f.path)).toEqual(["report.md"]);
+  expect(mode(out)).toBe(0o700);
 });
 
 test("Windows output root ACL/reparse checks remain strict without reading descendants", () => {

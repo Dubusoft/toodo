@@ -508,7 +508,7 @@ Directories must be 0700 and files 0600 (under `bin/` and `bun/`, where `dori ru
 bun, any mode without group or other write, such as a release's 0755 bun), owned by the runner's uid, with no symlinks
 anywhere. `dori runner serve` checks this with lstat before opening anything; on the first bad entry it prints
 `RUNNER_DIR_UNSAFE <path> <reason>` and a `To fix: <command>` line to stderr and exits 1 (11 under `--enroll-only`, so
-an installer reports an unsafe directory rather than a refused enrollment). It never repairs permissions. The supervisor creates `~/.toodo/runner` and `sock/` as 0700
+an installer reports an unsafe directory rather than a refused enrollment). It repairs no permissions except a lane's own roots: it tightens `briefs/<key>.out` and `lanes/<key>` back to 0700 at start instead of refusing. The supervisor creates `~/.toodo/runner` and `sock/` as 0700
 when they're missing, and the socket itself is 0600.
 
 There's no peer credential check on the socket. Bun's unix sockets don't expose the peer's uid (no `SO_PEERCRED`).
