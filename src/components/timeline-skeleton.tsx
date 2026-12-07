@@ -7,7 +7,9 @@ const rowWidths = [300, 260, 320, 280, 300, 240];
 /**
  * Stands in for the timeline while its chunk loads, laid out like `TaskGraph` (toolbar, legend line
  * from 768 px where the legend starts open, chart box) so nothing moves when the chart replaces it.
- * It lives outside the timeline's chunk so it ships with the main bundle.
+ * The placeholder rows are positioned out of flow, so they never lift the chart box above the
+ * height the row leaves it and the box clips whatever does not fit. It lives outside the
+ * timeline's chunk so it ships with the main bundle.
  */
 export function TimelineSkeleton() {
   const m = useMessages();
@@ -38,9 +40,9 @@ export function TimelineSkeleton() {
         </div>
       </div>
       <div aria-hidden="true" className="flex min-h-40 flex-1 gap-2">
-        <div className="min-w-0 flex-1 overflow-hidden rounded-lg border">
+        <div className="relative min-w-0 flex-1 overflow-hidden rounded-lg border">
           <div className="h-9 border-b bg-muted/40" />
-          <div className="flex flex-col gap-2.5 ps-6 pt-3">
+          <div className="absolute inset-x-0 top-9 flex flex-col gap-2.5 ps-6 pt-3">
             {rowWidths.map((width, index) => (
               <div key={index} className="flex h-7.5 items-center">
                 <Skeleton width={width} height={20} radius={1} index={index + 5} />
