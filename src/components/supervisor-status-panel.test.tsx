@@ -205,7 +205,7 @@ describe("LaneView control of a web-manual lane", () => {
       </ul>,
     );
     expect(await screen.findByLabelText("Recent screen of ap-8-1")).toHaveTextContent("$ npm test");
-    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Type here" })).toBeNull();
     expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
   });
 
@@ -216,7 +216,7 @@ describe("LaneView control of a web-manual lane", () => {
         <LoneLane laneKey={MANUAL} />
       </ul>,
     );
-    const take = await screen.findByRole("button", { name: "Take control" });
+    const take = await screen.findByRole("button", { name: "Type here" });
     expect(screen.getByLabelText(`Recent screen of ${MANUAL}`)).toHaveTextContent("omo idle");
     await vi.waitFor(() => expect(lane.streaming()).toBe(true));
     lane.send({ type: "ready" });
@@ -238,7 +238,7 @@ describe("LaneView control of a web-manual lane", () => {
 
     lane.send({ type: "ready" });
     lane.send({ type: "data", offset: 0, bytesB64: btoa("omo> ") });
-    expect(await screen.findByText("In control")).toBeInTheDocument();
+    expect(await screen.findByText("Typing here")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: `Terminal of ${MANUAL}` })).toBeInTheDocument();
     expect(terminal.options.disableStdin).toBe(false);
     await vi.waitFor(() => expect(terminal.written).toEqual(["omo> "]));
@@ -268,16 +268,16 @@ describe("LaneView control of a web-manual lane", () => {
         <LoneLane laneKey={MANUAL} />
       </ul>,
     );
-    const take = await screen.findByRole("button", { name: "Take control" });
+    const take = await screen.findByRole("button", { name: "Type here" });
     await vi.waitFor(() => expect(lane.watch()).toHaveLength(1));
     fireEvent.click(take);
     await vi.waitFor(() => expect(lane.streaming()).toBe(true));
     const terminal = FakeTerminal.last!;
     lane.send({ type: "ready" });
-    await screen.findByText("In control");
+    await screen.findByText("Typing here");
 
     lane.send({ type: "closed", reason: "lost" });
-    const again = await screen.findByRole("button", { name: "Take control" });
+    const again = await screen.findByRole("button", { name: "Type here" });
     expect(screen.getByLabelText(`Recent screen of ${MANUAL}`)).toHaveTextContent("omo idle");
     expect(terminal.disposed).toBe(true);
     // The server ended the lease, so nothing is closed and control is not asked for until the next click; the live
