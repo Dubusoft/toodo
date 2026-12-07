@@ -13,7 +13,7 @@ describe("serverText", () => {
       "일시 중지: #3 Build API (진행 중), #4 (차단됨) 대기 중",
     );
     expect(serverText("Reopened: Broke the login\nIt was done as merged: Shipped in #12", ko, "ko")).toBe(
-      "다시 열림: Broke the login\n이전 결과(병합됨): Shipped in #12",
+      "다시 열림: Broke the login\n이전 결과(반영됨): Shipped in #12",
     );
     expect(serverText("Wait ended early", ko, "ko")).toBe("대기를 일찍 끝냄");
   });

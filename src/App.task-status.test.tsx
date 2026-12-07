@@ -429,7 +429,7 @@ describe("App: task status and completion", () => {
 
     fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 1" }));
     const details = await openDetails("Add login");
-    await chooseAction(1, "Reopen #1", details);
+    fireEvent.click(within(details).getByRole("button", { name: "Reopen #1" }));
     const reopen = within(details).getByRole("button", { name: "Reopen" });
     expect(isDisabled(reopen)).toBe(true);
 
@@ -706,8 +706,8 @@ describe("App: task status and completion", () => {
     const items = await screen.findAllByRole("menuitem");
     expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
       "Show details of #1",
-      "Conclude #1 without completing",
       "Edit #1",
+      "Conclude #1 without completing",
       "Wait #1",
       "Delete #1",
     ]);
