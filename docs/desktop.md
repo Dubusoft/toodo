@@ -29,7 +29,7 @@ hosts through the relay (see [architecture.md](architecture.md#native-shells)).
 | `desktop/src/lib.rs` | plugins, window close to tray, deep links, command registration |
 | `desktop/src/tray.rs` | the tray icon and menu |
 | `desktop/src/updater.rs` | update checks and installs |
-| `desktop/src/shell_texts.rs` | the tray and update-notification texts the web app sends, kept for the next launch |
+| `desktop/src/shell_texts.rs` | the tray, update-notification, and first-close notice texts the web app sends, kept for the next launch |
 | `desktop/src/secure_store.rs` | the keychain commands |
 | `desktop/src/server.rs`, `desktop/src/server/` | `ensure_server` and the server commands; archive checks and extraction; version ordering |
 | `desktop/icons/` | app and tray icons |
@@ -83,7 +83,7 @@ npm run tauri build   # or: npm run build
 | `server_update` | none | nothing | `server.rs` |
 | `server_uninstall` | none | nothing | `server.rs` |
 | `server_enable_linger` | none | nothing | `server.rs` |
-| `shell_set_texts` | `texts`: `{ open, checkForUpdates, quit, installUpdate, downloadUpdate, updateAvailable }` | nothing | `shell_texts.rs` |
+| `shell_set_texts` | `texts`: `{ open, checkForUpdates, quit, installUpdate, downloadUpdate, updateAvailable, stillRunning }` | nothing | `shell_texts.rs` |
 
 Secrets live in the OS keychain (Keychain, Credential Manager, Secret Service) under the
 service `dev.toodo.app`. Links open through `plugin:opener|open_url`, limited to `http` and
@@ -92,12 +92,13 @@ drive it.
 
 ## Window and Tray
 
-Closing the main window hides it; the app keeps running. The tray menu has **Open Toodo**,
-**Check for updates**, and **Quit**, which is the only way to end the app. A left click on the
-tray icon opens the window, and the menu stays on the right click. On macOS the dock icon
-also brings the window back. The tray menu follows the app language: the page sends its texts
-with `shell_set_texts` whenever the language is known or changes, and the shell keeps the last
-ones for the next launch, English until then.
+Closing the main window hides it; the app keeps running, and the first close shows a one-time
+notification saying so and how to quit (right-click the icon, choose **Quit**). The tray menu
+has **Open Toodo**, **Check for updates**, and **Quit**, which is the only way to end the
+app. A left click on the tray icon opens the window, and the menu stays on the right click.
+On macOS the dock icon also brings the window back. The tray menu and the first-close notice
+follow the app language: the page sends its texts with `shell_set_texts` whenever the language
+is known or changes, and the shell keeps the last ones for the next launch, English until then.
 
 ## Deep Links
 

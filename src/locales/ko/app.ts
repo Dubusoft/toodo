@@ -42,6 +42,7 @@ export const app: Partial<Messages["app"]> = {
     installUpdate: "업데이트 {version} 설치",
     downloadUpdate: "업데이트 {version} 다운로드",
     updateAvailable: "Toodo {version}을(를) 사용할 수 있습니다",
+    stillRunning: "Toodo는 메뉴 막대나 시스템 트레이에서 계속 실행됩니다. 끝내려면 아이콘을 오른쪽 클릭하고 종료를 고르세요.",
   },
   exit: {
     title: "Toodo를 종료할까요?",
