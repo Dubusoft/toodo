@@ -144,6 +144,8 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
             size="sm"
             variant="secondary"
             label={label}
+            // Labels wrap rather than cut, so the provider and the action both stay readable on a phone.
+            className="h-auto min-h-6 py-1 text-left break-words-keep pointer-coarse:min-h-11 [&_*]:whitespace-normal"
             isDisabled={busy || action.isPending}
             onClick={() => action.mutate({ op: "login", machine, provider: account.id, authType })}
           />
@@ -292,10 +294,10 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
   const hasDetails = row.version !== null || versions.length > 0 || ghSignedIn || (runsJobs && installed.length > 0);
   return (
     <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
         <span className="min-w-0 font-medium">{machineName(row, t)}</span>
-        {(host || row.name !== null) && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
+        {(host || row.name !== null) && <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{row.label}</span>}
       </div>
       {row.os && <p className="text-muted-foreground">{row.os}</p>}
       {toolAttention && (
