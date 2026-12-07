@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Switch } from "@astryxdesign/core/Switch";
 import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Button } from "@/components/button";
 import { serverText } from "@/lib/server-text";
@@ -104,17 +105,26 @@ function PushControls({ state }: { state: PushState }) {
   const latest = [enable, disable, save, test].reduce((last, mutation) =>
     mutation.submittedAt > last.submittedAt ? mutation : last,
   );
-  // Browsers only ask for permission while a click is handled, so the click asks first.
-  const askAndEnable = () => enable.mutate(askPermission());
+  // Browsers only ask for permission while a click is handled, so the change asks first.
+  const toggle = (on: boolean) => (on ? enable.mutate(askPermission()) : disable.mutate());
   const { subscription } = state;
   // While a change saves, the boxes already show it.
   const settings = (save.isPending ? save.variables : undefined) ?? subscription?.settings;
 
+  const blocked = !subscription && state.permission === "denied";
+
   return (
     <>
+      {state.device && (
+        <Switch
+          label={t.switchLabel}
+          value={!!subscription}
+          isDisabled={enable.isPending || disable.isPending || blocked}
+          onChange={toggle}
+        />
+      )}
       {subscription && settings ? (
         <>
-          <p className="font-medium">{t.enabled}</p>
           {subscription.lastFailure && <LastFailure failure={subscription.lastFailure} />}
           <RadioList
             label={t.sections.chat}
@@ -147,26 +157,15 @@ function PushControls({ state }: { state: PushState }) {
               ))}
             </fieldset>
           </details>
-          <div className="flex flex-wrap gap-1">
-            <Button
-              changesData
-              size="sm"
-              variant="secondary"
-              label={t.test}
-              isDisabled={test.isPending}
-              onClick={() => test.mutate()}
-            />
-            <Button
-              changesData
-              size="sm"
-              variant="ghost"
-              label={t.disableDevice}
-              isDisabled={disable.isPending}
-              onClick={() => disable.mutate()}
-            >
-              {t.disable}
-            </Button>
-          </div>
+          <Button
+            changesData
+            size="sm"
+            variant="ghost"
+            className="self-start text-muted-foreground underline"
+            label={t.test}
+            isDisabled={test.isPending}
+            onClick={() => test.mutate()}
+          />
         </>
       ) : !state.device ? (
         <>
@@ -175,22 +174,8 @@ function PushControls({ state }: { state: PushState }) {
             {t.signInAgain}
           </Button>
         </>
-      ) : state.permission === "denied" ? (
-        <p>{t.blockedHelp}</p>
       ) : (
-        <>
-          <p className="font-medium">{t.disabled}</p>
-          <Button
-            size="sm"
-            variant="primary"
-            className="self-start"
-            label={t.enableDevice}
-            isDisabled={enable.isPending}
-            onClick={askAndEnable}
-          >
-            {t.enable}
-          </Button>
-        </>
+        blocked && <p>{platform.kind === "web" ? t.blockedLock : t.blockedHelp}</p>
       )}
       {latest === test && test.isSuccess && (
         <p role="status" className="text-muted-foreground">
