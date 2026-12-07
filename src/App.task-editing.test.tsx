@@ -21,6 +21,7 @@ import {
 // Dori is connected, so the agent auto-start controls show.
 vi.mock("@/web/dori-config", () => ({
   fetchDoriConfig: vi.fn(() => Promise.resolve({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] })),
+  fetchDoriModels: vi.fn(() => Promise.resolve({ models: [], error: null })),
 }));
 
 describe("App: creating and editing tasks", () => {

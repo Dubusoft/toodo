@@ -231,9 +231,11 @@ export function taskList() {
   return screen.findByRole("region", { name: "Tasks" });
 }
 
-/** Opens the details sheet of the task titled `title` from its row in the list. */
+/** Opens the details sheet of the task titled `title` from its row in the list, once the sheet's code has loaded. */
 export async function openDetails(title: string) {
   fireEvent.click(await within(await taskList()).findByRole("button", { name: title }));
+  // The lazy sheet first shows a loading frame with the same role and name; it is replaced, not updated.
+  await waitFor(() => expect(screen.queryByText("Loading details...")).not.toBeInTheDocument());
   return screen.findByRole("complementary", { name: "Task details" });
 }
 
