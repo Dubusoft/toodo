@@ -26,7 +26,7 @@ export const TAURI_SHELL_COMMANDS = [
   "server_uninstall",
   /** `()` -> `()`: keeps the systemd user service running after logout. */
   "server_enable_linger",
-  /** `{ texts }` -> `()`: the tray menu and update notification texts in the UI language (`open`, `checkForUpdates`, `quit`, `installUpdate`, `downloadUpdate`, `updateAvailable`; `{version}` is replaced by the shell). */
+  /** `{ texts }` -> `()`: the tray menu, update notification, and first-close notice texts in the UI language (`open`, `checkForUpdates`, `quit`, `installUpdate`, `downloadUpdate`, `updateAvailable`, `stillRunning`; `{version}` is replaced by the shell). */
   "shell_set_texts",
 ] as const;
 

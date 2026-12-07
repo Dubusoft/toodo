@@ -1,6 +1,7 @@
 //! The Toodo desktop shell: one window on the bundled web app, kept alive in the tray, with
 //! the native commands of `src/platform/tauri.ts`.
 
+mod close_notice;
 mod secure_store;
 mod server;
 mod shell_texts;
@@ -58,6 +59,7 @@ pub fn run() {
                 if let Err(err) = window.hide() {
                     log::warn!("could not hide the main window: {err}");
                 }
+                close_notice::show_once(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![

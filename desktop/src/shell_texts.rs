@@ -1,4 +1,4 @@
-//! The texts the shell shows itself (tray menu, update notification). The web app owns the
+//! The texts the shell shows itself (tray menu, update notification, first-close notice). The web app owns the
 //! localization and sends them with `shell_set_texts`; the last ones are kept in the app config
 //! dir so the next start already speaks that language before the page loads.
 
@@ -18,8 +18,9 @@ const FILE_NAME: &str = "shell-texts.json";
 const VERSION: &str = "{version}";
 
 /// The shell's texts; the `*_update*` ones are templates with a `{version}` placeholder.
+/// A field missing from saved or sent texts keeps its English default.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct ShellTexts {
     pub open: String,
     pub check_for_updates: String,
@@ -27,6 +28,7 @@ pub struct ShellTexts {
     pub install_update: String,
     pub download_update: String,
     pub update_available: String,
+    pub still_running: String,
 }
 
 impl Default for ShellTexts {
@@ -38,6 +40,7 @@ impl Default for ShellTexts {
             install_update: "Install update {version}".into(),
             download_update: "Download update {version}".into(),
             update_available: "Toodo {version} is available".into(),
+            still_running: "Toodo is still running in the menu bar or system tray. To quit, right-click its icon and choose Quit.".into(),
         }
     }
 }

@@ -119,6 +119,7 @@ describe("tauri platform", () => {
       installUpdate: "Install {version}",
       downloadUpdate: "Download {version}",
       updateAvailable: "{version} is available",
+      stillRunning: "Still running",
     };
 
     await createTauriPlatform(internals).setShellTexts(texts);
