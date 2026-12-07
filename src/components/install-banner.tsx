@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { Download, Share } from "lucide-react";
 import { Button } from "@/components/button";
 import { fill, useMessages } from "@/lib/i18n";
+import { useTasks } from "@/lib/queries";
 import { tonePanel } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { dismissInstall, install, installOffer, subscribeInstallOffer } from "@/web/install";
@@ -9,8 +10,10 @@ import { dismissInstall, install, installOffer, subscribeInstallOffer } from "@/
 export function InstallBanner() {
   const { app: { install: copy } } = useMessages();
   const offer = useSyncExternalStore(subscribeInstallOffer, installOffer);
+  const { data: tasks } = useTasks();
   const [installing, setInstalling] = useState(false);
-  if (offer === "none") {
+  // Wait for the first task so the offer does not crowd an empty first screen.
+  if (offer === "none" || !tasks?.length) {
     return null;
   }
 
