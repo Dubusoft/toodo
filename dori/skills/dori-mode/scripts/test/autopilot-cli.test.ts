@@ -392,6 +392,20 @@ test("rearm on the owner's word lets a settled task reserve attempt n+1; refused
   expect(await h.run("rearm", "12", "--tasks", "1")).toMatchObject({ code: 2 });
 });
 
+test("rearm warns on err when Toodo does not show the task planned; a waiting, missing or unreadable task is told apart", async () => {
+  const setup = harness([task(12), task(13), task(14), task(15)]);
+  for (const id of ["12", "13", "14", "15"]) { await setup.run("launch", id); await setup.run("launch", id, "--failed"); }
+  const rearmed = (id: number) => [`AUTOPILOT_REARMED #${id} through=1 next=ap-${id}-2`];
+  const notPlanned = "Toodo does not show the task planned, so it will not launch; pause it in Toodo (pause_task) to let attempt 2 run";
+  const wait = { until: T0 + 3_600_000, status: "in_progress" };
+  const h = harness([task(12, { status: "in_progress" }), task(13, { status: "in_progress", wait }), task(15)]);
+  expect(await h.run("rearm", "12")).toEqual({ code: 0, out: rearmed(12), err: [`AUTOPILOT_REARM_NOT_PLANNED #12 status=in_progress: ${notPlanned}`] });
+  expect(await h.run("rearm", "13")).toEqual({ code: 0, out: rearmed(13), err: [] });
+  expect(await h.run("rearm", "14")).toEqual({ code: 0, out: rearmed(14), err: ["AUTOPILOT_REARM_NOT_PLANNED #14 task-missing"] });
+  expect(await h.run("rearm", "15")).toEqual({ code: 0, out: rearmed(15), err: [] });
+  expect(await harness("unreadable").run("rearm", "12")).toEqual({ code: 0, out: [`AUTOPILOT_REARMED #12 through=1 next=ap-12-2 (already)`], err: ["AUTOPILOT_REARM_UNCHECKED #12 toodo-server list_tasks answered HTTP 401"] });
+});
+
 test("another task's pending reservation takes a host slot; launch order and a held host refuse too", async () => {
   const tasks = [task(12), task(13), task(14, { autopilot: false })];
   // 12 comes first in launch order, so with one slot 13 waits.
