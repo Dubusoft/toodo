@@ -48,6 +48,7 @@ export const details: Partial<Messages["details"]> = {
     dueDate: "마감일",
     pastDue: "마감일 초과",
     unplaced: "타임라인에 표시되지 않음",
+    addFailed: (source: string, target: string, error: string) => `#${source} → #${target} 의존성을 추가할 수 없습니다: ${error}`,
     removeFailed: (source: string, target: string, error: string) => `#${source} → #${target} 의존성을 제거할 수 없습니다: ${error}`,
     edgeLabel: (source: number, target: number) => `#${source}에서 #${target}(으)로 이어지는 연결선`,
     nodeRole: "노드",

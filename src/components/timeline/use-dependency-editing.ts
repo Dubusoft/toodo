@@ -2,14 +2,19 @@ import { useMessages } from "@/lib/i18n";
 import { useState } from "react";
 import type { Connection, EdgeChange } from "@xyflow/react";
 import type { Task, TaskId } from "@/lib/bindings";
+import { errorMessage } from "@/lib/error-messages";
 import { useAddDependency, useRemoveDependency } from "@/lib/queries";
 import { dependencyEditableStatuses, edgeId, type DependencyEdge } from "@/lib/task-graph";
 
 export type Dependency = { id: TaskId; dependsOn: TaskId };
 
-type DependencyError =
-  | { readonly kind: "command"; readonly message: string }
-  | { readonly kind: "removal"; readonly source: string; readonly target: string; readonly message: string };
+/** A failed change to the dependency from `source` to `target`, with the error that failed it. */
+type DependencyError = {
+  readonly kind: "addition" | "removal";
+  readonly source: string;
+  readonly target: string;
+  readonly error: Error;
+};
 
 /**
  * Dependencies drawn and removed on the timeline: the lines selected for removal, the lines
@@ -28,7 +33,11 @@ export function useDependencyEditing(tasks: Task[], dependencies: DependencyEdge
   const [errors, setErrors] = useState<DependencyError[]>([]);
   const editable = (target: TaskId) =>
     dependencyEditableStatuses.includes(tasks.find((task) => task.id === target)?.status ?? "done");
-  const failed = (error: Error) => setErrors((current) => [...current, { kind: "command", message: error.message }]);
+  const additionFailed = (edge: Dependency) => (error: Error) =>
+    setErrors((current) => [
+      ...current,
+      { kind: "addition", source: String(edge.dependsOn), target: String(edge.id), error },
+    ]);
 
   function connect({ source, target }: Connection) {
     const edge = { id: Number(target), dependsOn: Number(source) };
@@ -44,7 +53,7 @@ export function useDependencyEditing(tasks: Task[], dependencies: DependencyEdge
             : [...queue, edge],
         );
       }
-    }, failed);
+    }, additionFailed(edge));
   }
 
   function dropConfirmation(edge: Dependency) {
@@ -55,7 +64,7 @@ export function useDependencyEditing(tasks: Task[], dependencies: DependencyEdge
     setErrors([]);
     addDependency
       .mutateAsync({ ...edge, confirmPause: true })
-      .catch(failed)
+      .catch(additionFailed(edge))
       .finally(() => dropConfirmation(edge));
   }
 
@@ -76,9 +85,7 @@ export function useDependencyEditing(tasks: Task[], dependencies: DependencyEdge
     setErrors(
       results.flatMap((result, index) =>
         result.status === "rejected"
-          ? [
-              { kind: "removal", ...removed[index], message: (result.reason as Error).message },
-            ]
+          ? [{ kind: "removal", ...removed[index], error: result.reason as Error }]
           : [],
       ),
     );
@@ -106,11 +113,11 @@ export function useDependencyEditing(tasks: Task[], dependencies: DependencyEdge
     /** The selected lines that can be removed. */
     removable: dependencies.filter((edge) => selectedEdgeIds.has(edge.id) && editable(edge.target)),
     changing: addDependency.isPending || removeDependency.isPending,
-    errors: errors.map((error) => {
-      switch (error.kind) {
-        case "command": return error.message;
-        case "removal": return m.details.graph.removeFailed(error.source, error.target, error.message);
-      }
+    errors: errors.map(({ kind, source, target, error }) => {
+      const message = errorMessage(error, m);
+      return kind === "addition"
+        ? m.details.graph.addFailed(source, target, message)
+        : m.details.graph.removeFailed(source, target, message);
     }),
     connect,
     removeEdges,
