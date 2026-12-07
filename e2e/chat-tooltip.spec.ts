@@ -30,6 +30,13 @@ async function startTasks(server: ScratchServer, named: readonly string[]) {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
+test.beforeEach(async ({ app }) => {
+  // The scratch server has no Dori config; make the chat available on each test's reload.
+  await app.route("**/api/dori/config", (route) =>
+    route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
+  );
+});
+
 test("shows a cut chat list title at the cursor like a native tooltip, and the item below stays in reach", async ({
   app,
   server,
