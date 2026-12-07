@@ -45,7 +45,7 @@ describe("DevicesPanel", () => {
     expect(list.closest("details")).toBeNull();
     expect(within(list).getByRole("listitem", { name: "Device Laptop" })).toHaveTextContent("This device");
     expect(within(list).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Last seen");
-    expect(screen.getByText("2 signed in")).toBeInTheDocument();
+    expect(screen.getByText("2 devices")).toBeInTheDocument();
 
     const signedOut = screen.getByRole("list", { name: "Signed-out devices" });
     const group = signedOut.closest("details");
@@ -74,7 +74,7 @@ describe("DevicesPanel", () => {
     await waitFor(() => expect(screen.getByText("Signed out (2)")).toBeInTheDocument());
     const signedOut = screen.getByRole("list", { name: "Signed-out devices" });
     expect(within(signedOut).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Revoked");
-    expect(screen.getByText("1 signed in")).toBeInTheDocument();
+    expect(screen.getByText("1 device")).toBeInTheDocument();
     expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(1);
   });
 
@@ -95,7 +95,26 @@ describe("DevicesPanel", () => {
     vi.mocked(listDevices).mockResolvedValue([tablet]);
     renderPanel();
 
-    expect(await screen.findByText("0 signed in")).toBeInTheDocument();
+    expect(await screen.findByText("0 devices")).toBeInTheDocument();
+  });
+
+  it("counts same-label sign-ins as one device and folds earlier ones under the newest", async () => {
+    const older: Device = { ...phone, id: 5, createdAt: 1_791_000_000, lastSeenAt: 1_791_100_000 };
+    const oldest: Device = { ...phone, id: 6, createdAt: 1_790_000_000, lastSeenAt: 1_791_200_000 };
+    vi.mocked(listDevices).mockResolvedValue([older, laptop, phone, oldest]);
+    renderPanel();
+
+    const list = await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(screen.getByText("2 devices")).toBeInTheDocument();
+    expect(Array.from(list.children).map((row) => row.getAttribute("aria-label"))).toEqual(["Device Phone", "Device Laptop"]);
+
+    const earlier = within(list).getByRole("list", { name: "Earlier sign-ins of Phone" });
+    const group = earlier.closest("details");
+    expect(group).not.toHaveAttribute("open");
+    expect(group).toContainElement(screen.getByText("2 earlier sign-ins"));
+    expect(group?.closest("li")).toHaveAttribute("aria-label", "Device Phone");
+    expect(Array.from(earlier.children).map((row) => row.getAttribute("data-revoked"))).toEqual(["false", "false"]);
+    expect(within(earlier).getAllByRole("button", { name: "Revoke Phone", hidden: true })).toHaveLength(2);
   });
 
   it("shows no signed-out group while every device is signed in", async () => {

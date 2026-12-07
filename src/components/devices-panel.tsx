@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/button";
@@ -7,7 +7,7 @@ import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
 import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
 
-function DeviceRow({ device, canRevoke }: { device: Device; canRevoke: boolean }) {
+function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke: boolean; children?: ReactNode }) {
   const { locale, m } = useI18n();
   const t = m.settings.devicesPanel;
   const time = (at: number, label: (relative: string) => string) => (
@@ -88,6 +88,7 @@ function DeviceRow({ device, canRevoke }: { device: Device; canRevoke: boolean }
           {revoke.error.message}
         </p>
       )}
+      {children}
     </li>
   );
 }
@@ -97,8 +98,29 @@ function isSignedIn(device: Device, now: number): boolean {
   return device.revokedAt === null && (device.expiresAt === null || device.expiresAt > now);
 }
 
+/** A signed-in device (the primary) and the older sign-ins that share its label. */
+type DeviceGroup = { primary: Device; earlier: Device[] };
+
 /**
- * How many listed devices have working tokens, shown next to the Devices settings once known.
+ * Groups the signed-in devices by exact label. A group's primary is its current device, else its newest sign-in by
+ * `createdAt`; the others are its earlier sign-ins, newest `lastSeenAt` first. Groups keep the order of their primaries.
+ */
+function groupSignedIn(devices: Device[], now: number): DeviceGroup[] {
+  const byLabel = new Map<string, Device[]>();
+  for (const device of devices) {
+    if (!isSignedIn(device, now)) continue;
+    byLabel.set(device.label, [...(byLabel.get(device.label) ?? []), device]);
+  }
+  return [...byLabel.values()].map((members) => {
+    const primary = members.find((device) => device.current) ?? members.reduce((a, b) => (b.createdAt > a.createdAt ? b : a));
+    const earlier = members.filter((device) => device !== primary).sort((a, b) => b.lastSeenAt - a.lastSeenAt);
+    return { primary, earlier };
+  });
+}
+
+/**
+ * How many devices are signed in, shown next to the Devices settings once known. Sign-ins that share a label count as
+ * one device.
  */
 export function DevicesStatus() {
   const m = useMessages();
@@ -106,14 +128,14 @@ export function DevicesStatus() {
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
   if (!devices.data) return null;
   const now = Date.now() / 1000;
-  const signedIn = devices.data.filter((device) => isSignedIn(device, now));
-  return <>{t.signedIn(signedIn.length)}</>;
+  return <>{t.signedIn(groupSignedIn(devices.data, now).length)}</>;
 }
 
 /**
- * Settings > Devices: a one-line intro, then the devices signed in to this server (this one badged) with those revoked
- * or expired folded away below them. Closed "For server admins" help follows, saying how a browser signs in and whether
- * the server password does; the latter is asked of the server only while shown (`active`).
+ * Settings > Devices: a one-line intro, then the devices signed in to this server (this one badged), one row per device
+ * name, with that name's older sign-ins folded away under it; devices revoked or expired are folded away below them.
+ * Closed "For server admins" help follows, saying how a browser signs in and whether the server password does; the
+ * latter is asked of the server only while shown (`active`).
  */
 export function DevicesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
@@ -122,9 +144,20 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   const current = devices.data?.find((device) => device.current);
   const password = useQuery({ queryKey: signInPasswordKey, queryFn: passwordSignInState, enabled: active });
   const now = Date.now() / 1000;
-  const signedIn = devices.data?.filter((device) => isSignedIn(device, now)) ?? [];
+  const signedIn = groupSignedIn(devices.data ?? [], now);
   const signedOut = devices.data?.filter((device) => !isSignedIn(device, now)) ?? [];
-  const row = (device: Device) => <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} />;
+  const row = (device: Device, earlier: Device[] = []) => (
+    <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"}>
+      {earlier.length > 0 && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t.earlier(earlier.length)}</summary>
+          <ul aria-label={t.earlierList(device.label)} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
+            {earlier.map((other) => row(other))}
+          </ul>
+        </details>
+      )}
+    </DeviceRow>
+  );
 
   return (
     <section aria-label={m.settings.sections.devices} className="flex flex-col gap-2 text-sm break-words-keep">
@@ -145,14 +178,14 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
       {devices.data?.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
       {signedIn.length > 0 && (
         <ul aria-label={t.list} className="flex flex-col gap-2">
-          {signedIn.map(row)}
+          {signedIn.map(({ primary, earlier }) => row(primary, earlier))}
         </ul>
       )}
       {signedOut.length > 0 && (
         <details>
           <summary className="cursor-pointer text-muted-foreground">{t.signedOut(signedOut.length)}</summary>
           <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
-            {signedOut.map(row)}
+            {signedOut.map((device) => row(device))}
           </ul>
         </details>
       )}
