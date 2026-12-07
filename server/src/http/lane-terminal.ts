@@ -6,7 +6,9 @@
 // any open lane's hc terminal instead (autopilot or manual): its ticket opens the same stream, which then carries the
 // lane terminal's `size` too, and its actions only credit or close; it never types, resizes, or blocks the writer. The
 // core runs no lane and no terminal itself: the host hands each request to the supervisor Worker (`LaneBridge`), which
-// checks the lane is a web-manual one before a writer attaches, and that it has an hc pane before a watcher does.
+// checks the lane is a web-manual one before a writer attaches, and that it has an hc pane before a watcher does. A
+// lane whose runner has no hc machine mapping (a Windows runner) is watched through its runner's screen reads,
+// repainted about once a second; it gets no writer.
 //
 // Only the owner writes: the shared web token from this machine, or an active full device from any connection
 // (relayed included); read-only devices are refused on every writer route, the stream

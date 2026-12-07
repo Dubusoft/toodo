@@ -6,6 +6,7 @@ import {
 } from "../../../../../src/lib/api.ts";
 import { runnerOf, type LaneOps, webTerminalGone } from "./lane-ops.ts";
 import { statusOf, type Lane, type Registry } from "./registry.ts";
+import { watchRunnerScreen } from "./runner-screen-watch.ts";
 import type { WebTerminalAttestation } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { HC_INITIAL_CREDIT, type HcAttachment, type HcObserver, type HcTerminalConnection } from "./runtime/hc-terminal.ts";
@@ -18,6 +19,8 @@ export type WebTerminalDeps = {
   readonly post: (output: LaneTerminalOutput) => void;
   readonly laneEnded: (laneKey: string, task: number) => Promise<boolean>;
   readonly now: () => number;
+  // How often a watch of a runner without an hc machine mapping reads its screen.
+  readonly screenPollMs?: number;
 };
 
 type Mode = "writer" | "watch";
@@ -161,7 +164,9 @@ export class WebTerminals {
     const lane = await this.eligible(request.laneKey, mode);
     if (!lane) return refuse("not-eligible", mode === "watch" ? "The lane has no open hc terminal" : "The lane is not open for manual control");
     const machine = this.machine(lane);
-    if (runnerOf(lane) !== LOCAL_RUNNER && (!machine || !/^[\w.-]+$/.test(machine) || machine === "." || machine === ".."))
+    // hc cannot reach such a runner (a Windows one): it is watched through its runner's screen reads instead.
+    const polled = mode === "watch" && runnerOf(lane) !== LOCAL_RUNNER && machine === undefined;
+    if (runnerOf(lane) !== LOCAL_RUNNER && !polled && (!machine || !/^[\w.-]+$/.test(machine) || machine === "." || machine === ".."))
       return unavailable();
     if (this.closed) return unavailable();
     if (mode === "writer" && this.byLane.has(lane.key)) return refuse("busy", "The lane already has a terminal writer");
@@ -189,24 +194,32 @@ export class WebTerminals {
     }
     lease.pending = setTimeout(() => this.end(lease, "lost"), ATTACH_TIMEOUT_MS);
     try {
-      const attested = request.op === "attach" ? await this.deps.ops.webTerminal(lane) : undefined;
-      if (request.op === "attach" && attested?.gen !== request.gen) return stale();
-      if (!this.opening(lease)) return unavailable();
-      const { connection, target } = await this.connectVerified(route, attested);
+      const size = { cols: request.cols, rows: request.rows };
+      let terminal: Terminal;
+      if (polled) {
+        terminal = { mode: "watch", channel: await watchRunnerScreen(this.deps.ops, lane, size, this.deps.screenPollMs) };
+      } else {
+        const attested = request.op === "attach" ? await this.deps.ops.webTerminal(lane) : undefined;
+        if (request.op === "attach" && attested?.gen !== request.gen) return stale();
+        if (!this.opening(lease)) return unavailable();
+        const { connection, target } = await this.connectVerified(route, attested);
+        if (!this.opening(lease)) {
+          connection.close();
+          return unavailable();
+        }
+        lease.hc = connection;
+        connection.onEnd(() => { void this.channelEnded(lease); });
+        if (!this.opening(lease)) return unavailable();
+        const history = LANE_TERMINAL_SCROLLBACK_LINES;
+        terminal = attested
+          ? { mode: "writer", attested, channel: await connection.attach(target, size, { history }) }
+          : { mode: "watch", channel: await connection.attach(target, size, { history, observe: true }) };
+      }
+      const { channel } = terminal;
       if (!this.opening(lease)) {
-        connection.close();
+        channel.detach();
         return unavailable();
       }
-      lease.hc = connection;
-      connection.onEnd(() => { void this.channelEnded(lease); });
-      if (!this.opening(lease)) return unavailable();
-      const size = { cols: request.cols, rows: request.rows };
-      const history = LANE_TERMINAL_SCROLLBACK_LINES;
-      const terminal: Terminal = attested
-        ? { mode: "writer", attested, channel: await connection.attach(target, size, { history }) }
-        : { mode: "watch", channel: await connection.attach(target, size, { history, observe: true }) };
-      const { channel } = terminal;
-      if (!this.opening(lease)) return unavailable();
       if (!await this.current(route) || !this.opening(lease)) {
         channel.detach();
         return stale();
