@@ -54,8 +54,10 @@ const task = (id: number, title: string) => ({ id, workspaceId: 1, title }) as T
 function show(laneKey: string | null, state: { snapshot: SupervisorStatusSnapshot | null; error?: string } = { snapshot: snapshot(lanes) }) {
   vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: state.snapshot, error: state.error ?? null });
   const onSelectLane = vi.fn();
-  const { rerender } = render(<WorkScreen laneKey={laneKey} onSelectLane={onSelectLane} />);
-  return { onSelectLane, showLane: (key: string | null) => rerender(<WorkScreen laneKey={key} onSelectLane={onSelectLane} />) };
+  const onShowAgents = vi.fn();
+  const page = (key: string | null) => <WorkScreen laneKey={key} onSelectLane={onSelectLane} onShowAgents={onShowAgents} />;
+  const { rerender } = render(page(laneKey));
+  return { onSelectLane, onShowAgents, showLane: (key: string | null) => rerender(page(key)) };
 }
 
 beforeEach(() => {
@@ -149,16 +151,19 @@ describe("WorkScreen", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
   });
 
-  it("leads to Dori's setup while Dori is not set up", () => {
-    vi.mocked(useDoriConnected).mockReturnValue(false);
-    vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: null, error: null });
-    const onSetUpDori = vi.fn();
-    render(<WorkScreen laneKey={null} onSelectLane={vi.fn()} onSetUpDori={onSetUpDori} />);
+  it("goes back to the agents list from beside the lane tabs", () => {
+    const { onShowAgents, onSelectLane } = show(null);
+    expect(screen.getByRole("region", { name: t.title })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: en.app.agents.title }));
+    expect(onShowAgents).toHaveBeenCalled();
+    expect(onSelectLane).not.toHaveBeenCalled();
+  });
 
-    expect(screen.getByText(en.app.agents.setUpTitle)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Set up Dori" }));
-    expect(onSetUpDori).toHaveBeenCalled();
-    expect(screen.queryByText(en.settings.supervisorPanel.waiting)).not.toBeInTheDocument();
+  it("goes back to the agents list while no lane is working", () => {
+    const { onShowAgents } = show(null, { snapshot: snapshot([]) });
+    expect(screen.getByRole("heading", { level: 2, name: t.title })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: en.app.agents.title }));
+    expect(onShowAgents).toHaveBeenCalled();
   });
 
   it("says when no lane is working", () => {

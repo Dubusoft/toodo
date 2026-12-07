@@ -5,7 +5,6 @@ export const app = {
   openMenu: "Open menu",
   review: "Review",
   allWorkspaces: "All workspaces",
-  agentStatus: "Agent status",
   loadingReview: "Loading review...",
   add: "Add",
   back: "Back",
@@ -61,7 +60,7 @@ export const app = {
     list: "Show the task list of all workspaces",
     plan: "Show the quarter and year plan of all workspaces",
     review: "Show the review",
-    work: "Show the terminals of the working lanes",
+    agents: "Show agents",
     newTask: "New task in this workspace",
     settings: "Open settings",
     shortcuts: "Show keyboard shortcuts",
@@ -110,7 +109,9 @@ export const app = {
     empty: "Nothing to preview",
     hint: "Markdown supported",
   },
+  /** The Agents page, shown while Dori is connected: who is working on what, with the live screens a step away. */
   agents: {
+    title: "Agents",
     checking: "Checking agents...",
     streamFailed: (error: string) => `Could not read what the agents are doing: ${error}`,
     list: "Agents at work",
@@ -123,15 +124,12 @@ export const app = {
     giveWork: "Give Dori work in chat",
     viewTimeline: "View timeline",
     recentlyFinished: "Recently finished",
-    setUpTitle: "Dori is not set up yet",
-    setUpHint: "Agents work for Dori. Finish setting it up to see who is working on what.",
-    setUp: "Set up Dori",
     /** The phone header's button that opens the chat threads waiting on an answer. */
     needsAnswerButton: (count: number) => `Needs answer: ${count} ${count === 1 ? "thread" : "threads"}`,
   },
-  /** The Work page: the live terminal of each working lane in a tab of its own, beside the lane's task. */
+  /** The Agents page's live screens: the live terminal of each working lane in a tab of its own, beside the lane's task. */
   work: {
-    title: "Work",
+    title: "Live screens",
     lanes: "Working lanes",
     hideDetails: "Hide task details",
     showDetails: "Show task details",
