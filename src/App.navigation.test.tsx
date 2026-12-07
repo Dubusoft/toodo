@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchDoriConfig } from "@/web/dori-config";
+import { ApiFailure } from "@/web/session";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 import {
   chooseOption,
@@ -32,7 +33,8 @@ function connectDori() {
 describe("App: search, command palette, and navigation", () => {
   setUpApp();
   beforeEach(() => {
-    vi.mocked(fetchDoriConfig).mockRejectedValue(new Error("Not Found"));
+    // By default the server runs without Dori: it answers /api/dori/config with 404.
+    vi.mocked(fetchDoriConfig).mockRejectedValue(new ApiFailure(404, "404 Not Found", null));
     vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: null, error: null });
   });
 
@@ -297,7 +299,9 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
     renderApp();
-    expect(await screen.findByRole("button", { name: "Connect Dori" })).toBeInTheDocument();
+    await screen.findByRole("button", { name: "Review" });
+    // The chat's button leaves once the server answers that it runs without Dori.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
 
     const nav = screen.getByRole("button", { name: "Review" }).parentElement!;
     expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Review", "All workspaces"]);
@@ -454,12 +458,10 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("button", { name: "Needs answer: 2 threads" })).toBeInTheDocument();
   });
 
-  it("opens the phone menu as a modal drawer, with nothing floating over it, and returns focus when it closes", async () => {
+  it("opens the phone menu as a modal drawer and returns focus when it closes", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
     await renderWorkspace();
-    // Without Dori on the server, its setup button floats in the corner the drawer's scrim covers.
-    expect(await screen.findByRole("button", { name: "Connect Dori" })).toBeInTheDocument();
 
     const open = screen.getByRole("button", { name: "Open menu" });
     fireEvent.click(open);
@@ -467,13 +469,11 @@ describe("App: search, command palette, and navigation", () => {
     expect(menu).toHaveAttribute("aria-modal", "true");
     expect(within(menu).getByRole("button", { name: "Close menu" })).toHaveFocus();
     expect(open.closest("[inert]")).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Connect Dori" })).not.toBeInTheDocument();
 
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Menu" })).not.toBeInTheDocument();
     expect(open.closest("[inert]")).toBeNull();
     expect(open).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Connect Dori" })).toBeInTheDocument();
   });
 
   it("opens the task a clicked notification asks for and keeps it in the address", async () => {

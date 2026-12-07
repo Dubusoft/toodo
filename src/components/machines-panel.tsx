@@ -28,9 +28,9 @@ const JOB_VARIANTS = { running: toneBadges.info, succeeded: toneBadges.success, 
 
 /** Where git and gh are downloaded on an OS whose install command the hints do not name, and gh's Linux install steps. */
 const GIT_DOWNLOADS = "https://git-scm.com/downloads";
-const GH_SITE = "https://cli.github.com";
+export const GH_SITE = "https://cli.github.com";
 const GH_LINUX_INSTALL = "https://github.com/cli/cli/blob/trunk/docs/install_linux.md";
-const GH_LOGIN = "gh auth login";
+export const GH_LOGIN = "gh auth login";
 
 const machineName = (row: MachineRow, t: Texts) => row.name ?? (row.label === HOST_MACHINE ? t.host : row.label);
 /** The machine inside a sentence: "this server" or the runner's label. */
@@ -51,7 +51,7 @@ function ToolVersions({ row, t }: { row: MachineRow; t: Texts }) {
 }
 
 /** A web page inside a sentence, opened in a new tab; it reads as its address unless `label` names it. */
-function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { href: string; label?: string }) {
+export function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { href: string; label?: string }) {
   return <a href={href} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2">{label}</a>;
 }
 
@@ -418,51 +418,37 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
  * Settings > Machines & accounts: the server host and every runner Dori knows, with their state
  * and hc's and omo's versions, the provider accounts omo signs in there, and the jobs that
  * install or update hc and omo or sign those accounts in on the host or a runner, their logs
- * streamed while they run. On a server whose Dori setup has not finished it is the Set up Dori
- * entry (`setup`). It asks the server only while shown (`active`).
+ * streamed while they run. It asks the server only while shown (`active`).
  */
-export function MachinesPanel({ setup = false, active = false }: { setup?: boolean; active?: boolean }) {
+export function MachinesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
   const t = m.settings.machines;
-  const machines = useMachines(active && !setup);
-  const jobs = useMachineJobs(active && !setup, machines.data?.jobs ?? []);
+  const machines = useMachines(active);
+  const jobs = useMachineJobs(active, machines.data?.jobs ?? []);
   const rows = machines.data?.machines ?? [];
   return (
-    <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
-      <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
-      {!setup && (
-        <>
-          {machines.isPending && <p role="status" className="text-muted-foreground">{t.loading}</p>}
-          {machines.error && (
-            <div role="alert" className="flex flex-col items-start gap-2 text-destructive">
-              <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
-              <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void machines.refetch()} />
-            </div>
-          )}
-          {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
-          {rows.length > 0 && (
-            <ul aria-label={t.list} className="flex flex-col gap-3">
-              {rows.map((row) => <MachineCard key={row.label} row={row} jobs={jobs} t={t} />)}
-            </ul>
-          )}
-          {jobs.length > 0 && (
-            <div className="flex flex-col gap-2">
-              <h4 className="font-medium">{t.jobs}</h4>
-              <ul aria-label={t.jobs} className="flex flex-col gap-3">
-                {jobs.map((job) => <JobCard key={job.id} job={job} t={t} />)}
-              </ul>
-            </div>
-          )}
-        </>
+    <section aria-label={m.settings.sections.machines} className="flex flex-col gap-4 text-sm break-words-keep">
+      <p className="text-muted-foreground">{t.intro}</p>
+      {machines.isPending && <p role="status" className="text-muted-foreground">{t.loading}</p>}
+      {machines.error && (
+        <div role="alert" className="flex flex-col items-start gap-2 text-destructive">
+          <p className="break-words text-destructive">{m.app.machines.loadFailed(machines.error.message)}</p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void machines.refetch()} />
+        </div>
       )}
-      {setup && (
-        <details open>
-          <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
-          <p className="pt-2">{fill(t.how, { init: <code className="whitespace-nowrap">toodo init</code>, setup: <code className="whitespace-nowrap">dori setup</code>, runner: <code className="whitespace-nowrap">dori runner setup</code> })}</p>
-          <p className="pt-2">
-            {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code className="whitespace-nowrap">{GH_LOGIN}</code>, doctor: <code className="whitespace-nowrap">dori doctor</code> })}
-          </p>
-        </details>
+      {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
+      {rows.length > 0 && (
+        <ul aria-label={t.list} className="flex flex-col gap-3">
+          {rows.map((row) => <MachineCard key={row.label} row={row} jobs={jobs} t={t} />)}
+        </ul>
+      )}
+      {jobs.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h4 className="font-medium">{t.jobs}</h4>
+          <ul aria-label={t.jobs} className="flex flex-col gap-3">
+            {jobs.map((job) => <JobCard key={job.id} job={job} t={t} />)}
+          </ul>
+        </div>
       )}
     </section>
   );

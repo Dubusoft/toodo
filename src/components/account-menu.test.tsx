@@ -16,14 +16,12 @@ const relay = vi.hoisted(() => ({ host: null as string | null, kind: "web" as st
 
 vi.mock("@/platform", async (actual) => {
   const real = await actual<typeof import("@/platform")>();
+  // The real platform is a lazy Proxy, so spreading it would copy none of its members.
   return {
     ...real,
-    platform: {
-      ...real.platform,
-      get kind() {
-        return relay.kind;
-      },
-    },
+    platform: new Proxy(real.platform, {
+      get: (target, key) => (key === "kind" ? relay.kind : Reflect.get(target, key)),
+    }),
   };
 });
 

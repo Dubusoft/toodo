@@ -19,6 +19,15 @@ import {
   toodo,
 } from "@/test/app";
 
+// The server runs without Dori: it answers /api/dori/config with 404.
+vi.mock("@/web/dori-config", async (original) => {
+  const { ApiFailure } = await import("@/web/session");
+  return {
+    ...(await original<typeof import("@/web/dori-config")>()),
+    fetchDoriConfig: () => Promise.reject(new ApiFailure(404, "404 Not Found", null)),
+  };
+});
+
 describe("App: workspaces and settings", () => {
   setUpApp();
 
@@ -356,20 +365,16 @@ describe("App: workspaces and settings", () => {
     expect(within(dialog).getByRole("tab", { name: /^Backup & restore.*Backup failed/ })).toBeInTheDocument();
   });
 
-  it("opens how to finish setting Dori up from the chat's button on a server without Dori", async () => {
+  it("opens how to turn Dori on from Add machine on a server without Dori", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
+    // The chat's button leaves once the server answers that it runs without Dori.
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
 
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Dori" }));
-    expect(screen.queryByRole("dialog", { name: "Chat" })).not.toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Connect Dori" })).getByRole("button", { name: "Open Settings" }));
-    expect(await screen.findByRole("tab", { name: "Set up Dori", selected: true })).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: "Escape" });
-
-    // Dori comes with every install, so the guide cannot be dismissed: it stays until Dori is set up.
-    fireEvent.click(await screen.findByRole("button", { name: "Connect Dori" }));
-    expect(within(screen.getByRole("dialog", { name: "Connect Dori" })).queryByRole("button", { name: "Don't show again" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add machine" }));
+    expect(await screen.findByRole("tab", { name: "Advanced", selected: true })).toBeInTheDocument();
+    expect(screen.getByText("Turn on Dori").closest("details")).not.toHaveAttribute("open");
+    expect(screen.queryByRole("tab", { name: "Set up Dori" })).not.toBeInTheDocument();
   });
 
   it("keeps the chat open while the settings are open, and Escape in them closes only them", async () => {

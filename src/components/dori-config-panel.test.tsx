@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DoriConfigPanel } from "@/components/dori-config-panel";
+import { DoriConfigPanel, useDoriConnected } from "@/components/dori-config-panel";
 import type { DoriConfigEntry, DoriConfigView } from "@/lib/dori-config";
+import { doriConfigKey } from "@/lib/queries/keys";
 import { fetchDoriConfig, fetchDoriModels, saveDoriConfig } from "@/web/dori-config";
+import { ApiFailure } from "@/web/session";
 
 vi.mock("@/web/dori-config", () => ({ fetchDoriConfig: vi.fn(), fetchDoriModels: vi.fn(), saveDoriConfig: vi.fn() }));
 vi.mock("@/lib/bindings", () => ({ commands: { getAppLanguage: vi.fn(), setAppLanguage: vi.fn() } }));
@@ -224,5 +226,48 @@ describe("DoriConfigPanel", () => {
     }
     expect(within(hostOnly).getByRole("listitem", { name: "Secret commands" })).toHaveTextContent("Hidden");
     expect(screen.getByRole("listitem", { name: "Pull request review" })).toHaveTextContent("Restart to apply");
+  });
+});
+
+describe("useDoriConnected", () => {
+  function renderConnected() {
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useDoriConnected(), {
+      wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    });
+    const failures = () => queryClient.getQueryState(doriConfigKey)?.fetchFailureCount ?? 0;
+    return { result, failures };
+  }
+
+  it("is true once the host has a Dori config file and false while it has none", async () => {
+    fetched.mockResolvedValue(view());
+    const present = renderConnected().result;
+    expect(present.current).toBeNull();
+    await waitFor(() => expect(present.current).toBe(true));
+
+    fetched.mockResolvedValue({ ...view(), present: false });
+    const missing = renderConnected().result;
+    await waitFor(() => expect(missing.current).toBe(false));
+  });
+
+  it("is false, without asking again, when the server answers that it runs without Dori", async () => {
+    fetched.mockRejectedValue(new ApiFailure(404, "404 Not Found", null));
+    const { result } = renderConnected();
+
+    await waitFor(() => expect(result.current).toBe(false));
+    expect(fetched).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a network failure", new TypeError("Failed to fetch")],
+    ["a server error", new ApiFailure(503, "Service Unavailable", null)],
+  ])("stays unknown after %s and asks again", async (_name, error) => {
+    fetched.mockRejectedValue(error);
+    const { result, failures } = renderConnected();
+
+    await waitFor(() => expect(failures()).toBe(1));
+    expect(result.current).toBeNull();
+    fetched.mockResolvedValue(view());
+    await waitFor(() => expect(result.current).toBe(true), { timeout: 3000 });
   });
 });

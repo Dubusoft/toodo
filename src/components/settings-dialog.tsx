@@ -33,7 +33,6 @@ export type SettingsSection =
   | "devices"
   | "account"
   | "connections"
-  | "dori-setup"
   | "dori"
   | "machines"
   | "secrets"
@@ -58,7 +57,6 @@ const SECTIONS = {
   devices: { id: "devices", icon: <MonitorSmartphone />, status: <DevicesStatus /> },
   account: { id: "account", icon: <UserRound /> },
   connections: { id: "connections", icon: <Plug /> },
-  doriSetup: { id: "dori-setup", icon: <Activity /> },
   dori: { id: "dori", icon: <Activity /> },
   machines: { id: "machines", icon: <Server /> },
   secrets: { id: "secrets", icon: <KeyRound /> },
@@ -71,8 +69,8 @@ const SECTIONS = {
 
 /**
  * The sections in three groups, most used first: My settings, with About last; Data; and Advanced,
- * which holds the connections, Dori's sections only once the server has Dori (a Set up Dori entry
- * in their place once it is known not to), the global guidelines, and Advanced. Account, with
+ * which holds the connections, Dori's sections only once the server has Dori (Advanced says how to
+ * turn it on once it is known not to), the global guidelines, and Advanced. Account, with
  * deleting the toodo.dev account, only in the app built for the relay, which signs in with that account.
  */
 function groupsFor(doriConnected: boolean | null, relayed: boolean): Group[] {
@@ -86,7 +84,6 @@ function groupsFor(doriConnected: boolean | null, relayed: boolean): Group[] {
       id: "advanced",
       sections: [
         SECTIONS.connections,
-        ...(doriConnected === false ? [SECTIONS.doriSetup] : []),
         ...(doriConnected ? [SECTIONS.dori, SECTIONS.machines, SECTIONS.secrets] : []),
         SECTIONS.guidelines,
         SECTIONS.advanced,
@@ -398,8 +395,6 @@ export function SettingsDialog({
                     <AccountSettings />
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
-                  ) : item.id === "dori-setup" ? (
-                    <MachinesPanel setup active={open && shown === "dori-setup"} />
                   ) : item.id === "dori" ? (
                     <DoriPanel active={open && shown === "dori"} />
                   ) : item.id === "machines" ? (

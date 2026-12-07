@@ -430,7 +430,7 @@ export default function App() {
                 selectedId={selectedId === null ? null : (selected?.id ?? null)}
                 onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
                 onShowLane={showLane}
-                onSetUpDori={doriConnected === false ? () => openSettings("dori-setup") : undefined}
+                onSetUpDori={doriConnected === false ? () => openSettings("advanced") : undefined}
               />
             </ErrorBoundary>
           </div>

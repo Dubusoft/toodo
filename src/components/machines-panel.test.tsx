@@ -60,13 +60,13 @@ function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = []
   return posted;
 }
 
-function renderPanel({ setup = false } = {}) {
+function renderPanel() {
   localStorage.setItem("toodo-locale", "en");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <MachinesPanel setup={setup} active />
+        <MachinesPanel active />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -129,7 +129,7 @@ describe("MachinesPanel", () => {
     const posted = serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts }]);
     renderPanel();
 
-    const signedIn = await screen.findByRole("list", { name: "Provider accounts on This server" });
+    const signedIn = await screen.findByRole("list", { name: "AI provider sign-ins on This server" });
     const claudeRow = within(signedIn).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
     expect(within(claudeRow).getByText("Signed in (2 accounts)")).toBeInTheDocument();
     expect(within(claudeRow).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
@@ -233,13 +233,5 @@ describe("MachinesPanel", () => {
     const pc = screen.getByRole("listitem", { name: "Machine pc" });
     expect(within(pc).getByRole("link", { name: "git-scm.com/downloads" })).toHaveAttribute("href", "https://git-scm.com/downloads");
     expect(within(pc).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
-  });
-
-  it("names git and gh signed in to GitHub as prerequisites on the Set up Dori screen", () => {
-    renderPanel({ setup: true });
-
-    expect(screen.getByText("gh auth login").closest("p")).toHaveTextContent(/\bgit\b/);
-    expect(screen.getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
-    expect(screen.getByText("dori doctor")).toBeInTheDocument();
   });
 });

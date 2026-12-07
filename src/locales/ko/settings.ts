@@ -17,7 +17,6 @@ export const settings: Partial<Messages["settings"]> = {
     devices: "로그인한 기기",
     account: "toodo.dev 계정",
     connections: "외부 AI 연결",
-    "dori-setup": "Dori 설정하기",
     dori: "Dori",
     machines: "작업용 컴퓨터",
     secrets: "비밀 값",
@@ -568,11 +567,6 @@ export const settings: Partial<Messages["settings"]> = {
   },
   machines: {
     intro: "Toodo 서버가 실행 중인 컴퓨터와 Dori가 에이전트를 돌리는 각 컴퓨터입니다. 그곳의 hc와 omo를 업데이트하고 omo가 로그인하는 구독을 관리합니다.",
-    setupIntro: "Dori는 내 컴퓨터의 코딩 에이전트로 태스크를 처리합니다. Toodo와 함께 설치되지만 이 서버에서는 아직 설정이 끝나지 않았습니다.",
-    how: "Toodo 서버가 실행 중인 컴퓨터에서 {init} 명령을 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup} 명령을 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner} 명령을 실행하세요.",
-    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
-    setupPrerequisites:
-      "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)\u2060도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
     addMachine: "컴퓨터 추가하기",
     noToken: "Toodo 서버 접근 토큰이 없습니다.",
     requestFailed: (status: number, detail: string) => `작업용 컴퓨터 요청이 실패했습니다: HTTP ${status}${detail}`,
@@ -748,6 +742,11 @@ export const settings: Partial<Messages["settings"]> = {
     agentConnection: "코딩 에이전트 연결",
     supervisor: "Dori 전체 상태",
     doriConfig: "Dori 설정 파일",
+    turnOnDori: "Dori 켜기",
+    how: "Toodo 서버가 실행 중인 컴퓨터에서 {init} 명령을 다시 실행하세요(설치 스크립트를 다시 실행해도 됩니다). 설정이 멈춘 이유를 알려 주고, omo와 hc를 설치하고 omo를 이 서버에 연결한 뒤 Dori를 켠 상태로 Toodo를 다시 시작합니다. 저장소 체크아웃에서는 대신 {setup} 명령을 실행하세요. 에이전트를 실행할 다른 컴퓨터에서는 {runner} 명령을 실행하세요.",
+    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
+    setupPrerequisites:
+      "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)\u2060도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
     hostOnlyKeys: (count: number) => `호스트에서만 변경 (${count}개)`,
     updateCheck: "업데이트 확인",
     differentServer: "다른 서버 사용",
