@@ -131,7 +131,7 @@ that every fragment appears in both texts and that no placeholder is left.
 - `get_task` shows a task's notes, refs, criteria, and status history. A blocker note
   means the worker needs someone; answer it or tell the user.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as
-  Markdown or CSV, the same report the app's Review exports, e.g. `{"period": "week"}`
+  Markdown or CSV, the same report the app's Recap exports, e.g. `{"period": "week"}`
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.
 - A worker that finds a missing prerequisite creates the prerequisite tasks and adds
   them to its own task with `add_dependency`, which pauses it. Once they're done, the

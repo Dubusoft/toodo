@@ -77,8 +77,8 @@ recorded, and every task that depended on it can start.
 
 That's the whole loop. Next:
 
-- The **Review** page in the sidebar reports what was planned, started, and completed in
-  a week, month, quarter, or year; see "Review" in the [README](../README.md#review).
+- The **Recap** page in the sidebar reports what was planned, started, and completed in
+  a week, month, quarter, or year; see "Recap" in the [README](../README.md#recap).
 - [agents.md](agents.md) shows how a coding agent plans tasks and records its work
   through Toodo's MCP tools.
 - [troubleshooting.md](troubleshooting.md) covers the errors new setups run into most.

@@ -195,10 +195,10 @@ describe("App: search, command palette, and navigation", () => {
 
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     const again = screen.getByRole("combobox", { name: "Search actions and tasks" });
-    fireEvent.change(again, { target: { value: "show review" } });
-    await waitFor(() => expect(highlighted(again)).toHaveTextContent("Show the review"));
+    fireEvent.change(again, { target: { value: "show recap" } });
+    await waitFor(() => expect(highlighted(again)).toHaveTextContent("Show the recap"));
     fireEvent.keyDown(again, { key: "Enter" });
-    expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Recap" })).toHaveAttribute("aria-pressed", "true");
 
     // Escape closes the palette without running anything.
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
@@ -299,16 +299,16 @@ describe("App: search, command palette, and navigation", () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
     renderApp();
-    await screen.findByRole("button", { name: "Review" });
+    await screen.findByRole("button", { name: "Recap" });
     // The chat's button leaves once the server answers that it runs without Dori.
     await waitFor(() => expect(screen.queryByRole("button", { name: /^Open chat/ })).not.toBeInTheDocument());
 
-    const nav = screen.getByRole("button", { name: "Review" }).parentElement!;
-    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Review", "All workspaces"]);
+    const nav = (await screen.findByRole("button", { name: "Recap" })).parentElement!;
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Recap", "All workspaces"]);
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
     const palette = screen.getByRole("dialog", { name: "Command palette" });
     fireEvent.change(within(palette).getByRole("combobox", { name: "Search actions and tasks" }), { target: { value: "show" } });
-    expect(await within(palette).findByText("Show the review")).toBeInTheDocument();
+    expect(await within(palette).findByText("Show the recap")).toBeInTheDocument();
     expect(within(palette).queryByText("Show agents")).not.toBeInTheDocument();
   });
 
@@ -320,7 +320,7 @@ describe("App: search, command palette, and navigation", () => {
 
     const agents = await screen.findByRole("button", { name: "Agents" });
     const nav = agents.parentElement!;
-    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Agents", "Review", "All workspaces"]);
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Agents", "Recap", "All workspaces"]);
     expect(agents).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(agents);
     expect(window.location.search).toBe("?view=agents");

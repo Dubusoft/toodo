@@ -389,14 +389,14 @@ or guessed by an agent.
   command takes the first and last day, and the server turns them into the half-open
   period `[start, end)` from midnight of the first day to midnight after the last day in
   its review time zone, so the same days give the same numbers on every device.
-- The review time zone is a server setting (`settings` table), changed from the Review
-  page (Change time zone) or with `set_review_time_zone`; until one is set, it's the
+- The review time zone is a server setting (`settings` table), changed from the Recap
+  page (Change time zone, with Export & advanced > Show advanced details) or with `set_review_time_zone`; until one is set, it's the
   server's own time zone (UTC when that has no IANA name). The review's monthly counts are
   in it too.
-- A review can be saved as a snapshot (Export > Save as snapshot, or
+- A review can be saved as a snapshot (Export & advanced > Save as snapshot, or
   `save_review_snapshot`): the server stores its reviewed tasks as JSON, the names of
   their workspaces, the time zone, and the Markdown and CSV reports in
-  `review_snapshots`. Reopening it from Saved reviews shows and exports exactly what was
+  `review_snapshots`. Reopening it from Saved recaps (shown with the advanced details) shows and exports exactly what was
   saved, with durations and due dates judged at the time it was saved, however the tasks
   change later. Snapshots are kept until deleted and aren't merged by
   `toodo-server import`.

@@ -91,8 +91,29 @@ const anyLabel = "any";
 const periodKinds = ["week", "month", "quarter", "year", "custom"] as const satisfies readonly PeriodKind[];
 const controlMessages = { "ko-KR": koKR };
 
-/** Report actions in one menu, so the controls fit a phone in two rows. */
-function ExportMenu({ disabled, items }: { disabled: boolean; items: DropdownMenuOption[] }) {
+const advancedKey = "toodo-review-advanced";
+
+/** Whether this browser shows the recap's advanced details; anything but a saved `true` is no. */
+function loadAdvanced(): boolean {
+  try {
+    return JSON.parse(localStorage.getItem(advancedKey) ?? "false") === true;
+  } catch {
+    // Anything else saved under the key hides them.
+    return false;
+  }
+}
+
+/** Saves in this browser whether the recap shows its advanced details. */
+function saveAdvanced(advanced: boolean) {
+  if (advanced) localStorage.setItem(advancedKey, "true");
+  else localStorage.removeItem(advancedKey);
+}
+
+/**
+ * Report actions and the advanced details switch in one menu, so the controls fit a phone
+ * in two rows. It stays enabled while the recap loads, so the switch always works.
+ */
+function ExportMenu({ items }: { items: DropdownMenuOption[] }) {
   const m = useMessages();
   return (
     <DropdownMenu
@@ -100,7 +121,7 @@ function ExportMenu({ disabled, items }: { disabled: boolean; items: DropdownMen
       alignment="end"
       menuWidth={192}
       renderTrigger={(trigger) => (
-        <Button {...trigger} size="sm" variant="primary" icon={<Download />} label={m.review.export} isDisabled={disabled} />
+        <Button {...trigger} size="sm" variant="primary" icon={<Download />} label={m.review.exportAndAdvanced} />
       )}
     />
   );
@@ -204,6 +225,8 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
   const [editingPlan, setEditingPlan] = useState<{ id: TaskId; field: MissingPlanField } | null>(null);
   // The saved review on screen; null for the live review of `period`.
   const [snapshotId, setSnapshotId] = useState<ReviewSnapshotId | null>(null);
+  // Engineering metrics, the time zone, and saved recaps are advanced details, off by default.
+  const [advanced, setAdvanced] = useState(loadAdvanced);
   const live = useReview(period.from, period.to);
   const snapshots = useReviewSnapshots();
   const snapshot = useReviewSnapshot(snapshotId);
@@ -289,6 +312,11 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
   }
 
 
+  function toggleAdvanced() {
+    saveAdvanced(!advanced);
+    setAdvanced(!advanced);
+  }
+
   function switchKind(kind: PeriodKind) {
     if (kind === period.kind) return;
     moveTo(kind === "custom" ? { ...period, kind } : periodContaining(kind, period.from));
@@ -358,12 +386,12 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
               </span>
             )
           ) : (
-            <TimeZoneControl />
+            advanced && <TimeZoneControl />
           )}
         </p>
       </header>
 
-      {(viewing || (snapshots.data?.length ?? 0) > 0) && (
+      {(viewing || (advanced && (snapshots.data?.length ?? 0) > 0)) && (
         <div className="flex flex-wrap items-center gap-2 print:hidden">
           <Selector
             label={m.review.savedReviews}
@@ -472,13 +500,14 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
         {/* A flex box, so no line box adds descender space under the button. */}
         <div className="ml-auto flex">
           <ExportMenu
-            disabled={!entries}
             items={[
-              ...(viewing ? [] : [{ label: m.review.saveSnapshot, onClick: () => void saveAsSnapshot() }]),
-              { label: m.review.copyMarkdown, onClick: () => void copyMarkdown() },
-              { label: m.review.saveMarkdown, onClick: () => void saveAs("markdown") },
-              { label: m.review.saveCsv, onClick: () => void saveAs("csv") },
-              { label: m.review.printOrSavePdf, onClick: () => window.print() },
+              ...(viewing ? [] : [{ label: m.review.saveSnapshot, isDisabled: !entries, onClick: () => void saveAsSnapshot() }]),
+              { label: m.review.copyMarkdown, isDisabled: !entries, onClick: () => void copyMarkdown() },
+              { label: m.review.saveMarkdown, isDisabled: !entries, onClick: () => void saveAs("markdown") },
+              { label: m.review.saveCsv, isDisabled: !entries, onClick: () => void saveAs("csv") },
+              { label: m.review.printOrSavePdf, isDisabled: !entries, onClick: () => window.print() },
+              { type: "divider" },
+              { label: advanced ? m.review.hideAdvanced : m.review.showAdvanced, onClick: toggleAdvanced },
             ]}
           />
         </div>
@@ -563,7 +592,7 @@ export function Review({ onShowTask }: { onShowTask?: (id: TaskId) => void }) {
         />
       )}
       {shown && entries && entries.length > 0 && (
-        <ReviewSummaryPanel shown={shown} entries={entries} workspaces={workspaceList} />
+        <ReviewSummaryPanel shown={shown} entries={entries} workspaces={workspaceList} advanced={advanced} />
       )}
       {shown && entries && <PlanPanel shown={shown} entries={entries} editable={!viewing} />}
       {shownPeriod.kind === "year" && entries && <YearInReviewPanel entries={entries} />}
@@ -831,17 +860,25 @@ function PlanPanel({ shown, entries, editable }: { shown: Shown; entries: Review
   );
 }
 
+/**
+ * Outcome counts and what was completed; commits and pull request changes only when a shown
+ * task links a pull request (commits also with the advanced details), and the duration
+ * medians only with the advanced details.
+ */
 function ReviewSummaryPanel({
   shown,
   entries,
   workspaces,
+  advanced,
 }: {
   shown: Shown;
   entries: ReviewEntry[];
   workspaces: Pick<Workspace, "id" | "name">[];
+  advanced: boolean;
 }) {
   const { m, locale } = useI18n();
   const summary = summarize(shown.period, entries, workspaces, shown.timeZone, m);
+  const linksPullRequest = entries.some((entry) => pullRequestRef(entry.task) !== null || entry.pullRequest !== null);
   const busiestMonth = Math.max(1, ...(summary.completedPerMonth ?? []).map(({ count }) => count));
   return (
     <section aria-label={m.review.summary} className="flex flex-col gap-3 rounded-lg border p-3">
@@ -858,13 +895,15 @@ function ReviewSummaryPanel({
             <dd className="text-lg font-semibold">{summary.notAdopted}</dd>
           </div>
         )}
-        <div className="flex flex-col">
-          <dt className="text-xs text-muted-foreground">{m.review.commits}</dt>
-          <dd className="text-lg font-semibold">{summary.commits}</dd>
-        </div>
+        {(linksPullRequest || advanced) && (
+          <div className="flex flex-col">
+            <dt className="text-xs text-muted-foreground">{m.review.commits}</dt>
+            <dd className="text-lg font-semibold">{summary.commits}</dd>
+          </div>
+        )}
       </dl>
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
-        {durationKeys.map((key) => {
+        {advanced && durationKeys.map((key) => {
           const stat = summary[key];
           return (
             <div key={key} className="contents">
@@ -877,7 +916,7 @@ function ReviewSummaryPanel({
             </div>
           );
         })}
-        {summary.changes && (
+        {linksPullRequest && summary.changes && (
           <div className="contents">
             <dt className="text-muted-foreground">{m.review.completedPullRequestChanges}</dt>
             <dd>{formatChanges(summary.changes, m)}</dd>
