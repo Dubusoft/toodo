@@ -1,5 +1,5 @@
 import { fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "@/lib/bindings";
 import { formatWhen } from "@/lib/timeline";
 import {
@@ -17,6 +17,54 @@ import {
 
 describe("App: review", () => {
   setUpApp();
+  beforeEach(() => localStorage.removeItem("toodo-review-advanced"));
+
+  it("shows completion and due dates by default and the engineering metrics as advanced details", async () => {
+    const at = Date.now() / 1000 - 60;
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [] });
+    mocked.reviewPeriod.mockImplementation(async (from, to) =>
+      reviewOf(from, to, [
+        {
+          task: task(1, 1, "Add storage", { status: "done" }),
+          outcome: "completed",
+          at,
+          commits: [{ ...commit(1, "0123456789", "Add the storage schema"), committedAt: at }],
+          archived: false,
+          pullRequest: null,
+        },
+      ]),
+    );
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
+    const summary = await screen.findByRole("region", { name: "Summary" });
+    expect(within(summary).getByText("Completed").nextSibling).toHaveTextContent("1");
+    // No task links a pull request, so its commits are not counted.
+    expect(within(summary).queryByText("Commits")).not.toBeInTheDocument();
+    expect(within(summary).queryByText("Median lead time (planned to completed)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change time zone" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show advanced details" }));
+    expect(within(summary).getByText("Commits").nextSibling).toHaveTextContent("1");
+    for (const label of [
+      "Median lead time (planned to completed)",
+      "Median cycle time (started to completed)",
+      "Median active time (started to completed, without pauses)",
+      "Median review time (awaiting completion to merged)",
+    ]) {
+      expect(within(summary).getByText(label)).toBeInTheDocument();
+    }
+    expect(await screen.findByRole("button", { name: "Change time zone" })).toBeInTheDocument();
+    expect(localStorage.getItem("toodo-review-advanced")).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide advanced details" }));
+    expect(within(summary).queryByText("Median lead time (planned to completed)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Change time zone" })).not.toBeInTheDocument();
+    expect(localStorage.getItem("toodo-review-advanced")).toBeNull();
+  });
 
   it("names reviewed tasks without a plan and adds an estimate from the review", async () => {
     const at = Date.now() / 1000 - 60;
@@ -34,9 +82,9 @@ describe("App: review", () => {
     });
     renderApp();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
     const plan = await screen.findByRole("region", { name: "Plan vs actual" });
-    expect(plan).toHaveTextContent("No reviewed task has an estimate or a due date");
+    expect(plan).toHaveTextContent("No task in this recap has an estimate or a due date");
     expect(within(plan).getByText("Missing plan").nextSibling).toHaveTextContent(
       "1 task without an estimate, 1 task without a due date; add them from the marks on the tasks below",
     );
@@ -103,13 +151,16 @@ describe("App: review", () => {
     });
     renderApp();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
     expect(await screen.findByRole("region", { name: "Started" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Change time zone" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    // The time zone and saved recaps are advanced details.
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Show advanced details" }));
+    expect(await screen.findByRole("button", { name: "Change time zone" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Save as snapshot" }));
     expect(
-      await screen.findByText('Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved reviews.'),
+      await screen.findByText('Saved "Week review 2026-10-12 to 2026-10-18" with 1 task; reopen it from Saved recaps with Show advanced details.'),
     ).toBeInTheDocument();
     expect(mocked.saveReviewSnapshot).toHaveBeenCalledWith({
       period: "week",
@@ -120,7 +171,7 @@ describe("App: review", () => {
       title: null,
     });
 
-    chooseOption(await screen.findByRole("combobox", { name: "Saved reviews" }), /^Week review 2026-10-12 to 2026-10-18 \(saved/);
+    chooseOption(await screen.findByRole("combobox", { name: "Saved recaps" }), /^Week review 2026-10-12 to 2026-10-18 \(saved/);
     expect(await screen.findByRole("heading", { name: "Week review 2026-10-12 to 2026-10-18" })).toBeInTheDocument();
     expect(mocked.getReviewSnapshot).toHaveBeenCalledWith(7);
     expect(screen.getByText(/with days in Asia\/Seoul; it stays as it was when saved/)).toBeInTheDocument();
@@ -128,14 +179,14 @@ describe("App: review", () => {
     expect(within(completed).getByText("toodo before renaming")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Started" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Week starting")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     expect(screen.queryByRole("menuitem", { name: "Save as snapshot" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy as Markdown" }));
     expect(await screen.findByText("Copied as Markdown.")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith("# Saved week\n");
     expect(mocked.reviewReport).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to the live review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to the live recap" }));
     expect(await screen.findByRole("region", { name: "Started" })).toBeInTheDocument();
   });
 
@@ -191,9 +242,9 @@ describe("App: review", () => {
     }));
     renderApp();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
 
-    expect(await screen.findByRole("heading", { name: "Week review" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Week recap" })).toBeInTheDocument();
     expect(screen.getByLabelText("Week starting")).toHaveValue("2026-10-12");
     const completed = await screen.findByRole("region", { name: "Completed" });
     expect(within(completed).getByText("Add storage")).toBeInTheDocument();
@@ -210,6 +261,9 @@ describe("App: review", () => {
     expect(mocked.reviewPeriod).toHaveBeenCalledWith("2026-10-12", "2026-10-18");
     const summary = screen.getByRole("region", { name: "Summary" });
     expect(within(summary).getByText("Completed by type").nextSibling).toHaveTextContent("New feature 1");
+    // #1 links a pull request, so its commits count without the advanced details.
+    expect(within(summary).getByText("Commits").nextSibling).toHaveTextContent("1");
+    expect(within(summary).queryByText("Median cycle time (started to completed)")).not.toBeInTheDocument();
     expect(within(summary).queryByRole("list", { name: "Completed per month" })).not.toBeInTheDocument();
     expect(within(workedOn).getByRole("list", { name: "Labels of #3" })).toHaveTextContent("infra");
 
@@ -226,7 +280,7 @@ describe("App: review", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByRole("region", { name: "Completed" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy as Markdown" }));
     expect(await screen.findByText("Copied as Markdown.")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith("# Week review: 2026-10-12 to 2026-10-18\n");
@@ -246,8 +300,8 @@ describe("App: review", () => {
     expect(screen.getByLabelText("Week starting")).toHaveValue("2026-10-05");
     expect(mocked.reviewPeriod).toHaveBeenLastCalledWith("2026-10-05", "2026-10-11");
 
-    fireEvent.click(within(screen.getByRole("group", { name: "Review period" })).getByRole("button", { name: "Year" }));
-    expect(screen.getByRole("heading", { name: "Year review" })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group", { name: "Recap period" })).getByRole("button", { name: "Year" }));
+    expect(screen.getByRole("heading", { name: "Year recap" })).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Completed" })).toBeInTheDocument();
     expect(mocked.reviewPeriod).toHaveBeenLastCalledWith("2026-01-01", "2026-12-31");
     const months = within(screen.getByRole("region", { name: "Summary" })).getByRole("list", {
@@ -256,7 +310,7 @@ describe("App: review", () => {
     expect(within(months).getAllByRole("listitem")).toHaveLength(12);
     expect(within(months).getAllByRole("listitem")[9]).toHaveTextContent("2026-101");
 
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Save as CSV" }));
     expect(await screen.findByText("Downloaded toodo-review-2026.csv")).toBeInTheDocument();
     expect(downloads).toEqual(["toodo-review-2026.csv"]);
@@ -269,7 +323,7 @@ describe("App: review", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^toodo/ }));
     expect(await screen.findByRole("heading", { name: "toodo" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Year review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Year recap" })).not.toBeInTheDocument();
   });
 
   it("tells why the review could not be copied or exported in the server's words", async () => {
@@ -284,14 +338,14 @@ describe("App: review", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     renderApp();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
     expect(await screen.findByText("No recorded activity in this week.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Save as CSV" }));
     expect(await screen.findByText("Could not export: database is locked")).toBeInTheDocument();
     expect(click).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export & advanced" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy as Markdown" }));
     expect(await screen.findByText("Could not copy: database is locked")).toBeInTheDocument();
     click.mockRestore();
@@ -325,11 +379,11 @@ describe("App: review", () => {
     );
     renderApp();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Review" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recap" }));
     await screen.findByRole("region", { name: "Summary" });
     expect(screen.queryByText("Year in review")).not.toBeInTheDocument();
 
-    fireEvent.click(within(screen.getByRole("group", { name: "Review period" })).getByRole("button", { name: "Year" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Recap period" })).getByRole("button", { name: "Year" }));
 
     const year = (await screen.findByText("Year in review")).closest("section")!;
     expect(year).toHaveAccessibleName("Year in review");

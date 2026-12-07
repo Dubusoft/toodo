@@ -30,8 +30,8 @@ or another agent records their work over MCP the same way.
   [docs/agents.md](docs/agents.md).
 - **Timeline**: every status change is timestamped; the dependency graph is drawn on a
   time axis showing when each task was planned, started, reviewed, and completed.
-- **Review**: a report of what was planned, started, and completed in a period, built
-  from that history; see [Review](#review).
+- **Recap**: a report of what was planned, started, and completed in a period, built
+  from that history; see [Recap](#recap).
 
 ![Tasks of two workspaces on the timeline, with their dependencies](docs/images/timeline.png)
 
@@ -49,27 +49,30 @@ it is highlighted as over capacity; tasks without an estimate or due date are li
 you can fill them in. [docs/architecture.md](docs/architecture.md#plan-view) has the
 rules.
 
-## Review
+## Recap
 
-**Review** in the sidebar reports the work recorded in a week, month, quarter, year, or a
+**Recap** in the sidebar reports the work recorded in a week, month, quarter, year, or a
 custom range, across all workspaces or narrowed to one workspace or label. It is built only
 from recorded facts: status changes and their reasons, decision notes, references, and the
 completion notes you write. Commit and pull request figures recorded by earlier versions
 still show in the periods they cover.
 
-- A summary counts the tasks completed, awaiting completion, started, and planned; it
-  gives the median lead, cycle, active, and review times and what was completed by type
-  and by workspace.
+- A summary counts the tasks completed, awaiting completion, started, and planned, and
+  what was completed by type and by workspace. Commits and pull request changes show
+  when a listed task links a pull request.
 - "Plan vs actual" compares estimates with active time and due dates with completion
   dates, when tasks have them; a year adds a "Year in review" section.
 - Each task is listed once, under the most advanced milestone it reached in the period,
   with its references and completion note.
-- Export copies the review as Markdown, saves it as Markdown or CSV, or prints it.
+- Export & advanced copies the recap as Markdown, saves it as Markdown, CSV, or a
+  snapshot, or prints it. Its "Show advanced details" adds the median lead, cycle,
+  active, and review times, the commit count, the time zone, and saved recaps; the
+  choice is kept in the browser.
 
-The review is the source for status updates and a year-end report.
+The recap is the source for status updates and a year-end report.
 [docs/architecture.md](docs/architecture.md#review) defines each number.
 
-![The week review](docs/images/review.png)
+![The week recap](docs/images/review.png)
 
 ## Keyboard Shortcuts
 
