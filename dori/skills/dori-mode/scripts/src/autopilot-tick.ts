@@ -19,7 +19,8 @@ import type { CandidatesReport, Reason, Verdict } from "./autopilot.ts";
  * resumed next pass) ids are the executor's (it journals its own AUTOPILOT_EXECUTOR_* notices). With the switch off
  * nothing is executed and the wake is exactly the one above.
  *
- * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, no criterion) would otherwise wait
+ * A marked planned task refused only for a contract the lead writes (no `owner:<ref>`, no criterion, an empty oracle slot
+ * where autopilot-oracle.ts asks for one) would otherwise wait
  * unseen until someone asks why it never starts: every unpaused judged pass journals an urgent `AUTOPILOT_CONTRACT_MISSING`
  * for it, under an id of the task and its missing reasons, so the journal sends it once per task and reason set (again
  * after a restart only once the dedupe tombstone expired).
@@ -57,8 +58,8 @@ export type AutopilotTickDeps = {
 export const readyLine = (ids: readonly number[], slots: number | null, again: boolean): string =>
   `AUTOPILOT_READY ${ids.map((id) => `#${id}`).join(",")} slots=${slots ?? "unlimited"}${again ? " again" : ""}`;
 
-/** The refusals the lead fixes on the task itself (the owner's ref, the criteria). */
-const CONTRACT_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing"];
+/** The refusals the lead fixes on the task itself (the owner's ref, the criteria, the oracle slot). */
+const CONTRACT_REASONS: readonly Reason[] = ["owner-ref-missing", "criteria-missing", "oracle-missing"];
 /** Refusals that mean the task is not one autopilot would run anyway, so a missing contract is no news. */
 const NOT_CANDIDATE: readonly Reason[] = ["not-flagged", "task-missing", "not-planned"];
 
@@ -68,7 +69,7 @@ export const contractGaps = (v: Verdict): Reason[] =>
 
 /** The urgent line for a marked task refused for its contract: `AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing: ...`. */
 export const contractLine = (taskId: number, gaps: readonly Reason[]): string =>
-  `AUTOPILOT_CONTRACT_MISSING #${taskId} ${gaps.join(", ")}: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, or clear the mark`;
+  `AUTOPILOT_CONTRACT_MISSING #${taskId} ${gaps.join(", ")}: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, fill the task's "## 기준 구현" section (implementation, inputs, comparison) or add an oracle:none ref, or clear the mark`;
 
 /** Executor outcomes that leave the task to the lead (the executor started nothing and sent no notice for them). */
 const LEAD_KINDS: ReadonlySet<string> = new Set(["review", "disabled", "refused", "error"]);

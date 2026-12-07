@@ -66,6 +66,13 @@ test("a marked task without criteria refuses criteria-missing", () => {
   expect(outcome(ctx([task(12, { criteria: [] })]), 12)).toEqual(["REFUSE", ["criteria-missing"]]);
 });
 
+test("a marked task asking to regenerate an output refuses oracle-missing until its oracle slot is filled", () => {
+  const description = "Regenerate the monthly report.";
+  expect(outcome(ctx([task(12, { description })]), 12)).toEqual(["REFUSE", ["oracle-missing"]]);
+  const filled = `${description}\n\n## 기준 구현\n- 구현: src/report/build.ts#buildReport\n- 입력: data/input.csv\n- 대조: diff against the previous output`;
+  expect(outcome(ctx([task(12, { description: filled })]), 12)).toEqual(["LAUNCH", []]);
+});
+
 // Dependencies
 
 test("an unfinished prerequisite refuses prerequisite-open, whatever its status", () => {

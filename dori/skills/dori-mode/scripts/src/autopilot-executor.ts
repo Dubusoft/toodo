@@ -3,6 +3,7 @@ import { basename, dirname, join, sep } from "node:path";
 
 import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, ledgerState, OWNER_REF, rearmedThrough } from "./autopilot.ts";
 import { isRecord } from "./guards.ts";
+import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
 import { type AutopilotContract, planTask } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
@@ -151,6 +152,7 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   if (!task.autopilot) reasons.push("not-flagged");
   if (!task.refs.some((ref) => OWNER_REF.test(ref))) reasons.push("owner-ref-missing");
   if (!task.criteria.length) reasons.push("criteria-missing");
+  if (oracleCheck(task).missing.length > 0) reasons.push("oracle-missing");
   if (task.wait) reasons.push("waiting");
   for (const id of task.dependsOn) {
     const dep = tasks.find((t) => t.id === id);

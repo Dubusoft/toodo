@@ -144,6 +144,8 @@ test("no repo ref, two repos, a malformed repo, branch or mode, or two different
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "branch:x", "branch:y"] })))).toEqual(["ref-conflict"]);
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "machine:not a label"] })))).toEqual(["ref-invalid"]);
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "machine:mac-mini", "machine:home-server"] })))).toEqual(["ref-conflict"]);
+  expect(reasons(plan(task(1, { refs: ["repo:a/b", "oracle:bogus"] })))).toEqual(["ref-invalid"]);
+  expect(reasons(plan(task(1, { refs: ["repo:a/b", "oracle:required", "oracle:none"] })))).toEqual(["ref-conflict"]);
 });
 
 test("a base other than autopilot.mergeBase goes to review base-not-allowed", () => {
@@ -210,6 +212,17 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "",
   ].join("\n"));
   expect(brief).not.toContain("Lane footer");
+});
+
+test("a task that needs its oracle gets the oracle bullet in its contract; a plain task does not", () => {
+  const { brief, contract } = ready(plan(task(1, { description: "Regenerate the monthly report." })));
+  expect(contract.oracle).toBe('judged from the task: "Regenerate"');
+  const line = brief.split("\n").find((l) => l.startsWith("- 기준 구현이 명세다"));
+  expect(line).toEndWith('(judged from the task: "Regenerate")');
+  expect(brief.indexOf(line!)).toBeLessThan(brief.indexOf("- Done = "));
+  const plain = ready(plan(task(1)));
+  expect(plain.contract.oracle).toBeUndefined();
+  expect(plain.brief).not.toContain("기준 구현이 명세다");
 });
 
 test("a brief without dependencies, other refs or guidelines leaves those sections out", () => {
