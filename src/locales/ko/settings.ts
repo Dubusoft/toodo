@@ -27,7 +27,7 @@ export const settings: Partial<Messages["settings"]> = {
     about: "정보",
     advanced: "고급",
   },
-  groups: { mine: "내 설정", connections: "연결", dori: "Dori", data: "데이터" },
+  groups: { mine: "내 설정", data: "데이터", advanced: "고급" },
   theme: "테마",
   inAccountMenu: "테마, 앱 언어, Dori의 언어는 계정 메뉴에 있습니다. 사이드바 아래의 내 이름을 누르세요.",
   themes: { light: "라이트 테마", dark: "다크 테마", system: "시스템 테마" },
