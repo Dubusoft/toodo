@@ -93,7 +93,7 @@ describe("AccountMenu", () => {
     vi.mocked(useRemoteAccess).mockReturnValue({ data: { state: "online", handle: "dubu", service: "https://toodo.dev" } } as ReturnType<typeof useRemoteAccess>);
     vi.mocked(fetchDoriConfig).mockRejectedValue(new Error("Not Found"));
     vi.mocked(saveDoriConfig).mockReset();
-    // A test that switches the language or the theme keeps it on this browser: each starts in English and the system theme.
+    // A test that switches the language or the theme keeps it on this browser: each starts in the browser's language and the system theme.
     localStorage.removeItem("toodo-locale");
     localStorage.removeItem("toodo-theme");
   });
@@ -125,7 +125,7 @@ describe("AccountMenu", () => {
     expect(localStorage.getItem("toodo-theme")).toBe("dark");
   });
 
-  it("shows English while no app language is set, whatever Dori's language is", async () => {
+  it("shows the browser's language (English here) while no app language is set, whatever Dori's language is", async () => {
     localStorage.setItem("toodo-locale", "ko");
     vi.mocked(fetchDoriConfig).mockResolvedValue(doriConfig("Korean"));
     renderMenu();
