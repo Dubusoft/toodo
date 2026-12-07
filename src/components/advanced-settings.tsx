@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AgentConnectionDetails } from "@/components/agent-access-panel";
-import { DoriConfigPanel, useDoriConfig } from "@/components/dori-config-panel";
-import { RunnerSettings } from "@/components/machines-panel";
+import { DoriConfigPanel, useDoriConfig, useDoriConnected } from "@/components/dori-config-panel";
+import { GH_LOGIN, GH_SITE, PageLink, RunnerSettings } from "@/components/machines-panel";
 import { SupervisorStatusPanel } from "@/components/supervisor-status-panel";
 import { Button } from "@/components/button";
-import { useMessages } from "@/lib/i18n";
+import { fill, useMessages } from "@/lib/i18n";
 import { forgetRelayHost, relayHost } from "@/web/server";
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
@@ -50,9 +50,31 @@ export function DifferentServer() {
 }
 
 /**
+ * How to turn Dori on, folded into one line, on a server known to be without it. Nothing shows while
+ * that is unknown or once Dori is there.
+ */
+function TurnOnDori() {
+  const m = useMessages();
+  const t = m.settings.advanced;
+  if (useDoriConnected() !== false) return null;
+  return (
+    <Block title={m.settings.sections.dori}>
+      <details>
+        <summary className="cursor-pointer">{t.turnOnDori}</summary>
+        <p className="pt-2">{fill(t.how, { init: <code className="whitespace-nowrap">toodo init</code>, setup: <code className="whitespace-nowrap">dori setup</code>, runner: <code className="whitespace-nowrap">dori runner setup</code> })}</p>
+        <p className="pt-2">
+          {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code className="whitespace-nowrap">{GH_LOGIN}</code>, doctor: <code className="whitespace-nowrap">dori doctor</code> })}
+        </p>
+      </details>
+    </Block>
+  );
+}
+
+/**
  * Settings > Advanced, the last section: what whoever runs the server and Dori looks at when
- * something is wrong. The coding agents' token, Dori's status in full, its config file key by
- * key, each machine's runner settings, and why the update check failed. It follows Dori only while `active` (shown).
+ * something is wrong. The coding agents' token, how to turn Dori on on a server without it, Dori's
+ * status in full, its config file key by key, each machine's runner settings, and why the update
+ * check failed. It follows Dori only while `active` (shown).
  */
 export function AdvancedSettings({ active, updateError }: { active: boolean; updateError: string | null }) {
   const m = useMessages();
@@ -64,6 +86,7 @@ export function AdvancedSettings({ active, updateError }: { active: boolean; upd
       <Block title={t.agentConnection}>
         <AgentConnectionDetails />
       </Block>
+      <TurnOnDori />
       {dori?.present && (
         <Block title={t.supervisor}>
           <SupervisorStatusPanel active={active} />

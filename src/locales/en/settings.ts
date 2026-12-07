@@ -19,7 +19,6 @@ export const settings = {
     devices: "Signed-in devices",
     account: "toodo.dev account",
     connections: "External AI connections",
-    "dori-setup": "Set up Dori",
     dori: "Dori",
     machines: "Machines",
     secrets: "Secrets",
@@ -574,11 +573,6 @@ export const settings = {
   },
   machines: {
     intro: "The computer that runs the Toodo server and each computer Dori runs agents on: update hc and omo there, and manage the subscriptions omo signs in to.",
-    setupIntro: "Dori works on your tasks with coding agents on your computers. It comes with Toodo, but its setup has not finished on this server.",
-    how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
-    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
-    setupPrerequisites:
-      "Every computer that runs agents also needs git and the GitHub CLI (gh), with gh signed in to GitHub: install gh from {site}, then run {login} there. {doctor} checks both.",
     addMachine: "Add a computer",
     noToken: "No access token for the Toodo server.",
     requestFailed: (status: number, detail: string) => `The machines request failed: HTTP ${status}${detail}`,
@@ -756,6 +750,11 @@ export const settings = {
     agentConnection: "Coding agent connection",
     supervisor: "Dori status in full",
     doriConfig: "Dori config file",
+    turnOnDori: "Turn on Dori",
+    how: "On the computer that runs the Toodo server, run {init} again (or the install script): it says what stopped the setup, installs omo and hc, connects omo to this server, and restarts Toodo with Dori on. From a checkout of the repository, run {setup} instead. On each other computer that should run agents, run {runner}.",
+    /** {site}: a link to cli.github.com; {login}: gh auth login; {doctor}: dori doctor. */
+    setupPrerequisites:
+      "Every computer that runs agents also needs git and the GitHub CLI (gh), with gh signed in to GitHub: install gh from {site}, then run {login} there. {doctor} checks both.",
     hostOnlyKeys: (count: number) => `Changed only on the host (${count})`,
     updateCheck: "Update check",
     differentServer: "Use a different server",

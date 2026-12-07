@@ -1,8 +1,10 @@
 // First, so its mocks of the bindings are in place before the panel imports them.
 import { setUpApp } from "@/test/app";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DifferentServer } from "@/components/advanced-settings";
+import { AdvancedSettings, DifferentServer } from "@/components/advanced-settings";
+import { useDoriConnected } from "@/components/dori-config-panel";
 import { I18nProvider } from "@/lib/i18n";
 import { forgetRelayHost } from "@/web/server";
 
@@ -15,6 +17,56 @@ vi.mock("@/web/server", async (original) => ({
     return relay.host;
   },
 }));
+
+// Dori's config is not read here: whether the server has Dori is what each test says.
+vi.mock("@/components/dori-config-panel", async (original) => ({
+  ...(await original<typeof import("@/components/dori-config-panel")>()),
+  useDoriConfig: () => ({ data: undefined }),
+  useDoriConnected: vi.fn(),
+}));
+
+function renderAdvanced() {
+  render(
+    <I18nProvider>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <AdvancedSettings active={false} updateError={null} />
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+}
+
+describe("AdvancedSettings", () => {
+  setUpApp();
+  beforeEach(() => {
+    relay.host = null;
+  });
+
+  it("says how to turn Dori on, folded into one line, on a server without Dori", () => {
+    vi.mocked(useDoriConnected).mockReturnValue(false);
+    renderAdvanced();
+
+    const summary = screen.getByText("Turn on Dori");
+    const details = summary.closest("details")!;
+    expect(summary.tagName).toBe("SUMMARY");
+    expect(details).not.toHaveAttribute("open");
+    expect(within(details).getByText("toodo init")).toBeInTheDocument();
+    expect(within(details).getByText("gh auth login").closest("p")).toHaveTextContent(/\bgit\b/);
+    expect(within(details).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
+    expect(within(details).getByText("dori doctor")).toBeInTheDocument();
+  });
+
+  it("shows no way to turn Dori on while whether the server has Dori is unknown", () => {
+    vi.mocked(useDoriConnected).mockReturnValue(null);
+    renderAdvanced();
+    expect(screen.queryByText("Turn on Dori")).toBeNull();
+  });
+
+  it("shows no way to turn Dori on once Dori is there", () => {
+    vi.mocked(useDoriConnected).mockReturnValue(true);
+    renderAdvanced();
+    expect(screen.queryByText("Turn on Dori")).toBeNull();
+  });
+});
 
 function renderBlock() {
   render(

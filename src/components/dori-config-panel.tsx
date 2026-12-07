@@ -22,6 +22,7 @@ import { appLanguageKey, fill, useAppLanguage, useI18n, useMessages } from "@/li
 import { doriConfigKey } from "@/lib/queries/keys";
 import type { Messages } from "@/locales/en";
 import { fetchDoriConfig, fetchDoriModels, saveDoriConfig } from "@/web/dori-config";
+import { ApiFailure } from "@/web/session";
 
 /** The languages the account menu offers for Dori, beside leaving it unset. */
 const LANGUAGES = ["Korean", "English"] as const;
@@ -46,30 +47,43 @@ function useSave(onSaved: (saved: DoriConfigSaved) => void, beforeSave?: () => P
 }
 
 /**
+ * The server's answer that it runs without Dori: `/api/dori/config` is 404 when the host hands it
+ * no Dori config store. Any other failure (the network, a 5xx, a timeout) says nothing about Dori.
+ */
+export const isWithoutDori = (error: unknown): boolean => error instanceof ApiFailure && error.status === 404;
+
+/** How many times a failed read of the Dori config is retried at once, and how often it is asked again after that. */
+const DORI_CONFIG_RETRIES = 3;
+const DORI_CONFIG_RECHECK_MS = 30_000;
+
+/**
  * The Dori config of the server's host, shared by every setting that shows a key of it. A setting
  * that mounts later reads the answer already given instead of asking again: asking again would
  * clear a refusal (a server without Dori) while it waits, and whether the Dori sections show
- * would flip with it.
+ * would flip with it. A failure other than that refusal is retried with backoff, then asked again
+ * every 30 seconds until the server answers, so a passing error does not stay for the session.
  */
 export function useDoriConfig() {
   return useQuery({
     queryKey: doriConfigKey,
     queryFn: fetchDoriConfig,
-    retry: false,
+    retry: (failures, error) => !isWithoutDori(error) && failures < DORI_CONFIG_RETRIES,
     retryOnMount: false,
     staleTime: Infinity,
     refetchOnMount: false,
+    refetchInterval: (query) => (query.state.error && !isWithoutDori(query.state.error) ? DORI_CONFIG_RECHECK_MS : false),
   });
 }
 
 /**
  * Whether Dori is set up on the server: true once the host has a Dori config file, false when it
- * has none or the server runs without Dori, and null until the server answers.
+ * has none or the server answers that it runs without Dori (`isWithoutDori`), and null while that
+ * is unknown: before the server answers, and while reading it fails for another reason.
  */
 export function useDoriConnected(): boolean | null {
   const config = useDoriConfig();
   if (config.data) return config.data.present;
-  return config.isError ? false : null;
+  return isWithoutDori(config.error) ? false : null;
 }
 
 export type ChoiceOption = { readonly value: string; readonly label: string };
