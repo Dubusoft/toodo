@@ -344,8 +344,8 @@ export const settings = {
     count: (count: number) => ` (${count} since the server started)`,
   },
   accountPanel: {
-    intro: "Your toodo.dev account links this server and your machines to the app on your devices (phone, web, and desktop).",
-    signedInAs: (handle: string) => `Signed in as ${handle}.`,
+    intro: "This app signs in with your toodo.dev account.",
+    signedInAs: (handle: string) => `This app is signed in with the toodo.dev account ${handle}.`,
     manageAccount: "Manage account on toodo.dev",
     advanced: "Advanced",
     deleteAccount: "Delete toodo.dev account",
@@ -354,11 +354,10 @@ export const settings = {
       "You delete the account on toodo.dev, in your browser. Deleting it signs out every machine linked to the account and releases its name. The Toodo data on your own machines stays.",
     deleteAccountAction: "Open toodo.dev",
     serverTitle: "Server",
-    serverIntro: "Your account has one server, the one this app opens. Your other machines are Dori runners that work for it. To use another server, disconnect this one first, then install or connect the new one.",
     disconnectServer: "Disconnect server",
     disconnectServerTitle: "Disconnect this server?",
     disconnectServerDescription:
-      "You disconnect the server on toodo.dev, in your browser. Signing in then no longer opens it. Once the disconnect is finished, this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
+      "Your account has one server, the one this app opens; your other machines are Dori runners that work for it. To use another server, disconnect this one on toodo.dev, in your browser. Signing in then no longer opens it. Once the disconnect is finished, this app returns to its first screen, where you install or connect your new server. The server's tasks and data stay on that machine, and you can connect it again later.",
     disconnectServerAction: "Open toodo.dev",
     disconnectServerPending: "Finish disconnecting the server on toodo.dev. When it is done, return this app to its first screen.",
     disconnectServerFinished: "I disconnected it - go to first screen",
