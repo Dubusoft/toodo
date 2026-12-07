@@ -345,7 +345,8 @@ Run from the repository root unless noted. Package manager is npm.
   `dori/skills/dori-mode/scripts/`
 - Astryx docs (the project's pinned version): `npm run astryx -- search '<what>'`,
   `npm run astryx -- component <Name>`, `npm run astryx -- docs <topic>`
-- Test (web app end to end): `npm run test:e2e`, after building `dist-web/`; see the
+- Test (web app end to end): `npm run test:e2e`, which builds `dist-web/` itself first
+  (`TOODO_E2E_WEB_DIR` skips the build and must point at an existing one); see the
   "End-to-End Tests" section of `README.md`
 - Server: `bun server/src/main.ts` (creates the database of `TOODO_DATA_DIR` when it is
   missing)
