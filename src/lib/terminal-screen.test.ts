@@ -6,7 +6,7 @@ const styles = (line: string) => parseStyledScreen(line)[0]!.runs.map((run) => [
 describe("parseStyledScreen", () => {
   it("reads the base, 256-color and truecolor foregrounds and backgrounds, in semicolon and colon forms", () => {
     expect(styles("\x1b[31ma\x1b[38;5;208mb\x1b[38;2;10;200;255mc\x1b[38:2::1:2:3md\x1b[48:5:4me\x1b[0mf")).toEqual([
-      ["a", { color: "#cc6666" }],
+      ["a", { color: "#f08080" }],
       ["b", { color: "#ff8700" }],
       ["c", { color: "#0ac8ff" }],
       ["d", { color: "#010203" }],
@@ -41,7 +41,7 @@ describe("wrapRows", () => {
     expect(texts(wrapRows(parseStyledScreen("\x1b[31mabcdef\x1b[0mgh      \n\nxy    "), 4))).toEqual([
       ["abcd", 4], ["ef|gh", 4], ["", 0], ["xy", 2],
     ]);
-    expect(wrapRows(parseStyledScreen("\x1b[31mabcdef"), 4)[1]!.runs[0]!.style).toEqual({ color: "#cc6666" });
+    expect(wrapRows(parseStyledScreen("\x1b[31mabcdef"), 4)[1]!.runs[0]!.style).toEqual({ color: "#f08080" });
   });
 
   it("moves a wide character that would straddle the edge to the next line", () => {
