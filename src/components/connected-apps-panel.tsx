@@ -34,7 +34,7 @@ function PublicMcpUrl({ url }: { url: string | null }) {
       <>
         <p className="text-muted-foreground">{t.publicSetup}</p>
         <details>
-          <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.showHow}</summary>
           <p className="pt-2 text-muted-foreground">
             {fill(t.publicSetupHow, { env: <code>TOODO_PUBLIC_URL</code>, scheme: <code>https://</code>, docs: <code>docs/server.md</code> })}
           </p>
@@ -52,7 +52,7 @@ function PublicMcpUrl({ url }: { url: string | null }) {
       <Button size="sm" variant="primary" className="self-start" label={t.copy} onClick={() => void copy(url)} />
       {notice && <p role="status">{notice}</p>}
       <details>
-        <summary className="cursor-pointer text-muted-foreground">{m.settings.connections.details}</summary>
+        <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.connections.details}</summary>
         <div className="flex flex-col gap-2 pt-2">
           <code
             className="overflow-x-auto break-normal rounded bg-muted px-1.5 py-1 [overflow-wrap:normal]"
