@@ -66,6 +66,7 @@ const taskDetails = () => import("@/components/task-details");
 const TaskTimeline = lazy(() => taskDetails().then((module) => ({ default: module.TaskTimeline })));
 const RelatedTasks = lazy(() => taskDetails().then((module) => ({ default: module.RelatedTasks })));
 const TaskNotes = lazy(() => taskDetails().then((module) => ({ default: module.TaskNotes })));
+const TaskTechnicalInfo = lazy(() => taskDetails().then((module) => ({ default: module.TaskTechnicalInfo })));
 const TaskPlan = lazy(() => taskDetails().then((module) => ({ default: module.TaskPlan })));
 const TaskCriteria = lazy(() => taskDetails().then((module) => ({ default: module.TaskCriteria })));
 const AutopilotToggle = lazy(() => taskDetails().then((module) => ({ default: module.AutopilotToggle })));
@@ -648,6 +649,7 @@ export function TaskRow({
       )}
       {detailed && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
       {detailed && task.issue !== null && <TaskIssue task={task} />}
       {detailed && <Suspense fallback={null}><RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskNotes task={task} detailed /></Suspense>}

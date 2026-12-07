@@ -508,7 +508,7 @@ describe("App: task status and completion", () => {
     fireEvent.click(await within(await taskList()).findByRole("button", { name: "Done 2" }));
     expect(mocked.concludeTask).toHaveBeenCalledWith(2, "Fixed in #1", "shipped_with", 1);
     const details = await openDetails("Fix typo");
-    expect(await within(details).findByRole("list", { name: "Refs of #2" })).toHaveTextContent("task:1");
+    expect(await within(details).findByLabelText("Technical details of #2")).toHaveTextContent("task:1");
   });
 
   it("waits to resume a task in progress that got a prerequisite", async () => {
