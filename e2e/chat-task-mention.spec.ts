@@ -258,6 +258,8 @@ test("picks the channel a finished task in its details is mentioned in", async (
   await expect.poll(() => draft(input)).toBe(`#${task.id} `);
   await testInfo.attach("mention from details in #work", { body: await app.screenshot(), contentType: "image/png" });
 
+  // Chat floats over the details; pressing an exposed part of the details brings them forward.
+  await details.getByRole("heading", { name: "Task details", exact: true }).click();
   // Mentioned again from the details, the draft keeps its one mention.
   await details.getByRole("button", { name: "Mention in channel" }).click();
   await app.getByRole("menuitem", { name: "#work" }).click();
