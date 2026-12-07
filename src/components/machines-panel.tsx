@@ -190,7 +190,7 @@ function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Te
       {rejected.length > 0 && <ul className="flex flex-col gap-2">{rejected.map(item)}</ul>}
       {accounts.length > 0 && (
         <details open={noneSignedIn}>
-          <summary className="cursor-pointer text-muted-foreground">{t.allProviders(accounts.length)}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.allProviders(accounts.length)}</summary>
           <div className="flex flex-col gap-2 pt-2">
             {signedIn.length > 0 && <ul aria-label={t.accountsOf(machineName(row, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>}
             {others.length > 0 && <ul aria-label={t.otherProvidersOf(machineName(row, t))} className="flex flex-col gap-2">{others.map(item)}</ul>}
@@ -226,7 +226,7 @@ function RunnerConfig({ machine, t }: { machine: string; t: Texts }) {
           <ul aria-label={`${t.config} ${machine}`} className="flex flex-col gap-3">{editable.map(row)}</ul>
           {others.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-muted-foreground">{t.machineOnlyKeys(others.length)}</summary>
+              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.machineOnlyKeys(others.length)}</summary>
               <ul className="flex flex-col gap-3 pt-3">{others.map(row)}</ul>
             </details>
           )}
@@ -250,7 +250,7 @@ function MachineConfig({ row, t }: { row: MachineRow; t: Texts }) {
   }
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer font-medium">{name}</summary>
+      <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{name}</summary>
       {open && <RunnerConfig machine={row.label} t={t} />}
     </details>
   );
@@ -316,7 +316,7 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
       {tools?.omo != null && runsJobs && <AgentAccounts row={row} busy={busy("omo")} t={t} />}
       {hasDetails && (
         <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.details}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.details}</summary>
           <div className="flex flex-col gap-2 pt-2">
             {row.version !== null && <p className="text-muted-foreground">{t.runnerVersion(row.version)}</p>}
             {(versions.length > 0 || ghSignedIn) && (
