@@ -148,8 +148,8 @@ export function ChoiceSetting({
 }
 
 /**
- * Dori's language, which the account menu offers beside the App language: the languages offered, the
- * one saved, whether it can be changed here, and `choose` to save one. Null on a server without
+ * Dori's language, which Settings > General and the account menu both offer beside the App
+ * language: the languages offered, the one saved, whether it can be changed here, and `choose` to save one. Null on a server without
  * Dori, which has no such setting. The app's screens follow it only while no App language is set,
  * so before the first change the App language is set to the one shown: the screens keep their
  * language.

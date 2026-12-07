@@ -100,9 +100,10 @@ Layout:
     server password and sign in instead, over `src/web/setup.ts`.
   - `src/lib/i18n.tsx` and `src/locales/`: the web app's UI language and time zone. The
     Time zone setting in Settings > General (Dori's `displayTimeZone`) sets the zone the
-    shared formatters of `src/lib/timeline.ts` show dates in. The account menu (the account
-    row at the foot of the sidebar, `src/components/account-menu.tsx`) holds the theme and,
-    under Language, two language settings. App language (`get_app_language` /
+    shared formatters of `src/lib/timeline.ts` show dates in. Settings > General also holds the
+    theme and two language settings, and the account menu (the account row at the foot of the
+    sidebar, `src/components/account-menu.tsx`) offers the same as a shortcut: the theme and,
+    under Language, the two language settings. App language (`get_app_language` /
     `set_app_language`, the server's `app_language` setting in
     `server/src/storage/app-language.ts`, shared by every device) picks the language of the
     screens: `ko` shows `src/locales/ko/`, `en` shows `src/locales/en/`. While it is unset

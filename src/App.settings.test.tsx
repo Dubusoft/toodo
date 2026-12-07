@@ -404,9 +404,11 @@ describe("App: workspaces and settings", () => {
     const general = within(dialog).getByRole("tab", { name: "General" });
     expect(general).toHaveAttribute("aria-selected", "true");
     expect(general).toHaveFocus();
-    // The theme and the languages are in the account menu, not here.
-    expect(within(dialog).queryByRole("group", { name: "Theme" })).toBeNull();
-    expect(within(dialog).queryByRole("combobox", { name: /language/i })).toBeNull();
+    // General holds the theme and the app language itself, with no pointer to the account menu.
+    const region = within(dialog).getByRole("region", { name: "General" });
+    expect(within(region).getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    expect(within(region).getByRole("combobox", { name: /App language/i })).toBeInTheDocument();
+    expect(within(region).queryByText(/account menu/i)).toBeNull();
     expect(within(dialog).getByRole("tab", { name: "Backup & restore" })).toBeInTheDocument();
 
     fireEvent.keyDown(general, { key: "ArrowDown" });

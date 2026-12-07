@@ -92,6 +92,7 @@ function AccountButton({
 /**
  * The account row at the foot of the sidebar: who is signed in, opening a menu of the theme, the
  * languages of the app's screens and of Dori, Settings, and logging this browser out.
+ * Settings > General offers the theme and both languages too; this menu is the shortcut.
  * Dori's usage is in Settings > Dori.
  */
 export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: () => void; triggerRef: Ref<HTMLButtonElement> }) {

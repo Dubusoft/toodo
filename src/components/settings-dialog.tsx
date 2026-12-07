@@ -1,18 +1,22 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Selector } from "@astryxdesign/core/Selector";
 import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AccountSettings } from "@/components/account-settings";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
+import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { ArchivePanel } from "@/components/archive-panel";
 import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { TimeZoneSettingField, useDoriConnected } from "@/components/dori-config-panel";
+import { TimeZoneSettingField, useDoriConnected, useDoriLanguageChoice } from "@/components/dori-config-panel";
 import { DoriPanel } from "@/components/dori-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
 import { Button, IconButton } from "@/components/button";
+import { useServerDown } from "@/components/task-common";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { commands, type UpdateCheck } from "@/lib/bindings";
 import { fill, useMessages } from "@/lib/i18n";
@@ -96,9 +100,31 @@ function useUpdateCheck() {
 function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefined; onShowAbout: () => void }) {
   const m = useMessages();
   const voiceAutoSend = useVoiceAutoSend();
+  const language = useAppLanguageChoice();
+  const doriLanguage = useDoriLanguageChoice();
+  const serverDown = useServerDown();
   return (
     <section aria-label={m.settings.sections.general} className="break-words-keep flex flex-col gap-5 text-sm">
-      <p className="text-muted-foreground">{m.settings.inAccountMenu}</p>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold">{m.settings.theme}</span>
+        <ThemeToggle />
+      </div>
+      <Selector
+        label={m.settings.appLanguage}
+        options={language.options}
+        value={language.value ?? undefined}
+        isDisabled={language.value === null || serverDown}
+        onChange={(value) => value !== undefined && language.choose(value)}
+      />
+      {doriLanguage && (
+        <Selector
+          label={m.settings.doriLanguage}
+          options={doriLanguage.options}
+          value={doriLanguage.value}
+          isDisabled={!doriLanguage.editable || serverDown}
+          onChange={(value) => value !== undefined && doriLanguage.choose(value)}
+        />
+      )}
       <TimeZoneSettingField />
       {voiceInputSupported() && (
         <CheckboxInput
