@@ -1,13 +1,13 @@
 // A lane's terminal lines as rows of styled runs, from the SGR sequences the supervisor keeps in a screen's `styled`
-// lines (see `SupervisorScreen`). The colors are Ghostty's defaults, the emulator hc is built on, so a lane reads as it
-// does in its terminal whatever the app's theme.
+// lines (see `SupervisorScreen`). The colors are Ghostty's defaults, the emulator hc is built on, with the reds
+// lightened to stay readable (>= 4.5:1) on the background.
 
 export const TERMINAL_FOREGROUND = "#ffffff";
 export const TERMINAL_BACKGROUND = "#282c34";
 
 const BASE_COLORS = [
-  "#1d1f21", "#cc6666", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
-  "#666666", "#d54e53", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
+  "#1d1f21", "#f08080", "#b5bd68", "#f0c674", "#81a2be", "#b294bb", "#8abeb7", "#c5c8c6",
+  "#666666", "#ff9999", "#b9ca4a", "#e7c547", "#7aa6da", "#c397d8", "#70c0b1", "#eaeaea",
 ];
 
 const hex = (r: number, g: number, b: number): string =>

@@ -602,7 +602,7 @@ describe("LaneView screen", () => {
     render(<Details task={7} />);
     const shown = await screen.findByLabelText("Recent screen of ap-7-1");
     expect(shown).toHaveStyle({ backgroundColor: "#282c34" });
-    expect(within(shown).getByText("FAIL")).toHaveStyle({ color: "#cc6666", fontWeight: "700" });
+    expect(within(shown).getByText("FAIL")).toHaveStyle({ color: "#f08080", fontWeight: "700" });
     expect(within(shown).getByText("ok")).toHaveStyle({ color: "#282c34", backgroundColor: "#ffffff" });
     expect([within(shown).getByText("한").style.display, within(shown).getByText("한").style.width]).toEqual(["inline-block", "2ch"]);
     expect(shown).not.toHaveTextContent("\x1b");
