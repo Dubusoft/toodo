@@ -701,7 +701,7 @@ An agent on another machine reaches the server the way a browser does: over an S
 tunnel to the loopback port (`ssh -L 47616:127.0.0.1:47616 <server>`). Don't point local
 agents at a public hostname.
 
-Settings > AI app connections in the web app copies these commands, this config, or the MCP token alone
+Settings > External AI connections in the web app copies these commands, this config, or the MCP token alone
 ("Copy MCP token for agents"; it is not the web sign-in token), checks with **Test
 connection** that the server accepts the token it shows, and shows the server instance
 and the last request `/mcp` turned away, with its
@@ -1010,7 +1010,7 @@ planning instructions for a chat.
 
 **Connecting.** In ChatGPT or Claude, add a custom (remote) MCP connector with the URL
 `https://toodo.example.com/mcp` (the chat apps card
-under **AI app connections** copies it) and OAuth authentication; leave client ID and secret empty,
+under **External AI connections** copies it) and OAuth authentication; leave client ID and secret empty,
 since the app registers itself. The app finds the authorization server from the `401`
 at `/mcp`, which points at `/.well-known/oauth-protected-resource/mcp`. It then opens the
 consent page at `/oauth/authorize` in the browser: it names the app and where it returns
@@ -1024,7 +1024,7 @@ right token; wait, then go back and approve again.
 refresh replaces both, and a refresh token presented twice revokes the whole grant, so a
 copied token stops working once either side uses it. Only SHA-256 hashes of tokens and
 client secrets are stored. To disconnect an app, revoke it in the chat apps card under
-**AI app connections** in Settings, which also shows the public MCP URL, or disconnect it in the app itself; either
+**External AI connections** in Settings, which also shows the public MCP URL, or disconnect it in the app itself; either
 ends its access and refresh tokens at once, and the app connects again through the consent
 page. The card shows only in public mode, or while apps approved in an earlier public setup
 still hold a grant; a server without either shows none, since no chat app can connect to it.

@@ -44,7 +44,11 @@ function PublicMcpUrl({ url }: { url: string | null }) {
   }
   return (
     <>
-      <p className="text-muted-foreground">{t.connector}</p>
+      <ol className="list-decimal pl-5 text-muted-foreground">
+        {m.settings.connections.chatAppsSteps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
       <Button size="sm" variant="primary" className="self-start" label={t.copy} onClick={() => void copy(url)} />
       {notice && <p role="status">{notice}</p>}
       <details>
@@ -125,7 +129,7 @@ function AppRow({ app }: { app: ConnectedApp }) {
 }
 
 /**
- * Chat apps in AI app connections: ChatGPT, Claude, and others the owner approved over OAuth, and
+ * Chat apps in External AI connections: ChatGPT, Claude, and others the owner approved over OAuth, and
  * where they connect. They connect only in public mode, so a server without it shows no card,
  * unless grants from an earlier public setup are still there to revoke.
  */

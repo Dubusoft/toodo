@@ -239,9 +239,10 @@ describe("App: workspaces and settings", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    await openSettings("AI app connections");
+    await openSettings("External AI connections");
 
     const panel = await screen.findByRole("region", { name: "Coding agents" });
+    fireEvent.click(await within(panel).findByText("Show details"));
     expect(await within(panel).findByLabelText("MCP server URL")).toHaveTextContent("http://127.0.0.1:47615/mcp");
     fireEvent.click(within(panel).getByRole("button", { name: "Copy connection settings" }));
     expect(await within(panel).findByText("Copied the connection settings.")).toBeInTheDocument();
@@ -256,12 +257,26 @@ describe("App: workspaces and settings", () => {
     });
   });
 
+  it("shows no loopback MCP URL when the page is not opened on the server's host", async () => {
+    vi.stubGlobal("location", { ...window.location, hostname: "toodo.example.com" });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
+    renderApp();
+    await openSettings("External AI connections");
+
+    const panel = await screen.findByRole("region", { name: "Coding agents" });
+    expect(await within(panel).findByRole("button", { name: "Copy Claude Code command" })).toBeInTheDocument();
+    expect(within(panel).queryByLabelText("MCP server URL")).not.toBeInTheDocument();
+    expect(within(panel).queryByRole("button", { name: "Copy connection settings" })).not.toBeInTheDocument();
+    expect(within(panel).getByText(/works only on the server's computer/)).toBeInTheDocument();
+  });
+
   it("copies the Claude Code and Codex commands", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    await openSettings("AI app connections");
+    await openSettings("External AI connections");
 
     const panel = await screen.findByRole("region", { name: "Coding agents" });
     fireEvent.click(await within(panel).findByRole("button", { name: "Copy Claude Code command" }));
@@ -294,7 +309,7 @@ describe("App: workspaces and settings", () => {
     onTestFinished(() => void vi.unstubAllGlobals());
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    const dialog = await openSettings("AI app connections");
+    const dialog = await openSettings("External AI connections");
 
     const panel = await screen.findByRole("region", { name: "Coding agents" });
     expect(await within(panel).findByLabelText("Last rejected agent request")).toHaveTextContent(
@@ -323,7 +338,7 @@ describe("App: workspaces and settings", () => {
     });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     renderApp();
-    await openSettings("AI app connections");
+    await openSettings("External AI connections");
 
     const panel = await screen.findByRole("region", { name: "Coding agents" });
     expect(await within(panel).findByRole("alert")).toHaveTextContent("address in use");
@@ -396,7 +411,8 @@ describe("App: workspaces and settings", () => {
     expect(within(dialog).getByRole("region", { name: "Notifications" })).toBeVisible();
     expect(within(dialog).queryByRole("region", { name: "General" })).not.toBeInTheDocument();
 
-    // Advanced is the last section; End reaches it.
+    // Advanced is the last section once its group is opened; End reaches it.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Advanced" }));
     fireEvent.keyDown(notifications, { key: "End" });
     const advanced = within(dialog).getByRole("tab", { name: "Advanced" });
     expect(advanced).toHaveAttribute("aria-selected", "true");
