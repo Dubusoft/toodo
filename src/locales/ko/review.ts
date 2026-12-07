@@ -79,7 +79,7 @@ export const review: Partial<Messages["review"]> = {
   emptyHint: "Toodo는 태스크를 계획하고, 시작하고, 완료 대기로 옮기고, 완료할 때마다 기록합니다. 작업을 진행하면 돌아보기에 표시됩니다.",
   filteredEmptyHint: "다른 작업을 보려면 기간을 바꾸거나 필터를 변경하세요.",
   openTask: (id, title) => `#${id} ${title} 열기`,
-  notAdopted: "미채택",
+  notAdopted: "하지 않기로 함",
   adopted: "채택",
   archived: "보관됨",
   completionNote: (id) => `#${id} 완료 메모`,

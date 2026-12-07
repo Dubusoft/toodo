@@ -346,7 +346,8 @@ describe("TaskList of a workspace", () => {
 
     const details = await openDetails("Draft chapter");
     expect(within(details).getByRole("button", { name: "Complete #4" })).toBeInTheDocument();
-    expect(within(details).getByRole("button", { name: "Conclude #4 without completing" })).toBeInTheDocument();
+    expect(within(details).getByRole("button", { name: "Pause #4" })).toBeInTheDocument();
+    expect(within(details).queryByRole("button", { name: "Conclude #4 without completing" })).not.toBeInTheDocument();
     for (const name of ["Open pull request for #4", "Open #4 in herdr", "Restore worktree of #4", "Refresh commits of #4"]) {
       expect(within(details).queryByRole("button", { name })).not.toBeInTheDocument();
     }
@@ -361,7 +362,8 @@ describe("TaskList of a workspace", () => {
     expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
     expect(pullRequest).toHaveAttribute("title", "https://github.com/acme/app/pull/7");
     const menu = await openMenu(4, details);
-    expect(within(menu).getByRole("menuitem", { name: "Pause #4" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Conclude #4 without completing" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Pause #4" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Link issue to #4" })).not.toBeInTheDocument();
   });
 

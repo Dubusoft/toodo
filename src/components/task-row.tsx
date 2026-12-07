@@ -222,11 +222,33 @@ export function TaskRow({
         onSelect: () => setConcluding(true),
       }
     : null;
+  const pause: Action | null = active
+    ? {
+        key: "pause", changesData: true,
+        label: m.tasks.pause,
+        ariaLabel: m.tasks.pauseTask(task.id),
+        icon: <Pause />,
+        title: m.tasks.pauseHint,
+        disabled: pauseTask.isPending,
+        onSelect: () => pauseTask.mutate(task.id),
+      }
+    : null;
+  const reopen: Action | null = final
+    ? {
+        key: "reopen",
+        label: m.tasks.reopen,
+        ariaLabel: m.tasks.reopenTask(task.id),
+        icon: <RotateCcw />,
+        title: m.tasks.reopenHint,
+        onSelect: () => setCorrecting("reopen"),
+      }
+    : null;
   const primary = [start, complete].find((action) => action !== null) ?? null;
-  const others = [start, complete, conclude].filter(
+  // Start/Resume, Complete, Pause and Reopen are the buttons of the details sheet; the rest is in "More".
+  const others = [start, complete, pause, reopen].filter(
     (action): action is Action => action !== null && action !== primary,
   );
-  // Secondary actions always sit in the "More" menu, Delete last.
+  // Secondary actions always sit in the "More" menu (Conclude right after Edit), Delete last.
   const secondaryActions: (Action | null)[] = [
     !final
       ? {
@@ -240,17 +262,7 @@ export function TaskRow({
           },
         }
       : null,
-    active
-      ? {
-          key: "pause", changesData: true,
-          label: m.tasks.pause,
-          ariaLabel: m.tasks.pauseTask(task.id),
-          icon: <Pause />,
-          title: m.tasks.pauseHint,
-          disabled: pauseTask.isPending,
-          onSelect: () => pauseTask.mutate(task.id),
-        }
-      : null,
+    conclude,
     !final
       ? {
           key: "wait",
@@ -290,16 +302,6 @@ export function TaskRow({
           icon: <Flag />,
           title: m.tasks.changeOutcomeHint,
           onSelect: () => setCorrecting("outcome"),
-        }
-      : null,
-    final
-      ? {
-          key: "reopen",
-          label: m.tasks.reopen,
-          ariaLabel: m.tasks.reopenTask(task.id),
-          icon: <RotateCcw />,
-          title: m.tasks.reopenHint,
-          onSelect: () => setCorrecting("reopen"),
         }
       : null,
     final && task.completionNote === null && !addingNote
