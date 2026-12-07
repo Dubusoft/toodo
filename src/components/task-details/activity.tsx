@@ -4,7 +4,7 @@ import type { NoteKind, Task } from "@/lib/bindings";
 import { formatFull } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { markdownPreview } from "@/lib/markdown";
-import { serverText } from "@/lib/server-text";
+import { restatesStatusReason, serverText } from "@/lib/server-text";
 import { Badge, type BadgeProps } from "@astryxdesign/core/Badge";
 import { DetailField, Markdown, toneBadges } from "@/components/task-common";
 
@@ -23,8 +23,9 @@ function NoteKindBadge({ kind }: { kind: NoteKind }) {
 }
 
 /**
- * Notes agents left on the task through the MCP server: all of them in the details sheet,
- * the latest one in a list row.
+ * Notes agents left on the task through the MCP server: in the details sheet all of them but
+ * those the server wrote only to repeat a status change reason the Timeline field already shows,
+ * in a list row the latest one.
  */
 export function TaskNotes({ task, detailed }: { task: Task; detailed: boolean }) {
   const { locale, m } = useI18n();
@@ -48,10 +49,14 @@ export function TaskNotes({ task, detailed }: { task: Task; detailed: boolean })
       </p>
     );
   }
+  const shown = notes.filter((note) => !restatesStatusReason(note, task.timeline));
+  if (shown.length === 0) {
+    return null;
+  }
   return (
-    <DetailField label={m.details.notes.count(notes.length)}>
+    <DetailField label={m.details.notes.count(shown.length)}>
       <ol aria-label={m.details.notes.ofTask(task.id)} className="flex flex-col gap-3">
-        {notes.map((note, index) => (
+        {shown.map((note, index) => (
           <li key={index} className="flex flex-col gap-0.5">
             <div className="flex items-center gap-1.5">
               <NoteKindBadge kind={note.kind} />

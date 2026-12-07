@@ -1,4 +1,4 @@
-import type { TaskResolution, TaskStatus } from "@/lib/bindings";
+import type { TaskEvent, TaskNote, TaskResolution, TaskStatus } from "@/lib/bindings";
 import type { Locale } from "@/lib/i18n";
 import { formatFull } from "@/lib/timeline";
 import type { Messages } from "@/locales/en";
@@ -52,6 +52,23 @@ export function serverText(text: string, m: Messages, locale: Locale): string {
   if ((match = text.match(/^cannot reach the push service: ([\s\S]+)$/))) return copy.pushUnreachable(match[1]);
   if (text.startsWith("notifications belong to a device, and this browser is signed in without one")) return copy.pushNeedsDevice;
   return text;
+}
+
+/**
+ * Whether the server wrote this note only to repeat the reason of a status change recorded at
+ * the same time: `Paused: <reason>` and `Resumed: <reason>` beside a pause or resume
+ * (`server/src/mcp/tools/lifecycle.ts`), and `Paused: waiting on <tasks>` beside the
+ * `Waiting on <tasks>` of a prerequisite's pause (`server/src/storage/task-dependencies.ts`).
+ */
+export function restatesStatusReason(note: TaskNote, timeline: TaskEvent[]): boolean {
+  return timeline.some(
+    ({ at, reason }) =>
+      reason !== null &&
+      at === note.at &&
+      (note.body === `Paused: ${reason}` ||
+        note.body === `Resumed: ${reason}` ||
+        (reason.startsWith("Waiting on ") && note.body === `Paused: waiting on ${reason.slice("Waiting on ".length)}`)),
+  );
 }
 
 /** A wait's time as the server writes it: RFC 3339 in UTC, or Unix seconds out of its range. */
