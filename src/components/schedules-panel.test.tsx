@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
-import { SchedulesPanel, kindFromName } from "@/components/schedules-panel";
+import { SchedulesPanel } from "@/components/schedules-panel";
 import type { ScheduledJob, ScheduleRequest } from "@/lib/supervisor-schedules";
 import { chooseOption } from "@/test/app";
 
@@ -41,13 +41,13 @@ function serve(jobs: readonly ScheduledJob[], answer: (request: ScheduleRequest)
   return posted;
 }
 
-function renderPanel(language = "ko-KR") {
+function renderPanel(language = "ko-KR", onOpenChat: () => void = () => {}) {
   localStorage.setItem("toodo-locale", language.startsWith("ko") ? "ko" : "en");
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <I18nProvider>
       <QueryClientProvider client={queryClient}>
-        <SchedulesPanel active />
+        <SchedulesPanel active onOpenChat={onOpenChat} />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -68,7 +68,7 @@ describe("SchedulesPanel", () => {
     expect(screen.queryByText("the supervisor is backoff")).not.toBeInTheDocument();
   });
 
-  it("lists every job with its schedule as a sentence, its description first and its command folded, its next and last run and result, and pauses one", async () => {
+  it("lists every job with its schedule as a sentence, its description first and no command or event kind, its next and last run and result, and pauses one", async () => {
     const posted = serve([digest, tidy, office], () => Response.json({ ok: true, jobs: [{ ...digest, paused: true, nextRunAt: null }, tidy, office], timeZone }));
     renderPanel();
 
@@ -76,11 +76,12 @@ describe("SchedulesPanel", () => {
     expect(within(row).getByText("매일 오전 6:00 (KST)")).toBeInTheDocument();
     expect(within(row).getByText("Gmail digest posted to #daily-reports")).toBeInTheDocument();
     expect(within(row).getByText("gmail-digest")).toBeInTheDocument();
-    expect(within(row).getByText("zele digest")).not.toBeVisible();
+    expect(within(row).queryByText("zele digest")).not.toBeInTheDocument();
+    expect(within(row).queryByText("GMAIL_DIGEST")).not.toBeInTheDocument();
     expect(within(row).getByText("성공")).toHaveAttribute("title", "자세한 내용: ok");
     const failing = screen.getByRole("listitem", { name: "Dori 정기 실행 memory-tidy" });
     expect(within(failing).getByText("매일 오전 4:00 (KST)")).toBeInTheDocument();
-    expect(within(failing).getByText("MEMORY_TIDY")).not.toBeVisible();
+    expect(within(failing).queryByText("MEMORY_TIDY")).not.toBeInTheDocument();
     expect(within(failing).getByText("실패")).toHaveClass("text-destructive");
     expect(within(failing).getByRole("alert")).toHaveTextContent("memory-tidy exited 1");
     expect(within(screen.getByRole("listitem", { name: "Dori 정기 실행 office-poll" })).getByText("*/15 9-18 * * 1-5 (Asia/Seoul)")).toBeInTheDocument();
@@ -91,15 +92,15 @@ describe("SchedulesPanel", () => {
     expect(posted).toEqual([{ op: "pause", name: "gmail-digest" }]);
   });
 
-  it("edits a description and a schedule with the pickers, shows the command, and saves the schedule as cron in the display time zone", async () => {
+  it("edits only the schedule with the pickers, without the description or command, and saves the schedule as cron in the display time zone", async () => {
     const posted = serve([digest]);
     renderPanel();
     const row = await screen.findByRole("listitem", { name: "Dori 정기 실행 gmail-digest" });
     fireEvent.click(within(row).getByRole("button", { name: "gmail-digest 편집" }));
     const form = within(row).getByRole("form", { name: "gmail-digest 편집" });
     expect(within(form).queryByLabelText(/cron 식/)).not.toBeInTheDocument();
-    expect(within(form).getByText("zele digest")).toBeInTheDocument();
-    fireEvent.change(within(form).getByLabelText(/^설명/), { target: { value: " Weekday Gmail digest " } });
+    expect(within(form).queryByText("zele digest")).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText(/^설명/)).not.toBeInTheDocument();
     chooseOption(within(form).getByRole("combobox", { name: "반복" }), "매주");
     fireEvent.click(within(form).getByRole("checkbox", { name: "수" }));
     chooseOption(within(form).getByRole("combobox", { name: "시" }), "오전 9시");
@@ -107,8 +108,20 @@ describe("SchedulesPanel", () => {
     expect(within(form).getByRole("note")).toHaveTextContent("매주 월·수요일 오전 9:30 (KST)");
     fireEvent.click(within(form).getByRole("button", { name: "저장" }));
     await vi.waitFor(() =>
-      expect(posted).toEqual([{ op: "edit", name: "gmail-digest", timing: { cron: "30 9 * * 1,3" }, tz: "Asia/Seoul", description: "Weekday Gmail digest" }]),
+      expect(posted).toEqual([{ op: "edit", name: "gmail-digest", timing: { cron: "30 9 * * 1,3" }, tz: "Asia/Seoul" }]),
     );
+  });
+
+  it("offers no form to add a routine, and asks Dori in the chat instead, also while there is none", async () => {
+    serve([]);
+    const onOpenChat = vi.fn();
+    renderPanel("en-US", onOpenChat);
+    expect(await screen.findByText("No routines yet. Ask Dori below to set one up.")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Example requests" })).toHaveTextContent("Every weekday at 9am, summarize my unread Gmail");
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Ask Dori" }));
+    expect(onOpenChat).toHaveBeenCalledTimes(1);
   });
 
   it("edits a cron expression the pickers cannot show under Advanced, and shows why the supervisor refused it", async () => {
@@ -123,15 +136,7 @@ describe("SchedulesPanel", () => {
     fireEvent.change(raw, { target: { value: "0 0 31 2 *" } });
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("never fires");
-    expect(posted).toEqual([{ op: "edit", name: "office-poll", timing: { cron: "0 0 31 2 *" }, tz: "Asia/Seoul", description: "Gmail digest posted to #daily-reports" }]);
+    expect(posted).toEqual([{ op: "edit", name: "office-poll", timing: { cron: "0 0 31 2 *" }, tz: "Asia/Seoul" }]);
   });
 });
 
-describe("kindFromName", () => {
-  it("makes the event kind Dori accepts from a job name", () => {
-    expect(kindFromName("gmail-digest")).toBe("GMAIL_DIGEST");
-    expect(kindFromName(" 1st.weekly_run ")).toBe("JOB_1ST_WEEKLY_RUN");
-    expect(kindFromName("-")).toBe("");
-    expect(kindFromName("a".repeat(60))).toMatch(/^[A-Z][A-Z0-9_]{1,40}$/);
-  });
-});

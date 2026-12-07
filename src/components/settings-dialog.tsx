@@ -197,12 +197,15 @@ export function SettingsDialog({
   open,
   openAt = null,
   onClose,
+  onOpenChat,
   returnFocus,
 }: {
   open: boolean;
   /** Where an opening starts; null starts at the list, or General from `md` up. */
   openAt?: SettingsSection | null;
   onClose: () => void;
+  /** Closes Settings and opens the chat, for asking Dori. */
+  onOpenChat: () => void;
   returnFocus: () => HTMLElement | null | undefined;
 }) {
   const m = useMessages();
@@ -424,7 +427,7 @@ export function SettingsDialog({
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
                   ) : item.id === "dori" ? (
-                    <DoriPanel active={open && shown === "dori"} />
+                    <DoriPanel active={open && shown === "dori"} onOpenChat={onOpenChat} />
                   ) : item.id === "guidelines" ? (
                     <Guidelines scope="global" />
                   ) : item.id === "backups" ? (
