@@ -1524,8 +1524,11 @@ export const LANE_TERMINAL_MAX_SIZE = 300;
 /** The most bytes one `input` action carries, decoded. */
 export const LANE_TERMINAL_INPUT_MAX_BYTES = 4096;
 
-/** The most output bytes a web terminal stream sends past the browser's last `credit`. */
-export const LANE_TERMINAL_WINDOW_BYTES = 64 * 1024;
+/**
+ * The most output bytes a web terminal stream sends past the browser's last `credit`. The first paint (10,000 lines of
+ * history, about 1.5 MB) arrives one window per credit round trip, so a small window makes it crawl over a slow link.
+ */
+export const LANE_TERMINAL_WINDOW_BYTES = 256 * 1024;
 
 /**
  * How many lines of a lane's earlier output a web terminal keeps to scroll back through: the browser's scrollback, and
