@@ -72,10 +72,19 @@ export type CiIo = {
   readonly launch: (deps: FlowDeps, request: MergeLaneRequest) => Promise<{ readonly ok: boolean; readonly detail: string }>;
   /** Called after each CI_MERGED (a merge the supervisor made and read back), with the base it merged into. */
   readonly merged?: (pull: OpenPull, base: string) => Promise<void>;
+  /** Waits between reads of a PR whose mergeability GitHub is still computing; absent re-reads at once. */
+  readonly pause?: (ms: number) => Promise<void>;
 };
 
 /** A merge GitHub refused this many times stops retrying and goes to the lead as OPERATION_FAILED. */
 export const MERGE_ATTEMPTS = 3;
+
+/**
+ * Reads of a claimed PR, MERGEABILITY_PAUSE_MS apart, while GitHub reports its mergeability UNKNOWN. Every merge into the
+ * base makes GitHub recompute it for the other open PRs, so without these re-reads only one PR merges per poll.
+ */
+export const MERGEABILITY_READS = 5;
+export const MERGEABILITY_PAUSE_MS = 3_000;
 
 /** Polls in a row whose follow-up of one PR head threw before the lead hears CI_FOLLOW_STUCK. */
 export const CI_FOLLOW_STUCK_POLLS = 3;
@@ -585,12 +594,13 @@ export class CiFollowUp {
       return;
     }
     if (op?.state !== "verified") {
-      const view = await viewPull(deps, pull);
-      const gate = mergeGate(view, pull.sha, base);
-      if (gate.verdict === "conflict") return this.conflict(lane, pull, emit);
+      let view = await viewPull(deps, pull);
       // Merged only once the lane says it is done with this head; read fresh so a claim made since the poll counts.
       const fresh = (await deps.registry.read(lane.key)) ?? lane;
       const { lane: claimed, claim } = await this.claimant(fresh, pull);
+      if (claim.ok) view = await this.computedView(pull, view);
+      const gate = mergeGate(view, pull.sha, base);
+      if (gate.verdict === "conflict") return this.conflict(lane, pull, emit);
       if (gate.verdict === "wait") {
         if (gate.why.startsWith("base ")) this.settled.add(target);
         else if (claim.ok && stuckWait(gate.why)) this.stall(fresh, pull, gate.why, "claimed at this head, but the supervisor cannot merge it as it stands: fix its checks, review or draft state, or merge it by hand", emit);
@@ -646,6 +656,15 @@ export class CiFollowUp {
     try { await this.review.recordBaseRace(claimant, pull, sha, emit); } catch (e) {
       console.error(`CI_FOLLOW_ERROR ${pull.repo}#${pull.number} base race check: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /** `view` once GitHub has computed its mergeability, re-reading up to MERGEABILITY_READS times; the last read otherwise. */
+  private async computedView(pull: OpenPull, view: PrView): Promise<PrView> {
+    for (let read = 1; read < MERGEABILITY_READS && view.state === "OPEN" && (view.mergeable === "UNKNOWN" || view.mergeStateStatus === "UNKNOWN"); read++) {
+      await this.io.pause?.(MERGEABILITY_PAUSE_MS);
+      view = await viewPull(this.deps, pull);
+    }
+    return view;
   }
 
   /**
@@ -802,4 +821,4 @@ export const launchMergeLane = async (deps: FlowDeps, request: MergeLaneRequest)
   }
 };
 
-export const defaultCiIo: CiIo = { launch: launchMergeLane };
+export const defaultCiIo: CiIo = { launch: launchMergeLane, pause: (ms) => Bun.sleep(ms) };
