@@ -190,8 +190,11 @@ describe("App: search, command palette, and navigation", () => {
     fireEvent.keyDown(search, { key: "Enter" });
     expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 2, name: "herdr" })).toBeInTheDocument();
-    const details = await screen.findByRole("complementary", { name: "Task details" });
-    expect(within(details).getByText("Ship pane events")).toBeInTheDocument();
+    // The loading sheet has the same landmark name and is replaced once the details load.
+    await waitFor(() => {
+      const details = screen.getByRole("complementary", { name: "Task details" });
+      expect(within(details).getByRole("heading", { name: "Ship pane events" })).toBeInTheDocument();
+    });
 
     fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     const again = screen.getByRole("combobox", { name: "Search actions and tasks" });
