@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { sign } from "node:crypto";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   BAD_MAC_CLOSE_AFTER, ENROLL_CODE_FINISH_MS, ENROLL_CODE_TTL_MS, RUNNER_KEY_FILES, RunnerAuth, SupervisorAuth, enrollOverStdio, enrollRunner, fingerprint, transcript, type HandshakeParams,
@@ -99,6 +99,28 @@ test("SSH enrollment exchanges the original proof frames and refuses a wrong fin
   expect(enrollOverStdio(params, reply)).toBeUndefined();
   expect(run.auth.supervisorKey()).toBe(sup.auth.publicKey);
   expect(sup.auth.enroll(body)).toMatchObject({ ok: false, detail: "enrollment code already used" });
+});
+
+test("a pinned supervisor key is replaced only with replace: another key is RUNNER_PIN_CONFLICT, the same key pins again", async () => {
+  const a = supervisor("pin-a");
+  const b = supervisor("pin-b");
+  const run = runner("pin-runner", a.net);
+  expect((await enroll(a, run)).ok).toBe(true);
+  const path = join(run.auth.dir, RUNNER_KEY_FILES.supervisor);
+  const before = readFileSync(path, "utf8");
+  const pin = (sup: Sup, options?: { replace?: boolean }): void => {
+    const code = sup.auth.issueCode(LABEL).code;
+    const request = run.auth.enrollRequest(code, LABEL, HOST);
+    const accepted = sup.auth.enroll(request);
+    if (!accepted.ok) throw new Error(accepted.detail);
+    run.auth.pinSupervisor(code, request, accepted.reply, sup.auth.fingerprint, options);
+  };
+  expect(() => pin(b)).toThrow(`RUNNER_PIN_CONFLICT runner is pinned to supervisor ${a.auth.fingerprint}, refusing ${b.auth.fingerprint}; run \`dori runner enroll\``);
+  expect(readFileSync(path, "utf8")).toBe(before);
+  pin(a);
+  expect(readFileSync(path, "utf8")).toBe(before);
+  pin(b, { replace: true });
+  expect(run.auth.supervisorKey()).toBe(b.auth.publicKey);
 });
 
 describe("runner authentication", () => {

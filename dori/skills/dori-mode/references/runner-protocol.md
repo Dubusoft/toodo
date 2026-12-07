@@ -128,8 +128,13 @@ or the environment. The runner makes its key pair and sends `enroll {label, host
 `proof` is an HMAC keyed with the code, so the code itself never crosses the connection. The supervisor accepts it
 only for an unused, unexpired code of that label, marks the code used, stores the key and `hostId`, and answers
 `enroll.ok` with its public key and its own proof. The runner checks that key against the fingerprint from stdin and
-the proof, pins it, and closes. A refusal is `RUNNER_ENROLL_REFUSED`. The local runner on the lead host is enrolled
-by the supervisor in-process when the hub opens, unless it is already enrolled to this supervisor or was revoked.
+the proof, pins it, and closes. A refusal is `RUNNER_ENROLL_REFUSED`. A pinned supervisor key is replaced only by an
+explicit re-enroll: `dori runner serve --enroll`, or the script of a pasted enrollment (it sends `replace=1` to
+`--enroll-only`). Any other enrollment that would pin a different key fails with `RUNNER_PIN_CONFLICT`, naming both
+fingerprints, and leaves `keys/supervisor.pub` as it was. The local runner on the lead host is enrolled by the
+supervisor in-process when the hub opens, unless it is already enrolled to this supervisor or was revoked. When it is
+pinned to another supervisor's key (e.g. a second server on the host resolved the same home), the hub leaves it alone
+and logs `RUNNER_ENROLL_REFUSED runner=<label> pinned=<fp> this=<fp> ...`; `dori runner enroll` re-enrolls it.
 
 **Connection handshake.** The runner sends `hello` with a nonce and an ephemeral X25519 key. The supervisor answers
 `hello.challenge` with its nonce, its ephemeral key and a signature over the handshake transcript; the runner

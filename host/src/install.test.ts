@@ -102,8 +102,17 @@ describe("service files", () => {
     expect(unit).toContain("Environment=PATH=/home/me/.local/lib/toodo-bun/bin:/home/me/.local/bin:/usr/bin");
   });
 
+  test("the plist carries TOODO_HOME and DORI_HOME when init ran with them", () => {
+    const plist = renderPlist({ ...INSTALL, manager: "launchd" }, { HOME: "/Users/me", TOODO_HOME: "/Users/me/root", DORI_HOME: "/Users/me/old" });
+    expect(plist).toContain("<key>TOODO_HOME</key><string>/Users/me/root</string>");
+    expect(plist).toContain("<key>DORI_HOME</key><string>/Users/me/old</string>");
+  });
+
   test("the plist runs the same command and logs to the data directory", () => {
-    const plist = renderPlist({ ...INSTALL, manager: "launchd" });
+    const plist = renderPlist({ ...INSTALL, manager: "launchd" }, { HOME: "/tmp/t<2307>" });
+    expect(plist).toContain("<key>HOME</key><string>/tmp/t&lt;2307&gt;</string>");
+    expect(plist).not.toContain("TOODO_HOME");
+    expect(plist).not.toContain("DORI_HOME");
     expect(plist).toContain("<string>/home/me/.local/lib/toodo/bin/toodo</string><string>serve</string>");
     expect(plist).toContain("<key>TOODO_LISTEN</key><string>127.0.0.1:47616</string>");
     expect(plist).toContain("<string>/home/me/data dir/server.log</string>");
@@ -613,7 +622,7 @@ describe("uninstall", () => {
       ...(signedIn ? [[join(data, "remote-access.json"), JSON.stringify({ service: "https://toodo.dev", machineToken: "server-token", handle: "me", enabled: true, turnedOff: false })]] as [string, string][] : []),
       [join(home, ".dori", "config.json"), "{}"],
       ...(manager === "systemd" ? [[p.unit, renderUnit(install)], [join(`${p.unit}.d`, "notify.conf"), "[Unit]\n"], [join(dirname(p.unit), "dori-failure-notify@.service"), "[Service]\n"]] as [string, string][] : []),
-      ...(manager === "launchd" ? [[p.plist, renderPlist(install)]] as [string, string][] : []),
+      ...(manager === "launchd" ? [[p.plist, renderPlist(install, d.env)]] as [string, string][] : []),
     ];
     for (const [file, text] of files) {
       mkdirSync(dirname(file), { recursive: true });

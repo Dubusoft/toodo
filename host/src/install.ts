@@ -231,7 +231,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
   writeAtomic(join(p.config, "data-dir"), `${install.dataDir}\n`);
   writeAtomic(join(p.config, "install.json"), `${JSON.stringify(install, null, 2)}\n`);
   if (manager === "systemd") writeAtomic(p.unit, renderUnit(install));
-  if (manager === "launchd") writeAtomic(p.plist, renderPlist(install));
+  if (manager === "launchd") writeAtomic(p.plist, renderPlist(install, d.env));
   if (manager === "task") await registerTask(d, install, p.config);
   if (previous?.manager === "systemd" && manager !== "systemd") rmSync(p.unit, { force: true });
   if (previous?.manager === "launchd" && manager !== "launchd") rmSync(p.plist, { force: true });

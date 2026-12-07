@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { enrollRunner, RunnerAuth } from "../src/runner/auth.ts";
+import { enrollRunner, RUNNER_KEY_FILES, RunnerAuth } from "../src/runner/auth.ts";
 import { CALL_TIMEOUT_MS, COMMAND_TIMEOUTS, newCmdId, QUERY_TIMEOUT_MS, RunnerUnavailable } from "../src/runner/call.ts";
 import { RunnerClient } from "../src/runner/client.ts";
 import { readRunnerRows, resetRunnerGen } from "../src/runner/hub.ts";
@@ -51,6 +51,33 @@ const runnerAt = (dir: string, label: string, hostId: string, connect: Connector
   });
   return { auth, state, outbox, client, logs };
 };
+
+test("a local runner pinned to another supervisor is not re-enrolled: RUNNER_ENROLL_REFUSED and its supervisor.pub is unchanged", () => {
+  const tmp = withState();
+  cleanups.push(tmp.done);
+  const runnerDir = join(tmp.dir, "runner");
+  const clock = fakeClock(Date.parse("2026-11-05T00:00:00Z"));
+  const open = (state: string, lines: string[]) => openRunnerHub(join(tmp.dir, state), runnerDir, clock.now, clock.now, (line) => { lines.push(line); }, { hostId: "host-a" });
+  const first: string[] = [];
+  const production = open("prod", first);
+  const productionFp = production.auth.fingerprint;
+  production.close();
+  expect(first).toContain("RUNNER_ENROLLED runner=local hostId=host-a local");
+  const pinPath = join(runnerDir, "keys", RUNNER_KEY_FILES.supervisor);
+  const pinned = readFileSync(pinPath, "utf8");
+
+  const second: string[] = [];
+  const other = open("other", second);
+  const otherFp = other.auth.fingerprint;
+  other.close();
+  expect(second.some((l) => l.startsWith("RUNNER_ENROLLED"))).toBe(false);
+  expect(second.find((l) => l.startsWith("RUNNER_ENROLL_REFUSED "))).toStartWith(`RUNNER_ENROLL_REFUSED runner=local pinned=${productionFp} this=${otherFp} `);
+  expect(readFileSync(pinPath, "utf8")).toBe(pinned);
+
+  const again: string[] = [];
+  open("prod", again).close();
+  expect(again.some((l) => l.startsWith("RUNNER_ENROLL"))).toBe(false);
+});
 
 test("enroll over the unix socket, connect, a policy-rejected command answers RUNNER_CMD_REJECTED, then gen fencing, rotate and revoke", async () => {
   const tmp = withState();
