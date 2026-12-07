@@ -222,8 +222,11 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
     save.mutate({ enabled, intervalHours, keep, directory: directory.trim() || null });
   }
 
+  // Under a finger the rows stand 28px apart: each number field's tap strips (`src/index.css`) grow 10px, and the 8px
+  // left between facing strips keeps the browser's touch adjustment from moving a tap on one field onto the other,
+  // which Astryx would then drop. "More options" pads its own 44px row instead of reaching into the keep row.
   return (
-    <form onSubmit={submit} aria-label={t.auto} className="flex flex-col gap-2">
+    <form onSubmit={submit} aria-label={t.auto} className="flex flex-col gap-2 pointer-coarse:gap-7">
       <CheckboxInput size="sm" label={t.autoToggle} value={enabled} onChange={setEnabled} />
       <div className="flex items-center gap-2">
         {fill(t.intervalField, { input: (
@@ -260,7 +263,7 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
       {/* The directory is a path on the server's disk: shown on the server's own machine, or while one is saved so it can be cleared. */}
       {(onServerHost(location.hostname) || Boolean(initial.directory)) && (
         <details open={Boolean(initial.directory)}>
-          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.moreOptions}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:py-3">{t.moreOptions}</summary>
           <TextInput
             size="sm"
             label={t.directory}
