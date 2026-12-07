@@ -113,6 +113,10 @@ const autopilot = (h: World, count: number) => {
       },
       read: async (id) => record(id),
       reportBlocker: async (id) => ({ wrote: true, task: record(id) }),
+      pause: async (id) => {
+        tasks.set(id, { ...tasks.get(id)!, status: "planned" });
+        return { wrote: true, task: record(id) };
+      },
     },
     worktreeRoot: () => worktrees.dir,
   };

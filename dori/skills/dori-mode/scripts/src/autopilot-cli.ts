@@ -380,7 +380,9 @@ const launch = async (deps: AutopilotDeps, positionals: readonly string[], v: Re
  * `dori autopilot rearm <taskId>`, on the owner's word: the task's attempts so far (launch attempts and executor
  * sequences) stop refusing it, so once it judges LAUNCH again (e.g. its wait ended) its next launch is attempt n+1.
  * Writes one verified re-arm row covering the highest attempt number, under the launch lock; launches nothing and works
- * while paused. Refuses while an attempt still runs; re-arming again with no attempt since changes nothing.
+ * while paused. Refuses while an attempt still runs; re-arming again with no attempt since changes nothing. After the
+ * REARMED line (exit 0 either way) it reads the task: one that is not waiting yet not planned (or is gone) still judges
+ * REFUSE not-planned, so AUTOPILOT_REARM_NOT_PLANNED goes to err; an unreadable task gives AUTOPILOT_REARM_UNCHECKED.
  */
 const rearm = async (deps: AutopilotDeps, positionals: readonly string[], note: string | undefined): Promise<number> => {
   const [id, ...more] = positionals;
@@ -404,6 +406,13 @@ const rearm = async (deps: AutopilotDeps, positionals: readonly string[], note: 
       settleOperation(deps.store, deps.now(), row.id, "verified", why ? `re-armed: ${why}` : "re-armed");
     }
     deps.out(`AUTOPILOT_REARMED #${taskId} through=${last} next=${autopilotLaneKey(taskId, last + 1)}${already ? " (already)" : ""}`);
+    try {
+      const [found] = await deps.toodo().tasksByIds([taskId]);
+      if (found === undefined) deps.err(`AUTOPILOT_REARM_NOT_PLANNED #${taskId} task-missing`);
+      else if (found.wait === null && found.status !== "planned") deps.err(`AUTOPILOT_REARM_NOT_PLANNED #${taskId} status=${found.status}: Toodo does not show the task planned, so it will not launch; pause it in Toodo (pause_task) to let attempt ${last + 1} run`);
+    } catch (e) {
+      deps.err(`AUTOPILOT_REARM_UNCHECKED #${taskId} ${e instanceof Error ? e.message : String(e)}`);
+    }
     return 0;
   } finally {
     release();

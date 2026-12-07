@@ -74,7 +74,7 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly stateDir: string;
   readonly ciMergeBase: string;
   readonly toodo: () => Pick<ToodoClient, "task" | "tasksByIds" | "flaggedTasks" | "guidelines" | "workspaceRepository">;
-  readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker">;
+  readonly writer: Pick<ToodoWriter, "startTask" | "read" | "reportBlocker" | "pause">;
   readonly readLane: (key: string) => Promise<Lane | null | undefined>;
   /** done requires STARTUP_OK evidence; not-done requires positive evidence nothing started, not registry absence. */
   readonly observeLaunch: (input: LaunchInput) => Promise<Observed>;
@@ -165,7 +165,10 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
   return reasons.length ? { kind: "review" as const, reasons } : { ...planned, task };
 };
 
-/** Finish the ledger and its follow-up before closing the sequence; a crash resumes any unfinished follow-up. */
+/**
+ * Finish the ledger and its follow-up before closing the sequence; a crash resumes any unfinished follow-up. A failed or review
+ * execution that started the task pauses it back to planned (Toodo pause), so a later re-arm can relaunch it.
+ */
 const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResult> => {
   const data = dataOf(deps.store.get(row.id)!);
   const outcome = data.outcome!;
@@ -191,6 +194,16 @@ const finish = async (deps: ExecutorDeps, row: Operation): Promise<ExecutorResul
       async () => { await deps.writer.reportBlocker(data.taskId, note); return { ok: true, detail: note }; },
       async () => (await deps.writer.read(data.taskId)).notes.some((n) => n.kind === "blocker" && n.body === note) ? "done" : "not-done");
     if (blocked.op.state !== "verified") return resultOf(data, outcome);
+  }
+  if ((outcome === "review" || outcome === "failed") && deps.store.get(stepId(row, "start-task"))?.state === "verified") {
+    const current = await deps.writer.read(data.taskId);
+    if (current.status === "in_progress" && current.refs.includes(`lane:${data.laneKey}`)) {
+      const reason = `Autopilot ${data.laneKey} did not start: ${detail}`;
+      const paused = await perform(deps.store, deps.now, step(row, "pause", { taskId: data.taskId, reason }),
+        async () => { await deps.writer.pause(data.taskId, reason); return { ok: true, detail: reason }; },
+        async () => (await deps.writer.read(data.taskId)).status === "planned" ? "done" : "not-done");
+      if (paused.op.state !== "verified") return resultOf(data, outcome);
+    }
   }
   const notice = step(row, "notice", { laneKey: data.laneKey, outcome, detail });
   // The journal enqueue is idempotent by id. A lost receipt may enqueue the same id, never a second notification.

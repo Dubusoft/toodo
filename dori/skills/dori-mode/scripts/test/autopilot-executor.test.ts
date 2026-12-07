@@ -43,9 +43,10 @@ const harness = (initial = task(), attempt = 1) => {
   let mutateOnStart = false;
   let worktreeRoot: string | undefined = "/wt/";
   const dirs: string[] = [];
-  const calls = { start: 0, brief: 0, admit: 0, launch: 0, blocker: 0, notify: 0, reserve: 0 };
+  const calls = { start: 0, brief: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 };
   const notes: { kind: string; body: string }[] = [];
   const startReasons: (string | undefined)[] = [];
+  const pauseReasons: string[] = [];
   const lanes = new Map<string, Lane>();
   const files = new Map<string, string>();
   const notices = new Map<string, string>();
@@ -85,6 +86,7 @@ const harness = (initial = task(), attempt = 1) => {
       },
       read: async () => { checkpoint(); return record(); },
       reportBlocker: async (_id, note) => { checkpoint(); calls.blocker++; notes.push({ kind: "blocker", body: note }); return { wrote: true, task: record() }; },
+      pause: async (_id, reason) => { checkpoint(); calls.pause++; pauseReasons.push(reason); current = { ...current, status: "planned" }; return { wrote: true, task: record() }; },
     },
     readLane: async (key) => { checkpoint(); return lanes.get(key); },
     observeLaunch: async () => { checkpoint(); return observed; },
@@ -127,7 +129,7 @@ const harness = (initial = task(), attempt = 1) => {
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
   });
   return {
-    fresh, calls, lanes, files, notices, notes, startReasons, logs, inputs, placements, dirs,
+    fresh, calls, lanes, files, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs,
     worktreeRoot: (value: string | undefined) => { worktreeRoot = value; },
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
@@ -146,7 +148,7 @@ const freshStore = () => new SqliteOperations(storePath(dir));
 test("ready contract reserves, starts, writes, launches and settles exactly once, with no thread", async () => {
   const h = harness(task({ refs: [...task().refs, "mode:mass-ulw", "model:test-model"] }));
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
-  expect(h.calls).toEqual({ start: 1, brief: 1, admit: 1, launch: 1, blocker: 0, notify: 1, reserve: 1 });
+  expect(h.calls).toEqual({ start: 1, brief: 1, admit: 1, launch: 1, blocker: 0, pause: 0, notify: 1, reserve: 1 });
   expect(h.inputs[0]).toMatchObject({ key: KEY, done: "pr owner/repo autopilot/12", mode: "mass-ulw", model: "test-model", task: 12, thread: "none" });
   expect(h.startReasons).toEqual([`Autopilot ${KEY}: mode mass-ulw, mode:mass-ulw ref`]);
   expect(h.inputs[0]!.cwd).toBe(`/wt/repo-${KEY}`);
@@ -227,6 +229,16 @@ test("local placement without a known worktree root goes to review before any la
   expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["worktree-root-missing"] });
   expect([h.calls.admit, h.dirs.length]).toEqual([0, 0]);
   expect(ledgerRows(store)[0]?.state).toBe("failed");
+  expect([h.calls.start, h.calls.pause]).toEqual([1, 1]);
+  expect(h.pauseReasons).toEqual([`Autopilot ${KEY} did not start: worktree-root-missing`]);
+  expect((await h.fresh().writer.read(12)).status).toBe("planned");
+});
+
+test("a stop before start-task does not pause the task", async () => {
+  const h = harness(task({ dependsOn: [3] }));
+  h.dependencies([task({ id: 3, status: "in_progress", resolution: null })]);
+  await runExecutor(h.fresh(), [12]);
+  expect([h.calls.start, h.calls.pause]).toEqual([0, 0]);
 });
 
 test("HOLD keeps its queue and reservation, then resumes under the same lane key", async () => {
@@ -585,7 +597,8 @@ test("a sandbox check that keeps timing out fails the attempt with a blocker aft
   const results: (string | undefined)[] = [(await runExecutor(h.fresh(), [12]))[0]?.kind];
   for (let i = 1; i < SANDBOX_START_ATTEMPTS; i++) results.push((await reconcileExecutions({ ...h.fresh(), now: () => T0 + i * SANDBOX_RETRY_DELAY_MS }))[0]?.kind);
   expect(results).toEqual([...Array<string>(SANDBOX_START_ATTEMPTS - 1).fill("held"), "failed"]);
-  expect([h.calls.admit, h.calls.blocker]).toEqual([SANDBOX_START_ATTEMPTS, 1]);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([SANDBOX_START_ATTEMPTS, 1, 1]);
+  expect((await h.fresh().writer.read(12)).status).toBe("planned");
   expect(ledgerRows(store)[0]?.state).toBe("failed");
 });
 
@@ -600,7 +613,8 @@ test("a registered pane without STARTUP_OK is not a verified launch", async () =
 test("validation refusal fails before admission and records a blocker", async () => {
   const h = harness(); h.failValidation();
   expect((await runExecutor(h.fresh(), [12]))[0]?.kind).toBe("failed");
-  expect([h.calls.admit, h.calls.blocker]).toEqual([0, 1]);
+  expect([h.calls.admit, h.calls.blocker, h.calls.pause]).toEqual([0, 1, 1]);
+  expect((await h.fresh().writer.read(12)).status).toBe("planned");
 });
 
 test("default-off switch stops new and resumed executions", async () => {
@@ -669,15 +683,14 @@ test("a review before any reservation does not use up the attempt; the next tick
   expect(again.calls.admit).toBe(1);
 });
 
-test("a review after the reservation uses up the attempt; the changed task runs again as attempt 2 only once it reads planned", async () => {
+test("a review after the reservation uses up the attempt; the paused task runs again as attempt 2 with its changed contract", async () => {
   const h = harness(); h.changeOnStart();
   expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["contract-changed"] });
-  // The contract change releases attempt 1, but the started task is still in progress: the reservation refuses it.
-  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "refused", laneKey: "ap-12-2" });
-  expect([h.calls.start, h.calls.launch]).toEqual([1, 0]);
-  const again = harness(task({ description: "Changed scope" }), 2);
-  expect(await runExecutor(again.fresh(), [12])).toEqual([{ taskId: 12, laneKey: "ap-12-2", kind: "launched" }]);
-  expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])).toEqual([["1", "failed"], ["2", "verified"]]);
+  // The review paused the started task back to planned, so the reservation no longer refuses it.
+  expect([h.calls.start, h.calls.launch, h.calls.pause]).toEqual([1, 0, 1]);
+  expect((await h.fresh().writer.read(12)).status).toBe("planned");
+  expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ laneKey: "ap-12-2" });
+  expect(ledgerRows(store).filter((op) => op.action === "autopilot-launch").map((op) => [op.target, op.state])[0]).toEqual(["1", "failed"]);
   expect(ledgerRows(store).some((op) => op.action === "autopilot-rearm")).toBe(false);
 });
 
