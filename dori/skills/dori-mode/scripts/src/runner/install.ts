@@ -380,14 +380,14 @@ export const installScript = (
 
 /**
  * The script's enrollment: once, only while `<root>/runner/keys/supervisor.pub` is missing (every time for `reenroll`,
- * whose second pass pins the reply over the old key); the code and fingerprint
+ * whose second pass pins the reply over the old key, so it also sends `replace=1`); the code and fingerprint
  * reach the enrolling process through a pipe from the `printf` builtin, never an argv.
  */
 const enrollLines = (label: string, issue: EnrollIssue): string[] => [
   `C=${quote(issue.code)}`,
   `F=${quote(issue.fingerprint)}`,
   issue.reenroll ? "if :; then" : 'if [ ! -f "$R/keys/supervisor.pub" ]; then',
-  `  printf 'code=%s\\nfingerprint=%s\\n${issue.reply ? `reply=${issue.reply}\\n` : ""}' "$C" "$F" | "$BUN" "$R/bin/dori.js" runner serve --enroll-only --label ${quote(label)}`,
+  `  printf 'code=%s\\nfingerprint=%s\\n${issue.reply ? `reply=${issue.reply}\\n` : ""}${issue.reenroll ? "replace=1\\n" : ""}' "$C" "$F" | "$BUN" "$R/bin/dori.js" runner serve --enroll-only --label ${quote(label)}`,
   '  E=$?',
   `  [ "$E" -ne ${INSTALL_EXIT.enrollPending} ] || exit ${INSTALL_EXIT.enrollPending}`,
   `  [ "$E" -ne ${INSTALL_EXIT.runnerDir} ] || exit ${INSTALL_EXIT.runnerDir}`,
@@ -747,6 +747,7 @@ export const windowsInstallScript = (
     "  $Enroll = [System.Diagnostics.Process]::Start($Psi)",
     "  $Enroll.StandardInput.Write('code=' + $C + [char]10 + 'fingerprint=' + $F + [char]10)",
     ...(issue.reply ? [`  $Enroll.StandardInput.Write('reply=${issue.reply}' + [char]10)`] : []),
+    ...(issue.reenroll ? ["  $Enroll.StandardInput.Write('replace=1' + [char]10)"] : []),
     "  $Enroll.StandardInput.Close()",
     "  $Enroll.WaitForExit()",
     `  if ($Enroll.ExitCode -eq ${INSTALL_EXIT.enrollPending}) { exit ${INSTALL_EXIT.enrollPending} }`,

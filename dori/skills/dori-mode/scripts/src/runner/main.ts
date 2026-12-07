@@ -155,8 +155,11 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const input = parseEnrollInput(text);
     if (!input) return fail("RUNNER_ENROLL_INPUT_INVALID stdin must carry code=<code> and fingerprint=sha256:<hex> lines");
     const reply = /^reply=(\S+)$/m.exec(text)?.[1];
+    // `replace=1` (a pasted re-enrollment's script) replaces a supervisor key pinned already; without it a different
+    // pinned key refuses the enrollment with RUNNER_PIN_CONFLICT.
     const request = enrollOverStdio({
       auth, ...input, expectedFingerprint: input.fingerprint, label: identity.label, hostId: identity.hostId,
+      replace: /^replace=1$/m.test(text),
     }, reply);
     if (request) {
       // The relay host id this runner uplinks under once it is linked: a pasted enrollment records it as the fallback.
@@ -203,6 +206,8 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
       const enrolled = await enrollRunner({
         auth, connect: connector, code: input?.code as string, label: identity.label, hostId: identity.hostId,
         expectedFingerprint: input?.fingerprint as string,
+        // The operator piped a fresh `dori runner enroll` code in: an explicit re-enroll replaces the pinned key.
+        replace: true,
       });
       if (!enrolled.ok) fail(`${enrolled.code} ${enrolled.detail}`);
       console.log(`RUNNER_ENROLLED runner=${identity.label} supervisor=${enrolled.ok ? enrolled.supervisorFingerprint : ""}`);

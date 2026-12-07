@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { ensureRunnerDir, ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./runner/fs-safety.ts";
-import { RunnerAuth, SupervisorAuth } from "./runner/auth.ts";
+import { fingerprint, RunnerAuth, SupervisorAuth } from "./runner/auth.ts";
 import { HUB_FILE, RunnerHub } from "./runner/hub.ts";
 import {
   acceptLaneEvent, laneEventsAfter, type LaneHubDeps, type LaneStartReadbackDeps, readBackLaneStarts, releaseOrphanedReservations, runnerJournalHead,
@@ -98,16 +98,23 @@ export type RunnerHubOptions = Pick<HubHooks, "onHeartbeat" | "onHello" | "onEve
 };
 
 /**
- * Enrolls the local runner in-process when it has never been enrolled with this supervisor, or its pinned supervisor
- * key is not this one (both key stores are on this host, so no code crosses a link). A revoked local runner stays
- * revoked until `dori runner enroll`.
+ * Enrolls the local runner in-process when it has never been enrolled with this supervisor (both key stores are on this
+ * host, so no code crosses a link). A local runner whose pinned supervisor key is another supervisor's is left alone:
+ * its `keys/supervisor.pub` is never overwritten here (a second supervisor on this host, e.g. a test server that
+ * resolved the same home, must not take over the runner), RUNNER_ENROLL_REFUSED is logged, and only an explicit
+ * `dori runner enroll` re-enrolls it. A revoked local runner stays revoked until `dori runner enroll`.
  */
 const enrollLocalRunner = (auth: SupervisorAuth, hub: RunnerHub, runnerDir: string, hostId: string, log: (line: string) => void): void => {
   const identity = loadIdentity(runnerDir, LOCAL_RUNNER, hostId);
   const runnerAuth = new RunnerAuth(runnerDir);
   const row = auth.key(identity.label);
   if (row?.revokedAt !== undefined) return;
-  if (row && runnerAuth.supervisorKey() === auth.publicKey) return;
+  const pinned = runnerAuth.supervisorKey();
+  if (row && pinned === auth.publicKey) return;
+  if (pinned !== undefined && pinned !== auth.publicKey) {
+    log(`RUNNER_ENROLL_REFUSED runner=${identity.label} pinned=${fingerprint(pinned)} this=${auth.fingerprint} dir=${runnerDir}: the local runner is pinned to another supervisor; run dori runner enroll to re-enroll it with this one`);
+    return;
+  }
   const { code } = auth.issueCode(identity.label);
   const request = runnerAuth.enrollRequest(code, identity.label, identity.hostId);
   const enrolled = auth.enroll(request);

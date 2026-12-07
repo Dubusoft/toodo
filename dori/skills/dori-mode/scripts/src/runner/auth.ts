@@ -526,14 +526,21 @@ export class RunnerAuth {
   /**
    * Pins the supervisor key from `enroll.ok` after checking it has `expectedFingerprint` and that the reply's proof
    * was made with the same code. Throws `RUNNER_AUTH_FAILED ...` otherwise, and nothing is written.
+   * A pinned key is never replaced by another one unless `replace` is set, which only an explicit operator re-enroll
+   * (`runner serve --enroll`, a pasted enrollment) does: otherwise it throws `RUNNER_PIN_CONFLICT ...` and the pin stays.
    */
-  pinSupervisor(code: string, request: RunnerControlBodies["enroll"], reply: SupervisorControlBodies["enroll.ok"], expectedFingerprint: string): void {
+  pinSupervisor(code: string, request: RunnerControlBodies["enroll"], reply: SupervisorControlBodies["enroll.ok"], expectedFingerprint: string,
+    options: { readonly replace?: boolean } = {}): void {
     if (!isPublicKey(reply.supervisorPubKey)) throw new Error("RUNNER_AUTH_FAILED supervisorPubKey is not an Ed25519 public key");
     const got = fingerprint(reply.supervisorPubKey);
     if (got !== expectedFingerprint.trim().toLowerCase()) throw new Error(`RUNNER_AUTH_FAILED supervisor key ${got} is not the expected ${expectedFingerprint}`);
     const raw = decodeCode(code);
     const fields = { label: request.label, hostId: request.hostId, runnerPubKey: request.runnerPubKey, supervisorPubKey: reply.supervisorPubKey, role: "supervisor" };
     if (!raw || !macMatches(enrollProof(raw, fields), reply.proof)) throw new Error("RUNNER_AUTH_FAILED enroll.ok proof does not match the code");
+    const pinned = this.supervisorKey();
+    if (pinned !== undefined && pinned !== reply.supervisorPubKey && !options.replace) {
+      throw new Error(`RUNNER_PIN_CONFLICT runner is pinned to supervisor ${fingerprint(pinned)}, refusing ${got}; run \`dori runner enroll\` to re-enroll explicitly`);
+    }
     writeRunnerFile(this.path("supervisor"), `${reply.supervisorPubKey}\n`);
   }
 
@@ -599,6 +606,8 @@ export type EnrollParams = {
   readonly hostId: string;
   /** The supervisor key fingerprint the runner must see before it pins the key. */
   readonly expectedFingerprint: string;
+  /** Replace a supervisor key pinned already (an explicit operator re-enroll); otherwise a different pin is RUNNER_PIN_CONFLICT. */
+  readonly replace?: boolean;
 };
 
 /** First SSH pass emits only the enrollment proof; the second verifies and pins the supervisor's reply. */
@@ -607,7 +616,7 @@ export const enrollOverStdio = (params: Omit<EnrollParams, "connect">, reply?: s
   if (reply === undefined) return encodeFrame(runnerControl({ runner: params.label, gen: 0, epoch: 0 }, "enroll", request)).trimEnd();
   const frame = decodeFrame(Buffer.from(reply, "base64").toString("utf8"), "supervisor");
   if (frame.type !== "enroll.ok" || frame.runner !== params.label) throw new Error("RUNNER_AUTH_FAILED expected enroll.ok for this runner");
-  params.auth.pinSupervisor(params.code, request, frame.body as SupervisorControlBodies["enroll.ok"], params.expectedFingerprint);
+  params.auth.pinSupervisor(params.code, request, frame.body as SupervisorControlBodies["enroll.ok"], params.expectedFingerprint, { replace: params.replace });
 };
 
 /** Runs one enrollment exchange on a new connection and closes it; on success `keys/supervisor.pub` is pinned. */
@@ -641,7 +650,7 @@ export const enrollRunner = async (params: EnrollParams): Promise<EnrollOutcome>
       }
       if (frame.type === "enroll.ok") {
         try {
-          params.auth.pinSupervisor(params.code, request, frame.body as SupervisorControlBodies["enroll.ok"], params.expectedFingerprint);
+          params.auth.pinSupervisor(params.code, request, frame.body as SupervisorControlBodies["enroll.ok"], params.expectedFingerprint, { replace: params.replace });
           finish({ ok: true, supervisorFingerprint: fingerprint((frame.body as SupervisorControlBodies["enroll.ok"]).supervisorPubKey) });
         } catch (error) {
           finish({ ok: false, code: "RUNNER_AUTH_FAILED", detail: error instanceof Error ? error.message : String(error) });
