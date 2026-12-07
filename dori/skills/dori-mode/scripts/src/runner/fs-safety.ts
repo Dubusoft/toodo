@@ -199,7 +199,26 @@ export const checkRunnerDir = (dir: string, options: FsSafetyOptions = {}): void
 };
 
 /**
- * Creates `dir` (0700, parents included) when absent, then runs `checkRunnerDir`; it never loosens or repairs modes.
+ * Tightens to 0700 the roots a lane owns and may have loosened (`briefs/<key>.out`, `lanes/<key>`), each only when it
+ * is a real directory of the expected owner inside a real `briefs/` or `lanes/`; anything else is left for `checkRunnerDir`.
+ */
+const tightenLaneRoots = (dir: string, uid: number | undefined): void => {
+  for (const [parent, accept] of [[RUNNER_PATHS.briefs, outputName], [RUNNER_PATHS.lanes, () => true]] as const) {
+    const base = join(dir, parent);
+    try {
+      if (!lstatSync(base).isDirectory()) continue;
+      for (const name of readdirSync(base)) {
+        if (!accept(name)) continue;
+        const path = join(base, name), st = lstatSync(path);
+        if (st.isDirectory() && (uid === undefined || st.uid === uid) && (st.mode & 0o777) !== RUNNER_DIR_MODE) chmodSync(path, RUNNER_DIR_MODE);
+      }
+    } catch { /* left for checkRunnerDir to report */ }
+  }
+};
+
+/**
+ * Creates `dir` (0700, parents included) when absent, tightens a lane's loosened roots, then runs `checkRunnerDir`; it
+ * never loosens a mode and repairs only those lane-owned roots.
  * On Windows there is no chmod: the installer sets the protected DACL, which new entries inherit.
  */
 export const ensureRunnerDir = (dir: string, options: FsSafetyOptions = {}): void => {
@@ -207,6 +226,7 @@ export const ensureRunnerDir = (dir: string, options: FsSafetyOptions = {}): voi
     mkdirSync(dir, { recursive: true, mode: RUNNER_DIR_MODE });
     if (!isWindows(options)) chmodSync(dir, RUNNER_DIR_MODE);
   }
+  if (!isWindows(options)) tightenLaneRoots(dir, expectedOwner(options));
   checkRunnerDir(dir, options);
 };
 
