@@ -352,6 +352,7 @@ export const settings: Partial<Messages["settings"]> = {
     intro: "이 앱은 toodo.dev 계정으로 로그인합니다.",
     signedInAs: (handle: string) => `이 앱은 toodo.dev 계정(${handle})으로 로그인되어 있습니다.`,
     manageAccount: "toodo.dev에서 계정 관리",
+    signOut: "이 기기에서 로그아웃",
     advanced: "고급",
     deleteAccount: "toodo.dev 계정 삭제",
     deleteAccountTitle: "toodo.dev 계정을 삭제할까요?",

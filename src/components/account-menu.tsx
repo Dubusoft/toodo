@@ -24,10 +24,9 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
 import { devicesKey } from "@/lib/queries/keys";
-import { accountSignInInBrowser, listDevices, revokeDevice, signOutOfAccount } from "@/web/devices";
+import { listDevices, signOutThisDevice } from "@/web/devices";
 import { useSupervisorNotice } from "@/web/host-status";
 import { useRemoteAccess } from "@/web/remote-access";
-import { relayHost } from "@/web/server";
 import { forgetToken } from "@/web/session";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
@@ -133,30 +132,7 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const serverDown = useServerDown();
   const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
-  const signOut = useMutation({
-    mutationFn: async () => {
-      // Every network step is best effort, so this browser always forgets its token and returns to the sign-in screen;
-      // a step that fails is logged. The web app built for the relay signs in through the toodo.dev account, which would
-      // sign it straight back in, so that session ends first. A native shell's page is not at an origin the toodo.dev
-      // Worker answers with CORS, so that request can only fail there; and its account session lives in the system
-      // browser that sign-in opened, not in its WebView, so it cannot sign the app back in anyway.
-      if (relayHost !== null && !accountSignInInBrowser()) {
-        try {
-          await signOutOfAccount();
-        } catch (error) {
-          console.warn("toodo: ending the toodo.dev account session failed", error);
-        }
-      }
-      try {
-        // A browser signed in with the shared web token, from before devices, has no device to revoke.
-        const current = (await listDevices()).find((device) => device.current);
-        if (current) await revokeDevice(current.id);
-      } catch (error) {
-        console.warn("toodo: revoking this browser's device failed", error);
-      }
-    },
-    onSuccess: forgetToken,
-  });
+  const signOut = useMutation({ mutationFn: signOutThisDevice, onSuccess: forgetToken });
   return (
     <>
       <DropdownMenu

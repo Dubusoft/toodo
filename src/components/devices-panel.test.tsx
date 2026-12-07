@@ -2,13 +2,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
+import { listDevices, passwordSignInState, revokeDevice, signOutThisDevice, type Device } from "@/web/devices";
+import { forgetToken } from "@/web/session";
 
 vi.mock("@/web/devices", () => ({
   listDevices: vi.fn(),
   passwordSignInState: vi.fn(),
   revokeDevice: vi.fn(),
+  signOutThisDevice: vi.fn(),
 }));
+vi.mock("@/web/session", async (actual) => ({ ...(await actual<typeof import("@/web/session")>()), forgetToken: vi.fn() }));
 
 const phone: Device = { id: 1, label: "Phone", createdAt: 1_791_970_000, lastSeenAt: 1_791_970_205, revokedAt: null, expiresAt: null, scope: "full", current: false };
 const laptop: Device = { id: 2, label: "Laptop", createdAt: 1_791_960_000, lastSeenAt: 1_791_971_000, revokedAt: null, expiresAt: null, scope: "full", current: true };
@@ -89,6 +92,18 @@ describe("DevicesPanel", () => {
     expect(within(signedOut).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Signed out");
     expect(screen.getByText("1 device")).toBeInTheDocument();
     expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(1);
+  });
+
+  it("signs out this device with the shared sign-out flow and forgets the token, without revoking it by id", async () => {
+    vi.mocked(signOutThisDevice).mockResolvedValue();
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out Laptop" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Confirm sign-out of Laptop" })).getByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
+    expect(signOutThisDevice).toHaveBeenCalledOnce();
+    expect(revokeDevice).not.toHaveBeenCalled();
   });
 
   it("has no This browser box and keeps the admin instructions in a closed disclosure", async () => {

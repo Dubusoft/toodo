@@ -5,7 +5,8 @@ import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
-import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
+import { listDevices, passwordSignInState, revokeDevice, signOutThisDevice, type Device } from "@/web/devices";
+import { forgetToken } from "@/web/session";
 
 /** How soon before a sign-in expires, in seconds, its row starts showing the expiry (7 days). */
 const EXPIRY_WARNING_SECONDS = 7 * 24 * 60 * 60;
@@ -18,9 +19,13 @@ function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke:
   );
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
+  // Signing out this device is the account menu's sign-out: it also ends the toodo.dev session and forgets the token.
   const revoke = useMutation({
-    mutationFn: () => revokeDevice(device.id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: devicesKey }),
+    mutationFn: async () => {
+      if (device.current) await signOutThisDevice();
+      else await revokeDevice(device.id);
+    },
+    onSuccess: () => (device.current ? forgetToken() : queryClient.invalidateQueries({ queryKey: devicesKey })),
   });
   const revoked = device.revokedAt !== null;
 

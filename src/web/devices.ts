@@ -7,7 +7,7 @@ import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "
 import { en, type Messages } from "@/locales/en";
 import { platform } from "@/platform";
 import type { PlatformKind } from "@/platform/types";
-import { activeServer } from "@/web/server";
+import { activeServer, relayHost } from "@/web/server";
 import { apiRequest, failureMessage } from "@/web/session";
 
 export interface Device {
@@ -193,6 +193,32 @@ export async function listDevices(): Promise<Device[]> {
 export async function revokeDevice(id: number): Promise<Device> {
   const response = await apiRequest(`/api/devices/${id}/revoke`, { method: "POST" });
   return (await response.json()) as Device;
+}
+
+/**
+ * Signs this browser out of this device: ends the toodo.dev account session where the app has one, then revokes this
+ * browser's device. The caller then forgets the token.
+ */
+export async function signOutThisDevice(): Promise<void> {
+  // Every network step is best effort, so this browser always forgets its token and returns to the sign-in screen;
+  // a step that fails is logged. The web app built for the relay signs in through the toodo.dev account, which would
+  // sign it straight back in, so that session ends first. A native shell's page is not at an origin the toodo.dev
+  // Worker answers with CORS, so that request can only fail there; and its account session lives in the system
+  // browser that sign-in opened, not in its WebView, so it cannot sign the app back in anyway.
+  if (relayHost !== null && !accountSignInInBrowser()) {
+    try {
+      await signOutOfAccount();
+    } catch (error) {
+      console.warn("toodo: ending the toodo.dev account session failed", error);
+    }
+  }
+  try {
+    // A browser signed in with the shared web token, from before devices, has no device to revoke.
+    const current = (await listDevices()).find((device) => device.current);
+    if (current) await revokeDevice(current.id);
+  } catch (error) {
+    console.warn("toodo: revoking this browser's device failed", error);
+  }
 }
 
 /**
