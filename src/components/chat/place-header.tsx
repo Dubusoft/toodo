@@ -59,8 +59,9 @@ export function PlaceHeader({
   const close = <IconButton variant="ghost" size="sm" label={m.chat.close} icon={<X />} onClick={onClose} />;
   if (renaming && channel !== undefined && thread === undefined) {
     return (
-      <div className="flex shrink-0 items-center gap-1 border-b px-1 py-1">
-        <div className="min-w-0 flex-1">
+      <div className="flex min-h-11 shrink-0 items-center gap-1 border-b px-1">
+        {/* The form's input and buttons share one row; an error wraps under them. */}
+        <div className="min-w-0 flex-1 [&>form]:flex-row [&>form]:flex-wrap [&>form]:items-center [&>form>*:first-child]:min-w-0 [&>form>*:first-child]:flex-1 [&>form>p]:order-last [&>form>p]:basis-full">
           <NameForm
             key={channel.id}
             label={m.chat.channelName}
@@ -82,7 +83,7 @@ export function PlaceHeader({
   return (
     <div className="relative flex h-11 shrink-0 items-center gap-1 border-b px-2 pointer-coarse:gap-5">
       {/* Narrow, back to the list carries the count of decisions waiting elsewhere; beside the list, the count opens the longest waiting one. */}
-      <span className={cn("relative flex @2xl:hidden", waiting.length > 0 && "mr-2.5")}>
+      <span className={cn("relative flex @2xl:hidden", waiting.length > 0 && "mr-1.5")}>
         <IconButton
           variant="ghost"
           size="sm"
@@ -94,11 +95,10 @@ export function PlaceHeader({
           <span
             aria-hidden
             className={cn(
-              "pointer-events-none absolute -right-3 -top-1 flex h-4 items-center gap-0.5 rounded-full border border-background px-1 text-[10px] font-bold shadow",
+              "pointer-events-none absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full border border-background px-1 text-[10px] font-bold leading-none shadow",
               decisionFill,
             )}
           >
-            <DecisionFlag className="size-2.5" />
             {waiting.length > 9 ? "9+" : waiting.length}
           </span>
         )}
@@ -118,15 +118,15 @@ export function PlaceHeader({
           {waiting.length > 9 ? "9+" : waiting.length}
         </button>
       )}
-      {/* Where the thread is takes at most part of the row, so a long name leaves its task link in reach. */}
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1">
-        <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
+      {/* Narrow, the title and where the thread is stack in two lines; wide, they share the row and where the thread is takes at most part of it, so a long name leaves its task link in reach. */}
+      <div className="flex min-w-0 flex-1 flex-col justify-center px-1 @2xl:flex-row @2xl:items-center @2xl:gap-1.5">
+        <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight">
           <span className="min-w-0 truncate">{thread !== undefined ? threadLabel : channel === undefined ? null : `#${channel.name}`}</span>
           {thread !== undefined && <ThreadStatusBadge status={thread.status} />}
         </h3>
         {thread !== undefined && channel !== undefined && (
-          // Only the channel's name is cut, so the task link stays whole; its hit area reaches the header's height.
-          <p className="flex max-w-[45%] shrink-0 items-center gap-1 whitespace-nowrap text-xs text-muted-foreground">
+          // Only the channel's name is cut, so the task link stays whole; wide, its hit area reaches the header's height.
+          <p className="flex max-w-full shrink-0 items-center gap-1 whitespace-nowrap text-xs leading-tight text-muted-foreground @2xl:max-w-[45%]">
             {taskId === null ? (
               <span className="min-w-0 truncate">{m.chat.inChannel(channel.name)}</span>
             ) : (
@@ -135,7 +135,7 @@ export function PlaceHeader({
                 task: (
                   <button
                     type="button"
-                    className="relative shrink-0 underline before:absolute before:-inset-x-1 before:-inset-y-3.5"
+                    className="relative shrink-0 underline before:absolute before:-inset-x-1 before:-inset-y-1 @2xl:before:-inset-y-3.5"
                     onClick={() => onShowTask(taskId)}
                   >
                     {m.chat.taskLink(taskId)}
