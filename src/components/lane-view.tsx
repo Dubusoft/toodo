@@ -661,10 +661,11 @@ function LaneStartFailed({ error }: { error: Error }) {
  * A Start that opens a manual lane (`useStartTask`) shows in the lane's place at once, whichever row started it: the
  * lane is brought into view once per Start (the view undismissed, or the Lane tab selected), says it is starting
  * until the status lists the lane working (a Resume's lane may still be listed paused), then shows the lane taking
- * control of its terminal, once, as Take control does. A Start that failed says why there instead, and one whose lane
- * closed or finished before it worked says the lane is no longer open. Only a Start this view opens, or one it sees
- * pending, drives it: a settled one an earlier view opened, which the mutation cache still keeps, does not reopen the
- * lane area of details opened later.
+ * control of its terminal, once, as Take control does. A Start that opened no lane (the server runs no supervisor, so
+ * only the status changed) leaves the details alone once answered. A Start that failed says why there instead, and one
+ * whose lane closed or finished before it worked says the lane is no longer open. Only a Start this view opens, or one
+ * it sees pending, drives it: a settled one an earlier view opened, which the mutation cache still keeps, does not
+ * reopen the lane area of details opened later.
  *
  * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
  * lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
@@ -698,7 +699,8 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const arrived = seen?.arrived === true || startedStatus === "working";
   // Listed with a final status before it ever worked: the lane will not come.
   const ended = !arrived && (seen?.ended === true || (startedStatus !== undefined && startedStatus !== "paused"));
-  const starting = start?.state.status === "pending" || (start?.state.status === "success" && !arrived && !ended);
+  const starting =
+    start?.state.status === "pending" || (start?.state.status === "success" && startedKey !== null && !arrived && !ended);
   const startError = start?.state.status === "error" ? start.state.error : null;
   const working = snapshot?.lanes.find((lane) => lane.task === task && laneStatus(lane) === "working");
   const area = working !== undefined || starting || ended || startError !== null;

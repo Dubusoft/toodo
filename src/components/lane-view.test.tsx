@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LANE_SCROLLBACK } from "@/components/lane-xterm";
 import { LaneWatch } from "@/components/lane-watch";
 import { LoneLane, TaskWithLane } from "@/components/lane-view";
-import type { LaneTerminalCloseReason, ManualLaneEndReply, ManualLaneStartReply, TaskId } from "@/lib/bindings";
+import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import { useStartTask } from "@/lib/queries";
 import type { SupervisorLane, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
@@ -445,6 +445,56 @@ describe("TaskWithLane of a manual Start", () => {
     expect(within(reopened).queryByRole("alert")).toBeNull();
   });
 
+  it("leaves the details alone when Start changes status without opening a lane", async () => {
+    const lane = serveStart();
+    const planned: Task = {
+      id: 7,
+      workspaceId: 1,
+      taskType: "feat",
+      title: "task",
+      description: "",
+      status: "planned",
+      dependsOn: [],
+      issue: null,
+      estimate: null,
+      dueDate: null,
+      labels: [],
+      refs: [],
+      resolution: null,
+      completionNote: null,
+      notes: [],
+      criteria: [],
+      wait: null,
+      autopilot: false,
+      autopilotAt: null,
+      timeline: [],
+      milestones: {
+        plannedAt: null,
+        startedAt: null,
+        reviewAt: null,
+        completedAt: null,
+        reopenedAt: null,
+        pausedAt: null,
+        lastReviewAt: null,
+        activeSeconds: 0,
+        pauseCount: 0,
+      },
+    };
+    const startTask = vi.spyOn(commands, "startTask").mockResolvedValue({
+      status: "ok",
+      data: { ...planned, status: "in_progress" },
+    });
+    render(<StartedDetails />);
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    expect(await screen.findByText("Starting a lane for this task...")).toBeInTheDocument();
+
+    lane.answer(Response.json({ code: "no-supervisor", message: "Toodo API: no lane can open." }, { status: 503 }));
+    await vi.waitFor(() => expect(startTask).toHaveBeenCalledWith(7, null, null));
+    await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(screen.queryByText("Starting a lane for this task...")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("below lg selects the Lane tab as the Start is asked for, and says there why it failed", async () => {
     narrowWindow();
     const lane = serveStart();
@@ -458,7 +508,7 @@ describe("TaskWithLane of a manual Start", () => {
 
     lane.answer(Response.json({ outcome: "held", detail: "3 of 3 lanes busy" } satisfies ManualLaneStartReply));
     expect(await within(tab).findByRole("alert")).toHaveTextContent(
-      "The lane did not start: No machine has room for another lane now, so nothing started (3 of 3 lanes busy).",
+      "The lane did not start: Could not start the agent: no machine is free right now (3 of 3 lanes busy). The task was not started; try again later.",
     );
     expect(within(tab).queryByText("Starting a lane for this task...")).toBeNull();
   });

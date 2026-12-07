@@ -179,22 +179,24 @@ describe("App: task status and completion", () => {
     expect(screen.queryByRole("complementary", { name: "Lane details" })).toBeNull();
   });
 
-  it.each([
-    ["the server runs no supervisor", 503, "no-supervisor", "Dori, the lane supervisor, is not running on this server"],
-  ])("starts nothing when %s, and says what to fix", async (_, status, code, fix) => {
+  it("starts only the status when the server runs no supervisor", async () => {
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [lanePlanned] });
-    const starts = answerStarts(Response.json({ code, message: "Toodo API: no lane can open." }, { status }));
+    mocked.startTask.mockResolvedValue({ status: "ok", data: { ...lanePlanned, status: "in_progress" } });
+    const starts = answerStarts(
+      Response.json({ code: "no-supervisor", message: "Toodo API: no lane can open." }, { status: 503 }),
+    );
     await renderWorkspace();
 
     const start = await screen.findByRole("button", { name: "Start #1" });
     await waitFor(() => expect(isDisabled(start)).toBe(false));
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [{ ...lanePlanned, status: "in_progress" }] });
     fireEvent.click(start);
 
-    expect(await within(row("Add login")).findByRole("alert")).toHaveTextContent(fix);
-    expect(within(row("Add login")).getByText("Ready")).toBeInTheDocument();
-    expect(mocked.startTask).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocked.startTask).toHaveBeenCalledWith(1, null, null));
+    await waitFor(() => expect(within(row("Add login")).getByText("In progress")).toBeInTheDocument());
     expect(starts).toHaveLength(1);
+    expect(within(row("Add login")).queryByRole("alert")).toBeNull();
   });
 
   it("shows why a task could not be completed", async () => {
