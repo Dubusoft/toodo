@@ -157,9 +157,13 @@ export function SupervisorStatusPanel({ active }: { active: boolean }) {
   const notice = useSupervisorNotice(active);
   const now = useNow();
   const noticeLine = notice !== null && (
-    <p role="alert" className="break-words text-destructive">
-      {notice}
-    </p>
+    <div role="alert" className="flex flex-col gap-1 break-words">
+      <p className="text-destructive">{notice.message}</p>
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">{t.advanced}</summary>
+        <p className="pt-1 text-muted-foreground">{notice.advanced}</p>
+      </details>
+    </div>
   );
   if (snapshot === null) {
     return (

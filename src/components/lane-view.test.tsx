@@ -620,7 +620,7 @@ describe("LaneView status line", () => {
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     expect(await lane.findByText("Live")).toBeInTheDocument();
     expect(lane.queryByText(ageText)).toBeNull();
-    expect(lane.queryByText(/^The supervisor has not reported/)).toBeNull();
+    expect(lane.queryByText(/^Dori has not reported/)).toBeNull();
   });
 
   it("keeps the stale warning beside the Live badge, with no age", async () => {
@@ -630,7 +630,7 @@ describe("LaneView status line", () => {
     render(<Details task={7} />);
     const lane = within(await screen.findByRole("complementary", { name: "Lane ap-7-1" }));
     expect(await lane.findByText("Live")).toBeInTheDocument();
-    const warning = lane.getByText(/^The supervisor has not reported for /);
+    const warning = lane.getByText(/^Dori has not reported for /);
     expect(warning).toHaveAttribute("role", "status");
     expect(warning).toHaveClass("text-destructive");
     expect(lane.queryByText(ageText)).toBeNull();

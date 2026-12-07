@@ -63,25 +63,27 @@ describe("SchedulesPanel", () => {
     );
     renderPanel("en-US");
     // The Dori section's status says why; the jobs only say they wait for Dori.
-    expect(await screen.findByText("The scheduled jobs show once Dori is running.")).toBeInTheDocument();
-    expect(screen.queryByText("Loading the scheduled jobs...")).not.toBeInTheDocument();
+    expect(await screen.findByText("Dori's routines show once Dori is running.")).toBeInTheDocument();
+    expect(screen.queryByText("Loading Dori's routines...")).not.toBeInTheDocument();
     expect(screen.queryByText("the supervisor is backoff")).not.toBeInTheDocument();
   });
 
-  it("lists every job with its schedule as a sentence, its description instead of its command, its next and last run and result, and pauses one", async () => {
+  it("lists every job with its schedule as a sentence, its description first and its command folded, its next and last run and result, and pauses one", async () => {
     const posted = serve([digest, tidy, office], () => Response.json({ ok: true, jobs: [{ ...digest, paused: true, nextRunAt: null }, tidy, office], timeZone }));
     renderPanel();
 
-    const row = await screen.findByRole("listitem", { name: "예약 작업 gmail-digest" });
+    const row = await screen.findByRole("listitem", { name: "Dori 정기 실행 gmail-digest" });
     expect(within(row).getByText("매일 오전 6:00 (KST)")).toBeInTheDocument();
     expect(within(row).getByText("Gmail digest posted to #daily-reports")).toBeInTheDocument();
-    expect(within(row).queryByText("zele digest")).not.toBeInTheDocument();
-    expect(within(row).getByText("ok")).toBeInTheDocument();
-    const failing = screen.getByRole("listitem", { name: "예약 작업 memory-tidy" });
+    expect(within(row).getByText("gmail-digest")).toBeInTheDocument();
+    expect(within(row).getByText("zele digest")).not.toBeVisible();
+    expect(within(row).getByText("성공")).toHaveAttribute("title", "자세한 내용: ok");
+    const failing = screen.getByRole("listitem", { name: "Dori 정기 실행 memory-tidy" });
     expect(within(failing).getByText("매일 오전 4:00 (KST)")).toBeInTheDocument();
-    expect(within(failing).getByText("MEMORY_TIDY")).toBeInTheDocument();
+    expect(within(failing).getByText("MEMORY_TIDY")).not.toBeVisible();
+    expect(within(failing).getByText("실패")).toHaveClass("text-destructive");
     expect(within(failing).getByRole("alert")).toHaveTextContent("memory-tidy exited 1");
-    expect(within(screen.getByRole("listitem", { name: "예약 작업 office-poll" })).getByText("*/15 9-18 * * 1-5 (Asia/Seoul)")).toBeInTheDocument();
+    expect(within(screen.getByRole("listitem", { name: "Dori 정기 실행 office-poll" })).getByText("*/15 9-18 * * 1-5 (Asia/Seoul)")).toBeInTheDocument();
 
     fireEvent.click(within(row).getByRole("button", { name: "gmail-digest 일시 중지" }));
     expect(await within(row).findByRole("button", { name: "gmail-digest 재개" })).toBeInTheDocument();
@@ -92,7 +94,7 @@ describe("SchedulesPanel", () => {
   it("edits a description and a schedule with the pickers, shows the command, and saves the schedule as cron in the display time zone", async () => {
     const posted = serve([digest]);
     renderPanel();
-    const row = await screen.findByRole("listitem", { name: "예약 작업 gmail-digest" });
+    const row = await screen.findByRole("listitem", { name: "Dori 정기 실행 gmail-digest" });
     fireEvent.click(within(row).getByRole("button", { name: "gmail-digest 편집" }));
     const form = within(row).getByRole("form", { name: "gmail-digest 편집" });
     expect(within(form).queryByLabelText(/cron 식/)).not.toBeInTheDocument();
@@ -112,7 +114,7 @@ describe("SchedulesPanel", () => {
   it("edits a cron expression the pickers cannot show under Advanced, and shows why the supervisor refused it", async () => {
     const posted = serve([office], () => Response.json({ ok: false, error: 'schedule office-poll: cron "0 0 31 2 *" never fires' }, { status: 400 }));
     renderPanel("en-US");
-    const row = await screen.findByRole("listitem", { name: "Scheduled job office-poll" });
+    const row = await screen.findByRole("listitem", { name: "Dori routine office-poll" });
     fireEvent.click(within(row).getByRole("button", { name: "Edit office-poll" }));
     const form = within(row).getByRole("form", { name: "Edit office-poll" });
     expect(within(form).queryByRole("combobox", { name: "Repeats" })).not.toBeInTheDocument();

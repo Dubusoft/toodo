@@ -60,7 +60,7 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
   const m = useMessages();
   const { snapshot, error } = useSupervisorStatus(true);
   const notice = useSupervisorNotice(true);
-  const problem = notice ?? (snapshot === null ? error : null);
+  const problem = notice?.message ?? (snapshot === null ? error : null);
   return (
     <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()} width={560}>
       <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
