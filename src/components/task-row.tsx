@@ -56,6 +56,7 @@ import {
   Markdown,
 } from "@/components/task-common";
 import { TaskEditForm } from "@/components/task-edit-form";
+import { useDoriConnected } from "@/components/dori-config-panel";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
 import { TaskIssue } from "@/components/task-issue";
 import { WaitForm, waitLabel } from "@/components/task-wait";
@@ -97,6 +98,8 @@ export function TaskRow({
   onShowDetails?: () => void;
 }) {
   const { m, locale } = useI18n();
+  // The agent auto-start mark matters only while Dori can act on it.
+  const doriConnected = useDoriConnected() === true;
   const startTask = useStartTask(task.id);
   const completeTask = useCompleteTask();
   const pauseTask = usePauseTask();
@@ -400,7 +403,7 @@ export function TaskRow({
                 <AutopilotToggle task={task} />
               </Suspense>
             )}
-            {!detailed && task.autopilot && (
+            {doriConnected && !detailed && task.autopilot && (
               <span
                 role="note"
                 aria-label={m.tasks.autopilotMarked(task.id)}

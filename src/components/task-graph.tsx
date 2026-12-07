@@ -76,6 +76,7 @@ import {
   type Tone,
 } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
+import { useDoriConnected } from "@/components/dori-config-panel";
 
 type BarNode = Node<
   {
@@ -1010,11 +1011,13 @@ function TimelineBarView({
 }
 
 /**
- * Marks a task set for autopilot with the bot icon the timeline filter's Autopilot chip shows,
- * in that chip's `info` tone so it stands apart from the neutral and danger warning icons.
+ * Marks a task set for agent auto-start with the bot icon the timeline filter's chip shows, in
+ * that chip's `info` tone so it stands apart from the neutral and danger warning icons. Shown
+ * only while Dori is connected, as the chip is.
  */
 function AutopilotIcon({ id }: { id: TaskId }) {
   const m = useMessages();
+  if (useDoriConnected() !== true) return null;
   return (
     <Bot
       role="img"

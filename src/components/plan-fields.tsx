@@ -8,6 +8,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { Estimate, EstimateUnit } from "@/lib/bindings";
 import { type MissingPlanField, parseEstimateAmount } from "@/lib/plan";
+import { useDoriConnected } from "@/components/dori-config-panel";
 
 const estimateUnits: EstimateUnit[] = ["hours", "days", "weeks", "months"];
 const controlMessages = { "ko-KR": koKR };
@@ -26,7 +27,10 @@ export function planEstimate(plan: PlanDraft): Estimate | null | undefined {
   return Number.isNaN(amount) ? undefined : { unit: plan.estimateUnit, amount };
 }
 
-/** Whether a task is marked for autopilot: an executor may take it up on its own once it is ready. */
+/**
+ * Whether an agent starts the task automatically once it is ready. Shown only while Dori is
+ * connected; hidden, it leaves `checked` as it is.
+ */
 export function AutopilotField({
   suffix,
   checked,
@@ -38,6 +42,7 @@ export function AutopilotField({
   onChange: (checked: boolean) => void;
 }) {
   const m = useMessages();
+  if (useDoriConnected() !== true) return null;
   return (
     <span className="w-fit" title={m.tasks.autopilotFieldHint}>
       <CheckboxInput size="sm" label={m.tasks.autopilot} aria-label={m.tasks.autopilotField(suffix)} value={checked} onChange={onChange} />
