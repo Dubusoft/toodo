@@ -40,7 +40,7 @@ export function TaskNumberLink({ number }: { number: TaskNumber }) {
       title={label}
       aria-label={label}
       onClick={() => scope.onShowTask(task.id)}
-      className="inline text-primary underline underline-offset-2 hover:no-underline"
+      className="relative inline text-primary underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:before:absolute pointer-coarse:before:top-1/2 pointer-coarse:before:left-1/2 pointer-coarse:before:size-11 pointer-coarse:before:min-w-full pointer-coarse:before:-translate-1/2"
     >
       {number.text}
     </button>
