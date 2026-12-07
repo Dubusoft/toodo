@@ -6,6 +6,7 @@
 
 import type * as B from "../../../../src/lib/api.ts";
 import type { Notifier } from "../../commands/events.ts";
+import { task } from "../../commands/types.ts";
 import { workspaceId } from "../../domain/model.ts";
 import type { Storage } from "../../storage/storage.ts";
 import type { Decoder } from "../args.ts";
@@ -52,15 +53,16 @@ function changed<T>(context: ToolContext, task: { workspaceId: number }, value: 
 }
 
 /** Announces that `task` changed and replies with it whole when `verbose` is true, else with
- * its receipt and what `extra` adds to it. */
+ * its receipt and what `extra` adds to it. `notice` adds its keys to either reply. */
 function changedTask<T extends B.Task>(
   context: ToolContext,
   verbose: boolean | null,
   task: T,
   extra: (task: T) => Record<string, unknown> = () => ({}),
+  notice: { notice?: string } = {},
 ): unknown {
   changed(context, task, null);
-  return verbose === true ? task : { ...queries.receipt(context.storage, task.id), ...extra(task) };
+  return verbose === true ? { ...task, ...notice } : { ...queries.receipt(context.storage, task.id), ...extra(task), ...notice };
 }
 
 /** The receipt fields of the note a tool just added: its position in the task's notes, which
@@ -142,15 +144,22 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   check_criterion: tool(R.checkCriterion, (context, args) =>
     changedTask(context, args.verbose, edits.checkCriterion(context.storage, args), (task) =>
       criterionState(task, args.criterion_id))),
-  add_criterion: tool(R.addCriterion, (context, args) =>
-    changedTask(context, args.verbose, edits.addCriterion(context.storage, args), (task) =>
-      criterionState(task, task.criteria.at(-1)!.id))),
-  remove_criterion: tool(R.removeCriterion, (context, args) =>
-    changedTask(context, args.verbose, edits.removeCriterion(context.storage, args), () => ({
+  add_criterion: tool(R.addCriterion, (context, args) => {
+    const added = edits.addCriterion(context.storage, args);
+    return changedTask(context, args.verbose, added, (task) =>
+      criterionState(task, task.criteria.at(-1)!.id), edits.descriptionNotice(added));
+  }),
+  remove_criterion: tool(R.removeCriterion, (context, args) => {
+    const removed = edits.removeCriterion(context.storage, args);
+    return changedTask(context, args.verbose, removed, () => ({
       criterionId: args.criterion_id,
-    }))),
-  update_task: tool(R.updateTask, (context, args) =>
-    changedTask(context, args.verbose, edits.updateTask(context.storage, args))),
+    }), edits.descriptionNotice(removed));
+  }),
+  update_task: tool(R.updateTask, (context, args) => {
+    const before = task(workspaces.storedTask(context.storage, args.id));
+    const updated = edits.updateTask(context.storage, args);
+    return changedTask(context, args.verbose, updated, undefined, edits.criteriaNotice(before, updated));
+  }),
   move_task: tool(R.moveTask, (context, args) => {
     const moved = edits.moveTask(context.storage, args);
     context.notifier.tasksChanged(workspaceId(moved.fromWorkspaceId));
