@@ -141,14 +141,14 @@ describe("RelayHostForm", () => {
     render(<RelayHostForm />);
     choose(t.startHere);
 
-    expect(screen.getByRole("region", { name: "Use this computer" })).toHaveTextContent(t.localServerInstalling);
-    expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
+    expect(screen.getByRole("region", { name: "Use this computer" })).toHaveTextContent(t.localServerPreparing);
+    expect(screen.getByText(t.localServerPreparing)).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
-    expect(screen.queryByText(t.localServerInstalling)).toBeNull();
-
     expect(shell.remote.mock.calls).toEqual([["connect"]]);
-    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText(t.localServerPreparing)).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).toBeNull();
   });
 
   it("installs the local server once when this computer has none, and keeps polling until it runs", async () => {
@@ -161,19 +161,21 @@ describe("RelayHostForm", () => {
       .mockResolvedValueOnce(status)
       .mockResolvedValue({ ...status, installed: true, running: true });
     shell.install.mockResolvedValue();
+    shell.remote.mockReturnValue(new Promise(() => {}));
     render(<RelayHostForm />);
     choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
 
     expect(shell.install).toHaveBeenCalledOnce();
-    expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
+    expect(screen.getByText(t.localServerPreparing)).toHaveAttribute("role", "status");
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(shell.install).toHaveBeenCalledOnce();
-    expect(screen.getByText(t.localServerInstalling)).toBeInTheDocument();
+    expect(screen.getByText(t.localServerPreparing)).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
     expect(shell.install).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
+    expect(shell.remote.mock.calls).toEqual([["connect"]]);
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).toBeNull();
   });
 
   it("shows why installing the local server failed, without installing again while polling", async () => {
@@ -202,7 +204,7 @@ describe("RelayHostForm", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
-    expect(screen.getByText(t.localServerInstalling)).toBeInTheDocument();
+    expect(screen.getByText(t.localServerPreparing)).toBeInTheDocument();
     expect(shell.install).not.toHaveBeenCalled();
   });
 
@@ -231,6 +233,7 @@ describe("RelayHostForm", () => {
     const status = { installed: true, running: false, version: null, service: "task", linger: null, error: null } as const;
     shell.status.mockResolvedValueOnce({ ...status, error: "toodo init failed: Access is denied." }).mockResolvedValue({ ...status, running: true });
     shell.install.mockResolvedValue();
+    shell.remote.mockReturnValue(new Promise(() => {}));
     render(<RelayHostForm />);
     choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
@@ -242,7 +245,8 @@ describe("RelayHostForm", () => {
     expect(shell.install).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: t.localServerRetry })).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(3_000));
-    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
+    expect(shell.remote.mock.calls).toEqual([["connect"]]);
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).toBeNull();
   });
 
   it("shows why a retry of the server install failed", async () => {
@@ -260,6 +264,29 @@ describe("RelayHostForm", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed);
     expect(screen.getByText("second failure")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: t.localServerRetry })).toBeEnabled();
+  });
+
+  it("shows a Try again button only after linking failed, and links again with it", async () => {
+    vi.useFakeTimers();
+    shell.kind = "tauri";
+    signIn.error = "machine";
+    shell.status.mockResolvedValue({ installed: true, running: true, version: null, service: "task", linger: null, error: null });
+    const service = "https://toodo.dev";
+    shell.remote
+      .mockResolvedValueOnce({ state: "failed", service, handle: null, error: "denied" })
+      .mockReturnValue(new Promise(() => {}));
+    render(<RelayHostForm />);
+    choose(t.startHere);
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(t.localServerFailed("denied"));
+    expect(shell.remote.mock.calls).toEqual([["connect"]]);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
+
+    expect(shell.remote.mock.calls).toEqual([["connect"], ["connect"]]);
+    expect(screen.queryByRole("button", { name: t.localServerRetry })).toBeNull();
+    expect(screen.getByText(t.localServerPreparing)).toHaveAttribute("role", "status");
   });
 
   it("shows the approval code, then signs in to the linked host instead of the primary machine", async () => {
@@ -328,7 +355,7 @@ describe("RelayHostForm", () => {
     render(<RelayHostForm />);
 
     choose(t.startHere);
-    expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
+    expect(screen.getByText(t.localServerPreparing)).toHaveAttribute("role", "status");
     choose("Back");
     choose(t.installElsewhere);
     expect(screen.getByRole("region", { name: t.installElsewhere })).toBeInTheDocument();
@@ -423,7 +450,7 @@ describe("RelayHostForm", () => {
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
     expect(shell.install).toHaveBeenCalledOnce();
-    expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
+    expect(screen.getByText(t.localServerPreparing)).toHaveAttribute("role", "status");
   });
 
   it("reaches the sign-in without installing when the account has no server and another server or connecting is chosen", async () => {

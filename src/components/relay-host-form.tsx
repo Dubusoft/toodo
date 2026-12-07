@@ -110,7 +110,7 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
       clearTimeout(timer);
     };
     setPending(true);
-    setMessage(t.localServerStarting);
+    setMessage(t.localServerPreparing);
     setError(null);
 
     function finish(failure: string | null) {
@@ -134,7 +134,7 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
             }
             break;
           case "starting":
-            setMessage(t.localServerStarting);
+            setMessage(t.localServerPreparing);
             startingAt ??= Date.now();
             if (Date.now() - startingAt >= 60_000) {
               finish(t.localServerRelayUnavailable);
@@ -167,7 +167,7 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
     void check("connect");
   }
 
-  // Once the server runs, link it without a second click (only `ready` starts it); the button retries a failed link.
+  // Once the server runs, link it without a second click (only `ready` starts it); a button shows only after a failure.
   useEffect(() => {
     if (ready) connect();
   }, [ready]);
@@ -176,10 +176,8 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
     return (
       <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
         <Heading level={4} accessibilityLevel={2} weight="semibold">{t.localServerTitle}</Heading>
-        {retrying ? (
-          <Progress>{t.localServerReinstalling}</Progress>
-        ) : installError === null ? (
-          <Progress>{t.localServerInstalling}</Progress>
+        {retrying || installError === null ? (
+          <Progress>{t.localServerPreparing}</Progress>
         ) : (
           <>
             <p role="alert" className="text-sm text-destructive">{t.localServerInstallFailed}</p>
@@ -193,9 +191,13 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
   return (
     <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
       <Heading level={4} accessibilityLevel={2} weight="semibold">{t.localServerTitle}</Heading>
-      <Button type="button" variant="primary" className="self-start" label={t.localServerConnect} onClick={connect} isDisabled={pending} />
       {message !== null && (pending ? <Progress>{message}</Progress> : <p role="status" className="text-sm">{message}</p>)}
-      {error !== null && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {error !== null && (
+        <>
+          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <Button type="button" variant="secondary" className="self-start" label={t.localServerRetry} onClick={connect} />
+        </>
+      )}
     </section>
   );
 }

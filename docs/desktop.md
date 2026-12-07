@@ -127,10 +127,10 @@ server; it offers no install. Only when toodo.dev answers that the account has n
 advanced link:
 
 - **Start Toodo on this computer**: the app installs and starts the Toodo server here, links
-  it to your toodo.dev account, and then opens the browser sign-in, with no second click. An
-  already installed server is updated at startup when the bundled version is newer and
-  started if it is down. Until the server runs, the screen says it is installing and
-  starting it; when the install failed, it shows why, with **Retry installing the server**.
+  it to your toodo.dev account, and then opens the browser sign-in, in one step with no
+  click. An already installed server is updated at startup when the bundled version is newer
+  and started if it is down. The screen shows one line, "Getting this computer ready…", until
+  the browser approval; when a step fails, it shows why, with **Try again**.
 - **Run on another computer**, a small link below it: run the one-line install on that machine
     (`curl -fsSL https://toodo.dev/install.sh | bash` on macOS or Linux,
     `irm https://toodo.dev/install.ps1 | iex` in Windows PowerShell; a dev build shows these,
@@ -156,12 +156,12 @@ which opens the account's current server instead.
 
 To use this computer as your first Toodo machine, choose **Start Toodo on this computer**:
 
-1. Once the server runs, **Use this computer** starts linking by itself and opens toodo.dev in
-   your system browser. **Link this computer and sign in** stays on screen as a retry, in case
-   the link failed or you cancelled it.
+1. The app installs, starts and links the server in one step, showing "Getting this computer
+   ready…", and opens toodo.dev in your system browser for approval. If a step fails, the
+   screen shows the reason with **Try again**.
 2. Sign in there, check that the approval code matches the one in the app, and approve this
    computer.
-3. When this computer is reachable through the relay, the app opens the browser sign-in for
+3. When this computer is connected to toodo.dev, the app opens the browser sign-in for
    this computer. Let the browser open Toodo again to finish signing in.
 
 If the local server is already linked and online, the app skips approval. You do not need a
