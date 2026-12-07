@@ -317,7 +317,7 @@ describe("ServerAccess", () => {
     expect(await screen.findByText("macos approves 7K2M-9QXD-4TRB")).toBeInTheDocument();
     fireEvent.change(field, { target: { value: "not the password" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in with password" }));
-    expect(await screen.findByText(/the password is wrong/)).toBeInTheDocument();
+    expect(await screen.findByText("The password is wrong.")).toBeInTheDocument();
     expect(getToken()).toBeNull();
 
     fireEvent.change(field, { target: { value: "correct horse battery staple" } });

@@ -254,7 +254,7 @@ describe("SetupWizard", () => {
     renderAccess();
 
     fireEvent.click(await screen.findByRole("button", { name: "Link to your toodo.dev account" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start linking to your toodo.dev account: toodo.dev did not answer");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start linking to your toodo.dev account. toodo.dev did not answer");
     expect(screen.getByRole("button", { name: "Link to your toodo.dev account" })).toBeEnabled();
     expect(assign).not.toHaveBeenCalled();
   });

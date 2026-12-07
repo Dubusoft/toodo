@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { LockOpen } from "lucide-react";
+import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { tonePanel } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
@@ -40,8 +41,8 @@ export function AccessCard({ title, onSubmit, children }: { title: string; onSub
           <div role="note" className={cn("flex items-center gap-x-3 rounded-md px-3 py-2 text-sm", tonePanel.attention)}>
             <LockOpen aria-hidden className="size-4 shrink-0" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <p className="font-medium">{t.unencrypted}</p>
-              <p className="text-xs">{t.unencryptedHelp}</p>
+              <span className="block font-medium">{t.unencrypted}</span>
+              <span className="block text-xs">{t.unencryptedHelp}</span>
             </div>
           </div>
         )}
@@ -91,7 +92,7 @@ export function DeviceSettings({ choice, children }: { choice: DeviceChoice; chi
           value={choice.label}
           onChange={(value) => choice.setLabel(value.slice(0, 80))}
         />
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 items-end gap-2">
           <Selector
             label={t.access}
             options={scopeOptions}
@@ -106,8 +107,8 @@ export function DeviceSettings({ choice, children }: { choice: DeviceChoice; chi
   );
 }
 
-/** What went wrong, as these screens say it: that the server cannot be reached, or the server's own message. */
+/** What went wrong, as these screens say it: that the server cannot be reached, a message from the catalog, or the server's own message. */
 export function failureText(failure: unknown, m: Messages): string {
-  if (failure instanceof TypeError) return m.settings.serverAccess.unreachable(String(failure));
-  return failure instanceof Error ? failure.message : String(failure);
+  if (failure instanceof TypeError) return m.settings.serverAccess.unreachable;
+  return failure instanceof Error ? errorMessage(failure, m) : String(failure);
 }
