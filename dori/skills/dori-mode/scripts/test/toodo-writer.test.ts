@@ -116,7 +116,7 @@ test("each write is sent once with toodo's arguments, read back, and skipped whe
     task: {
       id: 12, status: "done", resolution: "completed", refs: ["lane:ap-12-1", "pr:7"],
       notes: [{ kind: "decision", body: "Plan: adapter" }, { kind: "blocker", body: "needs the token" }],
-      criteria: [{ id: 3, kind: "manual", state: "met", evidence: "bun test green" }],
+      criteria: [{ id: 3, text: "tests pass", kind: "manual", state: "met", evidence: "bun test green" }],
     },
   });
   expect(names(fake.calls)).toEqual([

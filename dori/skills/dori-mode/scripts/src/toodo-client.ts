@@ -296,8 +296,8 @@ export type ToodoTaskRecord = {
   readonly refs: readonly string[];
   /** Oldest first; `kind` is `progress`, `decision` or `blocker`. */
   readonly notes: readonly { readonly kind: string; readonly body: string }[];
-  /** `state` is `pending`, `met` or `failed`. */
-  readonly criteria: readonly { readonly id: number; readonly kind: string; readonly state: string; readonly evidence: string | null }[];
+  /** `state` is `pending`, `met` or `failed`; `text` is empty when toodo sent none. */
+  readonly criteria: readonly { readonly id: number; readonly text: string; readonly kind: string; readonly state: string; readonly evidence: string | null }[];
 };
 
 /** A confirmed write: `wrote` is false when the task already was in the wanted state and nothing was sent. */
@@ -323,7 +323,7 @@ const toTaskRecord = (reply: unknown): ToodoTaskRecord => {
     id, status: raw.status as ToodoTask["status"], resolution: resolution as ToodoTask["resolution"], refs: refs as string[],
     notes: (notes as Record<string, unknown>[]).map((n) => ({ kind: n.kind as string, body: n.body as string })),
     criteria: (criteria as Record<string, unknown>[]).map((c) => ({
-      id: c.id as number, kind: c.kind as string, state: c.state as string, evidence: (c.evidence as string | null | undefined) ?? null,
+      id: c.id as number, text: typeof c.text === "string" ? c.text : "", kind: c.kind as string, state: c.state as string, evidence: (c.evidence as string | null | undefined) ?? null,
     })),
   };
 };

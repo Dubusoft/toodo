@@ -1093,14 +1093,14 @@ export const finishClosedTask = async (deps: FlowDeps, lane: Lane): Promise<Task
   let finish: TaskFinish;
   let why: string | undefined;
   try {
-    // A lane closed not adopted concludes its task with its conclusion, one closed on its report (or repo-less) completes it
-    // on that report; the lane passed in may predate its close receipt.
+    // A lane closed not adopted concludes its task with its conclusion, one closed on its report (or repo-less) finishes it
+    // on that report, criterion by criterion (task-finish.ts reportFinish); the lane passed in may predate its close receipt.
     const closed = attempt || lane.taskCreated ? ((await deps.registry.read(lane.key)) ?? lane) : undefined;
     const notAdopted = attempt && closed ? receiptPath(closed, "notAdopted", "conclusion") : undefined;
     const reported = attempt && closed ? receiptPath(closed, "reported", "report") !== undefined : false;
     let read = notAdopted ? { notAdopted } : attempt && (reported || !doneRepos(lane.done).length) ? laneReport(deps, lane) : await laneMerges(deps, lane);
     // A task opened for the lane at its launch stands for that lane alone: a close with no PR at all (not cancelled)
-    // completes it, on the lane's report when one is installed, else on the close note.
+    // finishes it on the lane's report when one is installed, else on the close note, which cites no criterion.
     if (!attempt && closed?.taskCreated && "noPr" in read && cancelledReason(closed) === undefined) {
       const report = laneReport(deps, lane);
       read = "report" in report ? report : { closed: closeNote(closed) ?? "closed" };

@@ -9,7 +9,7 @@ import type { Lane } from "../src/registry.ts";
 import { laneNotAdoptedFile, laneReportFile } from "../src/lane-files.ts";
 import { openOperations, plan, settleOperation } from "../src/operations.ts";
 import { appendLaneToodo } from "../src/lane-toodo.ts";
-import { mergeFactLine, taskBlocker, taskFinisher } from "../src/task-finish.ts";
+import { criterionEvidence, mergeFactLine, taskBlocker, taskFinisher } from "../src/task-finish.ts";
 import { ToodoWriter } from "../src/toodo-client.ts";
 import { depsFor, fakeClock, newWorld, withSqliteStore, withState, type World } from "./fakes.ts";
 
@@ -81,7 +81,7 @@ let world: World;
 let stops: (() => void)[];
 const at = (ms: number) => depsFor(world, fakeClock(ms), state.dir);
 const inProgress = (criteria: Criterion[]): Task => ({ id: 951, status: "in_progress", resolution: null, refs: [], notes: [], criteria });
-const manual = (id: number, met = false): Criterion => ({ id, text: `c${id}`, kind: "manual", state: met ? "met" : "pending", evidence: met ? "checked by hand" : null });
+const manual = (id: number, met = false): Criterion => ({ id, text: `criterion ${id} holds`, kind: "manual", state: met ? "met" : "pending", evidence: met ? "checked by hand" : null });
 
 beforeEach(() => {
   state = withState();
@@ -231,7 +231,7 @@ test("a lane closing with no PR still warns when its task is open, concluded oth
   expect(unread.finish?.lines[0] ?? "").toStartWith(`${why}; the task could not be read: toodo-server get_task answered HTTP 401`);
 });
 
-test("a lane whose task was opened for it at launch has that task completed when it closes with no PR; a cancelled close leaves it to the lead", async () => {
+test("a lane whose task was opened for it at launch, closed with no PR and no report, completes its task only with no manual criterion pending; a cancelled close leaves it to the lead", async () => {
   const created: Lane = { ...lane, key: "p1chk-1-1", pane: undefined, runner: "local", taskCreated: true };
   const finishCreated = async (task: Task, close: Parameters<typeof closeLane>[3]) => {
     const toodo = fakeToodo(task);
@@ -243,12 +243,18 @@ test("a lane whose task was opened for it at launch has that task completed when
     return finishClosedTask({ ...at(T0), finishTask }, created);
   };
 
-  const task = inProgress([manual(1), manual(2, true)]);
+  // The close note cites no criterion: a pending manual one is left to the lead and the task is not completed.
+  const pending = inProgress([manual(1), manual(2, true)]);
+  const unfinished = await finishCreated(pending, { force: true });
+  expect(unfinished).toEqual({ tag: "failed", lines: ["TOODO_TASK_NOT_COMPLETED p1chk-1-1 #951 lane p1chk-1-1 closed with no PR and no report, so no evidence for manual criteria #1 \"criterion 1 holds\"; the lead checks them with check_criterion and evidence, then completes the task"] });
+  expect(pending.status).toBe("in_progress");
+  expect(pending.criteria.map((c) => [c.state, c.evidence])).toEqual([["pending", null], ["met", "checked by hand"]]);
+
+  const task = inProgress([manual(1, true)]);
   const finish = await finishCreated(task, { force: true });
   expect(finish).toEqual({ tag: "done", lines: ["TOODO_TASK_COMPLETED p1chk-1-1 #951 closed; report not appended: no report message"] });
   expect(task.status).toBe("done");
-  expect(task.criteria.map((c) => [c.state, c.evidence?.startsWith("lane p1chk-1-1, which this task was opened for, closed with no PR: checked live, nothing to merge") ?? false]))
-    .toEqual([["met", true], ["met", false]]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", "checked by hand"]]);
 
   const cancelled = inProgress([manual(1)]);
   const left = await finishCreated(cancelled, { cancelled: { reason: "start failed" } });
@@ -340,15 +346,61 @@ test("a repo-less autopilot lane without its report leaves the task open with a 
 test("a repo-less autopilot lane is completed with its installed report as evidence and its report gets the done line", async () => {
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   mkdirSync(dirname(report), { recursive: true });
-  writeFileSync(report, "# result\n");
+  writeFileSync(report, "# result\n\n- Criterion 1 holds: checked the lane output, it does.\n- Criterion 2 holds: met before the lane ran.\n");
   const task = inProgress([manual(1), manual(2, true)]);
   const { finish, calls } = await finishRepoless(task);
   expect(finish).toEqual({ tag: "done", lines: [`TOODO_TASK_COMPLETED ap-951-1 #951 report=${report}; report appended (toodo:88)`] });
   expect(task.status).toBe("done");
-  expect(task.criteria.map((c) => [c.state, c.evidence?.startsWith(`report ${report} `) ?? false])).toEqual([["met", true], ["met", false]]);
+  // The pending criterion is checked with the report's block citing it; the one already met keeps its own evidence.
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([
+    ["met", `report ${report}: - Criterion 1 holds: checked the lane output, it does.`], ["met", "checked by hand"],
+  ]);
   expect(task.refs).toEqual([]);
   expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\nToodo #951 완료", handles: [] }]);
   expect(attemptData()).toMatchObject({ toodo: "done" });
+});
+
+/** Installs `text` as the repo-less lane's report and finishes the lane. */
+const finishOnReport = async (task: Task, text: string) => {
+  const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
+  rmSync(dirname(report), { recursive: true, force: true });
+  mkdirSync(dirname(report), { recursive: true });
+  writeFileSync(report, text);
+  return finishRepoless(task);
+};
+
+test("a report citing only some manual criteria checks those, leaves the rest pending and the task in review with a blocker", async () => {
+  const task: Task = { ...inProgress([manual(1), manual(2)]), status: "in_review" };
+  const { report, finish, calls } = await finishOnReport(task, "# result\n- criterion 1 holds: verified in the output.\n- criterion 3 holds: unrelated.\n");
+  expect(finish?.tag).toBe("failed");
+  const why = `report ${report} gives no evidence for manual criteria #2 "criterion 2 holds"; the cited ones were checked; the lead checks the rest with check_criterion and evidence, then completes the task`;
+  expect(finish?.lines).toEqual([`TOODO_TASK_NOT_COMPLETED ap-951-1 #951 ${why}; blocker recorded on toodo task #951`]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([["met", `report ${report}: - criterion 1 holds: verified in the output.`], ["pending", null]]);
+  expect(calls.some((c) => c.name === "complete_task")).toBe(false);
+  expect(task.status).toBe("in_review");
+  expect(task.notes).toEqual([{ kind: "blocker", body: `Autopilot lane ap-951-1 ended without finishing this task: ${why}. Autopilot does not launch it again; the lead decides whether to fix, drop or retry it.` }]);
+  expect(attemptData()).toMatchObject({ toodo: "blocked" });
+});
+
+test("a report that only restates a criterion, as a list item or a heading with nothing under it, does not check it", async () => {
+  const task = inProgress([manual(1)]);
+  const { finish, calls } = await finishOnReport(task, "# Criteria\n- criterion 1 holds\n\n## Criterion 1 holds (manual)\n\n## Notes\n");
+  expect(finish?.lines[0]).toStartWith("TOODO_TASK_NOT_COMPLETED ap-951-1 #951 report ");
+  expect(task.criteria.map((c) => c.state)).toEqual(["pending"]);
+  expect(calls.some((c) => c.name === "check_criterion" || c.name === "complete_task")).toBe(false);
+});
+
+test("criterionEvidence finds a criterion's result in a list item, a table row or a heading section, and never in a bare restatement", () => {
+  const list = "# Report\n\n- **Output matches** the `existing` format: diffed against main, no change.\n  - detail under it\n- other\n";
+  expect(criterionEvidence(list, "1. Output matches the existing format (manual)")).toBe("- **Output matches** the `existing` format: diffed against main, no change. - detail under it");
+  const table = "| Criterion | Result |\n|---|---|\n| Docs updated | autopilot.md and sessions.md |\n";
+  expect(criterionEvidence(table, "docs updated")).toBe("| Docs updated | autopilot.md and sessions.md |");
+  const section = "# Report\n## [x] Tests pass\n`bun test`: 0 fail.\n## Next\nnothing\n";
+  expect(criterionEvidence(section, "- [ ] tests pass (url)")).toBe("## [x] Tests pass `bun test`: 0 fail.");
+  expect(criterionEvidence("1) [x] Tests pass — 12 of 12\n", "Tests pass")).toBe("1) [x] Tests pass — 12 of 12");
+  expect(criterionEvidence("- tests pass\n## Tests pass\n\n## Other\nx\n", "tests pass")).toBeUndefined();
+  expect(criterionEvidence("- ok: yes, verified\n", "ok")).toBeUndefined();
+  expect(criterionEvidence("- something else: done\n", "tests pass")).toBeUndefined();
 });
 
 /** Installs `report.md` plus a sibling `review.md` into a clean lane output dir, finishes the lane, and removes the dir again. */
@@ -356,7 +408,7 @@ const finishWithReview = async (task: Task, review: string) => {
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   rmSync(dirname(report), { recursive: true, force: true });
   mkdirSync(dirname(report), { recursive: true });
-  writeFileSync(report, "# result\nThe verdict is below.\n");
+  writeFileSync(report, "# result\n- criterion 1 holds: the review beside this report passed it.\n");
   writeFileSync(join(dirname(report), "review.md"), review);
   try {
     return await finishRepoless(task);
@@ -437,7 +489,7 @@ test("an autopilot lane that concludes not adopted with no PR closes without an 
 
 test("an autopilot lane that finished its work with no PR closes on its report and its task is completed, not concluded not_adopted", async () => {
   const task = inProgress([manual(1), manual(2)]);
-  const { announced, lines, calls, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. done\n2. done\n");
+  const { announced, lines, calls, lane: closed } = await settleNoPr(task, undefined, "# Report\n1. criterion 1 holds: done, see the notes.\n2. **Criterion 2 holds**: done.\n");
   expect(announced[0]).toEndWith("| verified: pr=none sig=reported");
   const report = laneReportFile(at(T0).config.stateDir, "ap-951-1");
   expect(lines).toEqual([
@@ -448,7 +500,9 @@ test("an autopilot lane that finished its work with no PR closes on its report a
   for (const line of lines) expect(eventClass(line)).toBe("lead-digest");
   expect(task.status).toBe("done");
   expect(task.resolution).toBe("completed");
-  expect(task.criteria.map((c) => [c.state, c.evidence?.startsWith(`report ${report} `) ?? false])).toEqual([["met", true], ["met", true]]);
+  expect(task.criteria.map((c) => [c.state, c.evidence])).toEqual([
+    ["met", `report ${report}: 1. criterion 1 holds: done, see the notes.`], ["met", `report ${report}: 2. **Criterion 2 holds**: done.`],
+  ]);
   expect(task.notes.map((n) => n.kind)).toEqual([]);
   expect(closed?.receipt).toMatchObject({ reported: { report } });
   expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\nToodo #951 완료", handles: [] }]);

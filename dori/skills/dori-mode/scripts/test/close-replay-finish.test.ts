@@ -126,7 +126,7 @@ const checkClose = async (kind: Kind, interruption: Interruption) => {
       world.prList = [];
       const file = (kind === "report" ? laneReportFile : laneNotAdoptedFile)(state.dir, NEXT);
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, kind === "report" ? "# Report\nWork verified.\n" : "# Not adopted\nNo change is appropriate.\n");
+      writeFileSync(file, kind === "report" ? "# Report\n- Work verified: the replayed close read the task back.\n" : "# Not adopted\nNo change is appropriate.\n");
     }
     await claimDone({ ...initial, ...options }, second, kind === "merged" ? `merged ${PR}` : "investigation complete");
     if (kind === "merged") {
