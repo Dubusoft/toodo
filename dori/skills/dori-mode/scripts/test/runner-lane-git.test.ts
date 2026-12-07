@@ -414,6 +414,13 @@ test("worktree-add names the repo's omo memory in every new worktree, excluded f
     expect(config(join(dir, "tracking-k"))).toBe(ownConfig);
     expect(readFileSync(join(tracking, ".git/info/exclude"), "utf8")).not.toContain(".omo");
 
+    const reincluding = await repo("reincluding", "https://github.com/acme/api.git", { ".gitignore": ".omo/*\n!.omo/omo.jsonc\n" });
+    const skipped = await add(reincluding, "reincluding-k");
+    expect(skipped.code).toBe(0);
+    expect(skipped.err).toContain("OMO_MEMORY_NAME_FAILED");
+    expect(existsSync(join(dir, "reincluding-k", ".omo/omo.jsonc"))).toBe(false);
+    expect(await realGit("-C", join(dir, "reincluding-k"), "status", "--porcelain", "--untracked-files=all")).toBe("");
+
     const local = await repo("local", undefined, { a: "a" });
     const bare = await add(local, "local-k");
     expect(bare.code).toBe(0);

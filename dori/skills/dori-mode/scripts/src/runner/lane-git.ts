@@ -348,7 +348,7 @@ const MEMORY_EXCLUDES = [`/${OMO_CONFIG}`, `/${OMO_CONFIG}.bak.*`];
  * tracks that file keeps it (its own name wins), and an existing file is never overwritten. Otherwise the file gets
  * `memory.agent` = memoryNameOf(origin), after its path and omo's backups of it go into the repository's shared
  * `info/exclude`, so the worktree stays clean (worktreeState) and the file is never committed. No origin URL writes
- * nothing. The worktree was made either way: a failure is an `OMO_MEMORY_NAME_FAILED` line in `err`, never a failed op.
+ * nothing, and neither does a repository whose `.gitignore` re-includes the file (it would not be ignored). The worktree was made either way: a failure is an `OMO_MEMORY_NAME_FAILED` line in `err`, never a failed op.
  */
 const writeMemoryName = async (run: Runner, path: string): Promise<{ readonly out?: string; readonly err?: string }> => {
   const git = (...args: string[]) => run(["git", "-C", path, ...args], { timeoutMs: GIT_TIMEOUT_MS });
@@ -370,6 +370,9 @@ const writeMemoryName = async (run: Runner, path: string): Promise<{ readonly ou
       const lead = lines.length > 0 && lines.at(-1) !== "" ? "\n" : "";
       appendFileSync(exclude, `${lead}${missing.join("\n")}\n`);
     }
+    // A .gitignore pattern such as `!.omo/omo.jsonc` beats info/exclude: the file would then leave the worktree dirty.
+    const ignored = await git("check-ignore", "-q", "--", OMO_CONFIG);
+    if (ignored.code !== 0) return failed(`${OMO_CONFIG} is not ignored there (a .gitignore re-includes it), so it is not written`);
     mkdirSync(join(path, ".omo"), { recursive: true });
     writeFileSync(join(path, OMO_CONFIG), `${JSON.stringify({ memory: { agent: name } }, null, 2)}\n`, { flag: "wx" });
   } catch (e) {
