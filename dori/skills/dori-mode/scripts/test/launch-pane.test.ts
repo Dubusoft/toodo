@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { footer, footerDoneRules, laneCli } from "../src/launch-footer.ts";
 import { LaunchError, launchLane, parseLaneTask, SandboxRefusal, STARTUP_POLL_MS, STARTUP_POLLS, startupLine, validateLaunch } from "../src/launch.ts";
+import { defaultWorktreeBase } from "../src/launch-service.ts";
 import { LaneOpsError, laneOps, type StartInput } from "../src/lane-ops.ts";
 import type { Lane } from "../src/registry.ts";
 import type { RunnerCall } from "../src/runner/call.ts";
@@ -349,6 +350,44 @@ test("only a lane whose Done names a merged PR is told to claim while its CI is 
   const line = "claim done once the PR is pushed and its CI is running or green";
   expect(footerDoneRules(footerLane({ done: "merged acme/app#1; closed acme/app#3" }))).toContain(line);
   expect(footerDoneRules(footerLane())).not.toContain(line);
+});
+
+test("footer corrects the owner's rules with each deviating repo's facts, and a lane with no PR signal is told to open none", () => {
+  const facts = { repo: "acme/app", defaultBranch: "main", mergeBase: "dev", hasMergeBase: true, hasCi: true };
+  const rules = ["Branch from origin/dev and open the PR into dev."];
+  const lane = footerLane({ done: "pr acme/app feat/x" });
+  const noDev = footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false, hasCi: false }]);
+  expect(noDev).toContain("- Repo facts for acme/app (read at launch): default branch main; no dev branch; no CI workflows, so its PRs get no checks. These facts override any rule above that names dev or CI: branch from origin/main and open the PR into main; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it).");
+  expect(noDev.indexOf("Repo facts")).toBeGreaterThan(noDev.indexOf(rules[0]!));
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasCi: false }])).toContain("default branch main; no CI workflows, so its PRs get no checks. These facts override any rule above that names CI: branch from origin/dev and open the PR into dev; an open PR");
+  expect(footerDoneRules(lane, undefined, rules, [{ ...facts, hasMergeBase: false }])).toContain("default branch main; no dev branch. These facts override any rule above that names dev: branch from origin/main and open the PR into main.");
+  expect(footerDoneRules(lane, undefined, rules, [facts])).toBe(footerDoneRules(lane, undefined, rules));
+  expect(footer(lane, undefined, rules, undefined, [{ ...facts, hasCi: false }])).toContain("Repo facts for acme/app");
+  const none = "- This lane's Done names no PR: the PR, merge and CI rules above do not apply to it; open no PR.";
+  expect(footerDoneRules(footerLane(), undefined, rules)).toContain(none);
+  expect(footerDoneRules(footerLane({ done: "file /out/report.md" }), undefined, rules)).toContain(none);
+  expect(footerDoneRules(footerLane({ done: "file /out/report.md" }))).not.toContain(none);
+  expect(footerDoneRules(lane, undefined, rules)).not.toContain(none);
+  expect(footerDoneRules(footerLane({ done: "merged acme/app#1" }), undefined, rules)).not.toContain(none);
+});
+
+/** A gh that answers the three repo-facts reads: `main` as default, a `dev` branch when `dev`, and an active workflow when `ci`; undefined = gh fails. */
+const ghFor = (opts: { dev: boolean; ci: boolean } | undefined) => async (argv: readonly string[]) => {
+  if (!opts) return { code: 1, out: "", err: "gh: not found" };
+  const url = argv[argv.length - 1]!;
+  const body = url.endsWith("/actions/workflows") ? { workflows: opts.ci ? [{ state: "active" }] : [] }
+    : url.includes("/matching-refs/") ? (opts.dev ? [{ ref: "refs/heads/dev" }] : [])
+      : { default_branch: "main" };
+  return { code: 0, out: JSON.stringify(body), err: "" };
+};
+
+test("--worktree's default base is origin/<the repo's base>: dev when it has one, else its default branch, else origin/dev", async () => {
+  const base = (facts: Parameters<typeof ghFor>[0], worktree: string) => defaultWorktreeBase({ ...deps(), run: ghFor(facts) }, worktree, "pr acme/app feat/x");
+  expect(await base({ dev: true, ci: true }, "acme/app")).toBe("origin/dev");
+  expect(await base({ dev: false, ci: false }, "acme/app")).toBe("origin/main");
+  expect(await base({ dev: false, ci: false }, "app")).toBe("origin/main");
+  expect(await base({ dev: false, ci: false }, "other")).toBe("origin/dev");
+  expect(await base(undefined, "acme/app")).toBe("origin/dev");
 });
 
 test("a mass-ulw launch refuses keywords or a brief path that omo would not bind", async () => {

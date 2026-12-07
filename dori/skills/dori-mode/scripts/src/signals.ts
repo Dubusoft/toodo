@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { latestChecks, type RollupCheck } from "./check-rollup.ts";
 import { fetchHttp, type Http } from "./messenger/http.ts";
 import { ghJson } from "./gh-json.ts";
+import { readRepoHasCi } from "./repo-facts.ts";
 import type { Runner } from "./run.ts";
 
 /** `error` means the check failed to run, rather than the condition being unmet. */
@@ -230,7 +231,10 @@ export const checkSignal = async (signal: string, run: Runner, io: SignalIo = {}
       if (latest.isDraft) return { signal: s, ok: false, detail: `OPEN draft ${url}` };
       // A check that ran twice at this head is judged by its newest run, so a superseded CANCELLED run is not red.
       const checks = latestChecks(latest.statusCheckRollup ?? []);
-      if (!checks.length) return { signal: s, ok: false, detail: `OPEN with no checks yet ${url}` };
+      if (!checks.length) {
+        if (await readRepoHasCi(run, sig.repo) === false) return { signal: s, ok: true, detail: `OPEN, repo has no CI workflows ${url}` };
+        return { signal: s, ok: false, detail: `OPEN with no checks yet ${url}` };
+      }
       const notGreen = checks.filter((c) => !["SUCCESS", "SKIPPED", "NEUTRAL"].includes(c.conclusion || c.state || "")).length;
       return notGreen
         ? { signal: s, ok: false, detail: `OPEN, ${notGreen} of ${checks.length} checks not green ${url}` }

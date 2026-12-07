@@ -1,5 +1,5 @@
 import { type LaunchInput, launchNextLine, parseLaneTask, validateLaunch } from "../launch.ts";
-import { admitLaunch, createLaunchWorktree, DEFAULT_WORKTREE_BASE, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
+import { admitLaunch, createLaunchWorktree, defaultWorktreeBase, placeLaunch, removeLaunchWorktree } from "../launch-service.ts";
 import { LANE_MODES, type LaneMode } from "../registry.ts";
 import { verdictLine } from "../placement.ts";
 import { openOperations } from "../operations.ts";
@@ -66,7 +66,7 @@ export const launchCommand: CliCommand = {
     const placement = await placeLaunch(deps, input);
     for (const line of placement.lines) console.log(line);
     // --worktree: the lane's own worktree on the machine it was placed on, which becomes its cwd (and a held launch's).
-    const made = worktree === undefined ? undefined : await createLaunchWorktree(deps, input, placement, { repo: worktree, base: opt("base") ?? DEFAULT_WORKTREE_BASE });
+    const made = worktree === undefined ? undefined : await createLaunchWorktree(deps, input, placement, { repo: worktree, base: opt("base") ?? await defaultWorktreeBase(deps, worktree, input.done) });
     if (made) console.log(made.line);
     const placed = made ? { ...placement, cwd: made.path } : placement;
     const r = await admitLaunch(deps, made ? { ...input, cwd: made.path } : input, placed, (line) => { console.error(line); }).catch(async (e: unknown) => {

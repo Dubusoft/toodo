@@ -89,7 +89,8 @@ test("a remote launch starts the lane through the machine's runner and persists 
   expect(opsOf("processInfo")).toEqual([]);
   // A remote directory is never checked as a local checkout.
   expect(opsOf("inspect")).toEqual([]);
-  expect(world.calls).toEqual([]);
+  // Only the footer's GitHub reads of the Done repo run on the lead; nothing local.
+  expect(world.calls.filter((argv) => argv[0] !== "gh")).toEqual([]);
 });
 
 test("a plain remote launch without --cwd names no directory (the runner's defaultCwd), never the lead's leadCwd", async () => {

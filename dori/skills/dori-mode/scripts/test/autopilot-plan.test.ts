@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_AUTOPILOT, type ToodoTask } from "../src/autopilot.ts";
-import { contractVersion, type Plan, planTask, snapshotGuidelines, validBranch } from "../src/autopilot-plan.ts";
+import { contractVersion, type Plan, planTask, snapshotGuidelines, taskRepo, validBranch } from "../src/autopilot-plan.ts";
 import { briefDeliverable } from "../src/launch.ts";
+import type { RepoFacts } from "../src/repo-facts.ts";
 import { parseSignal } from "../src/signals.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, ToodoUnreadable } from "../src/toodo-client.ts";
 
@@ -20,12 +21,13 @@ const task = (id: number, over: Partial<ToodoTask> = {}): ToodoTask => ({
 const rule: ToodoGuideline = { id: 2, workspaceId: WS, kind: "rule", body: "Write reports in Korean.", updatedAt: 100 };
 const memory: ToodoGuideline = { id: 1, workspaceId: WS, kind: "memory", body: "CI runs the typecheck only.", updatedAt: 90 };
 
-type Over = { tasks?: ToodoTask[]; guidelines?: ToodoGuideline[]; mergeBase?: string; workspaceRepository?: string | null; reportFile?: string };
+type Over = { tasks?: ToodoTask[]; guidelines?: ToodoGuideline[]; mergeBase?: string; workspaceRepository?: string | null; reportFile?: string; repoFacts?: RepoFacts };
 const plan = (t: ToodoTask, over: Over = {}): Plan => planTask({
   task: t, tasks: new Map((over.tasks ?? [t]).map((x) => [x.id, x])), guidelines: over.guidelines ?? [rule, memory],
   config: { mergeBase: over.mergeBase ?? DEFAULT_AUTOPILOT.mergeBase },
   ...(over.workspaceRepository === undefined ? {} : { workspaceRepository: over.workspaceRepository }),
   ...(over.reportFile === undefined ? {} : { reportFile: over.reportFile }),
+  ...(over.repoFacts === undefined ? {} : { repoFacts: over.repoFacts }),
 });
 const REPORT = "/home/u/.dori/research/ap-1-1/report.md";
 
@@ -152,6 +154,41 @@ test("a base other than autopilot.mergeBase goes to review base-not-allowed", ()
   expect(reasons(plan(task(1, { refs: ["repo:a/b", "base:main"] })))).toEqual(["base-not-allowed"]);
 });
 
+const facts = (over: Partial<RepoFacts> = {}): RepoFacts =>
+  ({ repo: "dubusoft/dori-mode", defaultBranch: "main", mergeBase: "dev", hasMergeBase: true, hasCi: true, ...over });
+
+test("a repo without the merge base runs on its default branch and the brief says so; base: must then name that branch", () => {
+  const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasMergeBase: false }) }));
+  expect(contract).toMatchObject({ base: "main", ci: true });
+  expect(brief).toContain("- 저장소 dubusoft/dori-mode. origin/main에서 브랜치 autopilot/1를 만들어 main 브랜치로 PR을 연다. PR 전에 origin/main 위로 리베이스한다.");
+  expect(brief).toContain("- 이 저장소에는 dev 브랜치가 없어 기본 브랜치(main)를 쓴다.");
+  expect(brief).not.toContain("CI 워크플로");
+  expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "base:dev"] }), { repoFacts: facts({ hasMergeBase: false }) }))).toEqual(["base-not-allowed"]);
+  expect(reasons(plan(task(1, { refs: ["repo:dubusoft/dori-mode", "branch:main"] }), { repoFacts: facts({ hasMergeBase: false }) }))).toEqual(["ref-invalid"]);
+});
+
+test("a repo without CI records ci false and its brief tells the lane an open PR is enough and not to add CI", () => {
+  const { contract, brief } = ready(plan(task(1), { repoFacts: facts({ hasCi: false }) }));
+  expect(contract).toMatchObject({ base: "dev", ci: false });
+  expect(brief).toContain("- 이 저장소에는 CI 워크플로가 없어 PR에 체크가 붙지 않는다.");
+  expect(brief).not.toContain("브랜치가 없어");
+});
+
+test("without repo facts the contract keeps the configured base and names no CI state", () => {
+  const { contract, brief } = ready(plan(task(1)));
+  expect(contract.base).toBe("dev");
+  expect("ci" in contract).toBe(false);
+  expect(brief).not.toContain("CI 워크플로");
+  expect(brief).not.toContain("브랜치가 없어");
+});
+
+test("taskRepo is the one valid repo a task names or its workspace gives, else undefined", () => {
+  expect(taskRepo(task(1))).toBe("dubusoft/dori-mode");
+  expect(taskRepo(task(1, { refs: [] }), "https://github.com/A/B.git")).toBe("a/b");
+  expect(taskRepo(task(1, { refs: ["repo:a/b", "repo:a/c"] }))).toBeUndefined();
+  expect(taskRepo(task(1, { refs: [] }))).toBeUndefined();
+});
+
 test("an approval binds to its version: it holds while the content does and is stale once the scope changes", () => {
   const t = task(1);
   const version = contractVersion(t);
@@ -203,7 +240,7 @@ test("the brief carries the title, description, criteria, dependencies, refs, gu
     "- CI runs the typecheck only.",
     "",
     "## 실행 계약",
-    "- 저장소 dubusoft/dori-mode. origin/dev에서 브랜치 feat/x를 만들어 dev로 PR을 연다. PR 전에 origin/dev로 리베이스한다.",
+    "- 저장소 dubusoft/dori-mode. origin/dev에서 브랜치 feat/x를 만들어 dev 브랜치로 PR을 연다. PR 전에 origin/dev 위로 리베이스한다.",
     "- PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/report.md에 완료 기준마다 기준 문구를 그대로 목록 항목이나 제목으로 쓰고 바로 뒤에 결과와 근거(링크, 파일, 확인한 내용)를 붙인 뒤 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고, 태스크는 근거가 있는 기준만 체크되어 모든 기준에 근거가 있을 때 완료(completed)된다. 근거가 없는 기준은 체크되지 않고 리드에게 남는다. 이때 not-adopted.md는 쓰지 않는다.",
     "- 조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/not-adopted.md에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 feat/x에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(report.md가 함께 있어도 not_adopted).",
     "- Done = pr dubusoft/dori-mode feat/x",
