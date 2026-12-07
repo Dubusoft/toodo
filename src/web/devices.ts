@@ -3,6 +3,7 @@
  * machine, and then keeps a token of its own, which can be revoked without touching other
  * devices.
  */
+import { LocalizedError } from "@/lib/error-messages";
 import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "@/lib/remote-access";
 import { en, type Messages } from "@/locales/en";
 import { platform } from "@/platform";
@@ -101,14 +102,30 @@ export async function passwordSignInState(): Promise<PasswordSignInState> {
   return { enabled: enabled === true, available: typeof available === "boolean" ? available : globalThis.isSecureContext };
 }
 
-/** Signs this browser in with the server password as a device named `label` with `access`; returns its device token. */
+/** What the server says to a wrong password; its `rejected` code is shared with the answer that password sign-in needs HTTPS. */
+const WRONG_PASSWORD = "the password is wrong";
+
+/**
+ * Signs this browser in with the server password as a device named `label` with `access`; returns its device token.
+ * A wrong password and a lockout throw a `LocalizedError`; other failures throw the server's message.
+ */
 export async function signInWithPassword(password: string, label: string, access: DeviceAccess = DEFAULT_ACCESS): Promise<string> {
   const response = await activeServer.fetch("/api/sign-in/password", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ password, label, scope: access.scope, expiresInDays: access.expiresInDays }),
   });
-  if (!response.ok) throw new Error(await failureMessage(response));
+  if (!response.ok) {
+    // A proxy may drop or rewrite `Retry-After`; without a wait in seconds the server's own message says it.
+    const wait = Number(response.headers.get("retry-after") ?? Number.NaN);
+    if (response.status === 429 && wait > 0) {
+      const minutes = Math.ceil(wait / 60);
+      throw new LocalizedError((m) => m.settings.serverAccess.passwordLocked(minutes));
+    }
+    const message = await failureMessage(response);
+    if (response.status === 403 && message === WRONG_PASSWORD) throw new LocalizedError((m) => m.settings.serverAccess.passwordWrong);
+    throw new Error(message);
+  }
   return ((await response.json()) as { token: string }).token;
 }
 
