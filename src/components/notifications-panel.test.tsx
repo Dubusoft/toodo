@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationsPanel } from "@/components/notifications-panel";
 import { forgetToken } from "@/web/session";
-import { PushSetupError, enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
+import { PushSetupError, disablePush, enablePush, getPushState, pushSupport, saveSettings, sendTest, type PushState } from "@/web/push";
 
 vi.mock("@/web/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/web/session")>()),
@@ -54,7 +54,7 @@ describe("NotificationsPanel", () => {
     renderPanel();
 
     expect(screen.getByText("Alerts reach this device even while Toodo is closed.")).toBeInTheDocument();
-    await screen.findByRole("button", { name: "Enable notifications on this device" });
+    await screen.findByRole("switch", { name: "Receive notifications on this device" });
   });
 
   it("tells the desktop app that alerts show while it runs", async () => {
@@ -64,7 +64,7 @@ describe("NotificationsPanel", () => {
 
     expect(screen.getByText("Alerts show on this computer while the Toodo app is running.")).toBeInTheDocument();
     expect(screen.queryByText(/even while Toodo is closed/)).not.toBeInTheDocument();
-    await screen.findByRole("button", { name: "Enable notifications on this device" });
+    await screen.findByRole("switch", { name: "Receive notifications on this device" });
   });
 
   afterEach(() => {
@@ -79,7 +79,7 @@ describe("NotificationsPanel", () => {
     );
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Enable notifications on this device" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Receive notifications on this device" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Notifications could not be set up. Reload and try again.");
@@ -95,7 +95,7 @@ describe("NotificationsPanel", () => {
     vi.mocked(enablePush).mockResolvedValue(subscription);
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Enable notifications on this device" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Receive notifications on this device" }));
 
     expect(requestPermission).toHaveBeenCalledOnce();
     await waitFor(() => expect(enablePush).toHaveBeenCalledOnce());
@@ -112,7 +112,7 @@ describe("NotificationsPanel", () => {
     expect(within(tasks).getByRole("checkbox", { name: /Task awaiting completion/ })).toBeChecked();
     expect(within(tasks).getByRole("checkbox", { name: /Task finished/ })).not.toBeChecked();
     expect(screen.getAllByRole("checkbox")).toHaveLength(3);
-    expect(screen.getByRole("button", { name: "Disable notifications on this device" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Receive notifications on this device" })).toBeChecked();
   });
 
   it("saves a setting as soon as its box changes", async () => {
@@ -146,7 +146,7 @@ describe("NotificationsPanel", () => {
     vi.mocked(enablePush).mockRejectedValue(new Error("the push service refused it"));
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Enable notifications on this device" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Receive notifications on this device" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("the push service refused it");
   });
@@ -156,7 +156,7 @@ describe("NotificationsPanel", () => {
     renderPanel();
 
     expect(await screen.findByText(/signed in without a device of its own.*Sign in again to register it as a device/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Enable notifications on this device" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
 
@@ -196,8 +196,31 @@ describe("NotificationsPanel", () => {
     vi.mocked(getPushState).mockResolvedValue({ ...off, permission: "denied" });
     renderPanel();
 
+    expect(await screen.findByText(/Click the lock icon at the left of the address bar/)).toBeInTheDocument();
+    const toggle = screen.getByRole("switch", { name: "Receive notifications on this device" });
+    expect(toggle).not.toBeChecked();
+    // Astryx keeps a disabled switch focusable and marks it with aria-disabled.
+    expect(toggle).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("points to the system settings where there is no address bar", async () => {
+    runtime.kind = "tauri";
+    vi.mocked(getPushState).mockResolvedValue({ ...off, permission: "denied" });
+    renderPanel();
+
     expect(await screen.findByText(/blocked for Toodo in the browser settings/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Enable notifications on this device" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/lock icon/)).not.toBeInTheDocument();
+  });
+
+  it("turns notifications off when the switch is unchecked", async () => {
+    vi.mocked(getPushState).mockResolvedValue(on);
+    vi.mocked(disablePush).mockResolvedValue();
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Receive notifications on this device" }));
+
+    await waitFor(() => expect(disablePush).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeChecked());
   });
 
   it("asks to add Toodo to the Home Screen where only installed apps get pushes", () => {
