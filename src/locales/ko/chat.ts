@@ -124,6 +124,7 @@ export const chat: Partial<Messages["chat"]> = {
     "@astryx.lightbox.mediaPosition": "{alt}, {total, number}개 중 {index, number}번째",
     "@astryx.lightbox.captionMore": "더 보기",
     "@astryx.lightbox.captionLess": "접기",
+    "@astryx.chatTriggerMenu.searching": "검색 중…",
   },
   reportKinds: {
     milestone: "이정표",
