@@ -36,19 +36,7 @@ const machineName = (row: MachineRow, t: Texts) => row.name ?? (row.label === HO
 /** The machine inside a sentence: "this server" or the runner's label. */
 const machineHere = (label: string, t: Texts) => (label === HOST_MACHINE ? t.here : label);
 
-function ToolVersions({ row, t }: { row: MachineRow; t: Texts }) {
-  if (row.tools === null) return row.toolsError ? <p className="break-words text-muted-foreground">{t.toolsUnknown(row.toolsError)}</p> : null;
-  const tools = row.tools;
-  return (
-    <p className="flex flex-wrap gap-x-3 gap-y-1">
-      {MACHINE_TOOLS.map((tool) => (
-        <span key={tool} className={tools[tool] === null ? "text-muted-foreground" : "font-mono text-xs leading-5"}>
-          {tools[tool] === null ? t.notInstalled(tool) : `${tool} ${tools[tool]}`}
-        </span>
-      ))}
-    </p>
-  );
-}
+const GIT_TOOLS = ["git", "gh"] as const;
 
 /** A web page inside a sentence, opened in a new tab; it reads as its address unless `label` names it. */
 export function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { href: string; label?: string }) {
@@ -56,25 +44,24 @@ export function PageLink({ href, label = href.replace(/^https:\/\//, "") }: { hr
 }
 
 /**
- * git and gh on a machine, which lanes commit, push and open pull requests with: their versions and whether gh is
- * signed in to GitHub; for what is missing, why it matters and the command (or the page) that installs it or signs gh
- * in on that machine.
+ * What is wrong with git and gh on a machine, which lanes commit, push and open pull requests with: which of them is
+ * missing or that gh is not signed in to GitHub, why it matters, and the command (or the page) that installs it or
+ * signs gh in on that machine. Nothing when both are installed and gh is signed in.
  */
-function GitHubTools({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
+function GitHubProblems({ git, os, machine, t }: { git: MachineGit; os: string | null; machine: string; t: Texts }) {
   const g = t.github;
   const where = machineHere(machine, t);
-  const signedIn = git.ghAuth === true;
+  const signedOut = git.gh !== null && git.ghAuth !== true;
+  if (git.git !== null && git.gh !== null && !signedOut) return null;
   return (
     <div className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {(["git", "gh"] as const).map((tool) => (
-          <span key={tool} className={git[tool] === null ? "text-muted-foreground" : "font-mono text-xs leading-5"}>
-            {git[tool] === null ? t.notInstalled(tool) : `${tool} ${git[tool]}`}
-          </span>
+        {GIT_TOOLS.filter((tool) => git[tool] === null).map((tool) => (
+          <span key={tool} className="text-muted-foreground">{t.notInstalled(t.toolNames[tool])}</span>
         ))}
-        {git.gh !== null && <Badge variant={signedIn ? "success" : "error"} label={signedIn ? g.signedIn : g.signedOut} />}
+        {signedOut && <Badge variant="error" label={g.signedOut} />}
       </div>
-      {(git.git === null || !signedIn) && <p className="text-muted-foreground">{g.why}</p>}
+      <p className="text-muted-foreground">{g.why}</p>
       {git.git === null && (
         <p className="text-muted-foreground">
           {os === "darwin" ? fill(g.installGit.darwin, { machine: where, xcode: <code>xcode-select --install</code>, brew: <code>brew install git</code> })
@@ -88,7 +75,7 @@ function GitHubTools({ git, os, machine, t }: { git: MachineGit; os: string | nu
             : os === "linux" ? fill(g.installGh.linux, { machine: where, link: <PageLink href={GH_LINUX_INSTALL} label={g.linuxGuide} /> })
             : fill(g.installGh.other, { machine: where, link: <PageLink href={GH_SITE} /> })}
         </p>
-      ) : !signedIn && <p className="text-muted-foreground">{fill(g.login, { command: <code>{GH_LOGIN}</code>, machine: where })}</p>}
+      ) : signedOut && <p className="text-muted-foreground">{fill(g.login, { command: <code>{GH_LOGIN}</code>, machine: where })}</p>}
     </div>
   );
 }
@@ -97,7 +84,8 @@ function GitHubTools({ git, os, machine, t }: { git: MachineGit; os: string | nu
 function InstallButton({ machine, tool, installed, busy, t }: { machine: string; tool: MachineTool; installed: boolean; busy: boolean; t: Texts }) {
   const [confirming, setConfirming] = useState(false);
   const action = useMachineJobAction();
-  const label = installed ? t.update(tool) : t.install(tool);
+  const name = t.toolNames[tool];
+  const label = installed ? t.update(name) : t.install(name);
   if (!confirming) {
     return <Button size="sm" variant="secondary" label={label} isDisabled={busy} onClick={() => setConfirming(true)} />;
   }
@@ -108,7 +96,7 @@ function InstallButton({ machine, tool, installed, busy, t }: { machine: string;
       className="flex basis-full flex-col gap-1 rounded-md border p-2"
       onKeyDown={escapeCloses(() => setConfirming(false), action.isPending)}
     >
-      <p>{installed ? t.confirmUpdate(tool, machineHere(machine, t)) : t.confirmInstall(tool, machineHere(machine, t))}</p>
+      <p>{installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t))}</p>
       <div className="flex gap-1">
         <Button
           changesData
@@ -169,7 +157,11 @@ function AccountRow({ machine, account, replacesOAuth, busy, t }: {
   );
 }
 
-/** The providers omo signs in on a machine, as omo lists them: the signed-in ones, then every other one. */
+/**
+ * The providers omo signs in on a machine. What needs the owner is in the open: that the sign-ins are unknown, that
+ * none is signed in, or a sign-in omo can no longer use, with its Sign in again button. Every other provider, signed
+ * in or not, is in one disclosure, open only while none is signed in.
+ */
 function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Texts }) {
   const accounts = row.accounts;
   if (accounts === null) return <p className="text-muted-foreground">{t.loginsUnknown}</p>;
@@ -184,17 +176,23 @@ function AgentAccounts({ row, busy, t }: { row: MachineRow; busy: boolean; t: Te
       t={t}
     />
   );
-  const signedIn = accounts.filter((a) => a.configured);
+  const rejected = accounts.filter((a) => a.configured && (a.needsSignIn?.length ?? 0) > 0);
+  const signedIn = accounts.filter((a) => a.configured && !rejected.includes(a));
   const others = accounts.filter((a) => !a.configured);
+  const noneSignedIn = signedIn.length === 0 && rejected.length === 0;
+  const signInAttention = noneSignedIn || rejected.length > 0;
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-muted-foreground">{t.accounts}</span>
-      {signedIn.length === 0 && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
-      <ul aria-label={t.accountsOf(machineName(row, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>
-      {others.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.otherProviders(others.length)}</summary>
-          <ul aria-label={t.otherProvidersOf(machineName(row, t))} className="flex flex-col gap-2 pt-2">{others.map(item)}</ul>
+      {signInAttention && <span className="text-muted-foreground">{t.accounts}</span>}
+      {noneSignedIn && <p className="text-muted-foreground">{t.noneSignedIn}</p>}
+      {rejected.length > 0 && <ul className="flex flex-col gap-2">{rejected.map(item)}</ul>}
+      {accounts.length > 0 && (
+        <details open={noneSignedIn}>
+          <summary className="cursor-pointer text-muted-foreground">{t.allProviders(accounts.length)}</summary>
+          <div className="flex flex-col gap-2 pt-2">
+            {signedIn.length > 0 && <ul aria-label={t.accountsOf(machineName(row, t))} className="flex flex-col gap-2">{signedIn.map(item)}</ul>}
+            {others.length > 0 && <ul aria-label={t.otherProvidersOf(machineName(row, t))} className="flex flex-col gap-2">{others.map(item)}</ul>}
+          </div>
         </details>
       )}
     </div>
@@ -271,10 +269,27 @@ export function RunnerSettings({ active }: { active: boolean }) {
   );
 }
 
+/**
+ * One machine: its name, state and OS, then only what needs the owner (tools that could not be asked, a missing tool
+ * with its Install button, git or gh missing or signed out, tool jobs this runner cannot run) and the AI sign-ins.
+ * The runner and tool versions, the GitHub sign-in and the Update buttons are folded into Technical details.
+ */
 function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
   const host = row.label === HOST_MACHINE;
   const busy = (tool: MachineTool) => jobs.some((job) => job.machine === row.label && job.tool === tool && job.state === "running");
-  const meta = [row.os, row.version === null ? null : t.runnerVersion(row.version)].filter(Boolean).join(" \u00b7 ");
+  const { tools, git } = row;
+  const runsJobs = tools !== null && row.jobsUnavailable === null;
+  const missing = MACHINE_TOOLS.filter((tool) => tools?.[tool] === null);
+  const installed = MACHINE_TOOLS.filter((tool) => tools?.[tool] != null);
+  const ghSignedIn = git?.gh != null && git.ghAuth === true;
+  const toolAttention =
+    (tools === null && row.toolsError !== null) || missing.length > 0 || git?.git === null || git?.gh === null
+    || (git?.gh != null && !ghSignedIn) || (tools !== null && row.jobsUnavailable !== null);
+  const versions = [
+    ...installed.map((tool) => `${t.toolNames[tool]} ${tools?.[tool]}`),
+    ...GIT_TOOLS.flatMap((tool) => (git?.[tool] == null ? [] : [`${t.toolNames[tool]} ${git[tool]}`])),
+  ];
+  const hasDetails = row.version !== null || versions.length > 0 || ghSignedIn || (runsJobs && installed.length > 0);
   return (
     <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex items-center gap-2">
@@ -282,18 +297,40 @@ function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly Machine
         <span className="min-w-0 font-medium">{machineName(row, t)}</span>
         {(host || row.name !== null) && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
       </div>
-      {meta && <p className="text-muted-foreground">{meta}</p>}
-      <ToolVersions row={row} t={t} />
-      {row.git !== null && <GitHubTools git={row.git} os={row.os} machine={row.label} t={t} />}
-      {row.tools && row.jobsUnavailable === null && (
-        <div className="flex flex-wrap gap-2">
-          {MACHINE_TOOLS.map((tool) => (
-            <InstallButton key={tool} machine={row.label} tool={tool} installed={row.tools?.[tool] != null} busy={busy(tool)} t={t} />
+      {row.os && <p className="text-muted-foreground">{row.os}</p>}
+      {toolAttention && (
+        <div className="flex flex-col gap-2">
+          {tools === null && row.toolsError && <p className="break-words text-muted-foreground">{t.toolsUnknown(row.toolsError)}</p>}
+          {missing.map((tool) => (
+            <div key={tool} className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">{t.notInstalled(t.toolNames[tool])}</span>
+              {runsJobs && <InstallButton machine={row.label} tool={tool} installed={false} busy={busy(tool)} t={t} />}
+            </div>
           ))}
+          {git !== null && <GitHubProblems git={git} os={row.os} machine={row.label} t={t} />}
+          {tools && row.jobsUnavailable !== null && <p className="text-muted-foreground">{t.jobsUnavailable[row.jobsUnavailable]}</p>}
         </div>
       )}
-      {row.tools?.omo != null && row.jobsUnavailable === null && <AgentAccounts row={row} busy={busy("omo")} t={t} />}
-      {row.tools && row.jobsUnavailable !== null && <p className="text-muted-foreground">{t.jobsUnavailable[row.jobsUnavailable]}</p>}
+      {tools?.omo != null && runsJobs && <AgentAccounts row={row} busy={busy("omo")} t={t} />}
+      {hasDetails && (
+        <details>
+          <summary className="cursor-pointer text-muted-foreground">{t.details}</summary>
+          <div className="flex flex-col gap-2 pt-2">
+            {row.version !== null && <p className="text-muted-foreground">{t.runnerVersion(row.version)}</p>}
+            {(versions.length > 0 || ghSignedIn) && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                {versions.map((version) => <span key={version} className="font-mono text-xs leading-5">{version}</span>)}
+                {ghSignedIn && <Badge variant="success" label={t.github.signedIn} />}
+              </div>
+            )}
+            {runsJobs && installed.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {installed.map((tool) => <InstallButton key={tool} machine={row.label} tool={tool} installed busy={busy(tool)} t={t} />)}
+              </div>
+            )}
+          </div>
+        </details>
+      )}
     </li>
   );
 }
@@ -363,9 +400,9 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
 
 function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
   const title =
-    job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? "omo")
+    job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? t.toolNames.omo)
     : job.kind === "runner" ? t.jobTitle.runner(job.machine)
-    : t.jobTitle.install(job.tool ?? "");
+    : t.jobTitle.install(job.tool ? t.toolNames[job.tool] : "");
   const cancel = useMachineJobAction();
   const log = useRef<HTMLPreElement>(null);
   // The newest output is at the bottom: follow it while the job runs.
@@ -393,7 +430,7 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
       </div>
       {job.state === "running" && job.signIn && <SignInBox job={job} signIn={job.signIn} t={t} />}
       {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{t.signedInNow(job.provider.name)}</p>}
-      {job.state === "succeeded" && job.kind === "install" && job.tool && job.version && <p role="status">{t.nowVersion(job.tool, job.version)}</p>}
+      {job.state === "succeeded" && job.kind === "install" && job.tool && job.version && <p role="status">{t.nowVersion(t.toolNames[job.tool], job.version)}</p>}
       {job.state === "succeeded" && job.kind === "runner" && <p role="status">{t.runnerAdded(job.machine)}</p>}
       {job.state === "failed" && job.problem && (
         <div role="alert" className="flex flex-col gap-1 rounded-md border border-destructive/50 p-2">
@@ -415,10 +452,11 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
 }
 
 /**
- * Settings > Dori's work computers: the server host and every runner Dori knows, with their state
- * and hc's and omo's versions, the provider accounts omo signs in there, and the jobs that
- * install or update hc and omo or sign those accounts in on the host or a runner, their logs
- * streamed while they run. It asks the server only while shown (`active`).
+ * Settings > Dori's work computers: the server host and every runner Dori knows, with their state,
+ * what needs the owner there (a missing tool, git or gh to set up, an AI sign-in to make again),
+ * the rest folded away under display names rather than hc, omo and gh, and the jobs that install
+ * or update hc and omo or sign AI accounts in on the host or a runner, their logs streamed while
+ * they run. It asks the server only while shown (`active`).
  */
 export function MachinesPanel({ active = false }: { active?: boolean }) {
   const m = useMessages();
