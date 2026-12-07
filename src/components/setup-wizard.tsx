@@ -89,8 +89,13 @@ function LinkAccount({
         onClick={() => void openLink()}
       />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      <Button size="sm" variant="ghost" className="self-center" label={t.usePassword} isDisabled={opening} onClick={onPassword} />
-      <Button size="sm" variant="ghost" className="self-center" label={t.otherWay} onClick={onSignIn} />
+      <details className="self-center text-center text-xs text-muted-foreground">
+        <summary className="cursor-pointer py-2">{t.otherWays}</summary>
+        <div className="flex flex-col items-center gap-1">
+          <Button size="sm" variant="ghost" label={t.usePassword} isDisabled={opening} onClick={onPassword} />
+          <Button size="sm" variant="ghost" label={t.otherWay} onClick={onSignIn} />
+        </div>
+      </details>
     </AccessCard>
   );
 }

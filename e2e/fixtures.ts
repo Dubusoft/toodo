@@ -22,6 +22,7 @@ export const test = base.extend<Fixtures>({
   app: async ({ page, server }, use) => {
     await page.goto(server.url);
     // A fresh server opens on the first-run setup wizard; sign in by command instead.
+    await page.getByText("Other ways").click();
     await page.getByRole("button", { name: "Sign in another way" }).click();
     const command = await page.getByRole("tabpanel", { name: "Sign-in command" }).locator("code").textContent();
     const code = /\/api\/sign-in\/approve\/([0-9A-Z-]+)/.exec(command ?? "")?.[1];
