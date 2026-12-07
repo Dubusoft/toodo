@@ -38,14 +38,14 @@ export const tasks: Partial<Messages["tasks"]> = {
     both: "예상 작업량과 마감일 없음"
   },
   types: {
-    feat: "기능",
-    fix: "수정",
+    feat: "새 기능",
+    fix: "버그 수정",
     modify: "변경",
-    refactor: "리팩터링",
+    refactor: "코드 정리",
     docs: "문서",
     test: "테스트",
-    chore: "정리",
-    rnd: "연구 개발"
+    chore: "기타",
+    rnd: "조사"
   },
   workspaceFallback: (id: number) => `워크스페이스 ${id}`,
   allWorkspaces: "모든 워크스페이스",
@@ -183,6 +183,8 @@ export const tasks: Partial<Messages["tasks"]> = {
   taskLabels: (id: number) => `#${id} 라벨`,
   newTask: "새 태스크",
   taskType: "태스크 유형",
+  moreFields: "더 보기",
+  fewerFields: "접기",
   taskTitle: "태스크 제목",
   addTask: "태스크 추가",
   description: "설명",

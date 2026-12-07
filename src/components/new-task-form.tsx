@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
+import { Collapse, CollapseChevron } from "@/components/collapse";
 import { CollapsibleForm } from "@/components/collapsible-form";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import type { TaskType, Workspace } from "@/lib/bindings";
@@ -11,7 +12,7 @@ import { useCreateTask } from "@/lib/queries";
 import { parseLabels } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 import { taskTypeOptions } from "@/components/task-common";
-import { AutopilotField, type PlanDraft, planEstimate, PlanFields } from "@/components/plan-fields";
+import { AutopilotField, DueDateField, type PlanDraft, planEstimate, PlanFields } from "@/components/plan-fields";
 import { type CriterionDraft, criterionInputs, targetProblem, CriteriaEditor } from "@/components/criteria-editor";
 
 
@@ -49,9 +50,12 @@ export function NewTaskForm({
   const m = useMessages();
   const createTask = useCreateTask();
   const [expanded, setExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const { taskType, title, description } = draft;
   const estimate = planEstimate(draft);
   const criteriaInvalid = draft.criteria.some((criterion) => targetProblem(criterion) !== null);
+  // An invalid field stays in view, so a disabled Add button never hides its reason.
+  const moreShown = moreOpen || estimate === undefined || criteriaInvalid;
   const setTaskType = (value: TaskType) => onChange({ ...draft, taskType: value });
   const setTitle = (value: string) => onChange({ ...draft, title: value });
   const setDescription = (value: string) => onChange({ ...draft, description: value });
@@ -85,6 +89,7 @@ export function NewTaskForm({
             autopilot: false,
           });
           setExpanded(false);
+          setMoreOpen(false);
         },
       },
     );
@@ -94,17 +99,6 @@ export function NewTaskForm({
     <CollapsibleForm label={m.tasks.newTask} expanded={expanded} onExpandedChange={setExpanded} onSubmit={submit}>
       {/* Open on a phone, the title takes a line of its own so a long one stays readable. */}
       <div className="flex flex-wrap gap-2">
-        {expanded && (
-          <Selector
-            label={m.tasks.taskType}
-            isLabelHidden
-            width={112}
-            containerClassName="shrink-0 font-mono"
-            options={taskTypeOptions(m)}
-            value={taskType}
-            onChange={(value) => setTaskType(value as TaskType)}
-          />
-        )}
         <TextInput
           label={m.tasks.taskTitle}
           isLabelHidden
@@ -131,25 +125,49 @@ export function NewTaskForm({
             onChange={setDescription}
             className="flex-1"
           />
-          <PlanFields
-            suffix=""
-            plan={draft}
-            onChange={(plan) => onChange({ ...draft, ...plan })}
+          <DueDateField suffix="" value={draft.dueDate} onChange={(dueDate) => onChange({ ...draft, dueDate })} />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-fit"
+            label={moreShown ? m.tasks.fewerFields : m.tasks.moreFields}
+            icon={<CollapseChevron open={moreShown} />}
+            aria-expanded={moreShown}
+            aria-controls="new-task-more"
+            onClick={() => setMoreOpen(!moreShown)}
           />
-          <AutopilotField
-            suffix=""
-            checked={draft.autopilot}
-            onChange={(autopilot) => onChange({ ...draft, autopilot })}
-          />
-          <div className="flex flex-col gap-1 border-t pt-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-              <span className="font-medium text-muted-foreground">{m.tasks.completionCriteria}</span>
+          <Collapse open={moreShown} className="flex flex-col gap-2">
+            <div id="new-task-more" className="flex flex-col gap-2">
+              <Selector
+                label={m.tasks.taskType}
+                width={176}
+                options={taskTypeOptions(m)}
+                value={taskType}
+                onChange={(value) => setTaskType(value as TaskType)}
+              />
+              <PlanFields
+                suffix=""
+                plan={draft}
+                hideDueDate
+                onChange={(plan) => onChange({ ...draft, ...plan })}
+              />
+              <AutopilotField
+                suffix=""
+                checked={draft.autopilot}
+                onChange={(autopilot) => onChange({ ...draft, autopilot })}
+              />
+              <div className="flex flex-col gap-1 border-t pt-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">{m.tasks.completionCriteria}</span>
+                </div>
+                <CriteriaEditor
+                  criteria={draft.criteria}
+                  onChange={(criteria) => onChange({ ...draft, criteria })}
+                />
+              </div>
             </div>
-            <CriteriaEditor
-              criteria={draft.criteria}
-              onChange={(criteria) => onChange({ ...draft, criteria })}
-            />
-          </div>
+          </Collapse>
         </>
       )}
       {createTask.isError && (

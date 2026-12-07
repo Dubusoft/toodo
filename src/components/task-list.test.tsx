@@ -308,6 +308,7 @@ describe("TaskList of a workspace", () => {
     const form = await screen.findByRole("form", { name: "New task" });
     fireEvent.focusIn(within(form).getByLabelText("Task title"));
     fireEvent.change(within(form).getByLabelText("Task title"), { target: { value: "Write docs" } });
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
     expect(within(form).queryByRole("checkbox", { name: "Done when merged" })).not.toBeInTheDocument();
     expect(within(form).queryByLabelText("Issue number")).not.toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Add criterion" }));
@@ -471,6 +472,7 @@ describe("TaskList of a workspace", () => {
     expect(screen.getByRole("button", { name: "Write outline" })).toBeInTheDocument();
     const form = screen.getByRole("form", { name: "New task" });
     fireEvent.focusIn(within(form).getByLabelText("Task title"));
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
     expect(within(form).getByRole("checkbox", { name: "Agent auto-start" })).not.toBeChecked();
   });
 
@@ -482,6 +484,7 @@ describe("TaskList of a workspace", () => {
     expect(screen.queryByRole("button", { name: "Agent auto-start" })).toBeNull();
     const form = screen.getByRole("form", { name: "New task" });
     fireEvent.focusIn(within(form).getByLabelText("Task title"));
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
     expect(within(form).getByLabelText("Estimate")).toBeInTheDocument();
     expect(within(form).queryByRole("checkbox", { name: "Agent auto-start" })).toBeNull();
   });
