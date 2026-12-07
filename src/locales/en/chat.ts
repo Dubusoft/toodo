@@ -123,6 +123,7 @@ export const chat = {
     "@astryx.lightbox.mediaPosition": "{alt}, {index, number} of {total, number}",
     "@astryx.lightbox.captionMore": "more",
     "@astryx.lightbox.captionLess": "less",
+    "@astryx.chatTriggerMenu.searching": "Searching…",
   },
   reportKinds: {
     milestone: "Milestone",
