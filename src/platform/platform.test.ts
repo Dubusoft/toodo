@@ -110,6 +110,22 @@ describe("tauri platform", () => {
     expect(internals.invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://toodo.dev" });
   });
 
+  it("sends the shell its texts", async () => {
+    const internals = fakeTauri();
+    const texts = {
+      open: "Open",
+      checkForUpdates: "Check",
+      quit: "Quit",
+      installUpdate: "Install {version}",
+      downloadUpdate: "Download {version}",
+      updateAvailable: "{version} is available",
+    };
+
+    await createTauriPlatform(internals).setShellTexts(texts);
+
+    expect(internals.invoke).toHaveBeenCalledWith("shell_set_texts", { texts });
+  });
+
   /** A shell that launched the app with `launch` and hands each `deep-link` event to the handlers the page registered. */
   function deepLinkShell(launch: string[] | null) {
     const handlers: ((message: unknown) => void)[] = [];

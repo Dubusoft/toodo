@@ -10,6 +10,7 @@ import { commands, type AppLanguage } from "@/lib/bindings";
 import { DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
 import { doriConfigKey } from "@/lib/queries/keys";
 import { setDisplayTimeZone } from "@/lib/timeline";
+import { platform } from "@/platform";
 import { fetchDoriConfig } from "@/web/dori-config";
 
 export type Locale = AppLanguage;
@@ -97,6 +98,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   );
   useEffect(() => {
     document.documentElement.lang = locale;
+  }, [locale]);
+  // The desktop shell shows its tray and update texts in this language, before sign-in too.
+  useEffect(() => {
+    platform.setShellTexts(value.messages.app.desktopShell).catch((error: unknown) => {
+      console.error("Toodo: could not send the desktop shell its texts", error);
+    });
   }, [locale]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

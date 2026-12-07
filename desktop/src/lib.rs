@@ -3,6 +3,7 @@
 
 mod secure_store;
 mod server;
+mod shell_texts;
 mod tray;
 mod updater;
 
@@ -42,6 +43,7 @@ pub fn run() {
         .setup(|app| {
             let app = app.handle();
             setup_deep_links(app)?;
+            shell_texts::load(app);
             tray::build(app)?;
             updater::check_on_schedule(app.clone());
             server::ensure_on_startup(app.clone());
@@ -68,6 +70,7 @@ pub fn run() {
             server::server_status,
             server::server_uninstall,
             server::server_update,
+            shell_texts::shell_set_texts,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Toodo desktop shell")
