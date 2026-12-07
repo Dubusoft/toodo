@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { AUTO_RETRY_LIMIT, LANE_DONE_EVENT, LANE_FAILED_EVENT } from "./autopilot.ts";
 import { pullRequestRef } from "./lane-toodo.ts";
 import type { Lane } from "./registry.ts";
-import type { ToodoWriter } from "./toodo-client.ts";
+import type { ToodoTaskRecord, ToodoWriter } from "./toodo-client.ts";
 import { errLine, oneLine } from "./line-text.ts";
 
 /**
@@ -19,10 +19,15 @@ import { errLine, oneLine } from "./line-text.ts";
  *
  * An autopilot lane's close is told the same way: its AUTOPILOT_LANE_DONE is rewritten `toodo=done` (digest) once the
  * supervisor completed the task (finishedOutcome). A repo-less autopilot lane has no PR, nor has a repo lane that closed
- * on its report (work with no PR to make, its `report.md` installed; done-flow.ts): the report its claim installed stands
- * in for the merge (reportFinish), unless a file installed beside it declares a gate verdict other than PASS (its first
- * line `VERDICT: <V>`): then nothing is checked or completed and the task is left to the lead (`toodo=failed`). A lane whose task was opened for it at its launch (Lane.taskCreated) and that closed
- * with no PR completes that task on its report, or on its close note when it has none (closedFinish). An autopilot lane that closed not adopted (no PR, its `not-adopted.md`
+ * on its report (work with no PR to make, its `report.md` installed; done-flow.ts): the report its claim installed is the
+ * evidence, criterion by criterion (reportFinish). Each pending manual criterion is checked only when the report cites it
+ * (criterionEvidence: a list item, table row or heading section with the criterion's wording and a result beside it); the
+ * task is completed only when every one was cited, otherwise the cited ones stay checked, the rest stay pending and the
+ * task is left to the lead (`toodo=failed`). A file installed beside the report that declares a gate verdict other than
+ * PASS (its first line `VERDICT: <V>`) checks and completes nothing (`toodo=failed`). A lane whose task was opened for it
+ * at its launch (Lane.taskCreated) and that closed with no PR is finished the same way on its report, or, with none, on
+ * its close note, which cites no criterion: that completes the task only when no manual criterion is pending
+ * (closedFinish). An autopilot lane that closed not adopted (no PR, its `not-adopted.md`
  * installed; done-flow.ts) has its task concluded `not_adopted` with that conclusion as the note (notAdoptedFinish), and
  * its AUTOPILOT_LANE_DONE is rewritten `toodo=not-adopted` (digest). An autopilot task the supervisor did not finish, or whose lane closed
  * cancelled, gets a blocker note (taskBlocker, read back) and its one failure line says so; a cancelled lane's task is
@@ -58,8 +63,8 @@ export type TaskFinisherDeps = {
 
 /**
  * The merges of a closed lane (done-flow.ts laneMerges), or why none was read back; for a repo-less autopilot lane, the
- * lead-host path of the report its claim installed (done-flow.ts laneReport), which stands in for the merge (also for a
- * repo lane closed on its report); for an
+ * lead-host path of the report its claim installed (done-flow.ts laneReport), whose text is the criteria's evidence (also
+ * for a repo lane closed on its report); for an
  * autopilot lane closed not adopted, the lead-host path of the `not-adopted.md` its claim installed; for a lane whose task
  * was opened for it, closed with no PR and no report, its close note. `noPr` marks a `why` that is no PR recorded at all.
  */
@@ -185,23 +190,122 @@ const unmergedFinish = async (writer: Pick<ToodoWriter, "read">, lane: Lane, tas
   return { tag: "unmerged", lines: [notCompletedLine(lane, task, `no merge read back: ${why}${unread}`)] };
 };
 
-/** What a close with no PR completes its task on: the criteria's evidence, the completion note, the line's head, and the lead's fallback. */
-type NoPrCompletion = { readonly evidence: string; readonly note: string; readonly head: string; readonly yourself: string };
+/** The evidence a report gives for one criterion is clipped to this many characters. */
+const EVIDENCE_MAX = 400;
+const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+/;
+const HEADING = /^(#{1,6})\s/;
+const LETTER = /[\p{L}\p{N}]/u;
 
 /**
- * A lane closed with no PR on what stands in for the merge (its installed report, or the close of the lane its task was
- * opened for): each pending manual criterion is checked with that as evidence and the task is completed, then its
- * report gets the task-done fact line (no merge part).
+ * Text as compared for a citation: NFKC, lower case, each line without its list marker, number or checkbox, markdown
+ * marks and `(manual)` / `(url)` kind tags dropped, whitespace collapsed.
+ */
+const citationText = (text: string): string => text.normalize("NFKC").toLowerCase().split(/\r?\n/)
+  .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").replace(/^\s*\[[ x]\]\s*/, ""))
+  .join(" ").replace(/\((?:manual|url)\)/g, "").replace(/[*_`#>|[\]]/g, "").replace(/\s+/g, " ").trim();
+
+/** Whether citation text `text` holds `wanted` and something more than it: a result, not a bare restatement. */
+const saysMore = (text: string, wanted: string): boolean => {
+  const at = text.indexOf(wanted);
+  return at >= 0 && LETTER.test(text.slice(0, at) + text.slice(at + wanted.length));
+};
+
+/**
+ * A report's blocks: each top-level list item (an unindented `-`, `*`, `+`, `1.` or `1)` line with the lines under it,
+ * up to the next top-level item, heading or blank line), each table row, and each heading's section (up to the next
+ * heading of the same or a higher level; its body leaves out the headings under it).
+ */
+const reportBlocks = (report: string): { readonly items: string[]; readonly sections: { readonly heading: string; readonly body: string }[] } => {
+  const lines = report.split(/\r?\n/);
+  const items: string[][] = [];
+  const sections: { heading: string; body: string }[] = [];
+  let item: string[] | undefined;
+  for (const [i, line] of lines.entries()) {
+    const heading = HEADING.exec(line);
+    if (heading) {
+      const level = heading[1]?.length ?? 0;
+      const end = lines.findIndex((l, j) => j > i && (HEADING.exec(l)?.[1]?.length ?? Infinity) <= level);
+      sections.push({ heading: line, body: lines.slice(i + 1, end < 0 ? undefined : end).filter((l) => !HEADING.test(l)).join("\n") });
+      item = undefined;
+    } else if (/^\s*\|/.test(line)) {
+      items.push([line]);
+      item = undefined;
+    } else if (!line.trim()) {
+      item = undefined;
+    } else if (LIST_ITEM.test(line)) {
+      item = [line];
+      items.push(item);
+    } else {
+      item?.push(line);
+    }
+  }
+  return { items: items.map((b) => b.join("\n")), sections };
+};
+
+/**
+ * The block of `reportText` that gives evidence for the criterion `criterionText`, as one line, or undefined: the first
+ * list item or table row holding the criterion's wording with a result beside it, else the first heading section with
+ * the wording in its heading or body and a result in its body (a heading line is never the result). Both sides are
+ * compared as citationText; a criterion shorter than four characters there is never cited.
+ */
+export const criterionEvidence = (reportText: string, criterionText: string): string | undefined => {
+  const wanted = citationText(criterionText);
+  if (wanted.length < 4) return undefined;
+  const { items, sections } = reportBlocks(reportText);
+  const item = items.find((b) => saysMore(citationText(b), wanted));
+  if (item !== undefined) return oneLine(item, EVIDENCE_MAX);
+  const section = sections.find(({ heading, body }) => {
+    const text = citationText(body);
+    return text.includes(wanted) ? saysMore(text, wanted) : citationText(heading).includes(wanted) && LETTER.test(text);
+  });
+  return section && oneLine(`${section.heading}\n${section.body}`, EVIDENCE_MAX);
+};
+
+/**
+ * What a close with no PR finishes its task on: each pending manual criterion's evidence (undefined: not cited, left
+ * pending for the lead), what a line says has none, the completion note, the line's head, and the lead's fallback.
+ */
+type NoPrCompletion = {
+  readonly evidence: (criterion: string) => string | undefined;
+  readonly uncited: string;
+  readonly note: string;
+  readonly head: string;
+  readonly yourself: string;
+};
+
+type Criterion = ToodoTaskRecord["criteria"][number];
+
+/** Criteria as `#<id> "<text>"`, clipped so a line naming them stays bounded. */
+const criteriaList = (criteria: readonly Criterion[]): string => oneLine(criteria.map((c) => `#${c.id} "${oneLine(c.text, 60)}"`).join(", "), 300);
+
+/**
+ * A lane closed with no PR (on its installed report, or the close of the lane its task was opened for): each pending
+ * manual criterion its evidence cites is checked with that evidence. When every one was cited the task is completed,
+ * then its report gets the task-done fact line (no merge part); otherwise it is not completed and the lead checks the
+ * rest.
  */
 const noPrFinish = async (deps: TaskFinisherDeps, lane: Lane, task: number, done: NoPrCompletion): Promise<TaskFinish> => {
+  const uncited: Criterion[] = [];
+  let checked = 0;
   try {
     const record = await deps.writer.read(task);
     for (const criterion of record.criteria) {
-      if (criterion.kind === "manual" && criterion.state !== "met") await deps.writer.checkCriterion(task, criterion.id, done.evidence);
+      if (criterion.kind !== "manual" || criterion.state === "met") continue;
+      const evidence = done.evidence(criterion.text);
+      if (evidence === undefined) {
+        uncited.push(criterion);
+      } else {
+        await deps.writer.checkCriterion(task, criterion.id, evidence);
+        checked += 1;
+      }
     }
-    await deps.writer.completeTask(task, { note: done.note });
+    if (!uncited.length) await deps.writer.completeTask(task, { note: done.note });
   } catch (e) {
     return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} toodo: ${errLine(e)}; finish it yourself (${done.yourself})`] };
+  }
+  if (uncited.length) {
+    const rest = checked ? "; the cited ones were checked; the lead checks the rest" : "; the lead checks them";
+    return { tag: "failed", lines: [`TOODO_TASK_NOT_COMPLETED ${lane.key} #${task} ${done.uncited} for manual criteria ${criteriaList(uncited)}${rest} with check_criterion and evidence, then completes the task`] };
   }
   const head = done.head;
   try {
@@ -238,7 +342,8 @@ const failedVerdict = (report: string): { readonly file: string; readonly verdic
 /**
  * A lane closed with its report installed and no PR (repo-less, a repo lane closed on its report, or one its task was opened for).
  * A file installed beside the report whose first line is a `VERDICT:` other than PASS blocks completion: no criterion is
- * checked and the task is left to the lead.
+ * checked and the task is left to the lead. Otherwise each pending manual criterion the report cites (criterionEvidence)
+ * is checked with that block as evidence, and the task is completed only when the report cites every one.
  */
 const reportFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => {
   const failed = failedVerdict(report);
@@ -249,18 +354,34 @@ const reportFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, report: 
   return reportCompletion(deps, lane, task, report);
 };
 
-const reportCompletion = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => noPrFinish(deps, lane, task, {
-  evidence: `report ${report} (lane ${lane.key} closed with its report installed)`,
-  note: `Report: ${report}. Completed by the dori supervisor when lane ${lane.key} closed.`,
-  head: `TOODO_TASK_COMPLETED ${lane.key} #${task} report=${report}`,
-  yourself: `complete_task with the report ${report}`,
-});
+const reportCompletion = (deps: TaskFinisherDeps, lane: Lane, task: number, report: string): Promise<TaskFinish> => {
+  let text = "";
+  try {
+    text = readFileSync(report, "utf8");
+  } catch {
+    // An unreadable report cites nothing: no criterion is checked and the task is left to the lead.
+  }
+  return noPrFinish(deps, lane, task, {
+    evidence: (criterion) => {
+      const block = criterionEvidence(text, criterion);
+      return block === undefined ? undefined : `report ${report}: ${block}`;
+    },
+    uncited: `report ${report} gives no evidence`,
+    note: `Report: ${report}. Completed by the dori supervisor when lane ${lane.key} closed.`,
+    head: `TOODO_TASK_COMPLETED ${lane.key} #${task} report=${report}`,
+    yourself: `complete_task with the report ${report}`,
+  });
+};
 
-/** A lane its task was opened for, closed with no PR and no report: the close itself completes the task. */
+/**
+ * A lane its task was opened for, closed with no PR and no report: the close note cites no criterion, so the close
+ * completes the task only when no manual criterion is pending, and otherwise leaves them to the lead.
+ */
 const closedFinish = (deps: TaskFinisherDeps, lane: Lane, task: number, close: string): Promise<TaskFinish> => {
   const said = oneLine(close, 300);
   return noPrFinish(deps, lane, task, {
-    evidence: `lane ${lane.key}, which this task was opened for, closed with no PR: ${said}`,
+    evidence: () => undefined,
+    uncited: `lane ${lane.key} closed with no PR and no report, so no evidence`,
     note: `Lane ${lane.key} closed with no PR (${said}). Completed by the dori supervisor: the task was opened for that lane.`,
     head: `TOODO_TASK_COMPLETED ${lane.key} #${task} closed`,
     yourself: `complete_task with the lane's close: ${said}`,
