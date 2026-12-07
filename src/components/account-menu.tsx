@@ -2,6 +2,7 @@ import { useCallback, useState, type Ref } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Avatar } from "@astryxdesign/core/Avatar";
+import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import {
   DropdownMenu,
   DropdownMenuDivider,
@@ -13,18 +14,21 @@ import {
   type DropdownMenuTriggerProps,
 } from "@astryxdesign/core/DropdownMenu";
 import { Item } from "@astryxdesign/core/Item";
-import { Languages, LogOut, Settings } from "lucide-react";
+import { Gauge, Languages, LogOut, Settings } from "lucide-react";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { BackupStatusLabel } from "@/components/backup-panel";
 import { useDoriLanguageChoice } from "@/components/dori-config-panel";
+import { Quota } from "@/components/supervisor-status-panel";
 import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useMessages } from "@/lib/i18n";
 import { useBackupStatus } from "@/lib/queries";
 import { devicesKey } from "@/lib/queries/keys";
 import { listDevices, signOutThisDevice } from "@/web/devices";
+import { useSupervisorNotice } from "@/web/host-status";
 import { useRemoteAccess } from "@/web/remote-access";
 import { forgetToken } from "@/web/session";
+import { useSupervisorStatus } from "@/web/supervisor-status";
 
 /** Who is signed in here: the toodo.dev handle once this machine has one, and this browser's device name. */
 function useAccount() {
@@ -48,6 +52,32 @@ function useTriggerRef(menu: (element: HTMLElement | null) => void, caller: Ref<
       else if (caller) caller.current = element;
     },
     [menu, caller],
+  );
+}
+
+/** Dori's usage of its AI accounts, the same as Settings > Dori shows, following the supervisor's snapshots while it is shown. */
+function UsageDialog({ onClose }: { onClose: () => void }) {
+  const m = useMessages();
+  const { snapshot, error } = useSupervisorStatus(true);
+  const notice = useSupervisorNotice(true);
+  const problem = notice ?? (snapshot === null ? error : null);
+  return (
+    <Dialog isOpen onOpenChange={(isOpen) => !isOpen && onClose()} width={560}>
+      <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
+      {/* The dialog keeps to the screen's height, so the accounts scroll inside it rather than run off its foot. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-4 text-sm">
+        <p className="text-muted-foreground">{m.settings.doriPanel.usageIntro}</p>
+        {problem !== null ? (
+          <p role="alert" className="break-words text-destructive">
+            {problem}
+          </p>
+        ) : snapshot === null ? (
+          <p className="text-muted-foreground">{m.settings.supervisorPanel.waiting}</p>
+        ) : (
+          <Quota quota={snapshot.quota} />
+        )}
+      </div>
+    </Dialog>
   );
 }
 
@@ -91,9 +121,9 @@ function AccountButton({
 
 /**
  * The account row at the foot of the sidebar: who is signed in, opening a menu of the theme, the
- * languages of the app's screens and of Dori, Settings, and logging this browser out.
- * Settings > General offers the theme and both languages too; this menu is the shortcut.
- * Dori's usage is in Settings > Dori.
+ * languages of the app's screens and of Dori, Settings, Dori's usage, and logging this browser out.
+ * Settings > General offers the theme and both languages too, and Settings > Dori the usage; this
+ * menu is the shortcut.
  */
 export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: () => void; triggerRef: Ref<HTMLButtonElement> }) {
   const m = useMessages();
@@ -102,6 +132,7 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
   const language = useAppLanguageChoice();
   const doriLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
+  const [usageOpen, setUsageOpen] = useState(false);
   const [confirmingSignOut, setConfirmingSignOut] = useState(false);
   const signOut = useMutation({ mutationFn: signOutThisDevice, onSuccess: forgetToken });
   return (
@@ -150,10 +181,12 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
           )}
         </DropdownMenuSubMenu>
         <DropdownMenuItem icon={<Settings />} label={m.settings.title} onClick={onOpenSettings} />
+        <DropdownMenuItem icon={<Gauge />} label={t.usage} onClick={() => setUsageOpen(true)} />
         <DropdownMenuDivider />
         <DropdownMenuItem icon={<LogOut />} label={t.signOut} isDisabled={serverDown} onClick={() => setConfirmingSignOut(true)} />
       </DropdownMenu>
       {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
+      {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} />}
       {confirmingSignOut && (
         <AlertDialog
           isOpen

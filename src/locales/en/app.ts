@@ -28,6 +28,7 @@ export const app = {
     fallbackName: "Account",
     thisBrowser: (label: string) => `This browser: ${label}`,
     language: "Language",
+    usage: "Usage",
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
   },

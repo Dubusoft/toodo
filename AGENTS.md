@@ -103,7 +103,7 @@ Layout:
     shared formatters of `src/lib/timeline.ts` show dates in. Settings > General also holds the
     theme and two language settings, and the account menu (the account row at the foot of the
     sidebar, `src/components/account-menu.tsx`) offers the same as a shortcut: the theme and,
-    under Language, the two language settings. App language (`get_app_language` /
+    under Language, the two language settings, plus Dori's usage (Usage, the same as Settings > Dori shows). App language (`get_app_language` /
     `set_app_language`, the server's `app_language` setting in
     `server/src/storage/app-language.ts`, shared by every device) picks the language of the
     screens: `ko` shows `src/locales/ko/`, `en` shows `src/locales/en/`. While it is unset
