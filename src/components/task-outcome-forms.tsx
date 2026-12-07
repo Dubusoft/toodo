@@ -32,7 +32,14 @@ export function ConcludeForm({
   const m = useMessages();
   const concludeTask = useConcludeTask();
   const [note, setNote] = useState("");
-  const guard = useDiscardGuard(note.trim() !== "", onDone, concludeTask.isPending);
+  // Where the form goes once a discard is confirmed: both exits share the discard question.
+  const next = useRef(onDone);
+  const guard = useDiscardGuard(note.trim() !== "", () => next.current(), concludeTask.isPending);
+
+  function leave(to: () => void) {
+    next.current = to;
+    guard.request();
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -43,8 +50,11 @@ export function ConcludeForm({
     <form
       onSubmit={submit}
       aria-label={m.details.outcome.conclude(task.id)}
-      className="flex flex-col gap-1"
-      onKeyDown={guard.onKeyDown}
+      className="flex flex-col gap-1 break-words-keep"
+      onKeyDown={(event) => {
+        if (!guard.asking) next.current = onDone;
+        guard.onKeyDown(event);
+      }}
     >
       <p className="text-xs text-muted-foreground">
         {m.details.outcome.concludeDescription(task.id)}
@@ -71,6 +81,7 @@ export function ConcludeForm({
             type="submit"
             size="sm"
             variant="destructive"
+            className="max-md:min-h-11"
             icon={<CircleSlash />}
             label={concludeTask.isPending ? m.details.outcome.concluding : m.details.outcome.concludeNotAdopted}
             isDisabled={concludeTask.isPending || note.trim() === ""}
@@ -80,14 +91,22 @@ export function ConcludeForm({
             type="button"
             size="sm"
             variant="secondary"
+            className="max-md:min-h-11"
             icon={<GitMerge />}
             label={m.details.outcome.pickShipped}
             aria-label={m.details.outcome.shippedByOther(task.id)}
             tooltip={m.details.outcome.pickShippedHint}
             isDisabled={concludeTask.isPending}
-            onClick={onShipped}
+            onClick={() => leave(onShipped)}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.details.actions.back} onClick={guard.request} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.details.actions.back}
+            onClick={() => leave(onDone)}
+          />
         </div>
       )}
       {concludeTask.isError && (
@@ -121,7 +140,7 @@ export function ReopenForm({
   }
 
   return (
-    <form onSubmit={submit} aria-label={m.details.outcome.reopen(task.id)} className="flex flex-col gap-1" onKeyDown={guard.onKeyDown}>
+    <form onSubmit={submit} aria-label={m.details.outcome.reopen(task.id)} className="flex flex-col gap-1 break-words-keep" onKeyDown={guard.onKeyDown}>
       <p className="text-xs text-muted-foreground">
         {m.details.outcome.reopenDescription(task.id)}
       </p>
@@ -148,11 +167,19 @@ export function ReopenForm({
             type="submit"
             size="sm"
             variant="primary"
+            className="max-md:min-h-11"
             icon={<RotateCcw />}
             label={reopenTask.isPending ? m.details.outcome.reopening : m.details.outcome.reopenSubmit}
             isDisabled={reopenTask.isPending || reason.trim() === ""}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.details.actions.back} onClick={guard.request} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.details.actions.back}
+            onClick={guard.request}
+          />
         </div>
       )}
       {reopenTask.isError && (
@@ -185,7 +212,7 @@ export function OutcomeForm({ task, onDone }: { task: Task; onDone: () => void }
     <form
       onSubmit={submit}
       aria-label={m.details.outcome.outcome(task.id)}
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-1 break-words-keep"
       onKeyDown={guard.onKeyDown}
     >
       <p className="text-xs text-muted-foreground">
@@ -222,11 +249,19 @@ export function OutcomeForm({ task, onDone }: { task: Task; onDone: () => void }
             type="submit"
             size="sm"
             variant="primary"
+            className="max-md:min-h-11"
             icon={<Flag />}
             label={setOutcome.isPending ? m.details.actions.saving : m.details.outcome.changeOutcome}
             isDisabled={setOutcome.isPending || note.trim() === ""}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.details.actions.back} onClick={guard.request} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.details.actions.back}
+            onClick={guard.request}
+          />
         </div>
       )}
       {setOutcome.isError && (
@@ -282,7 +317,7 @@ export function ShippedByForm({
     <form
       onSubmit={submit}
       aria-label={m.details.outcome.shippedForm(task.id)}
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-1 break-words-keep"
       onKeyDown={guard.onKeyDown}
     >
       <p className="text-xs text-muted-foreground">
@@ -322,11 +357,19 @@ export function ShippedByForm({
             type="submit"
             size="sm"
             variant="primary"
+            className="max-md:min-h-11"
             icon={<GitMerge />}
             label={concludeTask.isPending ? m.details.outcome.completing : m.details.outcome.submitShipped}
             isDisabled={concludeTask.isPending || !ready}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.details.actions.back} onClick={guard.request} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.details.actions.back}
+            onClick={guard.request}
+          />
         </div>
       )}
       {concludeTask.isError && (
@@ -403,7 +446,7 @@ export function CompletionNote({ task, adding, onAdded }: { task: Task; adding: 
     <form
       onSubmit={submit}
       aria-label={m.details.outcome.noteForm(task.id)}
-      className="flex flex-col gap-1"
+      className="flex flex-col gap-1 break-words-keep"
       onKeyDown={guard.onKeyDown}
     >
       <TextArea
