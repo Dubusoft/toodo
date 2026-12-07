@@ -54,11 +54,11 @@ describe("DevicesPanel", () => {
     expect(deviceNames(signedOut)).toEqual(["Device Tablet", "Device Desktop"]);
     const revoked = within(signedOut).getByRole("listitem", { name: "Device Tablet" });
     expect(revoked).not.toBeVisible();
-    expect(revoked).toHaveTextContent("Revoked");
+    expect(revoked).toHaveTextContent("Signed out");
     expect(within(revoked).queryByRole("button")).toBeNull();
     const expired = within(signedOut).getByRole("listitem", { name: "Device Desktop" });
     expect(expired).toHaveTextContent("expired");
-    expect(within(expired).getByRole("button", { name: "Revoke Desktop" })).toBeInTheDocument();
+    expect(within(expired).getByRole("button", { name: "Sign out Desktop" })).toBeInTheDocument();
   });
 
   it("shows the expiry only when the sign-in expires within 7 days", async () => {
@@ -78,15 +78,15 @@ describe("DevicesPanel", () => {
     vi.mocked(revokeDevice).mockResolvedValue({ ...phone, revokedAt: 1_791_972_000 });
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke Phone" }));
-    const dialog = screen.getByRole("alertdialog", { name: "Confirm revoke of Phone" });
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out Phone" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Confirm sign-out of Phone" });
     expect(revokeDevice).not.toHaveBeenCalled();
     vi.mocked(listDevices).mockResolvedValue([laptop, { ...phone, revokedAt: 1_791_972_000 }, tablet]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Sign out" }));
 
     await waitFor(() => expect(screen.getByText("Signed out (2)")).toBeInTheDocument());
     const signedOut = screen.getByRole("list", { name: "Signed-out devices" });
-    expect(within(signedOut).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Revoked");
+    expect(within(signedOut).getByRole("listitem", { name: "Device Phone" })).toHaveTextContent("Signed out");
     expect(screen.getByText("1 device")).toBeInTheDocument();
     expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(1);
   });
@@ -127,7 +127,7 @@ describe("DevicesPanel", () => {
     expect(group).toContainElement(screen.getByText("2 earlier sign-ins"));
     expect(group?.closest("li")).toHaveAttribute("aria-label", "Device Phone");
     expect(Array.from(earlier.children).map((row) => row.getAttribute("data-revoked"))).toEqual(["false", "false"]);
-    expect(within(earlier).getAllByRole("button", { name: "Revoke Phone", hidden: true })).toHaveLength(2);
+    expect(within(earlier).getAllByRole("button", { name: "Sign out Phone", hidden: true })).toHaveLength(2);
   });
 
   it("shows no signed-out group while every device is signed in", async () => {
@@ -139,14 +139,16 @@ describe("DevicesPanel", () => {
     expect(screen.queryByText(/^Signed out \(/)).toBeNull();
   });
 
-  it("warns that revoking this device signs this browser out", async () => {
+  it("warns that signing out this device means signing in again, with the command in a closed details", async () => {
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke Laptop" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out Laptop" }));
 
-    expect(screen.getByRole("alertdialog", { name: "Confirm revoke of Laptop" })).toHaveTextContent(
-      "This browser signs out",
-    );
+    const dialog = screen.getByRole("alertdialog", { name: "Confirm sign-out of Laptop" });
+    expect(dialog).toHaveTextContent("If you sign out this device, you'll need to sign in again.");
+    const help = within(dialog).getByText("How to sign in again").closest("details");
+    expect(help).not.toHaveAttribute("open");
+    expect(help).toHaveTextContent("run the command this device's sign-in screen shows");
   });
 
   it("tells how to sign in another browser by command", async () => {
