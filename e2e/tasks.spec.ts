@@ -7,13 +7,14 @@ test("creates a task in a workspace", async ({ app }) => {
   // The form rests as one line and opens once its title field takes focus.
   await expect(app.getByLabel("Task type")).toHaveCount(0);
   await app.getByLabel("Task title").fill("Repair the login redirect");
+  await app.getByRole("button", { name: "More options" }).click();
   await app.getByRole("combobox", { name: "Task type" }).click();
-  await app.getByRole("option", { name: "Fix", exact: true }).click();
+  await app.getByRole("option", { name: "Bug fix", exact: true }).click();
   await app.getByRole("button", { name: "Add task" }).click();
 
   const row = app.getByRole("region", { name: "Tasks" }).getByRole("listitem").filter({ hasText: "Repair the login redirect" });
   await expect(row).toBeVisible();
-  await expect(row.getByText("Fix", { exact: true })).toBeVisible();
+  await expect(row.getByText("Bug fix", { exact: true })).toBeVisible();
   await expect(app.getByLabel("Task title")).toHaveValue("");
 });
 

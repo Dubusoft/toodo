@@ -1,5 +1,5 @@
 import { useI18n, useMessages } from "@/lib/i18n";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type Ref } from "react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DateInput, type DateInputProps } from "@astryxdesign/core/DateInput";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
@@ -50,11 +50,45 @@ export function AutopilotField({
   );
 }
 
+/** The due date input; blank means none. */
+export function DueDateField({
+  suffix,
+  value,
+  onChange,
+  inputRef,
+}: {
+  /** Appended to the field label, as for {@link PlanFields}. */
+  suffix: string;
+  value: string;
+  onChange: (dueDate: string) => void;
+  inputRef?: Ref<HTMLInputElement>;
+}) {
+  const { m, locale } = useI18n();
+  return (
+    <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
+      <DateInput
+        ref={inputRef}
+        size="sm"
+        // Astryx sets a 180px min-width on the control; a narrower field lets it spill over the next one.
+        width={180}
+        label={m.tasks.dueStates.upcoming}
+        aria-label={m.tasks.dueDateField(suffix)}
+        hasClear
+        format="system_date"
+        // A due date is blank or `YYYY-MM-DD`, from the server or from this field.
+        value={(value || undefined) as DateInputProps["value"]}
+        onChange={(date) => onChange(date ?? "")}
+      />
+    </InternationalizationProvider>
+  );
+}
+
 export function PlanFields({
   suffix,
   plan,
   onChange,
   autoFocus,
+  hideDueDate,
 }: {
   /** Appended to the field labels, e.g. ` of #3` in the edit form of task 3. */
   suffix: string;
@@ -62,8 +96,10 @@ export function PlanFields({
   onChange: (plan: PlanDraft) => void;
   /** The field that takes the focus when the fields appear. */
   autoFocus?: MissingPlanField;
+  /** Leaves the due date out, for a form that shows it on its own. */
+  hideDueDate?: boolean;
 }) {
-  const { m, locale } = useI18n();
+  const { m } = useI18n();
   const invalid = planEstimate(plan) === undefined;
   // DateInput does not take autoFocus, so the due date is focused here, once, like the attribute.
   const dueDate = useRef<HTMLInputElement>(null);
@@ -96,21 +132,14 @@ export function PlanFields({
         value={plan.estimateUnit}
         onChange={(unit) => onChange({ ...plan, estimateUnit: unit as EstimateUnit })}
       />
-      <InternationalizationProvider locale={locale === "ko" ? "ko-KR" : locale} messages={controlMessages}>
-        <DateInput
-          ref={dueDate}
-          size="sm"
-          // Astryx sets a 180px min-width on the control; a narrower field lets it spill over the next one.
-          width={180}
-          label={m.tasks.dueStates.upcoming}
-          aria-label={m.tasks.dueDateField(suffix)}
-          hasClear
-          format="system_date"
-          // A due date is blank or `YYYY-MM-DD`, from the server or from this field.
-          value={(plan.dueDate || undefined) as DateInputProps["value"]}
-          onChange={(date) => onChange({ ...plan, dueDate: date ?? "" })}
+      {!hideDueDate && (
+        <DueDateField
+          suffix={suffix}
+          value={plan.dueDate}
+          onChange={(dueDate) => onChange({ ...plan, dueDate })}
+          inputRef={dueDate}
         />
-      </InternationalizationProvider>
+      )}
       <span className="min-w-48 flex-1" title={m.tasks.labelsFieldHint}>
         <TextInput
           size="sm"

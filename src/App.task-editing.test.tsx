@@ -36,6 +36,7 @@ describe("App: creating and editing tasks", () => {
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(5, 1, "Write docs")] });
     expect(screen.queryByRole("combobox", { name: "Task type" })).not.toBeInTheDocument();
     fireEvent.focusIn(screen.getByLabelText("Task title"));
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     chooseOption(screen.getByRole("combobox", { name: "Task type" }), "Docs");
     fireEvent.change(screen.getByLabelText("Task title"), { target: { value: "Write docs" } });
     fireEvent.change(screen.getByLabelText("Estimate"), { target: { value: "x" } });
@@ -63,6 +64,8 @@ describe("App: creating and editing tasks", () => {
     expect(screen.queryByLabelText("Estimate")).not.toBeInTheDocument();
     fireEvent.focusIn(screen.getByLabelText("Task title"));
     expect(screen.getByLabelText("Task title")).toHaveValue("");
+    expect(screen.queryByLabelText("Estimate")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "More options" }));
     expect(screen.getByLabelText("Estimate")).toHaveValue("");
   });
 
@@ -105,6 +108,7 @@ describe("App: creating and editing tasks", () => {
     const form = screen.getByRole("form", { name: "New task" });
     fireEvent.focusIn(within(form).getByLabelText("Task title"));
     fireEvent.change(within(form).getByLabelText("Task title"), { target: { value: "Add search" } });
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
     const add = within(form).getByRole("button", { name: "Add criterion" });
     fireEvent.click(add);
     fireEvent.change(within(form).getByLabelText("Criterion 1 text"), { target: { value: " Docs reviewed " } });
@@ -205,7 +209,7 @@ describe("App: creating and editing tasks", () => {
 
     await chooseAction(1, "Edit #1");
     const form = screen.getByRole("form", { name: "Edit task #1" });
-    chooseOption(within(form).getByRole("combobox", { name: "Type of #1" }), "Fix");
+    chooseOption(within(form).getByRole("combobox", { name: "Type of #1" }), "Bug fix");
     fireEvent.change(within(form).getByLabelText("Title of #1"), { target: { value: "  Add sign-in " } });
     fireEvent.change(within(form).getByLabelText("Description of #1"), { target: { value: " new " } });
     expect(within(form).getByLabelText("Estimate of #1")).toHaveValue("3");

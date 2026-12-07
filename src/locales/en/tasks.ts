@@ -37,14 +37,14 @@ export const tasks = {
     both: "No estimate or due date"
   },
   types: {
-    feat: "Feature",
-    fix: "Fix",
+    feat: "New feature",
+    fix: "Bug fix",
     modify: "Change",
-    refactor: "Refactor",
+    refactor: "Code cleanup",
     docs: "Docs",
-    test: "Test",
-    chore: "Chore",
-    rnd: "R&D"
+    test: "Testing",
+    chore: "Other",
+    rnd: "Research"
   },
   workspaceFallback: (id: number) => `Workspace ${id}`,
   allWorkspaces: "All workspaces",
@@ -182,6 +182,8 @@ export const tasks = {
   taskLabels: (id: number) => `Labels of #${id}`,
   newTask: "New task",
   taskType: "Task type",
+  moreFields: "More options",
+  fewerFields: "Fewer options",
   taskTitle: "Task title",
   addTask: "Add task",
   description: "Description",
