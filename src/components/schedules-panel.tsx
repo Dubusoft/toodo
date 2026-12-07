@@ -163,7 +163,7 @@ function ScheduleFields({
           if (open !== draft.advanced) onChange({ ...draft, advanced: open });
         }}
       >
-        <summary className="cursor-pointer text-xs text-muted-foreground">{t.advanced}</summary>
+        <summary className="cursor-pointer text-xs text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.advanced}</summary>
         {draft.advanced && (
           <div className="mt-2 flex flex-col gap-2">
             <TextInput size="sm" label={t.raw} hasSpellCheck={false} value={draft.raw} onChange={(raw) => onChange({ ...draft, raw })} />
