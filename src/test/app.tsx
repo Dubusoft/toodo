@@ -234,7 +234,12 @@ export function taskList() {
 /** Opens the details sheet of the task titled `title` from its row in the list. */
 export async function openDetails(title: string) {
   fireEvent.click(await within(await taskList()).findByRole("button", { name: title }));
-  return screen.findByRole("complementary", { name: "Task details" });
+  // The loading sheet has the same accessible name but is replaced once the task renders.
+  return waitFor(() => {
+    const details = screen.getByRole("complementary", { name: "Task details" });
+    within(details).getByRole("heading", { name: title });
+    return details;
+  });
 }
 
 /** Whether a button is disabled; Astryx buttons use aria-disabled instead of the native attribute. */
