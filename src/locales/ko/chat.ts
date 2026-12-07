@@ -49,7 +49,6 @@ export const chat: Partial<Messages["chat"]> = {
   decision: "결정",
   decisionHint: ", 답변 대기 중",
   threadStatus: { closed: "닫힘" },
-  inReview: "리뷰 중",
   notificationsOff: "알림 꺼짐",
   channels: "채널",
   chatChannels: "채팅 채널",

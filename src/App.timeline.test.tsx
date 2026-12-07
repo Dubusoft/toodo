@@ -461,6 +461,7 @@ describe("App: timeline", () => {
 
     // The task shows even from the list view, with a filter hiding it.
     fireEvent.click(screen.getByRole("button", { name: "List" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Status filter" })).getByRole("button", { name: "More" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Status filter" })).getByRole("button", { name: "Blocked" }));
     expect(screen.queryByRole("region", { name: "Task timeline" })).not.toBeInTheDocument();
     fireEvent.click(within(items[1]).getByRole("button", { name: /Add storage/ }));

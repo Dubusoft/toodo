@@ -30,7 +30,7 @@ function tomorrowMorning(): Timestamp {
  * one, since whether it is blocked or ready then depends on its prerequisites.
  */
 function returnName(status: TaskWait["status"], m: Messages): string {
-  return (status === "planned" ? m.details.status.waiting : m.details.status[status]).toLowerCase();
+  return (status === "planned" ? m.details.milestones.plannedAt : m.tasks.statuses[status]).toLowerCase();
 }
 
 /** What a waiting task shows: until when it waits and the status it returns to. */
@@ -71,7 +71,7 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
         {task.wait === null
           ? task.status === "planned"
             ? m.details.wait.planned(task.id)
-            : m.details.wait.paused(task.id, m.details.status[task.status].toLowerCase())
+            : m.details.wait.paused(task.id, m.tasks.statuses[task.status].toLowerCase())
           : m.details.wait.reschedule(task.id, returnName(task.wait.status, m))}
       </p>
       <div className="flex flex-wrap gap-1 max-md:gap-2">

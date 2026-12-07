@@ -64,5 +64,5 @@ function waitTime(value: string, locale: Locale): string {
 
 /** Prerequisites as the server lists them, `#3 Title (in_progress), #4 (done)`, with their statuses named. */
 function taskList(list: string, m: Messages): string {
-  return list.replace(/\((planned|in_progress|in_review|done)\)(?=,|$)/g, (_, status: TaskStatus) => `(${m.alerts.statuses[status]})`);
+  return list.replace(/\((planned|in_progress|in_review|done)\)(?=,|$)/g, (_, status: TaskStatus) => `(${m.tasks.statuses[status]})`);
 }

@@ -48,7 +48,6 @@ export const chat = {
   decision: "Decision",
   decisionHint: ", waiting on your answer",
   threadStatus: { closed: "Closed" },
-  inReview: "In review",
   notificationsOff: "Notifications off",
   channels: "Channels",
   chatChannels: "Chat channels",

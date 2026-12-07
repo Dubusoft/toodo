@@ -15,14 +15,17 @@ const pushedAs: Record<TaskStatus, keyof PushSettings | null> = {
   done: "finished",
 };
 
-type Words = Messages["alerts"];
-
-function statusName(task: Task, words: Words): string {
-  if (task.status === "done" && task.resolution === "completed") return words.statuses.completed;
-  return task.status === "done" && task.resolution === "not_adopted" ? words.statuses.not_adopted : words.statuses[task.status];
+/** A status by the task list's name for it; a done one by the alert's, which tells completed apart. */
+function statusWord(status: TaskStatus, m: Messages): string {
+  return status === "done" ? m.alerts.statuses.done : m.tasks.statuses[status];
 }
 
-function statusTitle(was: TaskStatus, task: Task, words: Words): string {
+function statusName(task: Task, m: Messages): string {
+  if (task.status === "done" && task.resolution === "completed") return m.alerts.statuses.completed;
+  return task.status === "done" && task.resolution === "not_adopted" ? m.tasks.statuses.not_adopted : statusWord(task.status, m);
+}
+
+function statusTitle(was: TaskStatus, task: Task, words: Messages["alerts"]): string {
   switch (task.status) {
     case "in_progress":
       return words.started;
@@ -43,7 +46,7 @@ function statusTitle(was: TaskStatus, task: Task, words: Words): string {
 export function taskStatusAlerts(
   previous: readonly Task[],
   next: readonly Task[],
-  words: Words = currentMessages().alerts,
+  m: Messages = currentMessages(),
 ): TaskAlert[] {
   const before = new Map(previous.map((task) => [task.id, task.status]));
   return next.flatMap((task) => {
@@ -53,8 +56,8 @@ export function taskStatusAlerts(
     }
     return [
       {
-        title: statusTitle(was, task, words),
-        body: `#${task.id} ${task.title}: ${words.statuses[was]} -> ${statusName(task, words)}`,
+        title: statusTitle(was, task, m.alerts),
+        body: `#${task.id} ${task.title}: ${statusWord(was, m)} -> ${statusName(task, m)}`,
         pushedAs: pushedAs[task.status],
       },
     ];

@@ -635,6 +635,9 @@ function filterChipStyle(tone: Tone, pressed: boolean, filled: string = toneChip
   );
 }
 
+/** The status chips the filter bar shows before More is pressed. */
+const primaryStatuses: readonly (typeof shownStatuses)[number][] = ["ready", "in_progress", "done"];
+
 /**
  * Search text and status and type filters narrowing the task list and the timeline. `finished` adds
  * the timeline's Show finished chip; `onClear` adds Clear filters.
@@ -651,6 +654,12 @@ function TaskFilterBar({
   onClear?: () => void;
 }) {
   const m = useMessages();
+  const [moreStatuses, setMoreStatuses] = useState(false);
+  // A selected status stays visible even while the rest are collapsed, so an active filter is never hidden.
+  const visibleStatuses = shownStatuses.filter(
+    (status) => moreStatuses || primaryStatuses.includes(status) || filter.statuses.includes(status),
+  );
+  const hasMoreStatuses = shownStatuses.some((status) => !primaryStatuses.includes(status));
   return (
     <div
       role="search"
@@ -675,7 +684,7 @@ function TaskFilterBar({
         aria-label={m.tasks.statusFilter}
         className="flex flex-wrap gap-1 max-md:col-span-2 max-md:gap-2 md:order-last md:basis-full md:justify-end"
       >
-        {shownStatuses.map((status) => (
+        {visibleStatuses.map((status) => (
           // Not selected: a dot in the hue of the status chip. Selected: a check.
           <ToggleButton
             key={status}
@@ -694,6 +703,15 @@ function TaskFilterBar({
             {m.tasks.statuses[status]}
           </ToggleButton>
         ))}
+        {hasMoreStatuses && (
+          <Button
+            size="sm"
+            variant="ghost"
+            label={moreStatuses ? m.tasks.fewerStatuses : m.tasks.moreStatuses}
+            aria-expanded={moreStatuses}
+            onClick={() => setMoreStatuses(!moreStatuses)}
+          />
+        )}
       </div>
       <Selector
         label={m.tasks.typeFilter}
