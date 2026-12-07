@@ -129,10 +129,10 @@ export function shownStatusStyle(status: ShownStatus): string {
   return status === "not_adopted" ? notAdoptedStyle : toneChip[statusTones[status]];
 }
 
-/** The Complete button, in the colour of the done status it leads to; still tinted while disabled. */
+/** The Complete button, in the colour of the done status it leads to; styled by `aria-disabled` while disabled. */
 export const completeStyle = cn(
   shownStatusStyle("done"),
-  "border-transparent hover:bg-emerald-200 dark:hover:bg-emerald-900 disabled:bg-emerald-100 disabled:opacity-60 dark:disabled:bg-emerald-950",
+  "border-transparent not-aria-disabled:hover:bg-emerald-200 dark:not-aria-disabled:hover:bg-emerald-900 aria-disabled:bg-emerald-100 aria-disabled:opacity-60 dark:aria-disabled:bg-emerald-950",
 );
 
 export function statusStyle(task: Task, byId: ReadonlyMap<TaskId, Task>): string {
