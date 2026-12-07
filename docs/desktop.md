@@ -123,23 +123,21 @@ account's server directly. When the account's server is linked
 but not online (`toodo://open#error=machine&server=offline`), the app stays on the sign-in and
 says to check that Toodo runs there, or to disconnect it on toodo.dev first to use another
 server; it offers no install. Only when toodo.dev answers that the account has no server
-(`toodo://open#error=machine`) does the app say so and ask what to do, in this order:
+(`toodo://open#error=machine`) does the app say so and offer one main button and an
+advanced link:
 
-- **1. Install a server** offers two ways:
-  - **1) Install on this computer**: the app installs and starts the Toodo server here when
-    you choose this option, then links it to your toodo.dev account. An already installed
-    server is updated at startup when the bundled version is newer and started if it is
-    down. Until the server
-    runs, the screen says it is installing and starting it; when the install failed, it
-    shows why, with **Retry installing the server**.
-  - **2) Install on another server**: run the one-line install on that machine
+- **Start Toodo on this computer**: the app installs and starts the Toodo server here, links
+  it to your toodo.dev account, and then opens the browser sign-in, with no second click. An
+  already installed server is updated at startup when the bundled version is newer and
+  started if it is down. Until the server runs, the screen says it is installing and
+  starting it; when the install failed, it shows why, with **Retry installing the server**.
+- **Run on another computer**, a small link below it: run the one-line install on that machine
     (`curl -fsSL https://toodo.dev/install.sh | bash` on macOS or Linux,
     `irm https://toodo.dev/install.ps1 | iex` in Windows PowerShell; a dev build shows these,
     which install the newest 2.x release, while a release build shows the install script of its own
     release, pinned to it with `--version`), finish its first-run setup in a browser with **Link to your
     toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
     then choose **Connect to the server** to go on as below.
-- **2. Connect to a server** goes back to the sign-in.
 
 Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
 the card.
@@ -156,10 +154,11 @@ Advanced > **Use a different server** asks for confirmation, then returns the ap
 screen. When the server does not answer before sign-in, its screen offers the toodo.dev sign-in,
 which opens the account's current server instead.
 
-To use this computer as your first Toodo machine, choose **1. Install a server**, then
-**1) Install on this computer**, and wait until **Use this computer** offers linking:
+To use this computer as your first Toodo machine, choose **Start Toodo on this computer**:
 
-1. Choose **Link this computer and sign in**. The app opens toodo.dev in your system browser.
+1. Once the server runs, **Use this computer** starts linking by itself and opens toodo.dev in
+   your system browser. **Link this computer and sign in** stays on screen as a retry, in case
+   the link failed or you cancelled it.
 2. Sign in there, check that the approval code matches the one in the app, and approve this
    computer.
 3. When this computer is reachable through the relay, the app opens the browser sign-in for
@@ -169,8 +168,8 @@ If the local server is already linked and online, the app skips approval. You do
 terminal or another machine.
 
 The window never shows toodo.dev, so signing in with a toodo.dev account happens in the system
-browser. The sign-in screen's **Sign in with your toodo.dev account**, and the same button under
-**2. Connect to a server** on the first screen of an app that knows no host yet, open
+browser. The sign-in screen's **Sign in with your toodo.dev account**, which is also the first
+screen of an app that knows no host yet, opens
 `https://toodo.dev/api/v1/account/open?host=<hostId>&native=1` (without `host` on the first
 screen: the account's primary machine) through `plugin:opener|open_url`, and the app says to
 finish signing in in the browser. Once the browser holds an account session, right away or after
@@ -436,7 +435,7 @@ installed version or the failure. A build with no bundled archive, or an install
 that is current or newer, is left alone, except that an installed server that does not
 answer `toodo status` is started with `toodo start`, so a server stopped with `toodo stop`
 is back at the next launch; a failed start is reported by a notification, and no start runs
-while an update does. The local server is installed only when the user chooses **1) Install
+while an update does. The local server is installed only when the user chooses **Start Toodo
 on this computer**.
 
 A failed install, update, or start is also kept, with the tail of the `toodo` output, until the

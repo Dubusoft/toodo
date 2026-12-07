@@ -130,15 +130,16 @@ describe("RelayHostForm", () => {
     expect(screen.queryByRole("link", { name: t.account })).toBeNull();
   });
 
-  it("offers local linking as soon as the first-start server is running", async () => {
+  it("starts linking this computer by itself as soon as the first-start server is running", async () => {
     vi.useFakeTimers();
     shell.kind = "tauri";
     signIn.error = "machine";
     const status = { installed: true, running: true, version: null, service: "task", linger: null, error: null } as const;
     shell.status.mockResolvedValueOnce({ ...status, installed: false, running: false }).mockResolvedValue(status);
     shell.install.mockResolvedValue();
+    shell.remote.mockReturnValue(new Promise(() => {}));
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
 
     expect(screen.getByRole("region", { name: "Use this computer" })).toHaveTextContent(t.localServerInstalling);
     expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
@@ -146,7 +147,8 @@ describe("RelayHostForm", () => {
 
     expect(screen.queryByText(t.localServerInstalling)).toBeNull();
 
-    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toBeEnabled();
+    expect(shell.remote.mock.calls).toEqual([["connect"]]);
+    expect(screen.getByRole("button", { name: "Link this computer and sign in" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("installs the local server once when this computer has none, and keeps polling until it runs", async () => {
@@ -160,7 +162,7 @@ describe("RelayHostForm", () => {
       .mockResolvedValue({ ...status, installed: true, running: true });
     shell.install.mockResolvedValue();
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
 
     expect(shell.install).toHaveBeenCalledOnce();
@@ -181,7 +183,7 @@ describe("RelayHostForm", () => {
     shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: "task", linger: null, error: null });
     shell.install.mockRejectedValue(new Error("disk full"));
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
@@ -196,7 +198,7 @@ describe("RelayHostForm", () => {
     signIn.error = "machine";
     shell.status.mockResolvedValue({ installed: true, running: false, version: null, service: "task", linger: null, error: null });
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
@@ -210,13 +212,13 @@ describe("RelayHostForm", () => {
     signIn.error = "machine";
     shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: "task", linger: null, error: null });
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installElsewhere);
+    choose(t.installElsewhere);
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     choose(t.installElsewhereNext);
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     cleanup();
     render(<RelayHostForm />);
-    choose(t.startConnect);
+    choose("Back");
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
     expect(shell.install).not.toHaveBeenCalled();
@@ -230,7 +232,7 @@ describe("RelayHostForm", () => {
     shell.status.mockResolvedValueOnce({ ...status, error: "toodo init failed: Access is denied." }).mockResolvedValue({ ...status, running: true });
     shell.install.mockResolvedValue();
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
 
     expect(screen.getByRole("alert")).toHaveTextContent(t.localServerInstallFailed);
@@ -250,7 +252,7 @@ describe("RelayHostForm", () => {
     shell.status.mockResolvedValue({ installed: true, running: false, version: null, service: "task", linger: null, error: "first failure" });
     shell.install.mockRejectedValue(new Error("second failure"));
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
 
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: t.localServerRetry })); });
@@ -273,10 +275,9 @@ describe("RelayHostForm", () => {
       .mockResolvedValueOnce({ state: "starting", service, handle: "alice" })
       .mockResolvedValue({ state: "online", service, handle: "alice", relayHost });
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
 
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Link this computer and sign in" })); });
     expect(screen.getByText("ABCD-EFGH").closest("p")).toHaveAttribute("role", "status");
     expect(openUrl).toHaveBeenCalledWith(verificationUrl);
     await act(() => vi.advanceTimersByTimeAsync(2_000));
@@ -295,52 +296,44 @@ describe("RelayHostForm", () => {
     expect(screen.getByText(whole(t.accountHint)).querySelector(".whitespace-nowrap")).toHaveTextContent(/^toodo\.dev$/);
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
-    expect(screen.queryByRole("button", { name: t.startConnect })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.startHere })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.installElsewhere })).toBeNull();
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.getByRole("button", { name: "Look around first" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: shown(t.manageAccount) })).toBeInTheDocument();
   });
 
-  it("orders the install-or-connect choice install first, with a hint under each", () => {
+  it("shows one start button with its hint and a link to another computer, and no connect-to-a-server option", () => {
     shell.kind = "tauri";
     signIn.error = "machine";
     render(<RelayHostForm />);
 
-    const install = screen.getByRole("button", { name: t.startInstall });
-    const connect = screen.getByRole("button", { name: t.startConnect });
-    expect(install.compareDocumentPosition(connect)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByText(t.startInstallHint)).toBeInTheDocument();
-    expect(screen.getByText(whole(t.startConnectHint))).toBeInTheDocument();
+    const start = screen.getByRole("button", { name: t.startHere });
+    const elsewhere = screen.getByRole("button", { name: t.installElsewhere });
+    expect(start.compareDocumentPosition(elsewhere)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText(t.startHereHint)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Connect to a server" })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
 
     choose("Back");
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.startHere })).toBeNull();
   });
 
-  it("offers installing on this computer or on another server, and goes back from each", () => {
+  it("leads from the start button to the local install view, and goes back from each view", () => {
     shell.kind = "tauri";
     signIn.error = "machine";
     shell.status.mockReturnValue(new Promise(() => {}));
     render(<RelayHostForm />);
 
-    choose(t.startInstall);
-    const here = screen.getByRole("button", { name: t.installHere });
-    expect(here.compareDocumentPosition(screen.getByRole("button", { name: t.installElsewhere }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByText(t.installHereHint)).toBeInTheDocument();
-    expect(screen.getByText(t.installElsewhereHint)).toBeInTheDocument();
-
-    choose(t.installHere);
+    choose(t.startHere);
     expect(screen.getByText(t.localServerInstalling)).toHaveAttribute("role", "status");
     choose("Back");
     choose(t.installElsewhere);
     expect(screen.getByRole("region", { name: t.installElsewhere })).toBeInTheDocument();
     choose("Back");
-    expect(screen.getByRole("button", { name: t.installHere })).toBeInTheDocument();
-    choose("Back");
-    expect(screen.getByRole("button", { name: t.startInstall })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: t.startHere })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Look around first" })).toBeInTheDocument();
     choose("Back");
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
@@ -352,7 +345,7 @@ describe("RelayHostForm", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installElsewhere);
+    choose(t.installElsewhere);
 
     const commands = installCommands(__TOODO_VERSION__);
     expect(screen.getByLabelText(t.installCommandPosix)).toHaveTextContent(commands.posix);
@@ -386,7 +379,7 @@ describe("RelayHostForm", () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installElsewhere);
+    choose(t.installElsewhere);
     const posix = installCommands(__TOODO_VERSION__).posix;
     expect(screen.getByLabelText(t.installCommandPosix).querySelectorAll("wbr")).toHaveLength(posix.split("/").length - 1);
 
@@ -408,8 +401,8 @@ describe("RelayHostForm", () => {
 
     const status = screen.getByText(t.accountNoMachineHere);
     expect(status).toHaveAttribute("role", "status");
-    expect(status.compareDocumentPosition(screen.getByRole("button", { name: t.startInstall }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.getByRole("button", { name: t.startConnect })).toBeInTheDocument();
+    expect(status.compareDocumentPosition(screen.getByRole("button", { name: t.startHere }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByRole("button", { name: t.installElsewhere })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();
 
@@ -425,7 +418,7 @@ describe("RelayHostForm", () => {
     shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: "task", linger: null, error: null });
     shell.install.mockReturnValue(new Promise(() => {}));
     render(<RelayHostForm />);
-    choose(t.startInstall, t.installHere);
+    choose(t.startHere);
     await act(() => vi.advanceTimersByTimeAsync(0));
     await act(() => vi.advanceTimersByTimeAsync(3_000));
 
@@ -440,13 +433,13 @@ describe("RelayHostForm", () => {
     shell.status.mockResolvedValue({ installed: false, running: false, version: null, service: "task", linger: null, error: null });
     render(<RelayHostForm />);
 
-    choose(t.startInstall, t.installElsewhere, t.installElsewhereNext);
+    choose(t.installElsewhere, t.installElsewhereNext);
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
 
     cleanup();
     render(<RelayHostForm />);
-    choose(t.startConnect);
+    choose("Back");
     await act(() => vi.advanceTimersByTimeAsync(3_000));
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
     expect(shell.install).not.toHaveBeenCalled();
@@ -462,7 +455,7 @@ describe("RelayHostForm", () => {
     expect(status).toHaveAttribute("role", "status");
     expect(status.compareDocumentPosition(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })))
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.startHere })).toBeNull();
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
   });
 
@@ -489,7 +482,7 @@ describe("RelayHostForm", () => {
     render(<RelayHostForm />);
 
     expect(screen.getByRole("alert")).toHaveTextContent(t.accountNoMachine);
-    expect(screen.queryByRole("button", { name: t.startInstall })).toBeNull();
+    expect(screen.queryByRole("button", { name: t.startHere })).toBeNull();
   });
 
   it("links to the toodo.dev account sign-in on the web, with no server link field", () => {

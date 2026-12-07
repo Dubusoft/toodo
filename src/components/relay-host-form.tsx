@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { ClickableCard } from "@astryxdesign/core/ClickableCard";
 import { Heading } from "@astryxdesign/core/Heading";
 import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
@@ -168,6 +167,11 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
     void check("connect");
   }
 
+  // Once the server runs, link it without a second click (only `ready` starts it); the button retries a failed link.
+  useEffect(() => {
+    if (ready) connect();
+  }, [ready]);
+
   if (!ready) {
     return (
       <section aria-label={t.localServerTitle} className="flex flex-col gap-2 border-b pb-3">
@@ -193,16 +197,6 @@ function LocalServerSignIn({ server }: { server: DesktopServer }) {
       {message !== null && (pending ? <Progress>{message}</Progress> : <p role="status" className="text-sm">{message}</p>)}
       {error !== null && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
-  );
-}
-
-/** One numbered option of the desktop first screen, with the line that says what it does. */
-function Choice({ label, hint, onChoose }: { label: string; hint: ReactNode; onChoose: () => void }) {
-  return (
-    <ClickableCard label={label} onClick={onChoose}>
-      <p className="text-sm font-medium">{label}</p>
-      <p className="text-sm text-muted-foreground">{hint}</p>
-    </ClickableCard>
   );
 }
 
@@ -263,15 +257,16 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
   );
 }
 
-/** Where the desktop first screen stands: the way in, the two choices, the two ways to install, or one of them. */
-type DesktopView = "connect" | "start" | "install" | "installHere" | "installElsewhere";
+/** Where the desktop first screen stands: the way in, the start button, or one of the two ways to install. */
+type DesktopView = "connect" | "start" | "installHere" | "installElsewhere";
 
 /**
  * The desktop first screen: the toodo.dev sign-in (`connect`), which opens the account's server when it has one. Only
- * an account without a server is offered to install one: a sign-in that came back with `error=machine` opens on the
- * choice to install one (on this computer, which `LocalServerSignIn` installs when chosen, or on another one) or to
- * connect to one, and says why. One whose server is linked but not online (`serverOffline`) stays on the sign-in and
- * says to bring that server back, or to disconnect it first to use another.
+ * an account without a server is offered to start one: a sign-in that came back with `error=machine` opens on the
+ * `start` view, which says why and offers one button to start Toodo on this computer (`LocalServerSignIn` installs the
+ * server, starts it, and links it to the account by itself) and a small link to run it on another computer instead.
+ * One whose server is linked but not online (`serverOffline`) stays on the sign-in and says to bring that server back,
+ * or to disconnect it first to use another.
  */
 function DesktopStart({ server, connect }: { server: DesktopServer; connect: ReactNode }) {
   const m = useMessages();
@@ -293,35 +288,26 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
       return (
         <>
           {accountSignInError === "machine" && <p role="status" className="text-sm">{t.accountNoMachineHere}</p>}
-          <div className="flex flex-col gap-2">
-            <Choice label={t.startInstall} hint={t.startInstallHint} onChoose={() => setView("install")} />
-            <Choice label={t.startConnect} hint={fill(t.startConnectHint, { domain })} onChoose={() => setView("connect")} />
+          <div className="flex flex-col gap-1">
+            <Button type="button" variant="primary" className="self-start" label={t.startHere} onClick={() => setView("installHere")} />
+            <p className="text-sm text-muted-foreground">{t.startHereHint}</p>
           </div>
+          <Button type="button" variant="ghost" size="sm" className="self-start" label={t.installElsewhere} onClick={() => setView("installElsewhere")} />
           {back("connect")}
-        </>
-      );
-    case "install":
-      return (
-        <>
-          <div className="flex flex-col gap-2">
-            <Choice label={t.installHere} hint={t.installHereHint} onChoose={() => setView("installHere")} />
-            <Choice label={t.installElsewhere} hint={t.installElsewhereHint} onChoose={() => setView("installElsewhere")} />
-          </div>
-          {back("start")}
         </>
       );
     case "installHere":
       return (
         <>
           <LocalServerSignIn server={server} />
-          {back("install")}
+          {back("start")}
         </>
       );
     case "installElsewhere":
       return (
         <>
           <InstallElsewhere onConnect={() => setView("connect")} />
-          {back("install")}
+          {back("start")}
         </>
       );
   }
@@ -331,9 +317,9 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
  * The app built for the relay before any link named its host: it offers the toodo.dev account sign-in, which opens the
  * account's primary machine and comes back with `#host=`, or the demo to someone who has no host. It never asks for a
  * server link or host ID. The native shells (desktop and mobile) sign in through the system browser; the web links to the
- * toodo.dev sign-in page. The desktop shell also asks whether to install a server or connect to one when the account has
- * none (`DesktopStart`). Right after Settings > Account handed the server's disconnect to toodo.dev (`leftServer`) it
- * says what comes next.
+ * toodo.dev sign-in page. The desktop shell also offers to start Toodo on this computer, or to run it on another one,
+ * when the account has no server (`DesktopStart`). Right after Settings > Account handed the server's disconnect to
+ * toodo.dev (`leftServer`) it says what comes next.
  */
 export function RelayHostForm() {
   const m = useMessages();
