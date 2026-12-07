@@ -128,7 +128,7 @@ function Lane({ lane }: { lane: SupervisorLane }) {
       </span>
       {lane.progress !== null && <span className="break-words text-muted-foreground">{lane.progress}</span>}
       <details>
-        <summary className="cursor-pointer text-muted-foreground">{t.screen}</summary>
+        <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.screen}</summary>
         {lane.screen === null ? (
           <p className="text-muted-foreground">{t.readingScreen}</p>
         ) : "error" in lane.screen ? (
@@ -160,7 +160,7 @@ export function SupervisorStatusPanel({ active }: { active: boolean }) {
     <div role="alert" className="flex flex-col gap-1 break-words">
       <p className="text-destructive">{notice.message}</p>
       <details>
-        <summary className="cursor-pointer text-muted-foreground">{t.advanced}</summary>
+        <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.advanced}</summary>
         <p className="pt-1 text-muted-foreground">{notice.advanced}</p>
       </details>
     </div>
