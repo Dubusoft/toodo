@@ -4,7 +4,7 @@ import {
   cut, postToodoCard, recordAnswersHandled, refOf, relaysToLane, TOODO_DECISION_CHANNEL, toodoDecisionPlace,
 } from "./decision-toodo.ts";
 import {
-  DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, type OwnerDecision,
+  clickMessageId, DECISION_KEEP_CLOSED_MS, DECISION_RELAY_ATTEMPTS, type DecisionTarget, type OwnerDecision,
   OwnerDecisionError, patchOne, readDecisions, removeOne, type ReviewCapDecision, type TargetLane, decisionTargetOf, updateDecisions,
 } from "./decision-store.ts";
 import type { ToodoWriter } from "./toodo-client.ts";
@@ -158,10 +158,24 @@ export const closeOwnerDecision = async (ctx: DecisionContext, id: string, optio
   return { decision: closed, ...(resolved ? { resolved } : {}), ...(answers ? { answers } : {}), ...(review ? { review } : {}) };
 };
 
-/** The decision note: id, question, options, and the chosen option with the close text. Deterministic, so a repeated close dedupes. */
+/**
+ * Who settled a lane question, from the closed record: the owner's last direct answer, else an answer the lead held, else
+ * an owner message the close covered; none of them means the lead decided it before the owner answered.
+ */
+const answeredBy = (d: OwnerDecision, options: CloseOptions): string => {
+  const owner = d.revisions?.at(-1) ?? d.answers?.[0];
+  if (owner) return `the owner via ${owner.message.startsWith(clickMessageId("")) ? "button" : "reply"}`;
+  return options.from !== undefined || d.coveredAnswers?.length ? "the owner via reply" : "the lead";
+};
+
+/**
+ * The decision note: its origin (a lane's own question and who answered it, or an owner decision the lead opened), the
+ * question, options, and the chosen option with the close text. Deterministic, so a repeated close dedupes.
+ */
 const decisionNote = (d: OwnerDecision, options: CloseOptions): string => {
   const chosen = options.choice === undefined ? "" : `Chosen: ${options.choice}. ${d.options[options.choice - 1] ?? ""}\n\n`;
-  return `Owner decision ${d.id}: ${d.question}\n\nOptions:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
+  const head = d.source === "lane" ? `Lane ${d.lane ?? "-"} question ${d.id} (answered by ${answeredBy(d, options)})` : `Owner decision ${d.id}`;
+  return `${head}: ${d.question}\n\nOptions:\n${d.options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\n${chosen}${options.text}`;
 };
 
 /** Records a closed decision on its task as a decision note; a request, a cancel, or a decision without a task records none, and a failure only logs. */
@@ -206,9 +220,18 @@ export const answeredLine = (d: OwnerDecision): string => {
 export const relayFailedLine = (d: Pick<OwnerDecision, "id" | "relay">): string =>
   `DECISION_RELAY_FAILED ${d.relay?.lane ?? "-"} ${d.id}: ${d.relay?.reason ?? "not delivered"}; the close text did not reach the lane after ${d.relay?.attempts ?? 1} attempts and is not retried again, hand it to the lane yourself with dori lane send naming ${d.id} (its parked goal resumes once the lane acks it)`;
 
-/** The digest event of a decision the supervisor opened from a lane question. */
-export const openedLine = (d: OwnerDecision, duplicateOf?: string): string =>
-  `OWNER_DECISION_OPENED ${d.id} lane ${d.lane ?? "-"} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)} ${subject(d)}${duplicateOf ? ` (duplicate of ${duplicateOf})` : ""}`;
+/**
+ * The event of an opened decision. A lane's own question (not a request) is marked `lane-question` in place of `lane`
+ * and is urgent (event-policy.ts): its button answer goes straight to the lane, so the lead checks it first and settles a
+ * technical choice itself. Every other decision (a request, the lead's, a review limit) is digest.
+ */
+export const openedLine = (d: OwnerDecision, duplicateOf?: string): string => {
+  const laneQuestion = d.source === "lane" && d.kind !== "request";
+  const head = `OWNER_DECISION_OPENED ${d.id} ${laneQuestion ? "lane-question" : "lane"} ${d.lane ?? "-"} ${d.blocking ? "blocking" : "nonblocking"} ${decisionRef(d)} ${subject(d)}${duplicateOf ? ` (duplicate of ${duplicateOf})` : ""}`;
+  return laneQuestion
+    ? `${head}; before the owner answers, check it is an owner-only call (money, input only the owner has, product direction, a hard-to-undo change): a technical choice the code or inputs already settle is yours, run dori decision close ${d.id} --choice N --text "..." (it closes the card and types --text into lane ${d.lane ?? "-"}), else leave it to the owner`
+    : head;
+};
 
 const age = (ms: number): string => {
   const min = Math.max(0, Math.floor(ms / 60_000));

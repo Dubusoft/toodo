@@ -80,7 +80,7 @@ export type ReportEnqueue = (id: string, line: string, meta?: EventMeta) => unkn
  * event it became (eventId), the done claim's `done-claim:<key>:<at>` included. A routed milestone also becomes a progress
  * note on the lane's Toodo task.
  * With `openDecision`, a question of an open lane is first offered to it: a question with choices opens (or finds, the
- * row id being its sourceRef) one owner decision thread and becomes a digest `OWNER_DECISION_OPENED` event under
+ * row id being its sourceRef) one owner decision thread and becomes an `OWNER_DECISION_OPENED` event (urgent for a question, digest for a request) under
  * `owner-decision-opened:<decision id>` (route `decision`); a free-text question (undefined) is journaled as above, and
  * a throw is a failed routing pass like any other.
  * A row whose routing throws is logged and left pending (retried next pass); the rest are still routed. After
