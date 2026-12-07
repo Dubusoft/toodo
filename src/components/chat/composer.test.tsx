@@ -74,6 +74,24 @@ describe("voice input", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
     await screen.findByRole("combobox");
     expect(screen.queryByRole("button", { name: "Voice input" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Voice input settings" })).not.toBeInTheDocument();
+  });
+
+  it("turns automatic sending off and on from the settings popover", async () => {
+    vi.stubGlobal("webkitSpeechRecognition", FakeRecognition);
+    serve([]);
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+    await screen.findByRole("combobox");
+
+    fireEvent.click(screen.getByRole("button", { name: "Voice input settings" }));
+    const checkbox = await screen.findByRole("checkbox", { name: "Send voice messages automatically" });
+    expect(checkbox).toBeChecked();
+    fireEvent.click(checkbox);
+    expect(localStorage.getItem("toodo-voice-auto-send")).toBe("off");
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    expect(localStorage.getItem("toodo-voice-auto-send")).toBeNull();
   });
 
   it("writes each phrase the person says after the draft, in the browser's language", async () => {

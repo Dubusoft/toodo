@@ -9,6 +9,7 @@ import { en, type Messages } from "@/locales/en";
 import { ko } from "@/locales/ko";
 import { commands, type AppLanguage } from "@/lib/bindings";
 import { DORI_TIME_ZONE_KEY } from "@/lib/dori-config";
+import { unwrap } from "@/lib/queries/command";
 import { doriConfigKey } from "@/lib/queries/keys";
 import { setDisplayTimeZone } from "@/lib/timeline";
 import { platform } from "@/platform";
@@ -67,7 +68,7 @@ export function currentMessages(): Messages {
 type I18n = {
   locale: Locale;
   messages: Messages;
-  /** The Time zone setting, so that a change shows every date again in it; null is this device's. */
+  /** The time zone dates are shown in, so that a change shows every date again in it; null is this device's. */
   timeZone: string | null;
   setLocale: (locale: Locale) => void;
   setTimeZone: (zone: string | null) => void;
@@ -136,23 +137,36 @@ export function useAppLanguage() {
   return useQuery({ queryKey: appLanguageKey, queryFn: () => commands.getAppLanguage(), retry: false });
 }
 
+/** The query of the Date display time zone setting, shared with Settings > General that edits it. */
+export const displayTimeZoneKey = ["display-time-zone"];
+
+/** The Date display time zone setting: the IANA zone set, null while none is set, undefined until known. */
+export function useDisplayTimeZone() {
+  return useQuery({ queryKey: displayTimeZoneKey, queryFn: () => unwrap(commands.getDisplayTimeZone()), retry: false });
+}
+
 /**
  * Follows the language and time zone settings: reads them once signed in and again whenever the
  * Settings page saves or refetches them. The App language wins; while it is unset (or the server
- * is older than it) the app follows the browser's language, whatever Dori's language is. Dates stay in this
- * device's time zone without Dori's.
+ * is older than it) the app follows the browser's language, whatever Dori's language is. Dates
+ * follow the Date display time zone; while it is unset (or the server is older than it) they
+ * follow Dori's `displayTimeZone`, which installs set before the server kept the setting, and
+ * without that this device's time zone.
  */
 export function useLocaleFromSettings(): void {
   const { setLocale, setTimeZone } = useContext(I18nContext);
   const app = useAppLanguage();
+  const display = useDisplayTimeZone();
   const config = useQuery({ queryKey: doriConfigKey, queryFn: fetchDoriConfig, retry: false, staleTime: Infinity });
   const chosen = app.isError ? null : app.data;
-  const timeZone = config.data?.entries.find((entry) => entry.key === DORI_TIME_ZONE_KEY)?.value;
+  const saved = display.isError ? null : display.data;
+  const dori = config.isPending ? undefined : config.data?.entries.find((entry) => entry.key === DORI_TIME_ZONE_KEY)?.value || null;
+  const timeZone = saved === undefined ? undefined : (saved ?? dori);
   useEffect(() => {
     if (chosen) setLocale(chosen);
     else if (chosen === null) setLocale(browserLocale());
   }, [chosen]);
   useEffect(() => {
-    if (timeZone !== undefined) setTimeZone(timeZone || null);
+    if (timeZone !== undefined) setTimeZone(timeZone);
   }, [timeZone]);
 }

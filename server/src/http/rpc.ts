@@ -6,6 +6,7 @@ import type { Commands } from "../../../src/lib/api.ts";
 import * as backup from "../commands/backup.ts";
 import * as chat from "../commands/chat.ts";
 import * as completion from "../commands/completion.ts";
+import { getDisplayTimeZone, setDisplayTimeZone } from "../commands/display-time-zone.ts";
 import { CommandError, commandError, panicked } from "../commands/errors.ts";
 import * as guidelines from "../commands/guidelines.ts";
 import * as issues from "../commands/issues.ts";
@@ -86,6 +87,7 @@ export const READ_COMMANDS: ReadonlySet<string> = new Set([
   "app_info",
   "check_update",
   "get_app_language",
+  "get_display_time_zone",
   "list_connected_apps",
   "list_workspaces",
   "get_workspace",
@@ -150,6 +152,8 @@ const ENTRIES: readonly Entry[] = [
     s.appLanguageChanged(set);
     return set;
   }),
+  def("getDisplayTimeZone", [], (s) => getDisplayTimeZone(s.reader)),
+  def("setDisplayTimeZone", ["timeZone:string?"], (s, zone) => setDisplayTimeZone(s.storage, zone)),
   def("listConnectedApps", [], (s) => ({
     publicMcpUrl: s.publicUrl === null ? null : `${s.publicUrl}/mcp`,
     apps: oauthListGrants(s.reader.db, s.reader.now()).map((grant) => ({

@@ -39,6 +39,10 @@ export const chat = {
   messageAgent: (name: string) => `Message ${name}`,
   send: "Send",
   voiceInput: "Voice input",
+  voiceSettings: "Voice input settings",
+  voiceAutoSend: "Send voice messages automatically",
+  voiceAutoSendDescription:
+    "When you stop speaking in the chat, a short countdown starts and the message sends itself. Off: send it with the send button. Applies to this device.",
   listening: "Listening...",
   autoSendCountdown: (seconds: number) => `Sending in ${seconds}s...`,
   cancelAutoSend: "Cancel",
