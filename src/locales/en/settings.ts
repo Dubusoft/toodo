@@ -535,6 +535,7 @@ export const settings = {
     notAllowed: "Notifications were not allowed.",
     needWorker: "This page has no service worker.",
     notReady: "Notifications could not be set up. Reload and try again.",
+    enableFailed: "Notifications could not be turned on. Check this browser's notification permission and try again.",
     details: "Details",
     unavailable: {
       "needs-install": "Add Toodo to the Home Screen to get notifications (iOS 16.4 or later).",

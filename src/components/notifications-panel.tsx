@@ -93,7 +93,9 @@ function PushControls({ state }: { state: PushState }) {
   const recheck = () => queryClient.invalidateQueries({ queryKey: pushKey });
   const enable = useMutation({
     mutationFn: (permission: Promise<NotificationPermission>) =>
-      enablePush(permission, state.publicKey, t),
+      enablePush(permission, state.publicKey, t).catch((error: unknown) => {
+        throw error instanceof DOMException ? new PushSetupError(t.enableFailed, error.message) : error;
+      }),
     onSuccess: show,
     onError: recheck,
   });
@@ -144,12 +146,13 @@ function PushControls({ state }: { state: PushState }) {
           <details>
             <summary className="cursor-pointer text-muted-foreground">{t.more}</summary>
             <fieldset className="flex flex-col gap-1 pt-2">
-              <legend className="mb-1 font-medium">{t.sections.tasks}</legend>
+              <legend className="mb-1 font-semibold">{t.sections.tasks}</legend>
               {taskKeys.map((key) => (
                 <CheckboxInput
                   key={key}
                   label={t.options[key].label}
                   description={t.options[key].description}
+                  className="[&_label]:font-normal"
                   value={settings[key]}
                   isDisabled={save.isPending}
                   onChange={(checked) => save.mutate({ ...settings, [key]: checked })}

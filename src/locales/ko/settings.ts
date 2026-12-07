@@ -529,6 +529,7 @@ export const settings: Partial<Messages["settings"]> = {
     notAllowed: "알림이 허용되지 않았습니다.",
     needWorker: "이 페이지에 서비스 워커가 없습니다.",
     notReady: "알림을 준비하지 못했습니다. 새로 고친 뒤 다시 시도하세요.",
+    enableFailed: "알림을 켜지 못했습니다. 브라우저의 알림 권한을 확인한 뒤 다시 시도하세요.",
     details: "자세히",
     unavailable: {
       "needs-install": "알림을 받으려면 Toodo를 홈 화면에 추가하세요 (iOS 16.4 이상).",

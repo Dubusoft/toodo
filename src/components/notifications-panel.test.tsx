@@ -88,6 +88,21 @@ describe("NotificationsPanel", () => {
     expect(details).toHaveTextContent("This page has no service worker.");
   });
 
+  it("replaces a browser subscribe failure with a plain sentence and keeps the raw text under Details", async () => {
+    vi.stubGlobal("Notification", { requestPermission: vi.fn(async (): Promise<NotificationPermission> => "granted") });
+    vi.mocked(getPushState).mockResolvedValue(off);
+    vi.mocked(enablePush).mockRejectedValue(new DOMException("Registration failed - permission denied", "AbortError"));
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("switch", { name: "Receive notifications on this device" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Notifications could not be turned on. Check this browser's notification permission and try again.");
+    expect(screen.getAllByText(/Registration failed/)).toHaveLength(1);
+    const details = screen.getByText("Details").closest("details")!;
+    expect(details).toHaveTextContent("Registration failed - permission denied");
+  });
+
   it("asks for permission within the click and then shows the settings", async () => {
     const requestPermission = vi.fn(async (): Promise<NotificationPermission> => "granted");
     vi.stubGlobal("Notification", { requestPermission });
