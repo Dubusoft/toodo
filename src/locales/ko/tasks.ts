@@ -104,7 +104,7 @@ export const tasks: Partial<Messages["tasks"]> = {
   start: "시작",
   startNotAdopted: "채택되지 않은 의존성을 제거해야 시작할 수 있습니다",
   startBlocked: "모든 의존 태스크가 완료되면 시작할 수 있습니다",
-  startHeld: (detail: string) => `지금은 새 레인을 열 여유가 있는 머신이 없어 시작하지 않았습니다 (${detail}). 나중에 다시 시도하세요.`,
+  startHeld: (detail: string) => `지금은 새 레인을 열 여유가 있는 작업용 컴퓨터가 없어 시작하지 않았습니다 (${detail}). 나중에 다시 시도하세요.`,
   startNoSupervisor: "시작하지 않았습니다: 이 서버에서 레인 관리자 Dori가 실행 중이 아니어서 레인을 열 수 없습니다. 이 서버에서 Dori를 실행한 뒤 다시 시작하세요.",
   startUnconfirmed: (lane: string, detail: string) => `레인 ${lane}의 시작을 확인하지 못했습니다 (${detail}). 다시 시작해 확인하세요.`,
   completing: "완료 처리 중...",
