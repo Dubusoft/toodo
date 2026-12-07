@@ -45,7 +45,7 @@ async function openBoth(app: Page, title: string) {
   const chat = app.getByRole("dialog", { name: "Chat" });
   const details = app.getByRole("complementary", { name: "Task details" });
   await expect(chat).toBeVisible();
-  await expect(details).toBeVisible();
+  await expect(details.getByText(title, { exact: true })).toBeVisible();
   // The chat opens with an animation; measure it at rest.
   await expect.poll(async () => (await chat.evaluate((element) => element.getAnimations().length))).toBe(0);
   return { chat, details };
@@ -66,7 +66,7 @@ test("floats the chat over the details, each in its own place, with the one used
   await app.getByRole("button", { name: /^alpha/ }).click();
   await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: task.title }).click();
   const details = app.getByRole("complementary", { name: "Task details" });
-  await expect(details).toBeVisible();
+  await expect(details.getByText(task.title, { exact: true })).toBeVisible();
   const alone = await box(details);
 
   await app.getByRole("button", { name: /^Open chat/ }).click();
@@ -200,7 +200,8 @@ async function openTaskFromChat(app: Page, sizes: Record<string, number>, viewpo
   // The open chat covers the row's middle; click its title where the list shows.
   await app.getByRole("region", { name: "Tasks" }).getByRole("button", { name: title }).click({ position: { x: 8, y: 8 } });
   const details = app.getByRole("complementary", { name: "Task details" });
-  await expect(details).toBeVisible();
+  // The loading frame matches the same role; the title shows only once the sheet has loaded and handles Escape.
+  await expect(details.getByText(title, { exact: true })).toBeVisible();
   return { chat, details, alone };
 }
 
