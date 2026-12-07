@@ -81,23 +81,24 @@ function DeviceRow({
               <>
                 <p>{t.revokeCurrent}</p>
                 <details>
-                  <summary className="cursor-pointer text-muted-foreground">{t.signInAgainHelp}</summary>
+                  <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.signInAgainHelp}</summary>
                   <p className="text-muted-foreground">{t.signInAgainCommand}</p>
                 </details>
               </>
             ) : (
               <p>{t.revokeOther}</p>
             )}
-            <div className="flex gap-1">
+            <div className="flex gap-1 max-md:gap-2">
               <Button
                 changesData
                 size="sm"
+                className="max-md:min-h-11"
                 variant="destructive"
                 label={t.revoke}
                 isDisabled={revoke.isPending}
                 onClick={() => revoke.mutate()}
               />
-              <Button size="sm" variant="ghost" label={t.keep} autoFocus onClick={() => setConfirming(false)} />
+              <Button size="sm" className="max-md:min-h-11" variant="ghost" label={t.keep} autoFocus onClick={() => setConfirming(false)} />
             </div>
           </div>
         ) : (
@@ -180,7 +181,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
     <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} accountShown={accountShown}>
       {earlier.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.earlier(earlier.length)}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.earlier(earlier.length)}</summary>
           <ul aria-label={t.earlierList(device.label)} className="mt-2 flex flex-col gap-2 border-l-2 border-border pl-3">
             {earlier.map((other) => row(other))}
           </ul>
@@ -216,7 +217,7 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
         )}
         {signedOut.length > 0 && (
           <details>
-            <summary className="cursor-pointer text-muted-foreground">{t.signedOut(signedOut.length)}</summary>
+            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.signedOut(signedOut.length)}</summary>
             <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
               {signedOut.map((device) => row(device))}
             </ul>
@@ -224,11 +225,11 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
         )}
         {devices.data && (
           <details>
-            <summary className="cursor-pointer text-muted-foreground">{t.adminHelp}</summary>
+            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.adminHelp}</summary>
             <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
-              <p>{t.signInHelp}</p>
+              <p className="text-muted-foreground">{t.signInHelp}</p>
               {password.data !== undefined && (
-                <p>
+                <p className="text-muted-foreground">
                   {fill(password.data.enabled ? t.passwordOn : t.passwordOff, {
                     command: <code className="whitespace-nowrap font-mono">toodo password</code>,
                   })}
