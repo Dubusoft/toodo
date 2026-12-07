@@ -2,7 +2,8 @@
  * Offers to install the web app. Chromium browsers announce that they can install it with
  * `beforeinstallprompt`, which is kept so a click can show their install dialog later; iOS
  * and iPadOS have no such event, so there the offer is a hint to add Toodo to the Home Screen.
- * Once dismissed, or once Toodo runs installed, nothing is offered on this browser.
+ * Once dismissed, or once Toodo runs installed, nothing is offered on this browser. Nor is anything offered until
+ * `watchInstallOffer` starts, which only the browser does: a native shell is not installed from the browser.
  */
 
 /** The `beforeinstallprompt` event, which only Chromium browsers have. */
@@ -27,6 +28,7 @@ export function runsInstalled(): boolean {
   );
 }
 
+let watching = false;
 let deferred: BeforeInstallPromptEvent | null = null;
 let installed = false;
 const listeners = new Set<() => void>();
@@ -41,7 +43,7 @@ export function subscribeInstallOffer(listener: () => void): () => void {
 }
 
 export function installOffer(): InstallOffer {
-  if (installed || runsInstalled() || localStorage.getItem(DISMISSED_KEY) !== null) {
+  if (!watching || installed || runsInstalled() || localStorage.getItem(DISMISSED_KEY) !== null) {
     return "none";
   }
   if (deferred !== null) {
@@ -74,6 +76,7 @@ export async function install(): Promise<void> {
 
 /** Starts listening for the browser's install events; before the app renders, since they may come early. */
 export function watchInstallOffer(): void {
+  watching = true;
   addEventListener("beforeinstallprompt", (event) => {
     // Keeps the browser's own install bar away; the app offers to install instead.
     event.preventDefault();

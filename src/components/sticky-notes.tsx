@@ -153,6 +153,8 @@ function Board({
       className={cn(
         "fixed z-50 flex flex-col overflow-hidden bg-background shadow-xl print:hidden break-words-keep",
         "inset-0 md:inset-auto md:bottom-20 md:right-4 md:z-40 md:h-[min(40rem,calc(100dvh-7rem))] md:w-[26rem] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+        // Filling a phone's screen, it keeps clear of the status bar, the notch and the home indicator.
+        "max-md:pt-[env(safe-area-inset-top)] max-md:pr-[env(safe-area-inset-right)] max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)]",
       )}
     >
       <header className="flex h-11 shrink-0 items-center gap-1 border-b pl-3 pr-2">
