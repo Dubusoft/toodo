@@ -47,6 +47,7 @@ export const details = {
     dueDate: "Due date",
     pastDue: "Past due",
     unplaced: "Not on the timeline",
+    addFailed: (source: string, target: string, error: string) => `Could not add #${source} → #${target}: ${error}`,
     removeFailed: (source: string, target: string, error: string) => `Could not remove #${source} → #${target}: ${error}`,
     edgeLabel: (source: number, target: number) => `Edge from ${source} to ${target}`,
     nodeRole: "node",

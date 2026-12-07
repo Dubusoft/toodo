@@ -62,17 +62,21 @@ describe("useDependencyEditing", () => {
     expect(add.mutateAsync).toHaveBeenCalledTimes(3);
   });
 
-  it("adds any other prerequisite without asking, and shows why one could not be added", async () => {
+  it("adds any other prerequisite without asking", async () => {
     add.mutateAsync.mockResolvedValue("added");
     const { result } = renderHook(() => useDependencyEditing(tasks, dependencies));
 
     await settled(() => result.current.connect(line(1, 2)));
     expect(result.current.confirmingEdge).toBeNull();
     expect(result.current.errors).toEqual([]);
+  });
 
+  it("shows which dependency could not be added and why", async () => {
     add.mutateAsync.mockRejectedValue(new Error("would close a cycle"));
+    const { result } = renderHook(() => useDependencyEditing(tasks, dependencies));
+
     await settled(() => result.current.connect(line(2, 1)));
-    expect(result.current.errors).toEqual(["would close a cycle"]);
+    expect(result.current.errors).toEqual(["Could not add #2 \u2192 #1: would close a cycle"]);
   });
 
   it("removes each line asked for, keeping those that fail selected with their errors", async () => {
