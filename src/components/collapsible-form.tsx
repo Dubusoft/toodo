@@ -1,4 +1,4 @@
-import { useEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type FormEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import { X } from "lucide-react";
 
 import { IconButton } from "@/components/button";
@@ -9,7 +9,9 @@ import { cn } from "@/lib/utils";
 /**
  * A create form that rests as one line and opens to the full form when anything in it takes
  * focus or input; on a phone it opens as a sheet over the page. Escape, the close button, or a
- * click elsewhere closes it again. Closing only hides fields: what was typed is kept.
+ * press elsewhere closes it again. Closing only hides fields: what was typed is kept. A submit
+ * button does not open it, so clicking one while it rests submits the one-line form. In the
+ * sheet the header row stays at the top while the fields scroll.
  */
 export function CollapsibleForm({
   label,
@@ -33,19 +35,22 @@ export function CollapsibleForm({
 
   useEffect(() => {
     if (!expanded) return;
+    // Decided on the press: a click would land after focus opened the sheet and moved the page.
     const closeOutside = (event: Event) => {
       if (event.target instanceof Node && !form.current?.contains(event.target)) onExpandedChange(false);
     };
-    document.addEventListener("click", closeOutside);
+    document.addEventListener("pointerdown", closeOutside);
     document.addEventListener("focusin", closeOutside);
     return () => {
-      document.removeEventListener("click", closeOutside);
+      document.removeEventListener("pointerdown", closeOutside);
       document.removeEventListener("focusin", closeOutside);
     };
   }, [expanded]);
 
-  const open = () => {
+  const open = (event: SyntheticEvent) => {
     if (refocusing.current) refocusing.current = false;
+    // Expanding on a submit button's mousedown moves it from under the pointer and loses the click.
+    else if (event.target instanceof Element && event.target.closest("[type=submit]")) return;
     else if (!expanded) onExpandedChange(true);
   };
 
@@ -88,7 +93,7 @@ export function CollapsibleForm({
           className={cn("flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-xs", sheet && "border-0 shadow-none")}
         >
           {expanded && (
-            <div className="flex items-center gap-2">
+            <div className={cn("flex items-center gap-2", sheet && "sticky top-0 z-10 -mx-3 -mt-3 bg-card px-3 pt-3 pb-2")}>
               <h3 className="min-w-0 flex-1 text-sm font-medium">{label}</h3>
               <IconButton size="sm" variant="ghost" label={m.app.closeForm(label)} tooltip={m.app.closeEsc} icon={<X />} onClick={close} />
             </div>
