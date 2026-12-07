@@ -59,7 +59,7 @@ function TurnOnDori() {
   return (
     <Block title={m.settings.sections.dori}>
       <details>
-        <summary className="cursor-pointer">{t.turnOnDori}</summary>
+        <summary className="cursor-pointer pointer-coarse:-my-3 pointer-coarse:py-3">{t.turnOnDori}</summary>
         <p className="pt-2">{fill(t.how, { init: <code className="whitespace-nowrap">toodo init</code>, setup: <code className="whitespace-nowrap">dori setup</code>, runner: <code className="whitespace-nowrap">dori runner setup</code> })}</p>
         <p className="pt-2">
           {fill(t.setupPrerequisites, { site: <PageLink href={GH_SITE} />, login: <code className="whitespace-nowrap">{GH_LOGIN}</code>, doctor: <code className="whitespace-nowrap">dori doctor</code> })}
