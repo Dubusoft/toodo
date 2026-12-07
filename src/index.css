@@ -271,6 +271,20 @@
   }
 }
 
+/*
+ * On a phone, the time zone Selector's search panel (search row plus a list of about 420 zones) is
+ * taller than the room below its trigger, so Astryx shifts it upward over the trigger and hides the
+ * selected value. Capping the panel keeps it below the trigger; the list takes what the cap leaves and
+ * scrolls. Astryx renders the panel inline next to the trigger, inside `[data-settings]`, and gives
+ * it only hashed utility classes, so it is found by its structure: a popover's search field (a
+ * combobox input) and its listbox sharing one wrapper.
+ */
+@media screen and (width < 48rem) {
+  [data-settings] [popover] div:has(> [role="listbox"]):has(input[role="combobox"]) {
+    max-height: 240px;
+  }
+}
+
 /* Hangul text (titles, descriptions, notes, review rows) breaks between words, not inside one; long unbroken strings still wrap. */
 .break-words-keep {
   word-break: keep-all;

@@ -215,6 +215,8 @@ export const app = {
     pushUnreachable: (cause: string) => `Cannot reach the push service: ${cause}`,
     pushNeedsDevice:
       "This browser is signed in without a device of its own, so it cannot receive notifications. Sign in again to register it as a device.",
+    sourceCheckout: (version: string) =>
+      `Toodo ${version} runs from a source checkout, which toodo update updates from git; no release is built from it to compare it with`,
   },
   workspace: {
     add: "Add workspace",

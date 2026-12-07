@@ -184,6 +184,7 @@ export const app: Partial<Messages["app"]> = {
     pushUnreachable: (cause) => `푸시 서비스에 연결할 수 없습니다: ${cause}`,
     pushNeedsDevice:
       "이 브라우저는 기기로 등록되지 않은 채 로그인되어 있어 알림을 받을 수 없습니다. 다시 로그인하면 기기로 등록됩니다.",
+    sourceCheckout: (version) => `Toodo ${version}이 소스 체크아웃에서 실행 중이라 toodo update가 git으로 업데이트합니다. 비교할 릴리스가 없습니다.`,
   },
   workspace: {
     add: "워크스페이스 추가",
