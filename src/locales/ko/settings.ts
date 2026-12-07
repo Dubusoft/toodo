@@ -519,7 +519,7 @@ export const settings: Partial<Messages["settings"]> = {
     },
     deliveryNote: "최근 알림 전송 실패",
     notDelivered: "최근 알림이 이 기기에 도착하지 않았습니다",
-    retryHelp: "테스트 알림을 보내 다시 확인하세요. 문제가 계속되면 알림을 껐다 켜서 이 기기를 다시 구독하세요.",
+    retryHelp: "테스트 알림을 보내 다시 확인하세요. 문제가 계속되면 이 기기에서 알림을 껐다가 다시 켜세요.",
     enabled: "이 기기의 알림이 켜져 있습니다.",
     test: "테스트 알림 보내기",
     disableDevice: "이 기기의 알림 끄기",
@@ -536,7 +536,9 @@ export const settings: Partial<Messages["settings"]> = {
     supportedDesktop: "Toodo 앱이 실행 중일 때 이 컴퓨터에 알림이 표시됩니다.",
     checking: "이 기기를 확인하는 중...",
     notAllowed: "알림이 허용되지 않았습니다.",
-    needWorker: "이 페이지는 아직 알림을 받을 준비가 되지 않았습니다. Toodo를 새로고침한 뒤 다시 시도하세요.",
+    needWorker: "이 페이지에 서비스 워커가 없습니다.",
+    notReady: "알림을 준비하지 못했습니다. 새로 고친 뒤 다시 시도하세요.",
+    details: "자세히",
     unavailable: {
       "needs-install": "알림을 받으려면 Toodo를 홈 화면에 추가하세요 (iOS 16.4 이상).",
       unsupported: "이 브라우저에서는 Toodo 알림을 받을 수 없습니다.",
@@ -548,7 +550,7 @@ export const settings: Partial<Messages["settings"]> = {
     },
     notJson: (request: string) => `${request} 응답이 JSON 형식이 아닙니다. Toodo 서버 앞의 프록시가 대신 응답했을 수 있습니다.`,
     wrongData: (request: string) => `${request} 응답의 푸시 데이터 형식이 예상과 다릅니다. Toodo 서버와 앱 버전이 다를 수 있습니다. 앱을 새로고침하세요.`,
-    workerTimeout: (seconds: number) => `서비스 워커가 ${seconds}초 안에 활성화되지 않았습니다. 앱을 새로고침하고 다시 시도하세요.`,
+    workerTimeout: (seconds: number) => `서비스 워커가 ${seconds}초 안에 활성화되지 않았습니다.`,
   },
   doriPanel: {
     status: "상태",
