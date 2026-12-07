@@ -280,6 +280,9 @@ function ChatPanel({
         // On a phone it fills the visual viewport, which the keyboard shrinks (see above).
         "inset-x-0 top-[var(--chat-viewport-top,0px)] h-[var(--chat-viewport-height,100dvh)]",
         "md:inset-auto md:bottom-20 md:right-4 md:h-[var(--chat-height,min(42rem,calc(100dvh-7rem)))] md:w-[var(--chat-width,48rem)] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+        // On a phone it keeps clear of the status bar, the notch and the home indicator; the keyboard covers the home
+        // indicator, so the foot keeps only the part of that inset the keyboard leaves uncovered.
+        "max-md:pt-[env(safe-area-inset-top)] max-md:pr-[env(safe-area-inset-right)] max-md:pb-[max(0px,calc(env(safe-area-inset-bottom)_-_(100dvh_-_var(--chat-viewport-height,100dvh))))] max-md:pl-[env(safe-area-inset-left)]",
         // It grows from and shrinks into the floating button's center.
         "origin-[calc(100%-2.5rem)_calc(100%-2.5rem)] md:origin-[calc(100%-1.5rem)_calc(100%+2.5rem)]",
         open ? "motion-safe:animate-chat-in" : "motion-safe:animate-chat-out",

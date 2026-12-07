@@ -794,8 +794,9 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             onFocus={() => bringToFront("details")}
             className={cn(
               "fixed z-40 flex flex-col overflow-hidden bg-card max-lg:hidden",
-              // From the sidebar's edge to the details sheet, which docks against the window's right edge beside it.
-              "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width))",
+              // From the sidebar's edge to the details sheet, which docks against the window's right edge beside it, top to
+              // bottom, keeping clear of the status bar and the home indicator.
+              "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width)) lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)]",
             )}
           >
             <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">

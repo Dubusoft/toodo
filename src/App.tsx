@@ -349,7 +349,9 @@ export default function App() {
 
   return (
     <ShowThreadInChat value={showThread}>
-      <div className="flex h-dvh bg-background text-foreground print:block print:h-auto">
+      {/* The page reaches under the status bar, the home indicator and, held sideways, the notch (`viewport-fit=cover` in
+          index.html); the padding keeps the app clear of them. Surfaces fixed over the screen's edges keep clear themselves. */}
+      <div className="flex h-dvh bg-background pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] text-foreground print:block print:h-auto">
         {menuOpen && (
           <div aria-hidden className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setMenuOpen(false)} />
         )}
@@ -363,6 +365,9 @@ export default function App() {
             // The title and the account row stay put and only the list between them scrolls; a short window scrolls it all.
             "flex min-h-0 w-(--sidebar-width) shrink-0 flex-col gap-4 overflow-hidden border-r md:relative bg-sidebar p-3 text-sidebar-foreground short:overflow-y-auto print:hidden",
             "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-40 max-md:shadow-lg",
+            // Fixed over the screen's edge, outside the root's padding, the drawer keeps clear of the status bar, the home
+            // indicator and the notch itself.
+            "max-md:pt-[calc(0.75rem+env(safe-area-inset-top))] max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:pl-[calc(0.75rem+env(safe-area-inset-left))]",
             !menuOpen && "max-md:hidden",
             // The offline banner floats over the drawer's foot, so the account row sits above it.
             serverDown && "max-md:pb-40",
