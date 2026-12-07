@@ -473,6 +473,7 @@ export const settings = {
     startHere: "Start Toodo on this computer",
     startHereHint: "The app installs Toodo here, starts it, and links it to your toodo.dev account.",
     installElsewhere: "Run on another computer",
+    installElsewhereDocs: "How to install on another computer",
     installElsewhereRun: "Run one of these commands in a terminal on that server. It installs Toodo and starts it with {init}.",
     installElsewhereSetup: (link: string) =>
       `Open the web app address {init} prints in a browser and finish setup with ${link}. If the page asks for the setup code, enter the one {init} printed.`,

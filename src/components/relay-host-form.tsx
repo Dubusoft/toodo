@@ -259,6 +259,8 @@ function InstallElsewhere({ onConnect }: { onConnect: () => void }) {
   );
 }
 
+const INSTALL_DOCS_URL = "https://github.com/Dubusoft/toodo/blob/main/docs/server.md#install-and-update";
+
 /** Where the desktop first screen stands: the way in, the start button, or one of the two ways to install. */
 type DesktopView = "connect" | "start" | "installHere" | "installElsewhere";
 
@@ -266,7 +268,9 @@ type DesktopView = "connect" | "start" | "installHere" | "installElsewhere";
  * The desktop first screen: the toodo.dev sign-in (`connect`), which opens the account's server when it has one. Only
  * an account without a server is offered to start one: a sign-in that came back with `error=machine` opens on the
  * `start` view, which says why and offers one button to start Toodo on this computer (`LocalServerSignIn` installs the
- * server, starts it, and links it to the account by itself) and a small link to run it on another computer instead.
+ * server, starts it, and links it to the account by itself), a link to the install docs for another computer, and a
+ * collapsed "Advanced" disclosure that holds the operator steps (commands, `toodo init`, setup code) for running it
+ * on another computer instead.
  * One whose server is linked but not online (`serverOffline`) stays on the sign-in and says to bring that server back,
  * or to disconnect it first to use another.
  */
@@ -294,7 +298,22 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
             <Button type="button" variant="primary" className="self-start" label={t.startHere} onClick={() => setView("installHere")} />
             <p className="text-sm text-muted-foreground">{t.startHereHint}</p>
           </div>
-          <Button type="button" variant="ghost" size="sm" className="self-start" label={t.installElsewhere} onClick={() => setView("installElsewhere")} />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="self-start"
+            label={t.installElsewhereDocs}
+            onClick={() => {
+              openUrl(INSTALL_DOCS_URL).catch((error: unknown) => console.error("Failed to open the install docs", error));
+            }}
+          />
+          <details className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground">{m.settings.accountPanel.advanced}</summary>
+            <div className="mt-2">
+              <Button type="button" variant="ghost" size="sm" className="self-start" label={t.installElsewhere} onClick={() => setView("installElsewhere")} />
+            </div>
+          </details>
           {back("connect")}
         </>
       );

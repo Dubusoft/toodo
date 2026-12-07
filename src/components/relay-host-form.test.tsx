@@ -331,14 +331,19 @@ describe("RelayHostForm", () => {
     expect(screen.getByRole("button", { name: shown(t.manageAccount) })).toBeInTheDocument();
   });
 
-  it("shows one start button with its hint and a link to another computer, and no connect-to-a-server option", () => {
+  it("shows one start button with its hint and a docs link to another computer, and no connect-to-a-server option", () => {
     shell.kind = "tauri";
     signIn.error = "machine";
     render(<RelayHostForm />);
 
     const start = screen.getByRole("button", { name: t.startHere });
-    const elsewhere = screen.getByRole("button", { name: t.installElsewhere });
-    expect(start.compareDocumentPosition(elsewhere)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const docs = screen.getByRole("button", { name: t.installElsewhereDocs });
+    expect(start.compareDocumentPosition(docs)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    choose(t.installElsewhereDocs);
+    expect(openUrl).toHaveBeenCalledWith("https://github.com/Dubusoft/toodo/blob/main/docs/server.md#install-and-update");
+    const details = screen.getByRole("button", { name: t.installElsewhere }).closest("details");
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute("open");
     expect(screen.getByText(t.startHereHint)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Connect to a server" })).toBeNull();
     expect(screen.queryByRole("textbox")).toBeNull();

@@ -469,6 +469,7 @@ export const settings: Partial<Messages["settings"]> = {
     startHere: "이 컴퓨터에서 Toodo 시작",
     startHereHint: "앱이 이 컴퓨터에 Toodo를 설치해 실행하고 toodo.dev 계정에 연결합니다.",
     installElsewhere: "다른 컴퓨터에서 실행",
+    installElsewhereDocs: "다른 컴퓨터에 설치하는 방법",
     installElsewhereRun: "그\u00a0서버의 터미널에서 아래 명령 중 하나를 실행하세요. Toodo를 설치하고 {init}으로 실행합니다.",
     installElsewhereSetup: (link: string) =>
       `{init}이 출력한 웹 앱 주소를 브라우저에서 열고 "${link}"을 선택해 설정을 마치세요. 설정\u00a0코드를 물으면 {init}이 출력한 코드를 입력하세요.`,
