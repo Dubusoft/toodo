@@ -146,18 +146,21 @@ export function CodingAgentsCard() {
                 <Button
                   size="sm"
                   variant="primary"
+                  className="max-md:min-h-11"
                   label={t.copyClaude}
                   onClick={() => void copy(claudeCommand(data), t.copiedClaude)}
                 />
                 <Button
                   size="sm"
                   variant="secondary"
+                  className="max-md:min-h-11"
                   label={t.copyCodex}
                   onClick={() => void copy(codexCommand(data), t.copiedCodex)}
                 />
                 <Button
                   size="sm"
                   variant="secondary"
+                  className="max-md:min-h-11"
                   label={t.testButton}
                   isLoading={test === "testing"}
                   isDisabled={test === "testing"}
@@ -191,7 +194,7 @@ export function CodingAgentsCard() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    className="self-start"
+                    className="self-start max-md:min-h-11"
                     label={t.copyConfig}
                     onClick={() => void copy(mcpConfig(data), t.copiedConfig)}
                   />
@@ -201,7 +204,7 @@ export function CodingAgentsCard() {
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="self-start"
+                  className="self-start max-md:min-h-11"
                   label={t.copyToken}
                   onClick={() => void copy(data.token ?? "", t.copiedToken)}
                 />
