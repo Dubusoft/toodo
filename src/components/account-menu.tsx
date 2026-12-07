@@ -66,9 +66,9 @@ function UsageDialog({ onClose }: { onClose: () => void }) {
       <DialogHeader title={m.app.account.usage} onOpenChange={(isOpen) => !isOpen && onClose()} />
       {/* The dialog keeps to the screen's height, so the accounts scroll inside it rather than run off its foot. */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain py-4 text-sm">
-        <p className="text-muted-foreground">{m.settings.doriPanel.usageIntro}</p>
+        <p className="break-words-keep text-muted-foreground">{m.settings.doriPanel.usageIntro}</p>
         {problem !== null ? (
-          <p role="alert" className="break-words text-destructive">
+          <p role="alert" className="break-words-keep text-destructive">
             {problem}
           </p>
         ) : snapshot === null ? (
@@ -187,8 +187,10 @@ export function AccountMenu({ onOpenSettings, triggerRef }: { onOpenSettings: ()
       </DropdownMenu>
       {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
       {usageOpen && <UsageDialog onClose={() => setUsageOpen(false)} />}
+      {/* On a phone the two actions stack, so each keeps a 44px target under a finger. */}
       {confirmingSignOut && (
         <AlertDialog
+          className="max-md:[&_button]:min-h-11"
           isOpen
           onOpenChange={(isOpen) => !signOut.isPending && setConfirmingSignOut(isOpen)}
           title={t.signOutTitle}
