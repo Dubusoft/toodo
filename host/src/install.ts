@@ -368,7 +368,9 @@ export const update = async (d: Deps, argv: readonly string[]): Promise<number> 
   const prefix = await d.run(["npm", "prefix", "-g"]);
   if (prefix.code !== 0) throw new Error(`npm prefix -g failed (exit ${prefix.code}): ${prefix.out.trim()}`);
   // The prefix is the first line: `out` is stdout followed by stderr, where npm prints its warnings.
-  return d.attach([join(prefix.out.trim().split("\n")[0] ?? "", "bin", "toodo"), "init", ...noService]);
+  const root = prefix.out.trim().split("\n")[0] ?? "";
+  // npm links the command as <prefix>/bin/toodo, but on Windows as the <prefix>\toodo.cmd shim.
+  return d.attach([d.platform === "win32" ? join(root, "toodo.cmd") : join(root, "bin", "toodo"), "init", ...noService]);
 };
 
 /** The unit Dori's autostart setup writes beside its own (NOTIFY_UNIT of dori/skills/dori-mode/scripts/src/setup.ts), which runs a script in ~/.dori. */
