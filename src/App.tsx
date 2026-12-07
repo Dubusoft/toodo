@@ -25,7 +25,7 @@ import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
 import { firstChannel } from "@/components/chat/storage";
-import { MentionInChannel } from "@/components/chat/conversation";
+import { ShowThreadInChat } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
@@ -42,7 +42,7 @@ import { StickyNotes } from "@/components/sticky-notes";
 import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
 import { WorkScreen } from "@/components/work-screen";
-import type { ChatChannelId, ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
+import type { ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
 import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
@@ -205,9 +205,9 @@ export default function App() {
     setChatTarget(threads?.length === 1 ? { channel: threads[0].channelId, thread: threads[0].id } : { list: true });
     setChatOpen(true);
   };
-  // A finished task's thread in its details follows the task up in the channel, as in the chat.
-  const mentionInChannel = (id: TaskId, channel: ChatChannelId) => {
-    setChatTarget({ mention: id, channel });
+  // A sticky note's thread and a task's thread in its details open in the chat, over whatever is shown.
+  const showThread = (thread: ChatThread) => {
+    setChatTarget({ channel: thread.channelId, thread: thread.id });
     setChatOpen(true);
   };
   useEffect(
@@ -348,7 +348,7 @@ export default function App() {
   };
 
   return (
-    <MentionInChannel value={mentionInChannel}>
+    <ShowThreadInChat value={showThread}>
       <div className="flex h-dvh bg-background text-foreground print:block print:h-auto">
         {menuOpen && (
           <div aria-hidden className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setMenuOpen(false)} />
@@ -609,10 +609,7 @@ export default function App() {
                 open={stickyOpen}
                 onOpenChange={setStickyOpen}
                 chatOpen={chatOpen}
-                onShowThread={(thread) => {
-                  setChatTarget({ channel: thread.channelId, thread: thread.id });
-                  setChatOpen(true);
-                }}
+                onShowThread={showThread}
                 onShowTask={(id) => {
                   if (narrow) setStickyOpen(false);
                   showTask(id);
@@ -625,6 +622,6 @@ export default function App() {
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
       </div>
-    </MentionInChannel>
+    </ShowThreadInChat>
   );
 }

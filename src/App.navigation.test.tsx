@@ -579,4 +579,38 @@ describe("App: search, command palette, and navigation", () => {
     expect(window.location.search).toBe("");
     expect(await screen.findByRole("heading", { name: "All workspaces" })).toBeInTheDocument();
   });
+
+  it("opens the chat with a task's thread selected instead of expanding the conversation in its details", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    mocked.listChatThreads.mockResolvedValue({
+      status: "ok",
+      data: [
+        {
+          id: 5,
+          channelId: 1,
+          title: "#1 Add storage",
+          taskId: 1,
+          status: "open",
+          createdAt: 1,
+          closedAt: null,
+          unread: 0,
+          lastMessageAt: null,
+          lastMessage: null,
+          awaitingAt: null,
+          stickyNoteId: null,
+        },
+      ],
+    });
+    window.history.replaceState(null, "", "/?view=list");
+    renderApp();
+    const details = await openDetails("Add storage");
+
+    fireEvent.click(await within(details).findByRole("button", { name: "#1 Add storage" }));
+
+    expect(await screen.findByRole("dialog", { name: "Chat" })).toHaveAttribute("data-state", "open");
+    await waitFor(() => expect(mocked.listChat).toHaveBeenCalledWith({ thread: 5 }, null));
+    expect(within(details).queryByRole("textbox")).not.toBeInTheDocument();
+  });
 });
