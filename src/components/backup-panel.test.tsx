@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackupPanel } from "@/components/backup-panel";
 import { commands, type BackupEntry } from "@/lib/bindings";
 import { downloadBackup, downloadExport, uploadRestore } from "@/web/files";
@@ -62,6 +62,10 @@ describe("BackupPanel", () => {
     mocked.getBackupStatus.mockResolvedValue({ lastFailure: null });
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("downloads a snapshot instead of asking for a path", async () => {
     vi.mocked(downloadExport).mockResolvedValue("toodo-backup-2026-10-14.sqlite3");
     renderPanel();
@@ -87,7 +91,7 @@ describe("BackupPanel", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Confirm restore" });
     expect(dialog).toHaveTextContent("laptop.sqlite3");
     expect(uploadRestore).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Replace data" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Restore this backup" }));
 
     expect(
       await screen.findByText(
@@ -103,7 +107,8 @@ describe("BackupPanel", () => {
     renderPanel();
 
     pickFile(new File(["x"], "notes.db"));
-    fireEvent.click(await screen.findByRole("button", { name: "Replace data" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Confirm restore" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Restore this backup" }));
 
     expect(await screen.findByText(/not a Toodo database/)).toHaveAttribute("role", "alert");
   });
@@ -128,7 +133,8 @@ describe("BackupPanel", () => {
 
     const list = await screen.findByRole("list", { name: "Saved backups" });
     fireEvent.click(await within(list).findByRole("button", { name: /^Restore this backup from/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Replace data" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Confirm restore" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Restore this backup" }));
 
     expect(await screen.findByText(/not a Toodo database/)).toHaveAttribute("role", "alert");
     expect(mocked.restoreBackup).toHaveBeenCalledWith("toodo-auto-20261014-093005.sqlite3");
@@ -180,6 +186,22 @@ describe("BackupPanel", () => {
     await waitFor(() =>
       expect(mocked.saveBackupSettings).toHaveBeenCalledWith({ enabled: true, intervalHours: 24, keep: 7, directory: null }),
     );
+  });
+
+  it("hides the backup directory away from the server's own machine", async () => {
+    vi.stubGlobal("location", { ...window.location, hostname: "toodo.example.com" });
+    renderPanel();
+
+    await screen.findByLabelText("Hours between backups");
+    expect(screen.queryByLabelText("Backup directory")).not.toBeInTheDocument();
+  });
+
+  it("keeps a saved backup directory visible away from the server's own machine", async () => {
+    vi.stubGlobal("location", { ...window.location, hostname: "toodo.example.com" });
+    mocked.getBackupSettings.mockResolvedValue({ enabled: true, intervalHours: 24, keep: 7, directory: "/mnt/old" });
+    renderPanel();
+
+    expect(await screen.findByLabelText("Backup directory")).toHaveValue("/mnt/old");
   });
 
   it("shows a failed automatic backup with its reason", async () => {

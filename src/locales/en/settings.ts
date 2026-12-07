@@ -253,7 +253,6 @@ export const settings = {
     confirm: "Confirm restore",
     replacePrompt: "Replace all workspaces and tasks with {name}? The current data is backed up first.",
     restoring: "Restoring...",
-    replace: "Replace data",
     list: "Saved backups",
     empty: "No backups yet.",
     download: "Download",

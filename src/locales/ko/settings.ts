@@ -249,7 +249,6 @@ export const settings: Partial<Messages["settings"]> = {
     confirm: "복원 확인",
     replacePrompt: "모든 워크스페이스와 태스크를 백업 파일 {name}의 내용으로 바꿀까요? 현재 데이터를 먼저 백업합니다.",
     restoring: "복원 중...",
-    replace: "데이터 교체",
     list: "저장된 백업",
     empty: "아직 백업이 없습니다.",
     download: "다운로드",

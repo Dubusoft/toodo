@@ -5,6 +5,7 @@ import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
 import type { BackupEntry, BackupSettings } from "@/lib/bindings";
+import { onServerHost } from "@/components/machine-state";
 import { serverText } from "@/lib/server-text";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import {
@@ -125,7 +126,7 @@ export function BackupPanel() {
             <Button
               size="sm"
               variant="destructive"
-              label={restoring ? t.restoring : t.replace}
+              label={restoring ? t.restoring : t.restore}
               onClick={() => restore(confirming)}
               isDisabled={restoring}
             />
@@ -255,19 +256,21 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
           />
         ) })}
       </div>
-      {/* Where the server writes the backups is for whoever runs the server, so it waits behind a disclosure. */}
-      <details open={Boolean(initial.directory)}>
-        <summary className="cursor-pointer text-muted-foreground">{t.moreOptions}</summary>
-        <TextInput
-          size="sm"
-          label={t.directory}
-          description={t.directoryHint}
-          placeholder={t.directoryPlaceholder}
-          hasSpellCheck={false}
-          value={directory}
-          onChange={setDirectory}
-        />
-      </details>
+      {/* The directory is a path on the server's disk: shown on the server's own machine, or while one is saved so it can be cleared. */}
+      {(onServerHost(location.hostname) || Boolean(initial.directory)) && (
+        <details open={Boolean(initial.directory)}>
+          <summary className="cursor-pointer text-muted-foreground">{t.moreOptions}</summary>
+          <TextInput
+            size="sm"
+            label={t.directory}
+            description={t.directoryHint}
+            placeholder={t.directoryPlaceholder}
+            hasSpellCheck={false}
+            value={directory}
+            onChange={setDirectory}
+          />
+        </details>
+      )}
       {save.isError && (
         <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {save.error.message}
