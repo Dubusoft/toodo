@@ -139,7 +139,7 @@ export function ThreadStatusBadge({ status }: { status: ChatThreadStatus }) {
  */
 function placeItem(selected: boolean, { waiting = false, unread = false }: { waiting?: boolean; unread?: boolean } = {}) {
   return cn(
-    "relative flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11",
+    "relative flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
     waiting && "bg-amber-50 ring-1 ring-amber-300 ring-inset dark:bg-amber-950/60 dark:ring-amber-700",
     selected &&
       "bg-primary/10 hover:bg-primary/15 dark:bg-primary/15 dark:hover:bg-primary/20 before:absolute before:inset-y-1 before:left-0 before:w-[3px] before:rounded-full before:bg-primary",
