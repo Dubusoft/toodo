@@ -259,7 +259,7 @@ function AutoBackupForm({ initial }: { initial: BackupSettings }) {
       {/* The directory is a path on the server's disk: shown on the server's own machine, or while one is saved so it can be cleared. */}
       {(onServerHost(location.hostname) || Boolean(initial.directory)) && (
         <details open={Boolean(initial.directory)}>
-          <summary className="cursor-pointer text-muted-foreground">{t.moreOptions}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.moreOptions}</summary>
           <TextInput
             size="sm"
             label={t.directory}
