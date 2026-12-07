@@ -75,6 +75,8 @@ export function NewTaskForm({
     if (title.trim() === "") {
       setTitleMissing(true);
       titleInput.current?.focus();
+      // On the sheet the title may be scrolled out of view, or under the sticky header.
+      if (sheet) titleInput.current?.scrollIntoView({ block: "center" });
       return;
     }
     if (estimate === undefined || criteriaInvalid) return;
@@ -196,9 +198,9 @@ export function NewTaskForm({
           {errorMessage(createTask.error, m)}
         </p>
       )}
-      {/* On a phone sheet the bar keeps the button in reach while the fields scroll; -mb cancels the form's and the sheet's bottom padding so it reaches the bottom edge. */}
+      {/* On a phone sheet the bar keeps the button in reach while the fields scroll; -mb cancels the form's and the sheet's bottom padding so it reaches the bottom edge, and the negative bottom inset cancels the sheet's safe-area padding, which otherwise holds a sticky bar that far above the edge. */}
       {sheet && (
-        <div className="sticky bottom-0 z-10 -mx-3 -mb-[calc(0.75rem+env(safe-area-inset-bottom))] flex justify-end border-t bg-card px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="sticky bottom-[calc(-1*env(safe-area-inset-bottom))] z-10 -mx-3 -mb-[calc(0.75rem+env(safe-area-inset-bottom))] flex justify-end border-t bg-card px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           {submitButton}
         </div>
       )}
