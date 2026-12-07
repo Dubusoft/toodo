@@ -85,7 +85,8 @@ function LinkAccount({
         changesData
         variant="primary"
         label={opening ? t.openingLink : t.useLink}
-        isDisabled={opening || (state.link && setupCode.sent === "")}
+        isLoading={opening}
+        isDisabled={state.link && setupCode.sent === ""}
         onClick={() => void openLink()}
       />
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
@@ -185,7 +186,7 @@ function PasswordSetup({
       <DeviceSettings choice={device} />
       <div className="flex items-center justify-between gap-2">
         <Button variant="ghost" label={t.back} isDisabled={saving} onClick={onBack} />
-        <Button type="submit" variant="primary" label={saving ? t.settingPassword : t.setPassword} isDisabled={saving || !filled} />
+        <Button type="submit" variant="primary" label={saving ? t.settingPassword : t.setPassword} isLoading={saving} isDisabled={!filled} />
       </div>
     </AccessCard>
   );
