@@ -365,9 +365,9 @@ describe("App: workspaces and settings", () => {
     expect(await within(panel).findByRole("status", { name: "Connection test" })).toHaveTextContent(
       "Connected: instance 0123456789ab accepts this token.",
     );
-    // Which instance agents reach is a detail for whoever runs the server, under Advanced.
-    fireEvent.click(within(dialog).getByRole("tab", { name: "Advanced" }));
-    expect(within(screen.getByRole("region", { name: "Advanced" })).getByLabelText("Server instance")).toHaveTextContent("0123456789ab");
+    // Which instance agents reach sits with the version, under General.
+    fireEvent.click(within(dialog).getByRole("tab", { name: "General" }));
+    expect(within(screen.getByRole("region", { name: "General" })).getByLabelText("Server instance")).toHaveTextContent("0123456789ab");
     const [path, init] = fetch.mock.calls[0];
     expect(path).toBe("/mcp");
     expect(JSON.parse(init?.body as string)).toMatchObject({ method: "initialize" });

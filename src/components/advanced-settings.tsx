@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
-import { AgentConnectionDetails } from "@/components/agent-access-panel";
 import { useDoriConnected } from "@/components/dori-config-panel";
 import { GH_LOGIN, GH_SITE, PageLink } from "@/components/machines-panel";
 import { Button } from "@/components/button";
@@ -72,7 +71,7 @@ function TurnOnDori() {
 
 /**
  * Settings > Advanced, the last section: what whoever runs the server looks at when something is
- * wrong. The coding agents' token, how to turn Dori on on a server without it, and the way to a
+ * wrong. How to turn Dori on on a server without it, and the way to a
  * different server. Dori's own details are in Settings > Dori.
  */
 export function AdvancedSettings() {
@@ -81,9 +80,6 @@ export function AdvancedSettings() {
   return (
     <section aria-label={m.settings.sections.advanced} className="break-words-keep flex flex-col gap-6 text-sm">
       <p className="text-muted-foreground">{t.intro}</p>
-      <Block title={t.agentConnection}>
-        <AgentConnectionDetails />
-      </Block>
       <TurnOnDori />
       <DifferentServer />
     </section>

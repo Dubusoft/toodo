@@ -218,11 +218,11 @@ function hint(entry: DoriConfigEntry, m: Messages): string {
 
 const ROW = "flex flex-col gap-1 border-b pb-3 last:border-b-0";
 
-function EntryMeta({ entry, showKey }: { entry: DoriConfigEntry; showKey: boolean }) {
+function EntryMeta({ entry }: { entry: DoriConfigEntry }) {
   const m = useMessages();
+  if (entry.access !== "masked" && entry.access !== "readOnly" && !entry.restart) return null;
   return (
     <div className="flex flex-wrap items-center gap-1">
-      {showKey && <code className="font-mono text-xs text-muted-foreground">{entry.key}</code>}
       {entry.access === "masked" && <Badge variant="warning" label={m.settings.hidden} />}
       {entry.access === "readOnly" && <Badge label={m.settings.readOnly} />}
       {entry.restart && <Badge variant="info" label={m.settings.restartToApply} />}
@@ -264,8 +264,8 @@ export function ConfigEntryRow({ entry, text, save: store, readOnlyNote }: {
     save.reset();
   };
   return (
-    <li aria-label={label} className={ROW}>
-      <EntryMeta entry={entry} showKey={text !== undefined} />
+    <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={ROW}>
+      <EntryMeta entry={entry} />
       {entry.kind === "json" ? <TextArea {...field} onChange={onChange} /> : <TextInput {...field} size="sm" onChange={onChange} />}
       {editable && changed && (
         <div className="flex gap-1">
@@ -346,8 +346,8 @@ function DoriEntryRow({ entry, models }: { entry: DoriConfigEntry; models: Model
     .filter(Boolean)
     .join(" ");
   return (
-    <li aria-label={label} className={ROW}>
-      <EntryMeta entry={entry} showKey={text !== undefined} />
+    <li aria-label={label} title={text !== undefined ? entry.key : undefined} className={ROW}>
+      <EntryMeta entry={entry} />
       <ChoiceSetting entry={entry} label={label} description={description} {...choice} />
     </li>
   );

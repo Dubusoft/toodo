@@ -188,12 +188,19 @@ function VersionSettings() {
   const m = useMessages();
   const appInfo = useQuery({ queryKey: appInfoKey, queryFn: () => commands.appInfo() });
   const update = useUpdateCheck().data;
+  const instance = useMcpServerInfo().data?.instance;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="font-semibold">{m.settings.version}</span>
         <span className="text-muted-foreground">{appInfo.data ? `v${appInfo.data.version}` : m.settings.connecting}</span>
       </div>
+      {instance && (
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>{m.settings.agentAccess.instance}</span>
+          <code aria-label={m.settings.agentAccess.instance}>{instance}</code>
+        </div>
+      )}
       {update?.newer ? (
         <div className="flex flex-col gap-1">
           <p role="status" className="flex items-start gap-1.5 font-medium">

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fill, useI18n, useMessages } from "@/lib/i18n";
+import { fill, useI18n } from "@/lib/i18n";
 import { Button } from "@/components/button";
 import { onServerHost } from "@/components/machine-state";
 import type { McpServerInfo } from "@/lib/bindings";
@@ -84,8 +84,7 @@ export function breakableUrl(url: string) {
 
 /**
  * Coding agents in External AI connections: copy the command an agent needs, and test it. The
- * address, the connection settings and the token itself wait behind Show details; the token's background is in
- * Advanced (`AgentConnectionDetails`).
+ * address, the connection settings and the token itself wait behind Show details.
  */
 export function CodingAgentsCard() {
   const { locale, m } = useI18n();
@@ -223,23 +222,5 @@ export function CodingAgentsCard() {
         </>
       )}
     </section>
-  );
-}
-
-/** For Advanced: which token agents use, and the server instance a refused agent sees. */
-export function AgentConnectionDetails() {
-  const m = useMessages();
-  const t = m.settings.agentAccess;
-  const data = useMcpServerInfo().data;
-  if (!data) return null;
-  return (
-    <p className="text-muted-foreground">
-      {fill(t.tokenHelp, {
-        token: <code>web-token</code>,
-        instance: <code aria-label={t.instance}>{data.instance}</code>,
-        unauthorized: <code>401</code>,
-        serverInfo: <code>serverInfo</code>,
-      })}
-    </p>
   );
 }

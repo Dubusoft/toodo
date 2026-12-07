@@ -329,7 +329,6 @@ export const settings = {
     copiedToken: "Copied the MCP token for agents.",
     copiedClaude: "Copied the Claude Code command. Run it in a terminal on this server's machine.",
     copiedCodex: "Copied the Codex commands. Run them in a terminal on this server's machine, and keep the export line in your shell profile so Codex finds the token.",
-    tokenHelp: "The MCP token is for agents only; the web app signs in with the server's web token ({token}). Server instance {instance}, which agents see in {unauthorized} replies and {serverInfo}.",
     rejected: "Last rejected agent request {at}: {reason}{count}.",
     reasons: {
       no_header: "no Authorization header",
@@ -740,7 +739,6 @@ export const settings = {
   },
   advanced: {
     intro: "Details for whoever runs the Toodo server and Dori. Nothing here is needed for everyday use.",
-    agentConnection: "Coding agent connection",
     supervisor: "Dori status in full",
     doriConfig: "Dori config file",
     turnOnDori: "Turn on Dori",
