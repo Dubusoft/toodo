@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { AutopilotConfig, ToodoTask } from "./autopilot.ts";
+import { oracleCheck } from "./autopilot-oracle.ts";
 import { githubRepoFromRemote } from "./git-remote.ts";
 import { LANE_NOT_ADOPTED_NAME, LANE_REPORT_NAME } from "./lane-files.ts";
 import { LANE_MODES, type LaneMode } from "./registry.ts";
@@ -25,6 +26,8 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  *   (optional; absent, the lane runs on laneModel's fallback, the config's defaultModel).
  * - `machine:<label>` (optional): the machine the lane must run on (`local`: this host), placed as `dori launch
  *   --machine` places it; without it the task is placed like any launch with no repo flag.
+ * - `oracle:<required|none>` (optional): whether the task must state its oracle (autopilot-oracle.ts); without it the
+ *   task's description and content decide. An incomplete oracle is refused by judge and the executor, not here.
  * - `approved:<version>`: the lead reviewed the task at that contract version. It binds only while the version holds;
  *   once the task's content changes the approval is stale and the task goes back to review.
  *
@@ -32,7 +35,7 @@ import type { ToodoGuideline } from "./toodo-client.ts";
  * the reasons, for the lead.
  */
 
-export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine"] as const;
+export const CONTRACT_REF_KEYS = ["repo", "base", "branch", "mode", "model", "machine", "oracle"] as const;
 type ContractKey = (typeof CONTRACT_REF_KEYS)[number];
 const APPROVED_PREFIX = "approved:";
 /**
@@ -110,6 +113,8 @@ export type AutopilotContract = {
   readonly model?: string;
   /** The `machine:` ref: the machine the lane is pinned to. Absent: placed like a launch without --machine. */
   readonly machine?: string;
+  /** Why the task must follow its oracle (oracleCheck's reason); absent when the oracle does not apply. */
+  readonly oracle?: string;
   readonly guidelines: GuidelineSnapshot;
   /** The version a matching `approved:` ref names, or null when the task has none. */
   readonly approvedVersion: string | null;
@@ -229,6 +234,8 @@ export const planTask = (input: PlanInput): Plan => {
   const { mode, reason: modeReason } = modeRef ? { mode: modeRef, reason: `mode:${modeRef} ref` } : judgeMode(task);
   const model = pick("model", (v) => MODEL.test(v));
   const machine = pick("machine", (v) => LABEL_PATTERN.test(v));
+  pick("oracle", (v) => v === "required" || v === "none");
+  const oracle = oracleCheck(task);
 
   const approvals = task.refs.filter((r) => r.startsWith(APPROVED_PREFIX)).map((r) => r.slice(APPROVED_PREFIX.length).trim());
   const approvedVersion = approvals.includes(version) ? version : null;
@@ -241,6 +248,7 @@ export const planTask = (input: PlanInput): Plan => {
   const contract: AutopilotContract = {
     taskId: task.id, version, repo, base, branch: repo === null ? null : branch, done, mode, modeReason, ...(model === undefined ? {} : { model }),
     ...(machine === undefined ? {} : { machine }),
+    ...(oracle.applies ? { oracle: oracle.reason } : {}),
     guidelines: snapshotGuidelines(task.workspaceId, input.guidelines), approvedVersion,
   };
   return { kind: "ready", contract, brief: renderBrief(task, contract, input.tasks) };
@@ -290,6 +298,9 @@ export const renderBrief = (task: ToodoTask, contract: AutopilotContract, tasks:
       bullet(`PR 없이 끝나는 일(보고서·조사 등)을 다 했으면 PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_REPORT_NAME}에 완료 기준마다 결과와 근거(링크, 파일, 확인한 내용)를 쓰고 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 보고서로 닫히고 태스크는 기준 체크 후 완료(completed)된다. 이때 ${LANE_NOT_ADOPTED_NAME}는 쓰지 않는다.`),
       bullet(`조사 결과 수정할 것이 없거나 채택하지 않기로 했으면(not adopted) PR을 열지 않고 브랜치도 푸시하지 않는다. DORI_LANE_OUT/${LANE_NOT_ADOPTED_NAME}에 결론과 근거(확인한 내용, 파일, 링크)를 쓰고 done을 보고한다. 그 파일이 있고 ${contract.branch}에서 연 PR이 없으면 레인은 Done의 PR 대신 그 결론으로 닫히고 태스크는 not_adopted로 마무리된다(${LANE_REPORT_NAME}가 함께 있어도 not_adopted).`),
     );
+  }
+  if (contract.oracle) {
+    out.push(bullet(`기준 구현이 명세다: 설명의 기준 구현 칸에 적힌 구현과 그 구현이 실제로 읽는 입력 파일을 그대로 기준으로 삼는다. 대상 집합과 개수는 그 입력에서 정하고 가정으로 만들지 않는다. 적힌 대조 방법으로 출력을 비교하고 그 결과를 PR 또는 보고서에 근거로 남긴다. (${contract.oracle})`));
   }
   out.push(
     bullet(`Done = ${contract.done}`),

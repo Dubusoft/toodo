@@ -64,12 +64,19 @@ test("a marked task refused for its contract is told once per reason set; other 
   await h.at(AUTOPILOT_TICK_MS);
   await h.at(2 * AUTOPILOT_TICK_MS);
   expect(h.lines).toEqual([
-    "AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, or clear the mark",
+    "AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing: marked for autopilot but refused; add the owner's word as an owner:<ref> ref and the criteria, fill the task's \"## 기준 구현\" section (implementation, inputs, comparison) or add an oracle:none ref, or clear the mark",
   ]);
   h.set(report([refuse(12, "owner-ref-missing", "criteria-missing", "prerequisite-open")]));
   await h.at(3 * AUTOPILOT_TICK_MS);
   expect(h.lines.at(-1)).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 owner-ref-missing, criteria-missing: ");
   expect(h.lines).toHaveLength(2);
+});
+
+test("a marked task refused for an empty oracle slot is told as a missing contract", async () => {
+  const h = harness(report([{ taskId: 12, verdict: "REFUSE", reasons: ["oracle-missing"] }]));
+  await h.at(0);
+  expect(h.lines).toHaveLength(1);
+  expect(h.lines[0]).toStartWith("AUTOPILOT_CONTRACT_MISSING #12 oracle-missing: ");
 });
 
 test("no LAUNCH journals nothing, and a set that comes back after an empty tick is news again", async () => {

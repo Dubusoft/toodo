@@ -208,6 +208,13 @@ test("a repo-less task with a machine: ref is placed on that machine, not the de
   expect(asked.map((input) => input.machine)).toEqual(["home-server"]);
 });
 
+test("a task whose oracle slot is empty goes to review oracle-missing before reserving or starting", async () => {
+  const h = harness(task({ description: "Regenerate the monthly report." }));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["oracle-missing"] }]);
+  expect(store.list()).toEqual([]);
+  expect(h.calls.start).toBe(0);
+});
+
 test("base mismatch refuses before reserving or starting", async () => {
   const h = harness();
   expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["merge-base-mismatch"] }]);
