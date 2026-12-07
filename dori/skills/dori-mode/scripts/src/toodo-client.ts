@@ -93,6 +93,32 @@ const toTask = (raw: unknown): ToodoTask => {
   };
 };
 
+/** A task with its first start and its latest status move, as `get_task` shows them (`milestones.startedAt`, the last `timeline` entry). */
+export type ToodoTaskMoves = {
+  readonly task: ToodoTask;
+  /** Seconds; null when work never started. */
+  readonly startedAt: number | null;
+  /** null when the timeline is empty. */
+  readonly latest: { readonly status: ToodoTask["status"]; readonly reason: string | null } | null;
+};
+
+const toTaskMoves = (raw: unknown): ToodoTaskMoves => {
+  const task = toTask(raw);
+  const bad = (what: string): never => { throw new ToodoUnreadable(`toodo-server returned a task with ${what} (#${task.id})`); };
+  const record = raw as Record<string, unknown>;
+  const milestones = record.milestones ?? null;
+  const startedAt = isRecord(milestones) ? milestones.startedAt ?? null : null;
+  if (startedAt !== null && typeof startedAt !== "number") return bad("unreadable milestones.startedAt");
+  const timeline = record.timeline ?? [];
+  if (!Array.isArray(timeline) || !timeline.every((e) => isRecord(e) && typeof e.status === "string" && STATUSES.has(e.status)
+    && (e.reason === undefined || e.reason === null || typeof e.reason === "string"))) return bad("unreadable timeline");
+  const last = timeline.at(-1) as Record<string, unknown> | undefined;
+  return {
+    task, startedAt,
+    latest: last === undefined ? null : { status: last.status as ToodoTask["status"], reason: (last.reason as string | null | undefined) ?? null },
+  };
+};
+
 /** The tasks of a `list_tasks` reply; one that toTask cannot read is skipped and logged unless it is (or may be) marked for autopilot. */
 const toTasks = (reply: readonly unknown[], log: (line: string) => void): ToodoTask[] => {
   const out: ToodoTask[] = [];
@@ -212,6 +238,12 @@ export class ToodoClient {
   async task(id: number): Promise<ToodoTask | undefined> {
     const reply = await this.call("get_task", { id }, true);
     return reply === undefined ? undefined : toTask(reply);
+  }
+
+  /** One task with its start and latest status move (ToodoTaskMoves), or undefined when toodo-server has no such task. */
+  async taskMoves(id: number): Promise<ToodoTaskMoves | undefined> {
+    const reply = await this.call("get_task", { id }, true);
+    return reply === undefined ? undefined : toTaskMoves(reply);
   }
 
   /** The guidelines (rules and memories) of one workspace, for the autopilot contract's snapshot. */

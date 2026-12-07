@@ -42,6 +42,12 @@ export type AutopilotTickDeps = {
   readonly executorOn?: () => boolean;
   /** Hands LAUNCH ids to the executor (reconciling open sequences first); a throw is logged and the tick goes on. */
   readonly execute?: (ids: readonly number[]) => Promise<readonly { taskId: number; kind: string }[]>;
+  /**
+   * Resumes the tasks of running lanes that toodo-server paused for a prerequisite now done (lane-toodo.ts
+   * resumeWaitingLaneTasks). Called on every due pass, before judging and whatever a pause or the executor switch says;
+   * a throw is logged and the tick goes on.
+   */
+  readonly resumeLanes?: () => Promise<void>;
   readonly enqueue: (id: string, line: string) => void;
   readonly now: () => number;
   readonly log: (line: string) => void;
@@ -73,7 +79,7 @@ export class AutopilotTick {
   private lastKickAt = Number.NEGATIVE_INFINITY;
   private remembered: { ids: readonly number[]; slots: number | null; at: number } | undefined;
   /** The last error text logged per failing step, so a repeated error is logged once. */
-  private readonly errors = new Map<"local" | "execute" | "tick", string>();
+  private readonly errors = new Map<"local" | "execute" | "resume" | "tick", string>();
   private localKey: string | undefined;
 
   constructor(private readonly deps: AutopilotTickDeps) {}
@@ -85,7 +91,7 @@ export class AutopilotTick {
     this.lastKickAt = now;
   }
 
-  private warnOnce(step: "local" | "execute" | "tick", label: string, e: unknown): void {
+  private warnOnce(step: "local" | "execute" | "resume" | "tick", label: string, e: unknown): void {
     const why = e instanceof Error ? e.message : String(e);
     if (why !== this.errors.get(step)) this.deps.log(`${label} ${why}`);
     this.errors.set(step, why);
@@ -128,6 +134,14 @@ export class AutopilotTick {
     if (!this.due(now)) return;
     this.nextAt = now + this.deps.tickMs();
     this.firstKickAt = undefined;
+    if (this.deps.resumeLanes) {
+      try {
+        await this.deps.resumeLanes();
+        this.errors.delete("resume");
+      } catch (e) {
+        this.warnOnce("resume", "AUTOPILOT_RESUME_LANES_ERROR", e);
+      }
+    }
     let report: CandidatesReport;
     try {
       report = await this.deps.judge();
