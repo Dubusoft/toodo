@@ -96,9 +96,9 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
           <Button size="sm" variant="ghost" label={copy.edit} icon={<Pencil />} onClick={() => open("name")} />
         </p>
         {workspace.description !== null && (
-          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep">{workspace.description}</p>}>
+          <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-inherit">{workspace.description}</p>}>
             <div aria-label={copy.workspaceDescription} className="text-sm break-words-keep">
-              <Markdown source={workspace.description} />
+              <Markdown source={workspace.description} className="[&_p]:text-inherit" />
             </div>
           </Suspense>
         )}
@@ -141,11 +141,12 @@ export function WorkspaceDetails({ workspace }: { workspace: Workspace }) {
           <Button
             type="submit"
             size="sm"
+            className="max-md:min-h-11"
             variant="secondary"
             label={m.common.save}
             isDisabled={updateWorkspace.isPending || name.trim() === ""}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.app.discard} onClick={guard.request} />
+          <Button type="button" size="sm" className="max-md:min-h-11" variant="ghost" label={m.app.discard} onClick={guard.request} />
         </div>
       )}
       {updateWorkspace.isError && (
