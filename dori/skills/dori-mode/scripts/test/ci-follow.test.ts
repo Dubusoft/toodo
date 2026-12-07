@@ -2,7 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CI_FOLLOW_STUCK_POLLS, CiFollowUp, type CiIo, type CiReview, ciMessageId, laneDown, launchMergeLane, mergeLaneKey, rebaseMessageId } from "../src/ci-follow.ts";
+import {
+  CI_FOLLOW_STUCK_POLLS, CiFollowUp, type CiIo, type CiReview, ciMessageId, laneDown, launchMergeLane, MERGEABILITY_PAUSE_MS, MERGEABILITY_READS, mergeLaneKey, rebaseMessageId,
+} from "../src/ci-follow.ts";
 import { loadConfig } from "../src/config.ts";
 import type { FlowDeps } from "../src/done-flow.ts";
 import { eventClass } from "../src/event-policy.ts";
@@ -530,6 +532,59 @@ test("a conflicting lane PR gets one merge lane through an operation; when none 
   expect(launches).toEqual(["merge-app-7", "merge-app-8"]);
   expect(events.filter(([, l]) => l.startsWith("CI_CONFLICT"))).toHaveLength(1);
   expect(lines("CI_CONFLICT")).toEqual([expect.stringContaining("CI_CONFLICT acme/app#8 lane=lane-eight head=abcdef1 conflicts with dev and no merge lane could start: HOLD load 160 >= 150")]);
+});
+
+/**
+ * Two claimed green PRs (#7 of demo-lane, #8 of lane-eight); merging #7 makes GitHub read #8's mergeability UNKNOWN for
+ * `unknownReads` views. Returns the merged numbers in order, the pauses taken and how often #8 was viewed.
+ */
+const mergeTwo = async (unknownReads: number) => {
+  const eight: Lane = { ...claimedLane, key: "lane-eight", pane: "w:p8", done: "merged acme/app#8", claim: { ...claimedLane.claim!, pulls: [{ repo: "acme/app", number: 8, sha: SHA }] } };
+  await deps.registry.update(eight.key, () => eight);
+  const views: Record<string, Record<string, unknown>> = { 7: greenView(), 8: greenView() };
+  const merges: string[] = [];
+  const pauses: number[] = [];
+  let pending = 0;
+  let eightViews = 0;
+  const base = deps.run;
+  deps = {
+    ...deps,
+    run: async (argv, opts) => {
+      const n = argv[3] ?? "";
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "view") {
+        if (n === "8") eightViews++;
+        if (n === "8" && pending > 0) {
+          pending--;
+          return { code: 0, out: JSON.stringify(greenView({ mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" })), err: "" };
+        }
+        return { code: 0, out: JSON.stringify(views[n]), err: "" };
+      }
+      if (argv[0] === "gh" && argv[1] === "pr" && argv[2] === "merge") {
+        merges.push(n);
+        views[n] = { ...views[n], state: "MERGED", mergeCommit: { oid: `m${n}` } };
+        if (n === "7") pending = unknownReads;
+        return { code: 0, out: "", err: "" };
+      }
+      return base(argv, opts);
+    },
+  };
+  const ci = follow({ pause: async (ms) => { pauses.push(ms); } });
+  await ci.tick([pull({ checks: "green" }), pull({ number: 8, url: "https://github.com/acme/app/pull/8", checks: "green" })], emit);
+  return { merges, pauses, eightViews };
+};
+
+test("a merge does not leave the next claimed green PR to the next poll while GitHub recomputes its mergeability", async () => {
+  const { merges, pauses } = await mergeTwo(2);
+  expect(merges).toEqual(["7", "8"]);
+  expect(pauses).toEqual([MERGEABILITY_PAUSE_MS, MERGEABILITY_PAUSE_MS]);
+  expect(lines("CI_MERGED").map((l) => l.split(" ")[1])).toEqual(["acme/app#7", "acme/app#8"]);
+});
+
+test("mergeability GitHub never computes is read MERGEABILITY_READS times, then the PR waits for the next poll", async () => {
+  const { merges, pauses, eightViews } = await mergeTwo(99);
+  expect(merges).toEqual(["7"]);
+  expect(eightViews).toBe(MERGEABILITY_READS);
+  expect(pauses).toHaveLength(MERGEABILITY_READS - 1);
 });
 
 test("a brief's issue: line binds the lane to a GitHub issue; a malformed one refuses the launch", () => {
