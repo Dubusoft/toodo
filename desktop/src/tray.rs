@@ -4,22 +4,26 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
+use crate::shell_texts::{self, ShellTexts};
 use crate::{show_main_window, updater};
 
 const OPEN: &str = "open";
 const UPDATE: &str = "update";
 const QUIT: &str = "quit";
 
-/// The label of the update item while no check has found an update to install.
-pub const CHECK_FOR_UPDATES: &str = "Check for updates";
+/// The tray menu's items, managed so the texts and the updater can relabel them.
+pub struct TrayItems {
+    open: MenuItem<Wry>,
+    update: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
 
-/// The tray menu's update item, managed so the updater can relabel it.
-pub struct UpdateMenuItem(pub MenuItem<Wry>);
-
+/// Builds the tray with the texts in use; they must be loaded already.
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, OPEN, "Open Toodo", true, None::<&str>)?;
-    let update = MenuItem::with_id(app, UPDATE, CHECK_FOR_UPDATES, true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
+    let texts = shell_texts::current(app);
+    let open = MenuItem::with_id(app, OPEN, &texts.open, true, None::<&str>)?;
+    let update = MenuItem::with_id(app, UPDATE, &texts.check_for_updates, true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, QUIT, &texts.quit, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &update, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id("main")
@@ -47,16 +51,31 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    app.manage(UpdateMenuItem(update));
+    app.manage(TrayItems { open, update, quit });
     log::info!("tray ready");
     Ok(())
 }
 
 /// Relabels the tray's update item; a failure only leaves the old label.
 pub fn set_update_label(app: &AppHandle, label: &str) {
-    if let Some(item) = app.try_state::<UpdateMenuItem>()
-        && let Err(err) = item.0.set_text(label)
+    if let Some(items) = app.try_state::<TrayItems>()
+        && let Err(err) = items.update.set_text(label)
     {
         log::warn!("could not relabel the tray update item: {err}");
+    }
+}
+
+/// Relabels the tray's Open and Quit items; a failure only leaves the old label.
+pub fn set_texts(app: &AppHandle, texts: &ShellTexts) {
+    let Some(items) = app.try_state::<TrayItems>() else {
+        return;
+    };
+    for (name, item, label) in [
+        ("open", &items.open, &texts.open),
+        ("quit", &items.quit, &texts.quit),
+    ] {
+        if let Err(err) = item.set_text(label) {
+            log::warn!("could not relabel the tray {name} item: {err}");
+        }
     }
 }

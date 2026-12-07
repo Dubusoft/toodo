@@ -35,6 +35,14 @@ export const app: Partial<Messages["app"]> = {
     signOut: "로그아웃",
     signOutTitle: "이 브라우저에서 로그아웃할까요?",
   },
+  desktopShell: {
+    open: "Toodo 열기",
+    checkForUpdates: "업데이트 확인",
+    quit: "종료",
+    installUpdate: "업데이트 {version} 설치",
+    downloadUpdate: "업데이트 {version} 다운로드",
+    updateAvailable: "Toodo {version}을(를) 사용할 수 있습니다",
+  },
   exit: {
     title: "Toodo를 종료할까요?",
     body: "이 기기에서 Toodo를 닫습니다. 태스크는 서버에 그대로 남습니다.",

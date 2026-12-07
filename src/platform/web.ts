@@ -58,6 +58,8 @@ export function createWebPlatform(): Platform {
     },
     // Scanning in a browser needs a camera view of its own; the web app offers none yet.
     scanQr: async () => null,
+    // Only the desktop shell has a tray and update notifications of its own.
+    setShellTexts: async () => {},
     server: null,
   };
 }

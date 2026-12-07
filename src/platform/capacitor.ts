@@ -207,6 +207,8 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     pushPermission,
     openUrl: (url) => plugin("Browser").open({ url }),
     scanQr,
+    // Only the desktop shell has a tray and update notifications of its own.
+    setShellTexts: async () => {},
     server: null,
   };
 }

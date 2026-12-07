@@ -26,6 +26,8 @@ export const TAURI_SHELL_COMMANDS = [
   "server_uninstall",
   /** `()` -> `()`: keeps the systemd user service running after logout. */
   "server_enable_linger",
+  /** `{ texts }` -> `()`: the tray menu and update notification texts in the UI language (`open`, `checkForUpdates`, `quit`, `installUpdate`, `downloadUpdate`, `updateAvailable`; `{version}` is replaced by the shell). */
+  "shell_set_texts",
 ] as const;
 
 /** The plugin command `openUrl` uses: the shell must enable `tauri-plugin-opener`. */
@@ -110,6 +112,7 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
     },
     openUrl: (url) => invoke(TAURI_OPEN_URL_COMMAND, { url }),
     scanQr: async () => null,
+    setShellTexts: (texts) => invoke("shell_set_texts", { texts }),
     server: {
       install: () => invoke("server_install"),
       status: () => invoke<DesktopServerStatus>("server_status"),

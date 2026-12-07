@@ -78,6 +78,16 @@ export interface DesktopServer {
   enableLinger(): Promise<void>;
 }
 
+/** The texts the desktop shell shows itself; the shell replaces `{version}` in a template with the version. */
+export interface ShellTexts {
+  readonly open: string;
+  readonly checkForUpdates: string;
+  readonly quit: string;
+  readonly installUpdate: string;
+  readonly downloadUpdate: string;
+  readonly updateAvailable: string;
+}
+
 export interface Platform {
   readonly kind: PlatformKind;
   /** Calls `cb` when the app comes back to the foreground (page shown, window focused, app resumed). */
@@ -120,6 +130,8 @@ export interface Platform {
   openUrl(url: string): Promise<void>;
   /** Scans a QR code with the camera; null when cancelled or unsupported. */
   scanQr(): Promise<string | null>;
+  /** Gives the desktop shell its tray and update-notification texts in the UI language; other runtimes ignore it. */
+  setShellTexts(texts: ShellTexts): Promise<void>;
   /** The local server the desktop shell manages; null outside Tauri. */
   readonly server: DesktopServer | null;
 }

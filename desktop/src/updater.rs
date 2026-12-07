@@ -13,6 +13,7 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::shell_texts::{self, ShellTexts};
 use crate::tray;
 
 /// How long a running app waits between its scheduled checks.
@@ -40,6 +41,31 @@ enum Trigger {
 /// rejects the update, so these installs download the new package from the release page.
 fn installed_from_package() -> bool {
     matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm))
+}
+
+/// The update item's label for a found update: install it, or download it on a package install.
+fn update_label(texts: &ShellTexts, version: &str) -> String {
+    let template = if installed_from_package() {
+        &texts.download_update
+    } else {
+        &texts.install_update
+    };
+    shell_texts::fill(template, version)
+}
+
+/// Relabels the tray's update item for `texts`: the pending update's label, or the check one.
+pub fn relabel_update_item(app: &AppHandle, texts: &ShellTexts) {
+    let label = match app
+        .state::<UpdaterState>()
+        .pending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        Some(update) => update_label(texts, &update.version),
+        None => texts.check_for_updates.clone(),
+    };
+    tray::set_update_label(app, &label);
 }
 
 fn release_page(version: &str) -> String {
@@ -108,7 +134,7 @@ async fn update(
     let update = match pending {
         // A scheduled check already found it: install without checking again.
         Some(update) => {
-            tray::set_update_label(app, tray::CHECK_FOR_UPDATES);
+            tray::set_update_label(app, &shell_texts::current(app).check_for_updates);
             update
         }
         None => {
@@ -129,8 +155,10 @@ async fn update(
 
     let by_package = installed_from_package();
     if trigger == Trigger::Scheduled {
-        let action = if by_package { "Download" } else { "Install" };
-        tray::set_update_label(app, &format!("{action} update {}", update.version));
+        tray::set_update_label(
+            app,
+            &update_label(&shell_texts::current(app), &update.version),
+        );
         *state.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(update);
         return Ok(());
     }
@@ -165,7 +193,10 @@ fn notify(app: &AppHandle, version: &str) {
     let shown = app
         .notification()
         .builder()
-        .title(format!("Toodo {version} is available"))
+        .title(shell_texts::fill(
+            &shell_texts::current(app).update_available,
+            version,
+        ))
         .show();
     if let Err(err) = shown {
         log::warn!("updater: could not show the notification: {err}");

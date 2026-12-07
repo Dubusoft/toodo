@@ -34,6 +34,15 @@ export const app = {
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
   },
+  // The desktop shell shows these in its tray menu and update notification; it replaces "{version}".
+  desktopShell: {
+    open: "Open Toodo",
+    checkForUpdates: "Check for updates",
+    quit: "Quit",
+    installUpdate: "Install update {version}",
+    downloadUpdate: "Download update {version}",
+    updateAvailable: "Toodo {version} is available",
+  },
   exit: {
     title: "Exit Toodo?",
     body: "Toodo closes on this device. Your tasks stay on the server.",
