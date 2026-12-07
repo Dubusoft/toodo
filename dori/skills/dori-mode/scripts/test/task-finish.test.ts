@@ -261,6 +261,7 @@ test("the task stays completed when its Toodo follow-up cannot be posted", async
   const { lines, calls } = await closeMerged(lane, task, { refuseFollowUp: true });
   expect(lines[0]).toBe(`LANE_CLOSED demo-lane closed seen-claim toodo=append-failed ${PR}`);
   expect(lines[1]).toStartWith(`TOODO_TASK_COMPLETED demo-lane #951 ${PR} merge=${SHA}; report not appended: the follow-up did not reach Toodo task #951's thread`);
+  expect(lines[1]).toEndWith("append it with dori reported demo-lane --append TEXT");
   expect(task.status).toBe("done");
   expect(chatReplies(calls)).toEqual([{ thread_id: 7, body: "[follow-up]\n머지 acme/app#1 (abc1234) · Toodo #951 완료", handles: [] }]);
 });

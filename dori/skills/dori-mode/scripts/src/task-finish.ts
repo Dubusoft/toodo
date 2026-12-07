@@ -99,8 +99,8 @@ export const mergeFactLine = (merges: readonly LaneMerge[], task: number | undef
 
 const appendedText = (appended: AppendOutcome): string => appended.appended ? `appended (${appended.message})` : `not appended: ${appended.why}`;
 
-/** The lead's fallback for a fact line the supervisor could not append: an append that never redirects. */
-const appendYourself = (lane: Lane): string => `dori reported ${lane.key} --append TEXT --no-redirect`;
+/** The lead's fallback for a fact line the supervisor could not append: `dori reported --append` posts it into the lane's Toodo task thread. */
+const appendYourself = (lane: Lane): string => `dori reported ${lane.key} --append TEXT`;
 
 /**
  * Appends the merge fact line with no Toodo part (a lane with no task, or one whose task the supervisor did not complete)
