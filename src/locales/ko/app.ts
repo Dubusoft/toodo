@@ -320,7 +320,7 @@ export const app: Partial<Messages["app"]> = {
     laneStatus: {
       working: "작업 중",
       paused: "일시정지",
-      "done-claimed": "확인 대기",
+      "done-claimed": "완료 주장",
       "verified-done": "확인됨",
       "not-done": "미완료",
       closed: "닫힘",
@@ -328,7 +328,7 @@ export const app: Partial<Messages["app"]> = {
     laneStatusHint: {
       working: "레인이 작업을 진행하고 있습니다.",
       paused: "레인이 일시정지되어 다시 시작할 때까지 진행하지 않습니다.",
-      "done-claimed": "레인이 완료를 보고했고 결과 확인이 필요합니다.",
+      "done-claimed": "레인이 완료를 주장했습니다. 수퍼바이저가 CI 확인과 머지로 자동 검증합니다.",
       "verified-done": "레인의 결과를 확인했고 완료로 판정되었습니다.",
       "not-done": "확인 결과 작업이 아직 끝나지 않았습니다.",
       closed: "레인이 닫혔습니다.",
