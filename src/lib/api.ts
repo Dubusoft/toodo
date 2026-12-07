@@ -1315,8 +1315,8 @@ export type Task = {
 	 */
 	wait: TaskWait | null,
 	/**
-	 *  Whether the task is marked for autopilot: an executor may take it up on its own
-	 *  once it is ready.
+	 *  Whether the task is marked for autopilot (agent auto-start): an agent starts it
+	 *  automatically once it is ready.
 	 */
 	autopilot: boolean,
 	/**  Since when the task is marked for autopilot; `None` when it is not. */

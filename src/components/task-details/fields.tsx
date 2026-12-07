@@ -20,6 +20,7 @@ import { formatEstimate } from "@/lib/plan";
 import { type TaskContext, DueDate, DetailField, LinkedTask, TaskLabels, useServerDown } from "@/components/task-common";
 import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
+import { useDoriConnected } from "@/components/dori-config-panel";
 
 /** What a status change with a reason did, e.g. `Started` or `Paused`. */
 function eventLabel(event: TaskEvent, m: Messages): string {
@@ -259,12 +260,14 @@ export function RelatedTasks({
 }
 
 /**
- * Turns the autopilot mark of a task on or off in one click, as `update_task` does: marking
- * records since when, clearing drops it. The other fields are sent unchanged.
+ * Turns agent auto-start of a task on or off in one click, as `update_task` does: marking
+ * records since when, clearing drops it. The other fields are sent unchanged. Shown only while
+ * Dori is connected, since no agent starts the task otherwise.
  */
 export function AutopilotToggle({ task }: { task: Task }) {
   const m = useMessages();
   const updateTask = useUpdateTask();
+  const doriConnected = useDoriConnected();
   const toggle = () =>
     updateTask.mutate({
       status: null,
@@ -277,6 +280,7 @@ export function AutopilotToggle({ task }: { task: Task }) {
       autopilot: !task.autopilot,
       criteria: null,
     });
+  if (doriConnected !== true) return null;
   return (
     <>
       <Button

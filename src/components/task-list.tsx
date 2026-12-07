@@ -37,6 +37,7 @@ import {
   type TaskContext,
 } from "@/components/task-common";
 import { TaskRow } from "@/components/task-row";
+import { useDoriConnected } from "@/components/dori-config-panel";
 import { TaskWithLane } from "@/components/lane-view";
 import { WorkspaceDetails } from "@/components/workspace-settings";
 import { Guidelines } from "@/components/workspace-guidelines";
@@ -171,6 +172,10 @@ export function TaskList({
   const [timelineWorkspace, setTimelineWorkspace] = useState<WorkspaceId | null>(null);
   // The filter the user set; every view opens with none.
   const [taskFilter, setTaskFilter] = useState<TaskFilter>(emptyTaskFilter);
+  // Agent auto-start means nothing without Dori, so its chip is hidden then and a filter set
+  // before Dori went away narrows nothing.
+  const doriConnected = useDoriConnected() === true;
+  const activeFilter = doriConnected ? taskFilter : { ...taskFilter, autopilot: false };
   // While no status is chosen the timeline leaves finished tasks out until Show finished is on.
   const [showFinished, setShowFinished] = useState(false);
   // A task a link shows or a number search names loads even when it is older than the loaded pages.
@@ -202,7 +207,7 @@ export function TaskList({
     taskFilter.query.trim() !== "",
     taskFilter.statuses.length > 0,
     taskFilter.type !== null,
-    taskFilter.autopilot,
+    activeFilter.autopilot,
     showTimeline && showFinished,
   ].filter(Boolean).length;
   const clearFilters = () => {
@@ -216,7 +221,7 @@ export function TaskList({
   const numbered =
     numberedCandidate !== undefined &&
     !(hidesFinished && finished(numberedCandidate)) &&
-    matchesFilter(numberedCandidate, { ...taskFilter, query: "" }, context.byId)
+    matchesFilter(numberedCandidate, { ...activeFilter, query: "" }, context.byId)
       ? numberedCandidate
       : undefined;
   const filtered = tasks?.filter(
@@ -224,7 +229,7 @@ export function TaskList({
       task !== numbered &&
       (!narrowable || filter === null || task.workspaceId === filter) &&
       !(hidesFinished && finished(task)) &&
-      matchesFilter(task, taskFilter, context.byId),
+      matchesFilter(task, activeFilter, context.byId),
   );
   const detailsOpen = detailId !== null && context.byId.has(detailId);
   const timelineTasks = numbered === undefined ? (filtered ?? []) : [numbered, ...(filtered ?? [])];
@@ -235,7 +240,7 @@ export function TaskList({
     ? taskFilter.statuses.length === 0
       ? !hidesFinished
       : taskFilter.statuses.some((status) => status === "done" || status === "not_adopted")
-    : (doneShown ?? isFilterActive(taskFilter));
+    : (doneShown ?? isFilterActive(activeFilter));
   useOlderTasksWhileShown(finishedShown);
   const loadOlder =
     finishedShown && allTasks.hasNextPage
@@ -255,7 +260,7 @@ export function TaskList({
       return;
     }
     const now: ShownFilters = { workspace: timelineWorkspace, filter: taskFilter, finished: showFinished };
-    const nextFilter = matchesFilter(shownTaskData, taskFilter, context.byId) ? taskFilter : emptyTaskFilter;
+    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId) ? taskFilter : emptyTaskFilter;
     const next: ShownFilters = {
       workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
       filter: nextFilter,
@@ -312,7 +317,7 @@ export function TaskList({
   // tasks alone come in the order of what finishing them frees, counted over every workspace,
   // since a task waiting on one may be in another. Done tasks are folded away until asked for,
   // or while a search or filter is narrowing the list.
-  const doneListed = doneShown ?? isFilterActive(taskFilter);
+  const doneListed = doneShown ?? isFilterActive(activeFilter);
   const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
   const ordered = readyOnly
     ? unblocksOrder(filtered ?? [], allTasks.data ?? [])
@@ -432,6 +437,7 @@ export function TaskList({
               <TaskFilterBar
                 filter={taskFilter}
                 onChange={setTaskFilter}
+                autopilot={doriConnected}
                 finished={showTimeline ? { shown: showFinished, onChange: setShowFinished } : undefined}
                 onClear={!narrow && activeFilters > 0 ? clearFilters : undefined}
               />
@@ -645,11 +651,14 @@ const primaryStatuses: readonly (typeof shownStatuses)[number][] = ["ready", "in
 function TaskFilterBar({
   filter,
   onChange,
+  autopilot,
   finished,
   onClear,
 }: {
   filter: TaskFilter;
   onChange: (filter: TaskFilter) => void;
+  /** Whether the agent auto-start chip is offered, which it is only while Dori is connected. */
+  autopilot: boolean;
   finished?: { shown: boolean; onChange: (shown: boolean) => void };
   onClear?: () => void;
 }) {
@@ -721,17 +730,19 @@ function TaskFilterBar({
         options={[{ value: "all", label: m.tasks.allTypes }, ...taskTypeOptions(m)]}
         onChange={(value) => onChange({ ...filter, type: value === "all" ? null : (value as TaskType) })}
       />
-      <ToggleButton
-        size="sm"
-        label={m.tasks.autopilot}
-        tooltip={m.tasks.autopilotFilter}
-        icon={<Bot aria-hidden />}
-        className={filterChipStyle("info", filter.autopilot)}
-        isPressed={filter.autopilot}
-        onPressedChange={(autopilot) => onChange({ ...filter, autopilot })}
-      >
-        {m.tasks.autopilot}
-      </ToggleButton>
+      {autopilot && (
+        <ToggleButton
+          size="sm"
+          label={m.tasks.autopilot}
+          tooltip={m.tasks.autopilotFilter}
+          icon={<Bot aria-hidden />}
+          className={filterChipStyle("info", filter.autopilot)}
+          isPressed={filter.autopilot}
+          onPressedChange={(autopilot) => onChange({ ...filter, autopilot })}
+        >
+          {m.tasks.autopilot}
+        </ToggleButton>
+      )}
       {finished && (
         <ToggleButton
           size="sm"

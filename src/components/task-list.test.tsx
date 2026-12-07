@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
 import { apiRequest } from "@/web/session";
+import { useDoriConnected } from "@/components/dori-config-panel";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -24,6 +25,11 @@ vi.mock("@/lib/bindings", () => ({
 vi.mock("@/web/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/web/session")>()),
   apiRequest: vi.fn(),
+}));
+
+vi.mock("@/components/dori-config-panel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/dori-config-panel")>()),
+  useDoriConnected: vi.fn(),
 }));
 
 const mocked = vi.mocked(commands);
@@ -169,6 +175,7 @@ describe("TaskList of a workspace", () => {
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
     mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+    vi.mocked(useDoriConnected).mockReturnValue(false);
   });
 
   it("shows a message of the app instead of the error of a reply it could not read", async () => {
@@ -451,6 +458,31 @@ describe("TaskList of a workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
     expect(olderPages()).toBe(1);
     measured.mockRestore();
+  });
+
+  it("marks agent auto-start on the row, filters by it and offers it for a new task while Dori is connected", async () => {
+    vi.mocked(useDoriConnected).mockReturnValue(true);
+    renderTasks(app, [task(3, app, "Write outline", { autopilot: true, autopilotAt: 1_794_441_600 }), task(4, app, "Draft summary")]);
+
+    expect(await screen.findByRole("note", { name: "#3 is set for agent auto-start" })).toHaveTextContent("Agent auto-start");
+    fireEvent.click(screen.getByRole("button", { name: "Agent auto-start" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Draft summary" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Write outline" })).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "New task" });
+    fireEvent.focusIn(within(form).getByLabelText("Task title"));
+    expect(within(form).getByRole("checkbox", { name: "Agent auto-start" })).not.toBeChecked();
+  });
+
+  it("leaves out agent auto-start while Dori is not connected", async () => {
+    renderTasks(app, [task(3, app, "Write outline", { autopilot: true, autopilotAt: 1_794_441_600 })]);
+
+    await screen.findByRole("button", { name: "Write outline" });
+    expect(screen.queryByRole("note", { name: "#3 is set for agent auto-start" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agent auto-start" })).toBeNull();
+    const form = screen.getByRole("form", { name: "New task" });
+    fireEvent.focusIn(within(form).getByLabelText("Task title"));
+    expect(within(form).getByLabelText("Estimate")).toBeInTheDocument();
+    expect(within(form).queryByRole("checkbox", { name: "Agent auto-start" })).toBeNull();
   });
 });
 

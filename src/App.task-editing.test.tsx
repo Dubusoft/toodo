@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   chooseAction,
   chooseOption,
@@ -17,6 +17,11 @@ import {
   taskList,
   toodo,
 } from "@/test/app";
+
+// Dori is connected, so the agent auto-start controls show.
+vi.mock("@/web/dori-config", () => ({
+  fetchDoriConfig: vi.fn(() => Promise.resolve({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] })),
+}));
 
 describe("App: creating and editing tasks", () => {
   setUpApp();
@@ -39,7 +44,7 @@ describe("App: creating and editing tasks", () => {
     chooseOption(screen.getByRole("combobox", { name: "Estimate unit" }), "weeks");
     fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2026-11-01" } });
     fireEvent.change(screen.getByLabelText("Labels"), { target: { value: " q4, docs ,, q4" } });
-    fireEvent.click(screen.getByLabelText("Autopilot"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Agent auto-start" }));
     fireEvent.click(screen.getByRole("button", { name: "Add task" }));
 
     expect(await screen.findByText("Write docs")).toBeInTheDocument();
@@ -227,7 +232,7 @@ describe("App: creating and editing tasks", () => {
     });
   });
 
-  it("turns autopilot on and off from the details sheet", async () => {
+  it("turns agent auto-start on and off from the details sheet", async () => {
     const original = task(1, 1, "Add sign-in", { dueDate: "2026-12-01" });
     const marked = { ...original, autopilot: true, autopilotAt: 1_794_441_600 };
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
@@ -236,7 +241,7 @@ describe("App: creating and editing tasks", () => {
     await renderWorkspace();
 
     const sheet = await openDetails("Add sign-in");
-    const toggle = await within(sheet).findByRole("button", { name: "Autopilot of #1" });
+    const toggle = await within(sheet).findByRole("button", { name: "Agent auto-start of #1" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [marked] });
     fireEvent.click(toggle);
