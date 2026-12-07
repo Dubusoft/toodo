@@ -65,7 +65,7 @@ describe("App: task status and completion", () => {
 
     // In the sidebar's workspace list, and in the main view for a phone, whose sidebar is a closed drawer.
     expect(await within(screen.getByRole("main")).findByRole("alert")).toHaveTextContent("database is locked");
-    expect(within(screen.getByRole("region", { name: "Machines" })).getByRole("alert")).toHaveTextContent("database is locked");
+    expect(within(screen.getByRole("region", { name: "Workspaces" })).getByRole("alert")).toHaveTextContent("database is locked");
   });
 
   it("starts a task in a lane whose agent waits for the owner, then shows it in progress", async () => {

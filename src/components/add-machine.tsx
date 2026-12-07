@@ -164,7 +164,7 @@ function AddMachine({ onConnected }: { onConnected: () => void }) {
 }
 
 /**
- * The navigation's Add machine: Add a computer in a dialog of its own, opened on its one-line commands, which closes by
+ * Settings > Machines' Add machine: Add a computer in a dialog of its own, opened on its one-line commands, which closes by
  * itself once the new computer connects.
  */
 export function AddMachineDialog({ onClose }: { onClose: () => void }) {
