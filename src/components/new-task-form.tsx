@@ -1,5 +1,5 @@
 import { useMessages } from "@/lib/i18n";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -9,6 +9,8 @@ import { CollapsibleForm } from "@/components/collapsible-form";
 import { MarkdownEditor } from "@/components/markdown-editor";
 import type { TaskType, Workspace } from "@/lib/bindings";
 import { useCreateTask } from "@/lib/queries";
+import { errorMessage } from "@/lib/error-messages";
+import { useNarrow } from "@/lib/narrow";
 import { parseLabels } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 import { taskTypeOptions } from "@/components/task-common";
@@ -51,19 +53,31 @@ export function NewTaskForm({
   const createTask = useCreateTask();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [titleMissing, setTitleMissing] = useState(false);
+  const titleInput = useRef<HTMLInputElement>(null);
+  const narrow = useNarrow();
+  const sheet = expanded && narrow;
   const { taskType, title, description } = draft;
   const estimate = planEstimate(draft);
   const criteriaInvalid = draft.criteria.some((criterion) => targetProblem(criterion) !== null);
   // An invalid field stays in view, so a disabled Add button never hides its reason.
   const moreShown = moreOpen || estimate === undefined || criteriaInvalid;
   const setTaskType = (value: TaskType) => onChange({ ...draft, taskType: value });
-  const setTitle = (value: string) => onChange({ ...draft, title: value });
+  const setTitle = (value: string) => {
+    if (value.trim() !== "") setTitleMissing(false);
+    onChange({ ...draft, title: value });
+  };
   const setDescription = (value: string) => onChange({ ...draft, description: value });
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // The title is required; TextInput marks it so but does not set the native attribute.
-    if (title === "" || estimate === undefined || criteriaInvalid) return;
+    if (title.trim() === "") {
+      setTitleMissing(true);
+      titleInput.current?.focus();
+      return;
+    }
+    if (estimate === undefined || criteriaInvalid) return;
     createTask.mutate(
       {
         workspaceId: workspace.id,
@@ -95,6 +109,17 @@ export function NewTaskForm({
     );
   }
 
+  const submitButton = (
+    <Button
+      type="submit"
+      variant="primary"
+      label={createTask.isPending ? m.tasks.adding : m.tasks.addTask}
+      icon={<Plus />}
+      className={cn(expanded && !sheet && "max-md:ml-auto")}
+      isDisabled={createTask.isPending || estimate === undefined || criteriaInvalid}
+    />
+  );
+
   return (
     <CollapsibleForm label={m.tasks.newTask} expanded={expanded} onExpandedChange={setExpanded} onSubmit={submit}>
       {/* Open on a phone, the title takes a line of its own so a long one stays readable. */}
@@ -106,15 +131,10 @@ export function NewTaskForm({
           placeholder={expanded ? m.tasks.taskTitle : m.tasks.newTask}
           value={title}
           onChange={setTitle}
+          ref={titleInput}
+          status={titleMissing ? { type: "error", message: m.tasks.titleRequired } : undefined}
         />
-        <Button
-          type="submit"
-          variant="primary"
-          label={m.tasks.addTask}
-          icon={<Plus />}
-          className={cn(expanded && "max-md:ml-auto")}
-          isDisabled={createTask.isPending || estimate === undefined || criteriaInvalid}
-        />
+        {!sheet && submitButton}
       </div>
       {expanded && (
         <>
@@ -141,6 +161,7 @@ export function NewTaskForm({
             <div id="new-task-more" className="flex flex-col gap-2">
               <Selector
                 label={m.tasks.taskType}
+                size="sm"
                 width={176}
                 options={taskTypeOptions(m)}
                 value={taskType}
@@ -172,8 +193,14 @@ export function NewTaskForm({
       )}
       {createTask.isError && (
         <p role="alert" className="text-xs text-destructive">
-          {createTask.error.message}
+          {errorMessage(createTask.error, m)}
         </p>
+      )}
+      {/* On a phone sheet the bar keeps the button in reach while the fields scroll; -mb cancels the form's and the sheet's bottom padding so it reaches the bottom edge. */}
+      {sheet && (
+        <div className="sticky bottom-0 z-10 -mx-3 -mb-[calc(0.75rem+env(safe-area-inset-bottom))] flex justify-end border-t bg-card px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {submitButton}
+        </div>
       )}
     </CollapsibleForm>
   );
