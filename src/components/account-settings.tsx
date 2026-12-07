@@ -10,9 +10,10 @@ import { useRemoteAccess } from "@/web/remote-access";
 import { leaveServer } from "@/web/server";
 
 /**
- * Settings > Account, in the app built for the relay: the toodo.dev account this app signs in with and one entry that
- * opens its page on toodo.dev. Behind a collapsed Advanced disclosure sit the account's one server with the way to
- * disconnect it to switch to another, and the way to delete the account, which the app stores require in the app. Both
+ * Settings > Account, in the app built for the relay: one line naming the toodo.dev account this app signs in with and
+ * one entry that opens its page on toodo.dev. Behind a collapsed Advanced disclosure sit the account's one server with
+ * the way to disconnect it to switch to another (its confirmation says how the server and the Dori runners relate), and
+ * the way to delete the account, which the app stores require in the app. Both
  * happen on toodo.dev, in a browser, since only an account session there may make them. Opening toodo.dev for the
  * disconnect leaves this app as it is; once the owner says it is done, a button takes the app back to its first
  * screen, which says how to connect the next server.
@@ -35,10 +36,7 @@ export function AccountSettings() {
   const pending = disconnectServer.isPending || deleteAccount.isPending;
   return (
     <section aria-label={m.settings.sections.account} className="break-words-keep flex flex-col gap-5 text-sm">
-      <div className="flex flex-col gap-1">
-        <p className="text-muted-foreground">{t.intro}</p>
-        {handle !== null && <p className="font-medium">{t.signedInAs(handle)}</p>}
-      </div>
+      <p className="text-muted-foreground">{handle === null ? t.intro : t.signedInAs(handle)}</p>
       <div className="flex flex-col items-start gap-2">
         <Button variant="primary" label={t.manageAccount} onClick={() => manageAccount.mutate()} />
         {manageAccount.error && <p className="text-destructive">{manageAccount.error.message}</p>}
@@ -48,7 +46,6 @@ export function AccountSettings() {
         <div className="flex flex-col gap-5 pt-3">
           <section aria-label={t.serverTitle} className="flex flex-col items-start gap-2">
             <Heading level={4} accessibilityLevel={3} weight="semibold">{t.serverTitle}</Heading>
-            <p className="text-muted-foreground">{t.serverIntro}</p>
             <Button variant="secondary" label={t.disconnectServer} onClick={() => setConfirming("disconnect")} />
             {disconnectServer.isSuccess && (
               <div role="status" className="flex flex-col items-start gap-2">
