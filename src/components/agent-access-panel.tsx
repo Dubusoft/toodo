@@ -176,7 +176,7 @@ export function CodingAgentsCard() {
             </p>
           )}
           <details>
-            <summary className="cursor-pointer text-muted-foreground">{m.settings.connections.details}</summary>
+            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.connections.details}</summary>
             <div className="flex flex-col gap-2 pt-2">
               {onServer ? (
                 <code
