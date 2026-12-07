@@ -57,10 +57,10 @@ export const app: Partial<Messages["app"]> = {
   },
   palette: {
     title: "명령 팔레트",
-    noMatches: "일치하는 작업이나 태스크가 없습니다.",
-    search: "작업 및 태스크 검색",
-    placeholder: "태스크로 이동하거나 작업 실행...",
-    actions: "작업",
+    noMatches: "일치하는 명령이나 태스크가 없습니다.",
+    search: "명령 및 태스크 검색",
+    placeholder: "태스크로 이동하거나 명령 실행...",
+    actions: "명령",
     tasks: "태스크",
     timeline: "모든 워크스페이스의 타임라인 보기",
     list: "모든 워크스페이스의 태스크 목록 보기",
@@ -83,7 +83,7 @@ export const app: Partial<Messages["app"]> = {
   shortcuts: {
     title: "키보드 단축키",
     typingHint: "입력란에 입력하는 동안에는 글자 단축키가 작동하지 않습니다.",
-    palette: "명령 팔레트 열기: 태스크로 이동하거나 작업 실행",
+    palette: "명령 팔레트 열기: 태스크로 이동하거나 명령 실행",
     selectTask: "목록이나 타임라인에서 다음 또는 이전 태스크 선택",
     openTask: "선택한 태스크의 상세 정보 열기",
     closeOverlay: "상세 정보, 명령 팔레트 또는 대화상자 닫기",
