@@ -31,9 +31,12 @@
 # config (gh aliases can run a shell), each made on the host when missing (an empty directory there is harmless) and
 # bound read-only right after the top-level binds; the read-write binds after it (caches,
 # grants, the cwd, worktrees, repos' .git) sit outside that list and stay writable, and each writable
-# .git's hooks are bound read-only again. What no lane may read is hidden after every read-write bind, so neither the
-# cwd nor a grant can re-expose it: the root's runner and state dirs and ~/.ssh, each an empty read-only tmpfs with only the lane's own runner entries, ssh known_hosts and
-# config, state/review-inputs and the ssh agent socket bound back; herdr-core's (hc) runtime and state dirs and any other
+# .git's hooks are bound read-only again. A lane reads everything the host user can but secrets: what no lane may read
+# is hidden after every read-write bind, so neither the cwd nor a grant can re-expose it: the root's runner and state
+# dirs and ~/.ssh, each an empty read-only tmpfs with what is not secret bound back (in the runner dir every entry that
+# exists at start but RUNNER_CREDENTIALS: its keys, relay key, sockets but the lane's, state, outbox, bodies and the
+# lanes' tokens but the lane's own; in ~/.ssh known_hosts, config, *.pub and the ssh agent socket; in state
+# review-inputs); herdr-core's (hc) runtime and state dirs and any other
 # hc control socket (HC_SOCKET, the hc config's socket), as hc runs commands on the host for whoever reaches it; the credential stores below (the
 # root's env, secrets, server data and backups, and gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch
 # (dori secret env)), each hidden file an empty read-only file, and every other host path listed one per line in
@@ -58,10 +61,11 @@ CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .confi
 # END CREDENTIALS
 
 # The Toodo root T as the runner resolves it (and R, its runner dir), what no lane reads in it (ROOT_CREDENTIALS, hidden
-# like CREDENTIALS) and the directories holding the move's compatibility links, which no lane gets writable.
-# BEGIN ROOT (rendered from ROOT_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)
+# like CREDENTIALS) and in R (RUNNER_CREDENTIALS, left out of R's tmpfs) and the directories holding the move's compatibility links, which no lane gets writable.
+# BEGIN ROOT (rendered from ROOT_DENY, RUNNER_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)
 T=${TOODO_HOME:-${DORI_HOME:-}}; [ -n "$T" ] || { [ -e "$HOME/.toodo/.layout" ] && T=$HOME/.toodo; }; [ -n "$T" ] || { if [ -d "$HOME/.dori" ]; then T=$HOME/.dori; else T=$HOME/.toodo; fi; }; R="$T/runner"
-ROOT_CREDENTIALS="env secrets state lane-sandbox-hide gateway-locks data backup"
+ROOT_CREDENTIALS="env secrets state data backup"
+RUNNER_CREDENTIALS="keys relay secrets browser sock bodies state.sqlite* outbox.sqlite* briefs/*.token"
 LINK_PARENTS=("/data" "$HOME/work")
 # END ROOT
 
@@ -173,6 +177,23 @@ opts+=(
   --perms 0755 --dir "$(dirname "$H")"
   --ro-bind "$H" "$H"
 )
+# The other entries of each directory on the way down to $HOME (other users' homes among them), read-only as the host's
+# permissions allow: the sandbox owns only those directories themselves.
+d=$top
+rest=${H#"$top"}
+shopt -s nullglob dotglob
+while [ -n "$rest" ]; do
+  next=${rest#/}
+  next=${next%%/*}
+  for e in "$d"/*; do
+    [ "$e" = "$d/$next" ] && continue
+    # -try: an entry removed since the listing (or one the host refuses) is skipped instead of failing the start.
+    if [ -L "$e" ]; then opts+=(--symlink "$(readlink "$e")" "$e"); else opts+=(--ro-bind-try "$e" "$e"); fi
+  done
+  d=$d/$next
+  rest=${rest#/"$next"}
+done
+shopt -u nullglob dotglob
 if [ -n "$OLD" ]; then opts+=(--ro-bind "$OLD" "$OLD"); fi
 if [ "$review" = 0 ]; then
 # Each existing top-level entry of $HOME read-write, except the host-run files, ~/.ssh and ~/.dori (hidden or read-only
@@ -377,20 +398,42 @@ keep_agent() {
   [ "$review" = 0 ] || return 0
   case "${SSH_AUTH_SOCK:-}" in "$1"/*) keep --ro-bind-try "$SSH_AUTH_SOCK" ;; esac
 }
-# The runner dir: only this lane's entries. The control and cli sockets (sock/control, sock/cli), the runner's keys and
-# state, and other lanes' briefs and tokens are not a lane's to read. The lane socket's own directory is bound, not the
-# socket file: a restarted runner unlinks the socket and binds a new one at the same path, which a bind of the old file
-# would never show (the lane would dial the dead inode). A worker runner host's dori (the lane's `dori report`) lives in bin.
-opts+=(--tmpfs "$R" --dir "$R/sock")
+# runner_secret REL: whether REL (relative to the runner dir) is one of RUNNER_CREDENTIALS, globs matched.
+runner_secret() {
+  local p
+  set -f
+  for p in $RUNNER_CREDENTIALS; do
+    # shellcheck disable=SC2254 # p is a glob on purpose
+    case "$1" in $p) set +f && return 0 ;; esac
+  done
+  set +f
+  return 1
+}
+# The runner dir: every entry that exists at start (each brief entry one by one) read-only, but what RUNNER_CREDENTIALS
+# names: the control and cli sockets (sock/control, sock/cli), the runner's keys, relay key, state, outbox and bodies,
+# and the lanes' tokens. One the runner makes later stays hidden in the tmpfs, so a token issued to a lane started
+# after this one never shows. The lane socket's own directory is bound, not the socket file: a restarted runner unlinks
+# the socket and binds a new one at the same path, which a bind of the old file would never show (the lane would dial
+# the dead inode). A worker runner host's dori (the lane's `dori report`) lives in bin.
+opts+=(--tmpfs "$R" --dir "$R/sock" --dir "$R/briefs")
+shopt -s nullglob dotglob
+for e in "$R"/*; do
+  n=${e##*/}
+  case "$n" in sock | briefs) continue ;; esac
+  runner_secret "$n" || keep --ro-bind-try "$e"
+done
+for e in "$R"/briefs/*; do
+  n=${e##*/}
+  case "$n" in "$key.files" | "$key.out") continue ;; esac
+  runner_secret "briefs/$n" || keep --ro-bind-try "$e"
+done
+shopt -u nullglob dotglob
 keep --ro-bind-try "$R/sock/lane.d"
-keep --ro-bind-try "$R/bin"
-keep --ro-bind-try "$R/briefs/$key.md"
 keep --ro-bind "$R/briefs/$key.files"
 if [ -n "${DORI_LANE_TOKEN_FILE:-}" ]; then keep --ro-bind-try "$DORI_LANE_TOKEN_FILE"; fi
-# Mount points for the read-write binds below (bwrap cannot mkdir one once the tmpfs is read-only), among them a
-# cwd-less lane's <root>/runner/lanes/<key>.
-opts+=(--dir "$R/briefs/$key.out" --dir "$R/lanes/$key")
-if [ "$runner_cwd" = 1 ]; then opts+=(--dir "$C"); fi
+# Mount points for the read-write binds below (bwrap cannot mkdir one once the tmpfs is read-only); a cwd-less lane's
+# <root>/runner/lanes/<key> is in the lanes dir bound above.
+opts+=(--dir "$R/briefs/$key.out")
 opts+=(--remount-ro "$R")
 keep --bind "$R/briefs/$key.out"
 if [ "$runner_cwd" = 1 ]; then
@@ -402,6 +445,9 @@ if [ -d "$H/.ssh" ]; then
   opts+=(--tmpfs "$H/.ssh")
   keep --ro-bind-try "$H/.ssh/known_hosts"
   keep --ro-bind-try "$H/.ssh/config"
+  for f in "$H"/.ssh/*.pub; do
+    if [ -f "$f" ]; then keep --ro-bind-try "$f"; fi
+  done
   keep_agent "$H/.ssh"
   opts+=(--remount-ro "$H/.ssh")
   trees+=("$(readlink -f "$H/.ssh")")

@@ -9,7 +9,7 @@
 # runner set it; the lead never runs behind this wrapper): without it the command is refused (exit 2), never run
 # unsandboxed. Host paths come from the environment, colon-separated:
 #   LANE_SANDBOX_RW      extra writable directories (e.g. your worktree root, a scratch dir; the runner's grants)
-#   LANE_SANDBOX_RO      extra readable directories (the runner's grants); the root's runner dir, ~/.ssh, credential
+#   LANE_SANDBOX_RO      extra readable directories (the runner's grants); the runner dir's secrets, ~/.ssh, credential
 #                        and hide-list refusals come after them
 #   LANE_SANDBOX_NO_CWD  directories too broad to make writable as the cwd (e.g. the parents of the worktree root)
 #   DORI_LANE_TOKEN_FILE the lane's own token file, readable
@@ -28,11 +28,12 @@
 # TMPDIR, ~/.omo, ~/.cache, the lane's brief out dir, package caches, Xcode's per-user dirs, /tmp,
 # Claude Code's lock dir, the user's login keychain file (and its atomic-write temp copies) and the terminal and null
 # devices, and the root's work dirs; the hooks of those git dirs stay refused, and so does a cwd's git dir that is the
-# root's or holds it. The root is readable but for targeted refusals that come after every grant: its runner dir (but the runner's lane socket and bin and the lane's own brief, files, out dir, token and
-# lanes/<key>, re-opened after it) and the credential stores in CREDENTIALS, MAC_CREDENTIALS and ROOT_CREDENTIALS below
-# (the root's env, secrets, state, lane-sandbox-hide, gateway-locks, server data and backups; cloud, kube, gpg, docker,
-# git and registry logins, keyrings, browser profiles and cookie stores, shell history), refused for reads and writes
-# alike; of the root's state only review-inputs is readable again. ~/.ssh is refused but for config, known_hosts and *.pub. ~/.config is readable but
+# root's or holds it. Reads are refused only for secrets, by targeted refusals that come after every grant: what
+# RUNNER_CREDENTIALS names in the runner dir (its keys, relay key, sockets, state, outbox and bodies, and every lane's
+# token; the lane socket's dir and the lane's own token are re-opened after it) and the credential stores in
+# CREDENTIALS, MAC_CREDENTIALS and ROOT_CREDENTIALS below (the root's env, secrets, state, server data and backups;
+# cloud, kube, gpg, docker, git and registry logins, keyrings, browser profiles and cookie stores, shell history),
+# the last three refused for reads and writes alike; of the root's state only review-inputs is readable again. ~/.ssh is refused but for config, known_hosts and *.pub. ~/.config is readable but
 # for its credential stores, gh's hosts.yml login among them: a lane gets GH_TOKEN only through its environment at launch (dori secret env), and
 # gh runs with GH_CONFIG_DIR in the lane's TMPDIR, holding a copy of ~/.config/gh/config.yml. /bin/ps and /usr/bin/log
 # refuse to run sandboxed and run outside the profile. A unix socket connect is not a file read to
@@ -71,10 +72,12 @@ CREDENTIALS=".secrets .aws .azure .oci .kube .config/gcloud .config/doctl .confi
   .local/share/TelegramDesktop .config/Code/User/globalStorage .vscode .vscode-server .*_history .lesshst"
 # END CREDENTIALS
 # The Toodo root T as the runner resolves it (and R, its runner dir), what no lane reads in it (ROOT_CREDENTIALS,
-# refused like CREDENTIALS) and the directories holding the move's compatibility links, which no lane gets writable.
-# BEGIN ROOT (rendered from ROOT_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)
+# refused like CREDENTIALS) and in R (RUNNER_CREDENTIALS, refused for reads; R is not writable anyway) and the
+# directories holding the move's compatibility links, which no lane gets writable.
+# BEGIN ROOT (rendered from ROOT_DENY, RUNNER_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)
 T=${TOODO_HOME:-${DORI_HOME:-}}; [ -n "$T" ] || { [ -e "$HOME/.toodo/.layout" ] && T=$HOME/.toodo; }; [ -n "$T" ] || { if [ -d "$HOME/.dori" ]; then T=$HOME/.dori; else T=$HOME/.toodo; fi; }; R="$T/runner"
-ROOT_CREDENTIALS="env secrets state lane-sandbox-hide gateway-locks data backup"
+ROOT_CREDENTIALS="env secrets state data backup"
+RUNNER_CREDENTIALS="keys relay secrets browser sock bodies state.sqlite* outbox.sqlite* briefs/*.token"
 LINK_PARENTS=("/data" "$HOME/work")
 # END ROOT
 # The macOS browser cookie and login stores, refused like CREDENTIALS. Their paths hold spaces, which the
@@ -233,13 +236,14 @@ build_profile() {
   PARAMS=()
   # param NAME PATH: adds -D NAME=<real path of PATH>.
   # The paths --explain lists, each as resolved for its parameter (LAST is the last one param resolved).
-  XW=() XR=() XO=() XHOOKS=() XCRED=() XHIDE=() XRUN=() XREPOS=
+  XW=() XR=() XO=() XRCRED=() XHOOKS=() XCRED=() XHIDE=() XRUN=() XREPOS=
   param() { LAST=$(canon "$2"); PARAMS+=(-D "$1=$LAST"); }
   param_raw() { PARAMS+=(-D "$1=$2"); }
   w() { param "W$n" "$1"; XW+=("$LAST"); w_rules="$w_rules (subpath (param \"W$n\"))"; n=$((n + 1)); }
   r() { param "R$n" "$1"; XR+=("$LAST"); r_rules="$r_rules (subpath (param \"R$n\"))"; n=$((n + 1)); }
   # o PATH: one of the lane's own entries under the runner dir, readable again after the runner refusal.
   o() { param "O$n" "$1"; XO+=("$LAST"); o_rules="$o_rules (subpath (param \"O$n\"))"; n=$((n + 1)); }
+  local rc_rules=""
 
   param HOME_DIR "$H"
   XHOME=$LAST
@@ -330,25 +334,26 @@ build_profile() {
     fi
   fi
 
+  # The runner dir's secrets (RUNNER_CREDENTIALS), refused for reads; then the lane socket's dir and the lane's own token
+  # re-opened. The rest of the runner dir (other lanes' briefs and dirs, logs, bin) is readable; a lane started without
+  # --cwd works in <root>/runner/lanes/<key>, writable as the cwd above.
+  set -f
+  for p in $RUNNER_CREDENTIALS; do
+    deny_target "CRED$n" "$R/$p"
+    XRCRED+=("$SHOWN")
+    rc_rules="$rc_rules $TARGET"
+    n=$((n + 1))
+  done
+  set +f
   o "$R/sock/lane.d"
-  o "$R/bin"
-  o "$R/briefs/$key.md"
   if [ -n "${DORI_LANE_TOKEN_FILE:-}" ]; then o "$DORI_LANE_TOKEN_FILE"; fi
-  o "$R/briefs/$key.files"
-  o "$R/briefs/$key.out"
   w "$R/briefs/$key.out"
-  # A lane started without --cwd works in <root>/runner/lanes/<key>: readable here, writable as the cwd above.
-  if [ -n "$key" ]; then o "$R/lanes/$key"; fi
   split_paths "${LANE_SANDBOX_RO:-}"
   for p in ${SPLIT[@]+"${SPLIT[@]}"}; do
     if [ -n "$p" ]; then r "$p"; fi
   done
 
   param DORI "$T"
-  param DORI_RUNNER "$R"
-  param DORI_BRIEFS "$R/briefs"
-  XDORI_RUNNER=$R
-  param DORI_LANES "$R/lanes"
   param SSH "$H/.ssh"
   XSSH=$LAST
   param_raw SSH_PUB "^$(re_escape "$XSSH")/[^/]+[.]pub\$"
@@ -442,12 +447,9 @@ build_profile() {
   # Later rules win over earlier ones in SBPL. Writes: the $HOME and Homebrew grant, then the HOST_RUN refusals, then
   # the specific write grants (which re-open the lane's out dir, a cwd-less lane's cwd and the login
   # keychain under them), then the credential and git hooks refusals over every grant. Reads: every read refusal comes
-  # after the read grants (LANE_SANDBOX_RO): a grant never re-opens the runner dir, ~/.ssh or a credential store. Only
-  # the lane's own runner entries are re-opened after the runner refusal, and the root's state/review-inputs after the
-  # credential refusal.
-  # realpath() of a directory opens it, and omo resolves every parent of its cwd: a cwd-less lane's parents are
-  # <root>/runner/lanes, <root>/runner and the root (readable as a whole). The two under the runner get file-read-data
-  # on the directory itself (the names of its entries), never on anything under it: the other lanes' files stay refused.
+  # after the read grants (LANE_SANDBOX_RO): a grant never re-opens a runner secret, ~/.ssh or a credential store. Only
+  # the lane socket's dir and the lane's own token are re-opened after the runner refusal, and the root's
+  # state/review-inputs after the credential refusal.
   # /bin/ps is setuid root, and a sandboxed process cannot exec a setuid binary; /usr/bin/log refuses to run sandboxed
   # ("Cannot run while sandboxed"). These two alone run outside the profile; they write nothing.
   PROFILE="(version 1)
@@ -464,10 +466,8 @@ $g_rules
 $d_rules
 (allow file-read*$r_rules)
 (allow process-exec (literal \"/bin/ps\") (literal \"/usr/bin/log\") (with no-sandbox))
-(deny file-read* (subpath (param \"DORI_RUNNER\")))
+(deny file-read*$rc_rules)
 (allow file-read*$o_rules)
-(allow file-read-metadata (literal (param \"DORI_RUNNER\")) (literal (param \"DORI_BRIEFS\")) (literal (param \"DORI_LANES\")))
-(allow file-read-data (literal (param \"DORI_RUNNER\")) (literal (param \"DORI_LANES\")))
 (deny file-read* (subpath (param \"SSH\")))
 (allow file-read-metadata (literal (param \"SSH\")))
 (allow file-read* (literal (param \"SSH_CONFIG\")) (literal (param \"SSH_KNOWN_HOSTS\")) (regex (param \"SSH_PUB\")))
@@ -501,16 +501,10 @@ explain_profile() {
     echo "ro $XREPOS/*/.git/hooks"
   fi
   for p in ${XHOOKS[@]+"${XHOOKS[@]}"}; do echo "ro $p"; done
-  # The runner refusal is a read refusal: the lane's own entries the profile also makes writable (its out dir, a
-  # cwd-less lane's cwd) are rw again.
-  echo "hide $XDORI_RUNNER"
-  for p in ${XO[@]+"${XO[@]}"}; do
-    m=ro
-    for q in ${XW[@]+"${XW[@]}"}; do
-      if [ "$q" = "$p" ]; then m=rw; fi
-    done
-    echo "$m $p"
-  done
+  # The runner refusals are read refusals of what the runner dir holds that is secret; the lane socket's dir and the
+  # lane's own token are readable again.
+  for p in "${XRCRED[@]}"; do echo "hide $p"; done
+  for p in ${XO[@]+"${XO[@]}"}; do echo "ro $p"; done
   echo "hide $XSSH"
   echo "ro $XSSH/config"
   echo "ro $XSSH/known_hosts"

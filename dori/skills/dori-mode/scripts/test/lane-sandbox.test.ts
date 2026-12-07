@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { SENSITIVE } from "../src/doctor.ts";
-import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, refreshLaneSandbox } from "../src/lane-sandbox-install.ts";
+import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, refreshLaneSandbox, ROOT_DENY, RUNNER_DENY } from "../src/lane-sandbox-install.ts";
 
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
@@ -50,13 +50,13 @@ test("the real BrowserSkill home is bound read-only, including an explicit BSK_H
   expect(lastReadWrite(customArgv, customBskHome)).toBe(-1);
 });
 
-test("a sandboxed lane gets its own token file, the runner's lane socket, its brief and the runner's bin (read-only), its own lanes/<key> mount point, and nothing else of the runner dir or the env file", async () => {
+test("a sandboxed lane reads the runner dir read-only, its own token and the lane socket included, but not the runner's keys, state, outbox, other sockets or any other lane's token, nor the env file", async () => {
   const home = join(tempDir(), "home");
   const runner = join(home, ".dori", "runner");
-  mkdirSync(join(runner, "briefs"), { recursive: true });
-  mkdirSync(join(runner, "sock"), { recursive: true });
+  for (const d of ["briefs", "sock", "bin", "keys", "relay", "bodies", "logs", "lanes/lane-b"]) mkdirSync(join(runner, d), { recursive: true });
   const own = join(runner, "briefs", "lane-a.2.token");
-  for (const f of [own, join(runner, "briefs", "lane-b.1.token"), join(runner, "briefs", "lane-a.md"), join(runner, "briefs", "lane-b.md"), join(home, ".dori", "env")]) writeFileSync(f, "x");
+  for (const f of [own, join(runner, "briefs", "lane-b.1.token"), join(runner, "briefs", "lane-a.md"), join(runner, "briefs", "lane-b.md"), join(home, ".dori", "env"),
+    join(runner, "keys", "runner.key"), join(runner, "state.sqlite"), join(runner, "state.sqlite-wal"), join(runner, "outbox.sqlite"), join(runner, "runner.log"), join(runner, "runner.json")]) writeFileSync(f, "x");
 
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: own });
 
@@ -67,7 +67,16 @@ test("a sandboxed lane gets its own token file, the runner's lane socket, its br
   expect(tokenBind).toBeLessThan(runnerRo);
   expect(argv.findIndex((a, i) => a === "--tmpfs" && argv[i + 1] === runner)).toBeGreaterThan(-1);
   const runnerPaths = [...new Set(argv.filter((a) => a.startsWith(runner)))].sort();
-  expect(runnerPaths).toEqual([runner, join(runner, "bin"), join(runner, "briefs", "lane-a.2.token"), join(runner, "briefs", "lane-a.files"), join(runner, "briefs", "lane-a.md"), join(runner, "briefs", "lane-a.out"), join(runner, "lanes", "lane-a"), join(runner, "sock"), join(runner, "sock", "lane.d")]);
+  expect(runnerPaths).toEqual([
+    runner, join(runner, "bin"), join(runner, "briefs"), join(runner, "briefs", "lane-a.2.token"), join(runner, "briefs", "lane-a.files"), join(runner, "briefs", "lane-a.md"),
+    join(runner, "briefs", "lane-a.out"), join(runner, "briefs", "lane-b.md"), join(runner, "lanes"), join(runner, "logs"), join(runner, "runner.json"), join(runner, "runner.log"),
+    join(runner, "sock"), join(runner, "sock", "lane.d"),
+  ].sort());
+  // What is not a secret is bound back read-only, before the tmpfs turns read-only.
+  for (const p of [join(runner, "briefs", "lane-b.md"), join(runner, "lanes"), join(runner, "logs")]) {
+    expect({ p, at: argv.flatMap((a, i) => (argv[i + 1] === p && argv[i + 2] === p ? [a] : [])) }).toEqual({ p, at: ["--ro-bind-try"] });
+    expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === p)).toBeLessThan(runnerRo);
+  }
   // sock itself is only a mount point (--dir); the lane socket's directory is the one thing bound into it. A directory,
   // not the socket file: a restarted runner's new socket at the same path shows through a directory bind only.
   expect(argv.flatMap((a, i) => (argv[i + 1] === join(runner, "sock") ? [a] : []))).toEqual(["--dir"]);
@@ -176,14 +185,17 @@ test("~/.config is no longer a hidden tree: it is bound read-write, an ssh agent
 test("no ssh private key is bound, even when the ssh agent holds no identities", async () => {
   const home = join(tempDir(), "home");
   mkdirSync(join(home, ".ssh"), { recursive: true });
-  for (const f of ["id_rsa", "id_ed25519", "known_hosts"]) writeFileSync(join(home, ".ssh", f), "x");
+  for (const f of ["id_rsa", "id_ed25519", "id_ed25519.pub", "known_hosts"]) writeFileSync(join(home, ".ssh", f), "x");
   const bin = join(home, "fake-bin");
   mkdirSync(bin, { recursive: true });
   writeFileSync(join(bin, "ssh-add"), "#!/bin/sh\necho 'The agent has no identities.'\nexit 1\n");
   chmodSync(join(bin, "ssh-add"), 0o755);
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" });
-  expect(argv.filter((a) => a.startsWith(join(home, ".ssh", "id_")))).toEqual([]);
+  expect(argv.filter((a) => a.startsWith(join(home, ".ssh", "id_")) && !a.endsWith(".pub"))).toEqual([]);
   expect(argv).toContain(join(home, ".ssh", "known_hosts"));
+  // A public key is not a secret: bound back read-only.
+  const pub = join(home, ".ssh", "id_ed25519.pub");
+  expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === pub && argv[i + 2] === pub)).toBeGreaterThan(-1);
 });
 
 test("each existing path in ~/.dori/lane-sandbox-hide is covered after every bind, a cwd or LANE_SANDBOX_RW under it included", async () => {
@@ -264,8 +276,10 @@ test("a cwd-less lane's cwd under the runner dir is bound read-write into that d
   const argv = await sandboxArgv(home, { DORI_LANE_KEY: "lane-a" }, cwd);
 
   const runnerRo = argv.findIndex((a, i) => a === "--remount-ro" && argv[i + 1] === join(home, ".dori", "runner"));
-  expect(argv.flatMap((a, i) => (argv[i + 1] === cwd && (argv[i + 2] === cwd || a === "--dir") ? [a] : []))).toEqual(["--dir", "--dir", "--bind"]);
-  expect(argv.findLastIndex((a, i) => a === "--dir" && argv[i + 1] === cwd)).toBeLessThan(runnerRo);
+  // The cwd is in the lanes dir bound back read-only into the runner dir's tmpfs, so it needs no mount point of its own.
+  const lanes = join(home, ".dori", "runner", "lanes");
+  expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === lanes && argv[i + 2] === lanes)).toBeLessThan(runnerRo);
+  expect(argv.flatMap((a, i) => (argv[i + 1] === cwd && (argv[i + 2] === cwd || a === "--dir") ? [a] : []))).toEqual(["--bind"]);
   expect(argv.findIndex((a, i) => a === "--bind" && argv[i + 1] === cwd)).toBeGreaterThan(runnerRo);
 });
 
@@ -327,6 +341,9 @@ test("the top-level directory holding $HOME is the sandbox's own, not a read-onl
 
   // A host bind shows root as the overflow uid inside the user namespace, and omo refuses that trust ancestor.
   expect(argv.filter((a, i) => a.startsWith("--") && argv[i + 1] === top)).toEqual([]);
+  // The other entries on the way down to $HOME stay readable: this test file sits beside the home.
+  const sibling = join(import.meta.dir, "lane-sandbox.test.ts");
+  expect(argv.findIndex((a, i) => a === "--ro-bind-try" && argv[i + 1] === sibling && argv[i + 2] === sibling)).toBeGreaterThan(-1);
 });
 
 test("LANE_SANDBOX_VERIFY binds nothing: a lane's only output path is DORI_LANE_OUT", async () => {
@@ -563,7 +580,8 @@ test("macOS: a lane may write under $HOME but not what the host runs, and cannot
   expect(write(join(runner, "briefs/lane-a.files/input.bin"))).toBe(false);
   expect(read(join(runner, "briefs/lane-a.out/report.md"))).toBe(true);
   expect(write(join(runner, "briefs/lane-a.out/report.md"))).toBe(true);
-  expect(read(join(runner, "briefs/lane-b.files/input.bin"))).toBe(false);
+  expect(read(join(runner, "briefs/lane-b.files/input.bin"))).toBe(true);
+  expect(write(join(runner, "briefs/lane-b.files/input.bin"))).toBe(false);
   expect(write(join(runner, "briefs/lane-b.out/report.md"))).toBe(false);
   for (const ok of [join(wt, "src", "a.ts"), join(wt, ".git", "index"), join(lt, "x"), join(home, ".omo", "x"), join(home, ".cache", "x"), join(home, ".dori", "heavy", "x"), join(home, ".npm", "x"), "/tmp/x", "/dev/null", join(home, "probe"), join(home, "Documents", "x"), join(home, "work", "x"), "/opt/homebrew/x"]) {
     expect({ ok, write: write(ok) }).toEqual({ ok, write: true });
@@ -571,23 +589,23 @@ test("macOS: a lane may write under $HOME but not what the host runs, and cannot
   for (const no of [join(home, ".dori", "config.json"), join(home, ".dori", "env"), join(home, ".dori", "state", "x"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".dori", "src", "x"), join(runner, "bin", "dori"), join(home, ".zshrc"), join(home, ".ssh", "authorized_keys"), join(home, "Library", "LaunchAgents", "x.plist"), join(home, "Library", "Keychains", "x"), join(home, ".local", "bin", "x"), join(home, ".bun", "bin", "x"), join(home, ".cargo", "bin", "x"), join(home, ".gitconfig"), join(home, ".config", "git", "config"), join(home, ".config", "gh", "config.yml"), join(wt, ".git", "hooks", "pre-commit"), "/etc/hosts"]) {
     expect({ no, write: write(no) }).toEqual({ no, write: false });
   }
-  for (const ok of [token, join(runner, "briefs", "lane-a.md"), join(runner, "bin", "dori"), join(runner, "sock", "lane.d", "lane"), join(home, ".dori", "config.json"), join(home, ".dori", "src", "cli.ts"), join(home, ".dori", "research", "ap-1-1", "report.md"), join(home, ".dori", "lead", "notes.md"), join(home, ".dori", "heavy", "x"), join(home, ".ssh", "id_ed25519.pub"), join(home, ".ssh", "known_hosts"), join(home, ".ssh", "config"), join(home, ".config", "herdr-core", "config.toml"), join(home, ".dori", "state", "review-inputs", "x"), "/etc/hosts", join(wt, "README.md")]) {
+  for (const ok of [token, join(runner, "briefs", "lane-a.md"), join(runner, "briefs", "lane-b.md"), join(runner, "runner.json"), join(runner, "runner.log"), join(runner, "logs", "cleanup.json"), join(runner, "lanes", "lane-b", "x"), join(home, ".dori", "lane-sandbox-hide"), join(home, ".dori", "gateway-locks", "x"), join(runner, "bin", "dori"), join(runner, "sock", "lane.d", "lane"), join(home, ".dori", "config.json"), join(home, ".dori", "src", "cli.ts"), join(home, ".dori", "research", "ap-1-1", "report.md"), join(home, ".dori", "lead", "notes.md"), join(home, ".dori", "heavy", "x"), join(home, ".ssh", "id_ed25519.pub"), join(home, ".ssh", "known_hosts"), join(home, ".ssh", "config"), join(home, ".config", "herdr-core", "config.toml"), join(home, ".dori", "state", "review-inputs", "x"), "/etc/hosts", join(wt, "README.md")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
-  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "env", "x"), join(home, ".dori", "secrets", "NPM_TOKEN.cred"), join(home, ".dori", "lane-sandbox-hide"), join(home, ".dori", "gateway-locks", "x"), join(home, ".dori", "state", "runners.sqlite"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".ssh", "id_ed25519"), join(home, ".ssh", "id_rsa"), join(home, ".ssh", "github_deploy"), join(home, ".ssh", "keys", "work.pem"), join(home, ".ssh", "config.d", "x"), join(home, ".ssh", "x.pub", "y"), join(runner, "briefs", "lane-b.1.token"), join(runner, "briefs", "lane-b.md"), join(runner, "keys", "runner.key"), join(runner, "state.sqlite"), join(runner, "runner.json")]) {
+  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "env", "x"), join(home, ".dori", "secrets", "NPM_TOKEN.cred"), join(home, ".dori", "state", "runners.sqlite"), join(home, ".dori", "state", "runner-keys", "supervisor.key"), join(home, ".ssh", "id_ed25519"), join(home, ".ssh", "id_rsa"), join(home, ".ssh", "github_deploy"), join(home, ".ssh", "keys", "work.pem"), join(home, ".ssh", "config.d", "x"), join(home, ".ssh", "x.pub", "y"), join(runner, "briefs", "lane-b.1.token"), join(runner, "briefs", "lane-a.token"), join(runner, "keys", "runner.key"), join(runner, "relay", "key"), join(runner, "secrets", "x"), join(runner, "browser", "Cookies"), join(runner, "sock", "control"), join(runner, "bodies", "1.body"), join(runner, "state.sqlite"), join(runner, "state.sqlite-wal"), join(runner, "outbox.sqlite"), join(runner, "outbox.sqlite-shm")]) {
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
 }, 30_000);
 
-test("macOS: a read grant never re-opens ~/.dori/runner, ~/.ssh or a credential store: their refusals come after every grant", async () => {
+test("macOS: a read grant never re-opens a runner secret, ~/.ssh or a credential store: their refusals come after every grant", async () => {
   const { home, runner, wt, token } = macHome();
-  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RO: [join(home, ".dori"), join(home, ".ssh"), join(home, ".aws"), join(home, ".config")].join(":") });
+  const sb = await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", DORI_LANE_TOKEN_FILE: token, LANE_SANDBOX_RO: [join(home, ".dori"), join(runner, "keys"), join(home, ".ssh"), join(home, ".aws"), join(home, ".config")].join(":") });
   const read = (p: string) => allows(sb, "file-read-data", p);
 
   for (const ok of [join(home, ".dori", "research", "x"), token, join(home, ".ssh", "known_hosts"), join(home, ".config", "gh", "config.yml"), join(home, ".config", "herdr-core", "config.toml")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
-  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "secrets", "x"), join(home, ".dori", "state", "x"), join(home, ".dori", "lane-sandbox-hide"), join(home, ".dori", "gateway-locks", "x"), join(runner, "briefs", "lane-b.1.token"), join(runner, "keys", "runner.key"), join(home, ".ssh", "id_ed25519"), join(home, ".aws", "credentials"), join(home, ".config", "cloudflare", "x")]) {
+  for (const no of [join(home, ".dori", "env"), join(home, ".dori", "secrets", "x"), join(home, ".dori", "state", "x"), join(runner, "briefs", "lane-b.1.token"), join(runner, "keys", "runner.key"), join(runner, "state.sqlite"), join(home, ".ssh", "id_ed25519"), join(home, ".aws", "credentials"), join(home, ".config", "cloudflare", "x")]) {
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
 });
@@ -669,11 +687,12 @@ test("macOS: the credential stores under $HOME (cloud, kube, gpg, docker and git
 test("both templates carry the shared credential list as rendered, the same set doctor probes, and Linux hides each listed store", async () => {
   const credentials = (template: string) => new Set(/^CREDENTIALS="([^"]*)"/m.exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean));
   const doctorDeny = new Set(SENSITIVE);
-  const rootCredentials = (template: string) => /^ROOT_CREDENTIALS="([^"]*)"/m.exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean);
+  const listed = (name: string, template: string) => new RegExp(`^${name}="([^"]*)"`, "m").exec(readFileSync(template, "utf8"))?.[1]?.split(/\s+/).filter(Boolean);
   for (const template of [LANE_SANDBOX_TEMPLATE, LANE_SANDBOX_MACOS_TEMPLATE]) {
     expect(readFileSync(template, "utf8")).toBe(laneSandboxScript(template));
     expect(credentials(template)).toEqual(doctorDeny);
-    expect(rootCredentials(template)).toEqual(["env", "secrets", "state", "lane-sandbox-hide", "gateway-locks", "data", "backup"]);
+    expect(listed("ROOT_CREDENTIALS", template)).toEqual([...ROOT_DENY]);
+    expect(listed("RUNNER_CREDENTIALS", template)).toEqual([...RUNNER_DENY]);
   }
   // Cloudflare's CLI login and tunnel credentials are on the shared list; the macOS browser stores, whose paths hold spaces, are the macOS template's own list.
   for (const p of [".config/cloudflare", ".cloudflared"]) expect(doctorDeny).toContain(p);
@@ -756,7 +775,7 @@ test("macOS: a lane's omo runs under the dori-lane profile, and an OMO_PROFILE a
   expect((await seatbelt(home, wt, { DORI_LANE_KEY: "lane-a", OMO_PROFILE: "mine" })).env.OMO_PROFILE).toBe("mine");
 }, 30_000);
 
-test("macOS: a cwd-less lane may list the directories above its cwd (realpath opens them), but read nothing under them", async () => {
+test("macOS: a cwd-less lane reads the directories above its cwd (realpath opens them) and the other lanes' entries, but no runner secret", async () => {
   const { home, runner } = macHome();
   const cwd = join(runner, "lanes", "lane-a");
   mkdirSync(join(runner, "lanes", "lane-b"), { recursive: true });
@@ -764,10 +783,10 @@ test("macOS: a cwd-less lane may list the directories above its cwd (realpath op
   const sb = await seatbelt(home, cwd, { DORI_LANE_KEY: "lane-a" });
   const read = (p: string) => allows(sb, "file-read-data", p);
 
-  for (const ok of [join(home, ".dori"), runner, join(runner, "lanes"), join(cwd, "x")]) {
+  for (const ok of [join(home, ".dori"), runner, join(runner, "lanes"), join(cwd, "x"), join(runner, "lanes", "lane-b"), join(runner, "lanes", "lane-b", "x"), join(runner, "briefs")]) {
     expect({ ok, read: read(ok) }).toEqual({ ok, read: true });
   }
-  for (const no of [join(home, ".dori", "env"), join(runner, "lanes", "lane-b"), join(runner, "lanes", "lane-b", "x"), join(runner, "keys"), join(runner, "briefs")]) {
+  for (const no of [join(home, ".dori", "env"), join(runner, "keys"), join(runner, "keys", "runner.key"), join(runner, "sock"), join(runner, "briefs", "lane-b.1.token")]) {
     expect({ no, read: read(no) }).toEqual({ no, read: false });
   }
 });
@@ -968,7 +987,7 @@ test("--explain prints the mount table bwrap gets, grants, repos, hide list and 
   expect(rows.indexOf(`hide ${hidden}`)).toBeGreaterThan(rows.indexOf(`rw ${underHidden}`));
   expect(rows).toContain(`hide ${join(hidden, "key")}`);
   // A missing -try source (an absent dotfile) is not listed: bwrap skips it.
-  expect(rows.some((r) => r.endsWith("/.zshrc"))).toBe(false);
+  expect(rows.some((r) => r.endsWith(` ${join(home, ".zshrc")}`))).toBe(false);
 });
 
 test("--explain regression: every credential store, ssh key and other lane's token is hidden, and the writable set is exactly the expected one", async () => {
@@ -986,10 +1005,16 @@ test("--explain regression: every credential store, ssh key and other lane's tok
   // The read-write caches a lane gets, so each -try bind of them is listed.
   for (const d of [".omo", ".cache", ".npm", ".bun/install/cache", ".cargo/registry", ".cargo/git"]) mkdirSync(join(home, d), { recursive: true });
   const secrets = [
-    ...CREDENTIAL_DENY, ".dori/env", ".dori/secrets", ".dori/state", ".dori/lane-sandbox-hide",
-    ".dori/gateway-locks", ".dori/data", ".dori/backup", ".ssh/id_ed25519",
-    ".dori/runner/briefs/x.1.token", ".dori/runner/briefs/x.md",
+    ...CREDENTIAL_DENY, ".dori/env", ".dori/secrets", ".dori/state", ".dori/data", ".dori/backup", ".ssh/id_ed25519",
+    ".dori/runner/briefs/x.1.token", ".dori/runner/keys/runner.key", ".dori/runner/relay/key", ".dori/runner/sock/control",
+    ".dori/runner/bodies/1.body", ".dori/runner/state.sqlite", ".dori/runner/state.sqlite-wal", ".dori/runner/outbox.sqlite",
   ];
+  // Not secrets: readable, never writable.
+  const readable = [".dori/lane-sandbox-hide", ".dori/gateway-locks/l", ".dori/runner/briefs/x.md", ".dori/runner/lanes/x/notes.md", ".dori/runner/runner.log", ".ssh/id_ed25519.pub"];
+  for (const p of readable) {
+    mkdirSync(join(home, p, ".."), { recursive: true });
+    writeFileSync(join(home, p), "x\n");
+  }
   for (const p of secrets) {
     mkdirSync(join(home, p, ".."), { recursive: true });
     writeFileSync(join(home, p), p.endsWith("lane-sandbox-hide") ? "# nothing extra\n" : "secret\n");
@@ -1014,10 +1039,10 @@ test("--explain regression: every credential store, ssh key and other lane's tok
 
   // Each secret is hidden by its own row or by a hidden subtree over it (~/.config, ~/.ssh, ~/.dori/runner).
   expect(secrets.map((p) => [p, verdict(join(home, p))]).filter(([, mode]) => mode !== "hide")).toEqual([]);
-  // The lane's own files still show.
-  for (const p of [token, join(R, "briefs", "lane-a.md"), join(home, ".ssh", "known_hosts"), join(home, ".zshrc"), join(home, ".gitconfig"), join(home, ".local", "bin")]) expect([p, verdict(p)]).toEqual([p, "ro"]);
-  // No row names another lane's token or brief, so nothing re-exposes it.
-  expect(table.filter((r) => r.path.startsWith(join(R, "briefs")) && !r.path.startsWith(join(R, "briefs", "lane-a.")))).toEqual([]);
+  // The lane's own files and what is not a secret show, read-only.
+  for (const p of [token, join(R, "briefs", "lane-a.md"), join(home, ".ssh", "known_hosts"), join(home, ".zshrc"), join(home, ".gitconfig"), join(home, ".local", "bin"), ...readable.map((r) => join(home, r))]) expect([p, verdict(p)]).toEqual([p, "ro"]);
+  // No row names another lane's token, so nothing re-exposes it.
+  expect(table.filter((r) => r.path.endsWith(".token") && r.path !== token)).toEqual([]);
   // The writable set, pinned: a new read-write bind (or a lost one) changes it. Each existing top-level entry of $HOME is
   // read-write too, but the host-run files, ~/.ssh and the Toodo root are not among them. Nothing hidden is writable,
   // and the root's work dirs (heavy, research) are writable.
@@ -1123,8 +1148,8 @@ test("macOS: --explain lists every path the profile names, each with the access 
  * hook, the lead's dir, a clone, the work dirs and two lanes' runner entries.
  */
 const plantRoot = (root: string): void => {
-  for (const d of ["secrets", "state/review-inputs", "data", "backup/pre-migrate-1", "gateway-locks", "hooks", "dori", "repos/app/.git", "research", "heavy", "runner/bin", "runner/sock/lane.d", "runner/briefs/lane-a.files", "runner/lanes/lane-a", "runner/lanes/lane-b"]) mkdirSync(join(root, d), { recursive: true });
-  for (const f of ["env", "secrets/s", "state/s", "state/review-inputs/x", "data/toodo.db", "data/web-token", "backup/pre-migrate-1/config.json", "gateway-locks/l", "config.json", "hooks/h", "dori/notes.md", "repos/app/README", "runner/briefs/lane-b.md"]) writeFileSync(join(root, f), "secret\n");
+  for (const d of ["secrets", "state/review-inputs", "data", "backup/pre-migrate-1", "gateway-locks", "hooks", "dori", "repos/app/.git", "research", "heavy", "runner/bin", "runner/keys", "runner/sock/lane.d", "runner/briefs/lane-a.files", "runner/lanes/lane-a", "runner/lanes/lane-b"]) mkdirSync(join(root, d), { recursive: true });
+  for (const f of ["env", "secrets/s", "state/s", "state/review-inputs/x", "data/toodo.db", "data/web-token", "backup/pre-migrate-1/config.json", "gateway-locks/l", "config.json", "hooks/h", "dori/notes.md", "repos/app/README", "runner/briefs/lane-b.md", "runner/briefs/lane-b.3.token", "runner/keys/runner.key", "runner/state.sqlite"]) writeFileSync(join(root, f), "secret\n");
   writeFileSync(join(root, "lane-sandbox-hide"), "# nothing extra\n");
   writeFileSync(join(root, ".layout"), "");
 };
@@ -1141,11 +1166,13 @@ const linuxVerdicts = async (home: string, cwd: string, env: Record<string, stri
 
 /** What a lane may do in a root planted by plantRoot, as linuxVerdicts reports it: the cwd-less lane lane-a's view. */
 const ROOT_VERDICTS = {
-  // The stores no lane reads, and the other lane's runner entries.
+  // The stores no lane reads, and the runner's secrets: its keys, its state and another lane's token.
   "env": "hide", "secrets/s": "hide", "state/s": "hide", "data/toodo.db": "hide", "data/web-token": "hide", "backup/pre-migrate-1/config.json": "hide",
-  "lane-sandbox-hide": "hide", "gateway-locks/l": "hide", "runner/briefs/lane-b.md": "hide", "runner/lanes/lane-b": "hide",
-  // Read-only: the root itself (no new entry), its config and hooks, the lead's dir, a clone's working tree, the review inputs.
+  "runner/keys/runner.key": "hide", "runner/state.sqlite": "hide", "runner/briefs/lane-b.3.token": "hide",
+  // Read-only: the root itself (no new entry), its config and hooks, the lead's dir, a clone's working tree, the review
+  // inputs, and what is not a secret: the hide list, the gateway locks and the other lane's runner entries.
   "": "ro", "x": "ro", "config.json": "ro", "hooks/h": "ro", "dori/notes.md": "ro", "repos/app/README": "ro", "state/review-inputs/x": "ro", "runner/bin": "ro",
+  "lane-sandbox-hide": "ro", "gateway-locks/l": "ro", "runner/briefs/lane-b.md": "ro", "runner/lanes/lane-b": "ro",
   // Writable: the work dirs and this lane's own runner entries.
   "research/x": "rw", "heavy/x": "rw", "runner/briefs/lane-a.out": "rw", "runner/lanes/lane-a/x": "rw",
 } as const;
@@ -1232,10 +1259,12 @@ test("macOS: the Toodo root is refused for writes but for its work dirs and the 
   const read = (p: string) => allows(sb, "file-read-data", p);
   const write = (p: string) => allows(sb, "file-write-data", p);
 
-  for (const no of ["env", "secrets/s", "state/s", "data/toodo.db", "data/web-token", "backup/pre-migrate-1/config.json", "lane-sandbox-hide", "gateway-locks/l", "runner/briefs/lane-b.md"]) {
+  for (const no of ["env", "secrets/s", "state/s", "data/toodo.db", "data/web-token", "backup/pre-migrate-1/config.json", "runner/keys/runner.key", "runner/state.sqlite", "runner/briefs/lane-b.3.token"]) {
     expect({ no, read: read(join(root, no)), write: write(join(root, no)) }).toEqual({ no, read: false, write: false });
   }
-  for (const ok of ["config.json", "hooks/h", "dori/notes.md", "state/review-inputs/x"]) expect({ ok, read: read(join(root, ok)) }).toEqual({ ok, read: true });
+  for (const ok of ["config.json", "hooks/h", "dori/notes.md", "state/review-inputs/x", "lane-sandbox-hide", "gateway-locks/l", "runner/briefs/lane-b.md", "runner/lanes/lane-b/x"]) {
+    expect({ ok, read: read(join(root, ok)), write: write(join(root, ok)) }).toEqual({ ok, read: true, write: false });
+  }
   for (const no of [root, join(root, "x"), join(root, "config.json"), join(root, "hooks", "h"), join(root, "dori", "x"), join(root, "repos", "app", "README"), join(home, ".dori"), join(home, "work"), join(home, "work", "repos")]) {
     expect({ no, write: write(no) }).toEqual({ no, write: false });
   }

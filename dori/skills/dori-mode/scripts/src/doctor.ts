@@ -34,7 +34,7 @@ import { readRunnerEndpoints } from "./runner/endpoints.ts";
 import { RESTART_CIRCUIT_MAX, RESTART_CIRCUIT_WINDOW_MS } from "./runner/liveness.ts";
 import { OUTBOX_LARGE_AGE_MS, OUTBOX_LARGE_ROWS } from "./runner/outbox.ts";
 import { LABEL_PATTERN, MIN_PROTO, PROTO, WEB_MANUAL_PROTO } from "./runner/protocol.ts";
-import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY } from "./lane-sandbox-install.ts";
+import { CREDENTIAL_DENY, installedLaneSandbox, LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE, laneSandboxScript, ROOT_DENY, RUNNER_DENY } from "./lane-sandbox-install.ts";
 import { isWindowsOs, unsandboxedReason } from "./runner-sandbox.ts";
 import { SecretStore, SecretStoreError, secretsDir, type SecretEntry } from "./secret-store.ts";
 
@@ -160,8 +160,8 @@ const sandbox = async (d: Pick<DoctorDeps, "home" | "run" | "platform" | "which"
 
 /**
  * Paths under $HOME the exposure probe checks: the credential stores the lane sandbox templates hide (CREDENTIAL_DENY)
- * and ~/.ssh private keys (id_*) added from the host's ~/.ssh. Those in the Toodo root (ROOT_DENY) are probed under
- * each of rootDirs.
+ * and ~/.ssh private keys (id_*) added from the host's ~/.ssh. Those in the Toodo root (ROOT_DENY) and its runner dir
+ * (RUNNER_DENY) are probed under each of rootDirs.
  */
 export const SENSITIVE: readonly string[] = CREDENTIAL_DENY;
 
@@ -199,8 +199,9 @@ const PROBE = 'for p do if [ -d "$p" ]; then [ -n "$(ls -A "$p" 2>/dev/null)" ] 
 
 /**
  * Which sensitive host paths a lane can read, measured by running a probe through the installed wrapper as a lane
- * (DORI_LANE_KEY set, cwd /): the credential stores above, ~/.ssh private keys, the root's ROOT_DENY stores and
- * each path in the Toodo root's lane-sandbox-hide.
+ * (DORI_LANE_KEY set, cwd /): the credential stores above, ~/.ssh private keys, the root's ROOT_DENY stores, its
+ * runner dir's RUNNER_DENY entries (but sock: the lane socket's dir in it stays listed) and each path in the Toodo
+ * root's lane-sandbox-hide.
  * Only paths with content on the host are probed. The runner's worktree and repos roots are not part of the probe.
  */
 const exposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed: string): Promise<Check> => {
@@ -220,7 +221,10 @@ const exposure = async (d: Pick<DoctorDeps, "home" | "run" | "env">, installed: 
   const roots = rootDirs(d);
   const hidePath = join(roots[0] as string, "lane-sandbox-hide");
   const hidden = existsSync(hidePath) ? readFileSync(hidePath, "utf8").split(/\r?\n/).map((l) => l.replace(/#.*/, "").trim()).filter(Boolean) : [];
-  const inRoots = roots.flatMap((root) => ROOT_DENY.map((p) => join(root, p)));
+  const inRoots = roots.flatMap((root) => [
+    ...ROOT_DENY.map((p) => join(root, p)),
+    ...RUNNER_DENY.filter((p) => p !== RUNNER_PATHS.sock).map((p) => join(root, "runner", p)),
+  ]);
   const candidates = [...new Set([...SENSITIVE, ...keys].map((p) => join(d.home, p)).concat(inRoots, hidden).flatMap(globMatches))].filter(nonEmpty);
   if (candidates.length === 0) return ok("lane exposure", "none of the known credential stores exist on this host");
   const probe = await asProbeLane(d, installed, [], ["/bin/sh", "-c", PROBE, "lane-exposure", ...candidates]);
@@ -319,7 +323,7 @@ const KNOWN_HOME_ENTRIES: ReadonlySet<string> = new Set([
  */
 const KNOWN_DORI_ENTRIES: ReadonlySet<string> = new Set([
   "runner", "heavy", "research", "config.json", "src", "bin", "dori-boot-prep.sh", "freshness.log", "hooks", "ops", "lane-attachments",
-  "lead-checks", "lead", "dori", "worktrees", "worktree", "repos", ".layout",
+  "lead-checks", "lead", "dori", "worktrees", "worktree", "repos", ".layout", "gateway-locks", "lane-sandbox-hide",
 ]);
 
 /**

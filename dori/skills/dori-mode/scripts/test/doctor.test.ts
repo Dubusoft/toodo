@@ -170,6 +170,11 @@ test("doctor reports readable or hidden stores under TOODO_HOME and checks paths
   writeFileSync(join(root, "data", "web-token"), "fake-web-token\n");
   writeFileSync(join(root, "data", "mcp-token"), "fake-mcp-token\n");
   writeFileSync(join(root, "backup", "pre-migrate-1", "config.json"), "{}\n");
+  mkdirSync(join(root, "runner", "keys"), { recursive: true });
+  mkdirSync(join(root, "runner", "briefs"), { recursive: true });
+  writeFileSync(join(root, "runner", "keys", "runner.key"), "key\n");
+  writeFileSync(join(root, "runner", "briefs", "lane-b.1.token"), "token\n");
+  writeFileSync(join(root, "runner", "briefs", "lane-b.md"), "brief\n");
   const notes = join(home, "notes");
   mkdirSync(notes);
   writeFileSync(join(notes, "n.md"), "x");
@@ -183,7 +188,9 @@ test("doctor reports readable or hidden stores under TOODO_HOME and checks paths
   const deps = { ...f.deps, env: { ...f.deps.env, TOODO_HOME: root }, run: real };
   const check = find(await runDoctor(deps), "lane exposure");
   expect(check).toMatchObject({ level: "WARN", fix: expect.stringContaining("~/srv/toodo/lane-sandbox-hide") });
-  for (const p of ["~/srv/toodo/env", "~/srv/toodo/data", "~/srv/toodo/backup", "~/srv/toodo/lane-sandbox-hide", "~/notes"]) expect({ p, probed: check.detail.includes(p) }).toEqual({ p, probed: true });
+  for (const p of ["~/srv/toodo/env", "~/srv/toodo/data", "~/srv/toodo/backup", "~/srv/toodo/runner/keys", "~/srv/toodo/runner/briefs/lane-b.1.token", "~/notes"]) expect({ p, probed: check.detail.includes(p) }).toEqual({ p, probed: true });
+  // Not secrets: the hide list itself and another lane's brief are readable by design.
+  for (const p of ["~/srv/toodo/lane-sandbox-hide", "~/srv/toodo/runner/briefs/lane-b.md"]) expect({ p, probed: check.detail.includes(p) }).toEqual({ p, probed: false });
 
   // Model a lane that cannot open these fixture paths, while still executing the probe on any other paths.
   writeFileSync(wrapper, `#!/bin/sh
@@ -192,13 +199,13 @@ if [ "$4" != lane-exposure ]; then exec "$@"; fi
 for p do
   shift
   case "$p" in
-    "$HOME/srv/toodo/env"|"$HOME/srv/toodo/data"|"$HOME/srv/toodo/backup"|"$HOME/srv/toodo/lane-sandbox-hide"|"$HOME/notes") ;;
+    "$HOME/srv/toodo/env"|"$HOME/srv/toodo/data"|"$HOME/srv/toodo/backup"|"$HOME/srv/toodo/runner/keys"|"$HOME/srv/toodo/runner/briefs/lane-b.1.token"|"$HOME/notes") ;;
     *) set -- "$@" "$p" ;;
   esac
 done
 exec "$@"
 `);
-  expect(find(await runDoctor(deps), "lane exposure")).toMatchObject({ level: "OK", detail: "5 sensitive path(s) checked, none readable in a lane" });
+  expect(find(await runDoctor(deps), "lane exposure")).toMatchObject({ level: "OK", detail: "6 sensitive path(s) checked, none readable in a lane" });
 });
 
 test("doctor probes lane exposure through the shipped Linux template, whose lane input and output binds need existing sources", async () => {
