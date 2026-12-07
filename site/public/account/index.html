@@ -25,6 +25,14 @@
       <noscript><p>Enable JavaScript to manage your account.</p></noscript>
       <p id="status" role="status">Checking your session…</p>
       <button id="retry" class="btn btn--ghost" type="button" hidden>Retry</button>
+      <div class="card access-card" hidden id="chooser">
+        <h2>Choose an account</h2>
+        <p id="chooser-account"></p>
+        <div class="access-actions">
+          <button class="btn btn--primary" id="choose-continue" type="button">Continue</button>
+          <button class="btn btn--ghost" id="choose-other" type="button">Use a different account</button>
+        </div>
+      </div>
       <div class="card access-card" hidden id="authentication">
         <h2 id="auth-title">Sign in</h2>
         <p id="auth-help">Use the Google or Apple account you signed up with.</p>

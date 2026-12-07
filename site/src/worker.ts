@@ -35,6 +35,11 @@ type Env = OAuthConfig & {
  * ends: `toodo://open#error=machine` brings it back to say so, with `&server=offline` when no `host` was named and the
  * account has a server that is not online, so the app offers to install one only to an account without a server. The web keeps its account
  * page fallbacks.
+ *
+ * With `native=1&prompt=select_account`, which the apps' own sign-in sends, a browser that is still signed in gets
+ * no grant: it goes to the account page's chooser (`choose=1`) with the same `next`, which continues as this account or
+ * signs out to sign in with another, so logging out of the app never leaves the browser's account the only one it can
+ * sign in to. Signed out, or with an invalid host, the request goes on as without `prompt`.
  */
 async function openHost(store: Store, handles: Handles, request: Request, env: Env): Promise<Response> {
   const query = new URL(request.url).searchParams;
@@ -47,6 +52,10 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
     if (!(error instanceof ApiError && error.code === "unauthorized")) throw error;
     const next = native ? nativeOpenPath(host) : null;
     return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin${next === null ? "" : `&next=${encodeURIComponent(next)}`}`);
+  }
+  const choose = native && query.get("prompt") === "select_account" ? nativeOpenPath(host) : null;
+  if (choose !== null) {
+    return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin&choose=1&next=${encodeURIComponent(choose)}`, await renew(store, request));
   }
   const opened = host === null ? await handles.home(user.id, native) : await grantLink(store, user.id, host, native);
   const missing = async () => native

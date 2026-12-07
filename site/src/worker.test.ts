@@ -823,6 +823,32 @@ test("a native open lands in the desktop app through its deep link, after a sign
   expect(await open(`?host=${hostA}`, {})).toBe(`${origin}/account/?mode=signin`);
 });
 
+test("a native open that asks to choose the account sends a signed-in browser to the account page's chooser", async () => {
+  using f = fixture();
+  const { cookie, auth } = await machine(f);
+  await f.post("/remote/enable", {}, auth);
+  await f.post("/relay/host", { hostId: hostA }, auth);
+  const open = async (query: string, headers: Record<string, string>) =>
+    (await f.request(`/account/open${query}`, { headers })).headers.get("Location") ?? "";
+  const grants = () => (f.db.query("SELECT COUNT(*) AS n FROM host_grants").get() as { readonly n: number }).n;
+
+  for (const query of [`?host=${hostA}&native=1`, "?native=1"]) {
+    const chooser = await f.request(`/account/open${query}&prompt=select_account`, { headers: cookie });
+    expect(chooser.status).toBe(303);
+    expect(chooser.headers.get("Location"))
+      .toBe(`${accountPage}?mode=signin&choose=1&next=${encodeURIComponent(`/api/v1/account/open${query}`)}`);
+    expect(grants()).toBe(0);
+    // Signed out, it signs in as before, and the sign-in comes back to the open link without the prompt.
+    expect(await open(`${query}&prompt=select_account`, {}))
+      .toBe(`${accountPage}?mode=signin&next=${encodeURIComponent(`/api/v1/account/open${query}`)}`);
+  }
+  // Without the prompt a signed-in browser still goes straight to the app.
+  expect(await open(`?host=${hostA}&native=1`, cookie)).toMatch(nativeLink(hostA));
+  expect(await open("?native=1", cookie)).toMatch(nativeLink(hostA));
+  // An invalid host is handled as before.
+  expect(await open("?host=x&native=1&prompt=select_account", cookie)).toBe("toodo://open#error=machine");
+});
+
 test("a sign-in goes on only to a native open link on the service origin, and ignores any other next", async () => {
   using f = fixture();
   for (const next of [

@@ -132,7 +132,24 @@ function machineItem(machine) {
   return item;
 }
 
+// The app's own sign-in (`choose=1`, which the Worker adds to its open link) while this browser is still signed in, as
+// after logging out of the app: instead of going on to `next` at once the page asks whether to continue as this account or to sign out
+// and sign in with another.
+function showChooser() {
+  for (const id of ["authentication", "account", "setup", "delete"]) element(id).hidden = true;
+  element("chooser").hidden = false;
+  element("title").textContent = "Continue to Toodo";
+  element("lede").textContent = "Choose the account the app signs in with.";
+  const first = account.identities[0];
+  element("chooser-account").textContent = first
+    ? `Signed in with ${names[first.provider]}${first.email ? ` as ${first.email}` : ""}.`
+    : "Signed in.";
+  element("choose-continue").textContent = `Continue as ${first?.email ?? (first ? `your ${names[first.provider]} account` : "this account")}`;
+  notice();
+}
+
 function show() {
+  element("chooser").hidden = true;
   element("authentication").hidden = Boolean(account);
   element("account").hidden = !account;
   const arrivedToDelete = Boolean(account) && sessionStorage.getItem(DELETE_INTENT) === "1";
@@ -230,10 +247,11 @@ async function load() {
     return;
   }
   // The app's open link a sign-in was to go back to (the Worker checks it again): a browser already signed in goes on
-  // to it now, so the app is opened instead of this page.
+  // to it now, so the app is opened instead of this page, unless the app asked to choose the account first.
   const next = query.get("next");
   if (account && !refusal && next?.startsWith("/api/v1/account/open?")) {
-    location.replace(next);
+    if (query.get("choose") === "1") showChooser();
+    else location.replace(next);
     return;
   }
   show();
@@ -242,6 +260,16 @@ async function load() {
 element("logout").addEventListener("click", () => void run(async () => {
   await api("/account/logout", "POST");
   account = null;
+  show();
+}));
+element("choose-continue").addEventListener("click", () => location.replace(query.get("next")));
+// Signs this browser out and shows the sign-in with the same `next`, so the provider asks which account to use and the
+// sign-in still ends in the app.
+element("choose-other").addEventListener("click", () => void run(async () => {
+  await api("/account/logout", "POST");
+  account = null;
+  query.delete("choose");
+  history.replaceState(null, "", `${location.pathname}?${query}`);
   show();
 }));
 element("delete-account").addEventListener("click", () => {

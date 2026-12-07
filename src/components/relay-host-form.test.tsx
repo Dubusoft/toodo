@@ -99,7 +99,7 @@ describe("RelayHostForm", () => {
 
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
     expect(shell.openUrl).toHaveBeenCalledOnce();
-    expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
+    expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1&prompt=select_account");
   });
 
   it("offers the toodo.dev sign-in through the system browser in the mobile shell too", async () => {
@@ -109,7 +109,7 @@ describe("RelayHostForm", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign in with your toodo.dev account" }));
 
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
-    expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1");
+    expect(shell.openUrl).toHaveBeenCalledWith("https://toodo.dev/api/v1/account/open?native=1&prompt=select_account");
   });
 
   it.each(["tauri", "capacitor"] as const)("shows only the toodo.dev account sign-in button, never a server link field, in the %s shell", (kind) => {
@@ -304,7 +304,7 @@ describe("RelayHostForm", () => {
     await act(() => vi.advanceTimersByTimeAsync(2_000));
 
     expect(shell.remote.mock.calls).toEqual([["connect"], [], []]);
-    expect(shell.openUrl).toHaveBeenCalledWith(`${service}/api/v1/account/open?host=${relayHost}&native=1`);
+    expect(shell.openUrl).toHaveBeenCalledWith(`${service}/api/v1/account/open?host=${relayHost}&native=1&prompt=select_account`);
     expect(localStorage.getItem("toodo-relay-host")).toBe(relayHost);
   });
 
