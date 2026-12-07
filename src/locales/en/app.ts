@@ -320,7 +320,7 @@ export const app = {
     laneStatus: {
       working: "Working",
       paused: "Paused",
-      "done-claimed": "Done claimed",
+      "done-claimed": "Reported done (needs check)",
       "verified-done": "Verified",
       "not-done": "Not done",
       closed: "Closed",

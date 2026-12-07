@@ -533,20 +533,10 @@ export function LaneView({
   return (
     <section role="region" aria-label={t.label(lane.key)} className="flex grow flex-col gap-4 text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <h4 className="min-w-0 font-medium wrap-anywhere">{lane.key}</h4>
+        <h4 className="min-w-0 font-medium wrap-anywhere">{m.details.sheet.laneTitle}</h4>
         <LaneStatusBadge lane={lane} className="shrink-0" />
       </div>
       <dl className="flex flex-col gap-1 text-xs">
-        <Fact label={t.machine}>
-          {machineName(lane.machine, machine)}
-          {machine && (
-            <>
-              <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" tooltip={false} />
-              <span className="ml-1 text-muted-foreground">{m.app.machines.states[machine.state]}</span>
-            </>
-          )}
-        </Fact>
-        {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         <Fact label={t.opened}>{t.ago(age(lane.ageMin * 60_000, panel))}</Fact>
         {lane.progress !== null && <Fact label={t.progress}>{lane.progress}</Fact>}
         {lane.prUrl !== undefined && (
@@ -557,6 +547,24 @@ export function LaneView({
           </Fact>
         )}
       </dl>
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">{t.details}</summary>
+        <dl className="mt-1 flex flex-col gap-1 text-xs">
+          <Fact label={t.key}>{lane.key}</Fact>
+          {(snapshot.machines?.length ?? 0) > 1 && (
+            <Fact label={t.machine}>
+              {machineName(lane.machine, machine)}
+              {machine && (
+                <>
+                  <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} className="ml-1 align-middle" tooltip={false} />
+                  <span className="ml-1 text-muted-foreground">{m.app.machines.states[machine.state]}</span>
+                </>
+              )}
+            </Fact>
+          )}
+          {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
+        </dl>
+      </details>
       {working && lane.webManual === true ? (
         <ManualLaneScreen key={lane.key} laneKey={lane.key} task={lane.task} takeControl={takeControl}>
           {screen}

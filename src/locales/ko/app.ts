@@ -310,8 +310,8 @@ export const app: Partial<Messages["app"]> = {
     laneStatus: {
       working: "작업 중",
       paused: "일시정지",
-      "done-claimed": "완료 주장",
-      "verified-done": "완료 확인",
+      "done-claimed": "완료 보고함(확인 필요)",
+      "verified-done": "완료 확인됨",
       "not-done": "미완료",
       closed: "닫힘",
     },

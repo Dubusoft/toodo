@@ -165,7 +165,7 @@ describe("TaskWithLane", () => {
     const lane = within(panel).getByRole("region", { name: "Lane ap-7-1" });
     await vi.waitFor(() => expect(paths.at(-1)).toBe("/api/supervisor/status"));
     expect(within(lane).getByText("Working")).toBeInTheDocument();
-    expect(within(lane).getByText("mac-mini")).toBeInTheDocument();
+    expect(within(lane).queryByText("mac-mini")).toBeNull();
     expect(within(lane).getByText("writing the view")).toBeInTheDocument();
     expect(within(lane).getByRole("link", { name: "Pull request" })).toHaveAttribute("href", "https://github.com/o/r/pull/9");
     expect(await within(lane).findByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
@@ -373,17 +373,17 @@ describe("TaskWithLane of a manual Start", () => {
     expect(lane.controls).toEqual([]);
 
     lane.publish({ ...snapshot(), lanes: [startedLane] });
-    expect(await within(panel).findByRole("button", { name: "Release control" })).toBeInTheDocument();
+    expect(await within(panel).findByRole("button", { name: "Stop typing here" })).toBeInTheDocument();
     await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
-    expect(within(panel).queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: "Type here" })).toBeNull();
 
     // Released, or the view shown again, control is asked for only on a click.
-    fireEvent.click(within(panel).getByRole("button", { name: "Release control" }));
-    expect(await within(panel).findByRole("button", { name: "Take control" })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Stop typing here" }));
+    expect(await within(panel).findByRole("button", { name: "Type here" })).toBeInTheDocument();
     fireEvent.click(within(panel).getByRole("button", { name: "Close lane" }));
     fireEvent.click(screen.getByRole("button", { name: "Show lane details" }));
     const again = await screen.findByRole("complementary", { name: `Lane ${STARTED}` });
-    expect(await within(again).findByRole("button", { name: "Take control" })).toBeInTheDocument();
+    expect(await within(again).findByRole("button", { name: "Type here" })).toBeInTheDocument();
     expect(lane.controls.filter((request) => request.startsWith("POST"))).toHaveLength(1);
   });
 
@@ -407,7 +407,7 @@ describe("TaskWithLane of a manual Start", () => {
     expect(lane.controls).toEqual([]);
 
     lane.publish({ ...snapshot(), lanes: [startedLane] });
-    expect(await within(panel).findByRole("button", { name: "Release control" })).toBeInTheDocument();
+    expect(await within(panel).findByRole("button", { name: "Stop typing here" })).toBeInTheDocument();
     await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
     expect(within(panel).queryByText("Starting a lane for this task...")).toBeNull();
   });
@@ -551,7 +551,7 @@ describe("LaneView end of a web-manual lane", () => {
     expect(await screen.findByText(ended)).toHaveAttribute("role", "status");
     expect(lane.endings).toEqual([{ path: `/api/lanes/${STARTED}/end`, body: { task: 7 } }]);
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Type here" })).toBeNull();
     expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
     expect(lane.controls).toEqual([]);
   });
@@ -562,7 +562,7 @@ describe("LaneView end of a web-manual lane", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("runner unreachable");
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.getByRole("button", { name: "Take control" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Type here" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "End lane" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "End lane" }));
@@ -573,23 +573,23 @@ describe("LaneView end of a web-manual lane", () => {
 
   it("says the lane ended when the server ends control so, offering control no more", async () => {
     const lane = showStartedLane();
-    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Type here" }));
     await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
 
     lane.closeControl("ended");
     expect(await screen.findByText(ended)).toHaveAttribute("role", "status");
-    expect(screen.queryByRole("button", { name: "Take control" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Type here" })).toBeNull();
     expect(screen.queryByRole("button", { name: "End lane" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("offers control and End lane again when only the connection to the terminal was lost", async () => {
     const lane = showStartedLane();
-    fireEvent.click(await screen.findByRole("button", { name: "Take control" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Type here" }));
     await vi.waitFor(() => expect(lane.controls).toEqual([`POST /api/lanes/${STARTED}/terminal`, `GET /api/lanes/${STARTED}/terminal`]));
 
     lane.closeControl("lost");
-    expect(await screen.findByRole("button", { name: "Take control" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Type here" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "End lane" })).toBeInTheDocument();
     expect(screen.queryByText(ended)).toBeNull();
   });
