@@ -119,7 +119,8 @@ grant as a page opened with the link would. Other links are ignored.
 On Windows, macOS, and Linux, an app that knows no host yet opens on **Sign in with your
 toodo.dev account**. Native shells open the account sign-in in the system browser; the browser
 build shows a link to the toodo.dev sign-in. When sign-in returns to the app, it opens the
-account's server directly. When the account's server is linked
+account's server directly, also when the app asked for a host the account does not hold, such
+as one kept from before a logout. When the account's server is linked
 but not online (`toodo://open#error=machine&server=offline`), the app stays on the sign-in and
 says to check that Toodo runs there, or to disconnect it on toodo.dev first to use another
 server; it offers no install. Only when toodo.dev answers that the account has no server
