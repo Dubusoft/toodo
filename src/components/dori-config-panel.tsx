@@ -419,7 +419,7 @@ export function DoriConfigPanel({ active }: { active: boolean }) {
           })}
           {hostOnly.length > 0 && (
             <details>
-              <summary className="cursor-pointer text-muted-foreground">{m.settings.advanced.hostOnlyKeys(hostOnly.length)}</summary>
+              <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.advanced.hostOnlyKeys(hostOnly.length)}</summary>
               <div className="pt-3">
                 <EntryList label={m.settings.advanced.hostOnlyKeys(hostOnly.length)} entries={hostOnly} models={models} />
               </div>
