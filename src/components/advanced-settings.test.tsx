@@ -29,7 +29,7 @@ function renderAdvanced() {
   render(
     <I18nProvider>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <AdvancedSettings updateError={null} />
+        <AdvancedSettings />
       </QueryClientProvider>
     </I18nProvider>,
   );

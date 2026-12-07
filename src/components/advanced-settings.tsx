@@ -72,10 +72,10 @@ function TurnOnDori() {
 
 /**
  * Settings > Advanced, the last section: what whoever runs the server looks at when something is
- * wrong. The coding agents' token, how to turn Dori on on a server without it, the way to a
- * different server, and why the update check failed. Dori's own details are in Settings > Dori.
+ * wrong. The coding agents' token, how to turn Dori on on a server without it, and the way to a
+ * different server. Dori's own details are in Settings > Dori.
  */
-export function AdvancedSettings({ updateError }: { updateError: string | null }) {
+export function AdvancedSettings() {
   const m = useMessages();
   const t = m.settings.advanced;
   return (
@@ -86,11 +86,6 @@ export function AdvancedSettings({ updateError }: { updateError: string | null }
       </Block>
       <TurnOnDori />
       <DifferentServer />
-      {updateError !== null && (
-        <Block title={t.updateCheck}>
-          <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(updateError)}</p>
-        </Block>
-      )}
     </section>
   );
 }

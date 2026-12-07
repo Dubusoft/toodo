@@ -472,6 +472,8 @@ describe("App: workspaces and settings", () => {
   });
 
   it("shows a newer version of the server in the general settings", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [] });
     mocked.checkUpdate.mockResolvedValue({ current: "1.2.3", channel: "latest", latest: "1.3.0", newer: true, error: null });
     renderApp();
@@ -481,15 +483,17 @@ describe("App: workspaces and settings", () => {
     // Buttons carry live regions of their own, so the update notice is the status with text.
     await waitFor(() =>
       expect(within(general).getAllByRole("status").filter((status) => status.textContent !== "")).toEqual([
-        expect.objectContaining({ textContent: "Toodo v1.3.0 is available" }),
+        expect.objectContaining({ textContent: "Toodo v1.3.0 is available (latest channel)" }),
       ]),
     );
-    fireEvent.click(within(general).getByRole("button", { name: "How to update" }));
-    expect(within(dialog).getByRole("tab", { name: "About" })).toHaveAttribute("aria-selected", "true");
-    const about = within(dialog).getByRole("region", { name: "About" });
-    expect(within(about).getAllByRole("status").filter((status) => status.textContent !== "")).toEqual([
-      expect.objectContaining({ textContent: "v1.3.0 is available on the latest channel." }),
-    ]);
-    expect(about).toHaveTextContent("toodo update");
+    // The command waits folded away, with a button that copies it.
+    const command = within(general).getByText("Show command").closest("details")!;
+    expect(command).not.toHaveAttribute("open");
+    expect(within(command).getByText("toodo update")).toBeInTheDocument();
+    fireEvent.click(within(command).getByRole("button", { name: "Copy" }));
+    expect(await within(command).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+    expect(writeText).toHaveBeenCalledWith("toodo update");
+    // The version and its update are in General alone.
+    expect(within(dialog).queryByRole("tab", { name: "About" })).toBeNull();
   });
 });
