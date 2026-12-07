@@ -8,7 +8,7 @@ request, a response, or a token.
 
 The relay is for remote paths only. A Toodo server used on its own machine or its LAN never talks to it and needs no
 toodo.dev account. A server takes remote paths through the relay once it is linked to a toodo.dev account with
-remote access (Settings > Devices & sign-in, or `toodo remote connect`); turning
+remote access (Settings > Account & devices, or `toodo remote connect`); turning
 remote access off takes the uplink down.
 
 The code:

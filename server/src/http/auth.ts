@@ -113,7 +113,7 @@ export function readOnlyRefused(): Response {
     403,
     new CommandError(
       "notPermitted",
-      "this device signed in read-only, so it cannot change data; make the change on a device with full access, or revoke this device under Settings > Devices & sign-in and sign in again with the shared web token, choosing full access",
+      "this device signed in read-only, so it cannot change data; make the change on a device with full access, or revoke this device under Settings > Account & devices and sign in again with the shared web token, choosing full access",
     ),
   );
 }

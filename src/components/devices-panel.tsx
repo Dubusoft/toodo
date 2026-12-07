@@ -1,17 +1,31 @@
 import { useState, type ReactNode } from "react";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Heading } from "@astryxdesign/core/Heading";
+import { AccountSettings } from "@/components/account-settings";
 import { Button } from "@/components/button";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
 import { listDevices, passwordSignInState, revokeDevice, signOutThisDevice, type Device } from "@/web/devices";
+import { relayHost } from "@/web/server";
 import { forgetToken } from "@/web/session";
 
 /** How soon before a sign-in expires, in seconds, its row starts showing the expiry (7 days). */
 const EXPIRY_WARNING_SECONDS = 7 * 24 * 60 * 60;
 
-function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke: boolean; children?: ReactNode }) {
+/** `accountShown`: the account block above has its own Sign out for this device, so this device's row has none. */
+function DeviceRow({
+  device,
+  canRevoke,
+  accountShown,
+  children,
+}: {
+  device: Device;
+  canRevoke: boolean;
+  accountShown: boolean;
+  children?: ReactNode;
+}) {
   const { locale, m } = useI18n();
   const t = m.settings.devicesPanel;
   const time = (at: number, label: (relative: string) => string) => (
@@ -55,7 +69,7 @@ function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke:
         )}
       </span>
       {!revoked &&
-        (device.current || canRevoke) &&
+        (device.current ? !accountShown : canRevoke) &&
         (confirming ? (
           <div
             role="alertdialog"
@@ -146,8 +160,9 @@ export function DevicesStatus() {
 }
 
 /**
- * Settings > Devices: a one-line intro, then the devices signed in to this server (this one badged), one row per device
- * name, with that name's older sign-ins folded away under it; devices revoked or expired are folded away below them.
+ * Settings > Account & devices. In the app built for the relay it opens with the toodo.dev account block
+ * (`AccountSettings`), whose Sign out then stands in for this device's own. Under a "Signed-in devices" heading follow a
+ * one-line intro and the devices signed in to this server (this one badged), one row per device name, with that name's older sign-ins folded away under it; devices revoked or expired are folded away below them.
  * Closed "For server admins" help follows, saying how a browser signs in and whether the server password does; the
  * latter is asked of the server only while shown (`active`).
  */
@@ -157,11 +172,12 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   const devices = useQuery({ queryKey: devicesKey, queryFn: listDevices });
   const current = devices.data?.find((device) => device.current);
   const password = useQuery({ queryKey: signInPasswordKey, queryFn: passwordSignInState, enabled: active });
+  const accountShown = relayHost !== null;
   const now = Date.now() / 1000;
   const signedIn = groupSignedIn(devices.data ?? [], now);
   const signedOut = devices.data?.filter((device) => !isSignedIn(device, now)) ?? [];
   const row = (device: Device, earlier: Device[] = []) => (
-    <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"}>
+    <DeviceRow key={device.id} device={device} canRevoke={current?.scope !== "read"} accountShown={accountShown}>
       {earlier.length > 0 && (
         <details>
           <summary className="cursor-pointer text-muted-foreground">{t.earlier(earlier.length)}</summary>
@@ -174,50 +190,54 @@ export function DevicesPanel({ active = false }: { active?: boolean }) {
   );
 
   return (
-    <section aria-label={m.settings.sections.devices} className="flex flex-col gap-2 text-sm break-words-keep">
-      <p className="text-muted-foreground">
-        {t.intro}
-      </p>
-      {devices.error && (
-        <div role="alert" className="flex flex-col items-start gap-2">
-          <p className="break-words text-destructive">{devices.error.message}</p>
-          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void devices.refetch()} />
-        </div>
-      )}
-      {devices.isPending && (
-        <p role="status" className="text-muted-foreground">
-          {t.loading}
+    <section aria-label={m.settings.sections.devices} className="flex flex-col gap-5 text-sm break-words-keep">
+      {accountShown && <AccountSettings />}
+      <div className="flex flex-col gap-2">
+        <Heading level={4} accessibilityLevel={3} weight="semibold">{t.list}</Heading>
+        <p className="text-muted-foreground">
+          {t.intro}
         </p>
-      )}
-      {devices.data?.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
-      {signedIn.length > 0 && (
-        <ul aria-label={t.list} className="flex flex-col gap-2">
-          {signedIn.map(({ primary, earlier }) => row(primary, earlier))}
-        </ul>
-      )}
-      {signedOut.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.signedOut(signedOut.length)}</summary>
-          <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
-            {signedOut.map((device) => row(device))}
-          </ul>
-        </details>
-      )}
-      {devices.data && (
-        <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.adminHelp}</summary>
-          <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
-            <p>{t.signInHelp}</p>
-            {password.data !== undefined && (
-              <p>
-                {fill(password.data.enabled ? t.passwordOn : t.passwordOff, {
-                  command: <code className="whitespace-nowrap font-mono">toodo password</code>,
-                })}
-              </p>
-            )}
+        {devices.error && (
+          <div role="alert" className="flex flex-col items-start gap-2">
+            <p className="break-words text-destructive">{devices.error.message}</p>
+            <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void devices.refetch()} />
           </div>
-        </details>
-      )}
+        )}
+        {devices.isPending && (
+          <p role="status" className="text-muted-foreground">
+            {t.loading}
+          </p>
+        )}
+        {devices.data?.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
+        {signedIn.length > 0 && (
+          <ul aria-label={t.list} className="flex flex-col gap-2">
+            {signedIn.map(({ primary, earlier }) => row(primary, earlier))}
+          </ul>
+        )}
+        {signedOut.length > 0 && (
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">{t.signedOut(signedOut.length)}</summary>
+            <ul aria-label={t.signedOutList} className="flex flex-col gap-2 pt-2">
+              {signedOut.map((device) => row(device))}
+            </ul>
+          </details>
+        )}
+        {devices.data && (
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">{t.adminHelp}</summary>
+            <div className="flex flex-col gap-2 pt-2 text-muted-foreground">
+              <p>{t.signInHelp}</p>
+              {password.data !== undefined && (
+                <p>
+                  {fill(password.data.enabled ? t.passwordOn : t.passwordOff, {
+                    command: <code className="whitespace-nowrap font-mono">toodo password</code>,
+                  })}
+                </p>
+              )}
+            </div>
+          </details>
+        )}
+      </div>
     </section>
   );
 }

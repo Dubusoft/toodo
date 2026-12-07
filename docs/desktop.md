@@ -140,9 +140,9 @@ advanced link:
     then choose **Connect to the server** to go on as below.
 
 Each step has **Back**, and the demo stays below the card. Managing or deleting the toodo.dev
-account is in Settings > Account after you sign in.
+account is in Settings > Account & devices after you sign in.
 
-To switch to another server, disconnect the current one first: Settings > Account >
+To switch to another server, disconnect the current one first: Settings > Account & devices >
 **Disconnect server** opens the server on the toodo.dev account page, where **Disconnect
 server** signs it out of the account, and takes the app back to its first screen, which says
 what comes next. The disconnected server keeps its tasks and data, and running the account

@@ -16,8 +16,7 @@ export const settings = {
   sections: {
     general: "General",
     notifications: "Notifications",
-    devices: "Signed-in devices",
-    account: "toodo.dev account",
+    devices: "Account & devices",
     connections: "External AI connections",
     dori: "Dori",
     machines: "Work computers",
@@ -352,6 +351,7 @@ export const settings = {
     count: (count: number) => ` (${count} since the server started)`,
   },
   accountPanel: {
+    title: "toodo.dev account",
     intro: "This app signs in with your toodo.dev account.",
     signedInAs: (handle: string) => `This app is signed in with the toodo.dev account ${handle}.`,
     manageAccount: "Manage account on toodo.dev",

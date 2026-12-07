@@ -2,8 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEv
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
-import { AccountSettings } from "@/components/account-settings";
+import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
@@ -27,13 +26,11 @@ import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
 import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
 import { cn } from "@/lib/utils";
-import { relayHost } from "@/web/server";
 
 export type SettingsSection =
   | "general"
   | "notifications"
   | "devices"
-  | "account"
   | "connections"
   | "dori"
   | "guidelines"
@@ -54,8 +51,7 @@ type Group = { id: keyof Messages["settings"]["groups"]; sections: Section[] };
 const SECTIONS = {
   general: { id: "general", icon: <SlidersHorizontal /> },
   notifications: { id: "notifications", icon: <Bell />, status: <NotificationsStatus /> },
-  devices: { id: "devices", icon: <MonitorSmartphone />, status: <DevicesStatus /> },
-  account: { id: "account", icon: <UserRound /> },
+  devices: { id: "devices", icon: <UserRound />, status: <DevicesStatus /> },
   connections: { id: "connections", icon: <Plug /> },
   dori: { id: "dori", icon: <Activity /> },
   guidelines: { id: "guidelines", icon: <ScrollText /> },
@@ -68,14 +64,14 @@ const SECTIONS = {
 /**
  * The sections in three groups, most used first: My settings, with About last; Data; and Advanced,
  * which holds the connections, Dori's section only once the server has Dori (Advanced says how to
- * turn it on once it is known not to), the global guidelines, and Advanced. Account, with
- * deleting the toodo.dev account, only in the app built for the relay, which signs in with that account.
+ * turn it on once it is known not to), the global guidelines, and Advanced. My settings holds
+ * Account & devices, which in the app built for the relay also carries the toodo.dev account and its deletion.
  */
-function groupsFor(doriConnected: boolean | null, relayed: boolean): Group[] {
+function groupsFor(doriConnected: boolean | null): Group[] {
   return [
     {
       id: "mine",
-      sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices, ...(relayed ? [SECTIONS.account] : []), SECTIONS.about],
+      sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices, SECTIONS.about],
     },
     { id: "data", sections: [SECTIONS.backups, SECTIONS.trash] },
     {
@@ -212,7 +208,7 @@ export function SettingsDialog({
       setAdvancedOpen(false);
     }
   }
-  const groups = groupsFor(useDoriConnected(), relayHost !== null);
+  const groups = groupsFor(useDoriConnected());
   const sections = groups.flatMap((group) => group.sections);
   // A section that went away (Dori's, once the server turns out to have none) shows General.
   const shown = sections.some((item) => item.id === section) ? (section ?? "general") : "general";
@@ -411,8 +407,6 @@ export function SettingsDialog({
                     <NotificationsPanel />
                   ) : item.id === "devices" ? (
                     <DevicesPanel active={open && shown === "devices"} />
-                  ) : item.id === "account" ? (
-                    <AccountSettings />
                   ) : item.id === "connections" ? (
                     <AiConnectionsPanel />
                   ) : item.id === "dori" ? (
