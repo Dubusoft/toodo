@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import {
-  type AnswerDelivery, type AnswerRevision, type DecisionTarget, type DecisionsFile, decisionTargetOf, type DeliveryState, type OwnerDecision,
+  type AnswerDelivery, type AnswerRevision, clickMessageId, type DecisionTarget, type DecisionsFile, decisionTargetOf, type DeliveryState, type OwnerDecision,
   OwnerDecisionError, readDecisions, sameTarget, type TargetLane, updateDecisions, updateDecisionsIn,
 } from "./decision-store.ts";
 import { type LaneMessage, type LaneMessageStore, queueLaneMessage, updateLaneMessage } from "./lane-messages.ts";
@@ -258,9 +258,6 @@ export const decisionNoticeText = (d: OwnerDecision, r: AnswerRevision): string 
   if (r.choice === undefined) return undefined;
   return `${d.id}: ${r.choice}번으로 ${r.rev > 1 ? "바꿔 " : ""}기록했습니다. 레인 ${r.target.lane}에 전달하는 중입니다.`;
 };
-
-/** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
-export const clickMessageId = (interaction: string): string => `click:${interaction}`;
 
 /** ` via button` when revision `r` came from an answer button, else nothing. */
 export const viaButton = (r: Pick<AnswerRevision, "message">): string => (r.message.startsWith(clickMessageId("")) ? " via button" : "");

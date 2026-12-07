@@ -9,6 +9,7 @@ import {
   answeredLine,
   answerOutcomeLines,
   closeOwnerDecision,
+  openedLine,
   openLaneDecision,
   openOwnerDecision,
   ownerDecisionTick,
@@ -25,6 +26,7 @@ import {
   serializeRequestText,
   type DecisionChoices,
 } from "../src/runner/decision-text.ts";
+import { eventClass } from "../src/event-policy.ts";
 import type { ToodoWrite } from "../src/toodo-client.ts";
 import type { ToodoChat, ToodoPlace } from "../src/messenger/toodo-chat.ts";
 
@@ -239,6 +241,45 @@ test("a cancelled close, a request close, and a decision without a task record n
   await open(ctx);
   await closeOwnerDecision(ctx, "d3", { text: "Go", choice: 1 });
   expect(notes.notes).toEqual([]);
+});
+
+test("a lane question's note names its lane and who answered it: the lead, the owner's button, or the owner's reply", async () => {
+  const dir = stateDir();
+  const notes = fakeNotes();
+  const ctx = { ...context(dir), taskNotes: notes.writer };
+  const ask = (row: string) => openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: row, text: serializeDecisionText(choices) });
+  await ask("row-1");
+  await closeOwnerDecision(ctx, "d1", { text: "The existing code already uses it.", choice: 1 });
+  await ask("row-2");
+  updateDecisions(dir, (f) => ({ file: { ...f, decisions: f.decisions.map((d) => d.id === "d2"
+    ? { ...d, state: "answered" as const, answers: [{ channel: "toodo:thread/42", message: "click:toodo-5", at: 1, choice: 2 }] } : d) }, result: undefined }));
+  await closeOwnerDecision(ctx, "d2", { text: "Go", choice: 2 });
+  await ask("row-3");
+  recordOwnerAnswer(dir, "toodo:thread/42", "61", 1_800_000_000_100);
+  await closeOwnerDecision(ctx, "d3", { text: "Go", choice: 1 });
+  expect(notes.notes.map((n) => [n.task, n.note.split(":", 1)[0]])).toEqual([
+    [77, "Lane ap-77-1 question d1 (answered by the lead)"],
+    [77, "Lane ap-77-1 question d2 (answered by the owner via button)"],
+    [77, "Lane ap-77-1 question d3 (answered by the owner via reply)"],
+  ]);
+  expect(notes.notes[0]?.note).toBe("Lane ap-77-1 question d1 (answered by the lead): Which path should we take?\n\nOptions:\n1. Use the existing API\n2. Build a replacement\n\nChosen: 1. Use the existing API\n\nThe existing code already uses it.");
+});
+
+test("a lane question opens as urgent lane-question with the lead's close command; a lead decision and a lane request stay digest", async () => {
+  const ctx = context(stateDir());
+  const lane = (await openLaneDecision(ctx, { key: "ap-77-1", thread: "none" }, { id: "row-1", text: serializeDecisionText(choices) }))?.decision;
+  if (!lane) throw new Error("expected a lane decision");
+  const line = openedLine(lane);
+  expect(line).toStartWith("OWNER_DECISION_OPENED d1 lane-question ap-77-1 blocking ");
+  expect(line).toContain('dori decision close d1 --choice N --text "..." (it closes the card and types --text into lane ap-77-1)');
+  expect(eventClass(line)).toBe("lead-urgent");
+  const lead = (await open(ctx, { lane: "ap-77-1" })).decision;
+  expect(openedLine(lead)).toStartWith("OWNER_DECISION_OPENED d2 lane ap-77-1 ");
+  expect(eventClass(openedLine(lead))).toBe("lead-digest");
+  const request = serializeRequestText({ need: "The login code", reason: "r", waiting: "w", blocking: true });
+  const asked = (await openLaneDecision(ctx, { key: "ap-78-1", thread: "none" }, { id: "row-2", text: request }))?.decision;
+  if (!asked) throw new Error("expected a lane request");
+  expect(eventClass(openedLine(asked))).toBe("lead-digest");
 });
 
 test("a failing note writer does not fail the close", async () => {

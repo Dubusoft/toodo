@@ -77,6 +77,9 @@ const URGENT_KINDS = [
   "AUTOPILOT_LANE_FAILED", "AUTOPILOT_LANE_DONE",
   // Owner decision answers, stuck posts, and missing threads require the lead to act or check state.
   "OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE",
+  // A lane's own question to the owner (owner-decisions.ts openedLine): the lead checks it before the owner answers and
+  // settles a technical choice itself, since a button answer goes straight to the lane.
+  "OWNER_DECISION_OPENED * lane-question",
   // A direct decision answer whose lane session is gone: the lead takes the answer over (owner-decisions.ts).
   "DECISION_ANSWER_UNDELIVERED",
   // A direct answer changed or withdrawn after an older revision may have reached the lane, or a different answer button
@@ -116,7 +119,7 @@ const DIGEST_KINDS = [
   // A nudge that could not be typed is the one nudge outcome the lead hears about (the lane may be stuck).
   "NUDGED * * min silent, delivery failed;",
   "TOODO_TASK_STATUS", "TOODO_TASK_RESYNC",
-  // OWNER_DECISION_OPENED is digest: opening a thread needs no immediate lead action.
+  // A decision the lead or the supervisor opened (a review limit) is digest: opening it needs no immediate lead action.
   "OWNER_DECISION_OPENED",
   // A lane's nonblocking input request (lane-reports.ts): the lane went ahead, so it is news for the lead, not the owner.
   "LANE_REQUEST_NONBLOCKING",

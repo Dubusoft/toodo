@@ -88,11 +88,12 @@ test("routine PR states, runner link states, a delivered nudge and queueing Tood
   ] as const) expect([line, eventClass(line)]).toEqual([line, cls]);
 });
 
-test("owner decision answers and failures are urgent; opening a decision stays digest", () => {
+test("owner decision answers and failures are urgent; a lane's question opening is urgent, any other opening stays digest", () => {
   for (const kind of ["OWNER_DECISION_ANSWERED", "OWNER_DECISION_STUCK", "OWNER_DECISION_THREAD_GONE"]) {
     expect(eventClass(`${kind} d3 lane ap-1-1 details`)).toBe("lead-urgent");
   }
   expect(eventClass("OWNER_DECISION_OPENED d3 lane ap-1-1 question")).toBe("lead-digest");
+  expect(eventClass("OWNER_DECISION_OPENED d3 lane-question ap-1-1 blocking - question; before the owner answers")).toBe("lead-urgent");
 });
 
 test("a worker machine going OFFLINE wakes the lead; ONLINE is digest; the retired agent kinds have no entry", () => {

@@ -28,6 +28,9 @@ export type OwnerDecisionState = "posting" | "open" | "answered" | "closed";
  */
 export type OwnerAnswer = { readonly channel: string; readonly message: string; readonly at: number; readonly choice?: number };
 
+/** The owner "message" of an answer-button click (decision-inbound.ts routeDecisionClick): one per choice message. */
+export const clickMessageId = (interaction: string): string => `click:${interaction}`;
+
 export type OwnerDecision = DecisionChoices & {
   /** `d<n>`. */
   readonly id: string;

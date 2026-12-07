@@ -373,7 +373,7 @@ test("routing: a question with choices opens an owner decision through the opene
   expect(await routeReports(deps, store, (id, line) => { journal.push([id, line]); }, "/home/test", opener)).toEqual([`LANE_REPORT_ROUTED ${row.id} question decision`]);
   expect(asked).toEqual([row.id]);
   expect(journal).toEqual([["owner-decision-opened:d1", openedLine(decision)]]);
-  expect(journal[0]?.[1]).toStartWith("OWNER_DECISION_OPENED d1 lane local-lane blocking");
+  expect(journal[0]?.[1]).toStartWith("OWNER_DECISION_OPENED d1 lane-question local-lane blocking");
   expect(store.list()[0]).toMatchObject({ route: "decision", eventId: "owner-decision-opened:d1" });
 });
 
