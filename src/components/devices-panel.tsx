@@ -58,11 +58,17 @@ function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke:
             className="flex flex-col gap-1 rounded-md border border-destructive/40 p-2"
             onKeyDown={escapeCloses(() => setConfirming(false), revoke.isPending)}
           >
-            <p>
-              {device.current
-                ? t.revokeCurrent
-                : t.revokeOther}
-            </p>
+            {device.current ? (
+              <>
+                <p>{t.revokeCurrent}</p>
+                <details>
+                  <summary className="cursor-pointer text-muted-foreground">{t.signInAgainHelp}</summary>
+                  <p className="text-muted-foreground">{t.signInAgainCommand}</p>
+                </details>
+              </>
+            ) : (
+              <p>{t.revokeOther}</p>
+            )}
             <div className="flex gap-1">
               <Button
                 changesData
