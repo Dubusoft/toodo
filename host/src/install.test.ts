@@ -953,6 +953,17 @@ describe("update", () => {
     expect(attached).toEqual([{ argv: ["npm", "install", "-g", spec] }, { argv: [join(home, "npm", "bin", "toodo"), "init", "--no-service"] }]);
   });
 
+  test("a Windows npm install without Dori runs the toodo.cmd npm put in the global prefix", async () => {
+    const attached: { argv: string[] }[] = [];
+    const d = npmInstall(updateDeps({ manager: "process" }, attached), { latest: "99.0.0", dev: "99.0.0-dev.1" }, join(home, "npm"));
+    const record = paths(d.env, "win32");
+    mkdirSync(record.config, { recursive: true });
+    writeFileSync(join(record.config, "install.json"), JSON.stringify({ ...INSTALL, manager: "process", lib: record.lib }));
+    const spec = `@dubusoft/toodo@${dev ? "99.0.0-dev.1" : "99.0.0"}`;
+    expect(await update({ ...d, platform: "win32" }, [])).toBe(0);
+    expect(attached).toEqual([{ argv: ["npm", "install", "-g", spec] }, { argv: [join(home, "npm", "toodo.cmd"), "init", "--no-service"] }]);
+  });
+
   test("an npm install on the newest version installs nothing", async () => {
     const attached: { argv: string[] }[] = [];
     const lines: string[] = [];
