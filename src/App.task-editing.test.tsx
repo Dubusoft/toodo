@@ -94,7 +94,7 @@ describe("App: creating and editing tasks", () => {
     expect(title).toHaveFocus();
 
     fireEvent.focusIn(title);
-    fireEvent.click(screen.getByRole("heading", { name: "toodo" }));
+    fireEvent.pointerDown(screen.getByRole("heading", { name: "toodo" }));
     expect(within(form).queryByLabelText("Description")).not.toBeInTheDocument();
   });
 
