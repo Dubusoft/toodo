@@ -22,7 +22,9 @@ import { stepper, type Progress } from "./steps.ts";
  * toodo.dev link (`relay/link.json`, from `dori runner relay-link`) out of the owner's account, and deletes
  * the runner directory `<root>/runner` (the Toodo root as RUNNER_DIR_SH / RUNNER_DIR_PS1 resolve it), keys included, so
  * a later install enrolls fresh; the root itself stays. hc's core and its autostart
- * unit or agent are left alone (stopping the core would end every lane on the host).
+ * unit or agent are left alone (stopping the core would end every lane on the host). An ssh runner this host's hc
+ * knows as a machine for the web live view (`hcMachine`, install.ts) is then forgotten there with `hc machine rm`,
+ * best-effort (its terminals keep running on the host).
  */
 
 export const REMOVE_TIMEOUT_MS = 60_000;
@@ -39,7 +41,8 @@ export type RemoveDeps = {
   readonly progress?: Progress;
 };
 
-export type RemoveRequest = { readonly machine: GuardMachine; readonly label: string; readonly transport?: "ssh" | "hc" };
+/** `hcMachine`: this host's hc knows `label` as a machine. */
+export type RemoveRequest = { readonly machine: GuardMachine; readonly label: string; readonly transport?: "ssh" | "hc"; readonly hcMachine?: boolean };
 
 /** The first line the script prints over hc, which tells its own exit code from hc's. */
 const HC_REMOVE_START = "DORI_REMOVE_START";
@@ -184,5 +187,10 @@ export const removeRunner = async (deps: RemoveDeps, req: RemoveRequest): Promis
   const result = removeResult(r);
   if (result.ok) step("uninstall", "done");
   else step("uninstall", "failed", `${result.code} ${result.detail}`);
+  if (result.ok && req.hcMachine) {
+    const rm = await deps.run(["hc", "--json", "machine", "rm", req.label], { timeoutMs: REMOVE_TIMEOUT_MS });
+    if (rm.code === 0) step("live view", "done", `hc machine ${req.label} forgotten`);
+    else step("live view", "failed", `${hcDetail("machine rm", rm)}; run hc machine rm ${req.label} here`);
+  }
   return result;
 };

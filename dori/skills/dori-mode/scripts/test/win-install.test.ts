@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { clearShellModes, encodedPowerShell, sshArgv } from "../src/remote-guard.ts";
 import { INSTALL_EXIT, INSTALL_TIMEOUT_MS, WIN_BUN, WIN_INSTALL_TIMEOUT_MS, bunPinDir, bunPinUrl, bundleVersion, installRunner, installScript, pasteInstallScript, remoteUnit, scpArgv, windowsInstallScript, windowsTemplates, winRun } from "../src/runner/install.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
+import { readHcMachines, writeHcMachine } from "../src/runner/hc-machines.ts";
 
 const CODE = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWo";
 const FINGERPRINT = "sha256:0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
@@ -203,6 +204,11 @@ const expectWinPass = (scp: Call | undefined, ssh: Call | undefined, want: strin
   expect(ssh?.opts?.stdin).toBeUndefined();
   expect(ssh?.opts?.timeoutMs).toBe(WIN_INSTALL_TIMEOUT_MS);
 };
+/** The last Windows pass's scp and ssh calls, skipping the live view step's hc calls after it. */
+const lastPass = (calls: readonly Call[]): [Call | undefined, Call | undefined] => {
+  const pass = calls.filter((c) => c.argv[0] !== "hc");
+  return [pass.at(-2), pass.at(-1)];
+};
 const request = () => {
   const stateDir = mkdtempSync(join(tmpdir(), "win-install-state-"));
   dirs.push(stateDir);
@@ -216,7 +222,8 @@ const deps = (run: ReturnType<typeof fakeRun>["run"], kind?: "posix" | "windows"
 test("a Windows machine gets the script uploaded by scp and run from that file, and the secret only in the file", async () => {
   const { run, calls } = fakeRun(() => ({}));
   expect(await installRunner(deps(run, "windows"), request())).toEqual({ ok: true, version: bundleVersion(BUNDLE) });
-  expect(calls).toHaveLength(2);
+  // The two hc calls after the pass are the live view step (installRunner adds the host to this host's hc).
+  expect(calls).toHaveLength(4);
   expectWinPass(calls[0], calls[1], script());
   expect((calls[1]?.argv.at(-1) ?? "").length).toBeLessThan(8191);
   for (const call of calls) for (const arg of call.argv) { expect(arg).not.toContain(CODE); expect(arg).not.toContain(FINGERPRINT); }
@@ -224,6 +231,42 @@ test("a Windows machine gets the script uploaded by scp and run from that file, 
   const local = calls[0]?.argv.at(-2) ?? "";
   expect(existsSync(local)).toBe(false);
   expect(existsSync(join(local, ".."))).toBe(false);
+});
+
+test("a Windows install adds the host to this host's hc under its label and records it for the web live view", async () => {
+  const lines: string[] = [];
+  const { run, calls } = fakeRun((_c, argv) => (argv[0] === "hc" && argv[3] === "ls" ? { out: '{"machines":[{"name":"other"}]}' } : {}));
+  const req = request();
+  writeHcMachine(req.stateDir, "other", "other");
+  expect((await installRunner({ ...deps(run, "windows"), progress: (l) => lines.push(l) }, req)).ok).toBe(true);
+  expect(calls.slice(2).map((c) => c.argv)).toEqual([["hc", "--json", "machine", "ls"], ["hc", "--json", "machine", "add", "--install", "--name", LABEL, machine.target]]);
+  expect(calls[3]?.opts?.timeoutMs).toBe(INSTALL_TIMEOUT_MS);
+  expect(readHcMachines(req.stateDir)).toEqual({ other: "other", [LABEL]: LABEL });
+  expect(lines).toContain(`RUNNER_STEP runner=${LABEL} live view done: hc machine ${LABEL}; web live view attaches over hc`);
+
+  // One hc already knows is not added again; the mapping is still written (an upgrade of an older install).
+  const known = fakeRun((_c, argv) => (argv[0] === "hc" ? { out: `{"machines":[{"name":"${LABEL}"}]}` } : {}));
+  const again = request();
+  expect((await installRunner(deps(known.run, "windows"), again)).ok).toBe(true);
+  expect(known.calls.filter((c) => c.argv[0] === "hc").map((c) => c.argv[3])).toEqual(["ls"]);
+  expect(readHcMachines(again.stateDir)).toEqual({ [LABEL]: LABEL });
+});
+
+test("a Windows install whose hc machine add fails still succeeds, records no live view machine, and says the live view polls", async () => {
+  const lines: string[] = [];
+  const { run } = fakeRun((_c, argv) => (argv[0] !== "hc" ? {} : argv[3] === "ls" ? { out: '{"machines":[]}' } : { code: 1, err: '{"error":{"message":"ssh: connect refused"}}' }));
+  const req = request();
+  expect(await installRunner({ ...deps(run, "windows"), progress: (l) => lines.push(l) }, req)).toEqual({ ok: true, version: bundleVersion(BUNDLE) });
+  expect(readHcMachines(req.stateDir)).toEqual({});
+  expect(lines).toContain(`RUNNER_STEP runner=${LABEL} live view failed: hc machine add: ssh: connect refused; the web live view falls back to screen polling`);
+  // No hc on this host at all (it cannot be spawned): the same.
+  const missing = request();
+  const absent = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> => {
+    if (argv[0] === "hc") throw new Error("spawn hc ENOENT");
+    return fakeRun(() => ({})).run(argv, opts);
+  };
+  expect((await installRunner(deps(absent, "windows"), missing)).ok).toBe(true);
+  expect(readHcMachines(missing.stateDir)).toEqual({});
 });
 
 test("a failed upload maps like an ssh failure and skips the ssh step", async () => {
@@ -250,17 +293,17 @@ test("installRunner probes the machine kind and branches on it", async () => {
   // A PowerShell host: the sh probe is not recognized, the encoded PowerShell probe answers.
   const win = fakeRun((c) => (c.includes("DORI_POSIX") ? { code: 1, err: "'x' is not recognized as an internal or external command" } : c.startsWith("powershell") && decodePs(c).includes("DORI_PS_") ? { out: "DORI_PS_42\r\n" } : {}));
   expect((await installRunner(deps(win.run), request())).ok).toBe(true);
-  expectWinPass(win.calls.at(-2), win.calls.at(-1), script());
+  expectWinPass(...lastPass(win.calls), script());
   clearShellModes();
   // A Linux host: the sh probe answers and uname says Linux.
   const linux = fakeRun((c) => (c.includes("DORI_POSIX") ? { out: "DORI_POSIX_42\n" } : c === "uname -s" ? { out: "Linux\n" } : {}));
   expect((await installRunner(deps(linux.run), request())).ok).toBe(true);
-  expect(linux.calls.map((c) => c.argv.at(-1))).toEqual([expect.stringContaining("DORI_POSIX"), "uname -s", "sh -s"]);
+  expect(linux.calls.filter((c) => c.argv[0] !== "hc").map((c) => c.argv.at(-1))).toEqual([expect.stringContaining("DORI_POSIX"), "uname -s", "sh -s"]);
   clearShellModes();
   // Git Bash as the ssh shell: POSIX, but uname names MINGW, so the Windows install runs.
   const bash = fakeRun((c) => (c.includes("DORI_POSIX") ? { out: "DORI_POSIX_42\n" } : c === "uname -s" ? { out: "MINGW64_NT-10.0-19045\n" } : {}));
   expect((await installRunner(deps(bash.run), request())).ok).toBe(true);
-  expectWinPass(bash.calls.at(-2), bash.calls.at(-1), script());
+  expectWinPass(...lastPass(bash.calls), script());
   clearShellModes();
   // No shell answers, or ssh fails: refused before a code is issued.
   let issued = 0;
@@ -278,7 +321,8 @@ test("the POSIX script exits 8 on a Windows uname, and installRunner then retrie
   expect(installScript(BUNDLE, "u", LABEL, LISTEN, ISSUE, "p", [], { unit: "", plist: "" })).toContain(`MINGW*|MSYS*|CYGWIN*) exit ${INSTALL_EXIT.windowsShell} ;;`);
   const { run, calls } = fakeRun((c) => (c === "sh -s" ? { code: INSTALL_EXIT.windowsShell } : {}));
   expect(await installRunner(deps(run, "posix"), request())).toEqual({ ok: true, version: bundleVersion(BUNDLE) });
-  expect(calls).toHaveLength(3);
+  // Then the live view step's two hc calls.
+  expect(calls).toHaveLength(5);
   expect(calls[0]?.argv).toEqual(sshArgv(machine.target, "sh -s"));
   expectWinPass(calls[1], calls[2], script());
 });

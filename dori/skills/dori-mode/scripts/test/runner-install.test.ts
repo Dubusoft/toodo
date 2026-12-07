@@ -10,6 +10,8 @@ import { loadPolicy } from "../src/runner/policy.ts";
 import { LANE_SANDBOX_MACOS_TEMPLATE, LANE_SANDBOX_TEMPLATE } from "../src/lane-sandbox-install.ts";
 import { enrollOverStdio, RunnerAuth, SupervisorAuth } from "../src/runner/auth.ts";
 import { readRunnerEndpoints, removeRunnerEndpoint } from "../src/runner/endpoints.ts";
+import { readHcMachines } from "../src/runner/hc-machines.ts";
+import { installedTransport } from "../src/runner/machines.ts";
 import { FORBIDDEN, walk } from "../src/runner/graph-check.ts";
 import { downloadToken, PasteEnrollments } from "../src/runner/paste-enroll.ts";
 
@@ -47,7 +49,8 @@ test("the enrollment code and fingerprint go only on stdin, never in an argv ele
   const issued = { count: 0 };
   const result = await installRunner({ run, bundle: async () => BUNDLE, unitTemplate: UNIT, kind: posixKind }, request(issued));
   expect(result).toEqual({ ok: true, version: bundleVersion(BUNDLE) });
-  expect(calls).toHaveLength(1);
+  // The install pass, then the live view step's hc machine ls and add.
+  expect(calls.map((c) => c.argv[0])).toEqual(["ssh", "hc", "hc"]);
   const call = calls[0] as Call;
   expect(call.argv).toEqual(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", "dori@worker-a", "sh -s"]);
   for (const arg of call.argv) {
@@ -156,6 +159,7 @@ test("real runner enroll-only completes two SSH stdio passes without a superviso
   try {
     const result = await installRunner({
       run: async (argv, opts) => {
+        if (argv[0] === "hc") return { code: 0, out: "", err: "" };
         calls.push({ argv, opts });
         expect(readRunnerEndpoints(req.stateDir)).toEqual({});
         return runScript(host, opts!.stdin!);
@@ -235,12 +239,48 @@ test("Windows enrollment returns its proof on SSH stdout and receives the respon
       bundle: async () => BUNDLE, kind: async () => ({ ok: true, kind: "windows" }),
     }, { ...req, issue: () => ({ code, fingerprint: auth.fingerprint }), enroll: (body) => auth.enroll(body) });
     expect(result).toMatchObject({ ok: true });
-    expect(calls.map((call) => call.argv[0])).toEqual(["scp", "ssh", "scp", "ssh"]);
+    // Then the live view step's hc machine ls and add.
+    expect(calls.map((call) => call.argv[0])).toEqual(["scp", "ssh", "scp", "ssh", "hc", "hc"]);
     expect(uploads[0]).not.toContain("$Enroll.StandardInput.Write('reply=");
     expect(uploads[1]).toContain("$Enroll.StandardInput.Write('reply=");
     expect(calls.flatMap((call) => call.argv).join(" ")).not.toContain(code);
     expect(worker.supervisorKey()).toBe(auth.publicKey);
   } finally { auth.close(); }
+});
+
+test("an ssh install adds the host to this host's hc under its label and records the live view machine and the ssh transport", async () => {
+  const lines: string[] = [];
+  const { run, calls } = fakeRun();
+  const req = request({ count: 0 });
+  expect(await installRunner({ run, bundle: async () => BUNDLE, unitTemplate: UNIT, kind: posixKind, progress: (l) => lines.push(l) }, req)).toEqual({ ok: true, version: bundleVersion(BUNDLE) });
+  expect(calls.slice(1).map((c) => c.argv)).toEqual([["hc", "--json", "machine", "ls"], ["hc", "--json", "machine", "add", "--install", "--name", "worker-a", "dori@worker-a"]]);
+  expect(readHcMachines(req.stateDir)).toEqual({ "worker-a": "worker-a" });
+  expect(lines).toContain("RUNNER_STEP runner=worker-a live view done: hc machine worker-a; web live view attaches over hc");
+  // The machine it just added does not turn its next upgrade into an hc install.
+  expect(installedTransport(req.stateDir, "worker-a", new Set(["worker-a"]))).toBe("ssh");
+
+  // A label hc already knows only gets the mapping.
+  const knownCalls: string[][] = [];
+  const known = request({ count: 0 });
+  const knownRun = async (argv: readonly string[]): Promise<Ran> => {
+    knownCalls.push([...argv]);
+    return { code: 0, out: argv[0] === "hc" ? '{"machines":[{"name":"worker-a"}]}' : "", err: "" };
+  };
+  expect((await installRunner({ run: knownRun, bundle: async () => BUNDLE, unitTemplate: UNIT, kind: posixKind }, known)).ok).toBe(true);
+  expect(knownCalls.filter((a) => a[0] === "hc")).toEqual([["hc", "--json", "machine", "ls"]]);
+  expect(readHcMachines(known.stateDir)).toEqual({ "worker-a": "worker-a" });
+});
+
+test("an ssh install whose hc machine add fails still succeeds, records the ssh transport but no live view machine", async () => {
+  const lines: string[] = [];
+  const req = request({ count: 0 });
+  const run = async (argv: readonly string[]): Promise<Ran> =>
+    argv[0] !== "hc" ? { code: 0, out: "", err: "" } : argv[3] === "ls" ? { code: 0, out: '{"machines":[]}', err: "" } : { code: 1, out: "", err: '{"error":{"message":"ssh: connect refused"}}' };
+  expect(await installRunner({ run, bundle: async () => BUNDLE, unitTemplate: UNIT, kind: posixKind, progress: (l) => lines.push(l) }, req)).toEqual({ ok: true, version: bundleVersion(BUNDLE) });
+  expect(readHcMachines(req.stateDir)).toEqual({});
+  expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
+  expect(installedTransport(req.stateDir, "worker-a", new Set())).toBe("ssh");
+  expect(lines).toContain("RUNNER_STEP runner=worker-a live view failed: hc machine add: ssh: connect refused; the web live view falls back to screen polling");
 });
 
 test("a malformed SSH enrollment request fails without recording an endpoint", async () => {
@@ -826,6 +866,8 @@ test("over hc, the machine is added once, files go up with hc file write, the sc
     "--", "sh", "-c", 'umask 077 && exec "$@"', "sh", "/opt/bun/bun", "/home/w/.toodo/runner/bin/dori.js", ...ARGS,
   ]]);
   expect(readRunnerEndpoints(req.stateDir)).toEqual({ "worker-a": [req.listenAddress] });
+  expect(readHcMachines(req.stateDir)).toEqual({ "worker-a": "worker-a" });
+  expect(installedTransport(req.stateDir, "worker-a", new Set())).toBe("hc");
   expect(hcInstallNote("terminal")).toBe("hc=terminal (the runner runs in the kept hc terminal dori-runner)");
 
   const known = hcHost((args) => (args[0] === "machine" ? { out: '{"machines":[{"name":"worker-a"}]}' } : args[0] === "exec" ? HC_OK : undefined));
@@ -879,6 +921,7 @@ test("over hc, hc's own failures are unreachable, while the script's exit codes 
     expect(result.ok ? "ok" : result.code).toBe(code);
     if (detail !== undefined && !result.ok) expect(result.detail).toBe(detail);
     expect(readRunnerEndpoints(req.stateDir)).toEqual({});
+    expect(readHcMachines(req.stateDir)).toEqual({});
     expect(host.calls.some((c) => c.argv[0] === "ssh")).toBe(false);
   }
 });

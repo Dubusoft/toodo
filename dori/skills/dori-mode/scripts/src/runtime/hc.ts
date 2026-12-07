@@ -108,8 +108,9 @@ export const ensureHc = async (run: Runner, platform: NodeJS.Platform = process.
 };
 
 /**
- * The names of the machines this host's hc has added (`hc machine ls`): `dori runner install` and `dori runner upgrade`
- * deploy a runner whose label is one of them over hc rather than ssh. No hc on this host (it cannot be spawned) is no
+ * The names of the machines this host's hc has added (`hc machine ls`): `dori runner install` skips adding a known one,
+ * and a runner with no recorded transport whose label is one of them is deployed over hc (machines.ts
+ * installedTransport). No hc on this host (it cannot be spawned) is no
  * machine; an hc that answers with an error throws, so a known hc host is never mistaken for an ssh one.
  */
 export const hcMachineNames = async (run: Runner): Promise<ReadonlySet<string>> => {

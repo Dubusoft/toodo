@@ -179,7 +179,8 @@ off later, run the following on that machine:
   stop its `.toodo/runner/bin/dori.js runner serve` process there, then `rm -rf ~/.toodo/runner`
   there (`~/.dori/runner` on a runner still on the legacy root).
 
-On this machine, `hc machine rm <label>` forgets a machine that was added over hc. A runner
+On this machine, `hc machine rm <label>` forgets a machine that was added over hc (`dori runner
+remove` does it for a runner installed over ssh, which install adds to hc for the web live view). A runner
 linked to toodo.dev stays on the account page until it is removed there.
 
 On Linux a systemd user service stops when its user logs out unless lingering is on;
