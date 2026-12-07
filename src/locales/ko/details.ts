@@ -1,5 +1,8 @@
 import type { Messages } from "@/locales/en";
 
+// Object particle for a number read in Sino-Korean: digits 0,1,3,6,7,8 end in a final consonant (영/십, 일, 삼, 육, 칠, 팔).
+const objectParticle = (n: number) => ("013678".includes(String(n).slice(-1)) ? "을" : "를");
+
 export const details: Partial<Messages["details"]> = {
   actions: {
     unsaved: "저장하지 않은 변경 사항",
@@ -278,21 +281,21 @@ export const details: Partial<Messages["details"]> = {
     conclusion: (id: number) => `#${id} 하지 않기로 한 이유`,
     discardConclusion: (id: number) => `#${id} 이유 입력 버리기`,
     discardConclusionQuestion: (id: number) => `#${id} 하지 않기로 한 이유를 버릴까요?`,
-    shippedByOther: (id: number) => `#${id}를 다른 태스크에서 해결됨으로 완료`,
+    shippedByOther: (id: number) => `#${id}${objectParticle(id)} 다른 태스크에서 해결됨으로 완료`,
     reopen: (id: number) => `#${id} 다시 열기`,
-    reopenReason: (id: number) => `#${id}를 다시 여는 이유`,
-    discardReopen: (id: number) => `#${id}를 다시 여는 이유 버리기`,
-    discardReopenQuestion: (id: number) => `#${id}를 다시 여는 이유를 버릴까요?`,
+    reopenReason: (id: number) => `#${id}${objectParticle(id)} 다시 여는 이유`,
+    discardReopen: (id: number) => `#${id}${objectParticle(id)} 다시 여는 이유 버리기`,
+    discardReopenQuestion: (id: number) => `#${id}${objectParticle(id)} 다시 여는 이유를 버릴까요?`,
     outcome: (id: number) => `#${id} 결과`,
     newOutcome: (id: number) => `#${id}의 새 결과`,
     outcomeNote: (id: number) => `#${id} 결과 메모`,
     discardOutcome: (id: number) => `#${id} 결과 버리기`,
     discardOutcomeQuestion: (id: number) => `#${id}의 새 결과를 버릴까요?`,
-    shippedForm: (id: number) => `#${id}를 다른 태스크에서 해결됨으로 완료`,
-    shippedTask: (id: number) => `#${id}를 해결한 태스크`,
+    shippedForm: (id: number) => `#${id}${objectParticle(id)} 다른 태스크에서 해결됨으로 완료`,
+    shippedTask: (id: number) => `#${id}${objectParticle(id)} 해결한 태스크`,
     shippedNote: (id: number) => `#${id} 해결 내역`,
     discardShipped: (id: number) => `#${id} 완료 입력 버리기`,
-    discardShippedQuestion: (id: number) => `#${id}를 다른 태스크에서 해결됨으로 완료하려던 입력을 버릴까요?`,
+    discardShippedQuestion: (id: number) => `#${id}${objectParticle(id)} 다른 태스크에서 해결됨으로 완료하려던 입력을 버릴까요?`,
     note: (id: number) => `#${id} 완료 메모`,
     editNote: (id: number) => `#${id} 완료 메모 편집`,
     noteForm: (id: number) => `#${id} 완료 메모 양식`,
@@ -316,10 +319,10 @@ export const details: Partial<Messages["details"]> = {
     editNoteTooltip: "메모 편집",
     noteHint: "성과, 영향, 결정 사항, 후속 조치를 적으세요. 이 메모는 리뷰에 포함됩니다.",
     saveNote: "메모 저장",
-    concludeDescription: (id: number) => `#${id}를 완료하지 않고 하지 않기로 합니다. 이 태스크에 의존하는 태스크는 계속 차단됩니다.`,
-    reopenDescription: (id: number) => `#${id}를 다시 열면 일시 중지 상태가 됩니다. 재개를 눌러 작업을 이어갈 수 있습니다. 기존 결과와 완료 메모는 입력한 사유와 함께 진행 메모로 옮겨집니다.`,
+    concludeDescription: (id: number) => `#${id}${objectParticle(id)} 완료하지 않고 하지 않기로 합니다. 이 태스크에 의존하는 태스크는 계속 차단됩니다.`,
+    reopenDescription: (id: number) => `#${id}${objectParticle(id)} 다시 열면 일시 중지 상태가 됩니다. 재개를 눌러 작업을 이어갈 수 있습니다. 기존 결과와 완료 메모는 입력한 사유와 함께 진행 메모로 옮겨집니다.`,
     outcomeDescription: (id: number, resolution: string) => `#${id}의 현재 결과: ${resolution}. 결과를 바로잡습니다. 이전 결과와 메모는 진행 메모로 남습니다. 하지 않기로 한 상태인 동안 의존 태스크는 대기합니다.`,
-    shippedDescription: (id: number) => `다른 태스크에서 해결된 것으로 #${id}를 완료합니다. 이제 이 태스크에 의존하는 태스크를 시작할 수 있습니다.`,
+    shippedDescription: (id: number) => `다른 태스크에서 해결된 것으로 #${id}${objectParticle(id)} 완료합니다. 이제 이 태스크에 의존하는 태스크를 시작할 수 있습니다.`,
   },
   wait: {
     form: (id: number) => `#${id} 대기`,
