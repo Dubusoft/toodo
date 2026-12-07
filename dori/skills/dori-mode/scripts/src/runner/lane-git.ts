@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { repoFromRemoteUrl } from "../git-remote.ts";
 import type { Runner } from "../run.ts";
 import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies } from "./protocol.ts";
 
@@ -328,7 +329,56 @@ export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string)
     if (held) return { code: 1, out: "", err: capOutput(held) };
   }
   const r = await run(argv, { timeoutMs: body.op === "remote-branch-delete" ? GIT_PUSH_TIMEOUT_MS : GIT_TIMEOUT_MS });
+  if (body.op === "worktree-add" && body.path && r.code === 0) {
+    const named = await writeMemoryName(run, body.path);
+    return { code: 0, out: capOutput([r.out.trimEnd(), named.out].filter(Boolean).join("\n")), err: capOutput([r.err.trimEnd(), named.err].filter(Boolean).join("\n")) };
+  }
   return { code: r.code, out: capOutput(r.out), err: capOutput(r.err) };
+};
+
+/** The omo memory name of a repository with origin `url`: `<owner>-<repo>`, lowercased; undefined for a local path. */
+export const memoryNameOf = (url: string): string | undefined => repoFromRemoteUrl(url)?.replace("/", "-").toLowerCase();
+
+/** What `writeMemoryName` puts in `info/exclude`: the config and omo's migration backups of it, at the worktree top. */
+const MEMORY_EXCLUDES = [`/${OMO_CONFIG}`, `/${OMO_CONFIG}.bak.*`];
+
+/**
+ * Names the omo memory of the worktree `worktree-add` just made at `path`, so every lane of one repository shares a
+ * memory whatever its path: omo derives a memory from the cwd path unless `.omo/omo.jsonc` names one. A repository that
+ * tracks that file keeps it (its own name wins), and an existing file is never overwritten. Otherwise the file gets
+ * `memory.agent` = memoryNameOf(origin), after its path and omo's backups of it go into the repository's shared
+ * `info/exclude`, so the worktree stays clean (worktreeState) and the file is never committed. No origin URL writes
+ * nothing, and neither does a repository whose `.gitignore` re-includes the file (it would not be ignored). The worktree was made either way: a failure is an `OMO_MEMORY_NAME_FAILED` line in `err`, never a failed op.
+ */
+const writeMemoryName = async (run: Runner, path: string): Promise<{ readonly out?: string; readonly err?: string }> => {
+  const git = (...args: string[]) => run(["git", "-C", path, ...args], { timeoutMs: GIT_TIMEOUT_MS });
+  const failed = (why: string) => ({ err: `OMO_MEMORY_NAME_FAILED ${path}: ${why.trim()}` });
+  const tracked = await git("ls-files", "--", OMO_CONFIG);
+  if (tracked.code !== 0) return failed(tracked.err || tracked.out);
+  if (tracked.out.trim() !== "" || existsSync(join(path, OMO_CONFIG))) return {};
+  const origin = await git("remote", "get-url", "origin");
+  const name = origin.code === 0 ? memoryNameOf(origin.out) : undefined;
+  if (!name) return {};
+  const common = await git("rev-parse", "--git-common-dir");
+  if (common.code !== 0 || !common.out.trim()) return failed(common.err || "git rev-parse --git-common-dir printed nothing");
+  try {
+    const exclude = resolve(path, common.out.trim(), "info", "exclude");
+    const lines = existsSync(exclude) ? readFileSync(exclude, "utf8").split("\n") : [];
+    const missing = MEMORY_EXCLUDES.filter((line) => !lines.includes(line));
+    if (missing.length) {
+      mkdirSync(dirname(exclude), { recursive: true });
+      const lead = lines.length > 0 && lines.at(-1) !== "" ? "\n" : "";
+      appendFileSync(exclude, `${lead}${missing.join("\n")}\n`);
+    }
+    // A .gitignore pattern such as `!.omo/omo.jsonc` beats info/exclude: the file would then leave the worktree dirty.
+    const ignored = await git("check-ignore", "-q", "--", OMO_CONFIG);
+    if (ignored.code !== 0) return failed(`${OMO_CONFIG} is not ignored there (a .gitignore re-includes it), so it is not written`);
+    mkdirSync(join(path, ".omo"), { recursive: true });
+    writeFileSync(join(path, OMO_CONFIG), `${JSON.stringify({ memory: { agent: name } }, null, 2)}\n`, { flag: "wx" });
+  } catch (e) {
+    return failed(e instanceof Error ? e.message : String(e));
+  }
+  return { out: `OMO_MEMORY_NAME ${name} ${path}` };
 };
 
 /** Restores omo's migrated config to HEAD and deletes its backups in worktree `path`, when they are its only changes. */

@@ -122,8 +122,11 @@ export const defaultWorktreeBase = async (deps: FlowDeps, worktree: string, done
   return facts ? `origin/${repoBase(facts)}` : DEFAULT_WORKTREE_BASE;
 };
 
-/** `--worktree <repo> [--base <remote>/<branch>]`: `repo` is owner/repo or the bare repo name. */
-export type LaunchWorktree = { readonly repo: string; readonly base: string };
+/**
+ * `--worktree <repo> [--base <remote>/<branch>]`: `repo` is owner/repo or the bare repo name. `reuse` takes an existing
+ * path as the worktree instead of refusing it: the autopilot executor resuming its own launch.
+ */
+export type LaunchWorktree = { readonly repo: string; readonly base: string; readonly reuse?: boolean };
 
 /** The lane git ref a launch worktree op runs under: the new lane's key on the placed machine's runner. */
 const worktreeRef = (key: string, machine: string | undefined) => ({ key, ...(machine ? { machine } : {}) });
@@ -133,7 +136,8 @@ const worktreeRef = (key: string, machine: string | undefined) => ({ key, ...(ma
  * machine's runner (`lane.git` fetch-branch, then worktree-add, the merge lane's ops): `<root>/<repo name>-<key>`,
  * detached at the fetched base. The root is the runner's reported worktree root (for this host, config.worktreeRoot
  * while the local runner reported none), the checkout the one its runner declared or detected for the repo. An existing
- * path is refused before any git runs, so nothing in it is overwritten.
+ * path is refused before any git runs, so nothing in it is overwritten (with `reuse` it is returned as it is). The
+ * runner's worktree-add also names the repo's omo memory in the new worktree (runner/lane-git.ts writeMemoryName).
  */
 export const createLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, placed: PlacedLaunch, want: LaunchWorktree): Promise<{ readonly path: string; readonly checkout: string; readonly line: string }> => {
   const [, remote, branch] = /^([\w.-]+)\/([\w./-]+)$/.exec(want.base) ?? [];
@@ -151,7 +155,10 @@ export const createLaunchWorktree = async (deps: FlowDeps, input: LaunchInput, p
   if (!checkout) throw new LaunchError(`LAUNCH_WORKTREE_NO_CHECKOUT ${input.key}: the runner on machine ${machine} declares or detects no checkout of ${want.repo} (dori placement lists them)`);
   // A Windows runner's root is a drive path: join with its own separator.
   const path = `${root}${/^[A-Za-z]:\\/.test(root) ? "\\" : "/"}${name}-${input.key}`;
-  if ((await deps.ops.exists(placed.machine, [path]))[0]) throw new LaunchError(`LAUNCH_WORKTREE_EXISTS ${input.key}: ${path} already exists on machine ${machine}; remove it or launch with --cwd ${path}`);
+  if ((await deps.ops.exists(placed.machine, [path]))[0]) {
+    if (want.reuse) return { path, checkout, line: `WORKTREE_REUSED ${input.key} ${path} (checkout ${checkout}${placed.machine ? `, machine ${machine}` : ""})` };
+    throw new LaunchError(`LAUNCH_WORKTREE_EXISTS ${input.key}: ${path} already exists on machine ${machine}; remove it or launch with --cwd ${path}`);
+  }
   const ref = worktreeRef(input.key, placed.machine);
   const fetched = await deps.ops.git(ref, { op: "fetch-branch", root: checkout, remote, branch });
   if (fetched.code !== 0) throw new LaunchError(`LAUNCH_WORKTREE_FAILED ${input.key}: git fetch ${want.base} in ${checkout} failed: ${(fetched.err || fetched.out).trim()}`);
