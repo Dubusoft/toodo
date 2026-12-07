@@ -7,6 +7,9 @@ import { escapeCloses } from "@/components/workspace-list";
 import { devicesKey, signInPasswordKey } from "@/lib/queries/keys";
 import { listDevices, passwordSignInState, revokeDevice, type Device } from "@/web/devices";
 
+/** How soon before a sign-in expires, in seconds, its row starts showing the expiry (7 days). */
+const EXPIRY_WARNING_SECONDS = 7 * 24 * 60 * 60;
+
 function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke: boolean; children?: ReactNode }) {
   const { locale, m } = useI18n();
   const t = m.settings.devicesPanel;
@@ -37,11 +40,11 @@ function DeviceRow({ device, canRevoke, children }: { device: Device; canRevoke:
         ) : (
           <>
             {time(device.lastSeenAt, t.lastSeen)}
-            {" \u00b7 "}
-            {device.expiresAt === null ? (
-              t.noExpiry
-            ) : (
-              time(device.expiresAt, device.expiresAt * 1000 <= Date.now() ? t.expired : t.expires)
+            {device.expiresAt !== null && device.expiresAt <= Date.now() / 1000 + EXPIRY_WARNING_SECONDS && (
+              <>
+                {" \u00b7 "}
+                {time(device.expiresAt, device.expiresAt * 1000 <= Date.now() ? t.expired : t.expires)}
+              </>
             )}
           </>
         )}

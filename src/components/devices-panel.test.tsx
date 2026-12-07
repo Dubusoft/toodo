@@ -61,6 +61,19 @@ describe("DevicesPanel", () => {
     expect(within(expired).getByRole("button", { name: "Revoke Desktop" })).toBeInTheDocument();
   });
 
+  it("shows the expiry only when the sign-in expires within 7 days", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const soon: Device = { ...phone, id: 7, label: "Soon", expiresAt: now + 3 * 86_400 };
+    const later: Device = { ...phone, id: 8, label: "Later", expiresAt: now + 30 * 86_400 };
+    vi.mocked(listDevices).mockResolvedValue([laptop, soon, later]);
+    renderPanel();
+
+    const list = await screen.findByRole("list", { name: "Signed-in devices" });
+    expect(within(list).getByRole("listitem", { name: "Device Laptop" })).not.toHaveTextContent(/expires|never/);
+    expect(within(list).getByRole("listitem", { name: "Device Soon" })).toHaveTextContent("expires");
+    expect(within(list).getByRole("listitem", { name: "Device Later" })).not.toHaveTextContent("expires");
+  });
+
   it("revokes a device only after confirmation and refetches the list", async () => {
     vi.mocked(revokeDevice).mockResolvedValue({ ...phone, revokedAt: 1_791_972_000 });
     renderPanel();

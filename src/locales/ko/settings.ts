@@ -376,7 +376,6 @@ export const settings: Partial<Messages["settings"]> = {
     passwordOff: "서버 컴퓨터 밖의 브라우저가 명령어 대신 비밀번호로 로그인하게 하려면 서버 컴퓨터에서 {command}를 실행하세요. 비밀번호는 HTTPS나 사설망에서만 묻습니다.",
     current: "이 기기",
     readOnly: "읽기 전용",
-    noExpiry: "만료되지 않음",
     revokeCurrent: "이 브라우저에서 로그아웃됩니다. 다시 로그인하려면 로그인 화면에 표시되는 명령어를 서버 컴퓨터에서 실행하세요.",
     revokeOther: "이 기기는 영구적으로 로그아웃됩니다.",
     revoke: "권한 취소",

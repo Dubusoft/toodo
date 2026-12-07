@@ -378,7 +378,6 @@ export const settings = {
     readOnlyNote: "This browser has read-only access, so it can't sign other devices out.",
     current: "This device",
     readOnly: "read-only",
-    noExpiry: "never expires",
     revokeCurrent: "This browser signs out; to sign in again, run the command its sign-in screen shows on the server's machine.",
     revokeOther: "The device is signed out for good.",
     revoke: "Revoke",
