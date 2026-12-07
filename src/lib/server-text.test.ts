@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { messagesFor } from "@/lib/i18n";
-import { serverText } from "@/lib/server-text";
+import { restatesStatusReason, serverText } from "@/lib/server-text";
 
 const ko = messagesFor("ko");
 const en = messagesFor("en");
@@ -39,6 +39,23 @@ describe("serverText", () => {
     expect(serverText("the push service refused the notification (403): nope", ko, "ko")).toBe(
       "푸시 서비스가 알림을 거부했습니다(403): nope",
     );
+  });
+
+  it("tells the notes that repeat a status change reason recorded at the same time", () => {
+    const timeline = [
+      { status: "in_progress" as const, at: 100, reopened: false, reason: null },
+      { status: "planned" as const, at: 200, reopened: false, reason: "Waiting for the API design" },
+      { status: "in_progress" as const, at: 300, reopened: false, reason: "Ready again" },
+      { status: "planned" as const, at: 400, reopened: false, reason: "Waiting on #3 Build API (in_progress)" },
+    ];
+    const restates = (body: string, at: number) => restatesStatusReason({ kind: "progress", body, at }, timeline);
+
+    expect(restates("Paused: Waiting for the API design", 200)).toBe(true);
+    expect(restates("Resumed: Ready again", 300)).toBe(true);
+    expect(restates("Paused: waiting on #3 Build API (in_progress)", 400)).toBe(true);
+    expect(restates("Paused: Waiting for the API design", 250)).toBe(false);
+    expect(restates("Paused: Something else", 200)).toBe(false);
+    expect(restates("Resumed: ", 100)).toBe(false);
   });
 
   it("keeps text it does not know, and the server's English in English", () => {

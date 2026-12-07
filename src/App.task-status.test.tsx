@@ -564,7 +564,14 @@ describe("App: task status and completion", () => {
     const noted = task(1, 1, "Add login", {
       status: "in_progress",
       milestones: { ...task(0, 1, "").milestones, plannedAt, startedAt: plannedAt + 3600 },
+      timeline: [
+        { status: "in_progress", at: plannedAt + 3600, reopened: false, reason: null },
+        { status: "planned", at: plannedAt + 5400, reopened: false, reason: "Waiting for the provider" },
+        { status: "in_progress", at: plannedAt + 6000, reopened: false, reason: null },
+      ],
       notes: [
+        // The Timeline field shows this pause's reason, so the notes leave it out.
+        { kind: "progress", body: "Paused: Waiting for the provider", at: plannedAt + 5400 },
         { kind: "progress", body: "Chose **PKCE** over the implicit flow", at: plannedAt + 7200 },
         { kind: "blocker", body: "Need a test account for the provider", at: plannedAt + 10800 },
       ],
@@ -587,6 +594,7 @@ describe("App: task status and completion", () => {
     expect(items.map((item) => item.querySelector("[data-note-kind]")?.textContent)).toEqual(["Progress", "Blocker"]);
     expect(await within(items[0]).findByText("PKCE")).toBeInTheDocument();
     expect(items[1]).toHaveTextContent("Need a test account for the provider");
+    expect(within(notes).queryByText("Paused: Waiting for the provider")).not.toBeInTheDocument();
   });
 
   it("asks before a prerequisite pauses a started task, whatever its agent does", async () => {
