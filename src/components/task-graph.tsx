@@ -54,6 +54,7 @@ import {
   timelineAxis,
   timelineEdgeClearance,
   timelineEdgePath,
+  timelineEdgeStub,
   timelineScales,
   timelineYears,
   yearPeriod,
@@ -90,6 +91,8 @@ type BarNode = Node<
     /** Prerequisites the task waits on, and those concluded without merging that block it. */
     waitingOn: TaskId[];
     notAdopted: TaskId[];
+    /** Whether a dependency line leaves the bar's right end, whose stub a label after the bar keeps clear of. */
+    hasDependents: boolean;
   },
   "bar"
 >;
@@ -106,12 +109,17 @@ const tickOverscan = 200;
 const labelGap = 8;
 /** Space kept between a label's end and the panel's right edge. */
 const labelEdgeGap = 8;
-/** Least room left after a bar's end for its label to go there; with less, the label stays on the bar. */
-const labelMinRoom = 160;
+/**
+ * Least room left after a bar's end for its label to go there, ending with an ellipsis where it
+ * is short; with less, the label stays on the bar, on an opaque pill.
+ */
+const labelMinRoom = 96;
 /** Least room for a label's workspace and type chips; with less, it keeps the ID, title, and status. */
 const labelFullRoom = 320;
 /** Distance from the panel's left edge at which the label of a bar that starts off screen is pinned. */
 const pinnedLabelInset = 2;
+/** How far past a bar's right end React Flow starts a dependency line: the source handle's centre. */
+const sourceHandleOffset = 3;
 
 /** Width of the hover card of a bar. */
 const tooltipWidth = 288;
@@ -196,6 +204,7 @@ export function TaskGraph({
   const placed = new Set(layout.bars.map((bar) => bar.task.id));
   const byId = new Map(allTasks.map((task) => [task.id, task]));
   const dependencies = dependencyEdges(tasks).filter((edge) => placed.has(edge.source) && placed.has(edge.target));
+  const prerequisites = new Set(dependencies.map((edge) => edge.source));
   // A deleted task is no longer selected. One that left the timeline through a filter, such as
   // a completed task, stays selected, so its details stay open.
   const selectedTask = byId.get(selectedTaskId ?? -1);
@@ -234,6 +243,7 @@ export function TaskGraph({
       waitingOn: waitingPrerequisites(bar.task, byId),
       notAdopted:
         bar.task.status === "planned" ? bar.task.dependsOn.filter((id) => isNotAdopted(byId.get(id))) : [],
+      hasDependents: prerequisites.has(bar.task.id),
     },
     selected: bar.task.id === selectedTask?.id,
     deletable: false,
@@ -300,10 +310,10 @@ export function TaskGraph({
   const { hovered } = hoverCard;
   const hoveredBar = layout.bars.find((bar) => bar.task.id === hovered?.id);
   const { removable, confirmingEdge } = edits;
+  const editNotice = removable.length > 0 || confirmingEdge !== null || edits.errors.length > 0;
 
   return (
-    // The bottom padding ends the timeline above the floating chat button, so the chips of its last rows stay clear of it.
-    <section aria-label={m.details.graph.timeline} className="flex flex-1 flex-col gap-2 pb-14">
+    <section aria-label={m.details.graph.timeline} className="flex flex-1 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <ToggleButtonGroup
           label={m.details.graph.scale}
@@ -354,7 +364,12 @@ export function TaskGraph({
         )}
         <Collapsible
           // The trigger and the marks keep the controls' small type instead of the Collapsible's body size.
-          trigger={<span className="text-xs font-medium">{m.details.graph.legend}</span>}
+          // On a phone the trigger is as tall as the other controls, so it is as easy to tap. It is a
+          // block-level flex box: the Collapsible's label trims its line box to the text, so an inline
+          // box would overflow that line instead of making the button taller.
+          trigger={
+            <span className="flex items-center text-xs font-medium max-md:min-h-11">{m.details.graph.legend}</span>
+          }
           chevronPosition="start"
           isOpen={legendOpen}
           onOpenChange={setLegendOpen}
@@ -363,35 +378,6 @@ export function TaskGraph({
           <TimelineLegend />
         </Collapsible>
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground empty:hidden">
-        {removable.length > 0 && (
-          <Button
-            size="sm"
-            variant="secondary"
-            label={m.details.graph.remove(removable.map((edge) => `#${edge.source} \u2192 #${edge.target}`).join(", "))}
-            isDisabled={edits.changing}
-            onClick={() =>
-              edits.removeEdges(removable.map((edge) => ({ source: String(edge.source), target: String(edge.target) })))
-            }
-          />
-        )}
-      </div>
-      {confirmingEdge !== null && (
-        <PrerequisiteConfirmation
-          taskId={confirmingEdge.id}
-          prerequisite={`#${confirmingEdge.dependsOn}`}
-          pending={edits.confirmPending}
-          onConfirm={() => edits.confirmEdge(confirmingEdge)}
-          onCancel={() => edits.dropConfirmation(confirmingEdge)}
-        />
-      )}
-      {edits.errors.length > 0 && (
-        <div role="alert" className="text-xs text-destructive">
-          {edits.errors.map((message, index) => (
-            <p key={index}>{message}</p>
-          ))}
-        </div>
-      )}
       <div
         className="flex min-h-40 flex-1 gap-2"
         onKeyDown={selection.moveSelection}
@@ -403,73 +389,111 @@ export function TaskGraph({
           }
         }}
       >
-        <div
-          ref={viewport.container}
-          className="min-w-0 flex-1 rounded-lg border"
-          // Captured: React Flow stops the wheel events it pans with from bubbling.
-          onWheelCapture={(event) => viewport.scrollUpAtTop(event.nativeEvent)}
-        >
-          {layout.bars.length === 0 && filtered ? (
-            <EmptyState bordered={false} icon={<Search />} title={m.tasks.noMatches} hint={m.tasks.noMatchesHint} />
-          ) : layout.bars.length === 0 ? (
-            <EmptyState
-              bordered={false}
-              title={year === null ? m.details.graph.empty : m.details.graph.emptyYear(year)}
-              hint={
-                year === null
-                  ? m.details.graph.hint
-                  : m.details.graph.hintYear
-              }
-              action={
-                year === null ? undefined : (
-                  <Button size="sm" variant="secondary" label={m.details.graph.allYears} onClick={() => setYear(null)} />
-                )
-              }
-            />
-          ) : !viewport.ready ? null : (
-            <ReactFlow
-              key={chart}
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              edgeTypes={edgeTypes}
-              ariaLabelConfig={m.details.flow}
-              // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
-              defaultMarkerColor={null}
-              defaultViewport={viewport.opening()}
-              onInit={viewport.init}
-              minZoom={1}
-              maxZoom={1}
-              zoomOnScroll={false}
-              zoomOnPinch={false}
-              zoomOnDoubleClick={false}
-              panOnScroll
-              translateExtent={viewport.translateExtent}
-              nodesDraggable={false}
-              // Tab goes through the bars in row order instead of first through every line; a
-              // dependency is removed from the details sheet.
-              edgesFocusable={false}
-              nodesConnectable={!edits.changing}
-              isValidConnection={(c) => canAddDependency(allTasks, Number(c.source), Number(c.target))}
-              onConnect={edits.connect}
-              onNodesChange={selection.changeNodes}
-              onPaneClick={() => changeSelection(null)}
-              onNodeMouseEnter={(event, node) =>
-                hoverCard.show(Number(node.id), event.currentTarget.getBoundingClientRect())
-              }
-              onNodeMouseLeave={hoverCard.hideSoon}
-              onMoveStart={hoverCard.hide}
-              onMove={(_, position) => viewport.nearPast(position)}
-              autoPanOnNodeFocus={false}
-              onEdgesChange={changeEdges}
-              onEdgesDelete={edits.removeEdges}
-              deleteKeyCode={["Backspace", "Delete"]}
-              colorMode={colorMode}
-              proOptions={{ hideAttribution: true }}
+        <div className="relative flex min-w-0 flex-1">
+          <div
+            ref={viewport.container}
+            className="min-w-0 flex-1 rounded-lg border"
+            // Captured: React Flow stops the wheel events it pans with from bubbling.
+            onWheelCapture={(event) => viewport.scrollUpAtTop(event.nativeEvent)}
+          >
+            {layout.bars.length === 0 && filtered ? (
+              <EmptyState bordered={false} icon={<Search />} title={m.tasks.noMatches} hint={m.tasks.noMatchesHint} />
+            ) : layout.bars.length === 0 ? (
+              <EmptyState
+                bordered={false}
+                title={year === null ? m.details.graph.empty : m.details.graph.emptyYear(year)}
+                hint={
+                  year === null
+                    ? m.details.graph.hint
+                    : m.details.graph.hintYear
+                }
+                action={
+                  year === null ? undefined : (
+                    <Button size="sm" variant="secondary" label={m.details.graph.allYears} onClick={() => setYear(null)} />
+                  )
+                }
+              />
+            ) : !viewport.ready ? null : (
+              <ReactFlow
+                key={chart}
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                ariaLabelConfig={m.details.flow}
+                // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
+                defaultMarkerColor={null}
+                defaultViewport={viewport.opening()}
+                onInit={viewport.init}
+                minZoom={1}
+                maxZoom={1}
+                zoomOnScroll={false}
+                zoomOnPinch={false}
+                zoomOnDoubleClick={false}
+                panOnScroll
+                translateExtent={viewport.translateExtent}
+                nodesDraggable={false}
+                // Tab goes through the bars in row order instead of first through every line; a
+                // dependency is removed from the details sheet.
+                edgesFocusable={false}
+                nodesConnectable={!edits.changing}
+                isValidConnection={(c) => canAddDependency(allTasks, Number(c.source), Number(c.target))}
+                onConnect={edits.connect}
+                onNodesChange={selection.changeNodes}
+                onPaneClick={() => changeSelection(null)}
+                onNodeMouseEnter={(event, node) =>
+                  hoverCard.show(Number(node.id), event.currentTarget.getBoundingClientRect())
+                }
+                onNodeMouseLeave={hoverCard.hideSoon}
+                onMoveStart={hoverCard.hide}
+                onMove={(_, position) => viewport.nearPast(position)}
+                autoPanOnNodeFocus={false}
+                onEdgesChange={changeEdges}
+                onEdgesDelete={edits.removeEdges}
+                deleteKeyCode={["Backspace", "Delete"]}
+                colorMode={colorMode}
+                proOptions={{ hideAttribution: true }}
+              >
+                <TimelineGrid layout={layout} />
+                <TimelineHeader layout={layout} now={now} />
+              </ReactFlow>
+            )}
+          </div>
+          {editNotice && (
+            // Removing a selected line, confirming a new prerequisite, and their errors float over the
+            // chart's top right, below the time axis and above its header, so they never push it down.
+            <div
+              className="absolute right-2 flex max-w-[calc(100%-1rem)] flex-col gap-2 rounded-lg border bg-background p-2 text-xs shadow-lg md:max-w-md"
+              style={{ top: axisHeight + 8, zIndex: 10 }}
             >
-              <TimelineGrid layout={layout} />
-              <TimelineHeader layout={layout} now={now} />
-            </ReactFlow>
+              {removable.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={m.details.graph.remove(removable.map((edge) => `#${edge.source} \u2192 #${edge.target}`).join(", "))}
+                  isDisabled={edits.changing}
+                  onClick={() =>
+                    edits.removeEdges(removable.map((edge) => ({ source: String(edge.source), target: String(edge.target) })))
+                  }
+                />
+              )}
+              {confirmingEdge !== null && (
+                <PrerequisiteConfirmation
+                  taskId={confirmingEdge.id}
+                  prerequisite={`#${confirmingEdge.dependsOn}`}
+                  pending={edits.confirmPending}
+                  onConfirm={() => edits.confirmEdge(confirmingEdge)}
+                  onCancel={() => edits.dropConfirmation(confirmingEdge)}
+                />
+              )}
+              {edits.errors.length > 0 && (
+                <div role="alert" className="text-destructive">
+                  {edits.errors.map((message, index) => (
+                    <p key={index}>{message}</p>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
         {hovered !== null && hoveredBar !== undefined && (
@@ -481,8 +505,6 @@ export function TaskGraph({
             statusLabel={statusLabel(hoveredBar.task)}
             statusStyle={statusStyle(hoveredBar.task)}
             now={now}
-            onMouseEnter={hoverCard.keep}
-            onMouseLeave={hoverCard.hide}
           />
         )}
         {selectedTask !== undefined && (
@@ -504,7 +526,8 @@ export function TaskGraph({
               )
             }
           >
-            {renderDetail(selectedTask, { open: changeSelection, canOpen: (id) => placed.has(id) })}
+            {/* Like the list, the sheet opens any known task; one without a bar stays open without panning. */}
+            {renderDetail(selectedTask, { open: changeSelection, canOpen: (id) => byId.has(id) })}
           </DetailsSheet>
         )}
         {layout.unplaced.length > 0 && (
@@ -708,7 +731,8 @@ function TimelineHeader({ layout, now }: { layout: TimelineLayout; now: Timestam
 
 /**
  * The hover card of a bar: what the bar's label may cut off, and when the task reached each
- * milestone. It sits below the bar, or above it near the bottom of the window.
+ * milestone. It sits below the bar, or above it near the bottom of the window. Holding nothing
+ * to click, it lets the pointer through to the bars under it, whose hover brings their own card.
  */
 function TimelineTooltip({
   task,
@@ -718,8 +742,6 @@ function TimelineTooltip({
   statusLabel,
   statusStyle,
   now,
-  onMouseEnter,
-  onMouseLeave,
 }: {
   task: Task;
   anchor: DOMRect;
@@ -728,9 +750,6 @@ function TimelineTooltip({
   statusLabel: string;
   statusStyle: string;
   now: Timestamp;
-  /** Mouse, not pointer, events: they come after the bar's `mouseleave`, which starts the hiding. */
-  onMouseEnter: () => void;
-  onMouseLeave: () => void;
 }) {
   const { locale, m } = useI18n();
   const milestones = reachedMilestones(task.milestones, m);
@@ -747,9 +766,7 @@ function TimelineTooltip({
     <div
       role="tooltip"
       aria-label={m.details.graph.summary(task.id)}
-      className="fixed z-50 flex flex-col gap-1.5 rounded-lg border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg"
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      className="pointer-events-none fixed z-50 flex flex-col gap-1.5 rounded-lg border bg-popover p-2.5 text-xs text-popover-foreground shadow-lg"
       style={{
         left,
         width: tooltipWidth,
@@ -836,15 +853,17 @@ function TimelineEdge({ sourceX, sourceY, targetX, targetY, markerEnd, style, in
 }
 
 function TimelineBarView({
-  data: { bar, statusLabel, statusStyle, ready, workspace, dimmed, waitingOn, notAdopted },
+  data: { bar, statusLabel, statusStyle, ready, workspace, dimmed, waitingOn, notAdopted, hasDependents },
   selected,
   positionAbsoluteX,
 }: NodeProps<BarNode>) {
   const { locale, m } = useI18n();
   const { task, phases, blocks, pauses, resume, pending, lead, dueX, dueState } = bar;
-  // How far the bar reaches left of the panel's edge; it changes, and re-renders the bar, only
-  // while the bar starts off screen.
-  const offScreen = useStore((state) => Math.max(0, pinnedLabelInset - positionAbsoluteX - state.transform[0]));
+  // Where the panel's left edge, plus the pinned label's inset, lies from the bar's left end:
+  // positive while the bar starts off screen, and how far a label may move left of the bar otherwise.
+  const leftEdge = useStore((state) => pinnedLabelInset - positionAbsoluteX - state.transform[0]);
+  // How far the bar reaches left of the panel's edge.
+  const offScreen = Math.max(0, leftEdge);
   const refs = (ids: TaskId[]) => ids.map((id) => `#${id}`).join(", ");
   const warnings = [
     notAdopted.length > 0 && m.details.graph.notAdopted(refs(notAdopted)),
@@ -861,7 +880,10 @@ function TimelineBarView({
   // A label wider than its bar starts after the bar's right end, so no chip sits across the
   // bar's edge or under its handle.
   const label = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLSpanElement>(null);
   const [labelOutside, setLabelOutside] = useState(false);
+  // The label's least width: short of room, with its title cut down to its least width.
+  const [labelLeast, setLabelLeast] = useState(0);
   // A label fits only on the work before a wait, so it does not run along the wait into the box after it.
   const labelFits = resume === null ? bar.width : (pauses.at(-1)?.x ?? resume.x);
   // Measuring forces a layout, once per bar. The timeline lays its bars out anew on every render,
@@ -870,7 +892,8 @@ function TimelineBarView({
   // measures nothing.
   useLayoutEffect(() => {
     const element = label.current;
-    if (element === null) {
+    const name = title.current;
+    if (element === null || name === null) {
       return;
     }
     // Measured whole, with the chips the label leaves out while it is short of room.
@@ -880,25 +903,50 @@ function TimelineBarView({
     element.style.maxWidth = "none";
     delete element.dataset.compact;
     const natural = element.offsetWidth;
+    // Measured again without the chips a label short of room leaves out, and with its title at its
+    // least width. Not as min-content: the label does not wrap, so its min-content holds the whole
+    // title. Rounded up, so a label given this width never leaves its title a sliver of a glyph.
+    element.dataset.compact = "";
+    const titleMaxWidth = name.style.maxWidth;
+    name.style.maxWidth = "0";
+    const least = Math.ceil(element.getBoundingClientRect().width);
+    name.style.maxWidth = titleMaxWidth;
     element.style.minWidth = minWidth;
     element.style.maxWidth = maxWidth;
-    if (compact !== undefined) {
+    if (compact === undefined) {
+      delete element.dataset.compact;
+    } else {
       element.dataset.compact = compact;
     }
     setLabelOutside(natural > labelFits);
+    setLabelLeast(least);
   }, [labelFits, task.title, workspace, statusLabel]);
   // The room from the bar's left end up to the panel's right edge.
   const reach = useStore((state) => Math.floor(state.width - positionAbsoluteX - state.transform[0] - labelEdgeGap));
-  const afterBar = drawnWidth + labelGap - 6;
+  // A dependency line leaving the bar starts at its handle's centre and runs right along a stub
+  // before it turns; the label starts past it.
+  const afterBar = hasDependents
+    ? Math.max(drawnWidth + labelGap - 6, bar.width + sourceHandleOffset + timelineEdgeStub + 5)
+    : drawnWidth + labelGap - 6;
   // Where the panel ends too soon after the bar, a label that does not fit on it stays on it anyway.
-  const labelLeft = labelOutside && reach - afterBar >= labelMinRoom ? afterBar : 0;
+  // It goes after the bar only with room for its least width there, so its status is never cut off.
+  const labelLeft = labelOutside && reach - afterBar >= Math.max(labelMinRoom, labelLeast) ? afterBar : 0;
   // A label that would start off screen is pinned to the panel's left edge, behind a chevron
   // saying that the bar goes on to the left.
   const pinned = labelLeft < offScreen;
-  const labelMargin = pinned ? offScreen : labelLeft;
+  // A label on its bar with less reach than its least width moves left, no further than the
+  // panel's left edge, so its status ends at the panel's right edge instead of past it. A bar that
+  // starts past the panel's right edge keeps its label on it, off screen with the bar.
+  const shift = reach > 0 ? Math.min(0, Math.max(reach - labelLeast, leftEdge)) : 0;
+  const labelMargin = pinned ? offScreen : labelLeft > 0 ? labelLeft : shift;
   // A label longer than the room left up to the panel's right edge ends with an ellipsis there
   // instead of being cut off.
   const room = Math.max(0, reach - labelMargin);
+  // A label too wide for its bar that still stays on it covers the bar's border and dashed pause line,
+  // and a label moved left of its bar covers the grid lines, marks, and dependency lines it now sits
+  // over (`timelineEdgeClearance` routes lines as if labels start at their bar). A label with
+  // no room, of a bar that starts in the panel's right edge gap, is off screen and gets no pill.
+  const onBar = ((labelOutside && labelLeft === 0 && !pinned) || labelMargin < 0) && room > 0;
   // A dimmed bar fades its marks, but not its label, which turns muted instead and stays readable.
   const fade = dimmed && "opacity-40";
   return (
@@ -977,19 +1025,24 @@ function TimelineBarView({
           <span className={cn("h-full border-l-2", behindDue ? toneMark.danger : toneMark.neutral)} />
         </span>
       )}
-      {/* A halo in the background colour keeps grid lines and the Now line from crossing the letters. */}
+      {/*
+        A halo in the background colour keeps grid lines and the Now line from crossing the letters;
+        an opaque pill does the same for the border and pause line of a bar the label overflows.
+      */}
       <div
         ref={label}
         className={cn(
           "group/label relative flex items-center gap-1.5 whitespace-nowrap px-1.5 pt-1 text-xs [text-shadow:0_0_3px_var(--background),0_0_3px_var(--background)]",
           dimmed ? "text-muted-foreground" : "text-card-foreground",
+          onBar && "rounded-md bg-background",
         )}
         data-pinned={pinned || undefined}
+        data-on-bar={onBar || undefined}
         data-compact={room < labelFullRoom || undefined}
         style={{
           width: "max-content",
           maxWidth: room,
-          ...(labelMargin > 0 ? { marginLeft: labelMargin } : { minWidth: Math.min(bar.width, room) }),
+          ...(labelMargin !== 0 ? { marginLeft: labelMargin } : { minWidth: Math.min(bar.width, room) }),
         }}
       >
         {pinned && (
@@ -1000,9 +1053,9 @@ function TimelineBarView({
           />
         )}
         {/*
-          The title takes the room first and a long workspace name what is left, and the status gives
-          way only once the title is down to a few letters. Short of room, the label leaves out the
-          workspace and the type, which the hover card shows.
+          The title takes the room first and a long workspace name what is left, and the status never
+          gives way, so it stays readable while the title ends with an ellipsis. Short of room, the
+          label leaves out the workspace and the type, which the hover card shows.
         */}
         {workspace !== null && (
           <span className="min-w-12 max-w-max grow basis-0 truncate rounded-sm bg-muted px-1 text-muted-foreground group-data-compact/label:hidden">
@@ -1011,7 +1064,9 @@ function TimelineBarView({
         )}
         <TaskTypeBadge type={task.taskType} className="bg-card px-1 leading-4 group-data-compact/label:hidden" />
         <span className="tabular-nums text-muted-foreground">#{task.id}</span>
-        <span className="min-w-[3em] max-w-max grow-[100] basis-0 truncate font-semibold">{task.title}</span>
+        <span ref={title} className="min-w-[2em] max-w-max grow-[100] basis-0 truncate font-semibold">
+          {task.title}
+        </span>
         {task.autopilot && <AutopilotIcon id={task.id} />}
         {warnings.length > 0 && (
           <TriangleAlert
@@ -1024,7 +1079,7 @@ function TimelineBarView({
             <title>{warnings.join("\n")}</title>
           </TriangleAlert>
         )}
-        <span className={cn("ml-auto min-w-0 truncate rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
+        <span className={cn("ml-auto shrink-0 rounded-full px-1.5 font-medium", statusStyle)}>{statusLabel}</span>
       </div>
       <Handle type="source" position={Position.Right} />
     </div>
