@@ -24,6 +24,29 @@ test("Query tasks filters and pages back from the newest", () => {
   expect(storage.queryTasks({ before: e, limit: 2 })).toEqual([stored(storage, c), stored(storage, d)]);
 });
 
+test("Links of some tasks are the live links of every task that touch them", () => {
+  const storage = memoryStorage();
+  const ws = workspace(storage);
+  const [a, b, c, d] = ["A", "B", "C", "D"].map((title) => storage.createTask(newTask(ws, title)).id);
+  storage.addDependency(c, a);
+  storage.addDependency(c, b);
+  storage.addDependency(d, c);
+  storage.addRelated(a, d);
+  storage.addRelated(b, c);
+  storage.archiveTask(b);
+  const all = storage.listAllTasks();
+  expect(storage.taskSummaries(null).map(({ id }) => id)).toEqual(all.map(({ id }) => id));
+  expect(storage.dependencyEdges(null)).toEqual(all.flatMap((task) => [...task.dependsOn].map((dependsOn) => ({ task: task.id, dependsOn }))));
+  expect(storage.relationsOf(null)).toEqual(storage.listRelations());
+  for (const id of [a, b, c, d]) {
+    expect(storage.dependencyEdges([id])).toEqual(storage.dependencyEdges(null).filter((edge) => edge.task === id || edge.dependsOn === id));
+    expect(storage.relationsOf([id])).toEqual(storage.listRelations().filter((pair) => pair.includes(id)));
+  }
+  expect(storage.dependencyEdges([c])).toEqual([{ task: c, dependsOn: a }, { task: d, dependsOn: c }]);
+  expect(storage.taskSummaries([b, d]).map(({ id, title }) => [id, title])).toEqual([[d, "D"]]);
+  expect([storage.taskSummaries([]), storage.dependencyEdges([]), storage.relationsOf([])]).toEqual([[], [], []]);
+});
+
 function plan(ws: Workspace, title: string, dependsOn: readonly PlanLink[] = []): NewPlanTask {
   return { task: newTask(ws, title), labels: ["plan"], refs: [], dependsOn, related: [] };
 }

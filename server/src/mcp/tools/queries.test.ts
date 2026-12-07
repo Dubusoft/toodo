@@ -72,6 +72,47 @@ test("Search hits and task details carry history and links", () => {
   expect(self.kind).toBe("invalidInput");
 });
 
+test("Task details and search hits link only live tasks", () => {
+  const { storage, ws } = storageWithWorkspace();
+  const create = createTaskIn(storage, ws.id);
+  const schema = create("Schema");
+  const auth = create("Auth");
+  const old = create("Old schema");
+  const api = create("API", [schema.id, auth.id, old.id]);
+  const ui = create("UI", [api.id]);
+  const docs = create("Docs");
+  const gone = create("Gone");
+  addRelated(storage, R.related({ task_id: api.id, related_id: docs.id }));
+  addRelated(storage, R.related({ task_id: gone.id, related_id: api.id }));
+  const other = workspace(storage, "Other");
+  const mobile = createTaskIn(storage, other.id)("Mobile", [api.id]);
+  storage.setTaskStatus(taskId(schema.id), "in_progress");
+  storage.concludeTask(taskId(schema.id), "Dropped", null);
+  storage.archiveTask(taskId(old.id));
+  storage.archiveTask(taskId(gone.id));
+  storage.archiveWorkspace(other.id);
+  const get = (id: number) => taskDetails(storage, R.getTask({ id }).id);
+  const ids = (links: readonly { id: number }[]) => links.map((link) => link.id);
+
+  const details = get(api.id);
+  expect(details.task.dependsOn).toEqual([schema.id, auth.id]);
+  expect(ids(details.dependsOn)).toEqual([schema.id, auth.id]);
+  expect(details.blockedBy).toEqual([
+    { id: schema.id, workspaceId: ws.id, title: "Schema", status: "done", resolution: "not_adopted" },
+    { id: auth.id, workspaceId: ws.id, title: "Auth", status: "planned", resolution: null },
+  ]);
+  expect(details.ready).toBe(false);
+  expect(details.dependents).toEqual([{ id: ui.id, workspaceId: ws.id, title: "UI", status: "planned", resolution: null }]);
+  expect(ids(details.related)).toEqual([docs.id]);
+  expect([ids(get(ui.id).blockedBy), get(ui.id).ready, get(auth.id).ready]).toEqual([[api.id], false, true]);
+  for (const missing of [old.id, gone.id, mobile.id, 999]) {
+    expect(toolFailure(() => get(missing)).kind).toBe("notFound");
+  }
+
+  const [hit] = searchTasks(storage, R.searchTasks({ query: "API" }));
+  expect([hit?.id, hit?.dependsOn, hit?.dependents, hit?.related]).toEqual([api.id, [schema.id, auth.id], [ui.id], [docs.id]]);
+});
+
 test("Tasks are listed across workspaces or for a requested workspace", () => {
   const { storage, ws } = storageWithWorkspace();
   const create = createTaskIn(storage, ws.id);

@@ -125,20 +125,24 @@ export class PushWorker {
 
   // The changes announced while the last ones were delivered are read once. A batch
   // notifies when any of its changes did not come from the app, so an agent's change is
-  // never folded into the baseline unannounced.
+  // never folded into the baseline unannounced. A batch without a task change reads no
+  // tasks: a change it saw would be one whose announcement is still on its way, and
+  // reading it here would fold it into the baseline before the batch that notifies.
   async #drain(): Promise<void> {
     while (this.#pending.length > 0) {
       const batch = this.#pending;
       this.#pending = [];
       let notify = false;
+      let watch = false;
       const sent: Alert[] = [];
       const released: Extract<Change, { kind: "release" }>[] = [];
       for (const change of batch) {
-        if (change.kind === "tasks") notify = true;
+        if (change.kind === "tasks") notify = watch = true;
+        else if (change.kind === "tasks_seen") watch = true;
         else if (change.kind === "alert") sent.push(change.alert);
         else if (change.kind === "release") released.push(change);
       }
-      const alerts = this.#watchTasks();
+      const alerts = watch ? this.#watchTasks() : [];
       await deliver(this.#db, this.#push, [...(notify ? alerts : []), ...sent], {
         hold: (target, alert) => this.#hold(target, alert),
       });

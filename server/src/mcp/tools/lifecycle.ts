@@ -223,7 +223,7 @@ export function concludeTask(storage: Storage, request: ReturnType<typeof R.conc
     request.outcome ?? "not_adopted",
     request.shipped_with === null ? null : taskId(request.shipped_with),
   );
-  const links = new Links(storage);
+  const links = new Links(storage, [concluded.id]);
   const notAdopted = concluded.resolution === "not_adopted";
   const blockedDependents = notAdopted
     ? links.links(links.dependents(concluded.id).filter((id) => {
