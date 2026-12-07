@@ -106,7 +106,7 @@ export const settings: Partial<Messages["settings"]> = {
         description: "dori secret run이 레인을 대신해 비밀 값으로 실행하는 작업입니다. 작업마다 명령, 비밀 값, 레인, 저장소를 정합니다.",
       },
       placement: { label: "배치", description: "각 실행을 어느 작업용 컴퓨터에서 돌릴지 정합니다." },
-      hooks: { label: "훅", description: "스레드 답장과 음성 받아쓰기에 Dori가 실행하는 명령입니다." },
+      hooks: { label: "훅", description: "주제 답장과 음성 받아쓰기에 Dori가 실행하는 명령입니다." },
       ciMergeBase: { label: "병합 대상 브랜치", description: "Dori가 레인 PR을 병합하는 유일한 기준 브랜치입니다." },
       ignorePanes: { label: "무시할 패인", description: "Dori가 점검할 때 건드리지 않는 패인입니다." },
       autopilot: {

@@ -138,8 +138,8 @@ export const details: Partial<Messages["details"]> = {
     remove: "삭제",
   },
   threads: {
-    ofTask: (id: number) => `#${id} 채팅 스레드`,
-    count: (n: number) => `채팅 스레드 (${n}개)`,
+    ofTask: (id: number) => `#${id} 대화`,
+    count: (n: number) => `대화 (${n}개)`,
     unread: (n: number) => `읽지 않은 메시지 ${n}개`,
   },
   sheet: {

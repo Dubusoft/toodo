@@ -156,7 +156,9 @@ describe("Chat", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
 
     const working = await screen.findByRole("list", { name: "Opened" });
-    expect(working).toHaveTextContent("#7Task 7[progress] ap-7 Tests pass");
+    expect(working).toHaveTextContent("#7Task 7Progressap-7 Tests pass");
+    expect(working).not.toHaveTextContent("[progress]");
+    expect(within(working).getByLabelText("Progress")).toBeInTheDocument();
     expect(working).not.toHaveTextContent("#9");
     const waiting = screen.getByRole("list", { name: "Needs answer" });
     expect(waiting).toHaveTextContent("#8Task 8Awaiting completion");
