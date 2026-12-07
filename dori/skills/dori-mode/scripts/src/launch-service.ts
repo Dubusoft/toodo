@@ -4,6 +4,7 @@ import { type LaunchInput, LaunchError, launchLane, SandboxRefusal } from "./lau
 import { machineRunner } from "./lane-ops.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
 import { doneRepos } from "./signals.ts";
+import { readRepoFacts, repoBase } from "./repo-facts.ts";
 import {
   checkMachine, type LaunchPlan, LOCAL_MACHINE, type MachineCheck, type PlacementInput, placementTargets, planLaunch, resolvePlacement,
   type RunnerPlacement, runnerPlacements, type WorkspaceHome,
@@ -109,6 +110,17 @@ export const placeLaunch = async (
 
 /** `dori launch --worktree <repo>`'s base when `--base` is not given. */
 export const DEFAULT_WORKTREE_BASE = "origin/dev";
+
+/**
+ * `--worktree <repo>`'s base from the repo's real facts (`origin/<merge base>`, else `origin/<default branch>`);
+ * DEFAULT_WORKTREE_BASE when the repo is not one `owner/repo` or its facts cannot be read.
+ */
+export const defaultWorktreeBase = async (deps: FlowDeps, worktree: string, done: string): Promise<string> => {
+  const name = worktree.toLowerCase();
+  const repo = worktree.includes("/") ? name : doneRepos(done).find((r) => r.split("/").pop() === name);
+  const facts = repo ? await readRepoFacts(deps.run, repo, deps.config.ciMergeBase).catch(() => undefined) : undefined;
+  return facts ? `origin/${repoBase(facts)}` : DEFAULT_WORKTREE_BASE;
+};
 
 /** `--worktree <repo> [--base <remote>/<branch>]`: `repo` is owner/repo or the bare repo name. */
 export type LaunchWorktree = { readonly repo: string; readonly base: string };

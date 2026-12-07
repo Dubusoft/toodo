@@ -5,13 +5,14 @@ import { autopilotLaneKey, depSatisfied, laneKeyOf, LAUNCH_ACTION, ledgerRows, l
 import { isRecord } from "./guards.ts";
 import { oracleCheck } from "./autopilot-oracle.ts";
 import { type AutopilotDeps, EXECUTE_ACTION as EXECUTE, liveJudgeDeps, readPause, reserveAutopilot } from "./autopilot-cli.ts";
-import { type AutopilotContract, planTask } from "./autopilot-plan.ts";
+import { type AutopilotContract, planTask, taskRepo } from "./autopilot-plan.ts";
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, SandboxRefusal, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
 import { admitLaunch, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
 import type { Lane } from "./registry.ts";
+import { type RepoFacts, readRepoFacts } from "./repo-facts.ts";
 import { dequeueLaunch, launchQueue, type QueuedLaunch } from "./routing.ts";
 import { ensureRunnerSubdir } from "./runner/fs-safety.ts";
 import { runnerWorktreeRoot } from "./runner/hub.ts";
@@ -91,6 +92,8 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly makeLaneDir: (path: string) => Promise<void>;
   readonly readBrief: (path: string) => Promise<string | undefined>;
   readonly notify: (id: string, line: string) => void;
+  /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
+  readonly repoFacts?: (repo: string) => Promise<RepoFacts | undefined>;
 };
 
 type Execution = {
@@ -143,12 +146,17 @@ const prepare = async (deps: ExecutorDeps, taskId: number, attempt: number) => {
     reader.tasksByIds(task.dependsOn), reader.guidelines(task.workspaceId), reader.workspaceRepository(task.workspaceId),
   ]);
   const reportFile = laneReportFile(deps.stateDir, autopilotLaneKey(taskId, attempt));
+  const repo = taskRepo(task, workspaceRepository);
+  const repoFacts = repo && deps.repoFacts ? await deps.repoFacts(repo) : undefined;
   const planned = planTask({
     task, tasks: new Map(tasks.map((t) => [t.id, t])), guidelines, config: deps.config, workspaceRepository, reportFile,
+    ...(repoFacts ? { repoFacts } : {}),
   });
   if (planned.kind === "review") return planned;
   const reasons: string[] = [];
-  if (planned.contract.base !== deps.ciMergeBase) reasons.push("merge-base-mismatch");
+  // A repo without the merge base runs on its default branch; the supervisor then never merges its PR (the owner does).
+  const { base } = planned.contract;
+  if (base !== deps.ciMergeBase && !(repoFacts && !repoFacts.hasMergeBase && base === repoFacts.defaultBranch)) reasons.push("merge-base-mismatch");
   if (!task.autopilot) reasons.push("not-flagged");
   if (!task.refs.some((ref) => OWNER_REF.test(ref))) reasons.push("owner-ref-missing");
   if (!task.criteria.length) reasons.push("criteria-missing");
@@ -486,6 +494,7 @@ export const liveExecutorDeps = (
     now: flow.clock.now, out: log, err: log, notify,
     lock: () => acquireStateLock(join(flow.config.stateDir, "autopilot-launch.lock.sqlite")),
     readLane: (key) => flow.registry.read(key),
+    repoFacts: (repo) => readRepoFacts(flow.run, repo, flow.config.autopilot.mergeBase),
     observeLaunch: async (input) => {
       const lane = await flow.registry.read(input.key);
       const events = laneEventsAfter(flow.config.stateDir, 0).filter(({ label, frame }) =>

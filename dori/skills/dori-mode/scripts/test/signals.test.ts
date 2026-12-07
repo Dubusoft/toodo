@@ -128,9 +128,25 @@ const ghPrs = (out: unknown, code = 0) => {
   const calls: { argv: readonly string[]; cwd?: string }[] = [];
   const fake: Runner = async (argv, opts) => {
     calls.push({ argv, ...(opts?.cwd ? { cwd: opts.cwd } : {}) });
+    if (argv[1] === "api") {
+      if (argv[2] === "repos/acme/app") return { code: 0, out: JSON.stringify({ default_branch: "main" }), err: "" };
+      if (argv[2] === "repos/acme/app/git/matching-refs/heads/dev") return { code: 0, out: "[]", err: "" };
+      if (argv[2] === "repos/acme/app/actions/workflows") return { code: 0, out: JSON.stringify({ workflows: [{ state: "active" }] }), err: "" };
+    }
     return code ? { code, out: "", err: "gh: HTTP 502" } : { code: 0, out: typeof out === "string" ? out : JSON.stringify(out), err: "" };
   };
   return { calls, fake };
+};
+const ghPrsNoCi = (out: unknown) => {
+  const { calls, fake } = ghPrs(out);
+  const noCi: Runner = async (argv, opts) => {
+    if (argv[1] === "api" && argv[2] === "repos/acme/app/actions/workflows") {
+      calls.push({ argv, ...(opts?.cwd ? { cwd: opts.cwd } : {}) });
+      return { code: 0, out: JSON.stringify({ workflows: [] }), err: "" };
+    }
+    return fake(argv, opts);
+  };
+  return { calls, fake: noCi };
 };
 const pr = (p: Record<string, unknown> = {}) => ({ number: 7, state: "OPEN", isDraft: false, isCrossRepository: false, url: URL7, createdAt: "2026-11-01T00:00:00Z", statusCheckRollup: [{ conclusion: "SUCCESS" }, { state: "SUCCESS" }, { conclusion: "SKIPPED" }], ...p });
 
@@ -155,6 +171,14 @@ test("a pr signal is not live while a check is pending, before any check exists,
     const c = await checkSignal("pr acme/app feat/x", ghPrs(out).fake, io);
     expect(c).toEqual({ signal: "pr acme/app feat/x", ok: false, detail });
   }
+});
+
+test("a pr signal passes without checks when the repo has no active CI workflows", async () => {
+  expect(await checkSignal("pr acme/app feat/x", ghPrsNoCi([pr({ statusCheckRollup: [] })]).fake, io)).toEqual({
+    signal: "pr acme/app feat/x",
+    ok: true,
+    detail: `OPEN, repo has no CI workflows ${URL7}`,
+  });
 });
 
 test("a pr signal judges each check by its newest run at the head: a superseded CANCELLED run is not red, a newest one is", async () => {

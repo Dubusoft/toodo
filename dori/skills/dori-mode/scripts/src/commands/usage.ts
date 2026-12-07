@@ -21,7 +21,7 @@ export const USAGE = `dori <command> [options]
                 HOLD (exit 4) on host limits queues the launch in launch-hold.json until it launches or is dropped
                 [--machine LABEL]   target a saved machine
                 [--worktree REPO [--base REMOTE/BRANCH]]   instead of --cwd: create <worktree root>/<repo name>-<key> on the placed machine, detached at the
-                                       fetched base (default origin/dev), from the checkout of REPO (owner/repo or name) its runner declares or detects;
+                                       fetched base (default origin/dev, or the repo's default branch when it has no dev), from the checkout of REPO (owner/repo or name) its runner declares or detects;
                                        an existing path refuses the launch (LAUNCH_WORKTREE_EXISTS); removed again when the launch registers no lane
   adopt  <key> --pane ID --title T --brief FILE --done "..." [--thread REF] [--cwd DIR] [--machine LABEL] [--share-thread] [--allow-repo-mismatch]   with --machine, --cwd is the remote directory
   hold list | hold drop <key>          the launches waiting after a HOLD (JSON), or drop one

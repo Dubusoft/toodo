@@ -12,6 +12,7 @@ import { type LaunchInput, SandboxRefusal } from "../src/launch.ts";
 import type { PlacedLaunch } from "../src/launch-service.ts";
 import { SqliteOperations, type Observed, type Operation, type OperationStore, plan, settleOperation } from "../src/operations.ts";
 import type { Lane } from "../src/registry.ts";
+import { type RepoFacts, repoBase } from "../src/repo-facts.ts";
 import { dequeueLaunch, enqueueLaunch, launchQueue } from "../src/routing.ts";
 import { ToodoClient, type ToodoFetch, type ToodoGuideline, type ToodoTaskRecord, ToodoUnreadable } from "../src/toodo-client.ts";
 import { storePath } from "./fakes.ts";
@@ -56,6 +57,8 @@ const harness = (initial = task(), attempt = 1) => {
   let guidelines: ToodoGuideline[] = [];
   let dependencies: ToodoTask[] = [];
   let workspaceRepository: string | null = null;
+  let facts: RepoFacts | undefined;
+  const factsAsked: string[] = [];
   const checkpoint = () => {
     if (!crashed && crashAfter && store.list().some((op) => op.action === `autopilot-${crashAfter}` && op.state === "verified")) {
       crashed = true;
@@ -107,7 +110,7 @@ const harness = (initial = task(), attempt = 1) => {
       const row = ops.get(`toodo:12/autopilot-${placed.plan.check.verdict.ok ? "admit" : "hold"}/${attempt}`)!;
       expect(row.state).toBe("attempted");
       expect(JSON.parse(row.data!).input.key).toBe(autopilotLaneKey(12, attempt));
-      expect(JSON.parse(row.data!).base).toBe("dev");
+      expect(JSON.parse(row.data!).base).toBe(facts ? repoBase(facts) : "dev");
       if (!placed.plan.check.verdict.ok) {
         const queue = enqueueLaunch(dir, { ...input, mode: undefined, queuedAt: new Date(T0).toISOString(), reasons: ["no room"] });
         return { kind: "held", target: placed.target, verdict: placed.plan.check.verdict, queued: queue.length };
@@ -127,6 +130,7 @@ const harness = (initial = task(), attempt = 1) => {
     // No crash point: the read-back would swallow it.
     readBrief: async (path) => files.get(path),
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
+    repoFacts: async (repo) => { factsAsked.push(repo); return facts; },
   });
   return {
     fresh, calls, lanes, files, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs,
@@ -139,6 +143,7 @@ const harness = (initial = task(), attempt = 1) => {
     changeOnStart: () => { mutateOnStart = true; }, guidelines: (value: ToodoGuideline[]) => { guidelines = value; },
     dependencies: (value: ToodoTask[]) => { dependencies = value; },
     workspaceRepository: (value: string | null) => { workspaceRepository = value; },
+    repoFacts: (value: RepoFacts | undefined) => { facts = value; }, factsAsked,
   };
 };
 
@@ -220,6 +225,34 @@ test("base mismatch refuses before reserving or starting", async () => {
   expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["merge-base-mismatch"] }]);
   expect(store.list()).toEqual([]);
   expect(h.calls.start).toBe(0);
+});
+
+const facts = (over: Partial<RepoFacts>): RepoFacts =>
+  ({ repo: "owner/repo", defaultBranch: "main", mergeBase: "dev", hasMergeBase: true, hasCi: true, ...over });
+
+test("a repo without the merge base launches from its default branch, and its brief names origin/main", async () => {
+  const h = harness();
+  h.repoFacts(facts({ hasMergeBase: false, hasCi: false }));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.factsAsked[0]).toBe("owner/repo");
+  const brief = [...h.files.values()][0]!;
+  expect(brief).toContain("origin/main에서 브랜치 autopilot/12를 만들어 main 브랜치로 PR을 연다");
+  expect(brief).toContain("이 저장소에는 CI 워크플로가 없어");
+  expect(JSON.parse(row("execute").data!).contract).toMatchObject({ base: "main", ci: false });
+});
+
+test("a repo that has the merge base still refuses a merge base other than the CI's", async () => {
+  const h = harness();
+  h.repoFacts(facts({}));
+  expect(await runExecutor({ ...h.fresh(), ciMergeBase: "main" }, [12])).toEqual([{ taskId: 12, kind: "review", reasons: ["merge-base-mismatch"] }]);
+  expect(store.list()).toEqual([]);
+});
+
+test("unreadable repo facts keep the configured base", async () => {
+  const h = harness();
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect([...h.files.values()][0]).toContain("origin/dev에서");
+  expect(JSON.parse(row("execute").data!).contract.ci).toBeUndefined();
 });
 
 test("remote placement drops its declared checkout and lets the runner create its per-key cwd", async () => {

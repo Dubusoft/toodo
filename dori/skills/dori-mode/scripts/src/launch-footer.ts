@@ -1,6 +1,7 @@
 import { languageInstruction } from "./config.ts";
 import type { Lane } from "./registry.ts";
-import { splitDone } from "./signals.ts";
+import { type RepoFacts, repoBase } from "./repo-facts.ts";
+import { parseSignal, splitDone } from "./signals.ts";
 
 /**
  * The done rules every footer carries, ahead of the lane's own values: how to claim, what the watcher checks, what happens
@@ -16,6 +17,25 @@ export const RUNNER_LANE_CLI = "~/.toodo/runner/bin/dori";
 /** Whether a `Done =` line names a `merged <repo>#N` signal (the PR the supervisor merges after the claim). */
 const hasMergedSignal = (done: string): boolean => splitDone(done).some((part) => /^merged\s/i.test(part.trim()));
 
+/** Whether a `Done =` line names a `pr` or `merged` signal: the only lanes the owner's PR, merge and CI rules apply to. */
+const namesPr = (done: string): boolean => splitDone(done).some((part) => {
+  try { const s = parseSignal(part); return s.kind === "pr" || s.kind === "merged"; } catch { return false; }
+});
+
+/** The footer line for a repo whose facts deviate from the dev-plus-CI assumption of the owner's rules: its real branch and CI. */
+const repoFactsLine = (f: RepoFacts): string => {
+  const base = repoBase(f);
+  const facts = [`default branch ${f.defaultBranch}`, ...(f.hasMergeBase ? [] : [`no ${f.mergeBase} branch`]), ...(f.hasCi ? [] : ["no CI workflows, so its PRs get no checks"])];
+  const names = [...(f.hasMergeBase ? [] : [f.mergeBase]), ...(f.hasCi ? [] : ["CI"])];
+  return `- Repo facts for ${f.repo} (read at launch): ${facts.join("; ")}. These facts override any rule above that names ${names.join(" or ")}: branch from origin/${base} and open the PR into ${base}${f.hasCi ? "" : "; an open PR is this repo's finished state (do not add CI workflows or tests to create checks; the owner merges it)"}.`;
+};
+
+/** The lines after the owner's rules that correct them: each deviating repo's real facts, and that a lane with no PR signal opens none. */
+const factLines = (lane: Lane, laneRules: readonly string[], repoFacts: readonly RepoFacts[]): string[] => [
+  ...repoFacts.filter((f) => !f.hasMergeBase || !f.hasCi).map(repoFactsLine),
+  ...(laneRules.length && !lane.webManual && !namesPr(lane.done) ? ["- This lane's Done names no PR: the PR, merge and CI rules above do not apply to it; open no PR."] : []),
+];
+
 /** What stands in for the goal, `Done =` and claim rules on a lane its owner started from the web app (`Lane.webManual`). */
 const WEB_MANUAL_DONE = "- Done: the owner drives this lane from the web terminal and completes its Toodo task; there is no `Done =` signal and nothing to claim.";
 
@@ -28,7 +48,7 @@ const claimRules = (lane: Lane): string[] => [
   "  The done `--text` may reach the owner as your report exactly as written (the supervisor reports a clean claim itself): write it for the owner in one or two lines, in the owner's language: what landed, its links, and anything left for the owner.",
 ];
 
-export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = []): string => [
+export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: readonly string[] = [], repoFacts: readonly RepoFacts[] = []): string => [
   "- Rewritten paths under briefs/<key>.files are read-only snapshots of lead files; do not edit them. Write every output to DORI_LANE_OUT, including updated versions of an attached file.",
   "- The lead can add files there while you run (dori attach) and tells you their paths; they are read-only like the rest. A missing file the brief names was not shipped: ask the lead to attach it rather than working without it.",
   '- Write report files in DORI_LANE_OUT (POSIX: "$DORI_LANE_OUT"; PowerShell: "$env:DORI_LANE_OUT"). Finish writing before claiming done. dori ships that entire directory to the lead when you run claim-done or report done; files elsewhere are not collected. Keep each file at or below 262144 bytes and the directory at or below 393216 bytes total, with at most 64 files.',
@@ -48,6 +68,7 @@ export const footerDoneRules = (lane: Lane, ownerLanguage?: string, laneRules: r
   `- Run emulators, simulators and heavy builds (expo export, gradle, xcodebuild) only through \`${laneCli(lane)} heavy <label> -- <command>\` (one per machine; it waits for the slot). On macOS a SwiftPM build (an xcodebuild that resolves packages) needs \`-IDEPackageSupportDisableManifestSandbox=YES -IDEPackageSupportDisablePluginExecutionSandbox=YES\` (swift build/test/run: \`--disable-sandbox\`): the lane sandbox cannot nest the sandbox SwiftPM applies to manifests and plugins, and it still encloses them.`,
   `- BrowserSkill (bsk) on macOS connects only while a Chrome window is open in the extension's profile. Before using it, and again after a \`bsk close\` that may have closed the last window, run \`bsk browsers\`; if it shows no browser, open a window yourself with \`open -b com.google.Chrome\` (no URL) and recheck for up to about 10 seconds. If it still shows none and \`pgrep -f -- --extension-process\` finds nothing, Chrome's profile or extension is at fault: send \`${laneCli(lane)} report <key> question\` asking the owner to check the Chrome sign-in and the BrowserSkill extension on that Mac. Never kill or restart Chrome, never use osascript, never open Chrome with a URL. Open every bsk session with its page: make the first action \`bsk open <url>\` or a \`session.navigate(url)\` without a context, never a sync on the new session's blank tab. A \`Page frames cannot be observed: 0 (about:)\` (frame_unobservable) error is that blank tab, not Chrome or the extension: do not reload or ask the owner or the lead; stop the session and open a new one with the URL.`,
   ...laneRules.map((rule) => `- ${rule}`),
+  ...factLines(lane, laneRules, repoFacts),
   ...(lane.autoClose === "machine" ? ["- autoClose: machine. When the Done signals read back live the lane closes on its own; the lead is not woken for the claim or the close."] : []),
 ].join("\n");
 
@@ -88,10 +109,10 @@ const REPORT_KINDS_TEXT = "milestone = what landed, standing vs Done, scope chan
  * The footer every lane brief gets: the shared done rules, then this lane's values and how it reports through its runner.
  * `worktreeRoot`, the lane worktree root its machine's runner reported, adds where the lane creates its git worktrees.
  */
-export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly string[], worktreeRoot?: string): string => [
+export const footer = (lane: Lane, ownerLanguage?: string, laneRules?: readonly string[], worktreeRoot?: string, repoFacts?: readonly RepoFacts[]): string => [
   "",
   FOOTER_HEADING.slice(1),
-  footerDoneRules(lane, ownerLanguage, laneRules),
+  footerDoneRules(lane, ownerLanguage, laneRules, repoFacts),
   "",
   "### This lane",
   `- Key: ${lane.key}. Work thread: ${lane.thread}.`,

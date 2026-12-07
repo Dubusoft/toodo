@@ -21,6 +21,7 @@ import { runnerJournalHead } from "./runner/lanes-hub.ts";
 import type { LaneBriefFiles } from "./runner/protocol.ts";
 import type { RecoveryLane } from "./recover.ts";
 import { footer } from "./launch-footer.ts";
+import { readRepoFacts, type RepoFacts } from "./repo-facts.ts";
 import { checkLocalSandbox, runnerSandboxRefusal, sandboxChoice } from "./launch-sandbox.ts";
 
 // The startup check runs inside the runner's lane.start; re-exported for its callers.
@@ -197,7 +198,9 @@ export const prepareLeadLaneBrief = async (deps: FlowDeps, lane: Lane, runId?: s
   const forFooter = { ...lane, autoClose, fileRun: { id: runId ?? deps.newFileRunId?.() ?? randomUUID(), requiredReport } };
   const worktreeRoot = (deps.runnerWorktreeRoot ?? ((label) => runnerWorktreeRoot(deps.config.stateDir, label)))(machineRunner(lane.machine))
     || (lane.machine ? undefined : deps.config.worktreeRoot || undefined);
-  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot)}`;
+  // A failed read leaves a repo out: the owner's rules then stand as configured.
+  const repoFacts = (await Promise.all(doneRepos(lane.done).map((repo) => readRepoFacts(deps.run, repo, deps.config.ciMergeBase).catch(() => undefined)))).filter((f): f is RepoFacts => f !== undefined);
+  const briefText = `${body.replace(/\s*$/, "")}\n${footer(forFooter, deps.config.ownerLanguage, deps.config.laneRules, worktreeRoot, repoFacts)}`;
   const prepare = (allowed?: readonly string[]) => {
     const { files, notes, sources, skipped } = prepareLaneBrief({
       key: lane.key, stateDir: deps.config.stateDir, briefText, rawBriefText: body, requiredReport, runId: forFooter.fileRun.id, ...(allowed ? { allowed } : {}),
