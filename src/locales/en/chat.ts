@@ -122,11 +122,4 @@ export const chat = {
   },
   taskMenu: "Tasks",
   noMatchingTasks: "No matching tasks",
-  doriGuide: {
-    open: "Connect Dori",
-    title: "Connect Dori",
-    body: "Dori answers in this chat and works on your tasks with coding agents on your computers. It comes with Toodo, but its setup has not finished on this server. Settings > Set up Dori shows how to finish it.",
-    openSettings: "Open Settings",
-    close: "Close",
-  },
 };

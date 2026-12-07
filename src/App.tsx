@@ -28,7 +28,6 @@ import { MentionInChannel } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useDoriConnected } from "@/components/dori-config-panel";
-import { DoriConnectGuide } from "@/components/dori-connect-guide";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ExitOnBack } from "@/components/exit-on-back";
 import { InstallBanner } from "@/components/install-banner";
@@ -579,10 +578,6 @@ export default function App() {
               addFirstButton.current?.focus();
             }}
           />
-        )}
-        {/* It would float over the phone's drawer, which is modal, so it leaves while the drawer is open. */}
-        {!settingsOpen && !menuOpen && doriConnected === false && !chatOpen && (
-          <DoriConnectGuide onOpenSettings={() => openSettings("dori-setup")} />
         )}
         {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
         {(doriConnected !== false || chatOpen) && (
