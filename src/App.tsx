@@ -528,11 +528,10 @@ export default function App() {
                     </p>
                   )}
                   {/* A failed load, or a first one the server does not answer, is explained with a retry in the sidebar's
-                      workspace list; a phone's sidebar is a closed drawer, so the main view explains it there too. It stays
-                      mounted while the workspaces load: mounted after a failure, its query would load them again, in a loop. */}
-                  <div className="md:hidden">
-                    <WorkspaceLoadError />
-                  </div>
+                      workspace list and in the main view too, so the main view is never left blank (a phone's sidebar is a
+                      closed drawer); it stays mounted while the workspaces load: mounted after a failure, its query would
+                      load them again, in a loop. */}
+                  <WorkspaceLoadError />
                   {workspaces.isSuccess && (
                     <EmptyState
                       icon={<FolderPlus />}
@@ -587,38 +586,41 @@ export default function App() {
           />
         )}
         {/* The chat stays open in its place behind Settings' backdrop, and is there as it was once they close. */}
-        {(doriConnected !== false || chatOpen) && (
-          <ErrorBoundary label="the chat">
-            <Chat
-              open={chatOpen}
-              onOpenChange={setChatOpen}
-              target={chatTarget}
-              onTargetShown={() => setChatTarget(null)}
-              onShowTask={(id) => {
-                // A phone has no room for both, so the chat gives way to the task's details.
-                if (narrow) setChatOpen(false);
-                showTask(id);
-              }}
-            />
-          </ErrorBoundary>
-        )}
-        {doriConnected !== false && (
-          <ErrorBoundary label="the sticky notes">
-            <StickyNotes
-              open={stickyOpen}
-              onOpenChange={setStickyOpen}
-              chatOpen={chatOpen}
-              onShowThread={(thread) => {
-                setChatTarget({ channel: thread.channelId, thread: thread.id });
-                setChatOpen(true);
-              }}
-              onShowTask={(id) => {
-                if (narrow) setStickyOpen(false);
-                showTask(id);
-              }}
-            />
-          </ErrorBoundary>
-        )}
+        {/* The drawer is a modal on a phone: its floating chat and sticky-note buttons give way while it is open, kept mounted. */}
+        <div className={menuOpen ? "hidden" : "contents"}>
+          {(doriConnected !== false || chatOpen) && (
+            <ErrorBoundary label="the chat">
+              <Chat
+                open={chatOpen}
+                onOpenChange={setChatOpen}
+                target={chatTarget}
+                onTargetShown={() => setChatTarget(null)}
+                onShowTask={(id) => {
+                  // A phone has no room for both, so the chat gives way to the task's details.
+                  if (narrow) setChatOpen(false);
+                  showTask(id);
+                }}
+              />
+            </ErrorBoundary>
+          )}
+          {doriConnected !== false && (
+            <ErrorBoundary label="the sticky notes">
+              <StickyNotes
+                open={stickyOpen}
+                onOpenChange={setStickyOpen}
+                chatOpen={chatOpen}
+                onShowThread={(thread) => {
+                  setChatTarget({ channel: thread.channelId, thread: thread.id });
+                  setChatOpen(true);
+                }}
+                onShowTask={(id) => {
+                  if (narrow) setStickyOpen(false);
+                  showTask(id);
+                }}
+              />
+            </ErrorBoundary>
+          )}
+        </div>
         {paletteOpen && <CommandPalette commands={paletteCommands()} onClose={() => setPaletteOpen(false)} />}
         {shortcutsOpen && <ShortcutsDialog onClose={() => setShortcutsOpen(false)} />}
         <ExitOnBack />
