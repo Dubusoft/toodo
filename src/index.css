@@ -261,13 +261,22 @@
 }
 
 /*
- * On a phone, the small print of the main pane (meta lines, chips, notes) is read at 14px.
- * Timeline bars and axis labels keep their size, since their layout is measured in pixels.
+ * On a phone, small print (meta lines, chips, notes) is read at 14px: in the main pane, in the
+ * navigation drawer (the only `<aside>` a phone shows outside main; the others sit inside it or show
+ * only from `lg` up) and in the update banner, the one status region fixed over the page
+ * (`update-banner.tsx`, rendered outside main). The drawer's 11px print, a working lane's progress
+ * line and the working-lane count in `machine-tree.tsx`, is read at 12px: a step below the 14px lane
+ * names, and a size the count's pill still holds within its fixed 18px height. Timeline bars and axis
+ * labels keep their size, since their layout is measured in pixels.
  */
 @media screen and (width < 48rem) {
-  main .text-xs:not(.react-flow__renderer *) {
+  :is(main, aside, [role="status"].fixed) .text-xs:not(.react-flow__renderer *) {
     font-size: var(--text-sm);
     line-height: var(--text-sm--line-height);
+  }
+  aside .text-\[11px\] {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
   }
 }
 
@@ -347,14 +356,22 @@ dialog.exit-confirm:not(:modal) {
 
 /*
  * The chat composer's `#` menu is as wide as the input box it opens above: its layer is anchored
- * to a span covering the box (`useTriggerMenuAboveComposer` in `chat-panel.tsx`). On a phone the
+ * to a span covering the box (`useTriggerMenuAboveComposer` in `composer.tsx`). On a phone the
  * box sits 0.5rem from the screen's edges, inside a layer's usual spacing-4 gutter, so this layer's
  * gutter is 0.5rem instead.
+ *
+ * Astryx gives the menu's card no padding and scrolls the list's own padding away with its rows,
+ * so a row scrolled partly out of view was cut on the card's outer edge, right against the
+ * conversation behind it. The card pads the list by spacing-1 above and below, so the row is cut
+ * inside the card instead; the list keeps its own height and scroll range.
  */
 [popover]:has(> .astryx-popover > .astryx-trigger-menu) {
   --astryx-layer-inset-inline-start: calc(0.5rem - var(--spacing-4));
   --astryx-layer-inset-inline-end: calc(0.5rem - var(--spacing-4));
   width: anchor-size(width);
+}
+.astryx-popover:has(> .astryx-trigger-menu) {
+  padding-block: var(--spacing-1);
 }
 
 /*
