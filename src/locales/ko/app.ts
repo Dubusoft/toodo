@@ -41,6 +41,12 @@ export const app: Partial<Messages["app"]> = {
     installUpdate: "업데이트 {version} 설치",
     downloadUpdate: "업데이트 {version} 다운로드",
     updateAvailable: "Toodo {version}을(를) 사용할 수 있습니다",
+    upToDate: "최신 버전입니다 ({version}).",
+    updateCheckFailed: "업데이트를 확인하지 못했습니다. 나중에 다시 시도하세요.",
+    installUpdatePrompt: "Toodo {version}을(를) 설치하고 다시 시작할까요?",
+    installAndRestart: "설치하고 다시 시작",
+    later: "나중에",
+    updateFailed: "업데이트를 설치하지 못했습니다. 나중에 다시 시도하세요.",
     stillRunning: "Toodo는 메뉴 막대나 시스템 트레이에서 계속 실행됩니다. 끝내려면 아이콘을 오른쪽 클릭하고 종료를 고르세요.",
   },
   exit: {

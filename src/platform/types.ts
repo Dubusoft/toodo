@@ -86,6 +86,13 @@ export interface ShellTexts {
   readonly installUpdate: string;
   readonly downloadUpdate: string;
   readonly updateAvailable: string;
+  /** `{version}` is the version of the running app. */
+  readonly upToDate: string;
+  readonly updateCheckFailed: string;
+  readonly installUpdatePrompt: string;
+  readonly installAndRestart: string;
+  readonly later: string;
+  readonly updateFailed: string;
   /** The notice the first close of the window shows: the app keeps running in the tray. */
   readonly stillRunning: string;
 }

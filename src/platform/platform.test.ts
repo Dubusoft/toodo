@@ -119,6 +119,12 @@ describe("tauri platform", () => {
       installUpdate: "Install {version}",
       downloadUpdate: "Download {version}",
       updateAvailable: "{version} is available",
+      upToDate: "Latest version {version}",
+      updateCheckFailed: "Update check failed",
+      installUpdatePrompt: "Install {version} and restart?",
+      installAndRestart: "Install and restart",
+      later: "Later",
+      updateFailed: "Update failed",
       stillRunning: "Still running",
     };
 

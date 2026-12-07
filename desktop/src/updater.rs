@@ -9,6 +9,7 @@ use std::time::Duration;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -33,7 +34,8 @@ enum Trigger {
     /// The check at startup and every `CHECK_INTERVAL` after: only tells about an update,
     /// since nobody asked for a restart.
     Scheduled,
-    /// Installs the update and restarts: the person asked for it from the tray.
+    /// Reports the outcome and asks before installing the update and restarting: the person
+    /// asked for it from the tray.
     Tray,
 }
 
@@ -113,6 +115,9 @@ async fn run(app: AppHandle, trigger: Trigger) {
     let _busy = Busy(&state.busy);
     if let Err(err) = update(&app, &state, trigger).await {
         log::warn!("updater: error: {err}");
+        if trigger == Trigger::Tray {
+            notify(&app, &shell_texts::current(&app).update_check_failed);
+        }
     }
 }
 
@@ -139,15 +144,21 @@ async fn update(
         }
         None => {
             let Some(update) = app.updater()?.check().await? else {
-                log::info!(
-                    "updater: no update (running {})",
-                    app.package_info().version
-                );
+                let running = app.package_info().version.to_string();
+                log::info!("updater: no update (running {running})");
+                if trigger == Trigger::Tray {
+                    let texts = shell_texts::current(app);
+                    notify(app, &shell_texts::fill(&texts.up_to_date, &running));
+                }
                 return Ok(());
             };
             log::info!("updater: found {}", update.version);
             if first_notice(&state.notified, &update.version) {
-                notify(app, &update.version);
+                let texts = shell_texts::current(app);
+                notify(
+                    app,
+                    &shell_texts::fill(&texts.update_available, &update.version),
+                );
             }
             update
         }
@@ -172,10 +183,59 @@ async fn update(
         return Ok(());
     }
 
+    install(app, state, update).await;
+    Ok(())
+}
+
+/// Asks before installing `update` and restarting. Later puts it back as the pending update, so
+/// the tray item installs it; a failed install is reported and leaves the check item.
+async fn install(app: &AppHandle, state: &UpdaterState, update: Update) {
+    if !confirm_install(app, &update.version).await {
+        log::info!("updater: {} postponed", update.version);
+        tray::set_update_label(
+            app,
+            &update_label(&shell_texts::current(app), &update.version),
+        );
+        *state.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(update);
+        return;
+    }
+
     log::info!("updater: installing {}", update.version);
-    update.download_and_install(|_, _| {}, || {}).await?;
+    if let Err(err) = update.download_and_install(|_, _| {}, || {}).await {
+        log::warn!("updater: could not install {}: {err}", update.version);
+        let texts = shell_texts::current(app);
+        notify(
+            app,
+            &shell_texts::fill(&texts.update_failed, &update.version),
+        );
+        tray::set_update_label(app, &texts.check_for_updates);
+        return;
+    }
     log::info!("updater: installed {}, restarting", update.version);
     app.restart();
+}
+
+/// Shows the native install prompt for `version` on a blocking thread, off the main one; true
+/// when the person chose to install and restart.
+async fn confirm_install(app: &AppHandle, version: &str) -> bool {
+    let texts = shell_texts::current(app);
+    let message = shell_texts::fill(&texts.install_update_prompt, version);
+    let app = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .message(message)
+            .title("Toodo")
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                texts.install_and_restart,
+                texts.later,
+            ))
+            .blocking_show()
+    })
+    .await;
+    answer.unwrap_or_else(|err| {
+        log::warn!("updater: the install prompt failed: {err}");
+        false
+    })
 }
 
 /// Records `version` as notified about; false when it already was, so each version found
@@ -189,15 +249,9 @@ fn first_notice(notified: &Mutex<Option<String>>, version: &str) -> bool {
     true
 }
 
-fn notify(app: &AppHandle, version: &str) {
-    let shown = app
-        .notification()
-        .builder()
-        .title(shell_texts::fill(
-            &shell_texts::current(app).update_available,
-            version,
-        ))
-        .show();
+/// Shows a notification titled `title`; a refused one is only logged.
+fn notify(app: &AppHandle, title: &str) {
+    let shown = app.notification().builder().title(title).show();
     if let Err(err) = shown {
         log::warn!("updater: could not show the notification: {err}");
     }

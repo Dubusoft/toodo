@@ -83,7 +83,7 @@ npm run tauri build   # or: npm run build
 | `server_update` | none | nothing | `server.rs` |
 | `server_uninstall` | none | nothing | `server.rs` |
 | `server_enable_linger` | none | nothing | `server.rs` |
-| `shell_set_texts` | `texts`: `{ open, checkForUpdates, quit, installUpdate, downloadUpdate, updateAvailable, stillRunning }` | nothing | `shell_texts.rs` |
+| `shell_set_texts` | `texts`: `{ open, checkForUpdates, quit, installUpdate, downloadUpdate, updateAvailable, upToDate, updateCheckFailed, installUpdatePrompt, installAndRestart, later, updateFailed, stillRunning }` | nothing | `shell_texts.rs` |
 
 Secrets live in the OS keychain (Keychain, Credential Manager, Secret Service) under the
 service `dev.toodo.app`. Links open through `plugin:opener|open_url`, limited to `http` and
@@ -193,13 +193,19 @@ release skips prereleases, so dev-channel builds get the endpoint
 override instead: the prerelease `updater-dev` holds only the `latest.json` of the newest dev
 build (see [macOS Release](#macos-release)). The app checks at startup and again every 6
 hours while it runs; when an update exists it shows a notification (once per version found)
-and relabels the tray item **Install update &lt;version&gt;**, but installs nothing. Choosing
-that item, or **Check for updates**, downloads and installs the update and
-restarts. A deb or rpm install can't update itself (the updater only has the AppImage), so there
-the item reads **Download update &lt;version&gt;** and opens that version's GitHub release page
-instead. One update operation runs at a time. Every outcome is logged with the `updater:`
-prefix. The update notification and the tray items use the same texts as the tray menu, in the
-app language (`{version}` in a text is replaced by the version).
+and relabels the tray item **Install update &lt;version&gt;**, but installs nothing; a failed
+scheduled check is only logged. **Check for updates** reports its outcome: a notification says
+the app is up to date (with the running version) or that the check failed. When it finds an
+update, or on **Install update &lt;version&gt;**, a native dialog (`tauri-plugin-dialog`) asks
+to install it and restart: **Install and restart** downloads and installs the update and
+restarts, or shows a notification and returns the item to **Check for updates** when that
+fails; **Later** keeps the **Install update** item. The capability grants the page no dialog
+permission. A deb or rpm install can't update itself (the updater only has the AppImage), so
+there the item reads **Download update &lt;version&gt;** and opens that version's GitHub
+release page instead. One update operation runs at a time. Every outcome is logged with the
+`updater:` prefix. The update notifications, the install dialog, and the tray items use the
+same texts as the tray menu, in the app language (`{version}` in a text is replaced by the
+version).
 
 Updates must be signed with the release's minisign key, which the owner holds. The
 `plugins.updater.pubkey` in `tauri.conf.json` is a placeholder, so a build without an override
