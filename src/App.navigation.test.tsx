@@ -1,5 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fetchDoriConfig } from "@/web/dori-config";
+import { useSupervisorStatus } from "@/web/supervisor-status";
 import {
   chooseOption,
   goBack,
@@ -15,8 +17,24 @@ import {
   toodo,
 } from "@/test/app";
 
+// Each test picks whether Dori is set up on the server; while it is, its agents' status has not come yet.
+vi.mock("@/web/dori-config", () => ({ fetchDoriConfig: vi.fn(), fetchDoriModels: vi.fn(), saveDoriConfig: vi.fn() }));
+vi.mock("@/web/supervisor-status", async (original) => ({
+  ...(await original<typeof import("@/web/supervisor-status")>()),
+  useSupervisorStatus: vi.fn(),
+}));
+
+/** Sets Dori up on the server, which shows the Agents page. */
+function connectDori() {
+  vi.mocked(fetchDoriConfig).mockResolvedValue({ path: "/home/a/.dori/config.json", present: true, error: null, entries: [] });
+}
+
 describe("App: search, command palette, and navigation", () => {
   setUpApp();
+  beforeEach(() => {
+    vi.mocked(fetchDoriConfig).mockRejectedValue(new Error("Not Found"));
+    vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: null, error: null });
+  });
 
   it("searches tasks and filters them by status and type in every task view", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -273,14 +291,99 @@ describe("App: search, command palette, and navigation", () => {
     }));
   }
 
-  it("starts a phone opened at the bare address on the agents page, in place of that entry, and moves to the timeline explicitly", async () => {
+  it("shows no Agents tab or palette command while Dori is not connected", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    renderApp();
+    expect(await screen.findByRole("button", { name: "Connect Dori" })).toBeInTheDocument();
+
+    const nav = screen.getByRole("button", { name: "Review" }).parentElement!;
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Review", "All workspaces"]);
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const palette = screen.getByRole("dialog", { name: "Command palette" });
+    fireEvent.change(within(palette).getByRole("combobox", { name: "Search actions and tasks" }), { target: { value: "show" } });
+    expect(await within(palette).findByText("Show the review")).toBeInTheDocument();
+    expect(within(palette).queryByText("Show agents")).not.toBeInTheDocument();
+  });
+
+  it("shows one Agents tab while Dori is connected, which opens the list, its live screens, and back", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    renderApp();
+
+    const agents = await screen.findByRole("button", { name: "Agents" });
+    const nav = agents.parentElement!;
+    expect(within(nav).getAllByRole("button").map((button) => button.textContent)).toEqual(["Agents", "Review", "All workspaces"]);
+    expect(agents).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(agents);
+    expect(window.location.search).toBe("?view=agents");
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+    expect(agents).toHaveAttribute("aria-pressed", "true");
+
+    const main = screen.getByRole("main");
+    fireEvent.click(within(main).getByRole("button", { name: "Live screens" }));
+    expect(window.location.search).toBe("?view=work");
+    expect(await screen.findByRole("heading", { level: 2, name: "Live screens" })).toBeInTheDocument();
+    expect(agents).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(within(main).getByRole("button", { name: "Agents" }));
+    expect(window.location.search).toBe("?view=agents");
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+  });
+
+  it("opens the Agents page from the command palette while Dori is connected", async () => {
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    renderApp();
+    await screen.findByRole("button", { name: "Agents" });
+
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const search = screen.getByRole("combobox", { name: "Search actions and tasks" });
+    fireEvent.change(search, { target: { value: "show agents" } });
+    await waitFor(() => expect(document.getElementById(search.getAttribute("aria-activedescendant") ?? "")).toHaveTextContent("Show agents"));
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(window.location.search).toBe("?view=agents");
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
+  });
+
+  it("moves an agents or live screens address to the timeline in that entry's place while Dori is not connected", async () => {
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    for (const address of ["/?view=agents&task=1", "/?view=work&lane=ap-1-1"]) {
+      window.history.replaceState(null, "", address);
+      const entries = window.history.length;
+      const { unmount } = renderApp();
+      expect(await screen.findByRole("region", { name: "Task timeline" })).toBeInTheDocument();
+      expect(window.location.search).toBe("");
+      expect(window.history.length).toBe(entries);
+      unmount();
+    }
+  });
+
+  it("starts a phone opened at the bare address on the timeline while Dori is not connected, in place of that entry", async () => {
     phoneWindow();
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
     const entries = window.history.length;
     renderApp();
 
-    expect(await screen.findByRole("heading", { level: 2, name: "Agent status" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Task timeline" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?view=timeline");
+    expect(window.history.length).toBe(entries);
+    expect(screen.queryByRole("heading", { level: 2, name: "Agents" })).not.toBeInTheDocument();
+  });
+
+  it("starts a phone opened at the bare address on the agents page, in place of that entry, and moves to the timeline explicitly", async () => {
+    phoneWindow();
+    connectDori();
+    mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
+    mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage")] });
+    const entries = window.history.length;
+    renderApp();
+
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
     expect(window.location.search).toBe("?view=agents");
     expect(window.history.length).toBe(entries);
 
@@ -289,7 +392,7 @@ describe("App: search, command palette, and navigation", () => {
     expect(await screen.findByRole("region", { name: "Task timeline" })).toBeInTheDocument();
     await goBack();
     expect(window.location.search).toBe("?view=agents");
-    expect(await screen.findByRole("heading", { level: 2, name: "Agent status" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
   });
 
   it("keeps a phone opened with parameters, and a desktop, where the address says", async () => {
@@ -307,11 +410,12 @@ describe("App: search, command palette, and navigation", () => {
     renderApp();
     expect(await screen.findByRole("region", { name: "Task timeline" })).toBeInTheDocument();
     expect(window.location.search).toBe("");
-    expect(screen.queryByRole("heading", { level: 2, name: "Agent status" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { level: 2, name: "Agents" })).not.toBeInTheDocument();
   });
 
   it("closes a task a phone was opened at, as by a notification, to the agents page in that entry's place", async () => {
     phoneWindow();
+    connectDori();
     mocked.listWorkspaces.mockResolvedValue({ status: "ok", data: [toodo] });
     mocked.listTasks.mockResolvedValue({ status: "ok", data: [task(1, 1, "Add storage"), task(2, 1, "Fix redirect")] });
     window.history.replaceState(null, "", "/?task=2");
@@ -319,7 +423,7 @@ describe("App: search, command palette, and navigation", () => {
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Close details" }));
-    expect(await screen.findByRole("heading", { level: 2, name: "Agent status" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Agents" })).toBeInTheDocument();
     expect(window.location.search).toBe("?view=agents");
     expect(window.history.length).toBe(entries);
   });

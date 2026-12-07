@@ -1,9 +1,8 @@
 import { useId, useState } from "react";
-import { PanelRightClose, PanelRightOpen, SquareTerminal } from "lucide-react";
+import { ArrowLeft, PanelRightClose, PanelRightOpen, SquareTerminal } from "lucide-react";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
-import { IconButton } from "@/components/button";
+import { Button, IconButton } from "@/components/button";
 import { useDoriConnected } from "@/components/dori-config-panel";
-import { DoriSetupEmptyState } from "@/components/dori-setup-empty-state";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { LaneView } from "@/components/lane-view";
 import { taskContext } from "@/components/task-list";
@@ -18,8 +17,8 @@ import { cn } from "@/lib/utils";
 import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
 /**
- * The Work page: a tab for each working lane, the selected lane's live terminal (`LaneView`) growing into the room
- * left, and its task's details beside it. While `laneKey` names no working lane, the first one shows. It follows the
+ * The Agents page's live screens, with a way back to its list: a tab for each working lane, the selected lane's live
+ * terminal (`LaneView`) growing into the room left, and its task's details beside it. While `laneKey` names no working lane, the first one shows. It follows the
  * status with `watch`, since it shows lane screens.
  *
  * Below `lg` a Terminal tab and a Task tab take turns in the lane's room: the task stays mounted behind the Terminal
@@ -29,14 +28,14 @@ export function WorkScreen({
   laneKey,
   onSelectLane,
   onOpenTask,
-  onSetUpDori,
+  onShowAgents,
 }: {
   laneKey: string | null;
   onSelectLane: (key: string) => void;
   /** Opens another task, as a related task in the details asks; without it the details open none. */
   onOpenTask?: (id: TaskId) => void;
-  /** Leads to Dori's setup, which the page offers while Dori is not set up. */
-  onSetUpDori?: () => void;
+  /** Goes back to the Agents page's list. */
+  onShowAgents: () => void;
 }) {
   const m = useMessages();
   const t = m.app.work;
@@ -53,16 +52,27 @@ export function WorkScreen({
   const context = taskContext(tasks.data, workspaces.data, m);
   const selected = lanes.find((lane) => lane.key === laneKey) ?? lanes[0];
   const titleId = `${id}-title`;
+  const back = (
+    <Button
+      size="sm"
+      variant="ghost"
+      className="shrink-0 max-md:min-h-11"
+      label={m.app.agents.title}
+      icon={<ArrowLeft />}
+      onClick={onShowAgents}
+    />
+  );
 
   if (selected === undefined) {
     return (
       <section aria-labelledby={titleId} className="flex flex-col gap-4 px-4 py-4 md:px-8 md:py-6">
-        <h2 id={titleId} className="text-xl font-semibold tracking-tight">
-          {t.title}
-        </h2>
-        {doriConnected === false ? (
-          <DoriSetupEmptyState onSetUpDori={onSetUpDori} />
-        ) : snapshot === null ? (
+        <div className="flex items-center gap-2">
+          {back}
+          <h2 id={titleId} className="text-xl font-semibold tracking-tight">
+            {t.title}
+          </h2>
+        </div>
+        {snapshot === null ? (
           <>
             <p role="status" className="text-sm text-muted-foreground">
               {m.settings.supervisorPanel.waiting}
@@ -97,6 +107,7 @@ export function WorkScreen({
         {t.title}
       </h2>
       <div className="flex shrink-0 items-center gap-2 border-b px-4 pt-2">
+        {back}
         {/* A tab named by a long task title ends in an ellipsis, so the next tabs stay in view; its name stays whole. */}
         <TabList
           role="tablist"

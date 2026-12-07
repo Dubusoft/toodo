@@ -1,9 +1,8 @@
 import { Badge } from "@astryxdesign/core/Badge";
-import { ChartGantt, MessageCircle } from "lucide-react";
+import { ChartGantt, MessageCircle, SquareTerminal } from "lucide-react";
 import { Button } from "@/components/button";
 import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
 import { useDoriConnected } from "@/components/dori-config-panel";
-import { DoriSetupEmptyState } from "@/components/dori-setup-empty-state";
 import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
 import { MachineStateIcon, useMachineName } from "@/components/machine-state";
 import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
@@ -148,10 +147,10 @@ function LaneCard({
 }
 
 /**
- * Who is working on what: one card per open lane, the most urgent first, and the lanes that
- * finished lately below them. It follows the Dori status without `watch`, since it shows no
- * lane screen or quota. A card selects its lane's task, whose details open over it, or opens a
- * lane without a task alone.
+ * The Agents page, shown while Dori is connected: who is working on what, one card per open lane,
+ * the most urgent first, and the lanes that finished lately below them. It follows the Dori status
+ * without `watch`, since it shows no lane screen or quota; its live screens are a button away. A
+ * card selects its lane's task, whose details open over it, or opens a lane without a task alone.
  */
 export function AgentStatus({
   selectedTask,
@@ -159,7 +158,7 @@ export function AgentStatus({
   onOpenLane,
   onOpenChat,
   onShowTimeline,
-  onSetUpDori,
+  onShowLiveScreens,
 }: {
   /** The task whose details are open, owned by the caller so the address keeps it. */
   selectedTask: TaskId | null;
@@ -167,7 +166,8 @@ export function AgentStatus({
   onOpenLane: (key: string) => void;
   onOpenChat: () => void;
   onShowTimeline: () => void;
-  onSetUpDori: () => void;
+  /** Opens the live screen of each working lane. */
+  onShowLiveScreens: () => void;
 }) {
   const { m } = useI18n();
   const t = m.app.agents;
@@ -202,57 +202,60 @@ export function AgentStatus({
 
   return (
     <section aria-labelledby="agent-status-title" className="flex flex-col gap-4 max-md:pb-20">
-      <h2 id="agent-status-title" className="text-xl font-semibold tracking-tight">
-        {m.app.agentStatus}
-      </h2>
-      {doriConnected === false ? (
-        <DoriSetupEmptyState onSetUpDori={onSetUpDori} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="agent-status-title" className="text-xl font-semibold tracking-tight">
+          {t.title}
+        </h2>
+        <Button
+          variant="secondary"
+          className="max-md:min-h-11"
+          label={m.app.work.title}
+          icon={<SquareTerminal />}
+          onClick={onShowLiveScreens}
+        />
+      </div>
+      {error !== null && (
+        <p role="alert" className="text-sm text-destructive break-words-keep">
+          {t.streamFailed(error)}
+        </p>
+      )}
+      {snapshot !== null && now - snapshot.at > STALE_AFTER_MS && (
+        <p role="status" className="text-sm text-destructive break-words-keep md:hidden">
+          {m.app.machines.stale}
+        </p>
+      )}
+      {lanes === null ? (
+        error === null && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t.checking}
+          </p>
+        )
+      ) : empty ? (
+        <EmptyState
+          icon={<MessageCircle />}
+          title={t.emptyTitle}
+          hint={t.emptyHint}
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="primary" className="max-md:min-h-11" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
+              {viewTimeline}
+            </div>
+          }
+        />
       ) : (
-        <>
-          {error !== null && (
-            <p role="alert" className="text-sm text-destructive break-words-keep">
-              {t.streamFailed(error)}
-            </p>
-          )}
-          {snapshot !== null && now - snapshot.at > STALE_AFTER_MS && (
-            <p role="status" className="text-sm text-destructive break-words-keep md:hidden">
-              {m.app.machines.stale}
-            </p>
-          )}
-          {lanes === null ? (
-            error === null && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {t.checking}
-              </p>
-            )
-          ) : empty ? (
-            <EmptyState
-              icon={<MessageCircle />}
-              title={t.emptyTitle}
-              hint={t.emptyHint}
-              action={
-                <div className="flex flex-wrap justify-center gap-2">
-                  <Button variant="primary" className="max-md:min-h-11" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
-                  {viewTimeline}
-                </div>
-              }
-            />
-          ) : (
-            <ul aria-label={t.list} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
-              {lanes.open.map(({ lane, standing }) => card(lane, standing))}
-            </ul>
-          )}
-          {lanes !== null && lanes.finished.length > 0 && (
-            <section aria-labelledby="agent-status-finished" className="flex flex-col gap-2">
-              <h3 id="agent-status-finished" className="text-sm font-medium text-muted-foreground">
-                {t.recentlyFinished}
-              </h3>
-              <ul aria-labelledby="agent-status-finished" className="flex flex-col divide-y rounded-xl border bg-card">
-                {lanes.finished.map((lane) => card(lane, null))}
-              </ul>
-            </section>
-          )}
-        </>
+        <ul aria-label={t.list} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
+          {lanes.open.map(({ lane, standing }) => card(lane, standing))}
+        </ul>
+      )}
+      {lanes !== null && lanes.finished.length > 0 && (
+        <section aria-labelledby="agent-status-finished" className="flex flex-col gap-2">
+          <h3 id="agent-status-finished" className="text-sm font-medium text-muted-foreground">
+            {t.recentlyFinished}
+          </h3>
+          <ul aria-labelledby="agent-status-finished" className="flex flex-col divide-y rounded-xl border bg-card">
+            {lanes.finished.map((lane) => card(lane, null))}
+          </ul>
+        </section>
       )}
       {!empty && <div className="flex justify-center">{viewTimeline}</div>}
       {selected !== undefined && <TaskDetails task={selected} tasks={tasks.data ?? []} context={context} onSelect={onSelectTask} />}

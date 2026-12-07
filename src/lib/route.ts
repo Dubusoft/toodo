@@ -7,9 +7,10 @@ import { entryState } from "@/lib/close-on-back";
  * browser's back and forward buttons all return to it:
  *
  * - `?view=review`: the review page.
- * - `?view=agents`: who is working on what, the phone's first screen.
- * - `?view=work`: the live terminal of each working lane, in tabs, beside its task; `lane=<key>` names the
- *   lane shown, else the first working one shows.
+ * - `?view=agents`: the Agents page, who is working on what, the phone's first screen.
+ * - `?view=work`: the Agents page's live screens, the live terminal of each working lane, in tabs, beside its
+ *   task; `lane=<key>` names the lane shown, else the first working one shows. Both need Dori: the app moves
+ *   a server without it from them to the timeline.
  * - `?workspace=<id>`: a workspace's task list.
  * - neither: every workspace, on the timeline or, with `view=list`, in the list, or, with
  *   `view=plan`, as the work planned per quarter or year. The timeline is the default, and
@@ -81,8 +82,14 @@ interface RouteState {
   routeFrom?: string;
 }
 
+/** How `navigate` moves: `replace` takes the current history entry's place instead of adding one. */
+export interface NavigateOptions {
+  replace?: boolean;
+}
+
 /**
- * The route of the address, and the function that moves to another one as a new history entry.
+ * The route of the address, and the function that moves to another one as a new history entry,
+ * or in the current entry's place with `replace`, so back never returns to the route left.
  * Closing the task a route entry opened goes back to the entry it was opened from instead, so
  * closing details leaves no entry behind that back would open them again from.
  * `onEnter` is called with the route the page opened at and with each one back or forward
@@ -92,7 +99,10 @@ interface RouteState {
  * entry's place, so back from it leaves the app; and the timeline is written as `view=timeline`,
  * so back to it and a reload keep it rather than landing on the agents page again.
  */
-export function useRoute(onEnter: (route: Route) => void, { phone = false }: { phone?: boolean } = {}): [Route, (next: Route) => void] {
+export function useRoute(
+  onEnter: (route: Route) => void,
+  { phone = false }: { phone?: boolean } = {},
+): [Route, (next: Route, options?: NavigateOptions) => void] {
   const [route, setRoute] = useState(() => {
     if (phone && location.search === "") {
       history.replaceState(history.state, "", `${location.pathname}${routeSearch({ page: "agents", task: null })}${location.hash}`);
@@ -115,7 +125,7 @@ export function useRoute(onEnter: (route: Route) => void, { phone = false }: { p
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
-  const navigate = (requested: Route) => {
+  const navigate = (requested: Route, { replace = false }: NavigateOptions = {}) => {
     const closingTask = "task" in requested && requested.task === null && "task" in route && route.task !== null;
     const routeFrom = (history.state as RouteState | null)?.routeFrom;
     // On a phone, closing a task of every workspace that the app was opened at (a notification's
@@ -127,7 +137,7 @@ export function useRoute(onEnter: (route: Route) => void, { phone = false }: { p
     // before the next render (a click beside the timeline's bars both clicks its pane and lets go
     // of the bar) finds the move made already, instead of going back once more and leaving the page.
     if (search !== shown.current) {
-      if (coldClose) {
+      if (coldClose || replace) {
         history.replaceState(history.state, "", `${location.pathname}${search}${location.hash}`);
       } else if (closingTask && routeFrom === search) {
         history.back();

@@ -51,7 +51,7 @@ function show(state: { snapshot: SupervisorStatusSnapshot | null; error?: string
     onOpenLane: vi.fn(),
     onOpenChat: vi.fn(),
     onShowTimeline: vi.fn(),
-    onSetUpDori: vi.fn(),
+    onShowLiveScreens: vi.fn(),
   };
   render(<AgentStatus selectedTask={null} {...handlers} />);
   return handlers;
@@ -159,12 +159,12 @@ describe("AgentStatus", () => {
     expect(screen.queryByText("Checking agents...")).not.toBeInTheDocument();
   });
 
-  it("leads to Dori's setup while Dori is not set up", () => {
-    vi.mocked(useDoriConnected).mockReturnValue(false);
-    const handlers = show({ snapshot: null });
+  it("is named Agents and opens the live screens of the working lanes", () => {
+    const handlers = show({ snapshot: snapshot([lane("ap-7-1", { task: 7 })]) });
 
-    fireEvent.click(screen.getByRole("button", { name: "Set up Dori" }));
-    expect(handlers.onSetUpDori).toHaveBeenCalled();
-    expect(screen.queryByText("Checking agents...")).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Agents" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Live screens" }));
+    expect(handlers.onShowLiveScreens).toHaveBeenCalled();
+    expect(handlers.onSelectTask).not.toHaveBeenCalled();
   });
 });

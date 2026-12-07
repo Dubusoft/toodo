@@ -1,5 +1,6 @@
+import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { parseRoute, routeSearch, type Route } from "@/lib/route";
+import { parseRoute, routeSearch, useRoute, type Route } from "@/lib/route";
 
 describe("route", () => {
   it("writes each route to an address it reads back", () => {
@@ -37,5 +38,22 @@ describe("route", () => {
 
   it("falls back to the timeline for parameters it does not understand", () => {
     expect(parseRoute("?workspace=abc&task=-1&view=graph")).toEqual({ page: "all", view: "timeline", task: null });
+  });
+});
+
+describe("useRoute", () => {
+  it("moves as a new history entry, or in the current one's place when asked to replace it", () => {
+    window.history.replaceState(null, "", "/?view=agents");
+    const { result } = renderHook(() => useRoute(() => {}));
+    const entries = window.history.length;
+
+    act(() => result.current[1]({ page: "work", lane: null }));
+    expect(window.location.search).toBe("?view=work");
+    expect(window.history.length).toBe(entries + 1);
+
+    act(() => result.current[1]({ page: "all", view: "timeline", task: null }, { replace: true }));
+    expect(window.location.search).toBe("");
+    expect(window.history.length).toBe(entries + 1);
+    expect(result.current[0]).toEqual({ page: "all", view: "timeline", task: null });
   });
 });

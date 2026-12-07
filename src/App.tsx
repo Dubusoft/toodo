@@ -17,7 +17,6 @@ import {
   Plus,
   Search,
   Settings,
-  SquareTerminal,
   Sun,
   SunMoon,
   X,
@@ -84,7 +83,7 @@ export default function App() {
   const [shownTask, setShownTask] = useState<ShownTask | null>(null);
   const narrow = useNarrow();
   // An address opened or returned to brings its task out on the timeline, as a shown task does.
-  // A phone opened at the bare address starts on the agents page.
+  // A phone opened at the bare address starts on the agents page (the timeline without Dori, below).
   const [route, navigate] = useRoute(
     (entered) => {
       if (entered.page === "all" && entered.view === "timeline" && entered.task !== null) {
@@ -123,6 +122,12 @@ export default function App() {
   // Without Dori the chat's button opens how to set it up instead of a chat nobody answers; a
   // decision, a notification, or `?chat` still opens the chat.
   const doriConnected = useDoriConnected();
+  // The Agents page and its live screens show Dori's agents: without Dori, an old link or a phone's
+  // first screen moves to the timeline in that entry's place, so back never returns to them.
+  const agentsRoute = route.page === "agents" || route.page === "work";
+  useEffect(() => {
+    if (doriConnected === false && agentsRoute) navigate({ page: "all", view: "timeline", task: null }, { replace: true });
+  }, [doriConnected, agentsRoute]);
   useEffect(() => {
     if (menuOpen) closeMenuButton.current?.focus();
     else if (menuWasOpen.current && !settingsOpen) openMenuButton.current?.focus();
@@ -219,11 +224,11 @@ export default function App() {
   const [addingFirst, setAddingFirst] = useState(false);
   const addFirstButton = useRef<HTMLButtonElement>(null);
   const showingAll = route.page === "all";
-  const showingAgents = route.page === "agents";
   const showingWork = route.page === "work";
   const selected =
     workspaces.data?.find((workspace) => workspace.id === selectedId) ?? workspaces.data?.[0];
   const showTimeline = () => openPage({ page: "all", view: "timeline", task: null });
+  const showAgents = () => openPage({ page: "agents", task: null });
   // The timeline's chunk loads alongside the first requests, not after them: TaskList mounts only once they return.
   const timelineRoute = route.page === "all" && route.view === "timeline";
   useEffect(() => {
@@ -285,7 +290,7 @@ export default function App() {
         icon: <CalendarRange />,
         run: () => openPage({ page: "all", view: "plan", task: null }),
       },
-      { id: "work", label: m.app.palette.work, icon: <SquareTerminal />, run: () => openPage({ page: "work", lane: null }) },
+      doriConnected === true && { id: "agents", label: m.app.palette.agents, icon: <Bot />, run: showAgents },
       { id: "review", label: m.app.palette.review, icon: <ChartColumn />, run: () => openPage({ page: "review" }) },
       newTask !== null && {
         id: "new-task",
@@ -383,22 +388,16 @@ export default function App() {
               />
             </ErrorBoundary>
             <nav className="flex flex-col gap-0.5">
-              <Button
-                variant={showingAgents ? "secondary" : "ghost"}
-                className="justify-start max-md:min-h-11"
-                label={m.app.agentStatus}
-                icon={<Bot />}
-                aria-pressed={showingAgents}
-                onClick={() => openPage({ page: "agents", task: null })}
-              />
-              <Button
-                variant={showingWork ? "secondary" : "ghost"}
-                className="justify-start max-md:min-h-11"
-                label={m.app.work.title}
-                icon={<SquareTerminal />}
-                aria-pressed={showingWork}
-                onClick={() => openPage({ page: "work", lane: null })}
-              />
+              {doriConnected === true && (
+                <Button
+                  variant={agentsRoute ? "secondary" : "ghost"}
+                  className="justify-start max-md:min-h-11"
+                  label={m.app.agents.title}
+                  icon={<Bot />}
+                  aria-pressed={agentsRoute}
+                  onClick={showAgents}
+                />
+              )}
               <Button
                 variant={reviewing ? "secondary" : "ghost"}
                 className="justify-start max-md:min-h-11"
@@ -472,14 +471,14 @@ export default function App() {
                   onOpenLane={showLoneLane}
                   onOpenChat={() => setChatOpen(true)}
                   onShowTimeline={showTimeline}
-                  onSetUpDori={() => openSettings("dori-setup")}
+                  onShowLiveScreens={() => openPage({ page: "work", lane: null })}
                 />
               ) : route.page === "work" ? (
                 <WorkScreen
                   laneKey={route.lane}
                   onSelectLane={(lane) => navigate({ page: "work", lane })}
                   onOpenTask={showTask}
-                  onSetUpDori={() => openSettings("dori-setup")}
+                  onShowAgents={showAgents}
                 />
               ) : reviewing ? (
                 <Suspense fallback={<p className="text-sm text-muted-foreground">{m.app.loadingReview}</p>}>
