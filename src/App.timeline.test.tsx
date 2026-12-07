@@ -43,7 +43,7 @@ describe("App: timeline", () => {
       data: [api, { ...ui, status: "planned", dependsOn: [1] }, docs],
     });
     chooseOption(add, "#1 Add low level API");
-    const dependencies = await screen.findByRole("group", { name: "Dependencies of #3" });
+    const dependencies = await screen.findByRole("group", { name: "Linked tasks of #3" });
     await waitFor(() => expect(within(dependencies).getByRole("button", { name: "Open toodo #1" })).toBeInTheDocument());
     expect(mocked.addDependency).toHaveBeenCalledWith(3, 1, false);
 
@@ -56,7 +56,7 @@ describe("App: timeline", () => {
     expect(within(tasks).getByText("Write docs")).toBeInTheDocument();
     const all = await openDetails("Build UI");
     expect(
-      within(within(all).getByRole("group", { name: "Dependencies of #3" })).getByRole("button", { name: "Open toodo #1" }),
+      within(within(all).getByRole("group", { name: "Linked tasks of #3" })).getByRole("button", { name: "Open toodo #1" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("form", { name: "New task" })).not.toBeInTheDocument();
   });

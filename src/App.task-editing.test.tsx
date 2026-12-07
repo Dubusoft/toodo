@@ -489,7 +489,7 @@ describe("App: creating and editing tasks", () => {
     expect(
       await within(details).findByRole("heading", { name: "Add UI" }),
     ).toBeInTheDocument();
-    // The link shows from both ends, and a task without links has no Related field.
+    // The link shows from both ends, and a task without links shows only the picker under For reference.
     expect(
       await within(details).findByRole("list", { name: "Related tasks of #2" }),
     ).toBeInTheDocument();
@@ -499,7 +499,7 @@ describe("App: creating and editing tasks", () => {
       await within(details).findByRole("heading", { name: "Write docs" }),
     ).toBeInTheDocument();
     expect(
-      within(details).queryByRole("region", { name: "Related" }),
+      within(details).queryByRole("list", { name: "Related tasks of #3" }),
     ).not.toBeInTheDocument();
     chooseOption(within(details).getByRole("combobox", { name: "Add related task to #3" }), "#1 Add storage");
     await waitFor(() =>

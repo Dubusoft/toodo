@@ -259,12 +259,13 @@ export function RelatedTasks({
       {failure.message}
     </p>
   );
+  // The label shows even before the first link, so the picker reads as part of this group.
   if (related.length === 0) {
     return (
-      <div className="flex flex-col gap-1 text-xs">
+      <DetailField label={m.details.fields.related}>
         {picker}
         {error}
-      </div>
+      </DetailField>
     );
   }
   return (
@@ -293,6 +294,7 @@ export function RelatedTasks({
         ))}
         {picker}
       </ul>
+      <p className="text-xs text-muted-foreground">{m.details.fields.relatedHint}</p>
       {error}
     </DetailField>
   );

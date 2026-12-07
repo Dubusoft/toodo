@@ -35,13 +35,22 @@ export function PrerequisiteConfirmation({
       </span>
       <Button
         size="sm"
-        variant="destructive"
+        variant="primary"
         icon={<Pause />}
         label={pending ? m.tasks.pausing : m.tasks.pauseAndAdd}
         isDisabled={pending}
         onClick={onConfirm}
+        className="max-md:min-h-11"
       />
-      <Button size="sm" variant="ghost" label={m.tasks.back} autoFocus isDisabled={pending} onClick={onCancel} />
+      <Button
+        size="sm"
+        variant="ghost"
+        label={m.tasks.back}
+        autoFocus
+        isDisabled={pending}
+        onClick={onCancel}
+        className="max-md:min-h-11"
+      />
     </div>
   );
 }
