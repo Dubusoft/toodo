@@ -10,7 +10,7 @@ export const PASSWORD_USAGE = `Usage: toodo password [set | off | status] [--dat
 
 Sets the server password, which signs a new browser or phone in to this server from another
 machine without running the sign-in command here. A right password registers the device as
-the command does: it gets its own token, listed and revoked under Settings > Devices.
+the command does: it gets its own token, listed and revoked under Settings > Account & devices.
 
 Password sign-in works over HTTPS (a reverse proxy on this machine that sets
 X-Forwarded-Proto), from this machine, or over plain HTTP from a private network (a LAN or
@@ -44,7 +44,7 @@ export const passwordCommand = async (d: PasswordDeps, dataDir: string, argv: re
     return set ? 0 : 3;
   }
   if (op === "off") {
-    d.log(removePassword(file) ? "Password sign-in is off. Devices signed in with it stay signed in; revoke them under Settings > Devices." : "Password sign-in was already off.");
+    d.log(removePassword(file) ? "Password sign-in is off. Devices signed in with it stay signed in; revoke them under Settings > Account & devices." : "Password sign-in was already off.");
     return 0;
   }
   const password = await d.ask("New server password: ");

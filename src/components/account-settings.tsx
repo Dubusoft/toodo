@@ -12,7 +12,8 @@ import { leaveServer } from "@/web/server";
 import { forgetToken } from "@/web/session";
 
 /**
- * Settings > Account, in the app built for the relay: one line naming the toodo.dev account this app signs in with and
+ * The toodo.dev account block of Settings > Account & devices, shown first by `DevicesPanel` in the app built for the
+ * relay, under its own heading: one line naming the toodo.dev account this app signs in with and
  * one entry that opens its page on toodo.dev, then a button that signs this device out (the account menu's sign-out,
  * after a confirmation). Behind a collapsed Advanced disclosure sit the account's one server with
  * the way to disconnect it to switch to another (its confirmation says how the server and the Dori runners relate), and
@@ -39,7 +40,8 @@ export function AccountSettings() {
   const signOut = useMutation({ mutationFn: signOutThisDevice, onSuccess: forgetToken });
   const pending = disconnectServer.isPending || deleteAccount.isPending || signOut.isPending;
   return (
-    <section aria-label={m.settings.sections.account} className="break-words-keep flex flex-col gap-5 text-sm">
+    <div className="flex flex-col gap-3">
+      <Heading level={4} accessibilityLevel={3} weight="semibold">{t.title}</Heading>
       <p className="text-muted-foreground">{handle === null ? t.intro : t.signedInAs(handle)}</p>
       <div className="flex flex-col items-start gap-2">
         <Button variant="primary" label={t.manageAccount} onClick={() => manageAccount.mutate()} />
@@ -110,6 +112,6 @@ export function AccountSettings() {
           onAction={() => deleteAccount.mutate()}
         />
       )}
-    </section>
+    </div>
   );
 }

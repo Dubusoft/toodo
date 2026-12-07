@@ -14,8 +14,7 @@ export const settings: Partial<Messages["settings"]> = {
   sections: {
     general: "일반",
     notifications: "알림",
-    devices: "로그인한 기기",
-    account: "toodo.dev 계정",
+    devices: "계정 및 기기",
     connections: "외부 AI 연결",
     dori: "Dori",
     machines: "작업용 컴퓨터",
@@ -348,6 +347,7 @@ export const settings: Partial<Messages["settings"]> = {
     count: (count: number) => ` (서버 시작 후 ${count}회)`,
   },
   accountPanel: {
+    title: "toodo.dev 계정",
     intro: "이 앱은 toodo.dev 계정으로 로그인합니다.",
     signedInAs: (handle: string) => `이 앱은 toodo.dev 계정(${handle})으로 로그인되어 있습니다.`,
     manageAccount: "toodo.dev에서 계정 관리",

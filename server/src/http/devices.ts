@@ -245,7 +245,7 @@ export function approveSignIn(signIns: SignIns, caller: Caller, code: string | n
   const lifetime = device.lifetimeDays === null ? "a token that does not expire" : `a token that expires after ${device.lifetimeDays} days unused`;
   return text(
     200,
-    `Toodo: signed in "${device.label.value}" with ${access} and ${lifetime}. The browser opens Toodo within a few seconds; revoke it under Settings > Devices.\n`,
+    `Toodo: signed in "${device.label.value}" with ${access} and ${lifetime}. The browser opens Toodo within a few seconds; revoke it under Settings > Account & devices.\n`,
   );
 }
 

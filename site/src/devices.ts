@@ -92,7 +92,7 @@ export async function approve(handles: Handles, request: { readonly code: string
       .first<{ readonly name: string }>();
     if (server && device.role === "server") {
       throw new ApiError("conflict", `This account is already connected to the server ${server.name}. To use ${device.machine} `
-        + `as your server instead, disconnect ${server.name} first on your toodo.dev account page or in Settings > Account; `
+        + `as your server instead, disconnect ${server.name} first on your toodo.dev account page or in Settings > Account & devices; `
         + `its tasks and data stay on that machine. To add ${device.machine} as a Dori runner, use Add machine in Toodo.`);
     }
     const primary = server === null && device.role !== "runner";

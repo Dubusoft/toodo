@@ -246,7 +246,7 @@ Layout:
   `~/.config/host-healthcheck.env` every minute. The host's own code on the main thread
   makes no `*Sync` calls (`host/src/sync-check.test.ts` walks its imports, stopping at the
   core). `host/src/protocol.ts` holds the messages both threads exchange. `host/src/remote/`
-  is remote access (Settings > Devices & sign-in): it signs the machine in to toodo.dev with
+  is remote access (Settings > Account & devices): it signs the machine in to toodo.dev with
   the device flow, keeps the sign-in in the data directory's `remote-access.json`, and turns
   remote access on and off there; `src/lib/remote-access.ts` is the
   contract it, the core, the web app, and the toodo.dev Worker share. Remote access runs through

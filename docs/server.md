@@ -446,7 +446,7 @@ name) and approves the code over loopback (`POST /api/sign-in/approve/{code}` wi
 shared token, which only that token may do: `403` for a device token). Its answer names
 the device it signed in. Meanwhile the browser asks every two seconds
 (`POST /api/sign-in/wait` with the secret it got with the code, which never leaves it) and,
-once approved, gets its device token, once; Settings > Devices & sign-in lists it. Running the command proves what reading
+once approved, gets its device token, once; Settings > Account & devices lists it. Running the command proves what reading
 `web-token` proves, so nothing is pasted into the browser and the shared token stays on the
 server. A code works once, for 5 minutes (an approved sign-in waits a minute
 more for its browser); a wrong, used, or expired code is `404`, and a sign-in that expired

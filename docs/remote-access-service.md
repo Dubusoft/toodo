@@ -59,7 +59,7 @@ to the machine over the end-to-end encrypted relay session (`POST /api/sign-in/a
 machine, see [`server.md`](server.md#devices)); the machine has toodo.dev use it up with its own
 machine token (`POST /relay/grant`), so only the account that linked the machine signs browsers in
 there, and a grant taken from one machine's link opens no other. The browser then gets a device
-token of its own, which Settings > Devices lists and revokes like any other.
+token of its own, which Settings > Account & devices lists and revokes like any other.
 
 The `hostname` field (`<handle>.toodo.dev`) is kept only for hosts installed before the
 handle address was removed, which still parse it; nothing serves that name and new hosts
@@ -77,7 +77,7 @@ the app when it is installed.
 
 The account page (`/account/`) lists the account's machines and sign-in methods. Only a visit
 that comes to delete the account (`/account/#delete` or `?mode=delete`, the link the privacy page
-and the app's Settings > Account give; Google Play's account-deletion URL) ends with a Delete
+and the app's Settings > Account & devices give; Google Play's account-deletion URL) ends with a Delete
 account section. It deletes the account through
 `DELETE /account` after a confirmation. Opened signed out, the link asks to sign in to delete
 the account and returns to the section after the sign-in.

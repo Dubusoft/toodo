@@ -11,6 +11,14 @@ vi.mock("@/web/devices", () => ({
   revokeDevice: vi.fn(),
   signOutThisDevice: vi.fn(),
 }));
+const relayed = vi.hoisted(() => ({ host: null as string | null }));
+vi.mock("@/web/server", async (actual) => ({
+  ...(await actual<typeof import("@/web/server")>()),
+  get relayHost() {
+    return relayed.host;
+  },
+}));
+vi.mock("@/components/account-settings", () => ({ AccountSettings: () => <p>Account block</p> }));
 vi.mock("@/web/session", async (actual) => ({ ...(await actual<typeof import("@/web/session")>()), forgetToken: vi.fn() }));
 
 const phone: Device = { id: 1, label: "Phone", createdAt: 1_791_970_000, lastSeenAt: 1_791_970_205, revokedAt: null, expiresAt: null, scope: "full", current: false };
@@ -104,6 +112,18 @@ describe("DevicesPanel", () => {
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
     expect(signOutThisDevice).toHaveBeenCalledOnce();
     expect(revokeDevice).not.toHaveBeenCalled();
+  });
+
+  it("leaves this device's Sign out to the account block when it is shown, and keeps the other rows' Sign out", async () => {
+    relayed.host = "toodo.dev";
+    try {
+      renderPanel();
+      expect(await screen.findByText("Account block")).toBeTruthy();
+      await screen.findByRole("button", { name: "Sign out Phone" });
+      expect(screen.queryByRole("button", { name: "Sign out Laptop" })).toBeNull();
+    } finally {
+      relayed.host = null;
+    }
   });
 
   it("has no This browser box and keeps the admin instructions in a closed disclosure", async () => {

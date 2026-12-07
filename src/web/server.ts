@@ -244,11 +244,11 @@ function takeSignInError(): AccountSignInError | null {
 /** Why the toodo.dev sign-in that reopened the app built for the relay opened no machine, if it did not. */
 export const accountSignInError: AccountSignInError | null = relay === null || demoMode ? null : takeSignInError();
 
-/** The session storage key that carries a server disconnect from Settings > Account across the reload after it. */
+/** The session storage key that carries a server disconnect from Settings > Account & devices across the reload after it. */
 const LEFT_SERVER_KEY = "toodo-left-server";
 
 /**
- * Forgets the account's server in this app once Settings > Account has handed its disconnect to toodo.dev; the app
+ * Forgets the account's server in this app once Settings > Account & devices has handed its disconnect to toodo.dev; the app
  * reloads into `RelayHostForm`, which then says how to connect the next server (`leftServer`).
  */
 export function leaveServer(): void {

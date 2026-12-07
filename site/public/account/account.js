@@ -25,7 +25,7 @@ let account = null;
 let providers = [];
 /**
  * Set while the browser came to delete its account (`/account/#delete` or `?mode=delete`, the link the privacy page and
- * the app's Settings > Account section gives): the sign-in it may need first lands on `/account/` without either, so
+ * the app's Settings > Account & devices section gives): the sign-in it may need first lands on `/account/` without either, so
  * the flag carries the intent through it. Only such a visit shows the delete section, and the signed-in page scrolls to
  * it once.
  */

@@ -339,7 +339,7 @@ function DesktopStart({ server, connect }: { server: DesktopServer; connect: Rea
  * account's primary machine and comes back with `#host=`, or the demo to someone who has no host. It never asks for a
  * server link or host ID. The native shells (desktop and mobile) sign in through the system browser; the web links to the
  * toodo.dev sign-in page. The desktop shell also offers to start Toodo on this computer, or to run it on another one,
- * when the account has no server (`DesktopStart`). Right after Settings > Account handed the server's disconnect to
+ * when the account has no server (`DesktopStart`). Right after Settings > Account & devices handed the server's disconnect to
  * toodo.dev (`leftServer`) it says what comes next.
  */
 export function RelayHostForm() {
