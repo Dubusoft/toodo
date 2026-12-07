@@ -167,6 +167,8 @@ function CriterionItem({ task, criterion, detailed }: { task: Task; criterion: C
           <TextInput
             size="sm"
             containerClassName="flex-1 basis-48 max-md:basis-full"
+            // As tall as the save and cancel buttons beside it on a phone.
+            controlClassName="max-md:min-h-11"
             label={m.details.criteria.evidence(criterion.id)}
             isLabelHidden
             placeholder={m.details.criteria.evidenceHint}
