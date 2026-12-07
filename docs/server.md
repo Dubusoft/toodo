@@ -25,7 +25,8 @@ with `toodo-server import`; see [migrate-desktop-data.md](migrate-desktop-data.m
 Every GitHub release `vX.Y.Z` from 2.0.0 on carries `toodo-vX.Y.Z-<platform>.tar.gz` with
 its `.sha256` for `linux-x86_64`, `linux-aarch64` (glibc), `linux-x86_64-musl`,
 `linux-aarch64-musl` (Alpine and other musl distributions), `darwin-x86_64`, and
-`darwin-aarch64`, plus `install.sh`. Each tarball holds the one `toodo` binary (`bin/toodo`,
+`darwin-aarch64`, and `toodo-vX.Y.Z-windows-x86_64.zip` with its `.sha256`, plus
+`install.sh` and `install.ps1`. Each archive holds the one `toodo` binary (`bin/toodo`,
 compiled with Bun from `host/src/bin.ts`), the web app (`web/`), `LICENSE`, and Dori's
 `NOTICE.md`. `toodo --version` prints the version. The release notes are
 `docs/releases/vX.Y.Z.md`; see [v2.0.0](releases/v2.0.0.md) for the changes from 1.x and how
@@ -70,8 +71,9 @@ bash install.sh
 `https://toodo.dev/install.sh` runs the script of the newest Toodo 2 release. For a
 reproducible install, pin a version with the release's own script:
 `curl -fsSL https://github.com/Dubusoft/toodo/releases/download/<tag>/install.sh | bash -s -- --version <tag>`.
-A 1.x release has no `install.sh` there; [v2.0.0](releases/v2.0.0.md#install) covers
-moving a 1.x server and a standalone dori-mode over.
+A 1.x release has no `install.sh` there. The v2.0.0 notes cover moving a
+[1.x server](releases/v2.0.0.md#upgrading-from-1x) and a
+[standalone dori-mode](releases/v2.0.0.md#from-standalone-dori-mode) over.
 
 `install.sh` (`scripts/install.sh`) picks the asset of the machine, downloads it with its
 `.sha256`, refuses it when the checksum does not match, and runs `toodo init` from it.
