@@ -95,8 +95,9 @@ describe("DoriSecretsPanel", () => {
     expect(token).toHaveTextContent("Dubusoft/site, Dubusoft/toodo");
     expect(token).toHaveTextContent("ap-*");
     expect(within(screen.getByRole("listitem", { name: "NPM_TOKEN" })).getByText("••••••")).toBeInTheDocument();
-    expect(screen.getByText("dori secret exec -- <command>")).toBeInTheDocument();
-    expect(screen.getByText("/home/a/.dori/secrets")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Work secret keys" })).toBeInTheDocument();
+    expect(screen.queryByText("dori secret exec -- <command>", { exact: false })).toBeNull();
+    expect(screen.queryByText("/home/a/.dori/secrets", { exact: false })).toBeNull();
   });
 
   it("adds a secret from a hidden field that is empty again once the server answers, refusing or not", async () => {
@@ -105,7 +106,7 @@ describe("DoriSecretsPanel", () => {
       view([...ENTRIES, entry("DEPLOY_KEY", { masked: "ca…ue" })]),
     ]);
     renderPanel();
-    const form = await screen.findByRole("form", { name: "Add a secret" });
+    const form = await screen.findByRole("form", { name: "Add a secret key" });
     const name = within(form).getByLabelText("Name");
     const value = within(form).getByLabelText("Value");
     expect(value).toHaveAttribute("type", "password");
@@ -114,14 +115,14 @@ describe("DoriSecretsPanel", () => {
 
     fireEvent.change(name, { target: { value: "DEPLOY_KEY" } });
     fireEvent.change(value, { target: { value: CANARY } });
-    fireEvent.click(within(form).getByRole("button", { name: "Add secret" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Add secret key" }));
     expect(await within(form).findByText("SECRET_STORE_FAILED: the secret store cannot be written")).toBeInTheDocument();
     expect(value).toHaveValue("");
     expect(name).toHaveValue("DEPLOY_KEY");
     expect(onPage(CANARY)).toBe(false);
 
     fireEvent.change(value, { target: { value: CANARY } });
-    fireEvent.click(within(form).getByRole("button", { name: "Add secret" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Add secret key" }));
     expect(await screen.findByRole("listitem", { name: "DEPLOY_KEY" })).toHaveTextContent("ca…ue");
     expect(value).toHaveValue("");
     expect(name).toHaveValue("");
@@ -143,14 +144,14 @@ describe("DoriSecretsPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete GH_TOKEN" }));
     const confirm = screen.getByRole("alertdialog", { name: "Confirm delete of GH_TOKEN" });
     expect(within(confirm).getByLabelText("Server password")).toHaveAttribute("type", "password");
-    const form = screen.getByRole("form", { name: "Add a secret" });
+    const form = screen.getByRole("form", { name: "Add a secret key" });
     const password = within(form).getByLabelText("Server password");
     expect(password).toHaveAttribute("autocomplete", "current-password");
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "DEPLOY_KEY" } });
     fireEvent.change(within(form).getByLabelText("Value"), { target: { value: CANARY } });
-    expect(within(form).getByRole("button", { name: "Add secret" })).toHaveAttribute("aria-disabled", "true");
+    expect(within(form).getByRole("button", { name: "Add secret key" })).toHaveAttribute("aria-disabled", "true");
     fireEvent.change(password, { target: { value: "server-password" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Add secret" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Add secret key" }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({ path: "/api/dori/secrets", method: "POST", body: { name: "DEPLOY_KEY", value: CANARY, password: "server-password" } });
     expect(password).toHaveValue("");
@@ -159,14 +160,14 @@ describe("DoriSecretsPanel", () => {
     const reason = "use HTTPS or the relay to change secrets remotely";
     serve(page("refused", reason));
     renderPanel();
-    await screen.findByRole("listitem", { name: "GH_TOKEN" });
-    expect(screen.getAllByText(reason, { exact: false }).length).toBeGreaterThan(0);
+    const token = await screen.findByRole("listitem", { name: "GH_TOKEN" });
+    expect(screen.getByRole("status")).toHaveTextContent("Can be changed only on the server computer.");
+    expect(screen.queryByText(reason, { exact: false })).toBeNull();
+    expect(within(token).getByText("gh…90")).toBeInTheDocument();
+    expect(token).not.toHaveTextContent("Dubusoft/site");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("form")).toBeNull();
     expect(screen.queryByLabelText("Server password")).toBeNull();
-    for (const button of ["Replace GH_TOKEN", "Delete GH_TOKEN", "Add secret"]) {
-      expect(screen.getByRole("button", { name: button })).toHaveAttribute("aria-disabled", "true");
-    }
-    fireEvent.click(screen.getByRole("button", { name: "Delete GH_TOKEN" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
   it("deletes a secret only once its confirmation is accepted", async () => {

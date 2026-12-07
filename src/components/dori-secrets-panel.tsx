@@ -153,6 +153,7 @@ function SecretRow({ entry, reauth, onDone }: { entry: DoriSecretEntry; reauth: 
   const m = useMessages();
   const t = m.settings.secrets;
   const [open, setOpen] = useState<"replace" | "delete" | null>(null);
+  const readOnly = reauth === "refused";
   const close = () => setOpen(null);
   const finish = (done: Done) => {
     setOpen(null);
@@ -167,26 +168,28 @@ function SecretRow({ entry, reauth, onDone }: { entry: DoriSecretEntry; reauth: 
         ) : (
           <span className="font-mono text-xs text-muted-foreground">{entry.masked}</span>
         )}
-        {open === null && (
+        {!readOnly && open === null && (
           <div className="ml-auto flex gap-1">
-            <Button size="sm" variant="secondary" label={t.replaceNamed(entry.name)} isDisabled={reauth === "refused"} onClick={() => setOpen("replace")}>
+            <Button size="sm" variant="secondary" label={t.replaceNamed(entry.name)} onClick={() => setOpen("replace")}>
               {t.replace}
             </Button>
-            <Button size="sm" variant="ghost" label={t.deleteNamed(entry.name)} isDisabled={reauth === "refused"} onClick={() => setOpen("delete")}>
+            <Button size="sm" variant="ghost" label={t.deleteNamed(entry.name)} onClick={() => setOpen("delete")}>
               {m.common.delete}
             </Button>
           </div>
         )}
       </div>
-      <p className="text-muted-foreground">
-        {entry.updatedAt !== null && (
-          <>
-            {fill(t.updated, { at: <When at={entry.updatedAt / 1000} /> })}
-            {" \u00b7 "}
-          </>
-        )}
-        {usedBy(entry, t)}
-      </p>
+      {!readOnly && (
+        <p className="text-muted-foreground">
+          {entry.updatedAt !== null && (
+            <>
+              {fill(t.updated, { at: <When at={entry.updatedAt / 1000} /> })}
+              {" \u00b7 "}
+            </>
+          )}
+          {usedBy(entry, t)}
+        </p>
+      )}
       {open === "replace" && <ReplaceSecret name={entry.name} reauth={reauth} onDone={finish} onClose={close} />}
       {open === "delete" && <DeleteSecret name={entry.name} reauth={reauth} onDone={finish} onClose={close} />}
     </li>
@@ -204,16 +207,13 @@ function AddSecret({ page, onDone }: { page: DoriSecretsPage; onDone: (done: Don
       onDone({ change: "added", name });
     },
   );
-  const refused = page.reauth === "refused";
   const needsPassword = page.reauth === "password";
   const problem =
     name === "" ? null
     : !DORI_SECRET_NAME.test(name) ? t.nameInvalid
     : page.entries.some((entry) => entry.name === name) ? t.nameTaken
     : null;
-  const ready =
-    !refused && !add.isPending && name !== "" && problem === null && fields.value !== "" && (!needsPassword || fields.password !== "");
-  const locked = { isDisabled: refused || add.isPending, disabledMessage: refused ? (page.reauthReason ?? undefined) : undefined };
+  const ready = !add.isPending && name !== "" && problem === null && fields.value !== "" && (!needsPassword || fields.password !== "");
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!ready) return;
@@ -234,9 +234,9 @@ function AddSecret({ page, onDone }: { page: DoriSecretsPage; onDone: (done: Don
         status={problem === null ? undefined : { type: "error", message: problem }}
         value={name}
         onChange={setName}
-        {...locked}
+        isDisabled={add.isPending}
       />
-      <TextInput {...VALUE_FIELD} label={t.value} description={t.valueHint} value={fields.value} onChange={fields.setValue} {...locked} />
+      <TextInput {...VALUE_FIELD} label={t.value} description={t.valueHint} value={fields.value} onChange={fields.setValue} isDisabled={add.isPending} />
       {needsPassword && <PasswordField value={fields.password} onChange={fields.setPassword} />}
       <Button changesData type="submit" size="sm" variant="primary" className="self-start" label={t.addSubmit} isDisabled={!ready} />
       {add.error && <p role="alert" className="break-words text-destructive">{add.error.message}</p>}
@@ -245,31 +245,26 @@ function AddSecret({ page, onDone }: { page: DoriSecretsPage; onDone: (done: Don
 }
 
 /**
- * Settings > Dori's secrets: the secrets Dori keeps on the server's host, each by its name and masked
- * form, when it last changed, and the secret commands that list it, with the forms that add,
- * replace, and delete one. Values are write-only: typed hidden, sent once, and never shown. A
- * change from away from the server's machine sends the server password (`reauth` is `password`);
- * where no change is possible (`refused`) the controls are off and the reason shows. It asks the
- * server only while shown (`active`).
+ * Settings > Dori > Details > Work secret keys: the secrets Dori keeps on the server's host, each by
+ * its name and masked form, when it last changed, and the secret commands that list it, with the
+ * forms that add, replace, and delete one. Values are write-only: typed hidden, sent once, and never
+ * shown. A change from away from the server's machine sends the server password (`reauth` is `password`);
+ * where no change is possible (`refused`) only the names and masked forms show, with one line
+ * saying the keys change on the server computer. It asks the server only while shown (`active`).
  */
 export function DoriSecretsPanel({ active }: { active: boolean }) {
-  const m = useMessages();
-  const t = m.settings.secrets;
+  const t = useMessages().settings.secrets;
   const secrets = useQuery({ queryKey: doriSecretsKey, queryFn: fetchDoriSecrets, enabled: active });
   const [done, setDone] = useState<Done | null>(null);
   const page = secrets.data;
   return (
-    <section aria-label={m.settings.sections.secrets} className="flex flex-col gap-4 text-sm break-words-keep">
-      <p className="text-muted-foreground">
-        {t.intro}
-        {page && <> {fill(t.where, { dir: <code className="break-all">{page.dir}</code> })}</>}
-      </p>
-      <p className="rounded-md bg-muted px-3 py-2">{fill(t.everyLane, { command: <code className="whitespace-nowrap">{"dori secret exec -- <command>"}</code> })}</p>
+    <section aria-label={t.title} className="flex flex-col gap-4 text-sm break-words-keep">
+      <p className="text-muted-foreground">{t.intro}</p>
       {secrets.isPending && <p className="text-muted-foreground">{t.loading}</p>}
       {secrets.error && <p role="alert" className="break-words text-destructive">{secrets.error.message}</p>}
       {page && (
         <>
-          {page.reauth === "refused" && <p role="status" className="rounded-md border p-2">{t.refused(page.reauthReason)}</p>}
+          {page.reauth === "refused" && <p role="status" className="text-muted-foreground">{t.serverOnly}</p>}
           {page.error && <p role="alert" className="break-words text-destructive">{t.storeError(page.error)}</p>}
           {done && <p role="status" className="text-muted-foreground">{t[done.change](done.name)}</p>}
           {page.entries.length > 0 ? (
@@ -281,7 +276,7 @@ export function DoriSecretsPanel({ active }: { active: boolean }) {
           ) : (
             !page.error && <p className="text-muted-foreground">{t.empty}</p>
           )}
-          <AddSecret page={page} onDone={setDone} />
+          {page.reauth !== "refused" && <AddSecret page={page} onDone={setDone} />}
         </>
       )}
     </section>

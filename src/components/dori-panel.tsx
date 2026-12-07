@@ -135,9 +135,9 @@ function BehaviorSettings() {
 
 /**
  * Settings > Dori, everything about Dori in one place: its status at a glance with its usage, its
- * scheduled jobs, the computers it works on, its secrets, and how it works; then, folded away under
- * Details, its status in full, its config file key by key, and each machine's runner settings. It
- * follows Dori only while `active` (shown).
+ * scheduled jobs, the computers it works on, and how it works; then, folded away under Details, the
+ * secret keys its lanes work with, its status in full, its config file key by key, and each
+ * machine's runner settings. It follows Dori only while `active` (shown).
  */
 export function DoriPanel({ active }: { active: boolean }) {
   const m = useMessages();
@@ -155,13 +155,13 @@ export function DoriPanel({ active }: { active: boolean }) {
       <Block title={m.settings.sections.machines}>
         <MachinesPanel active={active} />
       </Block>
-      <Block title={m.settings.sections.secrets}>
-        <DoriSecretsPanel active={active} />
-      </Block>
       <BehaviorSettings />
       <details>
         <summary className="cursor-pointer font-medium">{m.settings.doriPanel.details}</summary>
         <div className="flex flex-col gap-6 pt-4">
+          <Block title={m.settings.secrets.title}>
+            <DoriSecretsPanel active={active} />
+          </Block>
           {dori?.present && (
             <Block title={m.settings.advanced.supervisor}>
               <SupervisorStatusPanel active={active} />
