@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
  * The Astryx fields that draw no touch band of their own. `src/index.css` draws theirs from the
  * insets the watch writes on them.
  */
-const FIELDS = ".astryx-selector, .astryx-date-input, .astryx-text-input";
+const FIELDS = ".astryx-selector, .astryx-date-input, .astryx-text-input, .astryx-number-input";
 
 // Measure the Settings checkbox box, not the input that grows or the row that includes its description.
 const CHECKBOX_BOXES = "[data-settings] .astryx-checkbox-input > div > [data-astryx-press-box]";
@@ -14,11 +14,11 @@ const CHECKBOX_HIT_AREA = { ownsDescendantTouches: false };
 
 /**
  * Under a finger, Astryx grows a button's touch target toward 44px, as far as its neighbours leave
- * room, but not a selector's, a date field's or a text field's. This gives those fields the same
- * watch: Astryx measures each field against its neighbours and writes how far its target may grow
- * on each side, and the field's invisible strips in `src/index.css` span that far. The hook comes
- * from Astryx's internal entry, which the exact `@astryxdesign/core` version in `package.json`
- * keeps stable.
+ * room, but not a selector's, a date field's, a text field's or a number field's. This gives those
+ * fields the same watch: Astryx measures each field against its neighbours and writes how far its
+ * target may grow on each side, and the field's invisible strips in `src/index.css` span that far.
+ * The hook comes from Astryx's internal entry, which the exact `@astryxdesign/core` version in
+ * `package.json` keeps stable.
  * Settings checkboxes also watch the box itself: Astryx's own watch only grows the row's outer band.
  */
 export function useFieldHitAreas() {
