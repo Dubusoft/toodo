@@ -601,12 +601,20 @@ describe("App: task status and completion", () => {
     await renderWorkspace();
     const details = await openDetails("Verify login");
     const add = () => within(details).getByRole("combobox", { name: "Add dependency to #2" });
+    const linked = within(details).getByRole("group", { name: "Linked tasks of #2" });
+    // The pause is said before the pick, not only in a tooltip.
+    expect(
+      within(within(linked).getByRole("region", { name: "Must finish first" })).getByText(
+        "This task is in progress: adding a prerequisite that is not done pauses it",
+      ),
+    ).toHaveClass("text-muted-foreground");
 
     chooseOption(add(), "#1 Fix login");
-    const confirmation = await screen.findByRole("group", { name: "Confirm prerequisite of #2" });
+    const confirmation = await within(linked).findByRole("group", { name: "Confirm prerequisite of #2" });
     expect(confirmation).toHaveTextContent("Adding #1 as a prerequisite pauses #2");
-    // The question takes the place of the dependency row instead of pushing the row down.
-    expect(screen.queryByRole("group", { name: "Dependencies of #2" })).not.toBeInTheDocument();
+    // The question takes the place of the prerequisites; the rest of the section stays.
+    expect(within(linked).queryByRole("region", { name: "Must finish first" })).not.toBeInTheDocument();
+    expect(within(linked).getByRole("combobox", { name: "Add related task to #2" })).toBeInTheDocument();
     expect(mocked.addDependency).toHaveBeenCalledWith(2, 1, false);
     fireEvent.click(within(confirmation).getByRole("button", { name: "Back" }));
     expect(screen.queryByRole("group", { name: "Confirm prerequisite of #2" })).not.toBeInTheDocument();

@@ -168,6 +168,10 @@ export function TaskRow({
     }))
     .filter((group) => group.tasks.length > 0);
   const prerequisitesShown = task.dependsOn.length > 0 || (dependenciesEditable && candidates.length > 0);
+  // Related links can be added to any other task, so they show whenever another task exists.
+  const relatedShown = tasks.some((other) => other.id !== task.id);
+  const linkedShown =
+    confirmingPrerequisite !== null || prerequisitesShown || showRoots || dependents.length > 0 || relatedShown;
 
   // Actions in a fixed order; the first applicable of the main ones is the task's next action.
   const start: Action | null =
@@ -509,82 +513,105 @@ export function TaskRow({
         </div>
       )}
       {detailed && !editing && <Suspense fallback={null}><TaskCriteria task={task} detailed /></Suspense>}
-      {/* The question takes the place of the dependency row, so the lines below stay put. */}
-      {confirmingPrerequisite !== null ? (
-        <PrerequisiteConfirmation
-          taskId={task.id}
-          prerequisite={taskRef(confirmingPrerequisite, task.workspaceId, context)}
-          pending={addDependency.isPending}
-          onConfirm={() =>
-            addDependency.mutate(
-              { id: task.id, dependsOn: confirmingPrerequisite, confirmPause: true },
-              { onSettled: () => setConfirmingPrerequisite(null) },
-            )
-          }
-          onCancel={() => setConfirmingPrerequisite(null)}
-        />
-      ) : (
-        detailed && (prerequisitesShown || dependents.length > 0) && (
-        <div role="group" aria-label={m.tasks.dependencies(task.id)} className="flex flex-col gap-2">
-          {prerequisitesShown && (
-            <DetailField label={m.tasks.dependsOn}>
-              <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-                {task.dependsOn.map((id) => (
-                  <LinkedTask
-                    key={id}
-                    id={id}
-                    of={task.workspaceId}
-                    context={context}
-                    navigation={navigation}
-                    openLabel={m.tasks.openLinkedTask}
-                    tooltip={notAdopted.includes(id) ? m.tasks.notAdoptedTitle(context.byId.get(id)?.title) : undefined}
-                    className={cn(notAdopted.includes(id) && cn("rounded-md border p-0.5", toneOutline.attention))}
-                  >
-                    {dependenciesEditable && (
-                      <IconButton
+      {detailed && linkedShown && (
+        <div role="group" aria-label={m.tasks.linkedTasksOf(task.id)} className="flex flex-col gap-2">
+          <h4 className="text-xs font-semibold">{m.tasks.linkedTasks}</h4>
+          {/* The question takes the place of the prerequisites, so the groups below stay put. */}
+          {confirmingPrerequisite !== null ? (
+            <PrerequisiteConfirmation
+              taskId={task.id}
+              prerequisite={taskRef(confirmingPrerequisite, task.workspaceId, context)}
+              pending={addDependency.isPending}
+              onConfirm={() =>
+                addDependency.mutate(
+                  { id: task.id, dependsOn: confirmingPrerequisite, confirmPause: true },
+                  { onSettled: () => setConfirmingPrerequisite(null) },
+                )
+              }
+              onCancel={() => setConfirmingPrerequisite(null)}
+            />
+          ) : (
+            <>
+            {prerequisitesShown && (
+              <DetailField label={m.tasks.dependsOn}>
+                <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+                  {task.dependsOn.map((id) => (
+                    <LinkedTask
+                      key={id}
+                      id={id}
+                      of={task.workspaceId}
+                      context={context}
+                      navigation={navigation}
+                      openLabel={m.tasks.openLinkedTask}
+                      tooltip={notAdopted.includes(id) ? m.tasks.notAdoptedTitle(context.byId.get(id)?.title) : undefined}
+                      className={cn(notAdopted.includes(id) && cn("rounded-md border p-0.5", toneOutline.attention))}
+                    >
+                      {dependenciesEditable && (
+                        <IconButton
+                          size="sm"
+                          variant="ghost"
+                          label={m.tasks.removeTaskDependency(id, task.id)}
+                          tooltip={m.tasks.removeDependency}
+                          icon={<X />}
+                          className="max-md:min-h-11 max-md:min-w-11"
+                          isDisabled={changingDependencies || serverDown}
+                          onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
+                        />
+                      )}
+                    </LinkedTask>
+                  ))}
+                  {dependenciesEditable && candidates.length > 0 && (
+                    <li className="inline-flex">
+                      <Selector
+                        label={m.tasks.addTaskDependency(task.id)}
+                        isLabelHidden
                         size="sm"
-                        variant="ghost"
-                        label={m.tasks.removeTaskDependency(id, task.id)}
-                        tooltip={m.tasks.removeDependency}
-                        icon={<X />}
-                        className="max-md:min-h-11 max-md:min-w-11"
+                        width={192}
+                        controlClassName="max-md:min-h-11"
+                        placeholder={m.tasks.addDependency}
+                        // Nothing stays chosen: picking a task adds it and the picker resets.
+                        value=""
                         isDisabled={changingDependencies || serverDown}
-                        onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
+                        options={candidateGroups.map((group) => ({
+                          type: "section" as const,
+                          title: context.workspaceName(group.workspaceId),
+                          options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
+                        }))}
+                        onChange={(value) => {
+                          const prerequisite = Number(value);
+                          // The server tells whether it pauses this started task; then the user confirms it first.
+                          addDependency.mutate(
+                            { id: task.id, dependsOn: prerequisite, confirmPause: false },
+                            { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
+                          );
+                        }}
                       />
-                    )}
-                  </LinkedTask>
-                ))}
-                {dependenciesEditable && candidates.length > 0 && (
-                  // Selector takes no title, so the hint about pausing sits on a wrapper.
-                  <li className="inline-flex" title={task.status !== "in_progress" ? undefined : m.tasks.dependencyPauses}>
-                    <Selector
-                      label={m.tasks.addTaskDependency(task.id)}
-                      isLabelHidden
-                      size="sm"
-                      width={192}
-                      controlClassName="max-md:min-h-11"
-                      placeholder={m.tasks.addDependency}
-                      // Nothing stays chosen: picking a task adds it and the picker resets.
-                      value=""
-                      isDisabled={changingDependencies || serverDown}
-                      options={candidateGroups.map((group) => ({
-                        type: "section" as const,
-                        title: context.workspaceName(group.workspaceId),
-                        options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
-                      }))}
-                      onChange={(value) => {
-                        const prerequisite = Number(value);
-                        // The server tells whether it pauses this started task; then the user confirms it first.
-                        addDependency.mutate(
-                          { id: task.id, dependsOn: prerequisite, confirmPause: false },
-                          { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
-                        );
-                      }}
-                    />
-                  </li>
+                    </li>
+                  )}
+                </ul>
+                {dependenciesEditable && candidates.length > 0 && task.status === "in_progress" && (
+                  // Said before the pick, so the confirmation that follows is no surprise.
+                  <p className="text-xs text-muted-foreground">{m.tasks.dependencyPauses}</p>
                 )}
-              </ul>
-            </DetailField>
+              </DetailField>
+            )}
+            {showRoots && (
+              <DetailField label={m.tasks.rootBlockers}>
+                <ul aria-label={m.tasks.rootBlockersOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+                  {roots.map((id) => (
+                    <LinkedTask
+                      key={id}
+                      id={id}
+                      of={task.workspaceId}
+                      context={context}
+                      navigation={navigation}
+                      openLabel={m.tasks.openLinkedTask}
+                    />
+                  ))}
+                </ul>
+              </DetailField>
+            )}
+            </>
           )}
           {dependents.length > 0 && (
             <DetailField label={m.tasks.blocks}>
@@ -601,12 +628,14 @@ export function TaskRow({
                 ))}
               </ul>
               {downstream > dependents.length && (
-                <p className="text-muted-foreground">{m.tasks.downstreamCount(downstream)}</p>
+                <p className="text-xs text-muted-foreground">{m.tasks.downstreamCount(downstream)}</p>
               )}
             </DetailField>
           )}
+          <Suspense fallback={null}>
+            <RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} />
+          </Suspense>
         </div>
-        )
       )}
       {detailed && notAdopted.length > 0 && (
         <p
@@ -626,22 +655,6 @@ export function TaskRow({
           {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
         </p>
       )}
-      {showRoots && (
-        <DetailField label={m.tasks.rootBlockers(roots.length)}>
-          <ul aria-label={m.tasks.rootBlockersOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-            {roots.map((id) => (
-              <LinkedTask
-                key={id}
-                id={id}
-                of={task.workspaceId}
-                context={context}
-                navigation={navigation}
-                openLabel={m.tasks.openLinkedTask}
-              />
-            ))}
-          </ul>
-        </DetailField>
-      )}
       {detailed && task.wait !== null && (
         <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("text-xs", toneText.neutral)}>
           {waitText}
@@ -651,7 +664,6 @@ export function TaskRow({
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
       {detailed && task.issue !== null && <TaskIssue task={task} />}
-      {detailed && <Suspense fallback={null}><RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskNotes task={task} detailed /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskThreads task={task} /></Suspense>}

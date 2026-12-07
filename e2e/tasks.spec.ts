@@ -50,7 +50,7 @@ test("adds and removes a dependency", async ({ app, server }) => {
   await details.getByRole("combobox", { name: `Add dependency to #${second.id}` }).click();
   await app.getByRole("option", { name: `#${first.id} ${first.title}` }).click();
 
-  const dependencies = details.getByRole("group", { name: `Dependencies of #${second.id}` });
+  const dependencies = details.getByRole("group", { name: `Linked tasks of #${second.id}` });
   await expect(dependencies).toContainText(`#${first.id}`);
   await expect(app.getByRole("region", { name: "Tasks" }).getByRole("note", { name: `Waiting prerequisites of #${second.id}` })).toContainText(`#${first.id}`);
 

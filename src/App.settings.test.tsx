@@ -64,7 +64,7 @@ describe("App: workspaces and settings", () => {
     expect(within(row("Add UI")).getByText("Ready")).toBeInTheDocument();
     expect(within(tasks).queryByText("Fix ssh")).not.toBeInTheDocument();
     let details = await openDetails("Add UI");
-    const dependencies = within(details).getByRole("group", { name: "Dependencies of #2" });
+    const dependencies = within(details).getByRole("group", { name: "Linked tasks of #2" });
     expect(within(dependencies).getByRole("button", { name: "Open #1" })).toBeInTheDocument();
     expect(within(details).queryByLabelText("Timeline of #2")).not.toBeInTheDocument();
     details = await openDetails("Add storage");
