@@ -136,6 +136,7 @@ function ArchiveItem({
 }) {
   const m = useMessages();
   const t = m.settings.archivePanel;
+  const accessibleName = name.replace(/\u00A0/g, " ");
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 first:pt-0">
       <span className="flex min-w-0 flex-1 basis-48 flex-col">
@@ -143,10 +144,10 @@ function ArchiveItem({
         <span className="truncate text-muted-foreground" title={detail || undefined}>{detail}</span>
       </span>
       <span className="flex gap-1">
-        <Button changesData size="sm" variant="secondary" label={t.restoreItem(name)} isDisabled={busy} onClick={onRestore}>
+        <Button changesData size="sm" variant="secondary" label={t.restoreItem(accessibleName)} isDisabled={busy} onClick={onRestore}>
           {t.restore}
         </Button>
-        <Button size="sm" variant="ghost" label={t.deleteItem(name)} isDisabled={busy} onClick={onPurge}>
+        <Button size="sm" variant="ghost" label={t.deleteItem(accessibleName)} isDisabled={busy} onClick={onPurge}>
           {t.deletePermanent}
         </Button>
       </span>
