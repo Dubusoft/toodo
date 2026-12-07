@@ -1,4 +1,5 @@
 import type { FlowDeps } from "./done-flow.ts";
+import { mapLimit } from "./map-limit.ts";
 import type { Pane } from "./panes.ts";
 import { type Lane, statusOf } from "./registry.ts";
 
@@ -7,16 +8,6 @@ export type SyncResult = { readonly rows: SyncRow[]; readonly drift: string[]; r
 
 // Each session resolution is one runner query; cap the fan-out.
 const RESOLVE_CONCURRENCY = 4;
-
-const mapLimit = async <T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i] as T);
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-};
 
 type SessionHit = { readonly id: string; readonly via: string };
 

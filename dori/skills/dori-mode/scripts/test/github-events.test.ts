@@ -68,6 +68,37 @@ const fixture = async () => {
   return { state, world, clock, deps, responses, calls, events, emit, github };
 };
 
+test("a repo's open PRs are inspected four at a time, so many open PRs fit one poll's time budget", async () => {
+  const state = withState();
+  cleanups.push(state.done);
+  const base = depsFor(newWorld(), fakeClock(1_800_000_000_000), state.dir, {});
+  const numbers = [1, 2, 3, 4, 5, 6];
+  let inFlight = 0;
+  let most = 0;
+  const run: Runner = async (argv, opts) => {
+    if (argv[0] !== "gh") return base.run(argv, opts);
+    const path = argv[5] ?? "";
+    const detail = /^repos\/acme\/app\/pulls\/(\d+)$/.exec(path);
+    if (!detail) {
+      if (path === "user") return ok({ login: "owner" });
+      if (path.startsWith("repos/acme/app/pulls?")) return ok(numbers.map((number) => pull({ number, head: { sha: `s${number}`, ref: `b${number}`, repo: { full_name: "Acme/App" } } })));
+      if (path.includes("/check-runs")) return ok({ check_runs: [] });
+      if (path.includes("/status")) return ok({ state: "pending", statuses: [] });
+      return ok([]);
+    }
+    inFlight++;
+    most = Math.max(most, inFlight);
+    await Promise.resolve();
+    inFlight--;
+    const number = Number(detail[1]);
+    return ok(pull({ number, head: { sha: `s${number}`, ref: `b${number}`, repo: { full_name: "Acme/App" } } }));
+  };
+  new Repos(state.dir).add("acme/app");
+  await poller(state.dir).tick({ ...base, run }, () => {});
+  expect(most).toBe(4);
+  expect(Object.keys(readGithub(state.dir).repos["acme/app"].pulls).sort()).toEqual(numbers.map(String));
+});
+
 test("conditional 304 reuses cached snapshots without emitting a change, including after restart", async () => {
   const f = await fixture();
   for (const path of f.responses.keys()) f.responses.set(path, { code: 0, out: "HTTP/2.0 304 Not Modified\r\nETag: \"v1\"", err: "" });

@@ -7,6 +7,7 @@ import type { FlowDeps } from "./done-flow.ts";
 import { isRecord } from "./guards.ts";
 import { syncDir } from "./durable-write.ts";
 import type { LaneOps } from "./lane-ops.ts";
+import { mapLimit } from "./map-limit.ts";
 import type { Lane } from "./registry.ts";
 import { Repos } from "./repos.ts";
 import type { Runner } from "./run.ts";
@@ -19,6 +20,11 @@ export class GitHubError extends Error {}
 export const GITHUB_FILE = "github-events.json";
 /** github-events.json after its import into the store, kept read-only for audit. */
 export const PRE_SQLITE_GITHUB_FILE = "github-events.json.pre-sqlite";
+/**
+ * PRs of one repo inspected at once in a poll. Each open PR costs about six `gh api` calls; read one after another, a
+ * repo with a dozen open PRs overran the poll's time budget (githubTimeoutMs) and the poll ended `exit=124`.
+ */
+const PULL_CONCURRENCY = 4;
 /** A cached response's use time is rewritten at most this often, so a 304 costs no write. */
 const CACHE_TOUCH_MS = 24 * 60 * 60_000;
 
@@ -294,12 +300,12 @@ export class GitHubEvents {
         const self = text(object((await api.get("user")).body).login).toLowerCase();
         const owner = repo.split("/")[0];
         const rows = await api.pages(`repos/${repo}/pulls?state=all&sort=updated&direction=desc&per_page=100`);
-        for (const row of rows) {
+        await mapLimit(rows, PULL_CONCURRENCY, async (row) => {
           const summary = object(row);
           const number = summary.number;
           if (typeof number !== "number" || !Number.isInteger(number)) throw new GitHubError("invalid PR number");
           // Finished by an earlier, cut-short tick and unchanged since: its events are out, so it is not read again.
-          if (done.has(number) && pulls[number]?.updated === text(summary.updated_at)) continue;
+          if (done.has(number) && pulls[number]?.updated === text(summary.updated_at)) return;
           const prior = old?.pulls[number];
           // Closed history is baselined cheaply; continue following previously open PRs through closure.
           const inspect = summary.state === "open" || prior?.state === "open" || Boolean(old && (!prior || prior.updated !== summary.updated_at));
@@ -362,7 +368,7 @@ export class GitHubEvents {
           for (const event of events) emit(`github:${repo}#${number}:${event.identity}`, `GH_PR ${repo}#${number} ${event.kind} ${event.detail} ${current.url}`);
           pulls[number] = current;
           done.add(number);
-        }
+        });
         const issues = await this.issues(api, repo, old?.issues, deps.config.githubIssueAuthors, emit);
         // Only commit source progress after every durable enqueue has succeeded.
         // A successful poll also clears this repo's earlier failure marker in the same commit.
