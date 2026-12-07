@@ -111,14 +111,14 @@ export function Guidelines({ scope }: { scope: GuidelineScope }) {
       )}
       {guidelines.isError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-          <p>{copy.loadFailed(errorMessage(guidelines.error, m))}</p>
+          <p className="text-xs text-destructive">{copy.loadFailed(errorMessage(guidelines.error, m))}</p>
           <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void guidelines.refetch()} />
         </div>
       )}
       <div id={panel} hidden={!expanded} className="flex flex-col gap-2">
-        {guidelines.isPending && <p className="text-xs text-muted-foreground">{copy.loading}</p>}
+        {guidelines.isPending && <p className="text-xs text-muted-foreground break-words-keep">{copy.loading}</p>}
         {guidelines.data?.length === 0 && (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-muted-foreground break-words-keep">
             {global ? copy.emptyGlobal : copy.empty}
           </p>
         )}
@@ -391,6 +391,7 @@ function GuidelineForm({
           <Button
             type="submit"
             size="sm"
+            className="max-md:min-h-11"
             variant="secondary"
             label={guideline ? m.common.save : m.app.add}
             isDisabled={pending || body.trim() === ""}
@@ -398,6 +399,7 @@ function GuidelineForm({
           <Button
             type="button"
             size="sm"
+            className="max-md:min-h-11"
             variant="ghost"
             label={guideline ? m.app.discard : m.common.cancel}
             onClick={guard.request}
