@@ -635,6 +635,115 @@ describe("LaneWatch history", () => {
   });
 });
 
+/**
+ * Signs in and serves the status stream with lane ap-7-1 working, and grants each watch of it a lease of its own whose
+ * stream stays open until `send` writes to it; returns the watches asked for and the streams opened.
+ */
+function serveWatches() {
+  localStorage.setItem("toodo-server-token", "secret");
+  const watches: string[] = [];
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
+      if (path.endsWith("/actions")) return new Response(null, { status: 204 });
+      if (path.endsWith("/watch")) {
+        watches.push(path);
+        return Response.json({ id: `watch-${watches.length}`, ticket: `ticket-${watches.length}`, expiresAt: 1_800_000_000_000 });
+      }
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          streams.push(controller);
+          init.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }),
+  );
+  return {
+    watches,
+    streams,
+    /** Writes `event` to the stream opened last, as the server sends it. */
+    send(event: { type: "ready" } | { type: "closed"; reason: LaneTerminalCloseReason }) {
+      streams.at(-1)?.enqueue(new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
+    },
+  };
+}
+
+describe("LaneView reconnecting its watch", () => {
+  // xterm.js loads with the first lane terminal shown; load it once here, outside any test's wait.
+  beforeAll(() => import("@/components/lane-watch"));
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const t = en.details.lane;
+
+  /** Shows lane ap-7-1 alone and waits for its first watch to go live. */
+  async function showLive() {
+    const lane = serveWatches();
+    render(
+      <ul>
+        <LoneLane laneKey="ap-7-1" />
+      </ul>,
+    );
+    await vi.waitFor(() => expect(lane.streams).toHaveLength(1));
+    lane.send({ type: "ready" });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    return lane;
+  }
+
+  it("watches anew after a lost watch, showing the recent screen as reconnecting meanwhile, and goes live again", async () => {
+    const lane = await showLive();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    lane.send({ type: "closed", reason: "lost" });
+    // Testing Library's waits poll on the faked clock; Vitest's knows it.
+    await vi.waitFor(() => expect(screen.getByText(t.watchRetrying.lost)).toHaveAttribute("role", "status"));
+    expect(screen.getByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
+    expect(screen.queryByText("Live")).toBeNull();
+    expect(lane.watches).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.useRealTimers();
+    await vi.waitFor(() => expect(lane.streams).toHaveLength(2));
+    expect(lane.watches).toEqual(["/api/lanes/ap-7-1/terminal/watch", "/api/lanes/ap-7-1/terminal/watch"]);
+    lane.send({ type: "ready" });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(screen.queryByText(t.watchRetrying.lost)).toBeNull();
+    expect(screen.queryByRole("button", { name: t.reconnect })).toBeNull();
+  });
+
+  it("watches anew at once when the browser comes back online", async () => {
+    const lane = await showLive();
+    lane.send({ type: "closed", reason: "overflow" });
+    expect(await screen.findByText(t.watchRetrying.overflow)).toBeInTheDocument();
+
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => expect(lane.streams).toHaveLength(2));
+    lane.send({ type: "ready" });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+  });
+
+  it("says why a watch ended for good and watches anew only on Reconnect", async () => {
+    const lane = await showLive();
+    lane.send({ type: "closed", reason: "revoked" });
+    expect(await screen.findByText(t.watchEnded.revoked)).toHaveAttribute("role", "status");
+    expect(screen.getByLabelText("Recent screen of ap-7-1")).toHaveTextContent("$ npm test");
+    window.dispatchEvent(new Event("online"));
+    expect(lane.watches).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: t.reconnect }));
+    await vi.waitFor(() => expect(lane.streams).toHaveLength(2));
+    expect(lane.watches).toHaveLength(2);
+    expect(screen.queryByText(t.watchEnded.revoked)).toBeNull();
+    lane.send({ type: "ready" });
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: t.reconnect })).toBeNull();
+  });
+});
+
 describe("LoneLane", () => {
   it("watches the status and says a lane that is not working has no screen read", async () => {
     localStorage.setItem("toodo-server-token", "secret");

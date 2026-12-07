@@ -592,6 +592,9 @@ export class LaneRoutes {
         break;
       case "credit":
         if (action.through > lease.sent) return text(400, "Toodo API: the credit is past the output sent.\n", NO_STORE);
+        // Counted before the supervisor hears it: crediting frees its queued output, which can arrive before its reply,
+        // and would otherwise be measured against the old credit and end a stream that kept to its window as `overflow`.
+        lease.credited = Math.max(lease.credited, action.through);
         request = { op: "credit", lease: id, through: action.through };
         break;
       case "close":
@@ -610,7 +613,6 @@ export class LaneRoutes {
     }
     if (!reply.ok) return refused(reply);
     if (action.type === "input") lease.bytesIn += bytes!.length;
-    if (action.type === "credit") lease.credited = Math.max(lease.credited, action.through);
     return new Response(null, { status: 204, headers: NO_STORE });
   }
 
