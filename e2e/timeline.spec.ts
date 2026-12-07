@@ -33,6 +33,13 @@ async function openTimeline(page: Page) {
   await expect(page.getByRole("region", { name: "Task timeline" })).toBeVisible();
 }
 
+async function withDori(page: Page) {
+  // The scratch server runs without the host that normally answers this request.
+  await page.route("**/api/dori/config", (route) =>
+    route.fulfill({ json: { path: "/home/a/.dori/config.json", present: true, error: null, entries: [] } }),
+  );
+}
+
 for (const scale of ["Day", "Week"]) {
   test(`${scale} timeline opens at the first row with Now left of center, without moving`, async ({ app, server }) => {
     const ids = await seedTasks(server);
@@ -74,17 +81,18 @@ for (const scale of ["Day", "Week"]) {
   });
 }
 
-test("autopilot tasks carry the bot icon of the Autopilot filter", async ({ app, server }) => {
-  const autopilot = await createTask(server, { workspaceId: 1, title: "Taken up by an executor", autopilot: true });
+test("agent auto-start tasks carry the bot icon of the Agent auto-start filter", async ({ app, server }) => {
+  const autopilot = await createTask(server, { workspaceId: 1, title: "Started by an agent", autopilot: true });
   const manual = await createTask(server, { workspaceId: 1, title: "Done by hand" });
+  await withDori(app);
   await app.reload();
   await openTimeline(app);
 
-  await expect(bar(app, autopilot.id).getByRole("img", { name: `#${autopilot.id} is marked for autopilot` })).toBeVisible();
+  await expect(bar(app, autopilot.id).getByRole("img", { name: `#${autopilot.id} is set for agent auto-start` })).toBeVisible();
   await expect(bar(app, manual.id)).toBeVisible();
   await expect(bar(app, manual.id).locator("svg.lucide-bot")).toHaveCount(0);
 
-  const filter = app.getByRole("button", { name: "Autopilot", exact: true });
+  const filter = app.getByRole("button", { name: "Agent auto-start", exact: true });
   await expect(filter.locator("svg.lucide-bot")).toHaveCount(1);
   await filter.click();
   await expect(filter).toHaveAttribute("aria-pressed", "true");
@@ -121,6 +129,7 @@ test("a filter that leaves fewer rows shows them without another scroll", async 
     const task = await createTask(server, { workspaceId: 1, taskType: "chore", title: `Timeline row ${n}`, autopilot: n <= 2 });
     ids.push(task.id);
   }
+  await withDori(app);
   await app.reload();
   await openTimeline(app);
   await expect(bar(app, ids[0])).toBeVisible();
@@ -130,7 +139,7 @@ test("a filter that leaves fewer rows shows them without another scroll", async 
   await app.mouse.wheel(0, 2000);
   await expect.poll(() => barTop(app, ids[0])).toBeLessThan(0);
 
-  await app.getByRole("button", { name: "Autopilot", exact: true }).click();
+  await app.getByRole("button", { name: "Agent auto-start", exact: true }).click();
   await expect(bar(app, ids[2])).toHaveCount(0);
   await expect.poll(() => barTop(app, ids[0])).toBeGreaterThan(0);
   await expect.poll(() => barTop(app, ids[1])).toBeLessThan((await app.locator(".react-flow").boundingBox())!.height);
@@ -147,10 +156,11 @@ test("finished tasks a filter brings back above leave the top task in place", as
   await openTimeline(app);
   const top = ids[finished.length];
   await expect.poll(() => barTop(app, top)).not.toBeNull();
+  await expect(bar(app, finished[0])).toHaveCount(0);
   const before = await barTop(app, top);
 
   // Finished tasks are older work, so their rows go above the open ones.
-  await app.getByRole("button", { name: "Done", exact: true }).click();
+  await app.getByRole("button", { name: "Show finished", exact: true }).click();
   await expect(bar(app, finished[0])).toHaveCount(1);
   await expect.poll(() => barTop(app, top)).toBe(before);
   expect(await barTop(app, finished[finished.length - 1])).toBeLessThan(before!);
@@ -275,13 +285,15 @@ for (const [width, height] of [
     await server.mcp("start_task", { id: task.id, reason: "Working on it" });
     await server.mcp("complete_task", { id: task.id, note: "Shipped" });
 
-    // No task matches the default filter now, yet the details are still shown.
+    // The timeline is empty, but completing the task must not dismiss its details.
     await expect(bar(app, task.id)).toHaveCount(0);
+    await expect(details).toBeVisible();
     await expect(details).toContainText(new RegExp(`Completed\\s*#${task.id}`));
-    await expect(app.getByText("No tasks match the search and filters.")).toHaveCount(0);
+    const noMatches = "No tasks match the search and filters.";
+    await expect(app.getByRole("region", { name: "Task timeline" }).getByText(noMatches)).toHaveCount(1);
 
     await details.getByRole("button", { name: "Close details" }).click();
     await expect(details).toBeHidden();
-    await expect(app.getByText("No tasks match the search and filters.")).toBeVisible();
+    await expect(app.getByText(noMatches)).toBeVisible();
   });
 }
