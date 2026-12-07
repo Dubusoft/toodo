@@ -234,12 +234,38 @@ type Point = { x: number; y: number };
  * moment its prerequisite finished), drops to the target and enters it from the left. Every
  * segment stays visible however close the bars are in time; `rowHeight` is the distance
  * between row centers.
+ *
+ * When the drop at the stub would cross the labels of the rows in between, that is when
+ * `clearance` (see `timelineEdgeClearance`) lies left of the stub's end, the line first steps
+ * down into the gap under its own row, runs left to the lane `timelineEdgeStub` before the
+ * clearance, and drops there instead.
  */
-export function timelineEdgePath(source: Point, target: Point, rowHeight: number): string {
+export function timelineEdgePath(source: Point, target: Point, rowHeight: number, clearance = Infinity): string {
   const out = source.x + timelineEdgeStub;
   const into = target.x - timelineEdgeStub;
   const gap = target.y - rowHeight / 2;
-  return `M ${source.x} ${source.y} H ${out} V ${gap} H ${into} V ${target.y} H ${target.x}`;
+  const lane = Math.min(out, clearance - timelineEdgeStub);
+  if (lane === out) {
+    return `M ${source.x} ${source.y} H ${out} V ${gap} H ${into} V ${target.y} H ${target.x}`;
+  }
+  const below = source.y + rowHeight / 2;
+  return `M ${source.x} ${source.y} H ${out} V ${below} H ${lane} V ${gap} H ${into} V ${target.y} H ${target.x}`;
+}
+
+/**
+ * The x left of which a vertical dependency line crosses no label of the rows strictly between
+ * `from` and `to`: a label starts at or after its bar's left end, and a line is drawn under the
+ * bars, so it is hidden behind the first opaque block and clear of everything left of it.
+ * Infinity when no row lies between.
+ */
+export function timelineEdgeClearance(bars: TimelineBar[], from: number, to: number): number {
+  let clearance = Infinity;
+  for (const bar of bars) {
+    if (bar.row <= from || bar.row >= to) continue;
+    const [first] = bar.blocks;
+    clearance = Math.min(clearance, first === undefined ? bar.x : bar.x + first.x + first.width);
+  }
+  return clearance;
 }
 
 /** A half-open time range `[start, end)`, in Unix seconds. */

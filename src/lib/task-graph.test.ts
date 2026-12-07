@@ -11,7 +11,9 @@ import {
   openingViewport,
   relatedTasks,
   rootBlockers,
+  type TimelineBar,
   timelineAxis,
+  timelineEdgeClearance,
   timelineEdgePath,
   timelineOrder,
   timelineYears,
@@ -78,6 +80,35 @@ describe("timelineEdgePath", () => {
 
   it("turns back for a dependent that started the moment its prerequisite finished", () => {
     expect(timelineEdgePath({ x: 100, y: 20 }, { x: 100, y: 60 }, 40)).toBe("M 100 20 H 108 V 40 H 92 V 60 H 100");
+  });
+
+  it("detours through the gap under the source row to a lane left of the labels in between", () => {
+    expect(timelineEdgePath({ x: 100, y: 20 }, { x: 300, y: 100 }, 40, 60)).toBe(
+      "M 100 20 H 108 V 40 H 52 V 80 H 292 V 100 H 300",
+    );
+  });
+});
+
+describe("timelineEdgeClearance", () => {
+  const bar = (row: number, x: number, blocks: { x: number; width: number }[]) =>
+    ({ row, x, width: 50, blocks }) as unknown as TimelineBar;
+  const bars = [
+    bar(0, 10, [{ x: 0, width: 50 }]),
+    bar(1, 200, [
+      { x: 5, width: 20 },
+      { x: 40, width: 10 },
+    ]),
+    bar(2, 150, []),
+    bar(3, 5, [{ x: 0, width: 50 }]),
+  ];
+
+  it("takes the end of the first block of the rows strictly between, or the bar start without blocks", () => {
+    expect(timelineEdgeClearance(bars, 0, 3)).toBe(150);
+    expect(timelineEdgeClearance(bars, 0, 2)).toBe(225);
+  });
+
+  it("is Infinity when no row lies between", () => {
+    expect(timelineEdgeClearance(bars, 1, 2)).toBe(Infinity);
   });
 });
 

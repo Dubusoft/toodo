@@ -52,6 +52,7 @@ import {
   waitingPrerequisites,
   relatedTasks,
   timelineAxis,
+  timelineEdgeClearance,
   timelineEdgePath,
   timelineScales,
   timelineYears,
@@ -239,7 +240,10 @@ export function TaskGraph({
     width: bar.width,
     height: barHeight,
   }));
+  const rowOfTask = new Map(layout.bars.map((bar) => [bar.task.id, bar.row]));
   const edges: Edge[] = dependencies.map((edge) => {
+    const sourceRow = rowOfTask.get(edge.source);
+    const targetRow = rowOfTask.get(edge.target);
     const related = inChain(edge.source) && inChain(edge.target);
     // The lines of the selected task's chain stand out along with its bars.
     const highlighted = chain !== null && related;
@@ -256,6 +260,12 @@ export function TaskGraph({
         ? { type: MarkerType.ArrowClosed, color: "var(--foreground)", width: 8, height: 8 }
         : { type: MarkerType.ArrowClosed },
       style: highlighted ? highlightedEdgeStyle : related ? undefined : { opacity: 0.2 },
+      data: {
+        clearance:
+          sourceRow === undefined || targetRow === undefined
+            ? Infinity
+            : timelineEdgeClearance(layout.bars, sourceRow, targetRow),
+      },
     };
   });
 
@@ -815,8 +825,13 @@ function TimelineTooltip({
  * (Samsung Internet's dark mode) leaves SVG strokes as they are, so a halo stays light on the
  * darkened page, and the halos of the lines leaving one prerequisite merge into a thick band.
  */
-function TimelineEdge({ sourceX, sourceY, targetX, targetY, markerEnd, style, interactionWidth }: EdgeProps) {
-  const path = timelineEdgePath({ x: sourceX, y: sourceY }, { x: targetX, y: targetY }, rowHeight);
+function TimelineEdge({ sourceX, sourceY, targetX, targetY, markerEnd, style, interactionWidth, data }: EdgeProps) {
+  const path = timelineEdgePath(
+    { x: sourceX, y: sourceY },
+    { x: targetX, y: targetY },
+    rowHeight,
+    data?.clearance as number | undefined,
+  );
   return <BaseEdge path={path} markerEnd={markerEnd} style={style} interactionWidth={interactionWidth} />;
 }
 
