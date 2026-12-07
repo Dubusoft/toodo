@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
+import { Button } from "@/components/button";
+import { Collapse, CollapseChevron } from "@/components/collapse";
 import type { EstimateUnit, Task, TaskId } from "@/lib/bindings";
 import {
   formatWork,
@@ -19,12 +21,15 @@ import { cn } from "@/lib/utils";
 
 /**
  * The estimates of `tasks` summed per quarter or year of their due dates, against a capacity
- * per quarter saved in this browser, so a plan that does not fit shows before it slips.
+ * per quarter, so a plan that does not fit shows before it slips. The capacity's fields stay
+ * folded until asked for; once a capacity is set, whether every period fits it shows folded too.
+ * It is saved in this browser only, so each device keeps its own.
  */
 export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id: TaskId) => void }) {
   const { m, locale } = useI18n();
   const [scale, setScale] = useState<PlanScale>("quarter");
   const [capacity, setCapacity] = useState<Capacity | null>(loadCapacity);
+  const [capacityOpen, setCapacityOpen] = useState(false);
   const [amountText, setAmountText] = useState(capacity === null ? "" : String(capacity.amount));
   const [unit, setUnit] = useState<EstimateUnit>(capacity?.unit ?? "weeks");
   const amount = parseEstimateAmount(amountText);
@@ -40,6 +45,8 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
   const shownUnit = capacity?.unit ?? unit;
   const { periods, unscheduled, unscheduledEstimated } = planLoad(tasks, scale, capacity, formatDate(Date.now() / 1000), { m, locale });
   const overloaded = periods.filter((period) => period.overloaded).length;
+  // Whether every period fits the capacity; null while none is set.
+  const verdict = capacity === null ? null : overloaded > 0 ? m.tasks.overloadedPeriods(overloaded) : m.tasks.capacityFits;
 
   return (
     // The bottom padding lets the last row scroll clear of the floating chat button.
@@ -55,40 +62,50 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
             <ToggleButton key={option} value={option} label={m.tasks.planScales[option]} className="max-md:min-h-11" />
           ))}
         </ToggleButtonGroup>
-        {/* The amount and its unit wrap together, and the label sizes the field rather than wrapping in it. */}
-        <div className="flex items-end gap-2">
-          <TextInput
-            label={m.tasks.quarterCapacity}
-            size="sm"
-            controlStyle={{ minWidth: 128, width: "100%", contain: "inline-size" }}
-            controlClassName="max-md:[&_input]:text-base"
-            inputMode="decimal"
-            status={Number.isNaN(amount) ? { type: "error", message: m.tasks.invalidCapacity } : undefined}
-            statusVariant="tooltip"
-            aria-describedby={Number.isNaN(amount) ? undefined : "capacity-hint"}
-            placeholder={m.tasks.noCapacity}
-            value={amountText}
-            onChange={(value) => changeCapacity(value, unit)}
-          />
-          <Selector
-            label={m.tasks.capacityUnit}
-            isLabelHidden
-            size="sm"
-            options={(Object.keys(m.tasks.estimateUnits) as EstimateUnit[]).map((option) => ({ value: option, label: m.tasks.estimateUnits[option] }))}
-            value={unit}
-            onChange={(value) => changeCapacity(amountText, value as EstimateUnit)}
-          />
-        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="max-md:min-h-11"
+          label={capacity === null ? m.tasks.setQuarterCapacity : m.tasks.quarterCapacityValue(formatEstimate(capacity, m))}
+          icon={<CollapseChevron open={capacityOpen} />}
+          aria-expanded={capacityOpen}
+          aria-controls="plan-capacity"
+          onClick={() => setCapacityOpen(!capacityOpen)}
+        />
       </div>
-      <p id="capacity-hint" className={cn("text-xs", Number.isNaN(amount) ? "text-destructive" : "text-muted-foreground")}>
-        {Number.isNaN(amount)
-          ? m.tasks.invalidCapacity
-          : capacity === null
-            ? m.tasks.capacityHint
-            : overloaded > 0
-              ? m.tasks.overloadedPeriods(overloaded)
-              : m.tasks.capacityFits}
-      </p>
+      {/* Folded, only the line saying whether every period fits shows, and only once a capacity is set. */}
+      <Collapse open={capacityOpen} closed={verdict !== null && <p className="text-xs text-muted-foreground">{verdict}</p>}>
+        <div id="plan-capacity" className="flex flex-col gap-2">
+          {/* The amount and its unit wrap together, and the label sizes the field rather than wrapping in it. */}
+          <div className="flex items-end gap-2">
+            <TextInput
+              label={m.tasks.quarterCapacity}
+              size="sm"
+              controlStyle={{ minWidth: 128, width: "100%", contain: "inline-size" }}
+              controlClassName="max-md:[&_input]:text-base"
+              inputMode="decimal"
+              status={Number.isNaN(amount) ? { type: "error", message: m.tasks.invalidCapacity } : undefined}
+              statusVariant="tooltip"
+              aria-describedby={Number.isNaN(amount) ? undefined : "capacity-hint"}
+              placeholder={m.tasks.noCapacity}
+              value={amountText}
+              onChange={(value) => changeCapacity(value, unit)}
+            />
+            <Selector
+              label={m.tasks.capacityUnit}
+              isLabelHidden
+              size="sm"
+              options={(Object.keys(m.tasks.estimateUnits) as EstimateUnit[]).map((option) => ({ value: option, label: m.tasks.estimateUnits[option] }))}
+              value={unit}
+              onChange={(value) => changeCapacity(amountText, value as EstimateUnit)}
+            />
+          </div>
+          <p id="capacity-hint" className={cn("text-xs", Number.isNaN(amount) ? "text-destructive" : "text-muted-foreground")}>
+            {Number.isNaN(amount) ? m.tasks.invalidCapacity : (verdict ?? m.tasks.capacityHint)}
+          </p>
+          <p className="text-xs text-muted-foreground">{m.tasks.capacityStorage}</p>
+        </div>
+      </Collapse>
       <ol aria-label={m.tasks.periods} className="flex flex-col gap-3">
         {periods.map((load) => (
           <PeriodCard key={load.period.from} load={load} unit={shownUnit} onShowTask={onShowTask} />

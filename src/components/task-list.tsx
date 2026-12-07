@@ -183,8 +183,12 @@ export function TaskList({
   const context = taskContext(allTasks.data, workspaces.data, m);
   const tasks =
     workspace === null ? allTasks.data : allTasks.data?.filter((task) => task.workspaceId === workspace.id);
-  const showTimeline = workspace === null && view === "timeline";
-  const showPlan = workspace === null && view === "plan";
+  // The plan sums estimates, so it is offered only once a loaded task has one, and a link to it
+  // shows the timeline until then. While the tasks load, the view asked for stands.
+  const planOffered = allTasks.data === undefined || allTasks.data.some((task) => task.estimate !== null);
+  const shownView = view === "plan" && !planOffered ? "timeline" : view;
+  const showTimeline = workspace === null && shownView === "timeline";
+  const showPlan = workspace === null && shownView === "plan";
   // The timeline and the plan can be narrowed to one workspace.
   const narrowable = showTimeline || showPlan;
   const finished = (task: Task) => ["done", "not_adopted"].includes(shownStatus(task, context.byId));
@@ -389,13 +393,13 @@ export function TaskList({
                 label={m.tasks.taskView}
                 type="single"
                 size="sm"
-                value={view}
+                value={shownView}
                 // Pressing the shown view again keeps it: one view is always shown.
                 onChange={(next) => typeof next === "string" && onViewChange?.(next as AllView)}
               >
                 <ToggleButton value="timeline" label={m.tasks.timeline} />
                 <ToggleButton value="list" label={m.tasks.list} />
-                <ToggleButton value="plan" label={m.tasks.plan} />
+                {planOffered && <ToggleButton value="plan" label={m.tasks.plan} />}
               </ToggleButtonGroup>
             )}
             <Button
