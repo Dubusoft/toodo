@@ -76,20 +76,20 @@ describe("DoriPanel", () => {
     expect(within(status).getByRole("listitem", { name: "Lane ap-1-1" })).toHaveTextContent("porting the panel");
   });
 
-  it("holds everything about Dori in one section, its details folded away", async () => {
+  it("holds everything about Dori in one section, its details and secret keys folded away", async () => {
     serve("running", [snapshot(Date.now())]);
     renderPanel();
 
     const section = screen.getByRole("region", { name: "Dori" });
     const headings = within(section).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent);
-    expect(headings.slice(0, 4)).toEqual(["Status", "Dori's routines", "Work computers", "Secrets"]);
+    expect(headings.slice(0, 3)).toEqual(["Status", "Dori's routines", "Work computers"]);
     expect(within(section).getByRole("region", { name: "Work computers" })).toBeInTheDocument();
-    expect(within(section).getByRole("region", { name: "Secrets" })).toBeInTheDocument();
 
     const summary = within(section).getByText("Details");
     expect(summary.tagName).toBe("SUMMARY");
     const details = summary.closest("details")!;
     expect(details).not.toHaveAttribute("open");
+    expect(within(details).getByRole("region", { name: "Work secret keys" })).toBeInTheDocument();
     expect(await within(details).findByRole("heading", { name: "Dori status in full" })).toBeInTheDocument();
     expect(within(details).getByRole("heading", { name: "Dori config file" })).toBeInTheDocument();
     expect(screen.queryByText(/account menu|under Advanced/)).toBeNull();
