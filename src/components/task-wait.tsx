@@ -67,7 +67,7 @@ export function WaitForm({ task, onDone }: { task: Task; onDone: () => void }) {
       className="flex flex-col gap-1 max-md:gap-2"
       onKeyDown={(event) => event.key === "Escape" && !waitTask.isPending && onDone()}
     >
-      <p className="text-xs text-muted-foreground">
+      <p className="break-words-keep text-xs text-muted-foreground">
         {task.wait === null
           ? task.status === "planned"
             ? m.details.wait.planned(task.id)
