@@ -359,7 +359,8 @@ export function Conversation({
                 // A phone's font size scales the input's text and line height (Android's WebView zooms text by
                 // it) but not Astryx's fixed 22px minimum height, so one line sat at the top of the input, above
                 // the buttons' middle. There the input is as tall as its lines instead, so `self-center` centers it.
-                className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh"
+                // Astryx sets `word-break: break-word` on the editable itself, so Hangul keeps whole words through rules aimed at it.
+                className="min-w-0 flex-1 self-center max-md:min-h-0 max-md:[&>[contenteditable]]:min-h-lh break-words-keep [&>[contenteditable]]:[word-break:keep-all] [&>[contenteditable]]:[overflow-wrap:anywhere]"
                 placeholder={m.chat.messageAgent(agent.name)}
                 maxRows={6}
                 triggers={triggers}
@@ -390,13 +391,15 @@ export function Conversation({
                   alignment="end"
                   width={280}
                   content={
-                    <CheckboxInput
-                      size="sm"
-                      label={m.chat.voiceAutoSend}
-                      description={m.chat.voiceAutoSendDescription}
-                      value={voiceAutoSend}
-                      onChange={setVoiceAutoSend}
-                    />
+                    <div className="break-words-keep">
+                      <CheckboxInput
+                        size="sm"
+                        label={m.chat.voiceAutoSend}
+                        description={m.chat.voiceAutoSendDescription}
+                        value={voiceAutoSend}
+                        onChange={setVoiceAutoSend}
+                      />
+                    </div>
                   }
                 >
                   <IconButton variant="ghost" size="sm" label={m.chat.voiceSettings} icon={<Settings2 />} />

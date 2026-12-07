@@ -40,7 +40,7 @@ function ConfirmDeleteDialog({
   const dialog = (
     <Dialog isOpen onOpenChange={(open) => !open && close()} width={420}>
       <DialogHeader title={title} onOpenChange={(open) => !open && close()} />
-      <div className="flex flex-col gap-2 py-3 text-sm">
+      <div className="flex flex-col gap-2 py-3 text-sm break-words-keep">
         {children}
         {error !== null && (
           <p role="alert" className="text-xs break-words-keep text-destructive">
