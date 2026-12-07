@@ -500,11 +500,15 @@ export const settings: Partial<Messages["settings"]> = {
   },
   pushPanel: {
     sections: { chat: "채팅", tasks: "태스크" },
+    chatChoices: {
+      all: { label: "모두", description: "에이전트가 올리는 모든 메시지" },
+      important: { label: "중요한 것만", description: "선택지가 있는 질문과 답을 기다리는 요청" },
+      off: { label: "끔", description: "채팅 알림을 받지 않음" },
+    },
+    more: "자세히",
     options: {
-      important: { label: "중요 메시지", description: "선택지가 있는 질문과 답을 기다리는 요청" },
-      messages: { label: "모든 채팅 메시지", description: "에이전트가 올리는 모든 메시지" },
       started: { label: "태스크 시작", description: "태스크가 진행 중으로 바뀜" },
-      completion: { label: "완료 대기 중인 태스크", description: "태스크가 리뷰나 머지를 기다림" },
+      completion: { label: "완료 대기 중인 태스크", description: "태스크 작업이 끝나 확인을 기다림" },
       finished: { label: "태스크 완료", description: "태스크가 완료되거나 종료됨" },
     },
     deliveryNote: "최근 알림 전송 실패",

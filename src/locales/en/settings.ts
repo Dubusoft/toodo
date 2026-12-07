@@ -504,11 +504,15 @@ export const settings = {
   },
   pushPanel: {
     sections: { chat: "Chat", tasks: "Tasks" },
+    chatChoices: {
+      all: { label: "All", description: "Every message the agent posts" },
+      important: { label: "Important only", description: "Questions with choices and requests that wait for your answer" },
+      off: { label: "Off", description: "No chat notifications" },
+    },
+    more: "More options",
     options: {
-      important: { label: "Important messages", description: "Questions with choices and requests that wait for your answer" },
-      messages: { label: "All chat messages", description: "Every message the agent posts" },
       started: { label: "Task started", description: "A task moves to in progress" },
-      completion: { label: "Task awaiting completion", description: "A task waits for its review or merge" },
+      completion: { label: "Task awaiting completion", description: "A task's work is done and waits for you to confirm it" },
       finished: { label: "Task finished", description: "A task is completed or concluded" },
     },
     deliveryNote: "Last delivery failure",
