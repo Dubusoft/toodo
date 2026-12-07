@@ -810,6 +810,7 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   .btn--sm { min-height: 2.75rem; }
   .copy { width: 2.75rem; height: 2.75rem; }
   .install-tabs button { min-height: 2.75rem; }
+  .hero-note a { display: inline-block; padding: 0.875rem 0.25rem; margin: -0.875rem -0.25rem; }
 }
 
 .install-meta { margin: var(--space-3) 0 0; font-size: var(--text-xs); line-height: 1.6; color: var(--ink-soft); }
