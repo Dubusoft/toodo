@@ -24,6 +24,7 @@ import {
 import { AccountMenu } from "@/components/account-menu";
 import { AgentStatus } from "@/components/agent-status";
 import { Chat, type ChatOpening } from "@/components/chat-panel";
+import { firstChannel } from "@/components/chat/storage";
 import { MentionInChannel } from "@/components/chat/conversation";
 import { CommandPalette, ShortcutsDialog, type PaletteCommand } from "@/components/command-palette";
 import { ResizeHandle } from "@/components/resize-handle";
@@ -565,6 +566,12 @@ export default function App() {
           open={settingsOpen}
           openAt={settingsAt}
           onClose={() => setSettingsOpen(false)}
+          onOpenChat={() => {
+            // Dori reads the owner's messages in the default room.
+            setSettingsOpen(false);
+            setChatTarget({ channel: firstChannel, thread: null });
+            setChatOpen(true);
+          }}
           returnFocus={() => (settingsFromDrawer.current ? openMenuButton.current : settingsButton.current)}
         />
         {addingFirst && (

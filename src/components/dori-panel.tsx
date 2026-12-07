@@ -137,9 +137,10 @@ function BehaviorSettings() {
  * Settings > Dori, everything about Dori in one place: its status at a glance with its usage, its
  * scheduled jobs, the computers it works on, and how it works; then, folded away under Details, the
  * secret keys its lanes work with, its status in full, its config file key by key, and each
- * machine's runner settings. It follows Dori only while `active` (shown).
+ * machine's runner settings. It follows Dori only while `active` (shown); `onOpenChat` opens the
+ * chat, where the owner asks Dori for a routine.
  */
-export function DoriPanel({ active }: { active: boolean }) {
+export function DoriPanel({ active, onOpenChat }: { active: boolean; onOpenChat: () => void }) {
   const m = useMessages();
   const dori = useDoriConfig().data;
   // A new key makes the summary follow Dori's status anew: the stream reopens and the wait for its first report restarts.
@@ -150,7 +151,7 @@ export function DoriPanel({ active }: { active: boolean }) {
         <StatusSummary key={attempt} active={active} onRetry={() => setAttempt((n) => n + 1)} />
       </Block>
       <Block title={m.settings.schedules.title}>
-        <SchedulesPanel active={active} />
+        <SchedulesPanel active={active} onOpenChat={onOpenChat} />
       </Block>
       <Block title={m.settings.sections.machines}>
         <MachinesPanel active={active} />

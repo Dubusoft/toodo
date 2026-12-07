@@ -52,7 +52,7 @@ function renderPanel() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <DoriPanel active />
+      <DoriPanel active onOpenChat={() => {}} />
     </QueryClientProvider>,
   );
 }

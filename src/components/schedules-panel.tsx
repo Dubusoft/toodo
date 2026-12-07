@@ -14,8 +14,6 @@ import {
   weekdayName,
 } from "@/lib/schedule-recurrence";
 import type {
-  NewScheduledJob,
-  ScheduleCatchUp,
   ScheduledJob,
   ScheduleRequest,
   ScheduleTiming,
@@ -34,8 +32,7 @@ const DEFAULT_HOUR = 9;
 const DEFAULT_RECURRENCE: Recurrence = { kind: "daily", hour: DEFAULT_HOUR, minute: 0 };
 
 /** A job's schedule in the form: the pickers when they can show it, else Advanced, open. */
-function draftOf(job: ScheduledJob | undefined, zone: ScheduleTimeZone): ScheduleDraft {
-  if (job === undefined) return { advanced: false, recurrence: DEFAULT_RECURRENCE, raw: "", tz: zone.name };
+function draftOf(job: ScheduledJob, zone: ScheduleTimeZone): ScheduleDraft {
   const recurrence = job.cron !== null && job.tz === zone.name ? parseRecurrence(job.cron) : null;
   return {
     advanced: recurrence === null,
@@ -178,14 +175,6 @@ function ScheduleFields({
   );
 }
 
-function actionLabel(job: ScheduledJob, t: Messages["settings"]["schedules"]): string {
-  if (job.command !== null) {
-    const line = job.command[0] === "sh" && job.command[1] === "-c" && job.command.length === 3 ? job.command[2]! : JSON.stringify(job.command);
-    return job.machine === null ? line : t.onMachine(line, job.machine);
-  }
-  return `${job.kind} ${job.text ?? ""}`;
-}
-
 /** A last result the supervisor recorded (`schedule.ts`) in words; a value this build does not know stays as recorded. */
 export function resultText(raw: string, t: Messages["settings"]["schedules"]): string {
   const skipped = /^skipped (\d+) missed$/.exec(raw);
@@ -195,21 +184,6 @@ export function resultText(raw: string, t: Messages["settings"]["schedules"]): s
   if (raw === "ambiguous") return t.results.unclear;
   if (raw.startsWith("failed")) return t.results.failed;
   return raw;
-}
-
-/** The command or event of a job and its event kind: for whoever runs Dori, so folded. */
-function JobInternals({ job, t }: { job: ScheduledJob; t: Messages["settings"]["schedules"] }) {
-  return (
-    <details>
-      <summary className="cursor-pointer text-xs text-muted-foreground">{t.advancedInput}</summary>
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-        <dt className="text-muted-foreground">{job.command !== null ? t.command : t.event}</dt>
-        <dd className="font-mono break-all">{actionLabel(job, t)}</dd>
-        <dt className="text-muted-foreground">{t.eventKind}</dt>
-        <dd className="font-mono break-all">{job.kind}</dd>
-      </dl>
-    </details>
-  );
 }
 
 function Moment({ ms }: { ms: number }) {
@@ -240,17 +214,15 @@ function EditJob({
   const m = useMessages();
   const t = m.settings.schedules;
   const [draft, setDraft] = useState(() => draftOf(job, zone));
-  const [description, setDescription] = useState(job.description ?? "");
   const saved = draftTiming(draft, zone);
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (saved !== null) onSave({ op: "edit", name: job.name, timing: saved.timing, tz: saved.tz, description: description.trim() });
+    // Only the schedule changes here; the host keeps the description when none is sent.
+    if (saved !== null) onSave({ op: "edit", name: job.name, timing: saved.timing, tz: saved.tz });
   }
   return (
     <form aria-label={t.editJob(job.name)} className="flex flex-col gap-2 rounded-md border p-2" onSubmit={submit}>
-      <TextInput size="sm" label={t.description} description={t.descriptionHint} value={description} onChange={setDescription} />
       <ScheduleFields draft={draft} onChange={setDraft} zone={zone} locale={locale} />
-      <JobInternals job={job} t={t} />
       <div className="flex gap-1">
         <Button changesData size="sm" variant="primary" type="submit" label={busy ? t.saving : m.common.save} isDisabled={busy || saved === null} />
         <Button size="sm" variant="ghost" label={m.common.cancel} onClick={onCancel} isDisabled={busy} />
@@ -299,7 +271,6 @@ function Job({
           {job.lastResult !== null ? resultText(job.lastResult, t) : "-"}
         </dd>
       </dl>
-      <JobInternals job={job} t={t} />
       {job.error !== null && (
         <p role="alert" className="text-xs break-words text-destructive">
           {job.error}
@@ -349,133 +320,38 @@ function Job({
   );
 }
 
-type Action = "text" | "command";
-
-/**
- * The event kind a job sends when none is typed, made from its name (`gmail-digest` sends
- * `GMAIL_DIGEST`) in the shape Dori accepts: a capital letter, then capitals, digits, or underscores.
- */
-export function kindFromName(name: string): string {
-  const kind = name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  if (kind === "") return "";
-  return (/^[A-Z]/.test(kind) ? kind : `JOB_${kind}`).slice(0, 41);
-}
-
-function AddJob({
-  zone,
-  locale,
-  busy,
-  onAdd,
-  onCancel,
-}: {
-  zone: ScheduleTimeZone;
-  locale: Locale;
-  busy: boolean;
-  onAdd: (job: NewScheduledJob) => void;
-  onCancel: () => void;
-}) {
-  const m = useMessages();
-  const t = m.settings.schedules;
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState("");
-  const [description, setDescription] = useState("");
-  const [draft, setDraft] = useState(() => draftOf(undefined, zone));
-  const [action, setAction] = useState<Action>("text");
-  const [body, setBody] = useState("");
-  const [cwd, setCwd] = useState("");
-  const [catchUp, setCatchUp] = useState<ScheduleCatchUp>("once");
-  const saved = draftTiming(draft, zone);
-  const eventKind = kind.trim() || kindFromName(name);
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (saved === null) return;
-    onAdd({
-      ...saved.timing,
-      tz: saved.tz,
-      name: name.trim(),
-      kind: eventKind,
-      ...(description.trim() ? { description: description.trim() } : {}),
-      ...(action === "text" ? { text: body } : { command: body, ...(cwd.trim() ? { cwd: cwd.trim() } : {}) }),
-      catchUp,
-    });
-  }
+/** How a routine is added: by asking Dori in the chat, with a few phrases to start from. */
+function AskDori({ onOpenChat }: { onOpenChat: () => void }) {
+  const t = useMessages().settings.schedules;
   return (
-    <form aria-label={t.addForm} className="flex flex-col gap-2 rounded-md border p-3" onSubmit={submit}>
-      <TextInput size="sm" label={t.name} description={t.nameHint} hasSpellCheck={false} value={name} onChange={setName} hasAutoFocus />
-      <TextInput size="sm" label={t.description} description={t.descriptionHint} value={description} onChange={setDescription} />
-      <ScheduleFields draft={draft} onChange={setDraft} zone={zone} locale={locale} />
-      {action === "text" && <TextInput size="sm" label={t.eventText} description={t.eventTextHint} value={body} onChange={setBody} />}
-      {/* The event's kind and running a command on the host are for whoever runs Dori. */}
-      <details>
-        <summary className="cursor-pointer text-muted-foreground">{t.advancedInput}</summary>
-        <div className="flex flex-col gap-2 pt-2">
-          <TextInput
-            size="sm"
-            label={t.eventKind}
-            description={t.eventKindHint}
-            placeholder={kindFromName(name)}
-            hasSpellCheck={false}
-            value={kind}
-            onChange={setKind}
-          />
-          <Selector
-            size="sm"
-            label={t.action}
-            options={[
-              { value: "text", label: t.sendEvent },
-              { value: "command", label: t.runCommand },
-            ]}
-            value={action}
-            onChange={(value) => setAction(value as Action)}
-          />
-          {action === "command" && (
-            <>
-              <TextInput size="sm" label={t.command} description={t.commandHint} hasSpellCheck={false} value={body} onChange={setBody} />
-              <TextInput size="sm" label={t.directory} description={t.directoryHint} hasSpellCheck={false} value={cwd} onChange={setCwd} />
-            </>
-          )}
-        </div>
-      </details>
-      <Selector
-        size="sm"
-        label={t.missed}
-        description={t.missedHint}
-        options={[
-          { value: "once", label: t.runLatest },
-          { value: "skip", label: t.skip },
-        ]}
-        value={catchUp}
-        onChange={(value) => setCatchUp(value as ScheduleCatchUp)}
-      />
-      <div className="flex gap-1">
-        <Button
-          changesData
-          size="sm"
-          variant="primary"
-          type="submit"
-          label={busy ? t.adding : t.addJob}
-          isDisabled={busy || !name.trim() || !eventKind || saved === null || !body.trim()}
-        />
-        <Button size="sm" variant="ghost" label={m.common.cancel} onClick={onCancel} isDisabled={busy} />
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <p>{t.askIntro}</p>
+      <ul aria-label={t.askExamplesLabel} className="list-disc pl-5 text-muted-foreground">
+        {t.askExamples.map((example) => (
+          <li key={example}>{example}</li>
+        ))}
+      </ul>
+      <div>
+        <Button size="sm" variant="secondary" label={t.askDori} onClick={onOpenChat} />
       </div>
-    </form>
+    </div>
   );
 }
 
 /**
  * The Dori supervisor's scheduled jobs (`dori schedule`): each with its schedule, next and
- * last run and result, and the changes the owner makes here instead of on the host. The
- * supervisor applies a change on its next pass, without a restart. Schedules read and are
- * picked in Dori's display time zone; a cron expression the pickers cannot show is edited
- * as it is, under Advanced.
+ * last run and result. The owner adds a routine by asking Dori in the chat (`onOpenChat`
+ * opens it), and on a job changes only when it runs, runs it now, pauses or resumes it, or
+ * removes it; what it does stays as Dori set it up. The supervisor applies a change on its
+ * next pass, without a restart. Schedules read and are picked in Dori's display time zone;
+ * a cron expression the pickers cannot show is edited as it is, under Advanced.
  */
-export function SchedulesPanel({ active }: { active: boolean }) {
+export function SchedulesPanel({ active, onOpenChat }: { active: boolean; onOpenChat: () => void }) {
   const { locale, m } = useI18n();
   const t = m.settings.schedules;
   const jobs = useScheduledJobs(active);
   const mutation = useChangeSchedule();
   const down = supervisorDown(useHostSupervisor(active));
-  const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   function change(request: ScheduleRequest, done?: () => void) {
@@ -516,20 +392,7 @@ export function SchedulesPanel({ active }: { active: boolean }) {
           ))}
         </ul>
       )}
-      {data !== undefined &&
-        (adding ? (
-          <AddJob
-            zone={data.timeZone}
-            locale={locale}
-            busy={mutation.isPending}
-            onAdd={(job) => change({ op: "add", job }, () => setAdding(false))}
-            onCancel={() => setAdding(false)}
-          />
-        ) : (
-          <div>
-            <Button size="sm" variant="secondary" label={t.addButton} onClick={() => setAdding(true)} />
-          </div>
-        ))}
+      <AskDori onOpenChat={onOpenChat} />
     </section>
   );
 }
