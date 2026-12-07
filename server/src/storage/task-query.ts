@@ -93,6 +93,57 @@ export function listAllTasks(storage: Storage): Task[] {
   return allTasks(storage.db);
 }
 
+/** What links to a task, its readiness, and what it unblocks read of it. */
+export type TaskSummary = Pick<Task, "id" | "workspaceId" | "title" | "status" | "resolution" | "dueDate">;
+
+/** `t.id IN (...)` over `ids`, or every task when null. */
+function idFilter(ids: readonly TaskId[] | null, column = "t.id"): TaskFilter {
+  return ids === null
+    ? EVERY_TASK
+    : { condition: `${column} IN (${ids.map(() => "?").join(", ")})`, parameters: ids };
+}
+
+/** The live tasks `ids`, or every live task when null, by ascending ID: their own row only,
+ * without dependencies, notes, history, criteria, labels, or refs. */
+export function taskSummaries(storage: Storage, ids: readonly TaskId[] | null): TaskSummary[] {
+  if (ids?.length === 0) return [];
+  const { condition, parameters } = idFilter(ids);
+  return storage.db.query<TaskRow, number[]>(`${TASK_SELECT} WHERE (${condition}) AND ${LIVE_TASK} ORDER BY t.id`)
+    .all(...parameters)
+    .map((row) => taskFromRow(row, { dependsOn: [], timeline: [], notes: [], criteria: [], labels: [], refs: [] }));
+}
+
+/** The dependencies between live tasks that start or end at tasks `ids`, or every one when
+ * null, as `listAllTasks` reads them into `dependsOn`. */
+export function dependencyEdges(
+  storage: Storage, ids: readonly TaskId[] | null,
+): { task: TaskId; dependsOn: TaskId }[] {
+  if (ids?.length === 0) return [];
+  const from = idFilter(ids, "d.task_id");
+  const to = idFilter(ids, "d.depends_on_id");
+  return storage.db.query<Edge, number[]>(`
+    SELECT d.task_id, d.depends_on_id FROM task_dependencies d JOIN tasks t ON t.id = d.task_id
+    WHERE (${from.condition} OR ${to.condition}) AND ${LIVE_TASK} AND ${LIVE_PREREQUISITE}
+    ORDER BY d.task_id, d.depends_on_id
+  `).all(...from.parameters, ...to.parameters)
+    .map((edge) => ({ task: taskId(edge.task_id), dependsOn: taskId(edge.depends_on_id) }));
+}
+
+/** The related links between live tasks that touch tasks `ids`, or every one when null, as
+ * `listRelations` lists them. */
+export function relationsOf(storage: Storage, ids: readonly TaskId[] | null): [TaskId, TaskId][] {
+  if (ids?.length === 0) return [];
+  const first = idFilter(ids, "r.task_id");
+  const second = idFilter(ids, "r.related_id");
+  return storage.db.query<{ readonly task_id: number; readonly related_id: number }, number[]>(`
+    SELECT r.task_id, r.related_id FROM task_relations r
+    WHERE (${first.condition} OR ${second.condition})
+      AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = r.task_id AND ${LIVE_TASK})
+      AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = r.related_id AND ${LIVE_TASK})
+    ORDER BY r.task_id, r.related_id
+  `).all(...first.parameters, ...second.parameters).map(({ task_id, related_id }) => [taskId(task_id), taskId(related_id)]);
+}
+
 /** The tasks `listAllTasks` lists that name `ref` among their refs, found through the
  * task_refs_ref index. */
 export function tasksWithRef(storage: Storage, ref: string): Task[] {
@@ -100,7 +151,7 @@ export function tasksWithRef(storage: Storage, ref: string): Task[] {
     "SELECT DISTINCT task_id FROM task_refs WHERE ref = ?",
   ).all(ref).map((row) => row.task_id);
   if (ids.length === 0) return [];
-  return loadTasks(storage.db, { condition: `t.id IN (${ids.map(() => "?").join(", ")})`, parameters: ids });
+  return loadTasks(storage.db, idFilter(ids.map(taskId)));
 }
 
 export type TaskQuery = {

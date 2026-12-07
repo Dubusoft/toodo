@@ -2,11 +2,14 @@
 // The first snapshot only sets the baseline, so starting the server is silent, and a newly
 // seen task raises nothing.
 
-import type { TaskId, TaskResolution } from "../domain/model.ts";
+import type { TaskId } from "../domain/model.ts";
 import type { LatestMessage } from "../domain/chat.ts";
 import type { PushKind } from "../domain/push.ts";
 import type { TaskStatus } from "../domain/status.ts";
 import type { ChatNotice } from "../storage/chat-channels.ts";
+import type { WatchedTask } from "../storage/task-watch.ts";
+
+export type { WatchedTask };
 
 /** The longest notification body, in characters; a message must fit one 4 KB record. */
 export const MAX_BODY_CHARS = 300;
@@ -129,14 +132,6 @@ function shorten(text: string): string {
   const chars = [...text];
   return chars.length > MAX_BODY_CHARS ? `${chars.slice(0, MAX_BODY_CHARS).join("")}...` : text;
 }
-
-/** A task as the watch sees it. */
-export type WatchedTask = {
-  readonly id: TaskId;
-  readonly status: TaskStatus;
-  readonly resolution: TaskResolution | null;
-  readonly title: string;
-};
 
 /** The alert for a task now in `task`'s status, `was` before; the titles are those the web
  * app gives the same changes when it raises them itself (`src/lib/task-alerts.ts`). */

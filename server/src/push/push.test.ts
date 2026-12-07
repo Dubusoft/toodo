@@ -9,6 +9,8 @@ import type { TaskStatus } from "../domain/status.ts";
 import { StorageError } from "../storage/errors.ts";
 import { type ChatNotice, markChatRead } from "../storage/chat-channels.ts";
 import { activePushSubscriptions, activePushTargets, nativePushDevice, pushSubscription } from "../storage/push.ts";
+import { memoryStorage, newTask, workspace } from "../storage/storage-fixtures.ts";
+import { watchedTasks } from "../storage/task-watch.ts";
 import { openMemoryDatabase } from "../storage/testing.ts";
 import { type WatchedTask, Watch, agentMessageAlert, awaitingAlert, testAlert } from "./alerts.ts";
 import { PushTestError, deliver, sendTest } from "./deliver.ts";
@@ -355,6 +357,52 @@ describe("push worker", () => {
       tags.push(((await phone.decryptJson(request.body)) as { tag: string }).tag);
     }
     expect(tags).toEqual(["task-1-completion", "chat-9"]);
+  });
+
+  test("a batch without a task change leaves a change still being announced to notify", async () => {
+    const transport = new FakeTransport();
+    const push = await testPush(transport);
+    const db = openMemoryDatabase();
+    const phone = await subscribed(db, "Phone", "https://push.example/phone");
+    let tasks: WatchedTask[] = [{ id: taskId(1), status: "in_progress", resolution: null, title: "Ship" }];
+    const worker = new PushWorker(db, push, () => tasks);
+
+    tasks = [{ id: taskId(1), status: "in_review", resolution: null, title: "Ship" }];
+    worker.alert(
+      agentMessageAlert("Helper", { channelId: chatChannelId(1), channel: "work", threadId: null, thread: null, awaiting: false }, 9, "Done", false),
+    );
+    await worker.idle();
+    worker.tasksChanged();
+    await worker.idle();
+    const tags = [];
+    for (const request of transport.requests) {
+      tags.push(((await phone.decryptJson(request.body)) as { tag: string }).tag);
+    }
+    expect(tags).toEqual(["chat-9", "task-1-completion"]);
+  });
+
+  test("stored status changes notify through the watched tasks", async () => {
+    const transport = new FakeTransport();
+    const push = await testPush(transport);
+    const storage = memoryStorage();
+    const all = { important: true, messages: true, started: true, completion: true, finished: true };
+    const phone = await subscribed(storage.db, "Phone", "https://push.example/phone", all);
+    const ws = workspace(storage);
+    const [started, dropped] = ["Started", "Dropped"].map((title) => storage.createTask(newTask(ws, title)).id);
+    const worker = new PushWorker(storage.db, push, () => watchedTasks(storage.db));
+
+    storage.setTaskStatus(started, "in_progress");
+    storage.concludeTask(dropped, "Not needed", null);
+    worker.tasksChanged();
+    await worker.idle();
+    const sent = [];
+    for (const request of transport.requests) {
+      sent.push((await phone.decryptJson(request.body)) as { tag: string; title: string });
+    }
+    expect(sent.map(({ tag, title }) => [tag, title])).toEqual([
+      [`task-${started}-status`, "Task started"],
+      [`task-${dropped}-completion`, "Task concluded without merging"],
+    ]);
   });
 });
 

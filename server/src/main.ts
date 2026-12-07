@@ -29,6 +29,7 @@ import { DATABASE_FILE, WEB_TOKEN_FILE } from "./home/data-files.ts";
 import { httpClientMetadataFetcher } from "./oauth/clients.ts";
 import { Push } from "./push/push.ts";
 import { PushWorker } from "./push/worker.ts";
+import { watchedTasks } from "./storage/task-watch.ts";
 import { createDatabase, openConnections, openWriter } from "./storage/database.ts";
 import { Storage } from "./storage/storage.ts";
 
@@ -171,7 +172,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
   const setupCodePath = join(config.dataDir, SETUP_CODE_FILE);
   const setupCode = loadSetupCode(setupCodePath);
   const push = await Push.load(config.dataDir, config.pushSubject, config.pushGateway);
-  const pushWorker = new PushWorker(storage.db, push, () => storage.listAllTasks());
+  const pushWorker = new PushWorker(storage.db, push, () => watchedTasks(storage.db));
   const instance = newInstance();
   const services = new Services({
     storage,

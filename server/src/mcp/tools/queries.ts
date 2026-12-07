@@ -14,6 +14,7 @@ import { debugString, trim } from "../../domain/rust.ts";
 import { taskAttachments } from "../../storage/chat-attachments.ts";
 import { StorageError } from "../../storage/errors.ts";
 import type { Storage } from "../../storage/storage.ts";
+import type { TaskSummary } from "../../storage/task-query.ts";
 import type * as R from "./requests.ts";
 import { storedTask, taskGuidelines } from "./workspaces.ts";
 
@@ -116,19 +117,18 @@ export function listTasks(
     limit: byId && request.ready === null ? limit + 1 : null,
     autopilot: request.autopilot,
   });
-  const known = prerequisites(storage, tasks);
-  const links = new Links(storage);
+  const links = new Links(storage, null);
   const unblocks = unblocksOf(
     [...links.tasks.values()].map((task) => ({
       id: task.id,
       status: task.status,
-      dependsOn: task.dependsOn,
+      dependsOn: links.dependsOn(task.id),
       dueDate: task.dueDate === null ? null : task.dueDate.toString(),
     })),
   );
   const matched: Matched[] = tasks
     .map((task) => {
-      const blockedBy = blockedByOf(known, task);
+      const blockedBy = links.blockedBy(task);
       return { id: task.id, task, blockedBy, ready: isReady(task, blockedBy), unblocks: unblocks(task.id) };
     })
     .filter((item) => request.ready === null || item.ready === request.ready);
@@ -182,7 +182,7 @@ function prerequisites(storage: Storage, tasks: readonly Task[]): Map<TaskId, Ta
 
 /** The tasks `task` depends on that keep it from starting: not done, or done as not
  * adopted. `tasks` holds them by ID. */
-function blockedByOf(tasks: ReadonlyMap<TaskId, Task>, task: Task): TaskLink[] {
+function blockedByOf(tasks: ReadonlyMap<TaskId, TaskSummary>, task: Task): TaskLink[] {
   return taskLinks(
     tasks,
     [...task.dependsOn].filter((id) => {
@@ -193,7 +193,7 @@ function blockedByOf(tasks: ReadonlyMap<TaskId, Task>, task: Task): TaskLink[] {
 }
 
 /** Links to the tasks `ids` of `tasks`. */
-function taskLinks(tasks: ReadonlyMap<TaskId, Task>, ids: Iterable<TaskId>): TaskLink[] {
+function taskLinks(tasks: ReadonlyMap<TaskId, TaskSummary>, ids: Iterable<TaskId>): TaskLink[] {
   const links: TaskLink[] = [];
   for (const id of ids) {
     const task = tasks.get(id);
@@ -332,39 +332,45 @@ export type TaskDetails = {
 
 const ascending = (ids: Iterable<TaskId>) => [...ids].sort((a, b) => a - b);
 
-/** The links between all tasks: what each task waits on, what waits on it, and what is
- * related to it. */
+/** The links of some live tasks, or of every one: what each waits on, what waits on it, and
+ * what is related to it, with a summary of each task at either end of those links. */
 export class Links {
-  readonly tasks: Map<TaskId, Task>;
+  /** The tasks asked about and every task linked to them, by ID. */
+  readonly tasks: Map<TaskId, TaskSummary>;
   readonly #workspaces: Map<number, string>;
+  readonly #dependsOn = new Map<TaskId, Set<TaskId>>();
   readonly #dependents = new Map<TaskId, Set<TaskId>>();
   readonly #related = new Map<TaskId, Set<TaskId>>();
 
-  constructor(storage: Storage) {
-    this.tasks = new Map(storage.listAllTasks().map((task) => [task.id, task]));
+  /** The links of tasks `ids`, or of every task when null. */
+  constructor(storage: Storage, ids: readonly TaskId[] | null) {
     const add = (map: Map<TaskId, Set<TaskId>>, key: TaskId, value: TaskId) => {
       const set = map.get(key) ?? new Set<TaskId>();
       set.add(value);
       map.set(key, set);
     };
-    for (const task of this.tasks.values()) {
-      for (const prerequisite of task.dependsOn) add(this.#dependents, prerequisite, task.id);
+    const linked = new Set(ids);
+    for (const { task, dependsOn } of storage.dependencyEdges(ids)) {
+      add(this.#dependsOn, task, dependsOn);
+      add(this.#dependents, dependsOn, task);
+      linked.add(task).add(dependsOn);
     }
-    for (const [a, b] of storage.listRelations()) {
+    for (const [a, b] of storage.relationsOf(ids)) {
       add(this.#related, a, b);
       add(this.#related, b, a);
+      linked.add(a).add(b);
     }
+    const summaries = storage.taskSummaries(ids === null ? null : ascending(linked));
+    this.tasks = new Map(summaries.map((task) => [task.id, task]));
     this.#workspaces = new Map(storage.listWorkspaces().map((workspace) => [workspace.id, workspace.name]));
-  }
-
-  task(id: TaskId): Task {
-    const found = this.tasks.get(id);
-    if (found === undefined) throw new StorageError({ kind: "task_not_found", task: id });
-    return found;
   }
 
   workspace(task: Task): string {
     return this.#workspaces.get(task.workspaceId) ?? "";
+  }
+
+  dependsOn(id: TaskId): TaskId[] {
+    return ascending(this.#dependsOn.get(id) ?? []);
   }
 
   dependents(id: TaskId): TaskId[] {
@@ -375,8 +381,9 @@ export class Links {
     return ascending(this.#related.get(id) ?? []);
   }
 
-  hit(id: TaskId): SearchHit {
-    const task = this.task(id);
+  /** `task`, one of the tasks asked about, as search_tasks finds it. */
+  hit(task: Task): SearchHit {
+    const { id } = task;
     return {
       id,
       workspaceId: task.workspaceId,
@@ -427,19 +434,26 @@ export function searchTasks(storage: Storage, request: ReturnType<typeof R.searc
     status,
     limit,
   });
-  const links = new Links(storage);
   const numbered = taskNumber(request.query);
-  const found = numbered === null ? undefined : links.tasks.get(numbered);
+  const tasks = new Map(
+    storage.queryTasks({ ids: numbered === null ? ids : [...new Set([...ids, numbered])] }).map((task) => [task.id, task]),
+  );
+  const found = numbered === null ? undefined : tasks.get(numbered);
   if (numbered !== null && found !== undefined && (status === null || found.status === status)) {
     ids = [numbered, ...ids.filter((other) => other !== numbered)].slice(0, limit);
   }
-  return ids.map((id) => links.hit(id));
+  const links = new Links(storage, ids);
+  return ids.map((id) => {
+    const task = tasks.get(id);
+    if (task === undefined) throw new StorageError({ kind: "task_not_found", task: id });
+    return links.hit(task);
+  });
 }
 
 /** A task with its history and the tasks it is linked to. */
 export function taskDetails(storage: Storage, id: number): TaskDetails {
-  const links = new Links(storage);
-  const task = links.task(taskId(id));
+  const task = storedTask(storage, id);
+  const links = new Links(storage, [task.id]);
   const blockedBy = links.blockedBy(task);
   return {
     task: taskShape(task),
