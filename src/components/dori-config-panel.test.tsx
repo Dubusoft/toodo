@@ -100,7 +100,8 @@ describe("DoriConfigPanel", () => {
 
     const rules = screen.getByRole("listitem", { name: "Lane rules" });
     expect(within(rules).getByRole("textbox", { name: "Lane rules" })).toHaveValue("Keep PRs small");
-    expect(within(rules).getByText("laneRules")).toBeInTheDocument();
+    expect(rules).toHaveAttribute("title", "laneRules");
+    expect(within(rules).queryByText("laneRules")).toBeNull();
     expect(within(rules).getByText("Your rules that every new lane is given, one per item. Comma separated, or a JSON array.")).toBeInTheDocument();
     expect(within(screen.getByRole("listitem", { name: "unknownKey" })).getByText("unknownKey help. JSON.")).toBeInTheDocument();
   });

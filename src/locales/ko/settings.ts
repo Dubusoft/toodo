@@ -324,7 +324,6 @@ export const settings: Partial<Messages["settings"]> = {
     copiedToken: "에이전트용 MCP 토큰을 복사했습니다.",
     copiedClaude: "Claude Code 명령을 복사했습니다. 이 서버가 있는 컴퓨터의 터미널에서 실행하세요.",
     copiedCodex: "Codex 명령을 복사했습니다. 이 서버가 있는 컴퓨터의 터미널에서 실행하고, Codex가 토큰을 찾도록 export 줄을 셸 프로필에 넣어 두세요.",
-    tokenHelp: "MCP 토큰은 에이전트 전용입니다. 웹 앱에는 서버의 웹 토큰({token})으로 로그인합니다. 서버 인스턴스는 {instance}이며, 에이전트는 {unauthorized} 응답과 {serverInfo}에서 확인할 수 있습니다.",
     rejected: "마지막으로 거부된 에이전트 요청 {at}: {reason}{count}.",
     reasons: {
       no_header: "Authorization 헤더 없음",
@@ -733,7 +732,6 @@ export const settings: Partial<Messages["settings"]> = {
   },
   advanced: {
     intro: "Toodo 서버와 Dori를 운영하는 사람을 위한 자세한 정보입니다. 평소에는 필요하지 않습니다.",
-    agentConnection: "코딩 에이전트 연결",
     supervisor: "Dori 전체 상태",
     doriConfig: "Dori 설정 파일",
     turnOnDori: "Dori 켜기",
