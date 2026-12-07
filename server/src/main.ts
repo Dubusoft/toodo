@@ -122,7 +122,7 @@ export type Core = {
   readonly listening: (port: number) => void;
   /** Stops the background work and closes the database; the server has stopped serving. */
   readonly close: () => Promise<void>;
-  /** Streams a machines job's latest state, as the supervisor sent it, to the open Machines & accounts sections. */
+  /** Streams a machines job's latest state, as the supervisor sent it, to the open Settings > Dori sections. */
   readonly machineJob: (job: MachineJob) => void;
 };
 
@@ -143,7 +143,7 @@ export async function stopServing(server: Server<undefined>, name: string): Prom
 }
 
 /**
- * What the host adds to the core it serves: the supervisor's scheduled jobs, its Machines & accounts requests and its
+ * What the host adds to the core it serves: the supervisor's scheduled jobs, its Settings > Dori machine requests and its
  * manual lanes, Dori's config file and secret store for the Settings page, and remote access through toodo.dev.
  */
 export type CoreOptions = {

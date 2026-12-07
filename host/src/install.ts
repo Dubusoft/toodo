@@ -259,7 +259,7 @@ export const init = async (d: Deps, argv: readonly string[]): Promise<number> =>
       : [`Link this server to your toodo.dev account: run toodo remote connect here`]),
     `Then sign in with that account from any browser. To sign in without toodo.dev, set a server password instead: run toodo password here`,
     `Open the web app here: ${url}/ (to sign a browser in, run the command its sign-in screen shows in a terminal here)`,
-    ...(install.dori ? ["Sign in an AI account in Settings > Machines & accounts, then write to Dori in the chat"] : []),
+    ...(install.dori ? ["Sign in an AI account in Settings > Dori, then write to Dori in the chat"] : []),
   ];
   if (manager === "systemd" && (await d.run(["loginctl", "show-user", d.env.USER ?? "", "--property=Linger"])).out.trim() !== "Linger=yes") {
     steps.push(`Keep the service running after you log out (it stops then): loginctl enable-linger ${d.env.USER ?? "$USER"}`);

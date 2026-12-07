@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes this computer a Dori runner of the Toodo server it was downloaded from. The command Settings > Machines &
-# accounts > Add a computer shows runs it with DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and
+# Makes this computer a Dori runner of the Toodo server it was downloaded from. The command Settings > Dori >
+# Add a computer shows runs it with DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and
 # DORI_FINGERPRINT (the supervisor key) in its environment (runner/paste-enroll.ts). DORI_ADDRESS, when set, is this
 # computer's private IP the supervisor dials; otherwise the script finds it (address below). It says Done only once the
 # supervisor has admitted the runner's hello, on its private address or, when that does not answer, through the relay.
@@ -128,7 +128,7 @@ fi
 if [ "$E" = 0 ]; then
   echo "Installed. Waiting for the server to connect to $DORI_LABEL ..."
   if ! connected; then
-    echo "$DORI_LABEL is installed, but the server has not connected to it within 3 minutes: check that the server reaches this computer at $ADDR on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev so it can reach it through the relay, then see Settings > Machines & accounts." >&2
+    echo "$DORI_LABEL is installed, but the server has not connected to it within 3 minutes: check that the server reaches this computer at $ADDR on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev so it can reach it through the relay, then see Settings > Dori." >&2
     exit 10
   fi
   case "$EP" in

@@ -1,4 +1,4 @@
-// Enrolling a computer the host has no ssh access to, from Settings > Machines & accounts (machine-admin.ts). The web
+// Enrolling a computer the host has no ssh access to, from Settings > Dori (machine-admin.ts). The web
 // app asks for a one-time code (SupervisorAuth.issueCode: 10 minutes, bound to the label) and shows a one-line command
 // that carries the code and the supervisor key's fingerprint in the new computer's environment. That command downloads
 // the bootstrap script (templates/runner-enroll.sh or .ps1) from the Toodo server's `/runner-enroll/` routes, which the

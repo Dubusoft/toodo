@@ -245,7 +245,7 @@ function AddSecret({ page, onDone }: { page: DoriSecretsPage; onDone: (done: Don
 }
 
 /**
- * Settings > Secrets: the secrets Dori keeps on the server's host, each by its name and masked
+ * Settings > Dori's secrets: the secrets Dori keeps on the server's host, each by its name and masked
  * form, when it last changed, and the secret commands that list it, with the forms that add,
  * replace, and delete one. Values are write-only: typed hidden, sent once, and never shown. A
  * change from away from the server's machine sends the server password (`reauth` is `password`);

@@ -1,4 +1,4 @@
-// Settings > Machines & accounts on the core (src/lib/machines.ts): `GET /api/machines` lists
+// Settings > Dori on the core (src/lib/machines.ts): `GET /api/machines` lists
 // the machines and the latest jobs, `GET /api/machines/<label>/config` reads a runner's
 // runner-config.json, and `POST /api/machines` makes one change or starts a job. The core runs
 // no command for any of them: the host hands each request to the supervisor Worker, which runs

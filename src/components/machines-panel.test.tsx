@@ -84,7 +84,7 @@ describe("MachinesPanel", () => {
     expect(within(server).queryByText("Provider accounts in omo")).not.toBeInTheDocument();
     const runner = screen.getByRole("listitem", { name: "Machine mac-mini" });
     expect(within(runner).getByText(/the runner does not report tool versions yet/)).toBeInTheDocument();
-    // A runner's settings are under Advanced, not on its card.
+    // A runner's settings are under Settings > Dori's Details, not on its card.
     expect(within(runner).queryByText("This runner's settings are changed on that machine, with dori runner setup.")).not.toBeInTheDocument();
     expect(within(runner).queryByRole("button", { name: "Update hc" })).not.toBeInTheDocument();
 

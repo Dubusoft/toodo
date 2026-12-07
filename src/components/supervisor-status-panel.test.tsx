@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 describe("SupervisorStatusPanel", () => {
-  it("follows the status stream while shown and shows the lanes with their screens and /status, leaving the quota to Usage", async () => {
+  it("follows the status stream while shown and shows the lanes with their screens and /status, leaving the quota to the Dori section's summary", async () => {
     localStorage.setItem(TOKEN_KEY, "secret");
     const fetch = vi.fn(async (path: string, init?: RequestInit) => {
       if (path === "/api/host") return host("running");

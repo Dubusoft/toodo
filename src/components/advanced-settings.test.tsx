@@ -29,7 +29,7 @@ function renderAdvanced() {
   render(
     <I18nProvider>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <AdvancedSettings active={false} updateError={null} />
+        <AdvancedSettings updateError={null} />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -61,10 +61,12 @@ describe("AdvancedSettings", () => {
     expect(screen.queryByText("Turn on Dori")).toBeNull();
   });
 
-  it("shows no way to turn Dori on once Dori is there", () => {
+  it("shows no way to turn Dori on once Dori is there, and leaves Dori's details to its own section", () => {
     vi.mocked(useDoriConnected).mockReturnValue(true);
     renderAdvanced();
     expect(screen.queryByText("Turn on Dori")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Dori status in full" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Dori config file" })).toBeNull();
   });
 });
 

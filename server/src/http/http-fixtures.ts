@@ -53,7 +53,7 @@ export type TestServerOptions = {
   schedules?: ScheduleBridge;
   doriConfig?: DoriConfigStore;
   doriSecrets?: DoriSecretStore;
-  /** Settings > Machines & accounts, as the host hands it over, and the jobs the supervisor sends. */
+  /** Settings > Dori, as the host hands it over, and the jobs the supervisor sends. */
   machines?: MachineBridge;
   machineJobs?: MachineJobFeed;
   /** This server's own addresses for a pasted command. */

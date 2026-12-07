@@ -1,4 +1,4 @@
-// The jobs that install or update the tools a Dori host needs (hc, omo), as Settings > Machines & accounts starts
+// The jobs that install or update the tools a Dori host needs (hc, omo), as Settings > Dori starts
 // them: the command each one runs, and the process that runs it with its output masked and kept as it arrives (the
 // sign-in of omo's agent accounts is provider-login.ts). The supervisor runs them on its own host (machine-admin.ts) and a runner on its host (runner/tool-jobs.ts,
 // `tool.job`), so both run the same commands the same way. omo is updated only by its own `omo update`.

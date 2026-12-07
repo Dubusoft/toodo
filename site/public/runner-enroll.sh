@@ -1,6 +1,6 @@
 #!/bin/sh
-# Makes this computer a Dori runner of a Toodo server it may not be able to reach: the command Settings > Machines &
-# accounts > Add a computer shows downloads this script from toodo.dev with DORI_HOST (the server's relay host id),
+# Makes this computer a Dori runner of a Toodo server it may not be able to reach: the command Settings > Dori >
+# Add a computer shows downloads this script from toodo.dev with DORI_HOST (the server's relay host id),
 # DORI_LABEL, DORI_CODE and DORI_FINGERPRINT in its environment. It finds or downloads bun, runs the relay client
 # (runner-relay.js, built from host/src/relay/enroll-proxy.ts) that opens a session to DORI_HOST through the relay and
 # serves the server's /runner-enroll/ routes on loopback, and runs the server's own bootstrap against it: the session

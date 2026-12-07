@@ -147,7 +147,7 @@ function Lane({ lane }: { lane: SupervisorLane }) {
 
 /**
  * Dori's state and working lanes with their recent screens: what Discord's `/status` shows, from
- * the supervisor's latest snapshot; its quota is the account menu's Usage. It follows the
+ * the supervisor's latest snapshot; its quota is in Settings > Dori's status. It follows the
  * snapshots only while `active` (shown), since the supervisor reads screens only for an open panel.
  */
 export function SupervisorStatusPanel({ active }: { active: boolean }) {

@@ -25,7 +25,7 @@ const post = (message: WorkerToHost): void => { self.postMessage(message); };
 
 const controller = new AbortController();
 const configured = loadConfig();
-// Settings > Machines & accounts, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
+// Settings > Dori, relayed by the host: every install, sign-in and ssh read runs here, never on the core's
 // thread. Built once the supervisor's lane operations exist, which reach the workers' runners for their tools.
 const machinesReady = Promise.withResolvers<MachineAdmin>();
 const lanesReady = Promise.withResolvers<{

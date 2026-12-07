@@ -1,5 +1,5 @@
-# Makes this Windows computer a Dori runner of the Toodo server it was downloaded from. The command Settings > Machines &
-# accounts > Add a computer shows sets DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and DORI_FINGERPRINT
+# Makes this Windows computer a Dori runner of the Toodo server it was downloaded from. The command Settings > Dori >
+# Add a computer shows sets DORI_SERVER, DORI_LABEL, DORI_CODE (one-time, 10 minutes) and DORI_FINGERPRINT
 # (the supervisor key) and pipes this script into Invoke-Expression (runner/paste-enroll.ts). It runs in a script block
 # and returns instead of exiting, so the console it was pasted into stays open; the installer runs as a child process.
 # DORI_ADDRESS, when set, is this computer's private IP the supervisor dials; otherwise the script finds it the way
@@ -78,7 +78,7 @@
         Start-Sleep -Seconds 2
       }
       if (-not ($Status -and $Status.connected)) {
-        Write-Host "$L is installed, but the server has not connected to it within 3 minutes: check that the server reaches this computer at $Address on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev so it can reach it through the relay, then see Settings > Machines & accounts." -ForegroundColor Red
+        Write-Host "$L is installed, but the server has not connected to it within 3 minutes: check that the server reaches this computer at $Address on the LAN or Tailscale (port 7411), or that the server is signed in to toodo.dev so it can reach it through the relay, then see Settings > Dori." -ForegroundColor Red
         return
       }
       if ("$($Status.endpoint)" -like 'relay:*') {

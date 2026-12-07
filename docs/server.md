@@ -128,7 +128,7 @@ machine's registrations off with it:
   again tries once more. A later `toodo init` needs `toodo remote connect` (one approval)
   to turn remote access on again.
 - **A Dori runner installed on this machine.** This is a runner that a supervisor added
-  with Settings > Machines & accounts or `dori runner install`. It runs as the systemd user
+  with Settings > Dori or `dori runner install`. It runs as the systemd user
   unit `dori-runner.service`, the launchd agent `com.dori.runner`, or a process in an hc
   terminal. The command stops it and removes the unit or agent, signs the runner's link out
   of toodo.dev, and deletes the runner dir (`~/.toodo/runner`). The supervisor that added this machine still
@@ -259,7 +259,7 @@ opens on the same machine run in PowerShell hc terminals; Windows has no lane sa
 those lanes run without one and each launch says `SANDBOX_SKIPPED`.
 
 Dori talks to the server on `127.0.0.1:47616` with the tokens of the default data directory,
-so keep both. Sign in an AI account in Settings > Machines & accounts, then write to Dori
+so keep both. Sign in an AI account in Settings > Dori, then write to Dori
 in the chat. If Dori cannot be set up, init still starts Toodo, prints why, and exits 1;
 until `toodo init` runs again and finishes it, the binary runs Toodo, its web app, and
 remote access with the supervisor off, and Settings > Set up Dori shows how to finish.
@@ -1260,9 +1260,9 @@ command without a toodo.dev account.
   the events after it (the server keeps the last 256); when some are gone, the id is of
   another server start, or a reader falls behind, the stream sends a `resync` event
   instead, after which the client refetches everything.
-- `GET /api/supervisor/status`: the Dori status panel (Settings > Dori, in full under Settings > Advanced), as
+- `GET /api/supervisor/status`: the Dori status panel (Settings > Dori, in full under its Details), as
   server-sent `status` events carrying the supervisor's latest snapshot (the `/status`
-  pages, the `/quota` text with the same read per account, which the Usage dialog draws as one card per account, every open lane with its status, its thread and pull request
+  pages, the `/quota` text with the same read per account, which Settings > Dori draws as one card per account, every open lane with its status, its thread and pull request
   links (`https` only), and the working lanes' recent screens, and the runner machines with
   their last reading, typed in `src/lib/supervisor-status.ts`), then each new one; before the
   supervisor's first snapshot the stream starts with `ready`. The navigation's workspace list,
@@ -1298,7 +1298,7 @@ command without a toodo.dev account.
   in safe mode) or it does not answer within 10 seconds. A read-only device may list the
   jobs but not change them.
 - `GET /api/machines`, `GET /api/machines/{label}/config`, `POST /api/machines` and
-  `GET /api/machines/jobs`: Settings > Machines & accounts (typed in `src/lib/machines.ts`).
+  `GET /api/machines/jobs`: Settings > Dori's work computers (typed in `src/lib/machines.ts`).
   `GET /api/machines` answers `{ "ok": true, "machines": [...], "jobs": [...] }`: the server
   host (runner `local`) and every runner the supervisor knows, each with its state, runner
   version, OS and hc's and omo's versions (a worker's through its runner, `null` with the

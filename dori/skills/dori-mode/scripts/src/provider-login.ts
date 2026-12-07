@@ -1,5 +1,5 @@
 // Signing in the provider accounts omo uses (an OAuth subscription such as Claude's or ChatGPT's, or an API key) on a
-// Dori host, as Settings > Machines & accounts starts it. omo has no command for that sign-in, so this drives
+// Dori host, as Settings > Dori starts it. omo has no command for that sign-in, so this drives
 // `omo --mode rpc` as omo's own clients do: `get_auth_providers` lists the providers omo signs in, an OAuth sign-in runs
 // `login_start` with its extension UI requests (`extension_ui_request` / `extension_ui_response`), `auth_login_url` and
 // `auth_login_end`, and an API key goes to `verify_api_key` and `login_api_key`. The owner opens the sign-in page on any

@@ -4,7 +4,7 @@
 //   (runner/relay/link.json in the Toodo root, from `dori runner relay-link`) are each a machine on the owner's account page; each
 //   is signed out with its own machine token, so no server needs to run for it.
 // - A runner installed here as a worker of a supervisor (`dori runner install`, or a pasted enrollment from Settings >
-//   Machines & accounts > Add a computer) runs as the systemd user unit dori-runner.service, the launchd agent
+//   Dori > Add a computer) runs as the systemd user unit dori-runner.service, the launchd agent
 //   com.dori.runner, or in an hc terminal (`.dori/runner/bin/dori.js runner serve` from the home directory); it is stopped
 //   and removed with the Toodo root's runner/, as `dori runner remove` does over ssh (dori/skills/dori-mode/scripts/src/runner/
 //   remove.ts). hc's core and its autostart stay: hc stays, and stopping its core ends every terminal in it.

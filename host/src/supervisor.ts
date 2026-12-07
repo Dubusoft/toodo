@@ -163,7 +163,7 @@ export class SupervisorHost {
     return this.#request<ScheduleReply>((id) => ({ type: "schedules", id, request }), this.#tune.requestTimeoutMs);
   }
 
-  /** Hands a Settings > Machines & accounts request to the running Worker, like `schedules`. */
+  /** Hands a Settings > Dori request to the running Worker, like `schedules`. */
   machines(request: MachineRequest): Promise<MachineReply> {
     return this.#request<MachineReply>((id) => ({ type: "machines", id, request }), this.#tune.machinesTimeoutMs);
   }
