@@ -29,6 +29,7 @@ export function MarkdownEditor({
       <SegmentedControl
         label={copy.mode(label)}
         size="sm"
+        className="max-md:[&_[role=radio]]:min-h-11"
         value={previewing ? "preview" : "write"}
         onChange={(mode) => setPreviewing(mode === "preview")}
       >
