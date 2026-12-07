@@ -94,7 +94,8 @@ export function TaskEditForm({
       className="flex flex-col gap-1 max-md:gap-2"
       onKeyDown={guard.onKeyDown}
     >
-      <div className="flex gap-2">
+      {/* On a phone, the title takes a line of its own so a long one stays readable. */}
+      <div className="flex flex-wrap gap-2">
         <Selector
           label={m.details.edit.type(task.id)}
           isLabelHidden
@@ -104,7 +105,7 @@ export function TaskEditForm({
           onChange={(type) => setTaskType(type as TaskType)}
         />
         <TextInput
-          containerClassName="flex-1"
+          containerClassName="min-w-0 flex-1 max-md:order-first max-md:basis-full"
           label={m.details.edit.title(task.id)}
           isLabelHidden
           value={title}
