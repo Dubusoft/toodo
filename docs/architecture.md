@@ -355,8 +355,9 @@ the task list with its done tasks unfolded), "Load older finished tasks" loads t
 ## Plan View
 
 "Plan" in the "All workspaces" view (`?view=plan`) shows whether a quarter or a year of
-planned work fits, before it slips. Like the timeline it can be narrowed to one
-workspace, and the search, status, and type filters apply.
+planned work fits, before it slips. The view switcher offers it once a loaded task has an
+estimate; until then `?view=plan` shows the timeline. Like the timeline it can be narrowed
+to one workspace, and the search, status, and type filters apply.
 
 - Each task counts in the calendar quarter or year of its due date, with its estimate
   converted to seconds as everywhere else (a day is 24 hours, a week 7 days, a month 30
@@ -369,8 +370,11 @@ workspace, and the search, status, and type filters apply.
   estimate.
 - The capacity is an amount of work per quarter in an estimate unit; a year holds four
   quarters. A period whose summed estimate is more than its capacity is highlighted as
-  over capacity, with the excess. The capacity is saved in the browser (`localStorage`),
-  like the theme; without one, no period is highlighted.
+  over capacity, with the excess; without a capacity, no period is highlighted. Its fields
+  are folded behind a button that names the capacity set, or offers to set one; folded,
+  only the line saying whether every period fits shows, once a capacity is set. The
+  capacity is saved in this browser only (`localStorage`), like the theme, so each device
+  keeps its own.
 
 ## Review
 
