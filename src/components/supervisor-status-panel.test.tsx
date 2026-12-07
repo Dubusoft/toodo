@@ -83,14 +83,14 @@ describe("SupervisorStatusPanel", () => {
     vi.stubGlobal("fetch", fetch);
     renderPanel(false);
     expect(fetch).not.toHaveBeenCalled();
-    expect(screen.getByText("Waiting for the supervisor's first report...")).toBeInTheDocument();
+    expect(screen.getByText("Waiting for Dori's first report...")).toBeInTheDocument();
   });
 
   it("says the supervisor stopped reporting when its snapshot is old", async () => {
     localStorage.setItem(TOKEN_KEY, "secret");
     vi.stubGlobal("fetch", async (path: string) => (path === "/api/host" ? host("running") : streamOf(snapshot(Date.now() - 5 * 60_000))));
     renderPanel(true);
-    expect(await screen.findByText(/^The supervisor has not reported for 5 min\./)).toBeInTheDocument();
+    expect(await screen.findByText(/^Dori has not reported for 5 min\./)).toBeInTheDocument();
   });
 
   it("says Dori is off instead of waiting when the host runs without the supervisor", async () => {
@@ -99,8 +99,8 @@ describe("SupervisorStatusPanel", () => {
     const silent = () => new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: { "content-type": "text/event-stream" } });
     vi.stubGlobal("fetch", async (path: string) => (path === "/api/host" ? host("off") : silent()));
     renderPanel(true);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off on this server\..*TOODO_SUPERVISOR=off/);
-    expect(screen.queryByText("Waiting for the supervisor's first report...")).not.toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Dori is off on this server\.Advanced input.*TOODO_SUPERVISOR=off/);
+    expect(screen.queryByText("Waiting for Dori's first report...")).not.toBeInTheDocument();
   });
 });
 

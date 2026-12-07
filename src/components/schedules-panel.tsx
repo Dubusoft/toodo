@@ -186,6 +186,32 @@ function actionLabel(job: ScheduledJob, t: Messages["settings"]["schedules"]): s
   return `${job.kind} ${job.text ?? ""}`;
 }
 
+/** A last result the supervisor recorded (`schedule.ts`) in words; a value this build does not know stays as recorded. */
+export function resultText(raw: string, t: Messages["settings"]["schedules"]): string {
+  const skipped = /^skipped (\d+) missed$/.exec(raw);
+  if (skipped) return t.results.skipped(Number(skipped[1]));
+  if (raw === "ok" || raw === "ok (read back)") return t.results.ok;
+  if (raw === "emitted") return t.results.emitted;
+  if (raw === "ambiguous") return t.results.unclear;
+  if (raw.startsWith("failed")) return t.results.failed;
+  return raw;
+}
+
+/** The command or event of a job and its event kind: for whoever runs Dori, so folded. */
+function JobInternals({ job, t }: { job: ScheduledJob; t: Messages["settings"]["schedules"] }) {
+  return (
+    <details>
+      <summary className="cursor-pointer text-xs text-muted-foreground">{t.advancedInput}</summary>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        <dt className="text-muted-foreground">{job.command !== null ? t.command : t.event}</dt>
+        <dd className="font-mono break-all">{actionLabel(job, t)}</dd>
+        <dt className="text-muted-foreground">{t.eventKind}</dt>
+        <dd className="font-mono break-all">{job.kind}</dd>
+      </dl>
+    </details>
+  );
+}
+
 function Moment({ ms }: { ms: number }) {
   const { locale, m } = useI18n();
   const at = seconds(ms);
@@ -224,12 +250,7 @@ function EditJob({
     <form aria-label={t.editJob(job.name)} className="flex flex-col gap-2 rounded-md border p-2" onSubmit={submit}>
       <TextInput size="sm" label={t.description} description={t.descriptionHint} value={description} onChange={setDescription} />
       <ScheduleFields draft={draft} onChange={setDraft} zone={zone} locale={locale} />
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-        <dt className="text-muted-foreground">{job.command !== null ? t.command : t.event}</dt>
-        <dd className="font-mono break-all">{actionLabel(job, t)}</dd>
-        <dt className="text-muted-foreground">{t.eventKind}</dt>
-        <dd className="font-mono break-all">{job.kind}</dd>
-      </dl>
+      <JobInternals job={job} t={t} />
       <div className="flex gap-1">
         <Button changesData size="sm" variant="primary" type="submit" label={busy ? t.saving : m.common.save} isDisabled={busy || saved === null} />
         <Button size="sm" variant="ghost" label={m.common.cancel} onClick={onCancel} isDisabled={busy} />
@@ -259,15 +280,13 @@ function Job({
   return (
     <li aria-label={t.job(job.name)} className="flex flex-col gap-1.5 py-2 first:pt-0">
       <span className="flex flex-wrap items-baseline gap-x-2">
-        <span className="font-medium break-all">{job.name}</span>
-        <span className={when.raw ? "font-mono text-xs text-muted-foreground" : "text-muted-foreground"}>{when.text}</span>
+        <span className="font-medium break-words">{job.description ?? job.name}</span>
         {job.paused && <span className="rounded bg-muted px-1.5 text-xs font-medium">{t.paused}</span>}
       </span>
-      {job.description !== null ? (
-        <span className="break-words">{job.description}</span>
-      ) : (
-        <span className="font-mono text-xs break-all text-muted-foreground">{job.kind}</span>
-      )}
+      <span className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+        <span className={when.raw ? "font-mono" : undefined}>{when.text}</span>
+        {job.description !== null && <span className="font-mono break-all">{job.name}</span>}
+      </span>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
         <dt className="text-muted-foreground">{t.nextRun}</dt>
         <dd>
@@ -276,8 +295,11 @@ function Job({
         <dt className="text-muted-foreground">{t.lastRun}</dt>
         <dd>{job.lastRunAt !== null ? <Moment ms={job.lastRunAt} /> : t.never}</dd>
         <dt className="text-muted-foreground">{t.result}</dt>
-        <dd className={job.lastResult?.startsWith("failed") ? "text-destructive" : undefined}>{job.lastResult ?? "-"}</dd>
+        <dd className={job.lastResult?.startsWith("failed") ? "text-destructive" : undefined} title={job.lastResult !== null ? t.resultDetail(job.lastResult) : undefined}>
+          {job.lastResult !== null ? resultText(job.lastResult, t) : "-"}
+        </dd>
       </dl>
+      <JobInternals job={job} t={t} />
       {job.error !== null && (
         <p role="alert" className="text-xs break-words text-destructive">
           {job.error}
@@ -385,7 +407,7 @@ function AddJob({
       {action === "text" && <TextInput size="sm" label={t.eventText} description={t.eventTextHint} value={body} onChange={setBody} />}
       {/* The event's kind and running a command on the host are for whoever runs Dori. */}
       <details>
-        <summary className="cursor-pointer text-muted-foreground">{t.moreOptions}</summary>
+        <summary className="cursor-pointer text-muted-foreground">{t.advancedInput}</summary>
         <div className="flex flex-col gap-2 pt-2">
           <TextInput
             size="sm"

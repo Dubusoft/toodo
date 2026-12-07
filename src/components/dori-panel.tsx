@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Block } from "@/components/advanced-settings";
+import { Button } from "@/components/button";
 import { ChoiceSetting, DoriConfigPanel, useDoriConfig } from "@/components/dori-config-panel";
 import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
 import { MachinesPanel, RunnerSettings } from "@/components/machines-panel";
@@ -7,22 +8,38 @@ import { SchedulesPanel } from "@/components/schedules-panel";
 import { Quota, STALE_AFTER_MS, SupervisorStatusPanel, age, useNow } from "@/components/supervisor-status-panel";
 import type { DoriConfigEntry } from "@/lib/dori-config";
 import { useMessages } from "@/lib/i18n";
-import { supervisorDown, useHostSupervisor } from "@/web/host-status";
+import { supervisorDown, useHostSupervisor, useRecheckHostSupervisor } from "@/web/host-status";
 import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 
 /** How long the summary says it is checking before it says Dori has not reported. */
 const FIRST_REPORT_WAIT_MS = 30_000;
 
+/** Says Dori does not respond, with a button that checks on it again. */
+function Unresponsive({ onRetry }: { onRetry: () => void }) {
+  const t = useMessages().settings.doriPanel;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="font-medium text-destructive">{t.unresponsive}</span>
+      <Button size="sm" variant="secondary" label={t.retry} onClick={onRetry} />
+    </div>
+  );
+}
+
 /**
- * Dori at a glance: whether it reports, the working lanes, and its usage of its AI accounts as it
- * last read them. It follows the status only while `active`.
+ * Dori at a glance: whether it reports, the work in progress, and its usage of its AI accounts as it
+ * last read them. It follows the status only while `active`; `onRetry` asks it to check again.
  */
-function StatusSummary({ active }: { active: boolean }) {
+function StatusSummary({ active, onRetry }: { active: boolean; onRetry: () => void }) {
   const m = useMessages();
   const t = m.settings.doriPanel;
   const units = m.settings.supervisorPanel;
   const { snapshot } = useSupervisorStatus(active);
   const supervisor = useHostSupervisor(active);
+  const recheckHost = useRecheckHostSupervisor();
+  const retry = () => {
+    recheckHost();
+    onRetry();
+  };
   const now = useNow();
   const [since, setSince] = useState(() => Date.now());
   useEffect(() => {
@@ -31,17 +48,18 @@ function StatusSummary({ active }: { active: boolean }) {
 
   // The host says Dori is not running: say so plainly; Details below has the state in full.
   if (supervisorDown(supervisor)) {
+    if (supervisor.state !== "absent" && supervisor.state !== "off") return <Unresponsive onRetry={retry} />;
     return (
       <p role="status" className="font-medium text-destructive">
-        {supervisor.state === "absent" ? t.notRunning : supervisor.state === "off" ? t.off : t.unresponsive}
+        {supervisor.state === "absent" ? t.notRunning : t.off}
       </p>
     );
   }
   if (snapshot === null) {
-    const silent = now - since > FIRST_REPORT_WAIT_MS;
+    if (now - since > FIRST_REPORT_WAIT_MS) return <Unresponsive onRetry={retry} />;
     return (
-      <p role="status" className={silent ? "text-destructive" : "text-muted-foreground"}>
-        {silent ? t.noReport : t.checking}
+      <p role="status" className="text-muted-foreground">
+        {t.checking}
       </p>
     );
   }
@@ -49,10 +67,14 @@ function StatusSummary({ active }: { active: boolean }) {
   const lanes = workingLanes(snapshot);
   return (
     <div className="flex flex-col gap-1.5">
-      <p role="status" className="flex flex-wrap gap-x-2">
-        <span className={stale ? "font-medium text-destructive" : "font-medium"}>{stale ? t.unresponsive : t.healthy}</span>
-        <span className="text-muted-foreground">{t.lastReport(age(now - snapshot.at, units))}</span>
-      </p>
+      {stale ? (
+        <Unresponsive onRetry={retry} />
+      ) : (
+        <p role="status" className="flex flex-wrap gap-x-2">
+          <span className="font-medium">{t.healthy}</span>
+          <span className="text-muted-foreground">{t.lastReport(age(now - snapshot.at, units))}</span>
+        </p>
+      )}
       <p className="text-muted-foreground">{lanes.length === 0 ? t.noLanes : t.lanes(lanes.length)}</p>
       {lanes.length > 0 && (
         <details>
@@ -61,13 +83,13 @@ function StatusSummary({ active }: { active: boolean }) {
             {lanes.map((lane) => (
               <li key={lane.key} aria-label={units.lane(lane.key)} className="flex flex-col">
                 <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="font-medium break-all">{lane.key}</span>
-                  {lane.task !== null && <span className="text-muted-foreground">#{lane.task}</span>}
+                  <span className="font-medium break-all">{lane.task !== null ? `#${lane.task}` : lane.key}</span>
                   <span className="text-muted-foreground">
                     {lane.machine} · {age(lane.ageMin * 60_000, units)}
                   </span>
                 </span>
                 {lane.progress !== null && <span className="break-words text-muted-foreground">{lane.progress}</span>}
+                {lane.task !== null && <span className="text-xs break-all text-muted-foreground">{lane.key}</span>}
               </li>
             ))}
           </ul>
@@ -120,10 +142,12 @@ function BehaviorSettings() {
 export function DoriPanel({ active }: { active: boolean }) {
   const m = useMessages();
   const dori = useDoriConfig().data;
+  // A new key makes the summary follow Dori's status anew: the stream reopens and the wait for its first report restarts.
+  const [attempt, setAttempt] = useState(0);
   return (
     <section aria-label={m.settings.sections.dori} className="break-words-keep flex flex-col gap-6 text-sm">
       <Block title={m.settings.doriPanel.status}>
-        <StatusSummary active={active} />
+        <StatusSummary key={attempt} active={active} onRetry={() => setAttempt((n) => n + 1)} />
       </Block>
       <Block title={m.settings.schedules.title}>
         <SchedulesPanel active={active} />

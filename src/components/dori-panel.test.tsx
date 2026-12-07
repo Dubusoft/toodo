@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DoriPanel } from "@/components/dori-panel";
 import type { DoriConfigView } from "@/lib/dori-config";
@@ -68,7 +68,7 @@ describe("DoriPanel", () => {
     renderPanel();
 
     expect(await screen.findByText("Working normally")).toBeInTheDocument();
-    expect(screen.getByText("1 lane working")).toBeInTheDocument();
+    expect(screen.getByText("1 task in progress")).toBeInTheDocument();
     expect(screen.getByText("How much of its AI accounts' limits Dori has used, as it last read them.")).toBeInTheDocument();
     expect(screen.getByText(/7d 40%/)).toBeInTheDocument();
     // The summary is the first block; the full status under Details lists the lane too.
@@ -82,7 +82,7 @@ describe("DoriPanel", () => {
 
     const section = screen.getByRole("region", { name: "Dori" });
     const headings = within(section).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent);
-    expect(headings.slice(0, 4)).toEqual(["Status", "Scheduled jobs", "Work computers", "Secrets"]);
+    expect(headings.slice(0, 4)).toEqual(["Status", "Dori's routines", "Work computers", "Secrets"]);
     expect(within(section).getByRole("region", { name: "Work computers" })).toBeInTheDocument();
     expect(within(section).getByRole("region", { name: "Secrets" })).toBeInTheDocument();
 
@@ -101,6 +101,23 @@ describe("DoriPanel", () => {
 
     expect(await screen.findByText("Dori is turned off on this server")).toBeInTheDocument();
     expect(screen.queryByText("Checking on Dori...")).not.toBeInTheDocument();
-    expect(await screen.findByText("The scheduled jobs show once Dori is running.")).toBeInTheDocument();
+    expect(await screen.findByText("Dori's routines show once Dori is running.")).toBeInTheDocument();
+  });
+
+  it("says Dori is not responding and checks on it again when asked", async () => {
+    serve("failed", []);
+    const answer = globalThis.fetch;
+    const hostChecks = vi.fn();
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
+      if (path === "/api/host") hostChecks();
+      return answer(path, init);
+    });
+    renderPanel();
+
+    expect(await screen.findByText("Dori isn't responding")).toBeInTheDocument();
+    await vi.waitFor(() => expect(hostChecks).toHaveBeenCalled());
+    const before = hostChecks.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await vi.waitFor(() => expect(hostChecks.mock.calls.length).toBeGreaterThan(before));
   });
 });
