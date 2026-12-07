@@ -29,7 +29,7 @@ in the browser window that opens.
   **1) Install on this computer**. The app installs and starts Toodo on this computer,
   which takes a moment.
 
-When the app offers **Link this computer and sign in**, choose it. toodo.dev opens in your
+The app then links this computer by itself. toodo.dev opens in your
 browser: sign in, check that the approval code matches the one in the app, and approve
 this computer. The browser then opens Toodo again and you're signed in. No terminal needed.
 
