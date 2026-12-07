@@ -555,7 +555,7 @@ export function LaneView({
         )}
       </dl>
       <details>
-        <summary className="cursor-pointer text-muted-foreground">{t.details}</summary>
+        <summary className="cursor-pointer rounded-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:py-3">{t.details}</summary>
         <dl className="mt-1 flex flex-col gap-1 text-xs">
           <Fact label={t.key}>{lane.key}</Fact>
           {(snapshot.machines?.length ?? 0) > 1 && (
