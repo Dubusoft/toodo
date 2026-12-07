@@ -50,7 +50,7 @@ export function ChatSearch({
               <li key={hit.message.id}>
                 <button
                   type="button"
-                  className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted"
+                  className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   onClick={() => onOpen(hitSelection(hit))}
                 >
                   <span className="flex items-center gap-1 text-xs text-muted-foreground">
