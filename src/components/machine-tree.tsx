@@ -151,9 +151,10 @@ function MachineFacts({ machine }: { machine: SupervisorMachine | null }) {
           sample.diskFreeGb === undefined ? undefined : t.diskFree(sample.diskFreeGb.toFixed(0)),
         ]),
   ].filter((fact) => fact !== undefined);
-  // Each fact stays on one line, so a narrow sidebar wraps between facts, never inside one.
+  // Each fact stays on one line, so a narrow sidebar wraps between facts, never inside one. Like the rows of
+  // `MACHINE_LIST`, it starts under the machine's icon.
   return (
-    <p className="px-2.5 text-xs text-muted-foreground">
+    <p className="pr-2.5 pl-7 text-xs text-muted-foreground max-md:pl-5">
       {facts.map((fact, index) => (
         <Fragment key={index}>
           {index > 0 && " · "}
@@ -293,6 +294,13 @@ function AddWorkspaceButton({ name, machine, onAdd }: { name: string; machine: s
 const ROW_BUTTON = "shrink-0 max-md:min-h-11 max-md:min-w-11";
 
 /**
+ * The list under a machine row, and under Machine not set: its line runs under the middle of the row's chevron, and
+ * the 1px after the line puts each workspace's icon right under the machine's icon. It follows the place of
+ * `CollapseButton`'s chevron and the space after it on each width, so the two change together.
+ */
+const MACHINE_LIST = "ml-4 flex flex-col gap-1 border-l pl-px max-md:ml-2";
+
+/**
  * The machine row's toggle, which folds the machine down to its running lanes or unfolds it: one
  * button around the chevron, the machine's icon and its name, so it adds only the chevron's width
  * to the row and a phone's narrow row still has room for the name.
@@ -307,10 +315,11 @@ function CollapseButton({ label, name, collapsed, onToggle }: { label: string; n
         aria-label={text}
         aria-expanded={!collapsed}
         data-machine-toggle={label}
-        className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:gap-0.5 max-md:px-0.5"
+        className="flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-left outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:gap-0.5 max-md:px-0.5"
         onClick={() => onToggle(label)}
       >
-        <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground" />
+        {/* The icon sits 4px after the chevron on every width, as `MACHINE_LIST` needs; a phone's name sits tighter to leave it room. */}
+        <CollapseChevron open={!collapsed} className="size-3.5 text-muted-foreground max-md:mr-0.5" />
         <MachineIcon label={label} />
         <span className="min-w-0 truncate text-sm font-medium">{name}</span>
       </button>
@@ -508,12 +517,12 @@ export function MachineTree({
           const list = (shown: Pick<MachineNode, "workspaces" | "loose">, isFolded: boolean) =>
             shown.workspaces.length === 0 && shown.loose.length === 0 ? (
               snapshot === null ? null : (
-                <p className="px-2.5 text-xs text-muted-foreground">
+                <p className="pr-2.5 pl-7 text-xs text-muted-foreground max-md:pl-5">
                   {isFolded && node.workspaces.length > 0 ? t.folded(node.workspaces.length) : t.noLanes}
                 </p>
               )
             ) : (
-              <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
+              <ul className={MACHINE_LIST}>
                 {shown.workspaces.map(({ workspace, lanes }) => (
                   <Fragment key={workspace.id}>
                     {renderWorkspace(
@@ -564,13 +573,13 @@ export function MachineTree({
         })}
         {tree.unassigned.length > 0 && (
           <li aria-label={t.noMachine} data-machine="" className="flex flex-col gap-1">
-            <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5">
+            <div className="group/machine flex min-w-0 items-center gap-1.5 pl-2.5 max-md:pl-0.5">
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground">{t.noMachine}</span>
               <RowButtons>
                 <AddWorkspaceButton name={t.noMachine} machine={null} onAdd={onAddWorkspace} />
               </RowButtons>
             </div>
-            <ul className="ml-2.5 flex flex-col gap-1 border-l pl-1">
+            <ul className={MACHINE_LIST}>
               {tree.unassigned.map((workspace) => (
                 <Fragment key={workspace.id}>{renderWorkspace(workspace, null, 0)}</Fragment>
               ))}
