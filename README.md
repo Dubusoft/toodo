@@ -151,15 +151,15 @@ To run it locally (Node and Bun):
 ```sh
 npm ci
 npx playwright install chromium                       # once
-npx vite build
 npm run test:e2e
 ```
 
-The tests start the server from the checkout (`bun server/src/main.ts`); rebuild the web
-app after frontend changes, since they serve the last build. Pass Playwright options after
-`--`, for example `npm run test:e2e -- e2e/timeline.spec.ts --headed`. `TOODO_SERVER_BIN`
-points the tests at a `toodo-server` binary instead and `TOODO_E2E_WEB_DIR` at another web
-build. After a failure, `npx playwright show-report` opens the report.
+The suite builds the web app into `dist-web/` itself (`npx vite build`) before the tests
+run, and the tests start the server from the checkout (`bun server/src/main.ts`). Pass
+Playwright options after `--`, for example `npm run test:e2e -- e2e/timeline.spec.ts
+--headed`. `TOODO_SERVER_BIN` points the tests at a `toodo-server` binary instead and
+`TOODO_E2E_WEB_DIR` at another web build, which skips the build and must already exist.
+After a failure, `npx playwright show-report` opens the report.
 
 ## Tech Stack
 
