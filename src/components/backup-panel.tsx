@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { fill, useI18n, useMessages } from "@/lib/i18n";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Heading } from "@astryxdesign/core/Heading";
 import { NumberInput } from "@astryxdesign/core/NumberInput";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button } from "@/components/button";
@@ -147,7 +148,7 @@ export function BackupPanel() {
       <BackupFailureAlert />
       <AutoBackupSettings />
       <div className="flex flex-col gap-1 border-t pt-3">
-        <h4 className="font-medium">{t.list}</h4>
+        <Heading level={4} accessibilityLevel={3} weight="semibold">{t.list}</Heading>
         {backups.error && (
           <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
             {backups.error.message}
