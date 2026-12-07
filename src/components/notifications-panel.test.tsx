@@ -84,14 +84,16 @@ describe("NotificationsPanel", () => {
     const [permission, publicKey] = vi.mocked(enablePush).mock.calls[0];
     await expect(permission).resolves.toBe("granted");
     expect(publicKey).toBe(off.publicKey);
-    const chat = await screen.findByRole("group", { name: "Chat" });
-    expect(within(chat).getByRole("checkbox", { name: /Important messages/ })).toBeChecked();
-    expect(within(chat).getByRole("checkbox", { name: /All chat messages/ })).toBeChecked();
+    const chat = await screen.findByRole("radiogroup", { name: "Chat" });
+    expect(within(chat).getByRole("radio", { name: /^All/ })).toBeChecked();
+    expect(within(chat).getByRole("radio", { name: /Important only/ })).not.toBeChecked();
+    expect(within(chat).getByRole("radio", { name: /Off/ })).not.toBeChecked();
+    fireEvent.click(screen.getByText("More options"));
     const tasks = screen.getByRole("group", { name: "Tasks" });
     expect(within(tasks).getByRole("checkbox", { name: /Task started/ })).not.toBeChecked();
     expect(within(tasks).getByRole("checkbox", { name: /Task awaiting completion/ })).toBeChecked();
     expect(within(tasks).getByRole("checkbox", { name: /Task finished/ })).not.toBeChecked();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(5);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
     expect(screen.getByRole("button", { name: "Disable notifications on this device" })).toBeInTheDocument();
   });
 
@@ -100,11 +102,24 @@ describe("NotificationsPanel", () => {
     vi.mocked(saveSettings).mockResolvedValue({ ...subscription, settings: { ...settings, completion: false } });
     renderPanel();
 
-    fireEvent.click(await screen.findByRole("checkbox", { name: /Task awaiting completion/ }));
+    fireEvent.click(await screen.findByText("More options"));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Task awaiting completion/ }));
 
     await waitFor(() => expect(saveSettings).toHaveBeenCalledOnce());
     expect(vi.mocked(saveSettings).mock.calls[0][0]).toEqual({ ...settings, completion: false });
     expect(screen.getByRole("checkbox", { name: /Task awaiting completion/ })).not.toBeChecked();
+  });
+
+  it("saves the chat choice as soon as it changes", async () => {
+    vi.mocked(getPushState).mockResolvedValue(on);
+    vi.mocked(saveSettings).mockResolvedValue({ ...subscription, settings: { ...settings, messages: false } });
+    renderPanel();
+
+    fireEvent.click(await screen.findByRole("radio", { name: /Important only/ }));
+
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledOnce());
+    expect(vi.mocked(saveSettings).mock.calls[0][0]).toEqual({ ...settings, messages: false, important: true });
+    expect(screen.getByRole("radio", { name: /Important only/ })).toBeChecked();
   });
 
   it("shows why the server refused to turn notifications on", async () => {

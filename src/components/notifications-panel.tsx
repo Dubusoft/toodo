@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { RadioList, RadioListItem } from "@astryxdesign/core/RadioList";
 import { Button } from "@/components/button";
 import { serverText } from "@/lib/server-text";
 import { formatFull, formatWhen } from "@/lib/timeline";
@@ -24,11 +25,23 @@ import { forgetToken, isSignedIn, subscribeToken } from "@/web/session";
 
 const pushKey = ["push"];
 
-/** The settings in the sections they show in, each one notification the server decides to send. */
-const settingSections = [
-  { section: "chat", keys: ["important", "messages"] },
-  { section: "tasks", keys: ["started", "completion", "finished"] },
-] as const satisfies readonly { section: string; keys: readonly (keyof PushSettings)[] }[];
+/** What the chat choices save: all chat messages include the important ones, so "all" turns both on. */
+const chatSettings = {
+  all: { messages: true, important: true },
+  important: { messages: false, important: true },
+  off: { messages: false, important: false },
+} as const satisfies Record<string, Pick<PushSettings, "messages" | "important">>;
+
+type ChatChoice = keyof typeof chatSettings;
+
+const chatChoices = Object.keys(chatSettings) as ChatChoice[];
+
+function chatChoiceOf({ messages, important }: PushSettings): ChatChoice {
+  return messages ? "all" : important ? "important" : "off";
+}
+
+/** The task settings, each one notification the server decides to send. */
+const taskKeys = ["started", "completion", "finished"] as const satisfies readonly (keyof PushSettings)[];
 
 /** Why notifications stopped reaching this device, and what to try. */
 function LastFailure({ failure }: { failure: PushFailure }) {
@@ -84,10 +97,26 @@ function PushControls({ state }: { state: PushState }) {
         <>
           <p className="font-medium">{t.enabled}</p>
           {subscription.lastFailure && <LastFailure failure={subscription.lastFailure} />}
-          {settingSections.map(({ section, keys }) => (
-            <fieldset key={section} className="flex flex-col gap-1">
-              <legend className="mb-1 font-medium">{t.sections[section]}</legend>
-              {keys.map((key) => (
+          <RadioList
+            label={t.sections.chat}
+            value={chatChoiceOf(settings)}
+            isDisabled={save.isPending}
+            onChange={(choice) => save.mutate({ ...settings, ...chatSettings[choice as ChatChoice] })}
+          >
+            {chatChoices.map((choice) => (
+              <RadioListItem
+                key={choice}
+                value={choice}
+                label={t.chatChoices[choice].label}
+                description={t.chatChoices[choice].description}
+              />
+            ))}
+          </RadioList>
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">{t.more}</summary>
+            <fieldset className="flex flex-col gap-1 pt-2">
+              <legend className="mb-1 font-medium">{t.sections.tasks}</legend>
+              {taskKeys.map((key) => (
                 <CheckboxInput
                   key={key}
                   label={t.options[key].label}
@@ -98,7 +127,7 @@ function PushControls({ state }: { state: PushState }) {
                 />
               ))}
             </fieldset>
-          ))}
+          </details>
           <div className="flex flex-wrap gap-1">
             <Button
               changesData
