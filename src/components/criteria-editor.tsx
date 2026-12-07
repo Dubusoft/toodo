@@ -148,6 +148,7 @@ export function CriteriaEditor({
           type="button"
           size="sm"
           variant="ghost"
+          className="max-md:min-h-11"
           label={m.details.criteria.add}
           icon={<Plus />}
           aria-label={taskId === undefined ? undefined : m.details.criteria.addTo(taskId)}
@@ -157,7 +158,7 @@ export function CriteriaEditor({
           type="button"
           size="sm"
           variant="ghost"
-          className="text-muted-foreground"
+          className="text-muted-foreground max-md:min-h-11"
           label={m.details.criteria.addAutoCheck}
           aria-label={taskId === undefined ? undefined : m.details.criteria.addAutoCheckTo(taskId)}
           onClick={() => add("url")}
