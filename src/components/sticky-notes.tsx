@@ -31,6 +31,13 @@ import { cn } from "@/lib/utils";
 /** The most characters the server keeps in a note, after trimming. */
 const bodyLimit = 4000;
 
+// These system reasons mirror the server's REMOVED_BY_OWNER and replacedBy strings.
+function closeNoteText(closeNote: string, t: ReturnType<typeof useMessages>["sticky"]): string {
+  if (closeNote === "removed by owner") return t.removedByOwner;
+  const replaced = /^replaced by sticky note #(\d+)$/.exec(closeNote);
+  return replaced ? t.replacedBy(Number(replaced[1])) : closeNote;
+}
+
 /** How often an open edit holds its posted note again, within the server's two-minute hold. */
 const editHoldRefreshMs = 60_000;
 
@@ -99,7 +106,7 @@ export function StickyNotes({
             aria-hidden
             className={cn(
               "pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full px-1 text-xs font-semibold",
-              overdue > 0 ? "bg-destructive text-white" : "bg-primary text-primary-foreground",
+              overdue > 0 ? "bg-destructive text-white dark:bg-red-700" : "bg-primary text-primary-foreground",
             )}
           >
             {openNotes.length > 99 ? "99+" : openNotes.length}
@@ -144,7 +151,7 @@ function Board({
         }
       }}
       className={cn(
-        "fixed z-50 flex flex-col overflow-hidden bg-background shadow-xl print:hidden",
+        "fixed z-50 flex flex-col overflow-hidden bg-background shadow-xl print:hidden break-words-keep",
         "inset-0 md:inset-auto md:bottom-20 md:right-4 md:z-40 md:h-[min(40rem,calc(100dvh-7rem))] md:w-[26rem] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
       )}
     >
@@ -159,7 +166,7 @@ function Board({
         <NoteForm label={t.post} workspaces={workspaces} />
         {notes.isError && (
           <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
-            <p>{t.loadFailed(errorMessage(notes.error, m))}</p>
+            <p className="text-xs text-destructive">{t.loadFailed(errorMessage(notes.error, m))}</p>
             <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void notes.refetch()} />
           </div>
         )}
@@ -585,7 +592,7 @@ function PastNotes({
           {notes.map((note) => (
             <li key={note.id} aria-label={t.item(note.id)} className="flex flex-col gap-1.5 px-2.5 py-2">
               <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
-              {note.closeNote && <p className="text-xs text-muted-foreground">{note.closeNote}</p>}
+              {note.closeNote && <p className="text-xs text-muted-foreground">{closeNoteText(note.closeNote, t)}</p>}
               {note.taskIds.length > 0 && (
                 <div className="flex flex-wrap gap-1">
                   {note.taskIds.map((id) => (
@@ -605,7 +612,7 @@ function PastNotes({
       )}
       {isFetchNextPageError && (
         <div role="alert" className="flex flex-wrap items-center justify-center gap-2 text-xs text-destructive">
-          <p>{t.loadFailed(errorMessage(closed.error, m))}</p>
+          <p className="text-xs text-destructive">{t.loadFailed(errorMessage(closed.error, m))}</p>
           <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void fetchNextPage()} />
         </div>
       )}

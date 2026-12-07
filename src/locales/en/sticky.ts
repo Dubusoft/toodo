@@ -44,6 +44,8 @@ export const sticky = {
   discardNewLabel: "Discard this note?",
   discardNewQuestion: "Discard the note you wrote?",
   past: "Past notes",
+  removedByOwner: "Removed by the owner.",
+  replacedBy: (id: number) => `Replaced by sticky note #${id}.`,
   pastEmpty: "No past notes.",
   loadingEarlier: "Loading earlier notes...",
   task: (id: number) => `#${id}`,

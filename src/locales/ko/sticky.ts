@@ -45,6 +45,8 @@ export const sticky: Partial<Messages["sticky"]> = {
   discardNewLabel: "이 메모를 버릴까요?",
   discardNewQuestion: "작성한 메모를 버릴까요?",
   past: "지난 메모",
+  removedByOwner: "주인이 삭제한 메모입니다.",
+  replacedBy: (id) => `메모 #${id}로 바뀌었습니다.`,
   pastEmpty: "지난 메모가 없습니다.",
   loadingEarlier: "이전 메모를 불러오는 중...",
 };
