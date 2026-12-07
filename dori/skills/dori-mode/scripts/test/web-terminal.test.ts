@@ -9,6 +9,7 @@ import {
 import { laneOps } from "../src/lane-ops.ts";
 import { Registry, type Lane } from "../src/registry.ts";
 import { HC_INITIAL_CREDIT, HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
+import { watchRunnerScreen } from "../src/runner-screen-watch.ts";
 import { WebTerminals } from "../src/web-terminal.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
@@ -385,13 +386,103 @@ test("posts the first output after an idle period at once and holds the next unt
 
 test("watches a remote autopilot lane through the bound hc machine", async () => {
   const lane = { ...manual, runner: "remote", webManual: undefined };
-  const unbound = await setup({ lane, mode: "observe-only" });
-  expect(await unbound.terminals.handle(watch)).toMatchObject({ ok: false, code: "unavailable" });
   const bound = await setup({ lane, mode: "observe-only", binding: "mini" });
   const paint = bound.next((event) => text(event) === "replacement");
   expect(await bound.terminals.handle(watch)).toEqual({ ok: true });
   await paint;
   expect(bound.machines).toEqual(["mini"]);
+});
+
+const screenSetup = async (lane: Lane = { ...manual, runner: "remote", webManual: undefined, task: undefined }) => {
+  const f = await setup({ lane, mode: "observe-only" });
+  const screen = { text: "one\ntwo", styled: "\x1b[31mone\ntwo" as string | undefined, fail: false, polls: 0, lines: [] as number[] };
+  const polled = new Set<() => void>();
+  f.ops.styledScreen = async (_ref, lines) => {
+    screen.polls++;
+    screen.lines.push(lines);
+    for (const fn of polled) fn();
+    if (screen.fail) throw new Error("runner unreachable");
+    return { text: screen.text, ...(screen.styled === undefined ? {} : { styled: screen.styled }) };
+  };
+  const listeners = new Set<(event: LaneTerminalOutput) => void>();
+  const terminals = new WebTerminals({
+    registry: f.registry, ops: f.ops, now: Date.now, hcMachine: () => undefined, laneEnded: async () => false,
+    connect: async () => { throw new Error("hc must not be used"); }, screenPollMs: 5,
+    post: (event) => { for (const listener of listeners) listener(event); },
+  });
+  active.push(terminals);
+  const next = (predicate: (event: LaneTerminalOutput) => boolean): Promise<LaneTerminalOutput> => new Promise((resolve, reject) => {
+    const listener = (event: LaneTerminalOutput) => {
+      if (!predicate(event)) return;
+      clearTimeout(timer);
+      listeners.delete(listener);
+      resolve(event);
+    };
+    const timer = setTimeout(() => { listeners.delete(listener); reject(new Error("Expected terminal output was not posted")); }, 1500);
+    listeners.add(listener);
+  });
+  const polls = (count: number): Promise<void> => new Promise((resolve, reject) => {
+    const until = screen.polls + count;
+    const fn = () => {
+      if (screen.polls < until) return;
+      clearTimeout(timer);
+      polled.delete(fn);
+      queueMicrotask(resolve);
+    };
+    const timer = setTimeout(() => { polled.delete(fn); reject(new Error("The runner screen was not polled")); }, 1500);
+    polled.add(fn);
+  });
+  return { terminals, ops: f.ops, screen, next, polls };
+};
+
+test("watches a remote lane without an hc machine through its runner's styled screen", async () => {
+  const f = await screenSetup();
+  const events: LaneTerminalOutput[] = [];
+  const painted = f.next((event) => { events.push(event); return event.type === "data"; });
+  expect(await f.terminals.handle({ ...watch, cols: 2 })).toEqual({ ok: true });
+  await painted;
+  expect(events.map((event) => event.type === "data" ? text(event) : event)).toEqual([
+    { type: "size", lease: watch.lease, cols: 3, rows: 24 },
+    "\x1b[H\x1b[2J\x1b[31mone\x1b[0m\r\ntwo\x1b[0m",
+  ]);
+  expect(f.screen.lines[0]).toBe(24);
+});
+
+test("repaints a runner-polled watch only when the screen changes", async () => {
+  const f = await screenSetup();
+  const observer = await watchRunnerScreen(f.ops, manual, { cols: 80, rows: 24 }, 5);
+  const painted: string[] = [];
+  observer.onData((bytes) => painted.push(new TextDecoder().decode(bytes)));
+  try {
+    // Each poll starts only after the previous screen was shown, so two unchanged screens were compared here.
+    await f.polls(3);
+    expect(painted).toEqual(["\x1b[H\x1b[2J\x1b[31mone\x1b[0m\r\ntwo\x1b[0m"]);
+    f.screen.text = "three";
+    f.screen.styled = undefined;
+    await f.polls(2);
+    expect(painted.slice(1)).toEqual(["\x1b[H\x1b[2Jthree\x1b[0m"]);
+  } finally {
+    observer.detach();
+  }
+});
+
+test("a failed runner screen poll ends the watch as lost", async () => {
+  const f = await screenSetup();
+  const painted = f.next((event) => event.type === "data");
+  expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+  await painted;
+  const end = f.next((event) => event.type === "end");
+  f.screen.fail = true;
+  expect(await end).toEqual({ type: "end", lease: watch.lease, reason: "lost" });
+});
+
+test("refuses a runner-polled watch whose first screen read fails, and any writer on such a runner", async () => {
+  const f = await screenSetup({ ...manual, runner: "remote" });
+  f.screen.fail = true;
+  expect(await f.terminals.handle(watch)).toMatchObject({ ok: false, code: "unavailable" });
+  f.screen.fail = false;
+  expect(await f.terminals.handle(attach)).toMatchObject({ ok: false, code: "unavailable" });
+  expect(await f.terminals.handle({ op: "check", laneKey: manual.key })).toMatchObject({ ok: false, code: "unavailable" });
 });
 
 test.each(["wrong-label", "changed-label"])("refuses an observer when hc does not confirm the lane label (%s)", async (mode) => {
