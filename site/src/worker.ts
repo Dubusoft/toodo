@@ -31,10 +31,12 @@ type Env = OAuthConfig & {
  * With `native=1`, the desktop app's sign-in in the system browser, the machine opens in the app instead: the answer
  * is its deep link `toodo://open#host=<hostId>&grant=<grant>`, the relay link's hash under the app's scheme. A browser
  * not signed in carries the request through the sign-in as the account page's `next`, so the sign-in comes back here
- * and ends at the same deep link. When the account has no such machine online, the app is still where the sign-in
- * ends: `toodo://open#error=machine` brings it back to say so, with `&server=offline` when no `host` was named and the
- * account has a server that is not online, so the app offers to install one only to an account without a server. The web keeps its account
- * page fallbacks.
+ * and ends at the same deep link. A `host` the account does not hold, one the app kept from before a logout or a
+ * re-link, or another account's, opens the account's primary machine as a request without `host` does: the app only
+ * asks for its account's machine, and the grant is still for a host of the signed-in account. When the account has no
+ * machine online, the app is still where the sign-in ends: `toodo://open#error=machine` brings it back to say so, with
+ * `&server=offline` when the account has a server that is not online, so the app offers to install one only to an
+ * account without a server. The web keeps its account page fallbacks.
  *
  * With `native=1&prompt=select_account`, which the apps' own sign-in sends, a browser that is still signed in gets
  * no grant: it goes to the account page's chooser (`choose=1`) with the same `next`, which continues as this account or
@@ -57,9 +59,10 @@ async function openHost(store: Store, handles: Handles, request: Request, env: E
   if (choose !== null) {
     return seeOther(`${env.SERVICE_ORIGIN}/account/?mode=signin&choose=1&next=${encodeURIComponent(choose)}`, await renew(store, request));
   }
-  const opened = host === null ? await handles.home(user.id, native) : await grantLink(store, user.id, host, native);
+  const named = host === null ? null : await grantLink(store, user.id, host, native);
+  const opened = named ?? (host === null || native ? await handles.home(user.id, native) : null);
   const missing = async () => native
-    ? host === null && await handles.hasServer(user.id) ? nativeServerOffline : nativeNoMachine
+    ? await handles.hasServer(user.id) ? nativeServerOffline : nativeNoMachine
     : host === null ? `${env.SERVICE_ORIGIN}/account/` : `${env.SERVICE_ORIGIN}/account/?error=machine`;
   const link = opened ?? await missing();
   return seeOther(link, await renew(store, request));

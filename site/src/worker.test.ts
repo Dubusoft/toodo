@@ -798,9 +798,8 @@ test("a native open lands in the desktop app through its deep link, after a sign
   const grant = new URLSearchParams(location.slice(location.indexOf("#") + 1)).get("grant");
   expect((await f.post("/relay/grant", { grant }, auth)).status).toBe(200);
   expect(await open("?native=1", cookie)).toMatch(nativeLink(hostA));
-  // With no such machine online the app is still where the sign-in ends, told why it opened nothing.
-  expect(await open(`?host=${hostB}&native=1`, cookie)).toBe("toodo://open#error=machine");
   expect(await open(`?host=${hostB}`, cookie)).toBe(`${origin}/account/?error=machine`);
+  // With no machine online the app is still where the sign-in ends, told why it opened nothing.
   expect(await open("?native=1", await f.signUp("newcomer"))).toBe("toodo://open#error=machine");
   expect(await open(`?host=${hostA}`, cookie)).toMatch(appLink(hostA));
   // An account whose server is linked but not online is told so, and is not offered to install another.
@@ -845,8 +844,34 @@ test("a native open that asks to choose the account sends a signed-in browser to
   // Without the prompt a signed-in browser still goes straight to the app.
   expect(await open(`?host=${hostA}&native=1`, cookie)).toMatch(nativeLink(hostA));
   expect(await open("?native=1", cookie)).toMatch(nativeLink(hostA));
-  // An invalid host is handled as before.
-  expect(await open("?host=x&native=1&prompt=select_account", cookie)).toBe("toodo://open#error=machine");
+  // An invalid host goes on as without the prompt, which opens the account's server.
+  expect(await open("?host=x&native=1&prompt=select_account", cookie)).toMatch(nativeLink(hostA));
+});
+
+test("a native open naming a host the account does not hold opens the account's own server instead", async () => {
+  using f = fixture();
+  const owner = await machine(f);
+  await f.post("/remote/enable", {}, owner.auth);
+  await f.post("/relay/host", { hostId: hostA }, owner.auth);
+  const stranger = await authorize(f, await f.signUp("stranger"));
+  await f.post("/relay/host", { hostId: hostB }, stranger);
+  const stale = "cccccccccccccccccccccccccc";
+  const open = async (query: string, headers: Record<string, string>) =>
+    (await f.request(`/account/open${query}`, { headers })).headers.get("Location") ?? "";
+
+  // Another account's host, or one the account no longer has, opens the account's primary; the grant is for it alone.
+  const foreign = await open(`?host=${hostB}&native=1`, owner.cookie);
+  expect(foreign).toMatch(nativeLink(hostA));
+  const grant = new URLSearchParams(foreign.slice(foreign.indexOf("#") + 1)).get("grant");
+  expect((await f.post("/relay/grant", { grant }, stranger)).status).toBe(403);
+  expect((await f.post("/relay/grant", { grant }, owner.auth)).status).toBe(200);
+  expect(await open(`?host=${stale}&native=1`, owner.cookie)).toMatch(nativeLink(hostA));
+  // The web keeps its account page.
+  expect(await open(`?host=${hostB}`, owner.cookie)).toBe(`${origin}/account/?error=machine`);
+  // A server linked but not online is said to be offline, and an account without one has no machine.
+  await f.post("/remote/disable", undefined, owner.auth);
+  expect(await open(`?host=${hostB}&native=1`, owner.cookie)).toBe("toodo://open#error=machine&server=offline");
+  expect(await open(`?host=${hostB}&native=1`, await f.signUp("newcomer"))).toBe("toodo://open#error=machine");
 });
 
 test("a sign-in goes on only to a native open link on the service origin, and ignores any other next", async () => {

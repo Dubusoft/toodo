@@ -8,8 +8,8 @@ import { ACCOUNT_LOGOUT_PATH, ACCOUNT_OPEN_PATH, DEFAULT_REMOTE_SERVICE } from "
 import { en, type Messages } from "@/locales/en";
 import { platform } from "@/platform";
 import type { PlatformKind } from "@/platform/types";
-import { activeServer, relayHost } from "@/web/server";
-import { apiRequest, failureMessage } from "@/web/session";
+import { activeServer, forgetRelayHost, relayHost } from "@/web/server";
+import { apiRequest, failureMessage, forgetToken } from "@/web/session";
 
 export interface Device {
   id: number;
@@ -222,7 +222,9 @@ export async function revokeDevice(id: number): Promise<Device> {
 
 /**
  * Signs this browser out of this device: ends the toodo.dev account session where the app has one, then revokes this
- * browser's device. The caller then forgets the token.
+ * browser's device. The caller then forgets the token. A native shell that reaches its host through the relay forgets
+ * the token and that host itself and reloads to its first screen, whose sign-in names no host: the host it kept would
+ * be named by the next sign-in, which may be another account's or come after the server re-linked under another id.
  */
 export async function signOutThisDevice(): Promise<void> {
   // Every network step is best effort, so this browser always forgets its token and returns to the sign-in screen;
@@ -244,6 +246,11 @@ export async function signOutThisDevice(): Promise<void> {
     if (current) await revokeDevice(current.id);
   } catch (error) {
     console.warn("toodo: revoking this browser's device failed", error);
+  }
+  if (relayHost !== null && accountSignInInBrowser()) {
+    forgetToken();
+    forgetRelayHost();
+    location.reload();
   }
 }
 
