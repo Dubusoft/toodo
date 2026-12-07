@@ -368,6 +368,59 @@ test("omo's config migration and its backups alone leave a worktree clean and re
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test("worktree-add names the repo's omo memory in every new worktree, excluded from git, unless the repo tracks its own config", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lane-git-memory-"));
+  try {
+    /** A repo with origin `origin` (none when undefined) and `files` committed on main. */
+    const repo = async (name: string, origin: string | undefined, files: Record<string, string>) => {
+      const path = join(dir, name);
+      await realGit("init", "-q", "-b", "main", path);
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(join(path, file, ".."), { recursive: true });
+        writeFileSync(join(path, file), text);
+      }
+      await realGit("-C", path, "add", "-A");
+      await realGit("-C", path, "commit", "-q", "-m", "init");
+      if (origin) await realGit("-C", path, "remote", "add", "origin", origin);
+      return path;
+    };
+    const add = (root: string, name: string) => laneGit(realRun, { key: name, op: "worktree-add", root, path: join(dir, name), ref: "main" });
+    const config = (wt: string) => readFileSync(join(wt, ".omo/omo.jsonc"), "utf8");
+
+    const plain = await repo("plain", "git@github.com:Acme/Web-App.git", { a: "a" });
+    const named = [await add(plain, "plain-k1"), await add(plain, "plain-k2")];
+    for (const [i, r] of named.entries()) {
+      const wt = join(dir, `plain-k${i + 1}`);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(`OMO_MEMORY_NAME acme-web-app ${wt}`);
+      expect(Bun.JSONC.parse(config(wt))).toEqual({ memory: { agent: "acme-web-app" } });
+      expect(await realGit("-C", wt, "status", "--porcelain", "--untracked-files=all")).toBe("");
+    }
+    const exclude = readFileSync(join(plain, ".git/info/exclude"), "utf8");
+    expect(exclude.split("\n").filter((l) => l.startsWith("/.omo/"))).toEqual(["/.omo/omo.jsonc", "/.omo/omo.jsonc.bak.*"]);
+    // omo migrates the config and backs it up at its first start: still clean, still removable.
+    const migrated = join(dir, "plain-k1");
+    writeFileSync(join(migrated, ".omo/omo.jsonc.bak.2026-12-08T00-00-00-000Z"), config(migrated));
+    writeFileSync(join(migrated, ".omo/omo.jsonc"), '{"memory":{"agent":"acme-web-app"},"_migrations":["m1"]}\n');
+    expect((await worktreeState(realRun, { path: migrated }, existsSync)).dirty).toBe(false);
+    expect((await laneGit(realRun, { key: "k", op: "worktree-remove", root: plain, path: migrated }, dir)).code).toBe(0);
+    expect(existsSync(migrated)).toBe(false);
+
+    const ownConfig = '{ "memory": { "agent": "web" } }\n';
+    const tracking = await repo("tracking", "https://github.com/acme/web.git", { ".omo/omo.jsonc": ownConfig });
+    const kept = await add(tracking, "tracking-k");
+    expect(kept.code).toBe(0);
+    expect(kept.out).not.toContain("OMO_MEMORY_NAME");
+    expect(config(join(dir, "tracking-k"))).toBe(ownConfig);
+    expect(readFileSync(join(tracking, ".git/info/exclude"), "utf8")).not.toContain(".omo");
+
+    const local = await repo("local", undefined, { a: "a" });
+    const bare = await add(local, "local-k");
+    expect(bare.code).toBe(0);
+    expect(existsSync(join(dir, "local-k", ".omo"))).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 test("a branch delete refuses when the worktree list cannot be read, without running the delete", async () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   const { run, calls } = recording((argv) => argv.includes("worktree") ? { code: 128, out: "", err: "fatal: permission denied" } : ok());
