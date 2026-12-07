@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { Heading } from "@astryxdesign/core/Heading";
 import { fill, useMessages } from "@/lib/i18n";
 import { Button } from "@/components/button";
 import type { TaskId, WorkspaceId } from "@/lib/bindings";
@@ -111,7 +112,7 @@ export function ArchivePanel() {
 function ArchiveList({ label, empty, children }: { label: string; empty: string; children: ReactNode[] }) {
   return (
     <div className="flex flex-col gap-1">
-      <h4 className="font-medium">{label}</h4>
+      <Heading level={4} weight="semibold">{label}</Heading>
       <ul aria-label={label} className="flex flex-col divide-y">
         {children.length === 0 && <li className="text-muted-foreground">{empty}</li>}
         {children}
