@@ -111,7 +111,7 @@ describe("ServerAccess", () => {
     expect(await screen.findByText(/Finish signing in to your toodo.dev account in your browser/)).toBeInTheDocument();
     expect(screen.getByText("Sign in with your toodo.dev account to open your tasks.")).toBeInTheDocument();
     expect(shell.openUrl).toHaveBeenCalledOnce();
-    expect(shell.openUrl).toHaveBeenCalledWith(`https://toodo.dev/api/v1/account/open?host=${host}&native=1`);
+    expect(shell.openUrl).toHaveBeenCalledWith(`https://toodo.dev/api/v1/account/open?host=${host}&native=1&prompt=select_account`);
     expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
   });
 

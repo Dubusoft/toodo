@@ -145,12 +145,17 @@ export async function accountHost(): Promise<string | null> {
 /**
  * The toodo.dev link that opens host `hostId` (without one, the account's primary machine) for the account signed in
  * there, with a grant that signs this browser in. With `native`, toodo.dev hands the grant back through the
- * `toodo://open#host=<hostId>&grant=<grant>` deep link instead of opening the app it serves.
+ * `toodo://open#host=<hostId>&grant=<grant>` deep link instead of opening the app it serves. With `selectAccount`,
+ * toodo.dev lets the person choose the account before signing in.
  */
-export function accountSignInUrl(hostId: string | null, { native = false }: { native?: boolean } = {}): string {
+export function accountSignInUrl(
+  hostId: string | null,
+  { native = false, selectAccount = false }: { native?: boolean; selectAccount?: boolean } = {},
+): string {
   const query = new URLSearchParams();
   if (hostId !== null) query.set("host", hostId);
   if (native) query.set("native", "1");
+  if (selectAccount) query.set("prompt", "select_account");
   const search = query.toString();
   return `${DEFAULT_REMOTE_SERVICE}${ACCOUNT_OPEN_PATH}${search === "" ? "" : `?${search}`}`;
 }
@@ -164,9 +169,12 @@ export function accountSignInInBrowser(): boolean {
   return platform.kind !== "web";
 }
 
-/** Opens the toodo.dev sign-in for host `hostId` (without one, the account's primary machine) in the system browser. */
+/**
+ * Opens the toodo.dev sign-in for host `hostId` (without one, the account's primary machine) in the system browser,
+ * asking toodo.dev to let the person choose an account.
+ */
 export function openAccountSignIn(hostId: string | null): Promise<void> {
-  return platform.openUrl(accountSignInUrl(hostId, { native: true }));
+  return platform.openUrl(accountSignInUrl(hostId, { native: true, selectAccount: true }));
 }
 
 /** Signs this browser out of its toodo.dev account, so that toodo.dev no longer opens a host for it with a new grant. */
@@ -221,7 +229,8 @@ export async function signOutThisDevice(): Promise<void> {
   // a step that fails is logged. The web app built for the relay signs in through the toodo.dev account, which would
   // sign it straight back in, so that session ends first. A native shell's page is not at an origin the toodo.dev
   // Worker answers with CORS, so that request can only fail there; and its account session lives in the system
-  // browser that sign-in opened, not in its WebView, so it cannot sign the app back in anyway.
+  // browser that sign-in opened, not in its WebView; the app's next sign-in asks toodo.dev to let the person choose
+  // the account (`prompt=select_account`).
   if (relayHost !== null && !accountSignInInBrowser()) {
     try {
       await signOutOfAccount();
