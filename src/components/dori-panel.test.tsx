@@ -82,8 +82,8 @@ describe("DoriPanel", () => {
 
     const section = screen.getByRole("region", { name: "Dori" });
     const headings = within(section).getAllByRole("heading", { level: 4 }).map((heading) => heading.textContent);
-    expect(headings.slice(0, 4)).toEqual(["Status", "Scheduled jobs", "Machines", "Secrets"]);
-    expect(within(section).getByRole("region", { name: "Machines" })).toBeInTheDocument();
+    expect(headings.slice(0, 4)).toEqual(["Status", "Scheduled jobs", "Work computers", "Secrets"]);
+    expect(within(section).getByRole("region", { name: "Work computers" })).toBeInTheDocument();
     expect(within(section).getByRole("region", { name: "Secrets" })).toBeInTheDocument();
 
     const summary = within(section).getByText("Details");

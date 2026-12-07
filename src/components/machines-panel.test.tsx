@@ -73,41 +73,44 @@ function renderPanel() {
 }
 
 describe("MachinesPanel", () => {
-  it("lists the server host with its tools and each runner, and updates hc on the host only after the confirm step", async () => {
+  it("lists the server host with a missing tool in the open and its versions in its details, and updates a tool only after the confirm step", async () => {
     const posted = serve([host, mini]);
     renderPanel();
 
-    const server = await screen.findByRole("listitem", { name: "Machine This server" });
-    expect(within(server).getByText("hc 0.1.22")).toBeInTheDocument();
-    expect(within(server).getByText("omo not installed")).toBeInTheDocument();
-    expect(within(server).getByText("linux · runner 137aa4c")).toBeInTheDocument();
-    expect(within(server).queryByText("Provider accounts in omo")).not.toBeInTheDocument();
-    const runner = screen.getByRole("listitem", { name: "Machine mac-mini" });
+    const server = await screen.findByRole("listitem", { name: "Work computer This server" });
+    expect(within(server).getByText("AI agent tool not installed")).toBeInTheDocument();
+    expect(within(server).getByRole("button", { name: "Install AI agent tool" })).toBeInTheDocument();
+    expect(within(server).getByText("linux")).toBeInTheDocument();
+    const details = within(server).getByText("Technical details").closest("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(within(details).getByText("Dori's work tool 0.1.22")).toBeInTheDocument();
+    expect(within(details).getByText("runner 137aa4c")).toBeInTheDocument();
+    const runner = screen.getByRole("listitem", { name: "Work computer mac-mini" });
     expect(within(runner).getByText(/the runner does not report tool versions yet/)).toBeInTheDocument();
     // A runner's settings are under Settings > Dori's Details, not on its card.
     expect(within(runner).queryByText("This runner's settings are changed on that machine, with dori runner setup.")).not.toBeInTheDocument();
-    expect(within(runner).queryByRole("button", { name: "Update hc" })).not.toBeInTheDocument();
+    expect(within(runner).queryByRole("button", { name: "Update Dori's work tool" })).not.toBeInTheDocument();
 
-    fireEvent.click(within(server).getByRole("button", { name: "Update hc" }));
+    fireEvent.click(within(details).getByRole("button", { name: "Update Dori's work tool" }));
     expect(posted).toEqual([]);
-    const confirm = within(server).getByRole("alertdialog", { name: "Update hc" });
+    const confirm = within(server).getByRole("alertdialog", { name: "Update Dori's work tool" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Run" }));
     await vi.waitFor(() => expect(posted).toEqual([{ op: "install", machine: "local", tool: "hc" }]));
   });
 
-  it("updates hc on a runner that runs tool jobs, and says why an outdated runner cannot", async () => {
+  it("updates a tool on a runner that runs tool jobs, and says why an outdated runner cannot", async () => {
     const studio: MachineRow = { ...mini, label: "studio", tools: { hc: "0.1.20", omo: "5.1.80" }, toolsError: null, jobsUnavailable: "runner-outdated" };
     const posted = serve([host, { ...mini, tools: { hc: "0.1.22", omo: "5.1.84" }, toolsError: null }, studio]);
     renderPanel();
 
-    const outdated = await screen.findByRole("listitem", { name: "Machine studio" });
+    const outdated = await screen.findByRole("listitem", { name: "Work computer studio" });
     expect(within(outdated).getByText(/needs a newer runner/)).toBeInTheDocument();
-    expect(within(outdated).queryByRole("button", { name: "Update hc" })).not.toBeInTheDocument();
-    const runner = screen.getByRole("listitem", { name: "Machine mac-mini" });
-    expect(within(runner).getByText(/providers omo signs in here are unknown/)).toBeInTheDocument();
-    fireEvent.click(within(runner).getByRole("button", { name: "Update hc" }));
-    const confirm = within(runner).getByRole("alertdialog", { name: "Update hc" });
-    expect(within(confirm).getByText(/Update hc on mac-mini to its newest release/)).toBeInTheDocument();
+    expect(within(outdated).queryByRole("button", { name: "Update Dori's work tool" })).not.toBeInTheDocument();
+    const runner = screen.getByRole("listitem", { name: "Work computer mac-mini" });
+    expect(within(runner).getByText(/Cannot tell which AI accounts are signed in/)).toBeInTheDocument();
+    fireEvent.click(within(runner).getByRole("button", { name: "Update Dori's work tool" }));
+    const confirm = within(runner).getByRole("alertdialog", { name: "Update Dori's work tool" });
+    expect(within(confirm).getByText(/Update Dori's work tool on mac-mini to its newest release/)).toBeInTheDocument();
     fireEvent.click(within(confirm).getByRole("button", { name: "Run" }));
     await vi.waitFor(() => expect(posted).toEqual([{ op: "install", machine: "mac-mini", tool: "hc" }]));
   });
@@ -121,7 +124,7 @@ describe("MachinesPanel", () => {
 
     const row = await screen.findByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
     expect(within(row).getByText("Sign in again")).toBeInTheDocument();
-    expect(within(row).getByRole("alert")).toHaveTextContent("omo cannot use default: its sign-in expired");
+    expect(within(row).getByRole("alert")).toHaveTextContent("Agents cannot use default: its sign-in expired");
     expect(within(row).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
   });
 
@@ -130,6 +133,7 @@ describe("MachinesPanel", () => {
     renderPanel();
 
     const signedIn = await screen.findByRole("list", { name: "AI provider sign-ins on This server" });
+    expect(screen.getByText("All AI providers (5)").closest("details")).not.toHaveAttribute("open");
     const claudeRow = within(signedIn).getByRole("listitem", { name: "Anthropic Subscription (Claude Pro/Max) (Sign-in)" });
     expect(within(claudeRow).getByText("Signed in (2 accounts)")).toBeInTheDocument();
     expect(within(claudeRow).getByRole("button", { name: "Sign in to Anthropic Subscription (Claude Pro/Max) again" })).toBeInTheDocument();
@@ -197,20 +201,21 @@ describe("MachinesPanel", () => {
     ]));
   });
 
-  it("shows git's and gh's versions and whether gh is signed in to GitHub, with gh auth login where it is not", async () => {
+  it("keeps git's and gh's versions and gh's GitHub sign-in in the details, with gh auth login in the open where it is not signed in", async () => {
     serve([host, mini, runner("studio", "darwin", { git: "2.39.5", gh: "2.63.0", ghAuth: false })]);
     renderPanel();
 
-    const server = await screen.findByRole("listitem", { name: "Machine This server" });
-    expect(within(server).getByText("git 2.47.1")).toBeInTheDocument();
-    expect(within(server).getByText("gh 2.63.0")).toBeInTheDocument();
-    expect(within(server).getByText("Signed in to GitHub")).toBeInTheDocument();
+    const server = await screen.findByRole("listitem", { name: "Work computer This server" });
+    const details = within(server).getByText("Technical details").closest("details")!;
+    expect(within(details).getByText("git 2.47.1")).toBeInTheDocument();
+    expect(within(details).getByText("GitHub tool 2.63.0")).toBeInTheDocument();
+    expect(within(details).getByText("Signed in to GitHub")).toBeInTheDocument();
     expect(within(server).queryByText("gh auth login")).not.toBeInTheDocument();
-    const signedOut = screen.getByRole("listitem", { name: "Machine studio" });
+    const signedOut = screen.getByRole("listitem", { name: "Work computer studio" });
     expect(within(signedOut).getByText("Not signed in to GitHub")).toBeInTheDocument();
     expect(within(signedOut).getByText("gh auth login").closest("p")).toHaveTextContent("studio");
     // A runner that does not report git and gh shows nothing for them.
-    const outdated = screen.getByRole("listitem", { name: "Machine mac-mini" });
+    const outdated = screen.getByRole("listitem", { name: "Work computer mac-mini" });
     expect(within(outdated).queryByText(/^(git|gh) /)).not.toBeInTheDocument();
     expect(within(outdated).queryByText(/GitHub/)).not.toBeInTheDocument();
   });
@@ -220,18 +225,40 @@ describe("MachinesPanel", () => {
     serve([runner("air", "darwin", { git: "2.39.5", gh: null, ghAuth: null }), runner("box", "linux", none), runner("pc", "windows", none)]);
     renderPanel();
 
-    const air = await screen.findByRole("listitem", { name: "Machine air" });
-    expect(within(air).getByText("gh not installed")).toBeInTheDocument();
+    const air = await screen.findByRole("listitem", { name: "Work computer air" });
+    expect(within(air).getByText("GitHub tool not installed")).toBeInTheDocument();
     expect(within(air).getByText("brew install gh").closest("p")).toHaveTextContent("air");
     expect(within(air).queryByText(/signed in to GitHub/i)).not.toBeInTheDocument();
     expect(within(air).queryByText("xcode-select --install")).not.toBeInTheDocument();
-    const box = screen.getByRole("listitem", { name: "Machine box" });
+    const box = screen.getByRole("listitem", { name: "Work computer box" });
     expect(within(box).getByText("git not installed")).toBeInTheDocument();
     expect(within(box).getByText("sudo apt install git")).toBeInTheDocument();
     expect(within(box).getByRole("link", { name: "the Linux install guide" }))
       .toHaveAttribute("href", "https://github.com/cli/cli/blob/trunk/docs/install_linux.md");
-    const pc = screen.getByRole("listitem", { name: "Machine pc" });
+    const pc = screen.getByRole("listitem", { name: "Work computer pc" });
     expect(within(pc).getByRole("link", { name: "git-scm.com/downloads" })).toHaveAttribute("href", "https://git-scm.com/downloads");
     expect(within(pc).getByRole("link", { name: "cli.github.com" })).toHaveAttribute("href", "https://cli.github.com");
+  });
+
+  it("names no internal tool outside the technical details of a healthy computer", async () => {
+    const signedIn = accounts.filter((a) => a.configured);
+    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts: signedIn }]);
+    renderPanel();
+
+    const server = await screen.findByRole("listitem", { name: "Work computer This server" });
+    const outside = server.cloneNode(true) as HTMLElement;
+    within(outside).getByText("Technical details").closest("details")!.remove();
+    expect(within(outside).queryAllByText(/\b(hc|omo|gh)\b/)).toEqual([]);
+    expect(within(outside).queryByText("AI sign-ins")).not.toBeInTheDocument();
+    expect(within(outside).getByText("All AI providers (2)").closest("details")).not.toHaveAttribute("open");
+  });
+
+  it("opens the list of AI providers on a computer where none is signed in", async () => {
+    serve([{ ...host, tools: { hc: "0.1.22", omo: "5.1.84" }, accounts: accounts.filter((a) => !a.configured) }]);
+    renderPanel();
+
+    const server = await screen.findByRole("listitem", { name: "Work computer This server" });
+    expect(within(server).getByText(/No AI account is signed in on this computer yet/)).toBeInTheDocument();
+    expect(within(server).getByText("All AI providers (3)").closest("details")).toHaveAttribute("open");
   });
 });
