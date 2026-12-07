@@ -80,14 +80,6 @@ describe("RelayHostForm", () => {
     vi.useRealTimers();
   });
 
-  it("opens the toodo.dev account deletion page before any host is set", () => {
-    render(<RelayHostForm />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Manage or delete your toodo.dev account" }));
-
-    expect(openUrl).toHaveBeenCalledWith("https://toodo.dev/account/#delete");
-  });
-
   it("turns the demo on and reloads into it", () => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...location, reload });
@@ -328,7 +320,7 @@ describe("RelayHostForm", () => {
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
     expect(screen.getByRole("button", { name: "Look around first" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: shown(t.manageAccount) })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /delete your toodo\.dev account/i })).toBeNull();
   });
 
   it("shows one start button with its hint and a docs link to another computer, and no connect-to-a-server option", () => {

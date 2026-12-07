@@ -477,7 +477,6 @@ export const settings: Partial<Messages["settings"]> = {
     installElsewhereConnect: "여기로 돌아와 같은 toodo.dev 계정으로 그\u00a0서버에\u00a0연결하세요.",
     installElsewhereNext: "서버에 연결하기",
     installCommandPosix: "macOS 또는 Linux",
-    manageAccount: "{domain} 계정 관리 또는 삭제",
   },
   setup: {
     checking: "서버를 확인하는 중...",
