@@ -1,7 +1,10 @@
+import type { Messages } from "@/locales/en";
+import { useI18n, useMessages } from "@/lib/i18n";
+import { serverText } from "@/lib/server-text";
 import { Bot, X } from "lucide-react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
-import type { SheetNavigation } from "@/components/task-graph";
+import type { SheetNavigation } from "./navigation";
 import type { Task, TaskEvent } from "@/lib/bindings";
 import {
   useAddRelation,
@@ -14,48 +17,68 @@ import {
 import { reachedMilestones } from "@/lib/timeline";
 import { When } from "@/components/when";
 import { formatEstimate } from "@/lib/plan";
-import { type TaskContext, taskRef, DueDate, DetailField, TaskLabels, useServerDown } from "@/components/task-common";
+import { type TaskContext, DueDate, DetailField, LinkedTask, TaskLabels, useServerDown } from "@/components/task-common";
+import { PullRequestLink } from "@/components/pull-request-link";
 import { openUrl } from "@/web/opener";
+import { useDoriConnected } from "@/components/dori-config-panel";
 
 /** What a status change with a reason did, e.g. `Started` or `Paused`. */
-function eventLabel(event: TaskEvent): string {
+function eventLabel(event: TaskEvent, m: Messages): string {
   switch (event.status) {
     case "in_progress":
-      return "Started";
+      return m.details.milestones.startedAt;
     case "in_review":
-      return "In review";
+      return m.details.milestones.reviewAt;
     case "done":
-      return "Completed";
+      return m.details.milestones.completedAt;
     case "planned":
-      return event.reopened ? "Reopened" : "Paused";
+      return event.reopened ? m.details.milestones.reopenedAt : m.details.milestones.pausedAt;
   }
 }
 
+/** Reasons an agent run wrote when it started a task: `Lane <key>`, `Autopilot <key>: <mode>`, or the older `Started Autopilot ...`. */
+const runReason = /^(?:Lane \S+$|Autopilot \S+: |Started Autopilot\b)/;
+
+function isRunReason(event: TaskEvent): boolean {
+  return event.reason !== null && runReason.test(event.reason);
+}
+
 /** The status changes of `task` that were recorded with a reason, oldest first. */
-function TaskReasons({ task }: { task: Task }) {
-  const reasons = task.timeline.filter((event) => event.reason !== null);
+function TaskReasons({ id, events }: { id: number; events: TaskEvent[] }) {
+  const { locale, m } = useI18n();
+  const reasons = events.filter((event) => event.reason !== null);
   if (reasons.length === 0) {
     return null;
   }
   return (
-    <ol aria-label={`Reasons of #${task.id}`} className="mt-1 flex flex-col gap-0.5">
+    // From md up the times, labels, and reasons line up in columns; on a phone each reason takes a line of its own.
+    <ol
+      aria-label={m.details.fields.reasons(id)}
+      className="mt-1 flex flex-col gap-0.5 max-md:gap-2 md:grid md:grid-cols-[auto_auto_minmax(0,1fr)] md:gap-x-2"
+    >
       {reasons.map((event, index) => (
-        <li key={index} className="flex min-w-0 items-baseline gap-2 max-md:flex-wrap max-md:gap-y-0">
+        <li
+          key={index}
+          className="flex min-w-0 items-baseline gap-2 max-md:flex-wrap max-md:gap-y-0 md:col-span-full md:grid md:grid-cols-subgrid"
+        >
           <When className="shrink-0 text-muted-foreground" at={event.at} />
-          <span className="shrink-0 font-medium">{eventLabel(event)}</span>
-          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{event.reason}</span>
+          <span className="shrink-0 font-medium">{eventLabel(event, m)}</span>
+          <span className="min-w-0 whitespace-pre-line break-words-keep max-md:basis-full">{serverText(event.reason ?? "", m, locale)}</span>
         </li>
       ))}
     </ol>
   );
 }
 
-/** The prefixes of references Toodo names, e.g. `lane:search` as Lane `search`. */
-const refKinds: Record<string, string> = { lane: "Lane", discord: "Discord", pr: "PR" };
+const httpUrl = /^https?:\/\//i;
 
-/** One reference of a task: a URL as a link, a known `<kind>:<value>` with its kind as a label. */
+/**
+ * One reference of a task: a URL as a link, a known `<kind>:<value>` with its kind as a label,
+ * and a `pr:<url>` as a link to the pull request that shows its number.
+ */
 function TaskRef({ value }: { value: string }) {
-  if (/^https?:\/\//i.test(value)) {
+  const m = useMessages();
+  if (httpUrl.test(value)) {
     const open = (event: { preventDefault: () => void }) => {
       event.preventDefault();
       openUrl(value).catch((error: unknown) => console.error(`Failed to open ${value}`, error));
@@ -65,34 +88,49 @@ function TaskRef({ value }: { value: string }) {
         href={value}
         onClick={open}
         onAuxClick={open}
-        className="min-w-0 break-all text-primary underline underline-offset-2 hover:no-underline"
+        className="min-w-0 break-all rounded-sm text-primary underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:inline-flex max-md:min-h-11 max-md:items-center"
       >
         {value}
       </a>
     );
   }
   const separator = value.indexOf(":");
-  const kind = separator > 0 ? refKinds[value.slice(0, separator)] : undefined;
+  const prefix = value.slice(0, separator);
+  const kind = separator > 0 && (prefix === "lane" || prefix === "discord" || prefix === "pr")
+    ? m.details.refKinds[prefix]
+    : undefined;
   if (kind === undefined) {
-    return <code className="min-w-0 break-all">{value}</code>;
+    return <code className="min-w-0 wrap-anywhere">{value}</code>;
   }
+  const target = value.slice(separator + 1);
   return (
     <span className="flex min-w-0 items-baseline gap-1">
       <span className="shrink-0 text-muted-foreground">{kind}</span>
-      <code className="min-w-0 break-all">{value.slice(separator + 1)}</code>
+      {prefix === "pr" && httpUrl.test(target) ? (
+        <PullRequestLink url={target} stats={null} />
+      ) : (
+        <code className="min-w-0 wrap-anywhere">{target}</code>
+      )}
     </span>
   );
 }
 
-/** Where the work of a task is tracked or discussed, in the order the references were added. */
+/** Whether a reference opens in the browser: a URL or a `pr:<url>`. */
+function isLinkRef(value: string): boolean {
+  return httpUrl.test(value) || (value.startsWith("pr:") && httpUrl.test(value.slice(3)));
+}
+
+/** The references of a task that open in the browser, in the order they were added. */
 export function TaskRefs({ task }: { task: Task }) {
-  if (task.refs.length === 0) {
+  const m = useMessages();
+  const links = task.refs.filter(isLinkRef);
+  if (links.length === 0) {
     return null;
   }
   return (
-    <DetailField label="Refs">
-      <ul aria-label={`Refs of #${task.id}`} className="flex flex-col gap-0.5">
-        {task.refs.map((value) => (
+    <DetailField label={m.details.fields.refs}>
+      <ul aria-label={m.details.fields.refsOf(task.id)} className="flex flex-col gap-0.5">
+        {links.map((value) => (
           <li key={value} className="flex min-w-0">
             <TaskRef value={value} />
           </li>
@@ -102,16 +140,43 @@ export function TaskRefs({ task }: { task: Task }) {
   );
 }
 
+/** What is only of use to debug a task: references that are no links and the runs that started it. Collapsed. */
+export function TaskTechnicalInfo({ task }: { task: Task }) {
+  const m = useMessages();
+  const refs = task.refs.filter((value) => !isLinkRef(value));
+  const runs = task.timeline.filter(isRunReason);
+  if (refs.length === 0 && runs.length === 0) {
+    return null;
+  }
+  return (
+    <details aria-label={m.details.fields.technicalOf(task.id)} className="text-xs">
+      <summary className="cursor-pointer rounded-sm py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:py-3">
+        {m.details.fields.technical}
+      </summary>
+      {refs.length > 0 && (
+        <ul aria-label={m.details.fields.rawRefsOf(task.id)} className="mt-1 flex flex-col gap-0.5">
+          {refs.map((value) => (
+            <li key={value} className="flex min-w-0">
+              <TaskRef value={value} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <TaskReasons id={task.id} events={runs} />
+    </details>
+  );
+}
 
 export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean }) {
-  const milestones = reachedMilestones(task.milestones);
+  const m = useMessages();
+  const milestones = reachedMilestones(task.milestones, m);
   if (milestones.length === 0) {
     return null;
   }
   if (detailed) {
     return (
-      <DetailField label="Timeline">
-        <dl aria-label={`Timeline of #${task.id}`} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+      <DetailField label={m.details.fields.timeline}>
+        <dl aria-label={m.details.fields.timelineOf(task.id)} className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
           {milestones.map(({ label, at }) => (
             <div key={label} className="contents">
               <dt className="text-muted-foreground">{label}</dt>
@@ -121,12 +186,12 @@ export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean
             </div>
           ))}
         </dl>
-        <TaskReasons task={task} />
+        <TaskReasons id={task.id} events={task.timeline.filter((event) => !isRunReason(event))} />
       </DetailField>
     );
   }
   return (
-    <p aria-label={`Timeline of #${task.id}`} className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+    <p aria-label={m.details.fields.timelineOf(task.id)} className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
       {milestones.map(({ label, at }) => (
         <When key={label} at={at} prefix={`${label} `} />
       ))}
@@ -149,6 +214,7 @@ export function RelatedTasks({
   context: TaskContext;
   navigation?: SheetNavigation;
 }) {
+  const m = useMessages();
   const relations = useTaskRelations();
   const addRelation = useAddRelation();
   const removeRelation = useRemoveRelation();
@@ -167,11 +233,12 @@ export function RelatedTasks({
   }
   const picker = groups.length > 0 && (
     <Selector
-      label={`Add related task to #${task.id}`}
+      label={m.details.fields.addRelated(task.id)}
       isLabelHidden
       size="sm"
       width={192}
-      placeholder="Add related task..."
+      controlClassName="max-md:min-h-11"
+      placeholder={m.details.fields.addRelatedHint}
       // Always shows the placeholder: picking a task adds it instead of keeping a value.
       value=""
       isDisabled={busy}
@@ -188,61 +255,60 @@ export function RelatedTasks({
     />
   );
   const error = failure && (
-    <p role="alert" className="text-destructive">
+    <p role="alert" className="text-xs text-destructive">
       {failure.message}
     </p>
   );
+  // The label shows even before the first link, so the picker reads as part of this group.
   if (related.length === 0) {
     return (
-      <div className="flex flex-col gap-1 text-xs">
+      <DetailField label={m.details.fields.related}>
         {picker}
         {error}
-      </div>
+      </DetailField>
     );
   }
   return (
-    <DetailField label="Related">
-      <ul aria-label={`Related tasks of #${task.id}`} className="flex flex-wrap items-center gap-1 max-md:gap-2">
-        {related.map((id) => {
-          const other = context.byId.get(id);
-          const label = taskRef(id, task.workspaceId, context);
-          return (
-            <li key={id} className="inline-flex min-w-0 items-center max-md:gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                label={other === undefined ? label : `${label} ${other.title}`}
-                aria-label={`Open related task ${label}`}
-                tooltip={other?.title}
-                className="min-w-0 max-w-56 tabular-nums"
-                isDisabled={navigation === undefined || !navigation.canOpen(id)}
-                onClick={() => navigation?.open(id)}
-              />
-              <IconButton
-                size="sm"
-                variant="ghost"
-                label={`Remove related task #${id} from #${task.id}`}
-                tooltip="Remove related task"
-                icon={<X />}
-                isDisabled={busy}
-                onClick={() => removeRelation.mutate({ taskId: task.id, relatedId: id })}
-              />
-            </li>
-          );
-        })}
+    <DetailField label={m.details.fields.related}>
+      <ul aria-label={m.details.fields.relatedOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+        {related.map((id) => (
+          <LinkedTask
+            key={id}
+            id={id}
+            of={task.workspaceId}
+            context={context}
+            navigation={navigation}
+            openLabel={m.details.fields.openRelated}
+          >
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={m.details.fields.removeRelated(id, task.id)}
+              tooltip={m.details.fields.removeRelatedHint}
+              icon={<X />}
+              className="max-md:min-h-11 max-md:min-w-11"
+              isDisabled={busy}
+              onClick={() => removeRelation.mutate({ taskId: task.id, relatedId: id })}
+            />
+          </LinkedTask>
+        ))}
         {picker}
       </ul>
+      <p className="text-xs text-muted-foreground">{m.details.fields.relatedHint}</p>
       {error}
     </DetailField>
   );
 }
 
 /**
- * Turns the autopilot mark of a task on or off in one click, as `update_task` does: marking
- * records since when, clearing drops it. The other fields are sent unchanged.
+ * Turns agent auto-start of a task on or off in one click, as `update_task` does: marking
+ * records since when, clearing drops it. The other fields are sent unchanged. Shown only while
+ * Dori is connected, since no agent starts the task otherwise.
  */
 export function AutopilotToggle({ task }: { task: Task }) {
+  const m = useMessages();
   const updateTask = useUpdateTask();
+  const doriConnected = useDoriConnected();
   const toggle = () =>
     updateTask.mutate({
       status: null,
@@ -255,6 +321,7 @@ export function AutopilotToggle({ task }: { task: Task }) {
       autopilot: !task.autopilot,
       criteria: null,
     });
+  if (doriConnected !== true) return null;
   return (
     <>
       <Button
@@ -262,17 +329,17 @@ export function AutopilotToggle({ task }: { task: Task }) {
         variant={task.autopilot ? "primary" : "secondary"}
         changesData
         aria-pressed={task.autopilot}
-        aria-label={`Autopilot of #${task.id}`}
-        label={task.autopilot ? "Autopilot on" : "Autopilot off"}
+        aria-label={m.details.fields.autopilotOf(task.id)}
+        label={task.autopilot ? m.details.fields.autopilotOn : m.details.fields.autopilotOff}
         icon={<Bot aria-hidden />}
         tooltip={
           task.autopilot
-            ? "Marked for autopilot: an executor may take it up on its own once it is ready. Click to clear."
-            : "Not marked for autopilot. Click to let an executor take it up on its own once it is ready."
+            ? m.details.fields.autopilotOnHint
+            : m.details.fields.autopilotOffHint
         }
         isDisabled={updateTask.isPending}
         onClick={toggle}
-        className="shrink-0"
+        className="shrink-0 max-md:min-h-11"
       />
       {updateTask.error && (
         <span role="alert" className="text-xs text-destructive">
@@ -288,6 +355,7 @@ export function AutopilotToggle({ task }: { task: Task }) {
  * live workspace. Only the workspace changes: history, notes, criteria, refs, and links stay.
  */
 export function TaskWorkspace({ task }: { task: Task }) {
+  const m = useMessages();
   const workspaces = useWorkspaces();
   const moveTask = useMoveTask();
   const serverDown = useServerDown();
@@ -299,13 +367,14 @@ export function TaskWorkspace({ task }: { task: Task }) {
     <>
       <span
         className="inline-flex"
-        title="Move the task to another workspace; its history, notes, criteria, refs, and links stay"
+        title={m.details.fields.workspaceHint}
       >
         <Selector
-          label={`Workspace of #${task.id}`}
+          label={m.details.fields.workspaceOf(task.id)}
           isLabelHidden
           size="sm"
           width={160}
+          controlClassName="max-md:min-h-11"
           value={String(task.workspaceId)}
           isDisabled={moveTask.isPending || serverDown}
           options={live.map((workspace) => ({ value: String(workspace.id), label: workspace.name }))}
@@ -323,11 +392,12 @@ export function TaskWorkspace({ task }: { task: Task }) {
 
 /** A task's estimate and due date, the due date in red once it is missed. */
 export function TaskPlan({ task }: { task: Task }) {
+  const m = useMessages();
   return (
     <>
       {(task.estimate !== null || task.dueDate !== null) && (
-        <p aria-label={`Plan of #${task.id}`} className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-          {task.estimate !== null && <span>Estimate {formatEstimate(task.estimate)}</span>}
+        <p aria-label={m.details.fields.planOf(task.id)} className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+          {task.estimate !== null && <span>{m.details.fields.estimate(formatEstimate(task.estimate, m))}</span>}
           {task.dueDate !== null && <DueDate task={task} />}
         </p>
       )}

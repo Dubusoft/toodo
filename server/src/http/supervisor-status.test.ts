@@ -1,0 +1,188 @@
+import { afterEach, describe, expect, test } from "bun:test";
+
+import type { SupervisorStatusSnapshot } from "../../../src/lib/supervisor-status.ts";
+import { isLoopback } from "../surface/auth.ts";
+import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
+import { createHandler } from "./server.ts";
+
+let servers: TestServer[] = [];
+
+async function start(options: Parameters<typeof startTestServer>[0] = {}): Promise<TestServer> {
+  const server = await startTestServer(options);
+  servers.push(server);
+  return server;
+}
+
+afterEach(() => {
+  for (const server of servers) server.close();
+  servers = [];
+});
+
+const snapshot = (at: number): SupervisorStatusSnapshot => ({
+  at,
+  status: ["Dori status · 10-21 09:53 KST"],
+  quota: { text: "Claude default: 5h 12%", fetchedAt: at - 40_000 },
+  lanes: [{ key: "ap-1-1", task: 1, machine: "local", model: null, ageMin: 3, progress: null, screen: { text: "$ bun test" } }],
+});
+
+async function events(response: Response, count: number): Promise<{ event: string; data: string }[]> {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const found: { event: string; data: string }[] = [];
+  let buffer = "";
+  while (found.length < count) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    const blocks = buffer.split("\n\n");
+    buffer = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const event = /^event: (.*)$/m.exec(block)?.[1];
+      if (event !== undefined) found.push({ event, data: /^data: (.*)$/m.exec(block)?.[1] ?? "" });
+    }
+  }
+  await reader.cancel();
+  return found;
+}
+
+describe("supervisor status", () => {
+  test("only the MCP token may push, and only a snapshot", async () => {
+    const server = await start();
+    const push = (token: string | undefined, body: unknown) =>
+      server.fetch("PUT", "/mcp/supervisor-status", { token, body: JSON.stringify(body) });
+    expect((await push(undefined, snapshot(1))).status).toBe(401);
+    expect((await push(WEB, snapshot(1))).status).toBe(401);
+    expect((await push("nope", snapshot(1))).status).toBe(401);
+    expect((await push(AGENT, { at: 1 })).status).toBe(400);
+    expect((await server.fetch("PUT", "/mcp/supervisor-status", { token: AGENT, body: "{" })).status).toBe(400);
+    expect((await server.fetch("POST", "/mcp/supervisor-status", { token: AGENT })).status).toBe(405);
+    const styled = (value: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0], screen: { text: "x", styled: value } }] });
+    expect((await push(AGENT, styled(7))).status).toBe(400);
+    expect((await push(AGENT, styled("\x1b[31mx"))).status).toBe(200);
+    const accepted = await push(AGENT, snapshot(1));
+    expect(accepted.status).toBe(200);
+    expect(await accepted.json()).toEqual({ watchers: 0 });
+  });
+
+  test("a push from another machine is refused even with the MCP token in public mode", async () => {
+    const server = await start({ publicUrl: "https://toodo.example" });
+    const handle = createHandler({
+      services: server.services,
+      webToken: WEB,
+      mcpToken: AGENT,
+      webDir: null,
+      clientMetadata: async () => { throw new Error("none"); },
+      signIn: { webTokenFile: "/nonexistent/web-token", passwordFile: "/nonexistent/web-password", passwordOverPrivateHttp: true, origin: () => "http://127.0.0.1:0", setupCode: "unused" },
+    });
+    const request = (peer: string) =>
+      handle(
+        new Request("http://toodo.example/mcp/supervisor-status", {
+          method: "PUT",
+          headers: { authorization: `Bearer ${AGENT}`, host: "toodo.example" },
+          body: JSON.stringify(snapshot(1)),
+        }),
+        { peer, local: isLoopback(peer), secure: isLoopback(peer), privateNetwork: false, relayed: false, keepOpen: () => {} },
+      );
+    const remote = await request("203.0.113.9");
+    expect(remote.status).toBe(409);
+    expect(await remote.text()).toContain("the supervisor status is local-only");
+    expect((await request("127.0.0.1")).status).toBe(200);
+  });
+
+  test("a panel needs the web token, gets the latest snapshot first, then each push, and is counted while open", async () => {
+    const server = await start();
+    expect((await server.fetch("GET", "/api/supervisor/status")).status).toBe(401);
+    expect((await server.fetch("GET", "/api/supervisor/status", { token: AGENT })).status).toBe(401);
+
+    const early = await server.fetch("GET", "/api/supervisor/status", { token: WEB });
+    expect(early.headers.get("content-type")).toBe("text/event-stream");
+    expect((await events(early, 1)).map((event) => event.event)).toEqual(["ready"]);
+
+    await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(1));
+    const panel = await server.fetch("GET", "/api/supervisor/status", { token: WEB });
+    const count = await server.send("GET", "/mcp/supervisor-status", AGENT, undefined);
+    expect(count.body).toEqual({ watchers: 1 });
+    const pushed = await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(2));
+    expect(pushed.body).toEqual({ watchers: 1 });
+    const seen = await events(panel, 2);
+    expect(seen.map((event) => event.event)).toEqual(["status", "status"]);
+    expect(seen.map((event) => JSON.parse(event.data))).toEqual([snapshot(1), snapshot(2)]);
+  });
+
+  test("a snapshot may name each lane's status and the machines, and a status Dori does not have is refused", async () => {
+    const server = await start();
+    const full: SupervisorStatusSnapshot = {
+      ...snapshot(1),
+      lanes: [{ ...snapshot(1).lanes[0]!, status: "paused" }],
+      machines: [
+        { label: "local", state: "connected", version: "1.11.0", sample: { level: "ok", os: "linux", load1: 0.4, ageSec: 12 } },
+        { label: "mac-mini", state: "offline", version: null, sample: null },
+      ],
+    };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, full)).status).toBe(200);
+    const badStatus = { ...full, lanes: [{ ...full.lanes[0]!, status: "sleeping" }] };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, badStatus)).status).toBe(400);
+    const badMachine = { ...full, machines: [{ label: "local", state: "up", version: null, sample: null }] };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, badMachine)).status).toBe(400);
+  });
+
+  test("the quota may carry each account's windows, and a window it does not know is refused", async () => {
+    const server = await start();
+    const account = { provider: "Claude SDK", account: null, windows: [{ window: "5h", usedPct: 92, resetAt: 1 }], unavailable: null, staleSince: null, backoffUntil: null };
+    const withAccounts = (accounts: unknown) => ({ ...snapshot(1), quota: { text: "usage", fetchedAt: 1, accounts } });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withAccounts([account]))).status).toBe(200);
+    const badWindow = { ...account, windows: [{ window: "1d", usedPct: 5, resetAt: null }] };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withAccounts([badWindow]))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withAccounts("default 92%"))).status).toBe(400);
+  });
+
+  test("a lane may link its pull request, over https only", async () => {
+    const server = await start();
+    const linked = (links: Record<string, unknown>) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, ...links }] });
+    const good = linked({ prUrl: "https://github.com/o/r/pull/7" });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, good)).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, linked({ prUrl: "javascript:alert(1)" }))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, linked({ prUrl: "http://example.com" }))).status).toBe(400);
+  });
+
+  test("a lane may carry its latest report, with a kind, a text, and a time", async () => {
+    const server = await start();
+    const reported = (report: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, report }] });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported({ kind: "blocked", text: "waiting", at: 5 }))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported({ kind: "blocked", text: "waiting" }))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported("waiting"))).status).toBe(400);
+  });
+
+  test("a lane may be marked webManual, only as true", async () => {
+    const server = await start();
+    const marked = (webManual: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, webManual }] });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(true))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked(false))).status).toBe(400);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, marked("yes"))).status).toBe(400);
+  });
+
+  test("a stream with watch=0 gets every snapshot but is not counted as a panel", async () => {
+    const server = await start();
+    await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(1));
+    const quiet = await server.fetch("GET", "/api/supervisor/status?watch=0", { token: WEB });
+    expect((await server.send("GET", "/mcp/supervisor-status", AGENT, undefined)).body).toEqual({ watchers: 0 });
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, snapshot(2))).body).toEqual({ watchers: 0 });
+    const seen = await events(quiet, 2);
+    expect(seen.map((event) => JSON.parse(event.data))).toEqual([snapshot(1), snapshot(2)]);
+  });
+
+  test("a removed machine leaves the open panels at once, and a refused removal changes nothing", async () => {
+    const server = await start({
+      machines: async (request) =>
+        request.op === "revoke" && request.machine === "studio" ? { ok: true, revoked: "studio" } : { ok: false, error: "a lane runs there" },
+    });
+    const machine = (label: string) => ({ label, state: "connected" as const, version: null, sample: null });
+    const full: SupervisorStatusSnapshot = { ...snapshot(1), machines: [machine("local"), machine("studio"), machine("mac-mini")] };
+    await server.send("PUT", "/mcp/supervisor-status", AGENT, full);
+    const quiet = await server.fetch("GET", "/api/supervisor/status?watch=0", { token: WEB });
+
+    expect((await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "mac-mini" })).status).toBe(400);
+    expect((await server.send("POST", "/api/machines", WEB, { op: "revoke", machine: "studio" })).status).toBe(200);
+    const seen = await events(quiet, 2);
+    expect(seen.map((event) => JSON.parse(event.data))).toEqual([full, { ...full, machines: [machine("local"), machine("mac-mini")] }]);
+  });
+});

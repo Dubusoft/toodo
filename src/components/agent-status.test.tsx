@@ -1,0 +1,170 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentStatus, agentLanes } from "@/components/agent-status";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import type { ChatThread, Task, Workspace } from "@/lib/bindings";
+import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
+import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { useSupervisorStatus } from "@/web/supervisor-status";
+
+vi.mock("@/web/supervisor-status", () => ({ useSupervisorStatus: vi.fn() }));
+vi.mock("@/lib/queries", async (original) => ({
+  ...(await original<typeof import("@/lib/queries")>()),
+  useChatThreads: vi.fn(),
+  useTasks: vi.fn(),
+  useWorkspaces: vi.fn(),
+}));
+vi.mock("@/components/dori-config-panel", async (original) => ({
+  ...(await original<typeof import("@/components/dori-config-panel")>()),
+  useDoriConnected: vi.fn(),
+}));
+
+function lane(key: string, overrides: Partial<SupervisorLane> = {}): SupervisorLane {
+  return { key, status: "working", task: null, machine: "local", model: null, ageMin: 5, progress: null, screen: null, ...overrides };
+}
+
+function snapshot(lanes: SupervisorLane[]): SupervisorStatusSnapshot {
+  return {
+    at: Date.now(),
+    status: [],
+    quota: null,
+    lanes,
+    machines: [
+      { label: "local", state: "connected", version: null, sample: null },
+      { label: "mac-mini", name: "Studio", state: "offline", version: null, sample: null },
+    ],
+  };
+}
+
+function waitingThread(taskId: number): ChatThread {
+  return { id: taskId * 10, channelId: 1, title: "", taskId, awaitingAt: 1000, lastMessageAt: null } as ChatThread;
+}
+
+const toodo = { id: 1, name: "toodo" } as Workspace;
+const task = (id: number, title: string) => ({ id, workspaceId: 1, title }) as Task;
+
+function show(state: { snapshot: SupervisorStatusSnapshot | null; error?: string | null }, threads: ChatThread[] = []) {
+  vi.mocked(useSupervisorStatus).mockReturnValue({ snapshot: state.snapshot, error: state.error ?? null });
+  vi.mocked(useChatThreads).mockReturnValue({ data: threads } as ReturnType<typeof useChatThreads>);
+  const handlers = {
+    onSelectTask: vi.fn(),
+    onOpenLane: vi.fn(),
+    onOpenChat: vi.fn(),
+    onShowTimeline: vi.fn(),
+    onShowLiveScreens: vi.fn(),
+  };
+  render(<AgentStatus selectedTask={null} {...handlers} />);
+  return handlers;
+}
+
+beforeEach(() => {
+  vi.mocked(useDoriConnected).mockReturnValue(true);
+  vi.mocked(useWorkspaces).mockReturnValue({ data: [toodo] } as ReturnType<typeof useWorkspaces>);
+  vi.mocked(useTasks).mockReturnValue({ data: [task(7, "Add the agents page"), task(8, "Fix login")] } as ReturnType<typeof useTasks>);
+});
+
+describe("agentLanes", () => {
+  it("puts lanes awaiting an answer first, then blocked, claimed, and working ones, each the latest report first", () => {
+    const report = (at: number, kind = "progress") => ({ kind, text: "", at });
+    const lanes = agentLanes(
+      snapshot([
+        lane("working-old", { report: report(100) }),
+        lane("working-new", { report: report(300) }),
+        lane("working-silent"),
+        lane("claimed", { status: "done-claimed", report: report(50) }),
+        lane("paused", { status: "paused", report: report(10) }),
+        lane("reported-blocked", { report: report(200, "blocked") }),
+        lane("not-done", { status: "not-done", report: report(20) }),
+        lane("asking", { task: 9, report: report(1) }),
+        lane("closed", { status: "closed", report: report(5) }),
+        lane("verified", { status: "verified-done", report: report(6) }),
+      ]),
+      [waitingThread(9), { ...waitingThread(12), awaitingAt: null }],
+    );
+
+    expect(lanes.open.map(({ lane, standing }) => [lane.key, standing])).toEqual([
+      ["asking", "answer"],
+      ["reported-blocked", "blocked"],
+      ["not-done", "blocked"],
+      ["paused", "blocked"],
+      ["claimed", "claimed"],
+      ["working-new", "working"],
+      ["working-old", "working"],
+      ["working-silent", "working"],
+    ]);
+    expect(lanes.finished.map((finished) => finished.key)).toEqual(["verified", "closed"]);
+  });
+});
+
+describe("AgentStatus", () => {
+  it("follows the Dori status without counting as a watcher", () => {
+    show({ snapshot: null });
+
+    expect(useSupervisorStatus).toHaveBeenCalledWith(true, { watch: false });
+    expect(screen.getByText("Checking agents...")).toHaveAttribute("role", "status");
+  });
+
+  it("shows a card per open lane with its task, workspace, machine, and latest report, and opens it", () => {
+    const handlers = show(
+      {
+        snapshot: snapshot([
+          lane("ap-7-1", { task: 7, machine: "mac-mini", progress: "old line", report: { kind: "progress", text: "Writing tests", at: Date.now() - 120_000 } }),
+          lane("ap-8-1", { task: 8, progress: "Reading the code" }),
+          lane("solo", { status: "paused" }),
+        ]),
+      },
+      [waitingThread(8)],
+    );
+
+    const cards = within(screen.getByRole("list", { name: "Agents at work" })).getAllByRole("listitem");
+    expect(cards.map((card) => card.getAttribute("data-lane"))).toEqual(["ap-8-1", "solo", "ap-7-1"]);
+    const [asking, solo, working] = cards;
+    expect(asking).toHaveTextContent("#8 Fix login");
+    expect(within(asking).getByText("Needs answer")).toBeInTheDocument();
+    expect(asking).toHaveTextContent("Reading the code");
+    expect(working).toHaveTextContent("#7 Add the agents page");
+    expect(working).toHaveTextContent("toodo · Studio");
+    expect(within(working).getByRole("img", { name: "Offline" })).toBeInTheDocument();
+    expect(working).toHaveTextContent("Writing tests");
+    expect(working).not.toHaveTextContent("old line");
+    expect(working.querySelector("time")).not.toBeNull();
+    expect(solo).toHaveTextContent("solo");
+    expect(solo).toHaveTextContent("No report yet");
+
+    fireEvent.click(within(working).getByRole("button"));
+    expect(handlers.onSelectTask).toHaveBeenCalledWith(7);
+    fireEvent.click(within(solo).getByRole("button"));
+    expect(handlers.onOpenLane).toHaveBeenCalledWith("solo");
+    fireEvent.click(screen.getByRole("button", { name: "View timeline" }));
+    expect(handlers.onShowTimeline).toHaveBeenCalled();
+  });
+
+  it("explains an empty board, offers the chat and the timeline, and lists recently finished lanes muted", () => {
+    const handlers = show({ snapshot: snapshot([lane("ap-7-1", { task: 7, status: "verified-done" })]) });
+
+    expect(screen.getByText("No agent is working right now.")).toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: "Agents at work" })).not.toBeInTheDocument();
+    const finished = screen.getByRole("list", { name: "Recently finished" });
+    expect(finished).toHaveTextContent("#7 Add the agents page");
+    fireEvent.click(screen.getByRole("button", { name: "Give Dori work in chat" }));
+    expect(handlers.onOpenChat).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "View timeline" }));
+    expect(handlers.onShowTimeline).toHaveBeenCalled();
+  });
+
+  it("shows why the status cannot be read", () => {
+    show({ snapshot: null, error: "The stream ended." });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("The stream ended.");
+    expect(screen.queryByText("Checking agents...")).not.toBeInTheDocument();
+  });
+
+  it("is named Agents and opens the live screens of the working lanes", () => {
+    const handlers = show({ snapshot: snapshot([lane("ap-7-1", { task: 7 })]) });
+
+    expect(screen.getByRole("region", { name: "Agents" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Live screens" }));
+    expect(handlers.onShowLiveScreens).toHaveBeenCalled();
+    expect(handlers.onSelectTask).not.toHaveBeenCalled();
+  });
+});

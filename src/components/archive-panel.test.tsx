@@ -21,6 +21,7 @@ const workspace: Workspace = {
   name: "herdr",
   description: null,
   repository: "dev-bokdong/herdr",
+  machine: null,
   archivedAt: null,
 };
 
@@ -39,6 +40,16 @@ describe("ArchivePanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocked.listArchive.mockResolvedValue({ status: "ok", data: { workspaces: [workspace], tasks: [task] } });
+  });
+
+  it("names an archived task's status in the app's words", async () => {
+    mocked.listArchive.mockResolvedValue({
+      status: "ok",
+      data: { workspaces: [], tasks: [{ ...task, status: "in_progress" } as Task] },
+    });
+    renderPanel();
+
+    expect(await screen.findByText("In progress")).toBeInTheDocument();
   });
 
   it("restores an archived task", async () => {

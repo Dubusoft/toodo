@@ -1,48 +1,40 @@
 # Quickstart
 
-From installing Toodo to a first completed task, on one Linux machine. Plan on about ten
-minutes.
+From installing the Toodo desktop app to a first completed task. Plan on about ten minutes.
 
 Toodo tracks work; it doesn't run it. You or your agents do the work wherever you like,
 and record its start, progress, and completion in Toodo.
 
 ## 1. Check the Prerequisites
 
-On the Linux machine that will run the server (x64 or arm64, glibc):
+You need two things:
 
-- Node.js 18 or later with npm.
+- A computer that runs the desktop app: Windows 10 1809 or later or Windows 11 on x64, or
+  Linux on x86_64 or aarch64 (AppImage, deb, or rpm). macOS builds show up on toodo.dev
+  once signed DMGs are published.
+- A [toodo.dev](https://toodo.dev) account.
 
-`claude` (Claude Code) or `codex` on `PATH` is optional. When they're there, `toodo init`
-registers Toodo's MCP server with them.
+## 2. Install the Desktop App
 
-## 2. Install and Start the Server
-
-```sh
-npm i -g @dubusoft/toodo
-toodo init
-toodo service install
-```
-
-`toodo init` creates the data directory (`~/.local/share/toodo-server` by default),
-starts the server on `127.0.0.1:47616`, and registers its MCP endpoint with Claude Code
-and Codex where they are installed. It prints the web app URL and the file that holds the
-web access token. `toodo service install` keeps the server running as the systemd user
-service `toodo-server.service`, also after a reboot. `toodo status` shows whether it runs.
+Download the app for your system from [toodo.dev](https://toodo.dev/#install), install it,
+and open it. The page lists only the builds that are available and highlights yours.
 
 ## 3. Sign In
 
-Open `http://127.0.0.1:47616` in a browser on the same machine. To use the app from
-another device, put the server behind a tunnel first; see
-[Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access) in
-`docs/server.md`.
+The app opens on **Sign in with your toodo.dev account**. Choose it, and finish signing in
+in the browser window that opens.
 
-The sign-in form asks for the access token. Print it on the server and paste it:
+- If your account already has a server, the app opens it and you're done with this step.
+- If it has none, the app says so and asks what to do. Choose **1. Install a server** >
+  **1) Install on this computer**. The app installs and starts Toodo on this computer,
+  which takes a moment.
 
-```sh
-cat ~/.local/share/toodo-server/web-token
-```
+The app then links this computer by itself. toodo.dev opens in your
+browser: sign in, check that the approval code matches the one in the app, and approve
+this computer. The browser then opens Toodo again and you're signed in. No terminal needed.
 
-The browser then gets a device token of its own, which Settings > Devices lists.
+Quitting the app leaves the server running, so your tasks stay reachable. More on the app
+in [desktop.md](desktop.md#account-sign-in).
 
 ## 4. Create a Workspace
 
@@ -85,9 +77,20 @@ recorded, and every task that depended on it can start.
 
 That's the whole loop. Next:
 
-- The **Review** page in the sidebar reports what was planned, started, and completed in
-  a week, month, quarter, or year; see "Review" in the [README](../README.md#review).
+- The **Recap** page in the sidebar reports what was planned, started, and completed in
+  a week, month, quarter, or year; see "Recap" in the [README](../README.md#recap).
 - [agents.md](agents.md) shows how a coding agent plans tasks and records its work
   through Toodo's MCP tools.
 - [troubleshooting.md](troubleshooting.md) covers the errors new setups run into most.
 - [workflow.md](workflow.md) describes every step of the task lifecycle in detail.
+
+## Other Ways to Run Toodo
+
+- A headless Linux or macOS server through the install script, and its updates:
+  [Install and Update](server.md#install-and-update); on Windows, see [Windows](server.md#windows).
+- Opening the server from other devices, the setup code, and the server password:
+  [Devices](server.md#devices).
+- Remote access without an inbound port, including `toodo remote connect`:
+  [Remote Access through toodo.dev](server.md#remote-access-through-toododev).
+- Dori, the agent that runs coding agents for you: [Dori](server.md#dori).
+- Connecting Claude Code, Codex, and other agents over MCP: [Agents](server.md#agents).

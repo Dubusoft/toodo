@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, Check, ChevronDown, Inbox, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { fill, useMessages } from "@/lib/i18n";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Bot, Check, ChevronDown, CircleCheck, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
@@ -7,11 +8,13 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { Button } from "@/components/button";
 import { escapeCloses } from "@/components/workspace-list";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { DetailsSheet } from "@/components/details-sheet";
+import { errorMessage } from "@/lib/error-messages";
 import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks, useWorkspaces } from "@/lib/queries";
 import { timelineOrder, type TimelineScale } from "@/lib/task-graph";
+import { compareUnblocks, unblocksOf } from "@/lib/unblocks";
 import {
-  defaultTaskFilter,
   emptyTaskFilter,
   isFilterActive,
   matchesFilter,
@@ -21,11 +24,13 @@ import {
   toggleStatus,
   type TaskFilter,
 } from "@/lib/task-filter";
-import { statusNames, toneChip, toneFill, toneOutline, type Tone } from "@/lib/status-styles";
+import { toneChip, toneFill, toneOutline, type Tone } from "@/lib/status-styles";
 import { singleKeyShortcut } from "@/lib/shortcuts";
+import { belowLg, useNarrow } from "@/lib/narrow";
 import { cn } from "@/lib/utils";
 import {
-  taskTypes,
+  EmptyState,
+  taskTypeOptions,
   statusLabel,
   statusTones,
   shownStatusStyle,
@@ -33,24 +38,23 @@ import {
   type TaskContext,
 } from "@/components/task-common";
 import { TaskRow } from "@/components/task-row";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import { TaskWithLane } from "@/components/lane-view";
 import { WorkspaceDetails } from "@/components/workspace-settings";
-import { WorkspaceGuidelines } from "@/components/workspace-guidelines";
+import { Guidelines } from "@/components/workspace-guidelines";
 import { type TaskDraft, emptyDraft, NewTaskForm } from "@/components/new-task-form";
 import { PlanView } from "@/components/plan-view";
+import { TimelineSkeleton } from "@/components/timeline-skeleton";
 import type { AllView } from "@/lib/route";
+import type { Messages } from "@/locales/en";
 
 // The timeline pulls in React Flow, so it loads only when it is first shown.
-const TaskGraph = lazy(() => import("@/components/task-graph").then((module) => ({ default: module.TaskGraph })));
+export const loadTaskGraph = () => import("@/components/task-graph");
+const TaskGraph = lazy(() => loadTaskGraph().then((module) => ({ default: module.TaskGraph })));
 // The details sheet and the sections only it shows load when a task is first opened.
 const TaskDetailsSheet = lazy(() =>
   import("@/components/task-details").then((module) => ({ default: module.TaskDetailsSheet })),
 );
-
-/** What the task list tells screen readers once tasks are loaded: how many it shows out of how many. */
-function shownTasksMessage(shown: number, total: number): string {
-  const count = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
-  return shown === total ? `Showing ${count(total)}.` : `Showing ${shown} of ${count(total)}.`;
-}
 
 /**
  * Tasks of `workspace`, or of every workspace when it is null. The dependency DAG spans
@@ -59,6 +63,79 @@ function shownTasksMessage(shown: number, total: number): string {
  */
 /** A request to select a task on the timeline; each request is a new object. */
 export type ShownTask = { id: TaskId };
+
+/**
+ * The workspace the views are narrowed to, the filter the user set, and whether the timeline shows
+ * finished tasks while no status is chosen, as `TaskList` keeps them.
+ */
+type ShownFilters = { workspace: WorkspaceId | null; filter: TaskFilter; finished: boolean };
+
+/** The loaded tasks by ID and the workspaces' names, which task rows read. */
+export function taskContext(tasks: readonly Task[] | undefined, workspaces: readonly Workspace[] | undefined, m: Messages): TaskContext {
+  const byWorkspace = new Map(workspaces?.map((entry) => [entry.id, entry]));
+  return {
+    byId: new Map(tasks?.map((task) => [task.id, task])),
+    workspaceName: (id) => byWorkspace.get(id)?.name ?? m.tasks.workspaceFallback(id),
+  };
+}
+
+/**
+ * The details sheet of `task`, with the lane working on it (on a phone, a page of its own with a
+ * Task tab and a Lane tab); `onSelect` moves to another task, or with null closes it.
+ */
+export function TaskDetails({
+  task,
+  tasks,
+  context,
+  onSelect,
+}: {
+  task: Task;
+  tasks: Task[];
+  context: TaskContext;
+  onSelect: (id: TaskId | null) => void;
+}) {
+  const m = useMessages();
+  return (
+    // While its code loads, the sheet's frame (light, and already in the main bundle through the
+    // timeline's sheet) stands where the sheet will open, with a close button, not below a long list.
+    <Suspense
+      fallback={
+        <DetailsSheet width="min(480px, max(360px, 40vw), calc(100vw - 32px))" onClose={() => onSelect(null)}>
+          <p role="status" className="text-sm text-muted-foreground">
+            {m.tasks.loadingDetails}
+          </p>
+        </DetailsSheet>
+      }
+    >
+      <TaskDetailsSheet onClose={() => onSelect(null)}>
+        <TaskWithLane key={task.id} task={task.id}>
+          <TaskRow
+            task={task}
+            tasks={tasks}
+            context={context}
+            showWorkspace
+            detailed
+            navigation={{ open: onSelect, canOpen: (id) => context.byId.has(id) }}
+          />
+        </TaskWithLane>
+      </TaskDetailsSheet>
+    </Suspense>
+  );
+}
+
+/** Whether two filter states are the same; a filter the user edits is a new object. */
+function sameFilters(a: ShownFilters, b: ShownFilters): boolean {
+  return a.workspace === b.workspace && a.filter === b.filter && a.finished === b.finished;
+}
+
+/** `tasks` in the order of `compareUnblocks`, by what finishing each frees among `graph`. */
+function unblocksOrder(tasks: Task[], graph: Task[]): Task[] {
+  const unblocks = unblocksOf(graph);
+  return tasks
+    .map((task) => ({ task, id: task.id, unblocks: unblocks(task.id) }))
+    .sort(compareUnblocks)
+    .map(({ task }) => task);
+}
 
 export function TaskList({
   workspace,
@@ -91,60 +168,92 @@ export function TaskList({
   /** Called once the timeline selected `shownTask`. */
   onTaskShown?: () => void;
 }) {
+  const m = useMessages();
   const workspaces = useWorkspaces();
   const [timelineWorkspace, setTimelineWorkspace] = useState<WorkspaceId | null>(null);
-  // The filter the user set; until then the timeline leaves finished tasks out and the list shows every status.
-  const [chosenFilter, setTaskFilter] = useState<TaskFilter | null>(null);
+  // The filter the user set; every view opens with none.
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>(emptyTaskFilter);
+  // Agent auto-start means nothing without Dori, so its chip is hidden then and a filter set
+  // before Dori went away narrows nothing.
+  const doriConnected = useDoriConnected() === true;
+  const activeFilter = doriConnected ? taskFilter : { ...taskFilter, autopilot: false };
+  // While no status is chosen the timeline leaves finished tasks out until Show finished is on.
+  const [showFinished, setShowFinished] = useState(false);
   // A task a link shows or a number search names loads even when it is older than the loaded pages.
-  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(chosenFilter?.query ?? "")]);
+  const allTasks = useTasks([shownTask?.id, detailId, taskNumber(taskFilter.query)]);
   // On a phone the filters fold behind a button so the view gets most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const narrow = useNarrow();
+  const wide = !useNarrow(belowLg);
   // Done tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const [doneShown, setDoneShown] = useState<boolean | null>(null);
-  const byWorkspace = new Map(workspaces.data?.map((entry) => [entry.id, entry]));
-  const context: TaskContext = {
-    byId: new Map(allTasks.data?.map((task) => [task.id, task])),
-    workspaceName: (id) => byWorkspace.get(id)?.name ?? `Workspace ${id}`,
-  };
+  const context = taskContext(allTasks.data, workspaces.data, m);
   const tasks =
     workspace === null ? allTasks.data : allTasks.data?.filter((task) => task.workspaceId === workspace.id);
-  const showTimeline = workspace === null && view === "timeline";
-  const showPlan = workspace === null && view === "plan";
+  // The plan sums estimates, so it is offered only once a loaded task has one, and a link to it
+  // shows the timeline until then. While the tasks load, the view asked for stands.
+  const planOffered = allTasks.data === undefined || allTasks.data.some((task) => task.estimate !== null);
+  const shownView = view === "plan" && !planOffered ? "timeline" : view;
+  const showTimeline = workspace === null && shownView === "timeline";
+  const showPlan = workspace === null && shownView === "plan";
   // The timeline and the plan can be narrowed to one workspace.
   const narrowable = showTimeline || showPlan;
-  const taskFilter = chosenFilter ?? (showTimeline ? defaultTaskFilter : emptyTaskFilter);
+  const finished = (task: Task) => ["done", "not_adopted"].includes(shownStatus(task, context.byId));
+  // Chosen statuses alone decide what the timeline shows; with none, finished tasks wait for Show finished.
+  const hidesFinished = showTimeline && taskFilter.statuses.length === 0 && !showFinished;
   // Workspaces the timeline can be narrowed to; a filter whose workspace has no tasks left falls back to all.
   const filterOptions = [...new Set(allTasks.data?.map((task) => task.workspaceId))].sort((a, b) =>
     context.workspaceName(a).localeCompare(context.workspaceName(b)),
   );
   const filter = timelineWorkspace !== null && filterOptions.includes(timelineWorkspace) ? timelineWorkspace : null;
-  // Narrowings in effect, counted on the folded filters button: workspace, search, status, and type.
+  // Narrowings that differ from the view's default, counted on the folded filters button; Clear
+  // filters is offered while there is any.
   const activeFilters = [
     narrowable && filter !== null,
     taskFilter.query.trim() !== "",
     taskFilter.statuses.length > 0,
     taskFilter.type !== null,
+    activeFilter.autopilot,
+    showTimeline && showFinished,
   ].filter(Boolean).length;
+  const clearFilters = () => {
+    setTaskFilter(emptyTaskFilter);
+    if (showTimeline) setShowFinished(false);
+    if (narrowable) setTimelineWorkspace(null);
+  };
   // A search for a task number finds that task in any workspace, shown first, ahead of the text matches.
   const numberedId = taskNumber(taskFilter.query);
   const numberedCandidate = numberedId === null ? undefined : context.byId.get(numberedId);
   const numbered =
-    numberedCandidate !== undefined && matchesFilter(numberedCandidate, { ...taskFilter, query: "" }, context.byId)
+    numberedCandidate !== undefined &&
+    !(hidesFinished && finished(numberedCandidate)) &&
+    matchesFilter(numberedCandidate, { ...activeFilter, query: "" }, context.byId)
       ? numberedCandidate
       : undefined;
   const filtered = tasks?.filter(
     (task) =>
       task !== numbered &&
       (!narrowable || filter === null || task.workspaceId === filter) &&
-      matchesFilter(task, taskFilter, context.byId),
+      !(hidesFinished && finished(task)) &&
+      matchesFilter(task, activeFilter, context.byId),
   );
+  const detailsOpen = detailId !== null && context.byId.has(detailId);
+  // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
+  // unfolded they would wrap onto more lines and push every row down, under the pointer.
+  const folded = narrow || (detailsOpen && wide);
+  // From `lg` up content keeps clear of an open details sheet, rather than going under it: the
+  // padding is what the sheet covers past the main area's own 2rem padding, plus a 1rem gap. The
+  // chat floats over the sheet, so it adds nothing.
+  const clearOfDetails = "lg:details-open:pr-(--details-alone-width,var(--details-width))";
   const timelineTasks = numbered === undefined ? (filtered ?? []) : [numbered, ...(filtered ?? [])];
   // Older finished tasks load as the user scrolls toward them, wherever finished tasks are shown:
   // up to the top of the list, or into the past on the timeline. Hidden again, they are dropped,
   // so showing them later loads the newest page only.
   const finishedShown = narrowable
-    ? taskFilter.statuses.length === 0 || taskFilter.statuses.some((status) => status === "done" || status === "not_adopted")
-    : (doneShown ?? isFilterActive(taskFilter));
+    ? taskFilter.statuses.length === 0
+      ? !hidesFinished
+      : taskFilter.statuses.some((status) => status === "done" || status === "not_adopted")
+    : (doneShown ?? isFilterActive(activeFilter));
   useOlderTasksWhileShown(finishedShown);
   const loadOlder =
     finishedShown && allTasks.hasNextPage
@@ -155,17 +264,47 @@ export function TaskList({
     <OlderTasksLoader loading={allTasks.isFetchingNextPage} failed={allTasks.isFetchNextPageError} onLoad={loadOlder} />
   );
   const shownTaskData = shownTask === null ? undefined : context.byId.get(shownTask.id);
+  // The filters a shown task cleared to come into view, and what it left in their place:
+  // closing its details puts them back, unless the user changed them while the details were open.
+  // A shown task goes to the timeline, so a finished one turns Show finished on there.
+  const clearedFilters = useRef<{ before: ShownFilters; after: ShownFilters } | null>(null);
   useEffect(() => {
     if (shownTaskData === undefined) {
       return;
     }
-    setTimelineWorkspace((current) => (current === shownTaskData.workspaceId ? current : null));
-    setTaskFilter((chosen) => {
-      const current = chosen ?? defaultTaskFilter;
-      return matchesFilter(shownTaskData, current, context.byId) ? chosen : emptyTaskFilter;
-    });
+    const now: ShownFilters = { workspace: timelineWorkspace, filter: taskFilter, finished: showFinished };
+    const nextFilter = matchesFilter(shownTaskData, activeFilter, context.byId) ? taskFilter : emptyTaskFilter;
+    const next: ShownFilters = {
+      workspace: timelineWorkspace === shownTaskData.workspaceId ? timelineWorkspace : null,
+      filter: nextFilter,
+      finished: showFinished || (nextFilter.statuses.length === 0 && finished(shownTaskData)),
+    };
+    if (sameFilters(now, next)) {
+      return;
+    }
+    // A task shown while an earlier one's cleared filters still stand keeps the filters from before both.
+    const pending = clearedFilters.current;
+    clearedFilters.current = {
+      before: pending !== null && sameFilters(now, pending.after) ? pending.before : now,
+      after: next,
+    };
+    setTimelineWorkspace(next.workspace);
+    setTaskFilter(next.filter);
+    setShowFinished(next.finished);
     // Only a new request moves the view; later changes to the task do not.
   }, [shownTask, shownTaskData === undefined]);
+  useEffect(() => {
+    const cleared = clearedFilters.current;
+    if (detailId !== null || cleared === null) {
+      return;
+    }
+    clearedFilters.current = null;
+    if (sameFilters({ workspace: timelineWorkspace, filter: taskFilter, finished: showFinished }, cleared.after)) {
+      setTimelineWorkspace(cleared.before.workspace);
+      setTaskFilter(cleared.before.filter);
+      setShowFinished(cleared.before.finished);
+    }
+  }, [detailId]);
   // In the list, j and k move the focus between task titles, where Enter opens the details;
   // with the details open they show the next task's. The timeline handles them itself.
   useEffect(() => {
@@ -187,11 +326,15 @@ export function TaskList({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   });
-  // The list runs top to bottom like the timeline's rows, oldest work first. Done tasks are
-  // folded away until asked for, or while a search or filter is narrowing the list.
-  const doneListed = doneShown ?? isFilterActive(taskFilter);
-  const finished = (task: Task) => ["done", "not_adopted"].includes(shownStatus(task, context.byId));
-  const ordered = timelineOrder(filtered ?? [], Date.now() / 1000);
+  // The list runs top to bottom like the timeline's rows, oldest work first, except that ready
+  // tasks alone come in the order of what finishing them frees, counted over every workspace,
+  // since a task waiting on one may be in another. Done tasks are folded away until asked for,
+  // or while a search or filter is narrowing the list.
+  const doneListed = doneShown ?? isFilterActive(activeFilter);
+  const readyOnly = taskFilter.statuses.length === 1 && taskFilter.statuses[0] === "ready";
+  const ordered = readyOnly
+    ? unblocksOrder(filtered ?? [], allTasks.data ?? [])
+    : timelineOrder(filtered ?? [], Date.now() / 1000);
   const doneCount = ordered.filter(finished).length;
   const listed = doneListed ? ordered : ordered.filter((task) => !finished(task));
   // Prerequisites in other workspaces are drawn too, dimmed, so the wait is visible.
@@ -206,97 +349,121 @@ export function TaskList({
         );
 
   return (
-    <section aria-labelledby="tasks-heading" className="flex flex-1 flex-col gap-4 max-md:gap-3">
-      <header className="flex flex-col max-md:gap-2">
-        <h2 id="tasks-heading" className="text-xl font-semibold tracking-tight">
-          {workspace?.name ?? "All workspaces"}
+    <section
+      aria-labelledby="tasks-heading"
+      className={cn(
+        "flex flex-1 flex-col gap-4 max-md:gap-3",
+        // The list and its edit forms keep clear of the sheet. The timeline keeps its full width
+        // under it, while its header and toolbar stay clear so the search and filters remain visible.
+        !showTimeline && clearOfDetails,
+      )}
+    >
+      <header className={cn("flex flex-col max-md:gap-2", showTimeline && clearOfDetails)}>
+        <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
+          {workspace?.name ?? m.tasks.allWorkspaces}
         </h2>
         {workspace ? (
           <WorkspaceDetails key={workspace.id} workspace={workspace} />
         ) : (
-          <p className="text-sm text-muted-foreground max-md:hidden">Tasks of every workspace and the dependencies between them.</p>
+          <p className="text-sm text-muted-foreground max-md:hidden">{m.tasks.allWorkspacesHint}</p>
         )}
       </header>
 
-      {workspace && <WorkspaceGuidelines key={workspace.id} workspace={workspace} />}
+      {workspace && <Guidelines key={workspace.id} scope={workspace} />}
 
       {workspace && onDraftChange && <NewTaskForm workspace={workspace} draft={draft} onChange={onDraftChange} />}
 
       {/* Stays mounted so screen readers hear loading start and finish, and how many tasks a search leaves. */}
       <p role="status" className={cn("text-sm text-muted-foreground", !allTasks.isPending && "sr-only")}>
         {allTasks.isPending
-          ? "Loading tasks..."
+          ? m.tasks.loadingTasks
           : tasks && filtered
-            ? shownTasksMessage(filtered.length + (numbered ? 1 : 0), tasks.length)
+            ? m.tasks.shownTasks(filtered.length + (numbered ? 1 : 0), tasks.length)
             : ""}
       </p>
       {allTasks.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          Failed to load tasks: {allTasks.error.message}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">
+            {m.tasks.loadTasksError(errorMessage(allTasks.error, m))}
+          </p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void allTasks.refetch()} />
+        </div>
       )}
       {tasks?.length === 0 && (
         <EmptyState
-          title={workspace ? "No tasks in this workspace yet." : "No tasks yet."}
+          title={workspace ? m.tasks.emptyWorkspace : m.tasks.emptyTasks}
           hint={
             workspace
-              ? "Plan the first task above; tasks can depend on each other across workspaces."
-              : "Pick a workspace in the sidebar to plan its tasks."
+              ? m.tasks.emptyWorkspaceHint
+              : m.tasks.emptyTasksHint
           }
         />
       )}
       {allTasks.data && tasks && filtered && tasks.length > 0 && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* From md up the view switcher lines up with the first row of filters, not the middle of both. */}
+          <div className={cn("flex flex-wrap items-center gap-2 md:items-start", showTimeline && clearOfDetails)}>
             {workspace === null && (
               <ToggleButtonGroup
-                label="Task view"
+                label={m.tasks.taskView}
                 type="single"
                 size="sm"
-                value={view}
+                value={shownView}
                 // Pressing the shown view again keeps it: one view is always shown.
                 onChange={(next) => typeof next === "string" && onViewChange?.(next as AllView)}
               >
-                <ToggleButton value="timeline" label="Timeline" />
-                <ToggleButton value="list" label="List" />
-                <ToggleButton value="plan" label="Plan" />
+                <ToggleButton value="timeline" label={m.tasks.timeline} />
+                <ToggleButton value="list" label={m.tasks.list} />
+                {planOffered && <ToggleButton value="plan" label={m.tasks.plan} />}
               </ToggleButtonGroup>
             )}
             <Button
               size="sm"
               variant="secondary"
-              className="ml-auto md:hidden"
-              label={activeFilters > 0 ? `Filters, ${activeFilters} active` : "Filters"}
+              className={cn("ml-auto max-md:min-h-11", !folded && "hidden")}
+              label={activeFilters > 0 ? m.tasks.activeFilters(activeFilters) : m.tasks.filters}
               icon={<SlidersHorizontal />}
               endContent={activeFilters > 0 ? <Badge variant="info" label={activeFilters} /> : undefined}
               aria-expanded={filtersOpen}
               aria-controls="task-filters"
               onClick={() => setFiltersOpen(!filtersOpen)}
             >
-              Filters
+              {m.tasks.filters}
             </Button>
-            <div id="task-filters" className={cn("contents", !filtersOpen && "max-md:hidden")}>
+            {/* Folded filters keep their Clear button in reach, beside the button that unfolds them. */}
+            {folded && activeFilters > 0 && (
+              <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.tasks.clearFilters} icon={<X />} onClick={clearFilters} />
+            )}
+            <div id="task-filters" className={folded && !filtersOpen ? "hidden" : "contents"}>
               {narrowable && (
                 <Selector
-                  label={showPlan ? "Plan workspace" : "Timeline workspace"}
+                  label={showPlan ? m.tasks.planWorkspace : m.tasks.timelineWorkspace}
                   isLabelHidden
                   size="sm"
+                  controlClassName="max-md:min-h-11"
                   value={filter === null ? "all" : String(filter)}
                   options={[
-                    { value: "all", label: "All workspaces" },
+                    { value: "all", label: m.tasks.allWorkspaces },
                     ...filterOptions.map((id) => ({ value: String(id), label: context.workspaceName(id) })),
                   ]}
                   onChange={(value) => setTimelineWorkspace(value === "all" ? null : Number(value))}
                 />
               )}
-              <TaskFilterBar filter={taskFilter} onChange={setTaskFilter} />
+              <TaskFilterBar
+                filter={taskFilter}
+                onChange={setTaskFilter}
+                autopilot={doriConnected}
+                finished={showTimeline ? { shown: showFinished, onChange: setShowFinished } : undefined}
+                onClear={!folded && activeFilters > 0 ? clearFilters : undefined}
+              />
             </div>
           </div>
-          {filtered.length === 0 && numbered === undefined ? (
+          {/* An open details sheet keeps its view mounted when completing the shown task leaves no match. */}
+          {filtered.length === 0 && numbered === undefined && !detailsOpen ? (
             <EmptyState
               icon={<Search />}
-              title="No tasks match the search and filters."
-              hint="Change the search text, status, or type, or clear the filters."
+              title={m.tasks.noMatches}
+              hint={m.tasks.noMatchesHint}
             />
           ) : !showTimeline ? (
             <>
@@ -306,13 +473,15 @@ export function TaskList({
                 <PlanView tasks={timelineTasks} onShowTask={setDetailId} />
               </>
             ) : (
-            <div role="region" aria-label="Tasks" className="flex flex-col gap-4">
+            // The bottom padding lets the last row scroll clear of the floating chat button. On a phone the
+            // top margin leaves the touch areas of the filter row and the Done toggle their full 44px.
+            <div role="region" aria-label={m.tasks.region} className="flex flex-col gap-4 pb-14 max-md:mt-2">
               {numbered && (
-                <section aria-label="Task number match" className="flex flex-col gap-2">
+                <section aria-label={m.tasks.numberMatch} className="flex flex-col gap-2">
                   <h3 className="text-sm font-medium text-muted-foreground">
-                    Task <span className="tabular-nums font-normal">#{numbered.id}</span>
+                    {fill(m.tasks.numberedTask, { number: <span className="tabular-nums font-normal">#{numbered.id}</span> })}
                   </h3>
-                  <ul aria-label="Task number match" className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
+                  <ul aria-label={m.tasks.numberMatch} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
                     <TaskRow
                       task={numbered}
                       tasks={allTasks.data}
@@ -329,12 +498,12 @@ export function TaskList({
                     <Button
                       size="sm"
                       variant="ghost"
-                      label={`Done ${doneCount}`}
+                      label={m.tasks.doneCount(doneCount)}
                       icon={<ChevronDown aria-hidden className={cn("transition-transform", !doneListed && "-rotate-90")} />}
                       aria-expanded={doneListed}
                       onClick={() => setDoneShown(!doneListed)}
                     >
-                      Done <span className="tabular-nums font-normal">{doneCount}</span>
+                      {fill(m.tasks.doneCountStyled, { count: <span className="tabular-nums font-normal">{doneCount}</span> })}
                     </Button>
                   </h3>
                   {/* Deleting acts on every done task of a workspace, so only a workspace's own list offers it. */}
@@ -343,7 +512,7 @@ export function TaskList({
               )}
               {olderLoader}
               {listed.length > 0 && (
-                <ul aria-label="Task list" className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
+                <ul aria-label={m.tasks.taskList} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
                   {listed.map((task) => (
                     <TaskRow
                       key={task.id}
@@ -358,33 +527,20 @@ export function TaskList({
               )}
             </div>
             )}
-              {detailId !== null && context.byId.has(detailId) && (
-                <Suspense fallback={<p className="text-sm text-muted-foreground">Loading details...</p>}>
-                  <TaskDetailsSheet onClose={() => setDetailId(null)}>
-                    <TaskRow
-                      key={detailId}
-                      task={context.byId.get(detailId)!}
-                      tasks={allTasks.data}
-                      context={context}
-                      showWorkspace
-                      detailed
-                      navigation={{ open: setDetailId, canOpen: (id) => context.byId.has(id) }}
-                    />
-                  </TaskDetailsSheet>
-                </Suspense>
-              )}
+              {detailsOpen && <TaskDetails task={context.byId.get(detailId)!} tasks={allTasks.data ?? []} context={context} onSelect={setDetailId} />}
             </>
           ) : (
             <ErrorBoundary label="the timeline">
-              <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading timeline...</p>}>
+              <Suspense fallback={<TimelineSkeleton />}>
                 <TaskGraph
                   tasks={[...timelineTasks, ...prerequisites]}
+                  filtered={timelineTasks.length === 0 && (tasks?.length ?? 0) > 0}
                   allTasks={allTasks.data}
                   dimmed={new Set(prerequisites.map((task) => task.id))}
                   workspaceLabel={(task) =>
                     filter === null || task.workspaceId !== filter ? context.workspaceName(task.workspaceId) : null
                   }
-                  statusLabel={(task) => statusLabel(task, context.byId)}
+                  statusLabel={(task) => statusLabel(task, context.byId, m)}
                   statusStyle={(task) => statusStyle(task, context.byId)}
                   ready={(task) => shownStatus(task, context.byId) === "ready"}
                   scale={timelineScale}
@@ -392,18 +548,20 @@ export function TaskList({
                   selectedTaskId={detailId}
                   onSelectedTaskChange={setDetailId}
                   shownTaskId={shownTask?.id ?? null}
+                  searchMatchId={numbered?.id}
                   onTaskShown={() => onTaskShown?.()}
                   onNearPast={allTasks.isFetchingNextPage || allTasks.isFetchNextPageError ? undefined : loadOlder}
                   renderDetail={(selected, navigation) => (
-                    <TaskRow
-                      key={selected.id}
-                      task={selected}
-                      tasks={allTasks.data ?? []}
-                      context={context}
-                      showWorkspace
-                      detailed
-                      navigation={navigation}
-                    />
+                    <TaskWithLane key={selected.id} task={selected.id}>
+                      <TaskRow
+                        task={selected}
+                        tasks={allTasks.data ?? []}
+                        context={context}
+                        showWorkspace
+                        detailed
+                        navigation={navigation}
+                      />
+                    </TaskWithLane>
                   )}
                 />
               </Suspense>
@@ -433,6 +591,7 @@ function scrollerOf(element: Element): Element {
  * to try again, instead of asking the server over and over.
  */
 function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; failed: boolean; onLoad: () => void }) {
+  const m = useMessages();
   const top = useRef<HTMLDivElement>(null);
   const latest = useRef({ loading, failed, onLoad });
   useEffect(() => {
@@ -474,11 +633,11 @@ function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; faile
   }, []);
   return (
     <div ref={top} className="flex min-h-8 items-center gap-2 text-sm text-muted-foreground">
-      <span role="status">{loading ? "Loading older finished tasks..." : ""}</span>
+      <span role="status">{loading ? m.tasks.loadingOlder : ""}</span>
       {failed && !loading && (
         <>
-          <span role="alert">Could not load older finished tasks.</span>
-          <Button size="sm" variant="secondary" label="Try again" onClick={onLoad} />
+          <span role="alert">{m.tasks.loadOlderError}</span>
+          <Button size="sm" variant="secondary" label={m.tasks.tryAgain} onClick={onLoad} />
         </>
       )}
     </div>
@@ -491,38 +650,72 @@ function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; faile
  */
 function filterChipStyle(tone: Tone, pressed: boolean, filled: string = toneChip[tone]) {
   return cn(
-    "gap-1 rounded-full border px-2",
+    "gap-1 rounded-full border px-2 max-md:min-h-11",
     pressed
       ? cn(filled, "border-transparent hover:brightness-95 dark:hover:brightness-125")
       : cn(toneOutline[tone], "bg-transparent"),
   );
 }
 
-/** Search text and status and type filters narrowing the task list and the timeline. */
-function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (filter: TaskFilter) => void }) {
+/** The status chips the filter bar shows before More is pressed. */
+const primaryStatuses: readonly (typeof shownStatuses)[number][] = ["ready", "in_progress", "done"];
+
+/**
+ * Search text and status and type filters narrowing the task list and the timeline. `finished` adds
+ * the timeline's Show finished chip; `onClear` adds Clear filters.
+ */
+function TaskFilterBar({
+  filter,
+  onChange,
+  autopilot,
+  finished,
+  onClear,
+}: {
+  filter: TaskFilter;
+  onChange: (filter: TaskFilter) => void;
+  /** Whether the agent auto-start chip is offered, which it is only while Dori is connected. */
+  autopilot: boolean;
+  finished?: { shown: boolean; onChange: (shown: boolean) => void };
+  onClear?: () => void;
+}) {
+  const m = useMessages();
+  const [moreStatuses, setMoreStatuses] = useState(false);
+  // A selected status stays visible even while the rest are collapsed, so an active filter is never hidden.
+  const visibleStatuses = shownStatuses.filter(
+    (status) => moreStatuses || primaryStatuses.includes(status) || filter.statuses.includes(status),
+  );
+  const hasMoreStatuses = shownStatuses.some((status) => !primaryStatuses.includes(status));
   return (
     <div
       role="search"
-      aria-label="Task filters"
+      aria-label={m.tasks.taskFilters}
       className="flex flex-1 flex-wrap items-center justify-end gap-2 max-md:grid max-md:basis-full max-md:grid-cols-2"
     >
-      <TextInput
-        type="search"
-        label="Search tasks"
-        isLabelHidden
-        size="sm"
-        placeholder="Search title, description, or #number"
-        containerClassName="w-56 max-md:col-span-2 max-md:w-full"
-        value={filter.query}
-        onChange={(query) => onChange({ ...filter, query })}
-      />
-      <div role="group" aria-label="Status filter" className="flex flex-wrap gap-1 max-md:col-span-2 max-md:gap-2">
-        {shownStatuses.map((status) => (
+      <div title={m.tasks.searchHint} className="w-56 max-md:col-span-2 max-md:w-full">
+        <TextInput
+          type="search"
+          label={m.tasks.searchTasks}
+          isLabelHidden
+          size="sm"
+          placeholder={m.tasks.searchPlaceholder}
+          containerClassName="w-full"
+          controlClassName="max-md:min-h-11 max-md:[&_input]:text-base"
+          value={filter.query}
+          onChange={(query) => onChange({ ...filter, query })}
+        />
+      </div>
+      {/* From md up the status chips take a row of their own, so the bar wraps the same way in every language. */}
+      <div
+        role="group"
+        aria-label={m.tasks.statusFilter}
+        className="flex flex-wrap gap-1 max-md:col-span-2 max-md:gap-2 md:order-last md:basis-full md:justify-end"
+      >
+        {visibleStatuses.map((status) => (
           // Not selected: a dot in the hue of the status chip. Selected: a check.
           <ToggleButton
             key={status}
             size="sm"
-            label={statusNames[status]}
+            label={m.tasks.statuses[status]}
             icon={<span aria-hidden className={cn("size-1.5 rounded-full", toneFill[statusTones[status]])} />}
             pressedIcon={<Check aria-hidden />}
             className={filterChipStyle(
@@ -533,31 +726,57 @@ function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (fi
             isPressed={filter.statuses.includes(status)}
             onPressedChange={() => onChange({ ...filter, statuses: toggleStatus(filter.statuses, status) })}
           >
-            {statusNames[status]}
+            {m.tasks.statuses[status]}
           </ToggleButton>
         ))}
+        {hasMoreStatuses && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={moreStatuses ? m.tasks.fewerStatuses : m.tasks.moreStatuses}
+            aria-expanded={moreStatuses}
+            onClick={() => setMoreStatuses(!moreStatuses)}
+          />
+        )}
       </div>
       <Selector
-        label="Type filter"
+        label={m.tasks.typeFilter}
         isLabelHidden
         size="sm"
+        controlClassName="max-md:min-h-11"
         value={filter.type ?? "all"}
-        options={[{ value: "all", label: "All types" }, ...taskTypes]}
+        options={[{ value: "all", label: m.tasks.allTypes }, ...taskTypeOptions(m)]}
         onChange={(value) => onChange({ ...filter, type: value === "all" ? null : (value as TaskType) })}
       />
-      <ToggleButton
-        size="sm"
-        label="Autopilot"
-        tooltip="Only tasks marked for autopilot"
-        icon={<Bot aria-hidden />}
-        className={filterChipStyle("info", filter.autopilot)}
-        isPressed={filter.autopilot}
-        onPressedChange={(autopilot) => onChange({ ...filter, autopilot })}
-      >
-        Autopilot
-      </ToggleButton>
-      {isFilterActive(filter) && (
-        <Button size="sm" variant="ghost" label="Clear filters" icon={<X />} onClick={() => onChange(emptyTaskFilter)} />
+      {autopilot && (
+        <ToggleButton
+          size="sm"
+          label={m.tasks.autopilot}
+          tooltip={m.tasks.autopilotFilter}
+          icon={<Bot aria-hidden />}
+          className={filterChipStyle("info", filter.autopilot)}
+          isPressed={filter.autopilot}
+          onPressedChange={(autopilot) => onChange({ ...filter, autopilot })}
+        >
+          {m.tasks.autopilot}
+        </ToggleButton>
+      )}
+      {finished && (
+        <ToggleButton
+          size="sm"
+          label={m.tasks.showFinished}
+          tooltip={m.tasks.showFinishedHint}
+          icon={<CircleCheck aria-hidden />}
+          className={filterChipStyle("success", finished.shown)}
+          isPressed={finished.shown}
+          onPressedChange={finished.onChange}
+        >
+          {m.tasks.showFinished}
+        </ToggleButton>
+      )}
+      {onClear && (
+        <Button size="sm" variant="ghost" className="max-md:min-h-11" label={m.tasks.clearFilters} icon={<X />} onClick={onClear} />
       )}
     </div>
   );
@@ -569,6 +788,7 @@ function TaskFilterBar({ filter, onChange }: { filter: TaskFilter; onChange: (fi
  * loaded pages may hold only the newest done tasks and a search may hide some.
  */
 function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
+  const m = useMessages();
   const deleteDone = useDeleteDoneTasks();
   // When the confirmation opened; null while it is closed.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
@@ -581,7 +801,6 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
   // the number deleted.
   const counted =
     openedAt !== null && count.isSuccess && count.dataUpdatedAt >= openedAt ? count.data : undefined;
-  const named = counted === undefined ? "done tasks" : `${counted} done ${counted === 1 ? "task" : "tasks"}`;
 
   function stopConfirming() {
     setOpenedAt(null);
@@ -592,38 +811,36 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
     <>
       <div
         role={confirming ? "group" : undefined}
-        aria-label={confirming ? `Delete ${named}?` : undefined}
+        aria-label={confirming ? m.tasks.deleteDoneQuestion(counted) : undefined}
         className={cn("ml-auto flex items-center gap-1 max-md:gap-2", confirming && "basis-full flex-wrap justify-end")}
         onKeyDown={confirming ? escapeCloses(stopConfirming, deleteDone.isPending) : undefined}
       >
         {confirming ? (
           <>
-            <span className="min-w-0 flex-1 basis-48 text-xs">
+            <span className="break-words-keep min-w-0 flex-1 basis-48 text-xs">
               {counted === undefined
-                ? "Counting done tasks..."
-                : counted === 1
-                  ? `Delete ${named}? It moves to Settings > Archive with its history, where it can be restored.`
-                  : `Delete ${named}? They move to Settings > Archive with their history, where they can be restored.`}
+                ? m.tasks.countingDone
+                : m.tasks.deleteDoneDescription(counted)}
             </span>
             <Button
               changesData
               size="sm"
               variant="destructive"
-              label={deleteDone.isPending ? "Deleting..." : "Confirm delete"}
+              label={deleteDone.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
               icon={<Trash2 />}
               isDisabled={deleteDone.isPending || counted === undefined || count.isFetching}
               onClick={() => deleteDone.mutate(workspace.id, { onSuccess: stopConfirming })}
             />
             {/* Focus lands on Back, so pressing Enter or Space again cannot delete. */}
-            <Button size="sm" variant="ghost" label="Back" autoFocus onClick={stopConfirming} />
+            <Button size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={stopConfirming} />
           </>
         ) : (
           <Button
             size="sm"
             variant="ghost"
-            label="Delete done"
+            label={m.tasks.deleteDone}
             icon={<Trash2 />}
-            tooltip="Move every done task of this workspace to the archive"
+            tooltip={m.tasks.deleteDoneHint}
             autoFocus={refocus}
             onClick={() => {
               deleteDone.reset();
@@ -634,41 +851,17 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
       </div>
       {deleteDone.isError ? (
         <p role="alert" className="basis-full text-xs text-destructive">
-          {deleteDone.error.message}
+          {errorMessage(deleteDone.error, m)}
         </p>
       ) : (
         confirming &&
         count.isError && (
           <p role="alert" className="basis-full text-xs text-destructive">
-            Could not count the done tasks: {count.error.message} Choose Back, then Delete done to count them again.
+            {m.tasks.countDoneError(errorMessage(count.error, m))}
           </p>
         )
       )}
     </>
-  );
-}
-
-/** A dashed placeholder for a list with nothing in it yet. */
-export function EmptyState({
-  title,
-  hint,
-  icon,
-  action,
-}: {
-  title: string;
-  hint?: string;
-  icon?: ReactNode;
-  action?: ReactNode;
-}) {
-  return (
-    <div className="flex flex-col items-center gap-1 rounded-xl border border-dashed px-6 py-10 text-center">
-      <span aria-hidden className="mb-1 text-muted-foreground [&_svg]:size-6">
-        {icon ?? <Inbox />}
-      </span>
-      <p className="text-sm font-medium">{title}</p>
-      {hint && <p className="max-w-sm text-xs text-muted-foreground">{hint}</p>}
-      {action && <div className="mt-2">{action}</div>}
-    </div>
   );
 }
 

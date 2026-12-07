@@ -17,38 +17,75 @@ toodo start
 ```
 
 Read the server log with `toodo logs` (`--follow` keeps printing new lines); it reads
-`journalctl --user -u toodo-server` for the systemd user service and `server.log` in the
+`journalctl --user -u toodo.service` for the systemd user service and `server.log` in the
 data directory for a server started by `toodo start`. `toodo restart` starts the server
 again. `toodo start` and `toodo init` stop with
 `127.0.0.1:47616 is already in use by another program; pick another port with: toodo init --port <port>`
 when another program has the port; run the command it prints.
 
-The server listens on loopback only by default, so `http://127.0.0.1:47616` works on the
-server itself. From another device, reach it through a tunnel; see
-[Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access).
+`toodo init` installs the server on every interface (`0.0.0.0:47616`), so
+`http://127.0.0.1:47616` works on the server itself and `http://<its LAN address>:47616`
+on other devices of the network; an install made with `--listen 127.0.0.1:<port>`, or from
+before this default, answers on the server itself only (run `toodo init --listen
+0.0.0.0:47616` to open it). To reach it over the internet from another device, see
+[Remote Access through toodo.dev](server.md#remote-access-through-toododev).
 
-### Sign-in says the token is wrong
+### The server does not start: restore a backup by hand
 
-The access token is the content of `web-token` in the data directory:
+When the database is damaged, the server stops at start and the web app and
+`POST /api/backups/restore` cannot restore a backup. `toodo start` then ends with
+`toodo-server exited (exit status: 1) before it accepted connections`, and `toodo logs`
+shows the cause, e.g.
+`cannot back up .../toodo.sqlite3 before migrating it to the schema of this version: database error: file is not a database`.
+Put a backup in its place by hand:
 
 ```sh
-cat ~/.local/share/toodo-server/web-token
+toodo stop
+toodo status                  # must say stopped and exit 3 before you touch the files
+cd ~/.local/share/toodo-server  # or the Data directory toodo status prints
+damaged=damaged-$(date +%Y%m%d-%H%M%S)
+mkdir "$damaged"
+mv toodo.sqlite3* "$damaged"/  # the database with its -wal and -shm files
+ls backups/                   # toodo-auto-*, toodo-pre-restore-*, toodo-pre-migration-*
+cp backups/toodo-auto-20261123-080310.sqlite3 toodo.sqlite3
+toodo start
+toodo doctor                  # ends with "No problems found." and exits 0
 ```
 
-Do not paste the MCP token (`mcp-token`): it is for agents and is rejected at `/api`.
+Move the `-wal` and `-shm` files together with `toodo.sqlite3`: they hold changes of the
+damaged file, which SQLite would otherwise apply to the backup. Pick the newest backup
+from before the trouble; the time in its name is UTC, and anything changed after it is
+lost. When *Settings > Backup & restore* names another directory, the backups are there (the
+`directory` in `backup-settings.json`). A backup of an older version is migrated on
+start, after a pre-migration backup of it. The damaged files stay in `damaged-<time>/`;
+delete them once the restored data looks right.
+
+### The sign-in command does not sign the browser in
+
+Run the command on the server's own machine, as the user the server runs as: it reads
+`web-token` from the data directory there and talks to the server over loopback. Its answer
+says what happened:
+
+- `No such file` from `cat` or `Get-Content`: the data directory is not the default one.
+  Put the path of `web-token` in the data directory (`toodo init` prints the directory)
+  in place of the one in the command.
+- `no sign-in waits for this code`: the code was used or is older than 5 minutes. Show a
+  new command on the sign-in screen and run that.
+- `Connection refused`: the server does not listen there; check `toodo status`.
+
 After 20 wrong tokens within a minute, the server answers `429` to that address for the
 rest of the minute, even with the right token; wait for it. A device token that expired
-asks you to sign in again with `web-token`.
+asks you to sign in again by command.
 
-### `toodo update` installs nothing
+### `toodo init` refuses to start
 
-`toodo update` stays on the channel of the installed version: `dev` for a prerelease,
-`latest` for a release. When the newest version of that channel is older than the
-installed one, it prints the command that installs it anyway,
-`toodo update --channel <channel> --allow-downgrade`. `toodo update --check` shows what
-the channel has without installing it. When the server does not answer after an update,
-`toodo update` goes back to the previous version by itself and exits `1`; `toodo logs`
-shows why the new version did not start.
+`toodo init` stops before it changes anything when the service it would write is in the
+way: a `toodo.service` it did not write (a checkout's; run Toodo from that checkout
+instead), a 1.x `toodo-server.service` or `toodo-server` launchd agent (move it over as
+[the 2.0.0 release notes](releases/v2.0.0.md#upgrading-from-1x) describe), or a server that
+already answers on the address (stop it, or pass `--port`). When the server it started does
+not answer within 30 s, it exits `1` and names the log: `journalctl --user -u toodo.service`
+on Linux, `server.log` in the data directory on macOS or without a service.
 
 ## Tasks
 
@@ -68,12 +105,11 @@ The token `toodo init` gave the agent was replaced, or the agent reaches another
 server. The `401` body names the server's instance. Run `toodo stop` and `toodo start`:
 they register the endpoint and the current token again with Claude Code and Codex where
 `toodo init` registered them. For other clients, copy the configuration from Settings >
-Agent access again.
+External AI connections again.
 
 ### The agent cannot reach Toodo from another machine
 
-The MCP endpoint listens on the server's loopback port only, and Toodo opens no tunnels to
-other machines. Reach it from there the way a browser does, through an SSH tunnel
+The endpoint for coding agents is local to the server. From another machine, use SSH port forwarding
 (`ssh -L 47616:127.0.0.1:47616 <server>`), then use `http://127.0.0.1:47616/mcp` with the
-MCP token. See [Agents](server.md#agents) and
-[Off the Machine](server.md#off-the-machine-cloudflare-tunnel-and-access).
+MCP token. See [Agents](server.md#agents). For OAuth clients, see
+[Chat Apps over OAuth](server.md#chat-apps-over-oauth).

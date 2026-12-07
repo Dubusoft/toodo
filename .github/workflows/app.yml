@@ -1,0 +1,83 @@
+name: App
+
+# Deploys the web app built for the relay (app/README.md): to dev.toodo.dev on every push to dev that touches it, and,
+# only when dispatched by hand with target production, to app.toodo.dev.
+on:
+  push:
+    branches:
+      - dev
+    paths:
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "vite.config.ts"
+      - "vite-pwa.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "app/**"
+      - ".github/workflows/app.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "dev deploys dev.toodo.dev; production deploys app.toodo.dev"
+        type: choice
+        options:
+          - dev
+          - production
+        default: dev
+
+permissions:
+  contents: read
+
+env:
+  TARGET: ${{ inputs.target || 'dev' }}
+
+concurrency:
+  group: app-deploy-${{ inputs.target || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy ${{ (inputs.target || 'dev') == 'production' && 'app.toodo.dev' || 'dev.toodo.dev' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build the web app for the relay
+        env:
+          VITE_TOODO_RELAY: wss://relay.toodo.dev
+        run: npx vite build
+
+      # The mobile apps' links on this origin are verified by these files: assetlinks.json for Android App Links, and
+      # apple-app-site-association, made from the team id and served as JSON (app/_headers), for iOS universal links
+      # (app/README.md).
+      - name: Add the app's .well-known files
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cp -R app/.well-known dist-web/
+          cp app/_headers dist-web/_headers
+          if [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::warning::APPLE_TEAM_ID is empty; skipping apple-app-site-association"
+          else
+            node -e 'require("fs").writeFileSync("dist-web/.well-known/apple-app-site-association", JSON.stringify({ applinks: { details: [{ appIDs: [`${process.env.APPLE_TEAM_ID}.com.dubusoft.toodo`], components: [{ "/": "*" }] }] } }) + "\n")'
+          fi
+
+      - name: Deploy to Cloudflare Workers
+        working-directory: app
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$TARGET" = production ]; then
+            npx --yes wrangler@4 deploy
+          else
+            npx --yes wrangler@4 deploy --env dev
+          fi

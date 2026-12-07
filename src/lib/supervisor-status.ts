@@ -1,0 +1,118 @@
+// The Dori status panel's snapshot: what the supervisor Worker pushes to the core over
+// loopback (`PUT /mcp/supervisor-status` with the MCP token), and what the core streams to
+// the web app (`GET /api/supervisor/status`). The core keeps only the latest one, in memory.
+// Types only: the server, the web app, and the supervisor in `dori/` all import this file.
+
+/** Where a lane is in its life, as Dori's lane registry names it. */
+export type SupervisorLaneStatus = "working" | "paused" | "done-claimed" | "verified-done" | "not-done" | "closed";
+
+/**
+ * The last lines of a lane's terminal; `styled`, from a runner that reads it, holds the same lines with their SGR
+ * colors and styles, one row per line, each row starting from the default style.
+ */
+export type SupervisorScreen = { readonly text: string; readonly styled?: string };
+
+/** One open lane as the panel shows it. */
+export type SupervisorLane = {
+  readonly key: string;
+  /** Absent from an older supervisor, which sends working lanes only. */
+  readonly status?: SupervisorLaneStatus;
+  /** The Toodo task the lane works on, when it named one. */
+  readonly task: number | null;
+  /** The runner the lane runs on (`local` for this host). */
+  readonly machine: string;
+  readonly model: string | null;
+  /** Minutes since the lane opened. */
+  readonly ageMin: number;
+  /** The lane's last progress line. */
+  readonly progress: string | null;
+  /**
+   * The lane's latest `dori report` row: its kind (`progress`, `milestone`, `blocked`, `question`, `done`, ...), its text,
+   * and `at`, the epoch milliseconds it was reported at. Absent when the lane has no report, and from an older supervisor.
+   */
+  readonly report?: { readonly kind: string; readonly text: string; readonly at: number };
+  /** The lane's pull request as an `https` link, when it has one; absent from an older supervisor. */
+  readonly prUrl?: string;
+  /**
+   * The owner started the lane from the web app with its agent waiting for them: only such a lane offers its terminal for
+   * input (the core decides each attempt). Absent on every other lane, and from an older supervisor.
+   */
+  readonly webManual?: true;
+  /**
+   * The last lines of the lane's terminal, read when the snapshot was taken; `null` when
+   * nobody was watching the panel then, an error when the screen could not be read.
+   */
+  readonly screen: SupervisorScreen | { readonly error: string } | null;
+};
+
+/** One runner machine Dori knows, connected or not, `local` (this host) first. */
+export type SupervisorMachine = {
+  readonly label: string;
+  /** The name the owner gave it, shown in place of the label; absent when it has none, and from an older supervisor. */
+  readonly name?: string;
+  readonly state: "connected" | "stale" | "offline" | "lost" | "revoked";
+  /** The runner's version, when it reported one. */
+  readonly version: string | null;
+  /** The machine's last guard sample, `null` before the first; a reading the runner could not take is absent. */
+  readonly sample: {
+    readonly level: "ok" | "alert" | "critical";
+    readonly os?: string;
+    readonly load1?: number;
+    readonly memFreePct?: number;
+    readonly diskFreeGb?: number;
+    /** Seconds since the sample was taken. */
+    readonly ageSec: number;
+  } | null;
+};
+
+/** One usage window of an AI account: `5h` (the five-hour limit) or `7d` (the weekly one). */
+export type SupervisorQuotaWindow = {
+  readonly window: "5h" | "7d";
+  /** Percent of the limit used, 0 to 100. */
+  readonly usedPct: number;
+  /** Epoch milliseconds the window resets at, when the provider said. */
+  readonly resetAt: number | null;
+};
+
+/** One AI account's usage as the panel draws it, from the same read as the quota text. */
+export type SupervisorQuotaAccount = {
+  /** The provider's display name (`Claude SDK`, `OpenAI`). */
+  readonly provider: string;
+  /** The account, named only when its provider has more than one. */
+  readonly account: string | null;
+  /** Its windows; empty when no usage was read. */
+  readonly windows: readonly SupervisorQuotaWindow[];
+  /** Why no usage was read (`token-expired`, `stale-read`), when none was. */
+  readonly unavailable: string | null;
+  /** Epoch milliseconds of the usage shown, when it is older than the cache keeps reads fresh. */
+  readonly staleSince: number | null;
+  /** Epoch milliseconds until which the account is not asked again, after a rate limit. */
+  readonly backoffUntil: number | null;
+};
+
+export type SupervisorStatusSnapshot = {
+  /** Epoch milliseconds the supervisor collected the snapshot at. */
+  readonly at: number;
+  /** The pages of `dori status`. */
+  readonly status: readonly string[];
+  /**
+   * The `/quota` text read through the shared quota cache, `fetchedAt` being when the usage
+   * endpoints were last called; an error when the read failed; `null` when nobody was
+   * watching the panel, so no read was made. `accounts` is the same read per account; absent from an older
+   * supervisor, whose text is shown as it is.
+   */
+  readonly quota:
+    | { readonly text: string; readonly fetchedAt: number | null; readonly accounts?: readonly SupervisorQuotaAccount[] }
+    | { readonly error: string }
+    | null;
+  readonly lanes: readonly SupervisorLane[];
+  /** Absent from an older supervisor. */
+  readonly machines?: readonly SupervisorMachine[];
+};
+
+/** The core's answer to a push, and to `GET /mcp/supervisor-status`: how many panels are open. */
+export type SupervisorStatusWatchers = { readonly watchers: number };
+
+/** The event a panel stream sends with each snapshot. A stream opened before the first push
+ * starts with `ready` and gets its first `status` with that push. */
+export const SUPERVISOR_STATUS_EVENT = "status";

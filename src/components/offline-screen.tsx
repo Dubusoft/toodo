@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { WifiOff } from "lucide-react";
 import { Button } from "@/components/button";
 import { When } from "@/components/when";
+import { fill, useMessages } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queries";
 import { reachability, retryNow, signInExpired, subscribeReachability, unreachableCause } from "@/web/connection";
 
@@ -27,41 +28,43 @@ export function ConnectionGate({ children }: { children: ReactNode }) {
 }
 
 function OfflineBanner({ retrying }: { retrying: boolean }) {
-  const reason = navigator.onLine ? unreachableCause() : "This device is offline.";
+  const m = useMessages();
+  const copy = m.app.offline;
+  const reason = navigator.onLine ? unreachableCause(m) : copy.deviceOffline;
   // Only a reload signs in to the proxy again, so waiting for an answer would never end.
   const signIn = navigator.onLine && signInExpired();
   const loadedAt = useQueryClient().getQueryState(queryKeys.tasks)?.dataUpdatedAt;
+  // From `md` up the sidebar stays beside the main column, so the banner centres over that column, clear of the
+  // account row at the sidebar's foot; on a phone it spans the screen and the drawer makes room for it (`App.tsx`).
   return (
     <div
       role="alert"
-      className="fixed inset-x-2 bottom-2 z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-500 bg-amber-100 p-3 text-sm text-amber-950 shadow-md dark:bg-amber-950 dark:text-amber-100"
+      className="fixed inset-x-2 bottom-2 z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-500 bg-amber-100 p-3 text-sm text-amber-950 shadow-md md:left-[calc(var(--sidebar-width)+0.5rem)] dark:bg-amber-950 dark:text-amber-100"
     >
       <WifiOff aria-hidden className="size-4 shrink-0" />
-      <div className="min-w-0 flex-1">
+      <div className="break-words-keep min-w-0 flex-1">
         <p className="font-medium">
-          {signIn ? "Sign in to the Toodo server again" : "Can't reach the Toodo server"}
+          {signIn ? copy.signIn : copy.unreachable}
         </p>
         <p className="text-xs">
-          {reason}{" "}
-          {loadedAt ? (
-            <>
-              Read-only: the tasks shown were loaded <When at={Math.floor(loadedAt / 1000)} /> and may be out of date.
-            </>
-          ) : (
-            "What you see may be out of date."
-          )}{" "}
-          {signIn
-            ? "Changes are paused until you sign in again."
-            : "Changes are paused. Toodo reconnects on its own as soon as the server answers."}
+          {loadedAt ? fill(copy.readOnly, { when: <When at={Math.floor(loadedAt / 1000)} /> }) : copy.stale}{" "}
+          {signIn ? copy.pausedSignIn : copy.paused}
         </p>
+        {reason && (
+          <details className="mt-1">
+            <summary className="cursor-pointer text-xs underline-offset-2 hover:underline">{copy.details}</summary>
+            <p className="text-xs">{reason}</p>
+          </details>
+        )}
       </div>
       {signIn ? (
-        <Button size="sm" variant="secondary" label="Reload" onClick={() => location.reload()} />
+        <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.app.reload} onClick={() => location.reload()} />
       ) : (
         <Button
           size="sm"
           variant="secondary"
-          label={retrying ? "Trying..." : "Retry now"}
+          className="max-md:min-h-11"
+          label={retrying ? copy.trying : m.app.retryNow}
           isDisabled={retrying}
           onClick={retryNow}
         />

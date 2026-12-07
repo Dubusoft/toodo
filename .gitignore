@@ -21,7 +21,6 @@ playwright-report
 
 # Editor directories and files
 .vscode/*
-!.vscode/extensions.json
 .idea
 .DS_Store
 *.suo
@@ -35,3 +34,6 @@ playwright-report
 
 # npm packaging output
 dist-npm
+dist-bin
+dist-release
+npm/toodo/vendor

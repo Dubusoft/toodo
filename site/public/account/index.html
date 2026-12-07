@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="same-origin">
+  <title>Your account | Toodo</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/remote-access.css">
+  <script type="module" src="/account/account.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="logo-google" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5a5.6 5.6 0 0 1-2.4 3.6v3h3.9c2.2-2.1 3.5-5.1 3.5-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 6-1.1 8-2.9l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.1 0-5.8-2.1-6.7-5H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.3a7.2 7.2 0 0 1 0-4.6V6.6H1.3a12 12 0 0 0 0 10.8l4-3.1z"/><path fill="#EA4335" d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.3 6.6l4 3.1c.9-2.9 3.6-4.9 6.7-4.9z"/></symbol>
+    <symbol id="logo-apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.4 12.6c0-2.6 2.1-3.8 2.2-3.9-1.2-1.8-3.1-2-3.7-2-1.6-.2-3.1.9-3.9.9-.8 0-2-.9-3.4-.9-1.7 0-3.3 1-4.2 2.6-1.8 3.1-.5 7.7 1.3 10.2.9 1.2 1.9 2.6 3.2 2.6 1.3-.1 1.8-.8 3.3-.8 1.6 0 2 .8 3.4.8 1.4 0 2.3-1.3 3.1-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.7-1-2.7-4.1zM13.9 5c.7-.9 1.2-2 1.1-3.2-1 0-2.3.7-3 1.6-.7.8-1.3 2-1.1 3.1 1.1.1 2.3-.6 3-1.5z"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  </svg>
+  <div class="container access-shell">
+    <header class="access-header"><a class="brand" href="/">Toodo</a></header>
+    <main>
+      <h1 class="h2" id="title">Your account</h1>
+      <p class="lede" id="lede">Your Toodo account signs in the machines you reach through remote access.</p>
+      <noscript><p>Enable JavaScript to manage your account.</p></noscript>
+      <p id="status" role="status">Checking your session…</p>
+      <button id="retry" class="btn btn--ghost" type="button" hidden>Retry</button>
+      <div class="card access-card" hidden id="chooser">
+        <h2>Choose an account</h2>
+        <p id="chooser-account"></p>
+        <div class="access-actions">
+          <button class="btn btn--primary" id="choose-continue" type="button">Continue</button>
+          <button class="btn btn--ghost" id="choose-other" type="button">Use a different account</button>
+        </div>
+      </div>
+      <div class="card access-card" hidden id="authentication">
+        <h2 id="auth-title">Sign in</h2>
+        <p id="auth-help">Use the Google or Apple account you signed up with.</p>
+        <div class="provider-buttons">
+          <form method="post" action="/api/v1/auth/google" data-provider="google" hidden>
+            <input type="hidden" name="code">
+            <input type="hidden" name="next">
+            <button class="btn btn--ghost provider-button"><svg class="provider-logo" aria-hidden="true"><use href="#logo-google"/></svg><span>Continue with Google</span></button>
+          </form>
+          <form method="post" action="/api/v1/auth/apple" data-provider="apple" hidden>
+            <input type="hidden" name="code">
+            <input type="hidden" name="next">
+            <button class="btn btn--ghost provider-button"><svg class="provider-logo" aria-hidden="true"><use href="#logo-apple"/></svg><span>Continue with Apple</span></button>
+          </form>
+        </div>
+        <p id="no-providers" hidden>Sign-in is unavailable right now. Try again later.</p>
+        <p class="auth-switch"><span id="switch-text">New to Toodo?</span> <a id="auth-switch" href="/account/?mode=signup">Create an account</a></p>
+      </div>
+      <section class="card access-card setup" hidden id="setup" aria-labelledby="setup-title">
+        <h2 id="setup-title">Connect your server</h2>
+        <p id="setup-intro"></p>
+        <p>On the machine that runs Toodo, run the command for its system:</p>
+        <div data-tabs>
+          <div class="install-tabs" role="tablist" aria-label="System">
+            <button type="button" role="tab" id="tab-posix" aria-controls="panel-posix" aria-selected="true">Linux or macOS</button>
+            <button type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows</button>
+          </div>
+          <div class="install-panel" role="tabpanel" id="panel-posix" aria-labelledby="tab-posix">
+            <pre><code id="install-link"><span class="p" aria-hidden="true">$ </span><span id="install-command">Preparing your command…</span></code></pre>
+            <button class="copy" type="button" data-copy-target="install-link" aria-label="Copy the Linux or macOS install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          </div>
+          <div class="install-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" hidden>
+            <pre><code id="install-link-windows"><span class="p" aria-hidden="true">PS> </span><span id="install-command-windows">Preparing your command…</span></code></pre>
+            <button class="copy" type="button" data-copy-target="install-link-windows" aria-label="Copy the Windows install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          </div>
+        </div>
+        <p>Linux or macOS on x86_64 or arm64, or Windows 10 1809 or later or Windows 11 on x64, in Windows PowerShell or PowerShell 7. It installs Toodo with Dori and links the machine to this account. Where Toodo is already installed it only links it, so running it again is safe. Once the machine is online, signing in to this account opens it on any device, with nothing to approve there.</p>
+        <p class="setup-expiry"><span id="install-expiry"></span> <button class="btn btn--ghost" id="new-link" type="button">Show a new command</button></p>
+      </section>
+      <div class="card access-card" hidden id="account">
+        <h2>Remote access</h2>
+        <p id="signed-in"></p>
+        <section id="remote-details" aria-label="Remote access details" hidden>
+          <dl>
+            <dt>Status</dt><dd id="state"></dd>
+            <dt>Server</dt><dd id="machine"></dd>
+          </dl>
+          <p id="server-offline" hidden></p>
+          <section class="sign-in-methods" aria-labelledby="machines-title">
+            <h3 id="machines-title">Machines</h3>
+            <p class="machines-help">Your account has one server, the machine signing in opens. Every other machine is a Dori runner that works for it. To switch servers, disconnect this one, then install or connect the new one; its tasks and data stay on it.</p>
+            <ul id="machines"></ul>
+          </section>
+        </section>
+        <section class="sign-in-methods" aria-labelledby="methods-title">
+          <h3 id="methods-title">Sign-in methods</h3>
+          <ul id="methods"></ul>
+        </section>
+        <div class="access-actions">
+          <a class="btn btn--primary" id="open-link" href="/" hidden>Open your Toodo</a>
+          <a class="btn btn--ghost" id="connect-link" href="/connect/">Approve a machine</a>
+          <button class="btn btn--ghost" id="logout" type="button">Sign out</button>
+        </div>
+      </div>
+      <section class="card access-card" hidden id="delete" aria-labelledby="delete-title">
+        <h2 id="delete-title">Delete account</h2>
+        <p>Deleting your account removes everything toodo.dev keeps for it: your sign-in methods, your sessions, and your handle. Every machine linked to the account is signed out and can no longer be reached through remote access.</p>
+        <p>The Toodo data on your own machines is not touched, and Toodo keeps running there. Deletion cannot be undone.</p>
+        <div class="access-actions">
+          <button class="btn btn--ghost danger" id="delete-account" type="button">Delete account</button>
+        </div>
+      </section>
+      <p class="access-legal"><a href="/privacy/">Privacy</a></p>
+    </main>
+  </div>
+</body>
+</html>

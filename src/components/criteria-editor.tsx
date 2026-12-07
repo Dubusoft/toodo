@@ -1,18 +1,12 @@
+import { en, type Messages } from "@/locales/en";
+import { useMessages } from "@/lib/i18n";
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
-import { Selector } from "@astryxdesign/core/Selector";
+import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Button, IconButton } from "@/components/button";
 import type { CheckKind, Criterion, CriterionId, CriterionInput, TaskId } from "@/lib/bindings";
 
-
-export const criterionKindLabels: Record<CheckKind, string> = {
-  manual: "Manual",
-  url: "URL responds",
-};
-
-/** The kinds a criterion can have, in the order the editor offers them. */
-const criterionKinds: CheckKind[] = ["manual", "url"];
 
 /** Kinds checked against a target their author gives: the URL to fetch. */
 export function takesTarget(kind: CheckKind): boolean {
@@ -48,17 +42,17 @@ export function criterionInputs(drafts: CriterionDraft[]): CriterionInput[] {
 }
 
 /** Why the backend would reject the target of a row, or null when it takes it. */
-export function targetProblem(draft: CriterionDraft): string | null {
+export function targetProblem(draft: CriterionDraft, m: Messages = en): string | null {
   if (draft.text.trim() === "") return null;
   const target = draft.target.trim();
-  if (draft.kind === "url" && !/^https?:\/\/\S*$/.test(target)) return "Enter an http:// or https:// URL";
+  if (draft.kind === "url" && !/^https?:\/\/\S*$/.test(target)) return m.details.criteria.invalidUrl;
   return null;
 }
 
 /**
- * The completion criteria of a new or an edited task: one row per criterion with what has
- * to hold, how it is checked, and the URL a check fetches. In the edit form
- * of a task, `taskId` ends the labels with ` of #id`.
+ * The completion criteria of a new or an edited task: a checklist with one row per criterion
+ * holding what has to hold. "Add automatic check" adds a row that also takes a web address
+ * Toodo checks by itself. In the edit form of a task, `taskId` ends the labels with ` of #id`.
  */
 export function CriteriaEditor({
   criteria,
@@ -69,14 +63,14 @@ export function CriteriaEditor({
   onChange: (criteria: CriterionDraft[]) => void;
   taskId?: TaskId;
 }) {
+  const m = useMessages();
   // The row just added gets the focus.
   const [addedKey, setAddedKey] = useState<number | null>(null);
-  const of = taskId === undefined ? "" : ` of #${taskId}`;
   const update = (key: number, change: Partial<CriterionDraft>) =>
     onChange(criteria.map((draft) => (draft.key === key ? { ...draft, ...change } : draft)));
 
-  function add() {
-    const draft = criterionDraft();
+  function add(kind: CheckKind = "manual") {
+    const draft = { ...criterionDraft(), kind };
     setAddedKey(draft.key);
     onChange([...criteria, draft]);
   }
@@ -87,61 +81,61 @@ export function CriteriaEditor({
         <ol className="flex flex-col gap-1 max-md:gap-2">
           {criteria.map((draft, index) => {
             const n = index + 1;
-            const problem = targetProblem(draft);
+            const problem = targetProblem(draft, m);
             return (
-              // Below md each criterion is a block: its text on the first line, kind and remove on the next.
+              // Below md each criterion is a block: its text on the first line, web address label and field on the next, and remove beside the text.
               <li
                 key={draft.key}
-                className="flex flex-wrap items-center gap-1 max-md:grid max-md:grid-cols-[1rem_1fr_auto] max-md:gap-2 max-md:rounded-lg max-md:border max-md:p-2"
+                className="flex items-start gap-1 max-md:grid max-md:grid-cols-[1rem_1fr_auto] max-md:items-center max-md:gap-2 max-md:rounded-lg max-md:border max-md:p-2"
               >
-                <span aria-hidden className="w-4 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                <span aria-hidden className="w-4 shrink-0 text-right text-xs leading-6 tabular-nums text-muted-foreground">
                   {n}
                 </span>
-                <TextInput
-                  size="sm"
-                  containerClassName="flex-1 basis-48 max-md:col-span-2"
-                  label={`Criterion ${n} text${of}`}
-                  isLabelHidden
-                  placeholder="What has to hold, e.g. Docs updated"
-                  value={draft.text}
-                  onChange={(text) => update(draft.key, { text })}
-                  hasAutoFocus={draft.key === addedKey}
-                />
-                <span className="max-md:col-start-2 max-md:row-start-2" title="How the criterion is checked">
-                  <Selector
+                {/* From md on, a wrapped URL field stays in line with the text; below md its fields join the grid. */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 max-md:contents">
+                  <TextInput
                     size="sm"
-                    label={`Criterion ${n} kind${of}`}
+                    containerClassName="flex-1 basis-48"
+                    label={m.details.criteria.text(n, taskId)}
                     isLabelHidden
-                    value={draft.kind}
-                    options={criterionKinds.map((kind) => ({ value: kind, label: criterionKindLabels[kind] }))}
-                    onChange={(kind) => update(draft.key, { kind: kind as CheckKind })}
+                    placeholder={m.details.criteria.textPlaceholder}
+                    value={draft.text}
+                    onChange={(text) => update(draft.key, { text })}
+                    hasAutoFocus={draft.key === addedKey}
                   />
-                </span>
-                {takesTarget(draft.kind) && (
-                  <span
-                    className="flex-1 basis-40 max-md:col-span-2 max-md:col-start-2 max-md:row-start-3"
-                    title={problem ?? "Toodo checks that a GET of this URL succeeds"}
-                  >
-                    <TextInput
-                      size="sm"
-                      controlClassName="font-mono"
-                      label={`Criterion ${n} target${of}`}
-                      isLabelHidden
-                      status={problem === null ? undefined : { type: "error", message: problem }}
-                      statusVariant="tooltip"
-                      placeholder="https://example.com/health"
-                      value={draft.target}
-                      onChange={(target) => update(draft.key, { target })}
+                  {takesTarget(draft.kind) && (
+                    <Badge
+                      className="shrink-0 max-md:col-span-2 max-md:col-start-2 max-md:row-start-2 max-md:justify-self-start"
+                      label={m.details.criterionKind[draft.kind]}
                     />
-                  </span>
-                )}
+                  )}
+                  {takesTarget(draft.kind) && (
+                    <span
+                      className="flex-1 basis-40 max-md:col-span-2 max-md:col-start-2 max-md:row-start-3"
+                      title={problem ?? m.details.criteria.urlHint}
+                    >
+                      <TextInput
+                        size="sm"
+                        controlClassName="font-mono"
+                        inputMode="url"
+                        label={m.details.criteria.target(n, taskId)}
+                        isLabelHidden
+                        status={problem === null ? undefined : { type: "error", message: problem }}
+                        statusVariant="tooltip"
+                        placeholder={m.details.criteria.urlPlaceholder}
+                        value={draft.target}
+                        onChange={(target) => update(draft.key, { target })}
+                      />
+                    </span>
+                  )}
+                </div>
                 <IconButton
                   size="sm"
                   variant="ghost"
-                  label={`Remove criterion ${n}${of}`}
-                  tooltip="Remove criterion"
+                  label={m.details.criteria.remove(n, taskId)}
+                  tooltip={m.details.criteria.removeTooltip}
                   icon={<X />}
-                  className="max-md:col-start-3 max-md:row-start-2"
+                  className="max-md:col-start-3 max-md:row-start-1"
                   onClick={() => onChange(criteria.filter((other) => other.key !== draft.key))}
                 />
               </li>
@@ -149,16 +143,27 @@ export function CriteriaEditor({
           })}
         </ol>
       )}
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="self-start"
-        label="Add criterion"
-        icon={<Plus />}
-        aria-label={taskId === undefined ? undefined : `Add criterion to #${taskId}`}
-        onClick={add}
-      />
+      <div className="flex flex-wrap gap-1">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="max-md:min-h-11"
+          label={m.details.criteria.add}
+          icon={<Plus />}
+          aria-label={taskId === undefined ? undefined : m.details.criteria.addTo(taskId)}
+          onClick={() => add()}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="text-muted-foreground max-md:min-h-11"
+          label={m.details.criteria.addAutoCheck}
+          aria-label={taskId === undefined ? undefined : m.details.criteria.addAutoCheckTo(taskId)}
+          onClick={() => add("url")}
+        />
+      </div>
     </div>
   );
 }

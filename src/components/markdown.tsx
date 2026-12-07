@@ -1,9 +1,14 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
-import type { ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import type { Parent, RootContent } from "mdast";
+import { memo, type ReactNode } from "react";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { TaskLinks, TaskNumberLink } from "@/components/task-links";
+import type { TaskId } from "@/lib/bindings";
+import { useMessages } from "@/lib/i18n";
+import { taskIdsOf, taskTextParts } from "@/lib/task-links";
 import { cn } from "@/lib/utils";
 
 // Only these open in the system browser; anything else (relative paths) stays plain text.
@@ -22,14 +27,39 @@ function Link({ href, children }: { href?: string; children: ReactNode }) {
       title={href}
       onClick={open}
       onAuxClick={open}
-      className="text-primary underline underline-offset-2 hover:no-underline"
+      className="rounded-sm text-primary underline underline-offset-2 hover:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {children}
     </a>
   );
 }
 
-const heading = "text-sm font-semibold text-foreground";
+// Text is sized with the Astryx type tokens, not Tailwind's fixed sizes: Astryx scales its tokens
+// with the reader's text size (the system font scale on Android, Dynamic Type on iOS) and gives
+// every paragraph its body size, so list items, headings, code, and tables follow the same scale.
+const body = "text-(length:--text-body-size) leading-(--text-body-leading)";
+const small = "text-(length:--font-size-sm)";
+
+// The extra space above a heading ties it to the text it introduces rather than the text before it.
+const headingLook = "font-semibold text-foreground not-first:mt-1";
+const heading = cn(body, headingLook);
+
+// Only these images are fetched, and only in a document (see `documentComponents`).
+const webImage = /^https?:/i;
+
+function ImageLink({ src, alt }: { src?: unknown; alt?: string }) {
+  const href = typeof src === "string" ? src : undefined;
+  return <Link href={href}>{alt || href}</Link>;
+}
+
+function Checkbox({ checked }: { checked?: boolean }) {
+  const m = useMessages();
+  return (
+    <span role="img" aria-label={checked ? m.app.markdownDone : m.app.markdownNotDone} className="mr-1.5 inline-block align-middle">
+      {checked ? <SquareCheck className="size-4 text-foreground" /> : <Square className="size-4" />}
+    </span>
+  );
+}
 
 // Descriptions come from users and agents; raw HTML is shown as text (react-markdown's
 // default without rehype-raw) and images become links instead of remote fetches.
@@ -41,41 +71,120 @@ const components: Components = {
   h5: ({ children }) => <h6 className={heading}>{children}</h6>,
   h6: ({ children }) => <h6 className={heading}>{children}</h6>,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
-  img: ({ src, alt }) => <Link href={typeof src === "string" ? src : undefined}>{alt || src}</Link>,
+  img: ({ src, alt }) => <ImageLink src={src} alt={alt} />,
   ul: ({ className, children }) => (
     <ul className={cn("list-disc pl-5", className === "contains-task-list" && "list-none pl-0.5")}>{children}</ul>
   ),
   ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
-  input: ({ type, checked }) =>
-    type === "checkbox" ? (
-      <span role="img" aria-label={checked ? "Done" : "Not done"} className="mr-1.5 inline-block align-middle">
-        {checked ? <SquareCheck className="size-4 text-foreground" /> : <Square className="size-4" />}
-      </span>
-    ) : null,
+  input: ({ type, checked }) => type === "checkbox" ? <Checkbox checked={checked} /> : null,
   blockquote: ({ children }) => <blockquote className="border-l-2 pl-3">{children}</blockquote>,
   pre: ({ children }) => (
-    <pre className="overflow-x-auto rounded-md bg-muted p-2 font-mono text-xs [&_code]:bg-transparent [&_code]:p-0">
+    // The block sets the size of its code, which would otherwise shrink again by the inline code's 0.85em.
+    <pre
+      className={cn(
+        "overflow-x-auto rounded-md bg-muted p-2 font-mono focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[1em]",
+        small,
+      )}
+    >
       {children}
     </pre>
   ),
   code: ({ children }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>,
   table: ({ children }) => (
     <div className="overflow-x-auto">
-      <table className="border-collapse text-xs">{children}</table>
+      <table className={cn("border-collapse", small)}>{children}</table>
     </div>
   ),
-  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium">{children}</th>,
-  td: ({ children }) => <td className="border px-2 py-1">{children}</td>,
+  // `break-word` rather than the container's `anywhere`: a cell keeps its words whole, so a wide
+  // table scrolls sideways instead of squeezing its columns until words break mid-letter.
+  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium [overflow-wrap:break-word]">{children}</th>,
+  td: ({ children }) => <td className="border px-2 py-1 [overflow-wrap:break-word]">{children}</td>,
   hr: () => <hr className="border-border" />,
+  // Only `remarkTaskNumbers` makes spans, each holding one task number.
+  span: ({ node, children }) => (
+    <TaskNumberLink number={{ id: Number(node?.properties.dataTaskId), text: String(children) }} />
+  ),
 };
 
-/** A task description rendered as GitHub-flavored Markdown. */
-export default function Markdown({ source, className }: { source: string; className?: string }) {
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-sm text-muted-foreground", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+// Code and links keep their text as written, so a URL's #fragment is never a task number.
+const keepsText = new Set<RootContent["type"]>(["code", "inlineCode", "link", "linkReference"]);
+
+function linkTaskNumbers(parent: Parent) {
+  parent.children = parent.children.flatMap((child): RootContent[] => {
+    if (child.type === "text") {
+      return taskTextParts(child.value).map((part) =>
+        typeof part === "string"
+          ? { type: "text", value: part }
+          : { type: "text", value: part.text, data: { hName: "span", hProperties: { dataTaskId: part.id } } },
+      );
+    }
+    if ("children" in child && !keepsText.has(child.type)) linkTaskNumbers(child);
+    return [child];
+  }) as Parent["children"];
+}
+
+/** Turns each task number in the text into a span `components.span` renders as a `TaskNumberLink`. */
+function remarkTaskNumbers() {
+  return linkTaskNumbers;
+}
+
+// A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
+// levels stand out as a document's, and its web images show, requested without the app's address
+// as the referrer. Raw HTML stays text here too.
+const documentComponents: Components = {
+  ...components,
+  h1: ({ children }) => (
+    <h3 className={cn("text-(length:--text-heading-2-size) leading-(--text-heading-2-leading)", headingLook)}>{children}</h3>
+  ),
+  h2: ({ children }) => (
+    <h4 className={cn("text-(length:--text-heading-3-size) leading-(--text-heading-3-leading)", headingLook)}>{children}</h4>
+  ),
+  img: ({ src, alt }) =>
+    typeof src === "string" && webImage.test(src) ? (
+      <img src={src} alt={alt ?? ""} loading="lazy" referrerPolicy="no-referrer" className="inline max-w-full" />
+    ) : (
+      <ImageLink src={src} alt={alt} />
+    ),
+};
+
+// Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
+// and ranges (10~20), and remark-gfm's default strikes everything between two of them.
+// The plugin lists are constants, so react-markdown keeps its processor between renders.
+const gfmPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }]];
+const gfmTaskNumberPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkTaskNumbers];
+
+/**
+ * GitHub-flavored Markdown: a task description, note, or message, or with `variant="document"` a
+ * Markdown file read on its own. With `onShowTask`, each task number in its text (`#12`) of a task
+ * that exists links to that task.
+ */
+export default memo(function Markdown({
+  source,
+  className,
+  variant = "text",
+  onShowTask,
+}: {
+  source: string;
+  className?: string;
+  variant?: "text" | "document";
+  onShowTask?: (id: TaskId) => void;
+}) {
+  // A number in code or a link is resolved too, though never shown as a link: cheaper than parsing twice.
+  const ids = onShowTask === undefined ? [] : taskIdsOf(taskTextParts(source));
+  const markdown = (
+    <div className={cn("flex min-w-0 flex-col gap-2 break-words-keep text-muted-foreground", body, className)}>
+      <ReactMarkdown
+        remarkPlugins={ids.length > 0 ? gfmTaskNumberPlugins : gfmPlugins}
+        components={variant === "document" ? documentComponents : components}
+      >
         {source}
       </ReactMarkdown>
     </div>
   );
-}
+  if (onShowTask === undefined || ids.length === 0) return markdown;
+  return (
+    <TaskLinks ids={ids} onShowTask={onShowTask}>
+      {markdown}
+    </TaskLinks>
+  );
+});

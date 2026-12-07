@@ -1,14 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendNotification } from "@/web/notification";
-import { pushCovers } from "@/web/push";
+import { pageShows } from "@/web/push";
 
-vi.mock("@/web/push", () => ({ pushCovers: vi.fn() }));
+vi.mock("@/web/push", () => ({ pageShows: vi.fn() }));
 
 describe("sendNotification", () => {
   const shown = vi.fn();
 
   beforeEach(() => {
     shown.mockReset();
+    vi.mocked(pageShows).mockReset();
     vi.stubGlobal(
       "Notification",
       class {
@@ -23,20 +24,29 @@ describe("sendNotification", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows the alert while the server does not push it to this device", () => {
-    vi.mocked(pushCovers).mockReturnValue(false);
+  it("shows an alert the page shows on this device", () => {
+    vi.mocked(pageShows).mockReturnValue(true);
 
-    sendNotification({ title: "Agent finished", body: "#1 Add login" });
+    sendNotification({ title: "Task paused", body: "#1 Add login", pushedAs: null });
 
-    expect(shown).toHaveBeenCalledWith("Agent finished", { body: "#1 Add login" });
+    expect(shown).toHaveBeenCalledWith("Task paused", { body: "#1 Add login" });
+    expect(pageShows).toHaveBeenCalledWith(null);
   });
 
-  it("leaves the alert to the server's push when it pushes that alert", () => {
-    vi.mocked(pushCovers).mockReturnValue(true);
+  it("asks about an alert without a setting as one the server never pushes", () => {
+    vi.mocked(pageShows).mockReturnValue(true);
 
-    sendNotification({ title: "Agent finished", body: "#1 Add login" });
+    sendNotification({ title: "Task paused" });
+
+    expect(pageShows).toHaveBeenCalledWith(null);
+  });
+
+  it("shows nothing the page does not show on this device", () => {
+    vi.mocked(pageShows).mockReturnValue(false);
+
+    sendNotification({ title: "Task started", body: "#1 Add login", pushedAs: "started" });
 
     expect(shown).not.toHaveBeenCalled();
-    expect(pushCovers).toHaveBeenCalledWith("Agent finished");
+    expect(pageShows).toHaveBeenCalledWith("started");
   });
 });

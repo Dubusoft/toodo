@@ -14,8 +14,9 @@ test("edits a task through a labelled pencil action", async ({ app, server }) =>
 });
 
 test("gives the backup actions one style and names the restore of a file", async ({ app }) => {
-  await app.getByRole("button", { name: /^Settings/ }).click();
-  await app.getByRole("tab", { name: "Backups" }).click();
+  await app.getByRole("button", { name: /^Account/ }).click();
+  await app.getByRole("menuitem", { name: "Settings" }).click();
+  await app.getByRole("tab", { name: "Backup & restore" }).click();
   // The server writes a backup each time it starts.
   const backup = app.getByRole("list", { name: "Saved backups" }).getByRole("listitem").first();
   const download = backup.getByRole("button", { name: /^Download backup from/ });
@@ -25,8 +26,8 @@ test("gives the backup actions one style and names the restore of a file", async
   expect(await download.getAttribute("class")).toBe(await restore.getAttribute("class"));
 });
 
-test("shows Add workspace in the sidebar as a secondary button", async ({ app }) => {
-  const button = app.getByRole("button", { name: "Add workspace" });
+test("shows Add machine in the sidebar as a secondary button", async ({ app }) => {
+  const button = app.getByRole("button", { name: "Add machine" });
   await expect(button).toHaveAttribute("data-variant", "secondary");
   await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });

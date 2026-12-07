@@ -1,8 +1,10 @@
 {
   "name": "toodo-dev",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./public",
+    "run_worker_first": ["/api/*", "/download/*"],
     "not_found_handling": "404-page"
   },
   "routes": [
@@ -13,7 +15,27 @@
     {
       "pattern": "www.toodo.dev",
       "custom_domain": true
+    },
+    // A route outranks a custom domain on the same hostname, so this one keeps www here even while a "*.toodo.dev/*"
+    // route of the handles' former addresses is left in the zone.
+    {
+      "pattern": "www.toodo.dev/*",
+      "zone_name": "toodo.dev"
     }
   ],
-  "workers_dev": false
+  "workers_dev": false,
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "toodo-remote",
+    "database_id": "73ca1acd-1d54-4d3b-ac0c-a69a4bbf755c",
+    "migrations_dir": "./migrations"
+  }],
+  "vars": {
+    "SERVICE_ORIGIN": "https://toodo.dev",
+    "REMOTE_SUFFIX": "toodo.dev",
+    "GOOGLE_CLIENT_ID": "260440239684-a41n14omh3jjqe75qgv43hn67qttqp01.apps.googleusercontent.com",
+    "APPLE_CLIENT_ID": "com.dubusoft.toodo.web",
+    "APPLE_TEAM_ID": "4MWZABLD8B",
+    "APPLE_KEY_ID": "TXFS68K62Z"
+  }
 }

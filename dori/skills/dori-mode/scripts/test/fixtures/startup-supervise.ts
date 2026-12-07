@@ -1,0 +1,45 @@
+import { StartupProbe } from "../../src/startup-probe.ts";
+import { supervise } from "../../src/supervise-loop.ts";
+import { depsFor, fakeClock, newWorld } from "../fakes.ts";
+
+export const TEN_MINUTES_MS = 10 * 60_000;
+
+/** The real supervise() with fake hc; only the probe and notify transport are the caller's. */
+export const superviseWith = (stateDir: string, probe: StartupProbe, signal: AbortSignal, notify: (state: string) => Promise<boolean>): Promise<void> => {
+  const world = newWorld();
+  world.panes.push({ pane_id: "hc:t1", workspace_id: "test", agent: "omo", agent_status: "working" });
+  const base = depsFor(world, fakeClock(1_800_000_000_000), stateDir, {
+    defaultModel: "test/model",
+  });
+  const deps = {
+    ...base,
+    run: async (argv: readonly string[]) => argv[0] === "df"
+      ? { code: 0, out: "Filesystem 1K-blocks Used Available\n/dev/x 1 1 209715200", err: "" }
+      : base.run(argv),
+  };
+  return supervise(deps, signal, {}, notify, probe);
+};
+
+/** Blocks the main thread synchronously for 10 minutes inside one named step, as a hung journal read would. */
+class StallingProbe extends StartupProbe {
+  constructor(private readonly stalled: string, budgetMs: number) { super(budgetMs); }
+
+  override step<T>(name: string, work: () => T): T {
+    if (name !== this.stalled) return super.step(name, work);
+    return super.step(name, () => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, TEN_MINUTES_MS);
+      return work();
+    });
+  }
+}
+
+// bun startup-supervise.ts <stateDir> <step> <budgetMs>: stdout gets one NOTIFY <state> line per systemd notification.
+if (import.meta.main) {
+  const [stateDir = "", step = "", budget = ""] = Bun.argv.slice(2);
+  process.env.HOME = stateDir;
+  delete process.env.NOTIFY_SOCKET;
+  await superviseWith(stateDir, new StallingProbe(step, Number(budget)), new AbortController().signal, async (state) => {
+    console.log(`NOTIFY ${state}`);
+    return true;
+  });
+}

@@ -1,11 +1,14 @@
+import { errorMessage } from "@/lib/error-messages";
+import { useI18n } from "@/lib/i18n";
+import { serverText } from "@/lib/server-text";
 import { lazy, Suspense, useState } from "react";
 import { AlarmClock, AlarmClockOff, Check, CircleSlash, Flag, GitMerge, PanelRight, Pause, Pencil, Play, RotateCcw, StickyNote, Trash2, X } from "lucide-react";
-import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Button, IconButton } from "@/components/button";
 import { PrerequisiteConfirmation } from "@/components/prerequisite-confirmation";
 import { escapeCloses } from "@/components/workspace-list";
-import type { SheetNavigation } from "@/components/task-graph";
+import type { SheetNavigation } from "@/components/task-details/navigation";
 import { TaskTypeBadge } from "@/components/task-type-badge";
 import { MoreMenu, type Action } from "@/components/more-menu";
 import type { Task, TaskId, TaskStatus } from "@/lib/bindings";
@@ -22,30 +25,38 @@ import {
   dependenciesDone,
   canAddDependency,
   dependencyEditableStatuses,
+  directDependents,
+  downstreamTasks,
   isNotAdopted,
   isPaused,
+  rootBlockers,
   waitingPrerequisites,
 } from "@/lib/task-graph";
-import { openBlocker } from "@/lib/attention";
-import { reachedMilestones } from "@/lib/timeline";
-import type { MissingPlanField } from "@/lib/plan";
-import { When } from "@/components/when";
-import { firstParagraph } from "@/lib/markdown";
-import { toneChip, toneOutline, toneText, type Tone } from "@/lib/status-styles";
 import { shownStatus } from "@/lib/task-filter";
+import { unblocksOf } from "@/lib/unblocks";
+import { openBlocker } from "@/lib/attention";
+import { hasAutopilotLane } from "@/lib/task-chats";
+import { reachedMilestones } from "@/lib/timeline";
+import { When } from "@/components/when";
+import { formatDueDate, type MissingPlanField } from "@/lib/plan";
+import { firstParagraph } from "@/lib/markdown";
+import { toneChip, toneOutline, toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import {
-  statusLabel,
   completeStyle,
-  statusTones,
+  StatusBadge,
+  toneBadges,
   type TaskContext,
   taskRef,
+  DetailField,
   DueDate,
+  LinkedTask,
   MissingPlanMark,
   useServerDown,
   Markdown,
 } from "@/components/task-common";
 import { TaskEditForm } from "@/components/task-edit-form";
+import { useDoriConnected } from "@/components/dori-config-panel";
 import { ConcludeForm, ReopenForm, OutcomeForm, ShippedByForm, CompletionNote } from "@/components/task-outcome-forms";
 import { TaskIssue } from "@/components/task-issue";
 import { WaitForm, waitLabel } from "@/components/task-wait";
@@ -55,9 +66,12 @@ const taskDetails = () => import("@/components/task-details");
 const TaskTimeline = lazy(() => taskDetails().then((module) => ({ default: module.TaskTimeline })));
 const RelatedTasks = lazy(() => taskDetails().then((module) => ({ default: module.RelatedTasks })));
 const TaskNotes = lazy(() => taskDetails().then((module) => ({ default: module.TaskNotes })));
+const TaskTechnicalInfo = lazy(() => taskDetails().then((module) => ({ default: module.TaskTechnicalInfo })));
 const TaskPlan = lazy(() => taskDetails().then((module) => ({ default: module.TaskPlan })));
 const TaskCriteria = lazy(() => taskDetails().then((module) => ({ default: module.TaskCriteria })));
 const AutopilotToggle = lazy(() => taskDetails().then((module) => ({ default: module.AutopilotToggle })));
+const TaskThreads = lazy(() => taskDetails().then((module) => ({ default: module.TaskThreads })));
+const TaskAttachments = lazy(() => taskDetails().then((module) => ({ default: module.TaskAttachments })));
 const TaskWorkspace = lazy(() => taskDetails().then((module) => ({ default: module.TaskWorkspace })));
 
 /** Statuses whose task is not being worked on, so it can be deleted. */
@@ -81,10 +95,13 @@ export function TaskRow({
   detailed?: boolean;
   /** Opens another task in the sheet; lets related-task chips jump to their task. */
   navigation?: SheetNavigation;
-  /** Opens the details sheet of the task; rows show only a summary. */
+  /** Opens the details sheet of the task; rows show only a summary. Starting a manual lane opens it too. */
   onShowDetails?: () => void;
 }) {
-  const startTask = useStartTask();
+  const { m, locale } = useI18n();
+  // The agent auto-start mark matters only while Dori can act on it.
+  const doriConnected = useDoriConnected() === true;
+  const startTask = useStartTask(task.id);
   const completeTask = useCompleteTask();
   const pauseTask = usePauseTask();
   const endWait = useEndWait();
@@ -117,6 +134,18 @@ export function TaskRow({
   const dependenciesEditable = dependencyEditableStatuses.includes(task.status);
   // A planned task can start (or a paused one resume) once these prerequisites are done.
   const waitingOn = waitingPrerequisites(task, context.byId);
+  // Tasks that wait on this one: those that name it as a prerequisite, and how many wait on it through others too.
+  const dependents = detailed ? directDependents(tasks, task.id) : [];
+  const downstream = detailed ? downstreamTasks(tasks, task.id).size : 0;
+  // Where the wait starts; shown only when it reaches past the prerequisites the waiting note names.
+  const roots = detailed && waitingOn.length > 0 ? rootBlockers(task, context.byId) : [];
+  const showRoots = roots.some((id) => !task.dependsOn.includes(id));
+  // What finishing a ready task frees, by which the Ready list orders it; other rows skip the walk.
+  const unblocks = shownStatus(task, context.byId) === "ready" ? unblocksOf(tasks)(task.id) : null;
+  const unblocksDue =
+    unblocks === null || unblocks.due === null
+      ? undefined
+      : { task: unblocks.dueTask!, date: formatDueDate(unblocks.due, locale) };
   // What an agent reported blocks the work, or the prerequisites a pause waits on.
   const blocker = openBlocker(task, context.byId);
   const changingDependencies = addDependency.isPending || removeDependency.isPending;
@@ -138,34 +167,44 @@ export function TaskRow({
       tasks: candidates.filter((other) => other.workspaceId === workspaceId),
     }))
     .filter((group) => group.tasks.length > 0);
+  const prerequisitesShown = task.dependsOn.length > 0 || (dependenciesEditable && candidates.length > 0);
+  // Related links can be added to any other task, so they show whenever another task exists.
+  const relatedShown = tasks.some((other) => other.id !== task.id);
+  const linkedShown =
+    confirmingPrerequisite !== null || prerequisitesShown || showRoots || dependents.length > 0 || relatedShown;
 
   // Actions in a fixed order; the first applicable of the main ones is the task's next action.
   const start: Action | null =
     task.status === "planned"
       ? {
           key: "start", changesData: true,
-          label: startTask.isPending ? "Starting..." : paused ? "Resume" : "Start",
-          ariaLabel: `${paused ? "Resume" : "Start"} #${task.id}`,
+          label: startTask.isPending ? m.tasks.starting : paused ? m.tasks.resume : m.tasks.start,
+          ariaLabel: paused ? m.tasks.resumeTask(task.id) : m.tasks.startTask(task.id),
           icon: <Play />,
           title: startable
             ? undefined
             : notAdopted.length > 0
-              ? "A dependency was not adopted; remove it to start"
-              : "Waits until all its dependencies are done",
+              ? m.tasks.startNotAdopted
+              : m.tasks.startBlocked,
           disabled: !startable || startTask.isPending,
-          onSelect: () => startTask.mutate(task.id),
+          onSelect: () => {
+            const resumeInPlace = paused && hasAutopilotLane(task);
+            startTask.mutate({ resumeInPlace });
+            // A manual lane opens for the task: its details show the lane as it starts (`TaskWithLane`).
+            if (!resumeInPlace) onShowDetails?.();
+          },
         }
       : null;
   const complete: Action | null =
     completable
       ? {
           key: "complete", changesData: true,
-          label: completeTask.isPending ? "Completing..." : "Complete",
-          ariaLabel: `Complete #${task.id}`,
+          label: completeTask.isPending ? m.tasks.completing : m.tasks.complete,
+          ariaLabel: m.tasks.completeTask(task.id),
           icon: <Check />,
           className: completeStyle,
           title: !criteriaMet
-            ? `${unmetCriteria} of ${task.criteria.length} criteria not met yet; check the manual ones under Criteria`
+            ? m.tasks.criteriaUnmet(unmetCriteria, task.criteria.length)
             : undefined,
           disabled: finishing || !criteriaMet,
           onSelect: () => completeTask.mutate(task.id),
@@ -175,25 +214,47 @@ export function TaskRow({
   const conclude: Action | null = active || task.status === "planned"
     ? {
         key: "conclude",
-        label: "Conclude",
-        ariaLabel: `Conclude #${task.id} without completing`,
+        label: m.tasks.conclude,
+        ariaLabel: m.tasks.concludeTask(task.id),
         icon: <CircleSlash />,
-        title: "Finish without completing, e.g. research whose result is not adopted",
+        title: m.tasks.concludeHint,
         disabled: finishing,
         onSelect: () => setConcluding(true),
       }
     : null;
+  const pause: Action | null = active
+    ? {
+        key: "pause", changesData: true,
+        label: m.tasks.pause,
+        ariaLabel: m.tasks.pauseTask(task.id),
+        icon: <Pause />,
+        title: m.tasks.pauseHint,
+        disabled: pauseTask.isPending,
+        onSelect: () => pauseTask.mutate(task.id),
+      }
+    : null;
+  const reopen: Action | null = final
+    ? {
+        key: "reopen",
+        label: m.tasks.reopen,
+        ariaLabel: m.tasks.reopenTask(task.id),
+        icon: <RotateCcw />,
+        title: m.tasks.reopenHint,
+        onSelect: () => setCorrecting("reopen"),
+      }
+    : null;
   const primary = [start, complete].find((action) => action !== null) ?? null;
-  const others = [start, complete, conclude].filter(
+  // Start/Resume, Complete, Pause and Reopen are the buttons of the details sheet; the rest is in "More".
+  const others = [start, complete, pause, reopen].filter(
     (action): action is Action => action !== null && action !== primary,
   );
-  // Secondary actions always sit in the "More" menu, Delete last.
+  // Secondary actions always sit in the "More" menu (Conclude right after Edit), Delete last.
   const secondaryActions: (Action | null)[] = [
     !final
       ? {
           key: "edit",
-          label: "Edit",
-          ariaLabel: `Edit #${task.id}`,
+          label: m.common.edit,
+          ariaLabel: m.tasks.editTask(task.id),
           icon: <Pencil />,
           onSelect: () => {
             setFocusPlan(undefined);
@@ -201,34 +262,24 @@ export function TaskRow({
           },
         }
       : null,
-    active
-      ? {
-          key: "pause", changesData: true,
-          label: "Pause",
-          ariaLabel: `Pause #${task.id}`,
-          icon: <Pause />,
-          title: "Pause: stop working on the task; it can be resumed",
-          disabled: pauseTask.isPending,
-          onSelect: () => pauseTask.mutate(task.id),
-        }
-      : null,
+    conclude,
     !final
       ? {
           key: "wait",
-          label: task.wait === null ? "Wait until..." : "Change wait",
-          ariaLabel: `${task.wait === null ? "Wait" : "Change wait of"} #${task.id}`,
+          label: task.wait === null ? m.tasks.waitUntil : m.tasks.changeWait,
+          ariaLabel: task.wait === null ? m.tasks.waitTask(task.id) : m.tasks.changeTaskWait(task.id),
           icon: <AlarmClock />,
-          title: "Pause the task until a time; it then returns to its status on its own",
+          title: m.tasks.waitHint,
           onSelect: () => setWaiting(true),
         }
       : null,
     task.wait !== null
       ? {
           key: "end-wait", changesData: true,
-          label: "End wait",
-          ariaLabel: `End wait of #${task.id}`,
+          label: m.tasks.endWait,
+          ariaLabel: m.tasks.endTaskWait(task.id),
           icon: <AlarmClockOff />,
-          title: "Return the task to its status now",
+          title: m.tasks.endWaitHint,
           disabled: endWait.isPending,
           onSelect: () => endWait.mutate(task.id),
         }
@@ -236,38 +287,28 @@ export function TaskRow({
     final && isNotAdopted(task)
       ? {
           key: "shipped",
-          label: "Complete as shipped by...",
-          ariaLabel: `Complete #${task.id} as shipped by another task`,
+          label: m.tasks.completeAsShipped,
+          ariaLabel: m.tasks.completeTaskAsShipped(task.id),
           icon: <GitMerge />,
-          title: "The work did ship, through another task: mark it done as shipped with that one",
+          title: m.tasks.shippedHint,
           onSelect: () => setCorrecting("shipped"),
         }
       : null,
     final
       ? {
           key: "outcome",
-          label: "Change outcome",
-          ariaLabel: `Change outcome of #${task.id}`,
+          label: m.tasks.changeOutcome,
+          ariaLabel: m.tasks.changeTaskOutcome(task.id),
           icon: <Flag />,
-          title: "Correct how the task ended, e.g. merged work that was reverted; the change is kept as a note",
+          title: m.tasks.changeOutcomeHint,
           onSelect: () => setCorrecting("outcome"),
-        }
-      : null,
-    final
-      ? {
-          key: "reopen",
-          label: "Reopen",
-          ariaLabel: `Reopen #${task.id}`,
-          icon: <RotateCcw />,
-          title: "Reopen a task completed or concluded by mistake; it is paused and can be resumed",
-          onSelect: () => setCorrecting("reopen"),
         }
       : null,
     final && task.completionNote === null && !addingNote
       ? {
           key: "add-note",
-          label: "Add note",
-          ariaLabel: `Add completion note to #${task.id}`,
+          label: m.tasks.addNote,
+          ariaLabel: m.tasks.addCompletionNote(task.id),
           icon: <StickyNote />,
           onSelect: () => setAddingNote(true),
         }
@@ -275,10 +316,10 @@ export function TaskRow({
     deletableStatuses.includes(task.status)
       ? {
           key: "delete",
-          label: "Delete",
-          ariaLabel: `Delete #${task.id}`,
+          label: m.common.delete,
+          ariaLabel: m.tasks.deleteTask(task.id),
           icon: <Trash2 />,
-          title: "Delete",
+          title: m.common.delete,
           destructive: true,
           onSelect: () => setConfirming(true),
         }
@@ -288,18 +329,22 @@ export function TaskRow({
   const details: Action | null = onShowDetails
     ? {
         key: "details",
-        label: "Details",
-        ariaLabel: `Show details of #${task.id}`,
+        label: m.tasks.details,
+        ariaLabel: m.tasks.showDetails(task.id),
         icon: <PanelRight />,
         onSelect: onShowDetails,
       }
     : null;
   // In the details sheet the main actions are buttons; in a row only the next action is.
   const menu = detailed ? secondary : [...(details ? [details] : []), ...others, ...secondary];
-  const latest = reachedMilestones(task.milestones).at(-1);
+  const waitText = waitLabel(task, locale, m);
+  const latest = reachedMilestones(task.milestones, m).at(-1);
   const metCriteria = task.criteria.filter((criterion) => criterion.state === "met").length;
   const failedCriteria = task.criteria.filter((criterion) => criterion.state === "failed").length;
   const preview = detailed ? "" : firstParagraph(task.description);
+  const actionsShown = !editing && !concluding && correcting === null && !waiting;
+  // A row with no action button has the "More" menu at the end of its metadata line instead of a row of its own.
+  const menuInMeta = !detailed && primary === null && !confirming && actionsShown && menu.length > 0;
 
   function actionButton(action: Action, variant: "primary" | "secondary") {
     return (
@@ -314,7 +359,7 @@ export function TaskRow({
         tooltip={action.title}
         isDisabled={action.disabled}
         onClick={action.onSelect}
-        className={action.className}
+        className={cn(action.className, "max-md:min-h-11")}
       />
     );
   }
@@ -329,7 +374,7 @@ export function TaskRow({
           <div className="flex min-w-0 items-center gap-2">
             <StatusBadge task={task} byId={context.byId} />
             <span className="shrink-0 text-xs tabular-nums text-muted-foreground">#{task.id}</span>
-            <span className="text-xs text-muted-foreground">Editing</span>
+            <span className="text-xs text-muted-foreground">{m.tasks.editing}</span>
           </div>
           <TaskEditForm
             task={task}
@@ -339,11 +384,18 @@ export function TaskRow({
         </div>
       ) : (
         <div className={cn("flex min-w-0 flex-col", detailed ? "gap-1.5" : "gap-0.5")}>
-          <div className={cn("flex min-w-0 items-center gap-2", detailed ? "flex-wrap" : "max-md:flex-wrap max-md:gap-y-1")}>
+          {/* From md up the chips sit on the first line of a title that wraps, not between its lines; a title they
+              would leave narrower than its minimum takes the next line instead. */}
+          <div className={cn("flex min-w-0 flex-wrap items-center", detailed ? "gap-2" : "gap-x-2 gap-y-1 md:items-baseline")}>
             <StatusBadge task={task} byId={context.byId} />
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">#{task.id}</span>
+            {/* In the sheet it keeps the 12px of the chips beside it, which the phone rule for `.text-xs` would grow. */}
+            <span className={cn("shrink-0 tabular-nums text-muted-foreground", detailed ? "text-(length:--font-size-sm)" : "text-xs")}>#{task.id}</span>
             {showWorkspace && !detailed && (
-              <span className="shrink-0 rounded-md bg-muted px-1.5 text-xs text-muted-foreground">
+              // A long workspace name is cut short, so it cannot push the row wider than the list.
+              <span
+                className="max-w-48 shrink-0 truncate rounded-md bg-muted px-1.5 text-xs text-muted-foreground"
+                title={context.workspaceName(task.workspaceId)}
+              >
                 {context.workspaceName(task.workspaceId)}
               </span>
             )}
@@ -358,63 +410,80 @@ export function TaskRow({
                 <AutopilotToggle task={task} />
               </Suspense>
             )}
-            {!detailed && task.autopilot && (
+            {doriConnected && !detailed && task.autopilot && (
               <span
                 role="note"
-                aria-label={`#${task.id} is marked for autopilot`}
-                title="Marked for autopilot: an executor may take it up on its own once it is ready"
+                aria-label={m.tasks.autopilotMarked(task.id)}
+                title={m.tasks.autopilotMarkedHint}
                 className={cn("shrink-0 rounded-md px-1.5 text-xs font-medium", toneChip.info)}
               >
-                Autopilot
+                {m.tasks.autopilot}
+              </span>
+            )}
+            {unblocks !== null && unblocks.count > 0 && (
+              <span
+                role="note"
+                aria-label={m.tasks.taskUnblocks(task.id, unblocks.count, unblocksDue)}
+                title={m.tasks.taskUnblocks(task.id, unblocks.count, unblocksDue)}
+                // Cut short rather than widen a narrow row. In the sheet it keeps the 12px of the badges beside it, as
+                // the task number does.
+                className={cn(
+                  "max-w-full shrink-0 truncate rounded-md px-1.5 font-medium",
+                  detailed ? "text-(length:--font-size-sm)" : "text-xs",
+                  toneChip.attention,
+                )}
+              >
+                {m.tasks.unblocks(unblocks.count, unblocksDue)}
               </span>
             )}
             {!detailed && (
               // The title opens the details sheet. Below md it gets a line of its own under the chips.
               <button
                 type="button"
-                className="break-words-keep line-clamp-2 min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:order-last max-md:min-h-11 max-md:basis-full md:flex-1 md:text-sm"
+                className="relative min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:order-last max-md:basis-full max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-2.5 max-md:before:content-[''] md:min-w-32 md:flex-1 md:text-sm"
                 title={task.title}
                 data-task-title
                 onClick={onShowDetails}
               >
-                {task.title}
+                <span className="break-words-keep line-clamp-2">{task.title}</span>
               </button>
             )}
             {blocker && (
               <span
                 role="note"
-                aria-label={`Blocker on #${task.id}: ${blocker.body}`}
-                title={blocker.body}
-                className={cn("shrink-0 rounded-md px-1.5 text-xs font-medium", toneChip.attention)}
+                aria-label={m.tasks.blockerOnTask(task.id, serverText(blocker.body, m, locale))}
+                title={serverText(blocker.body, m, locale)}
+                className="flex shrink-0"
               >
-                Blocker
+                {/* The badge Needs attention shows for a blocker, so one blocker looks the same everywhere. */}
+                <Badge variant={toneBadges.attention} label={m.tasks.blocker} />
               </span>
             )}
           </div>
           {detailed && <h3 className="break-words-keep text-base font-semibold leading-snug">{task.title}</h3>}
           {detailed && task.description.trim() && (
             <Suspense
-              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-muted-foreground">{task.description}</p>}
+              fallback={<p className="whitespace-pre-line break-words-keep text-sm text-foreground">{task.description}</p>}
             >
-              <Markdown source={task.description} />
+              <Markdown source={task.description} className="text-foreground" />
             </Suspense>
           )}
           {preview && <p className="break-words-keep line-clamp-2 text-sm text-muted-foreground">{preview}</p>}
           {!detailed && (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground empty:hidden">
               {notAdopted.length > 0 && (
-                <span role="note" aria-label={`Blocked prerequisites of #${task.id}`} className={toneText.attention}>
-                  {notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", ")} not adopted
+                <span role="note" aria-label={m.tasks.blockedPrerequisites(task.id)} className={toneText.attention}>
+                  {m.tasks.prerequisitesNotAdopted(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
                 </span>
               )}
               {waitingOn.length > 0 && (
-                <span role="note" aria-label={`Waiting prerequisites of #${task.id}`} className={toneText.neutral}>
-                  Waiting on {waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", ")}
+                <span role="note" aria-label={m.tasks.waitingPrerequisites(task.id)} className={toneText.neutral}>
+                  {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
                 </span>
               )}
               {task.wait !== null && (
-                <span role="note" aria-label={`Wait of #${task.id}`} className={toneText.neutral}>
-                  {waitLabel(task)}
+                <span role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("break-words-keep", toneText.neutral)}>
+                  {waitText}
                 </span>
               )}
               {task.dueDate !== null && <DueDate task={task} />}
@@ -427,137 +496,191 @@ export function TaskRow({
               />
               {!final && task.criteria.length > 0 && (
                 <span>
-                  {metCriteria}/{task.criteria.length} criteria met
+                  {m.tasks.criteriaMet(metCriteria, task.criteria.length)}
                 </span>
               )}
               {!final && failedCriteria > 0 && (
-                <span className={cn("font-medium", toneText.danger)}>{failedCriteria} failed</span>
+                <span className={cn("font-medium", toneText.danger)}>{m.tasks.criteriaFailed(failedCriteria)}</span>
               )}
               {latest && (
                 <When at={latest.at} prefix={`${latest.label} `} />
+              )}
+              {menuInMeta && (
+                <span className="ml-auto flex items-center">
+                  <MoreMenu label={m.tasks.moreTaskActions(task.id)} actions={menu} />
+                </span>
               )}
             </p>
           )}
         </div>
       )}
       {detailed && !editing && <Suspense fallback={null}><TaskCriteria task={task} detailed /></Suspense>}
-      {/* The question takes the place of the dependency row, so the lines below stay put. */}
-      {confirmingPrerequisite !== null ? (
-        <PrerequisiteConfirmation
-          taskId={task.id}
-          prerequisite={taskRef(confirmingPrerequisite, task.workspaceId, context)}
-          pending={addDependency.isPending}
-          onConfirm={() =>
-            addDependency.mutate(
-              { id: task.id, dependsOn: confirmingPrerequisite, confirmPause: true },
-              { onSettled: () => setConfirmingPrerequisite(null) },
-            )
-          }
-          onCancel={() => setConfirmingPrerequisite(null)}
-        />
-      ) : (
-        detailed && (task.dependsOn.length > 0 || (dependenciesEditable && candidates.length > 0)) && (
-        <div
-          role="group"
-          aria-label={`Dependencies of #${task.id}`}
-          className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground max-md:gap-2"
-        >
-          {task.dependsOn.length > 0 && <span>Depends on</span>}
-          {task.dependsOn.map((id) => (
-            <span
-              key={id}
-              className={cn(
-                "inline-flex h-6 items-center gap-0.5 rounded-md border px-1.5 tabular-nums max-md:h-auto max-md:pr-0",
-                context.byId.get(id)?.status === "done" && "line-through decoration-muted-foreground/60",
-                notAdopted.includes(id) && toneOutline.attention,
-              )}
-              title={
-                notAdopted.includes(id)
-                  ? `${context.byId.get(id)?.title} (not adopted)`
-                  : context.byId.get(id)?.title
+      {detailed && linkedShown && (
+        <div role="group" aria-label={m.tasks.linkedTasksOf(task.id)} className="flex flex-col gap-2">
+          <h4 className="text-xs font-semibold">{m.tasks.linkedTasks}</h4>
+          {/* The question takes the place of the prerequisites, so the groups below stay put. */}
+          {confirmingPrerequisite !== null ? (
+            <PrerequisiteConfirmation
+              taskId={task.id}
+              prerequisite={taskRef(confirmingPrerequisite, task.workspaceId, context)}
+              pending={addDependency.isPending}
+              onConfirm={() =>
+                addDependency.mutate(
+                  { id: task.id, dependsOn: confirmingPrerequisite, confirmPause: true },
+                  { onSettled: () => setConfirmingPrerequisite(null) },
+                )
               }
-            >
-              <span>{taskRef(id, task.workspaceId, context)}</span>
-              {dependenciesEditable && (
-                <IconButton
-                  size="sm"
-                  variant="ghost"
-                  label={`Remove dependency #${id} from #${task.id}`}
-                  tooltip="Remove dependency"
-                  icon={<X />}
-                  isDisabled={changingDependencies}
-                  onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
-                />
-              )}
-            </span>
-          ))}
-          {dependenciesEditable && candidates.length > 0 && (
-            // Selector takes no title, so the hint about pausing sits on a wrapper.
-            <span title={task.status !== "in_progress" ? undefined : "A prerequisite that is not done pauses this task"}>
-              <Selector
-                label={`Add dependency to #${task.id}`}
-                isLabelHidden
-                size="sm"
-                width={192}
-                placeholder="Add dependency..."
-                // Nothing stays chosen: picking a task adds it and the picker resets.
-                value=""
-                isDisabled={changingDependencies || serverDown}
-                options={candidateGroups.map((group) => ({
-                  type: "section" as const,
-                  title: context.workspaceName(group.workspaceId),
-                  options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
-                }))}
-                onChange={(value) => {
-                  const prerequisite = Number(value);
-                  // The server tells whether it pauses this started task; then the user confirms it first.
-                  addDependency.mutate(
-                    { id: task.id, dependsOn: prerequisite, confirmPause: false },
-                    { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
-                  );
-                }}
-              />
-            </span>
+              onCancel={() => setConfirmingPrerequisite(null)}
+            />
+          ) : (
+            <>
+            {prerequisitesShown && (
+              <DetailField label={m.tasks.dependsOn}>
+                <ul aria-label={m.tasks.prerequisitesOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+                  {task.dependsOn.map((id) => (
+                    <LinkedTask
+                      key={id}
+                      id={id}
+                      of={task.workspaceId}
+                      context={context}
+                      navigation={navigation}
+                      openLabel={m.tasks.openLinkedTask}
+                      tooltip={notAdopted.includes(id) ? m.tasks.notAdoptedTitle(context.byId.get(id)?.title) : undefined}
+                      className={cn(notAdopted.includes(id) && cn("rounded-md border p-0.5", toneOutline.attention))}
+                    >
+                      {dependenciesEditable && (
+                        <IconButton
+                          size="sm"
+                          variant="ghost"
+                          label={m.tasks.removeTaskDependency(id, task.id)}
+                          tooltip={m.tasks.removeDependency}
+                          icon={<X />}
+                          className="max-md:min-h-11 max-md:min-w-11"
+                          isDisabled={changingDependencies || serverDown}
+                          onClick={() => removeDependency.mutate({ id: task.id, dependsOn: id })}
+                        />
+                      )}
+                    </LinkedTask>
+                  ))}
+                  {dependenciesEditable && candidates.length > 0 && (
+                    <li className="inline-flex">
+                      <Selector
+                        label={m.tasks.addTaskDependency(task.id)}
+                        isLabelHidden
+                        size="sm"
+                        width={192}
+                        controlClassName="max-md:min-h-11"
+                        // The list grows to its longest label; a capped label keeps it inside the sheet.
+                        renderOption={(option) => (
+                          <span className="block max-w-72 truncate" title={option.label}>
+                            {option.label}
+                          </span>
+                        )}
+                        placeholder={m.tasks.addDependency}
+                        // Nothing stays chosen: picking a task adds it and the picker resets.
+                        value=""
+                        isDisabled={changingDependencies || serverDown}
+                        options={candidateGroups.map((group) => ({
+                          type: "section" as const,
+                          title: context.workspaceName(group.workspaceId),
+                          options: group.tasks.map((other) => ({ value: String(other.id), label: `#${other.id} ${other.title}` })),
+                        }))}
+                        onChange={(value) => {
+                          const prerequisite = Number(value);
+                          // The server tells whether it pauses this started task; then the user confirms it first.
+                          addDependency.mutate(
+                            { id: task.id, dependsOn: prerequisite, confirmPause: false },
+                            { onSuccess: (outcome) => outcome === "confirm_pause" && setConfirmingPrerequisite(prerequisite) },
+                          );
+                        }}
+                      />
+                    </li>
+                  )}
+                </ul>
+                {dependenciesEditable && candidates.length > 0 && task.status === "in_progress" && (
+                  // Said before the pick, so the confirmation that follows is no surprise.
+                  <p className="text-xs text-muted-foreground">{m.tasks.dependencyPauses}</p>
+                )}
+              </DetailField>
+            )}
+            {showRoots && (
+              <DetailField label={m.tasks.rootBlockers}>
+                <ul aria-label={m.tasks.rootBlockersOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+                  {roots.map((id) => (
+                    <LinkedTask
+                      key={id}
+                      id={id}
+                      of={task.workspaceId}
+                      context={context}
+                      navigation={navigation}
+                      openLabel={m.tasks.openLinkedTask}
+                    />
+                  ))}
+                </ul>
+              </DetailField>
+            )}
+            </>
           )}
+          {dependents.length > 0 && (
+            <DetailField label={m.tasks.blocks}>
+              <ul aria-label={m.tasks.dependentsOf(task.id)} className="flex flex-wrap items-center gap-1 max-md:gap-2">
+                {dependents.map((id) => (
+                  <LinkedTask
+                    key={id}
+                    id={id}
+                    of={task.workspaceId}
+                    context={context}
+                    navigation={navigation}
+                    openLabel={m.tasks.openLinkedTask}
+                  />
+                ))}
+              </ul>
+              {downstream > dependents.length && (
+                <p className="text-xs text-muted-foreground">{m.tasks.downstreamCount(downstream)}</p>
+              )}
+            </DetailField>
+          )}
+          <Suspense fallback={null}>
+            <RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} />
+          </Suspense>
         </div>
-        )
       )}
       {detailed && notAdopted.length > 0 && (
         <p
           role="note"
-          aria-label={`Blocked prerequisites of #${task.id}`}
+          aria-label={m.tasks.blockedPrerequisites(task.id)}
           className={cn("text-xs", toneText.attention)}
         >
-          {notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", ")}{" "}
-          {notAdopted.length === 1 ? "was" : "were"} not adopted. Remove the dependency or change the plan to
-          start this task.
+          {m.tasks.prerequisitesNotAdoptedHint(notAdopted.map((id) => taskRef(id, task.workspaceId, context)).join(", "), notAdopted.length)}
         </p>
       )}
       {detailed && waitingOn.length > 0 && (
         <p
           role="note"
-          aria-label={`Waiting prerequisites of #${task.id}`}
+          aria-label={m.tasks.waitingPrerequisites(task.id)}
           className={cn("text-xs", toneText.neutral)}
         >
-          Waiting on {waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", ")}
+          {m.tasks.waitingOn(waitingOn.map((id) => taskRef(id, task.workspaceId, context)).join(", "))}
         </p>
       )}
       {detailed && task.wait !== null && (
-        <p role="note" aria-label={`Wait of #${task.id}`} className={cn("text-xs", toneText.neutral)}>
-          {waitLabel(task)}
+        <p role="note" aria-label={m.tasks.taskWait(task.id)} className={cn("text-xs", toneText.neutral)}>
+          {waitText}
         </p>
       )}
       {detailed && <Suspense fallback={null}><TaskPlan task={task} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskTimeline task={task} detailed /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskTechnicalInfo task={task} /></Suspense>}
       {detailed && task.issue !== null && <TaskIssue task={task} />}
-      {detailed && <Suspense fallback={null}><RelatedTasks task={task} tasks={tasks} context={context} navigation={navigation} /></Suspense>}
       {detailed && <Suspense fallback={null}><TaskNotes task={task} detailed /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskAttachments task={task} /></Suspense>}
+      {detailed && <Suspense fallback={null}><TaskThreads task={task} /></Suspense>}
       {final && !editing && (detailed || addingNote) && (
         <CompletionNote task={task} adding={addingNote} onAdded={() => setAddingNote(false)} />
       )}
       {actionError && (
         <p role="alert" className="text-xs text-destructive">
-          {actionError.message}
+          {errorMessage(actionError, m)}
         </p>
       )}
       {concluding && !editing && (
@@ -578,13 +701,13 @@ export function TaskRow({
         <ReopenForm task={task} onDone={() => setCorrecting(null)} />
       )}
       {waiting && !editing && <WaitForm task={task} onDone={() => setWaiting(false)} />}
-      {!editing && !concluding && correcting === null && !waiting && (
+      {actionsShown && (detailed || primary !== null || confirming) && (
         <div className="flex flex-wrap items-center gap-1 max-md:gap-2">
           {primary && actionButton(primary, detailed ? "primary" : "secondary")}
           {detailed && others.map((action) => actionButton(action, "secondary"))}
           <div
             role={confirming ? "group" : undefined}
-            aria-label={confirming ? `Delete #${task.id}?` : undefined}
+            aria-label={confirming ? m.tasks.deleteTaskQuestion(task.id) : undefined}
             className={cn(
               "ml-auto flex items-center gap-1 max-md:gap-2",
               confirming && "basis-full flex-wrap justify-end",
@@ -593,50 +716,30 @@ export function TaskRow({
           >
             {confirming ? (
               <>
-                <span className="min-w-0 flex-1 basis-48 text-xs">
-                  Delete #{task.id}? It moves to Settings &gt; Archive with its history, where it can be restored.
+                <span className="break-words-keep min-w-0 flex-1 basis-48 text-xs">
+                  {m.tasks.deleteTaskDescription(task.id)}
                 </span>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  label={deleteTask.isPending ? "Deleting..." : "Confirm delete"}
-                  icon={<Trash2 />}
-                  aria-label={`Confirm delete #${task.id}`}
-                  isDisabled={deleteTask.isPending}
-                  onClick={() => deleteTask.mutate(task.id, { onSettled: () => setConfirming(false) })}
-                />
-                {/* Focus lands on Back, under the pointer, so a double click cannot delete. */}
-                <Button key="back" size="sm" variant="ghost" label="Back" autoFocus onClick={() => setConfirming(false)} />
+                {/* The two buttons wrap as one unit, so Confirm never stays beside the text while Back drops. */}
+                <div className="flex shrink-0 items-center gap-1 max-md:gap-2">
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    label={deleteTask.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
+                    icon={<Trash2 />}
+                    aria-label={m.tasks.confirmDeleteTask(task.id)}
+                    isDisabled={deleteTask.isPending}
+                    onClick={() => deleteTask.mutate(task.id, { onSettled: () => setConfirming(false) })}
+                  />
+                  {/* Focus lands on Back, under the pointer, so a double click cannot delete. */}
+                  <Button key="back" size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={() => setConfirming(false)} />
+                </div>
               </>
             ) : (
-              menu.length > 0 && <MoreMenu label={`More actions for #${task.id}`} actions={menu} />
+              menu.length > 0 && <MoreMenu label={m.tasks.moreTaskActions(task.id)} actions={menu} />
             )}
           </div>
         </div>
       )}
     </li>
-  );
-}
-
-/** The Astryx badge colour of each status tone. */
-const toneBadges: Record<Tone, BadgeVariant> = {
-  neutral: "neutral",
-  info: "info",
-  progress: "blue",
-  review: "purple",
-  success: "success",
-  attention: "warning",
-  danger: "error",
-};
-
-function StatusBadge({ task, byId }: { task: Task; byId: ReadonlyMap<TaskId, Task> }) {
-  const status = shownStatus(task, byId);
-  return (
-    <Badge
-      variant={toneBadges[statusTones[status]]}
-      label={statusLabel(task, byId)}
-      // Not adopted is neutral like planned, outlined to tell the two apart.
-      className={cn("shrink-0", status === "not_adopted" && "ring-1 ring-inset ring-muted-foreground/40")}
-    />
   );
 }

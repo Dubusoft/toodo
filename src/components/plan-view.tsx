@@ -1,7 +1,10 @@
+import { fill, useI18n } from "@/lib/i18n";
 import { useState } from "react";
 import { Selector } from "@astryxdesign/core/Selector";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton";
+import { Button } from "@/components/button";
+import { Collapse, CollapseChevron } from "@/components/collapse";
 import type { EstimateUnit, Task, TaskId } from "@/lib/bindings";
 import {
   formatWork,
@@ -12,20 +15,21 @@ import {
   type PeriodLoad,
   type PlanScale,
 } from "@/lib/capacity";
-import { formatEstimate, parseEstimateAmount } from "@/lib/plan";
+import { formatDueDate, formatEstimate, parseEstimateAmount } from "@/lib/plan";
 import { formatDate } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
-const scaleNames: Record<PlanScale, string> = { quarter: "Quarter", year: "Year" };
-const unitNames: Record<EstimateUnit, string> = { hours: "hours", days: "days", weeks: "weeks", months: "months" };
-
 /**
  * The estimates of `tasks` summed per quarter or year of their due dates, against a capacity
- * per quarter saved in this browser, so a plan that does not fit shows before it slips.
+ * per quarter, so a plan that does not fit shows before it slips. The capacity's fields stay
+ * folded until asked for; once a capacity is set, whether every period fits it shows folded too.
+ * It is saved in this browser only, so each device keeps its own.
  */
 export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id: TaskId) => void }) {
+  const { m, locale } = useI18n();
   const [scale, setScale] = useState<PlanScale>("quarter");
   const [capacity, setCapacity] = useState<Capacity | null>(loadCapacity);
+  const [capacityOpen, setCapacityOpen] = useState(false);
   const [amountText, setAmountText] = useState(capacity === null ? "" : String(capacity.amount));
   const [unit, setUnit] = useState<EstimateUnit>(capacity?.unit ?? "weeks");
   const amount = parseEstimateAmount(amountText);
@@ -39,66 +43,83 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
     setCapacity(next);
   };
   const shownUnit = capacity?.unit ?? unit;
-  const { periods, unscheduled, unscheduledEstimated } = planLoad(tasks, scale, capacity, formatDate(Date.now() / 1000));
+  const { periods, unscheduled, unscheduledEstimated } = planLoad(tasks, scale, capacity, formatDate(Date.now() / 1000), { m, locale });
   const overloaded = periods.filter((period) => period.overloaded).length;
+  // Whether every period fits the capacity; null while none is set.
+  const verdict = capacity === null ? null : overloaded > 0 ? m.tasks.overloadedPeriods(overloaded) : m.tasks.capacityFits;
 
   return (
-    <div role="region" aria-label="Plan" className="flex flex-col gap-4">
+    // The bottom padding lets the last row scroll clear of the floating chat button.
+    <div role="region" aria-label={m.tasks.plan} className="flex flex-col gap-4 pb-14 break-words-keep">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <ToggleButtonGroup
-          label="Plan period"
+          label={m.tasks.planPeriod}
           size="sm"
           value={scale}
           onChange={(next) => typeof next === "string" && setScale(next as PlanScale)}
         >
           {(["quarter", "year"] as const).map((option) => (
-            <ToggleButton key={option} value={option} label={scaleNames[option]} />
+            <ToggleButton key={option} value={option} label={m.tasks.planScales[option]} className="max-md:min-h-11" />
           ))}
         </ToggleButtonGroup>
-        <TextInput
-          label="Capacity per quarter"
+        <Button
+          variant="ghost"
           size="sm"
-          width={128}
-          inputMode="decimal"
-          status={Number.isNaN(amount) ? { type: "error" } : undefined}
-          aria-describedby="capacity-hint"
-          placeholder="None"
-          value={amountText}
-          onChange={(value) => changeCapacity(value, unit)}
-        />
-        <Selector
-          label="Capacity unit"
-          isLabelHidden
-          size="sm"
-          options={(Object.keys(unitNames) as EstimateUnit[]).map((option) => ({ value: option, label: unitNames[option] }))}
-          value={unit}
-          onChange={(value) => changeCapacity(amountText, value as EstimateUnit)}
+          className="max-md:min-h-11"
+          label={capacity === null ? m.tasks.setQuarterCapacity : m.tasks.quarterCapacityValue(formatEstimate(capacity, m))}
+          icon={<CollapseChevron open={capacityOpen} />}
+          aria-expanded={capacityOpen}
+          aria-controls="plan-capacity"
+          onClick={() => setCapacityOpen(!capacityOpen)}
         />
       </div>
-      <p id="capacity-hint" className={cn("text-xs", Number.isNaN(amount) ? "text-destructive" : "text-muted-foreground")}>
-        {Number.isNaN(amount)
-          ? "Enter a capacity greater than 0 and at most 10000, such as 12, or clear the field for no capacity."
-          : capacity === null
-            ? "Set a capacity per quarter to see which periods are overloaded. A year holds four quarters."
-            : overloaded > 0
-              ? `${overloaded} ${overloaded === 1 ? "period is" : "periods are"} over capacity: move due dates or cut estimates.`
-              : "Every period fits its capacity."}
-      </p>
-      <ol aria-label="Periods" className="flex flex-col gap-3">
+      {/* Folded, only the line saying whether every period fits shows, and only once a capacity is set. */}
+      <Collapse open={capacityOpen} closed={verdict !== null && <p className="text-xs text-muted-foreground">{verdict}</p>}>
+        <div id="plan-capacity" className="flex flex-col gap-2">
+          {/* The amount and its unit wrap together, and the label sizes the field rather than wrapping in it. */}
+          <div className="flex items-end gap-2">
+            <TextInput
+              label={m.tasks.quarterCapacity}
+              size="sm"
+              controlStyle={{ minWidth: 128, width: "100%", contain: "inline-size" }}
+              controlClassName="max-md:[&_input]:text-base"
+              inputMode="decimal"
+              status={Number.isNaN(amount) ? { type: "error", message: m.tasks.invalidCapacity } : undefined}
+              statusVariant="tooltip"
+              aria-describedby={Number.isNaN(amount) ? undefined : "capacity-hint"}
+              placeholder={m.tasks.noCapacity}
+              value={amountText}
+              onChange={(value) => changeCapacity(value, unit)}
+            />
+            <Selector
+              label={m.tasks.capacityUnit}
+              isLabelHidden
+              size="sm"
+              options={(Object.keys(m.tasks.estimateUnits) as EstimateUnit[]).map((option) => ({ value: option, label: m.tasks.estimateUnits[option] }))}
+              value={unit}
+              onChange={(value) => changeCapacity(amountText, value as EstimateUnit)}
+            />
+          </div>
+          <p id="capacity-hint" className={cn("text-xs", Number.isNaN(amount) ? "text-destructive" : "text-muted-foreground")}>
+            {Number.isNaN(amount) ? m.tasks.invalidCapacity : (verdict ?? m.tasks.capacityHint)}
+          </p>
+          <p className="text-xs text-muted-foreground">{m.tasks.capacityStorage}</p>
+        </div>
+      </Collapse>
+      <ol aria-label={m.tasks.periods} className="flex flex-col gap-3">
         {periods.map((load) => (
           <PeriodCard key={load.period.from} load={load} unit={shownUnit} onShowTask={onShowTask} />
         ))}
       </ol>
       {unscheduled.length > 0 && (
-        <section aria-label="No due date" className="flex flex-col gap-2 rounded-xl border border-dashed p-3">
+        <section aria-label={m.tasks.missingPlan.dueDate} className="flex flex-col gap-2 rounded-xl border border-dashed p-3">
           <h3 className="flex items-baseline gap-2 text-sm font-medium">
-            No due date
+            {m.tasks.missingPlan.dueDate}
             <span className="text-xs font-normal text-muted-foreground tabular-nums">
-              {unscheduled.length} {unscheduled.length === 1 ? "task" : "tasks"}, {formatWork(unscheduledEstimated, shownUnit)}{" "}
-              estimated
+              {m.tasks.unscheduledEstimate(m.tasks.taskCount(unscheduled.length), formatWork(unscheduledEstimated, shownUnit, m))}
             </span>
           </h3>
-          <p className="text-xs text-muted-foreground">Set a due date on these tasks to count them in a period.</p>
+          <p className="text-xs text-muted-foreground">{m.tasks.unscheduledHint}</p>
           <TaskLines tasks={unscheduled} onShowTask={onShowTask} />
         </section>
       )}
@@ -107,6 +128,7 @@ export function PlanView({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id
 }
 
 function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: EstimateUnit; onShowTask: (id: TaskId) => void }) {
+  const { m } = useI18n();
   const { capacity, estimated, overloaded } = load;
   const share = capacity === null || capacity === 0 ? null : estimated / capacity;
   return (
@@ -115,22 +137,23 @@ function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: Estima
       data-overloaded={overloaded || undefined}
       className={cn(
         "flex flex-col gap-2 rounded-xl border bg-card p-3 shadow-xs",
-        overloaded && "border-destructive/60 bg-destructive/5",
+        overloaded && "border-destructive/60 bg-[color-mix(in_oklab,var(--destructive)_5%,var(--card))]",
       )}
     >
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <h3 className="text-sm font-medium">{load.label}</h3>
         <span className="text-sm tabular-nums">
-          {formatWork(estimated, unit)}
-          {capacity !== null && <span className="text-muted-foreground"> of {formatWork(capacity, unit)}</span>}
-          {share !== null && <span className="text-muted-foreground"> ({Math.round(share * 100)}%)</span>}
+          {fill(m.tasks.estimatedOfCapacity, {
+            estimated: formatWork(estimated, unit, m),
+            capacity: capacity !== null && <span className="text-muted-foreground">{m.tasks.capacityOf(formatWork(capacity, unit, m))}</span>,
+            share: share !== null && <span className="text-muted-foreground">{m.tasks.capacityShare(Math.round(share * 100))}</span>,
+          })}
         </span>
         {overloaded && capacity !== null && (
-          <span className="text-xs font-medium text-destructive">Over capacity by {formatWork(estimated - capacity, unit)}</span>
+          <span className="text-xs font-medium text-destructive">{m.tasks.overCapacity(formatWork(estimated - capacity, unit, m))}</span>
         )}
         <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {load.tasks.length} {load.tasks.length === 1 ? "task" : "tasks"}
-          {load.done > 0 && `, ${formatWork(load.done, unit)} done`}
+          {m.tasks.periodTaskCount(m.tasks.taskCount(load.tasks.length), load.done > 0 ? formatWork(load.done, unit, m) : undefined)}
         </span>
       </div>
       {share !== null && (
@@ -143,8 +166,7 @@ function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: Estima
       )}
       {load.unestimated > 0 && (
         <p className="text-xs text-muted-foreground">
-          {load.unestimated} {load.unestimated === 1 ? "task has" : "tasks have"} no estimate and {load.unestimated === 1 ? "is" : "are"} not
-          counted: estimate {load.unestimated === 1 ? "it" : "them"} to complete the sum.
+          {m.tasks.unestimatedTasks(load.unestimated)}
         </p>
       )}
       {load.tasks.length > 0 && <TaskLines tasks={load.tasks} onShowTask={onShowTask} />}
@@ -153,23 +175,25 @@ function PeriodCard({ load, unit, onShowTask }: { load: PeriodLoad; unit: Estima
 }
 
 function TaskLines({ tasks, onShowTask }: { tasks: Task[]; onShowTask: (id: TaskId) => void }) {
+  const { m, locale } = useI18n();
   return (
     <ul className="flex flex-col text-sm">
       {tasks.map((task) => (
-        <li key={task.id} className="flex items-baseline gap-2 py-0.5">
+        // A title too long to share its line with the estimate keeps the line, and the estimate moves below it.
+        <li key={task.id} className="flex flex-wrap items-baseline gap-x-2 py-0.5 max-md:gap-y-1">
           <button
             type="button"
             className={cn(
-              "min-w-0 truncate rounded-sm text-left outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11",
-              task.status === "done" && "text-muted-foreground line-through",
+              "min-w-0 truncate rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pt-5 max-md:pb-1 md:-ml-1.5 md:grow md:px-1.5 md:py-1 md:hover:bg-muted",
+              task.status === "done" ? "text-muted-foreground line-through hover:[text-decoration-line:line-through_underline]" : "hover:underline",
             )}
             onClick={() => onShowTask(task.id)}
           >
             <span className="tabular-nums text-muted-foreground">#{task.id}</span> {task.title}
           </button>
           <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-            {task.estimate === null ? "No estimate" : formatEstimate(task.estimate)}
-            {task.dueDate !== null && ` · due ${task.dueDate}`}
+            {task.estimate === null ? m.tasks.missingPlan.estimate : formatEstimate(task.estimate, m)}
+            {task.dueDate !== null && m.tasks.planDueDate(formatDueDate(task.dueDate, locale))}
           </span>
         </li>
       ))}

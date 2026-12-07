@@ -1,19 +1,39 @@
 # toodo.dev
 
-This folder contains the toodo.dev landing page: plain static HTML and CSS with no build step. The files served by Cloudflare Workers are in `public/`.
+The `toodo-dev` Cloudflare Worker serves the landing, account, privacy, and device
+approval pages from `public/`, with no frontend build. Accounts sign in with Google or
+Apple (`src/oauth.ts`), and a sign-in lands on `https://app.toodo.dev/#host=<hostId>` of the
+handle's primary machine while remote access is on there and that machine has uplinked to
+the relay, else on the account page. The landing page `/` shows to everyone; its header
+shows Sign in and Sign up, or Sign out and Open Toodo once signed in, and Open Toodo
+lands where a sign-in does: a desktop browser tries the app's `toodo://` link (`account/open` with
+`native=1`) and falls back to the web app when the page keeps focus, and a phone uses the https
+link, which Android App Links and iOS universal links open in the app when it is installed.
+Requests under `/api/*` go to `src/worker.ts`. The `DB`
+binding uses the `toodo-remote` D1 database, with migrations in `migrations/`.
 
 ## Preview locally
 
-From `site/public/`, run:
+From `site/`, apply the migration to local D1 and start Wrangler:
 
 ```sh
-python3 -m http.server
+npx --yes wrangler@4 d1 migrations apply toodo-remote --local
+npx --yes wrangler@4 dev --infer-origin-from-routes=false --var SERVICE_ORIGIN:http://localhost:8787
 ```
 
-Or run `npx wrangler dev` from `site/`.
+Open `http://localhost:8787/account/` (use the exact same origin as the override).
+Wrangler uses local D1 by default. The providers redirect only to toodo.dev, so a local
+sign-in cannot finish; pass `--var GOOGLE_CLIENT_SECRET:x --var APPLE_PRIVATE_KEY:x` to show
+the sign-in buttons. `npm run test:site` from the repository root exercises sign-in, machine
+links, and handles with SQLite running the D1 migrations.
 
 ## Deploy
 
-The `Site` workflow (`.github/workflows/site.yml`) deploys on every push to `dev` that touches `site/`, and can be run by hand from the Actions tab. It reads the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets; the token needs Workers Scripts edit on the account and Workers Routes and DNS edit on the `toodo.dev` zone.
+The `Site` workflow (`.github/workflows/site.yml`) deploys on a push to `dev` that
+touches `site/`, or when dispatched. It uses the `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` repository secrets. The deploy token is separate from the
+Worker's `ADMIN_TOKEN` (abuse response).
 
-For a manual deploy, run `npx wrangler login` once (or set `CLOUDFLARE_API_TOKEN`), then `npx wrangler deploy` from `site/`. This deploys the static assets and binds the `toodo.dev` and `www.toodo.dev` custom domains.
+Before the first deployment, replace `REPLACE_WITH_D1_ID`, apply the remote D1
+migrations, and set the Worker secrets. For all deployment and abuse-response steps, see
+[Remote access service](../docs/remote-access-service.md).

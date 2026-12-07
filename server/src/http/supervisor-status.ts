@@ -1,0 +1,177 @@
+// The Dori status panel on the core: the supervisor Worker pushes its latest snapshot over
+// loopback with the MCP token (`PUT /mcp/supervisor-status`), the core keeps that one
+// snapshot in memory, and web app panels follow it over their own event stream
+// (`GET /api/supervisor/status`). Nothing is stored in the database, and the snapshots stay
+// out of `/api/events`, whose replay they would crowd out.
+
+import {
+  SUPERVISOR_STATUS_EVENT,
+  type SupervisorLaneStatus,
+  type SupervisorMachine,
+  type SupervisorStatusSnapshot,
+  type SupervisorStatusWatchers,
+} from "../../../src/lib/supervisor-status.ts";
+import { json, text } from "../surface/auth.ts";
+import { EventLog } from "./event-log.ts";
+
+/** The largest snapshot a push may carry, in bytes: lane screens are the bulk of it. */
+export const SNAPSHOT_LIMIT = 2 * 1024 * 1024;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isText = (value: unknown): value is string => typeof value === "string";
+
+const isNullableText = (value: unknown): boolean => value === null || isText(value);
+
+const isNullableNumber = (value: unknown): boolean => value === null || Number.isFinite(value);
+
+const isQuotaWindow = (value: unknown): boolean =>
+  isObject(value) && (value.window === "5h" || value.window === "7d") && Number.isFinite(value.usedPct) && isNullableNumber(value.resetAt);
+
+const isQuotaAccount = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.provider) &&
+  isNullableText(value.account) &&
+  Array.isArray(value.windows) &&
+  value.windows.every(isQuotaWindow) &&
+  isNullableText(value.unavailable) &&
+  isNullableNumber(value.staleSince) &&
+  isNullableNumber(value.backoffUntil);
+
+const isQuota = (value: unknown): boolean =>
+  value === null ||
+  (isObject(value) &&
+    (isText(value.error) ||
+      (isText(value.text) &&
+        isNullableNumber(value.fetchedAt) &&
+        (value.accounts === undefined || (Array.isArray(value.accounts) && value.accounts.every(isQuotaAccount))))));
+
+/** A link the panel opens: only `https`, so a snapshot cannot hand the app a script URL. */
+const isOptionalLink = (value: unknown): boolean => value === undefined || (isText(value) && /^https:\/\/[^\s]+$/.test(value));
+
+const isScreen = (value: unknown): boolean =>
+  value === null || (isObject(value) && ((isText(value.text) && (value.styled === undefined || isText(value.styled))) || isText(value.error)));
+
+const LANE_STATUSES: ReadonlySet<unknown> = new Set<SupervisorLaneStatus>([
+  "working",
+  "paused",
+  "done-claimed",
+  "verified-done",
+  "not-done",
+  "closed",
+]);
+
+const RUNNER_STATES: ReadonlySet<unknown> = new Set<SupervisorMachine["state"]>(["connected", "stale", "offline", "lost", "revoked"]);
+
+const isOptionalNumber = (value: unknown): boolean => value === undefined || Number.isFinite(value);
+
+const isSample = (value: unknown): boolean =>
+  value === null ||
+  (isObject(value) &&
+    ["ok", "alert", "critical"].includes(value.level as string) &&
+    (value.os === undefined || isText(value.os)) &&
+    isOptionalNumber(value.load1) &&
+    isOptionalNumber(value.memFreePct) &&
+    isOptionalNumber(value.diskFreeGb) &&
+    Number.isFinite(value.ageSec));
+
+const isMachine = (value: unknown): boolean =>
+  isObject(value) && isText(value.label) && RUNNER_STATES.has(value.state) && isNullableText(value.version) && isSample(value.sample);
+
+const isReport = (value: unknown): boolean =>
+  value === undefined || (isObject(value) && isText(value.kind) && isText(value.text) && Number.isFinite(value.at));
+
+const isLane = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.key) &&
+  (value.status === undefined || LANE_STATUSES.has(value.status)) &&
+  (value.task === null || Number.isSafeInteger(value.task)) &&
+  isText(value.machine) &&
+  isNullableText(value.model) &&
+  Number.isFinite(value.ageMin) &&
+  isNullableText(value.progress) &&
+  isReport(value.report) &&
+  isOptionalLink(value.prUrl) &&
+  (value.webManual === undefined || value.webManual === true) &&
+  isScreen(value.screen);
+
+/** Whether a pushed body is a snapshot the panel can show. */
+export function isSnapshot(value: unknown): value is SupervisorStatusSnapshot {
+  return (
+    isObject(value) &&
+    Number.isFinite(value.at) &&
+    Array.isArray(value.status) &&
+    value.status.every(isText) &&
+    isQuota(value.quota) &&
+    Array.isArray(value.lanes) &&
+    value.lanes.every(isLane) &&
+    (value.machines === undefined || (Array.isArray(value.machines) && value.machines.every(isMachine)))
+  );
+}
+
+/** The latest snapshot and the panels that follow it. */
+export class SupervisorStatusFeed {
+  // One kept event each: a stream opens with the latest snapshot, then gets each new one.
+  // Panels that show lane screens and the quota are counted, so the supervisor reads them;
+  // views that show only lanes and machines (the app's navigation) follow `#quiet`.
+  readonly #log = new EventLog(undefined, 1);
+  readonly #quiet = new EventLog(undefined, 1);
+  #latest: SupervisorStatusSnapshot | null = null;
+
+  /** How many panels that show screens and the quota are open now. */
+  get watchers(): number {
+    return this.#log.streams;
+  }
+
+  /** `PUT /mcp/supervisor-status`: keeps the snapshot and sends it to every open panel. */
+  async push(request: Request): Promise<Response> {
+    const body = await request.text();
+    if (new TextEncoder().encode(body).length > SNAPSHOT_LIMIT) {
+      return text(413, `the snapshot is larger than ${SNAPSHOT_LIMIT} bytes`);
+    }
+    let snapshot: unknown;
+    try {
+      snapshot = JSON.parse(body);
+    } catch {
+      return text(400, "the snapshot is not JSON");
+    }
+    if (!isSnapshot(snapshot)) return text(400, "the snapshot is not a supervisor status snapshot");
+    this.#send(snapshot, body);
+    return this.count();
+  }
+
+  /**
+   * Drops a machine the supervisor just removed from the kept snapshot and sends that to every open panel, so the
+   * navigation stops showing it at once instead of at the supervisor's next push, up to half a minute later.
+   */
+  forget(machine: string): void {
+    const latest = this.#latest;
+    if (latest?.machines === undefined || !latest.machines.some((m) => m.label === machine)) return;
+    const snapshot = { ...latest, machines: latest.machines.filter((m) => m.label !== machine) };
+    this.#send(snapshot, JSON.stringify(snapshot));
+  }
+
+  #send(snapshot: SupervisorStatusSnapshot, body: string): void {
+    this.#latest = snapshot;
+    this.#log.send(SUPERVISOR_STATUS_EVENT, body);
+    this.#quiet.send(SUPERVISOR_STATUS_EVENT, body);
+  }
+
+  /** `GET /mcp/supervisor-status`: how many panels are open, so the supervisor reads screens
+   * and quota only for someone. */
+  count(): Response {
+    return json(200, { watchers: this.watchers } satisfies SupervisorStatusWatchers);
+  }
+
+  /** `GET /api/supervisor/status`: the latest snapshot, then each new one; `ready` first when
+   * none came yet. A stream that is not `watching` (`?watch=0`) is not counted as a panel. */
+  stream(watching = true): Response {
+    const log = watching ? this.#log : this.#quiet;
+    const last = log.last;
+    const stream = log.stream(last === 0 ? null : log.id(last - 1));
+    return new Response(stream.body(), {
+      headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
+    });
+  }
+}

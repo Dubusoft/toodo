@@ -1,3 +1,4 @@
+import type { Locale } from "@/lib/i18n";
 import type { Task, TaskId, TaskStatus, Timestamp } from "@/lib/bindings";
 import { type WorkState, workSegments } from "@/lib/timeline";
 import { dueEnd, dueState, estimatedSeconds, type DueState } from "@/lib/plan";
@@ -138,29 +139,69 @@ export function canAddDependency(tasks: Task[], source: TaskId, target: TaskId):
   return true;
 }
 
+/** Every task reached from `id` by repeatedly following `next`, without `id` itself; safe on cycles. */
+function reachable(id: TaskId, next: (current: TaskId) => TaskId[]): Set<TaskId> {
+  const reached = new Set<TaskId>();
+  const pending = [id];
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    for (const other of next(current)) {
+      if (other !== id && !reached.has(other)) {
+        reached.add(other);
+        pending.push(other);
+      }
+    }
+  }
+  return reached;
+}
+
+/** Tasks among `tasks` that depend on `id` directly, in the order of `tasks`. */
+export function directDependents(tasks: Iterable<Task>, id: TaskId): TaskId[] {
+  return [...tasks].filter((task) => task.dependsOn.includes(id)).map((task) => task.id);
+}
+
+/** Every task among `tasks` that depends on `id`, directly or through other tasks. */
+export function downstreamTasks(tasks: Iterable<Task>, id: TaskId): Set<TaskId> {
+  const list = [...tasks];
+  return reachable(id, (current) => directDependents(list, current));
+}
+
+/**
+ * Where the wait of `task` starts: the unfinished tasks it reaches through unfinished
+ * prerequisites that wait on no unfinished prerequisite themselves, in the order they are
+ * found. Tasks missing from `byId` are skipped; prerequisites in a cycle have no root.
+ */
+export function rootBlockers(task: Task, byId: ReadonlyMap<TaskId, Task>): TaskId[] {
+  const unfinished = (current: TaskId) =>
+    (byId.get(current)?.dependsOn ?? []).filter((other) => {
+      const prerequisite = byId.get(other);
+      return prerequisite !== undefined && prerequisite.status !== "done";
+    });
+  const pending = unfinished(task.id);
+  const seen = new Set<TaskId>([task.id, ...pending]);
+  const roots: TaskId[] = [];
+  for (const current of pending) {
+    const next = unfinished(current);
+    if (next.length === 0) {
+      roots.push(current);
+    }
+    for (const other of next) {
+      if (!seen.has(other)) {
+        seen.add(other);
+        pending.push(other);
+      }
+    }
+  }
+  return roots;
+}
+
 /**
  * `id` with every task it transitively depends on and every task that transitively depends
  * on it, among `tasks`.
  */
 export function relatedTasks(tasks: Task[], id: TaskId): Set<TaskId> {
-  const related = new Set<TaskId>([id]);
-  const walk = (next: (current: TaskId) => TaskId[]) => {
-    const pending = [id];
-    const seen = new Set<TaskId>([id]);
-    for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
-      for (const other of next(current)) {
-        if (!seen.has(other)) {
-          seen.add(other);
-          related.add(other);
-          pending.push(other);
-        }
-      }
-    }
-  };
   const byId = new Map(tasks.map((task) => [task.id, task]));
-  walk((current) => byId.get(current)?.dependsOn.filter((other) => byId.has(other)) ?? []);
-  walk((current) => tasks.filter((task) => task.dependsOn.includes(current)).map((task) => task.id));
-  return related;
+  const upstream = reachable(id, (current) => byId.get(current)?.dependsOn.filter((other) => byId.has(other)) ?? []);
+  return new Set([id, ...upstream, ...downstreamTasks(tasks, id)]);
 }
 
 export type TimelineScale = "hour" | "day" | "week" | "month";
@@ -193,12 +234,38 @@ type Point = { x: number; y: number };
  * moment its prerequisite finished), drops to the target and enters it from the left. Every
  * segment stays visible however close the bars are in time; `rowHeight` is the distance
  * between row centers.
+ *
+ * When the drop at the stub would cross the labels of the rows in between, that is when
+ * `clearance` (see `timelineEdgeClearance`) lies left of the stub's end, the line first steps
+ * down into the gap under its own row, runs left to the lane `timelineEdgeStub` before the
+ * clearance, and drops there instead.
  */
-export function timelineEdgePath(source: Point, target: Point, rowHeight: number): string {
+export function timelineEdgePath(source: Point, target: Point, rowHeight: number, clearance = Infinity): string {
   const out = source.x + timelineEdgeStub;
   const into = target.x - timelineEdgeStub;
   const gap = target.y - rowHeight / 2;
-  return `M ${source.x} ${source.y} H ${out} V ${gap} H ${into} V ${target.y} H ${target.x}`;
+  const lane = Math.min(out, clearance - timelineEdgeStub);
+  if (lane === out) {
+    return `M ${source.x} ${source.y} H ${out} V ${gap} H ${into} V ${target.y} H ${target.x}`;
+  }
+  const below = source.y + rowHeight / 2;
+  return `M ${source.x} ${source.y} H ${out} V ${below} H ${lane} V ${gap} H ${into} V ${target.y} H ${target.x}`;
+}
+
+/**
+ * The x left of which a vertical dependency line crosses no label of the rows strictly between
+ * `from` and `to`: a label starts at or after its bar's left end, and a line is drawn under the
+ * bars, so it is hidden behind the first opaque block and clear of everything left of it.
+ * Infinity when no row lies between.
+ */
+export function timelineEdgeClearance(bars: TimelineBar[], from: number, to: number): number {
+  let clearance = Infinity;
+  for (const bar of bars) {
+    if (bar.row <= from || bar.row >= to) continue;
+    const [first] = bar.blocks;
+    clearance = Math.min(clearance, first === undefined ? bar.x : bar.x + first.x + first.width);
+  }
+  return clearance;
 }
 
 /** A half-open time range `[start, end)`, in Unix seconds. */
@@ -356,35 +423,121 @@ function barBlocks(width: number, pauses: TimelineSpan[]): TimelineSpan[] {
 
 type Placed = { task: Task; interval: Period };
 
+/** A binary min-heap of `T` under `compare`. */
+function minHeap<T>(compare: (a: T, b: T) => number) {
+  const items: T[] = [];
+  const swap = (i: number, j: number) => ([items[i], items[j]] = [items[j], items[i]]);
+  return {
+    get size() {
+      return items.length;
+    },
+    push(item: T) {
+      items.push(item);
+      for (let i = items.length - 1; i > 0; ) {
+        const up = (i - 1) >> 1;
+        if (compare(items[i], items[up]) >= 0) break;
+        swap(i, up);
+        i = up;
+      }
+    },
+    pop(): T | undefined {
+      const top = items[0];
+      const last = items.pop();
+      if (items.length > 0 && last !== undefined) {
+        items[0] = last;
+        for (let i = 0; ; ) {
+          const left = 2 * i + 1;
+          const right = left + 1;
+          let least = i;
+          if (left < items.length && compare(items[left], items[least]) < 0) least = left;
+          if (right < items.length && compare(items[right], items[least]) < 0) least = right;
+          if (least === i) break;
+          swap(i, least);
+          i = least;
+        }
+      }
+      return top;
+    },
+  };
+}
+
+const isActive = (task: Task) => task.status === "in_progress" || task.status === "in_review";
+
 /**
  * Orders tasks so that every task comes after the tasks it depends on; among the tasks
  * whose prerequisites are all placed, the earliest start (then the lowest id) goes first.
+ * Work in progress keeps its chain together: a task that depends, directly or through others,
+ * on an active (in progress or in review) task comes right after its last prerequisite, depth
+ * first, instead of at its own start; and a done prerequisite of an active task comes right
+ * before that task instead of at its own start. Both follow only from statuses and
+ * dependencies, so the rows stay put until one of those changes.
+ *
+ * It runs on every render of the timeline and the task list, so it keeps to O(n log n): placing
+ * a task visits only the tasks that depend on it, and the next task comes off a heap.
  */
 function dependencyOrder(placed: Placed[]): Placed[] {
   const ids = new Set(placed.map(({ task }) => task.id));
+  const byId = new Map(placed.map((item) => [item.task.id, item]));
   const remaining = new Map(placed.map(({ task }) => [task.id, task.dependsOn.filter((id) => ids.has(id)).length]));
-  const compare = (a: Placed, b: Placed) => a.interval.start - b.interval.start || a.task.id - b.task.id;
+  const dependents = new Map<TaskId, Placed[]>();
+  for (const item of placed) {
+    for (const id of new Set(item.task.dependsOn)) {
+      if (!ids.has(id)) continue;
+      const waiting = dependents.get(id);
+      if (waiting === undefined) dependents.set(id, [item]);
+      else waiting.push(item);
+    }
+  }
+  // Every task that depends, directly or through others, on an active task.
+  const following = new Set<TaskId>();
+  const reached = placed.filter(({ task }) => isActive(task));
+  for (let item = reached.pop(); item !== undefined; item = reached.pop()) {
+    for (const dependent of dependents.get(item.task.id) ?? []) {
+      if (following.has(dependent.task.id)) continue;
+      following.add(dependent.task.id);
+      reached.push(dependent);
+    }
+  }
+  const byStart = (a: Placed, b: Placed) => a.interval.start - b.interval.start || a.task.id - b.task.id;
+  // A done prerequisite of active tasks is sorted as the earliest of them, just ahead of it.
+  const sortedAs = new Map<TaskId, Placed>();
+  for (const item of placed) {
+    if (!isActive(item.task)) continue;
+    for (const id of item.task.dependsOn) {
+      const prerequisite = byId.get(id)?.task;
+      if (prerequisite?.status !== "done" || isNotAdopted(prerequisite)) continue;
+      const current = sortedAs.get(id);
+      if (current === undefined || byStart(item, current) < 0) sortedAs.set(id, item);
+    }
+  }
+  const compare = (a: Placed, b: Placed) =>
+    byStart(sortedAs.get(a.task.id) ?? a, sortedAs.get(b.task.id) ?? b) ||
+    Number(sortedAs.has(b.task.id)) - Number(sortedAs.has(a.task.id)) ||
+    a.task.id - b.task.id;
   const done = new Set<TaskId>();
   const ordered: Placed[] = [];
-  let available = placed.filter(({ task }) => remaining.get(task.id) === 0);
+  const available = minHeap(compare);
+  // Followers of active work freed by the tasks placed last, taken depth first before the rest.
+  const followers: Placed[] = [];
+  for (const item of placed) {
+    if (remaining.get(item.task.id) === 0) available.push(item);
+  }
   while (ordered.length < placed.length) {
-    if (available.length === 0) {
-      // Only reachable with a cycle, which the backend rejects; fall back to time order.
-      available = [placed.filter(({ task }) => !done.has(task.id)).sort(compare)[0]];
-    }
-    available.sort(compare);
-    const next = available.shift()!;
+    // Nothing available is only reachable with a cycle, which the backend rejects; fall back to time order.
+    const next = followers.pop() ?? available.pop() ?? placed.filter(({ task }) => !done.has(task.id)).sort(compare)[0];
     ordered.push(next);
     done.add(next.task.id);
-    for (const item of placed) {
-      if (!done.has(item.task.id) && item.task.dependsOn.includes(next.task.id)) {
-        const left = remaining.get(item.task.id)! - 1;
-        remaining.set(item.task.id, left);
-        if (left === 0) {
-          available.push(item);
-        }
+    const freed: Placed[] = [];
+    for (const item of dependents.get(next.task.id) ?? []) {
+      if (done.has(item.task.id)) continue;
+      const left = remaining.get(item.task.id)! - 1;
+      remaining.set(item.task.id, left);
+      if (left === 0) {
+        if (following.has(item.task.id)) freed.push(item);
+        else available.push(item);
       }
     }
+    followers.push(...freed.sort(compare).reverse());
   }
   return ordered;
 }
@@ -431,6 +584,24 @@ const majorLabels: Record<TickUnit, (date: Date) => string> = {
   ...minorLabels,
   day: (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
 };
+
+/**
+ * Tick formats outside English. A fine hour or day is labeled alone, the hour on a 24-hour clock:
+ * the coarse tick above it carries the date, and an hour or a day has room for little more.
+ */
+const tickDateOptions: Record<TickUnit, Intl.DateTimeFormatOptions> = {
+  hour: { hour: "numeric", hourCycle: "h23" },
+  day: { day: "numeric" },
+  week: { month: "short", day: "numeric" },
+  month: { year: "numeric", month: "short" },
+  year: { year: "numeric" },
+};
+
+function localizedTick(date: Date, unit: TickUnit, locale: Locale, major = false): string {
+  return date.toLocaleString(locale, major && unit === "day"
+    ? { year: "numeric", month: "short", day: "numeric" }
+    : tickDateOptions[unit]);
+}
 
 /** The local start of the `unit` containing `at`: its hour, midnight, Monday, first of the month, or New Year. */
 function startOfUnit(at: Timestamp, unit: TickUnit): Date {
@@ -485,6 +656,7 @@ export function timelineAxis(
   layout: TimelineLayout,
   from: number,
   to: number,
+  locale: Locale = "en",
 ): { ticks: TimelineTick[]; majorTicks: TimelineMajorTick[] } {
   const perDay = pixelsPerDay[layout.scale];
   const xAt = (at: Timestamp) => ((at - layout.start) / day) * perDay;
@@ -495,9 +667,11 @@ export function timelineAxis(
     toAt = Math.min(toAt, layout.period.end);
   }
   const { minor, major } = tickUnits[layout.scale];
+  const minorLabel = (date: Date) => locale === "en" ? minorLabels[minor](date) : localizedTick(date, minor, locale);
+  const majorLabel = (date: Date) => locale === "en" ? majorLabels[major](date) : localizedTick(date, major, locale, true);
   const ticks = unitStarts(fromAt, toAt, minor)
     .filter((date) => date.getTime() / 1000 >= fromAt)
-    .map((date) => ({ at: date.getTime() / 1000, x: xAt(date.getTime() / 1000), label: minorLabels[minor](date) }));
+    .map((date) => ({ at: date.getTime() / 1000, x: xAt(date.getTime() / 1000), label: minorLabel(date) }));
   const majorTicks = unitStarts(fromAt, toAt, major).map((date): TimelineMajorTick => {
     const next = new Date(date);
     nextUnit(next, major);
@@ -507,7 +681,7 @@ export function timelineAxis(
       at = Math.max(at, layout.period.start);
       end = Math.min(end, layout.period.end);
     }
-    return { at, x: xAt(at), right: xAt(end), label: majorLabels[major](date) };
+    return { at, x: xAt(at), right: xAt(end), label: majorLabel(date) };
   });
   return { ticks, majorTicks };
 }
@@ -667,16 +841,18 @@ export function timelineYears(tasks: Task[], now: Timestamp): number[] {
 
 /**
  * Where the timeline opens: always at the first row, since the default filter hides done tasks
- * and the rows left are the work still ahead. Hour, Day and Week put the Now line at the left
- * edge. Hour needs this most, since its axis is so wide that the end of it, where Month opens,
- * holds none of the work. Month fits the newest end on screen.
+ * and the rows left are the work still ahead. Hour, Day and Week put the Now line a third of the
+ * way in, so the days before it show since when the open work has been planned; with fewer past
+ * days than that, the start of the axis sits at the left edge instead. Month opens on the newest
+ * end of an axis that fits the panel, so the whole of it shows; a wider one, as on a phone, gets
+ * the Now line too, since its newest end holds only due dates and label room past the bars.
  */
 export function openingViewport(
   layout: Pick<TimelineLayout, "scale" | "nowX" | "width">,
   panel: { visible: number },
 ): { x: number; y: number; zoom: 1 } {
-  if (layout.scale !== "month" && layout.nowX !== null) {
-    return { x: 16 - layout.nowX, y: 0, zoom: 1 };
+  if ((layout.scale !== "month" || layout.width > panel.visible) && layout.nowX !== null) {
+    return { x: Math.min(16, panel.visible / 3 - layout.nowX), y: 0, zoom: 1 };
   }
   return { x: Math.min(16, panel.visible - layout.width - 16), y: 0, zoom: 1 };
 }

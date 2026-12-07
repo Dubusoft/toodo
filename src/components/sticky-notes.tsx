@@ -1,0 +1,621 @@
+import { Suspense, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { Pencil, StickyNote as StickyNoteIcon, Trash2, X } from "lucide-react";
+import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Selector } from "@astryxdesign/core/Selector";
+import { TextArea } from "@astryxdesign/core/TextArea";
+import { Button, IconButton } from "@/components/button";
+import { DiscardConfirm, useDiscardGuard } from "@/components/discard-guard";
+import { Markdown, toneBadges } from "@/components/task-common";
+import { escapeCloses } from "@/components/workspace-list";
+import type { ChatThread, StickyNote, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
+import { useCloseOnBack } from "@/lib/close-on-back";
+import { errorMessage } from "@/lib/error-messages";
+import { useI18n, useMessages } from "@/lib/i18n";
+import { useNarrow } from "@/lib/narrow";
+import {
+  isPostingStickyNote,
+  useChatThreads,
+  useClosedStickyNotes,
+  useCreateStickyNote,
+  useHoldStickyNote,
+  useRemoveStickyNote,
+  useStickyNotes,
+  useUpdateStickyNote,
+  useWorkspaces,
+} from "@/lib/queries";
+import { randomId } from "@/lib/random-id";
+import { formatWhen } from "@/lib/timeline";
+import { cn } from "@/lib/utils";
+
+/** The most characters the server keeps in a note, after trimming. */
+const bodyLimit = 4000;
+
+// These system reasons mirror the server's REMOVED_BY_OWNER and replacedBy strings.
+function closeNoteText(closeNote: string, t: ReturnType<typeof useMessages>["sticky"]): string {
+  if (closeNote === "removed by owner") return t.removedByOwner;
+  const replaced = /^replaced by sticky note #(\d+)$/.exec(closeNote);
+  return replaced ? t.replacedBy(Number(replaced[1])) : closeNote;
+}
+
+/** How often an open edit holds its posted note again, within the server's two-minute hold. */
+const editHoldRefreshMs = 60_000;
+
+/**
+ * The floating sticky notes button, left of the chat's, with the count of open notes, and the
+ * board it opens: post a note for the lead, see where each open one stands, and change or
+ * remove one until the lead closes it. The badge turns red while a note waits undelivered for
+ * over 10 minutes.
+ * The app keeps `open`, so the board and the chat never show at once. On a phone the board fills
+ * the screen and the button hides while it or the chat (`chatOpen`) is open.
+ */
+export function StickyNotes({
+  open,
+  onOpenChange,
+  chatOpen,
+  onShowThread,
+  onShowTask,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  chatOpen: boolean;
+  onShowThread: (thread: ChatThread) => void;
+  onShowTask: (id: TaskId) => void;
+}) {
+  const m = useMessages();
+  const t = m.sticky;
+  const notes = useStickyNotes();
+  const openNotes = notes.data ?? [];
+  const overdue = openNotes.filter((note) => note.overdue).length;
+  const button = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  const close = () => {
+    refocus.current = true;
+    onOpenChange(false);
+  };
+  useEffect(() => {
+    if (open || !refocus.current) return;
+    refocus.current = false;
+    button.current?.focus();
+  }, [open]);
+
+  return (
+    <>
+      {open && <Board onClose={close} onShowThread={onShowThread} onShowTask={onShowTask} />}
+      <div className={cn("fixed bottom-4 right-20 z-40 print:hidden", (open || chatOpen) && "max-md:hidden")}>
+        <button
+          ref={button}
+          type="button"
+          aria-label={
+            open
+              ? t.close
+              : [
+                  t.open,
+                  ...(openNotes.length > 0 ? [t.openCount(openNotes.length)] : []),
+                  ...(overdue > 0 ? [t.overdueCount(overdue)] : []),
+                ].join(", ")
+          }
+          aria-expanded={open}
+          className="grid size-12 cursor-pointer place-items-center rounded-full bg-amber-200 text-amber-950 shadow-lg ring-2 ring-background transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary dark:bg-amber-300"
+          onClick={() => (open ? close() : onOpenChange(true))}
+        >
+          {open ? <X aria-hidden className="size-5" /> : <StickyNoteIcon aria-hidden className="size-5" />}
+        </button>
+        {!open && openNotes.length > 0 && (
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full px-1 text-xs font-semibold",
+              overdue > 0 ? "bg-destructive text-white dark:bg-red-700" : "bg-primary text-primary-foreground",
+            )}
+          >
+            {openNotes.length > 99 ? "99+" : openNotes.length}
+          </span>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** The board: a form that posts a note, the open notes, and below them the past ones, loaded as they scroll near. */
+function Board({
+  onClose,
+  onShowThread,
+  onShowTask,
+}: {
+  onClose: () => void;
+  onShowThread: (thread: ChatThread) => void;
+  onShowTask: (id: TaskId) => void;
+}) {
+  const narrow = useNarrow();
+  // On a phone, where the board fills the screen, back closes it as it does the chat.
+  useCloseOnBack(narrow, onClose);
+  const m = useMessages();
+  const t = m.sticky;
+  const notes = useStickyNotes();
+  const workspaces = (useWorkspaces().data ?? []).filter((workspace) => workspace.archivedAt === null);
+  const threads = useChatThreads({});
+  const scroller = useRef<HTMLDivElement>(null);
+  const title = useId();
+  const openNotes = notes.data ?? [];
+
+  return (
+    <section
+      role="dialog"
+      aria-labelledby={title}
+      data-sticky-notes=""
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+      className={cn(
+        "fixed z-50 flex flex-col overflow-hidden bg-background shadow-xl print:hidden break-words-keep",
+        "inset-0 md:inset-auto md:bottom-20 md:right-4 md:z-40 md:h-[min(40rem,calc(100dvh-7rem))] md:w-[26rem] md:max-w-[calc(100vw-2rem)] md:rounded-xl md:border",
+      )}
+    >
+      <header className="flex h-11 shrink-0 items-center gap-1 border-b pl-3 pr-2">
+        <h2 id={title} className="text-sm font-semibold">
+          {t.title}
+        </h2>
+        <IconButton variant="ghost" size="sm" className="ml-auto" label={t.close} icon={<X />} onClick={onClose} />
+      </header>
+      <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3">
+        <p className="text-xs text-muted-foreground">{t.intro}</p>
+        <NoteForm label={t.post} workspaces={workspaces} />
+        {notes.isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive">
+            <p className="text-xs text-destructive">{t.loadFailed(errorMessage(notes.error, m))}</p>
+            <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void notes.refetch()} />
+          </div>
+        )}
+        {notes.isPending && <p className="text-xs text-muted-foreground">{t.loading}</p>}
+        {notes.isSuccess && openNotes.length === 0 && <p className="text-xs text-muted-foreground">{t.empty}</p>}
+        {openNotes.length > 0 && (
+          <ul aria-label={t.notes} className="flex flex-col gap-2">
+            {openNotes.map((note) => (
+              <OpenNote
+                key={note.id}
+                note={note}
+                workspaces={workspaces}
+                thread={threads.data?.find((thread) => thread.id === note.threadId)}
+                onShowThread={onShowThread}
+                onShowTask={onShowTask}
+              />
+            ))}
+          </ul>
+        )}
+        <PastNotes workspaces={workspaces} scroller={scroller} onShowTask={onShowTask} />
+      </div>
+    </section>
+  );
+}
+
+/** Tinted palette variants through `toneBadges`, like every other status chip. */
+const statusVariant: Record<StickyNote["status"], BadgeVariant> = {
+  posted: toneBadges.neutral,
+  taken: toneBadges.info,
+  asking: toneBadges.attention,
+  registered: toneBadges.success,
+  dismissed: toneBadges.neutral,
+};
+
+/** A note's status badge, workspace, and when it was posted, above its Markdown, whose task numbers link to their tasks. */
+function NoteBody({
+  note,
+  workspaces,
+  onShowTask,
+}: {
+  note: StickyNote;
+  workspaces: Workspace[];
+  onShowTask: (id: TaskId) => void;
+}) {
+  const m = useMessages();
+  const { locale } = useI18n();
+  const t = m.sticky;
+  const workspace = workspaces.find((candidate) => candidate.id === note.workspaceId);
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        {isPostingStickyNote(note) ? (
+          <Badge variant={toneBadges.neutral} label={t.posting} />
+        ) : (
+          <Badge
+            variant={note.overdue ? toneBadges.danger : statusVariant[note.status]}
+            label={note.overdue ? t.status.overdue : t.status[note.status]}
+          />
+        )}
+        {workspace && <Badge variant="purple" label={workspace.name} />}
+        {!note.autopilot && <Badge variant={toneBadges.neutral} label={t.autopilotOff} />}
+        <time dateTime={new Date(note.createdAt * 1000).toISOString()}>
+          {formatWhen(note.createdAt, Date.now() / 1000, locale, m)}
+        </time>
+      </div>
+      <Suspense fallback={<p className="whitespace-pre-wrap break-words-keep text-sm">{note.body}</p>}>
+        <Markdown source={note.body} className="text-foreground" onShowTask={onShowTask} />
+      </Suspense>
+    </>
+  );
+}
+
+/**
+ * An open note, with buttons that edit it and remove it once confirmed. A posted note is edited
+ * in place; one the lead has already is replaced by a new note with the edit, and the form and
+ * the confirmation say so. While the lead asks about it, a button opens the question's thread
+ * in the chat. A note still being posted shows as such, with neither button.
+ */
+function OpenNote({
+  note,
+  workspaces,
+  thread,
+  onShowThread,
+  onShowTask,
+}: {
+  note: StickyNote;
+  workspaces: Workspace[];
+  thread: ChatThread | undefined;
+  onShowThread: (thread: ChatThread) => void;
+  onShowTask: (id: TaskId) => void;
+}) {
+  const m = useMessages();
+  const t = m.sticky;
+  const removeNote = useRemoveStickyNote();
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [refocus, setRefocus] = useState<"edit" | "remove" | null>(null);
+  const posting = isPostingStickyNote(note);
+  const name = posting ? t.postingItem : t.item(note.id);
+  const delivered = note.status !== "posted";
+
+  function stopEditing() {
+    setEditing(false);
+    setRefocus("edit");
+  }
+
+  function stopConfirming() {
+    setConfirming(false);
+    setRefocus("remove");
+  }
+
+  if (editing) {
+    return (
+      <li aria-label={name} className="rounded-xl border bg-card p-2.5">
+        <NoteForm label={t.edit(name)} workspaces={workspaces} note={note} onClose={stopEditing} />
+      </li>
+    );
+  }
+
+  return (
+    <li aria-label={name} className="flex flex-col gap-1.5 rounded-xl border bg-amber-50 p-2.5 dark:bg-amber-950/30">
+      <div className="flex items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+          <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
+        </div>
+        {!confirming && !posting && (
+          <div className="flex shrink-0 items-center gap-0.5 max-md:gap-2">
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={t.edit(name)}
+              tooltip={m.common.edit}
+              icon={<Pencil />}
+              autoFocus={refocus === "edit"}
+              onClick={() => setEditing(true)}
+            />
+            <IconButton
+              size="sm"
+              variant="ghost"
+              label={t.remove(name)}
+              tooltip={m.common.delete}
+              icon={<Trash2 />}
+              autoFocus={refocus === "remove"}
+              onClick={() => {
+                removeNote.reset();
+                setConfirming(true);
+              }}
+            />
+          </div>
+        )}
+      </div>
+      {note.status === "asking" && thread !== undefined && (
+        <Button size="sm" variant="secondary" className="self-start" label={t.viewQuestion} onClick={() => onShowThread(thread)} />
+      )}
+      {confirming && (
+        <div
+          role="group"
+          aria-label={t.removeLabel(name)}
+          className="flex flex-wrap items-center gap-1 text-xs max-md:gap-2"
+          onKeyDown={escapeCloses(stopConfirming, removeNote.isPending)}
+        >
+          <span className="mr-1">{delivered ? t.removeDeliveredQuestion : t.removeQuestion}</span>
+          <Button
+            changesData
+            size="sm"
+            variant="destructive"
+            label={m.common.delete}
+            icon={<Trash2 />}
+            isDisabled={removeNote.isPending}
+            onClick={() => removeNote.mutate(note.id)}
+          >
+            {removeNote.isPending ? t.removing : m.common.delete}
+          </Button>
+          <Button size="sm" variant="ghost" label={m.app.back} autoFocus onClick={stopConfirming} />
+        </div>
+      )}
+      {removeNote.isError && (
+        <p role="alert" className="text-xs text-destructive">
+          {errorMessage(removeNote.error, m)}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/**
+ * The workspace, Markdown, and autopilot choice of a new note, or of `note` while it is edited:
+ * the lead creates the note's tasks with autopilot on when it is checked, as it is by default. Ctrl+Enter or
+ * Cmd+Enter submits. A new note shows on the board and the form clears at once, so the next note
+ * can be written while it is posted; a refused post puts its text back, under the same client id,
+ * when nothing new was typed meanwhile, so a retry stores it once. Closing an edit with typed changes asks first, and so does Escape. While a posted note is
+ * edited the server holds it from the lead, who takes the saved text once the edit closes.
+ */
+function NoteForm({
+  label,
+  workspaces,
+  note,
+  onClose,
+}: {
+  label: string;
+  workspaces: Workspace[];
+  note?: StickyNote;
+  onClose?: () => void;
+}) {
+  const m = useMessages();
+  const t = m.sticky;
+  const createNote = useCreateStickyNote();
+  const updateNote = useUpdateStickyNote();
+  const holdNote = useHoldStickyNote();
+  const { mutate: hold } = holdNote;
+  const heldId = note?.status === "posted" ? note.id : null;
+  const initialWorkspace = note?.workspaceId ?? null;
+  const initialBody = note?.body ?? "";
+  const [workspaceId, setWorkspaceId] = useState<WorkspaceId | null>(initialWorkspace);
+  const [body, setBody] = useState(initialBody);
+  // The body as typed, read where the rendered one may be stale: by a second press in the same
+  // tick, and by a refused post deciding whether to put its text back.
+  const typed = useRef(initialBody);
+  const [postError, setPostError] = useState<Error | null>(null);
+  const initialAutopilot = note?.autopilot ?? true;
+  const [autopilot, setAutopilot] = useState(initialAutopilot);
+  const [clientId, setClientId] = useState(randomId);
+  const hint = useId();
+  const changed = workspaceId !== initialWorkspace || body !== initialBody || autopilot !== initialAutopilot;
+  const pending = updateNote.isPending;
+  const guard = useDiscardGuard(changed, onClose ?? (() => {}), pending);
+  const asking = note !== undefined && guard.asking;
+  const empty = body.trim() === "";
+  const error = updateNote.error ?? holdNote.error;
+
+  useEffect(() => {
+    if (heldId === null) return;
+    hold({ id: heldId, held: true });
+    const refresh = setInterval(() => hold({ id: heldId, held: true }), editHoldRefreshMs);
+    return () => {
+      clearInterval(refresh);
+      hold({ id: heldId, held: false });
+    };
+  }, [heldId, hold]);
+
+  function edit(value: string) {
+    typed.current = value;
+    setBody(value);
+  }
+
+  function save() {
+    if (note) {
+      if (pending || empty) return;
+      updateNote.mutate({ id: note.id, edit: { workspaceId, body: body.trim(), autopilot } }, { onSuccess: onClose });
+      return;
+    }
+    const posted = { workspaceId, body: typed.current, clientId, autopilot };
+    if (posted.body.trim() === "") return;
+    edit("");
+    setClientId(randomId());
+    setPostError(null);
+    // Per post, not `mutate`'s callbacks, which only the latest of overlapping posts gets.
+    createNote.mutateAsync({ ...posted, body: posted.body.trim() }).catch((failure: Error) => {
+      setPostError(failure);
+      if (typed.current !== "") return;
+      edit(posted.body);
+      setClientId(posted.clientId);
+      setWorkspaceId(posted.workspaceId);
+      setAutopilot(posted.autopilot);
+    });
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    save();
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      save();
+      return;
+    }
+    if (note) guard.onKeyDown(event);
+  }
+
+  return (
+    <form aria-label={label} className="flex flex-col gap-1.5 max-md:gap-3" onSubmit={submit} onKeyDown={onKeyDown}>
+      <TextArea
+        size="sm"
+        label={t.note}
+        isLabelHidden
+        placeholder={t.placeholder}
+        aria-describedby={hint}
+        rows={3}
+        value={body}
+        htmlMaxLength={bodyLimit}
+        hasAutoFocus
+        onChange={edit}
+      />
+      {note && note.status !== "posted" && <p className="text-xs text-muted-foreground">{t.editDelivered}</p>}
+      {/*
+        One line at every width: the workspace takes the room the checkbox and the buttons leave and cuts a long name
+        short. On a phone the selector and the buttons are 44px tall, and the form's wider gap leaves the checkbox's
+        touch band room to grow to 44px as well, since it stops halfway to the note above.
+      */}
+      <div className="flex items-center gap-2">
+        <Selector
+          size="sm"
+          label={t.workspace}
+          isLabelHidden
+          containerClassName="min-w-0 flex-1"
+          controlClassName="max-md:min-h-11"
+          options={[
+            { value: "", label: t.noWorkspace },
+            ...workspaces.map((workspace) => ({ value: String(workspace.id), label: workspace.name })),
+          ]}
+          value={workspaceId === null ? "" : String(workspaceId)}
+          onChange={(value) => setWorkspaceId(value === null || value === "" ? null : Number(value))}
+        />
+        <CheckboxInput
+          size="sm"
+          className="shrink-0"
+          label={t.autopilot}
+          aria-label={t.autopilotField}
+          value={autopilot}
+          onChange={setAutopilot}
+        />
+        {!asking && (
+          <Button
+            type="submit"
+            size="sm"
+            className="shrink-0 max-md:min-h-11"
+            variant={note ? "secondary" : "primary"}
+            label={note ? m.common.save : t.post}
+            isDisabled={pending || empty}
+          />
+        )}
+        {note && !asking && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="shrink-0 max-md:min-h-11"
+            label={m.app.discard}
+            onClick={guard.request}
+          />
+        )}
+      </div>
+      {asking ? (
+        <DiscardConfirm
+          label={t.discardEditLabel}
+          question={t.discardEditQuestion}
+          onKeep={guard.keep}
+          onDiscard={guard.discard}
+        />
+      ) : (
+        <span id={hint} className="self-end text-xs text-muted-foreground max-md:hidden">
+          {t.postHint}
+        </span>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {errorMessage(error, m)}
+        </p>
+      )}
+      {postError && (
+        <p role="alert" className="text-xs text-destructive">
+          {t.postFailed(errorMessage(postError, m))}
+        </p>
+      )}
+    </form>
+  );
+}
+
+/** How far below the board's visible end the next page of past notes starts loading. */
+const pastPrefetchMargin = "0px 0px 400px 0px";
+
+/**
+ * The registered and dismissed notes, the latest first, with the tasks each became, set apart
+ * below the open ones. The next page loads once the end of the list comes within
+ * `pastPrefetchMargin` of the board's visible end (`scroller`), before the owner reaches it.
+ */
+function PastNotes({
+  workspaces,
+  scroller,
+  onShowTask,
+}: {
+  workspaces: Workspace[];
+  scroller: RefObject<HTMLDivElement | null>;
+  onShowTask: (id: TaskId) => void;
+}) {
+  const m = useMessages();
+  const t = m.sticky;
+  const closed = useClosedStickyNotes(true);
+  const notes = closed.data?.pages.flat() ?? [];
+  const pages = closed.data?.pages.length ?? 0;
+  const end = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = closed;
+  const watching = hasNextPage && !isFetchingNextPage && !isFetchNextPageError;
+
+  // Watched again after each page, so an end still within reach loads the next one too.
+  useEffect(() => {
+    const element = end.current;
+    if (!watching || element === null) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) void fetchNextPage();
+      },
+      { root: scroller.current, rootMargin: pastPrefetchMargin },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [watching, pages, fetchNextPage, scroller]);
+
+  return (
+    <section aria-label={t.past} className="mt-2 flex flex-col gap-2 border-t pt-4">
+      <h3 className="text-xs font-medium text-muted-foreground">{t.past}</h3>
+      {closed.isError && (
+        <p role="alert" className="text-xs text-destructive">
+          {t.loadFailed(errorMessage(closed.error, m))}
+        </p>
+      )}
+      {closed.isPending && <p className="text-xs text-muted-foreground">{t.loading}</p>}
+      {closed.isSuccess && notes.length === 0 && <p className="text-xs text-muted-foreground">{t.pastEmpty}</p>}
+      {notes.length > 0 && (
+        <ul aria-label={t.past} className="flex flex-col divide-y rounded-xl border bg-card">
+          {notes.map((note) => (
+            <li key={note.id} aria-label={t.item(note.id)} className="flex flex-col gap-1.5 px-2.5 py-2">
+              <NoteBody note={note} workspaces={workspaces} onShowTask={onShowTask} />
+              {note.closeNote && <p className="text-xs text-muted-foreground">{closeNoteText(note.closeNote, t)}</p>}
+              {note.taskIds.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {note.taskIds.map((id) => (
+                    <Button key={id} size="sm" variant="ghost" label={t.task(id)} onClick={() => onShowTask(id)} />
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {watching && <div ref={end} aria-hidden className="h-px" />}
+      {isFetchingNextPage && (
+        <p role="status" className="text-center text-xs text-muted-foreground">
+          {t.loadingEarlier}
+        </p>
+      )}
+      {isFetchNextPageError && (
+        <div role="alert" className="flex flex-wrap items-center justify-center gap-2 text-xs text-destructive">
+          <p className="text-xs text-destructive">{t.loadFailed(errorMessage(closed.error, m))}</p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void fetchNextPage()} />
+        </div>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,287 @@
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { outcomeLane } from "./lane-outcomes.ts";
+import { toodoChatEventId } from "./messenger/toodo-chat.ts";
+import { dropFile, publishReceipt, receiptPaths, writeDurable } from "./receipts.ts";
+
+/**
+ * The lead's read path for delivered events (`dori inbox take`). It prints lead-events.log from the take cursor to the
+ * last complete line, at most `maxBytes` of whole lines, and writes an immutable take receipt for exactly what it
+ * printed. The supervisor consumes the receipts (supervise-journal.ts consumeTakes), moves its cursor and publishes it
+ * as state/inbox-cursor.json, so this CLI never opens the supervisor's store or lock.
+ */
+
+export const EVENT_LOG = "lead-events.log";
+export const CURSOR_FILE = "inbox-cursor.json";
+
+const TAKES_DIR = "takes";
+export const takesDir = (stateDir: string): string => join(stateDir, TAKES_DIR);
+const cursorPath = (stateDir: string): string => join(stateDir, CURSOR_FILE);
+
+export class InboxError extends Error {}
+
+export type TakeReceipt = { readonly path: string; readonly offset: number; readonly at: number };
+
+const offsetOk = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+/** Take receipts waiting for the supervisor; unreadable or malformed files are skipped (and never dropped). */
+export const pendingTakes = (stateDir: string): TakeReceipt[] => {
+  return receiptPaths(takesDir(stateDir)).flatMap((path) => {
+    try {
+      const { offset, at } = JSON.parse(readFileSync(path, "utf8")) as { offset?: unknown; at?: unknown };
+      if (!offsetOk(offset)) return [];
+      return [{ path, offset, at: typeof at === "number" && Number.isFinite(at) ? at : statSync(path).mtimeMs }];
+    } catch { return []; }
+  });
+};
+
+export const dropTake = dropFile;
+
+export const readCursorFile = (stateDir: string): number | undefined => {
+  try {
+    const { offset } = JSON.parse(readFileSync(cursorPath(stateDir), "utf8")) as { offset?: unknown };
+    return offsetOk(offset) ? offset : undefined;
+  } catch { return undefined; }
+};
+
+export const writeCursorFile = (stateDir: string, offset: number): void => {
+  writeDurable(cursorPath(stateDir), JSON.stringify({ offset }));
+};
+
+/**
+ * Where the next take starts: the published cursor or any receipt the supervisor has not consumed yet, whichever is
+ * further. Receipts are dropped only after the cursor file covers them, so this never goes backwards.
+ */
+export const takeCursor = (stateDir: string): number | undefined => {
+  const cursor = readCursorFile(stateDir);
+  if (cursor === undefined) return undefined;
+  return Math.max(cursor, ...pendingTakes(stateDir).map((receipt) => receipt.offset));
+};
+
+export type LogLine = { readonly text: string; readonly end: number };
+
+/** The complete lines (ending in a newline) of `path` from byte `from`; a partial last line is left out. */
+export const completeLines = (path: string, from: number): LogLine[] => {
+  let size: number;
+  try { size = statSync(path).size; } catch { return []; }
+  if (size <= from) return [];
+  const data = Buffer.alloc(size - from);
+  const fd = openSync(path, "r");
+  try {
+    let at = 0;
+    while (at < data.length) {
+      const read = readSync(fd, data, at, data.length - at, from + at);
+      if (read === 0) break;
+      at += read;
+    }
+  } finally { closeSync(fd); }
+  const lines: LogLine[] = [];
+  let start = 0;
+  for (let nl = data.indexOf(10); nl !== -1; nl = data.indexOf(10, start)) {
+    lines.push({ text: data.subarray(start, nl).toString("utf8"), end: from + nl + 1 });
+    start = nl + 1;
+  }
+  return lines;
+};
+
+export type TakenEvent = { readonly id: string; readonly line: string; readonly meta?: { readonly lane?: string; readonly thread?: string; readonly cwd?: string } };
+
+/** The string lane/thread/cwd of a log line's `meta` field; undefined when it has none (or only malformed parts). */
+const metaOf = (value: unknown): TakenEvent["meta"] => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { lane, thread, cwd } = value as Record<string, unknown>;
+  const meta = {
+    ...(typeof lane === "string" && lane ? { lane } : {}),
+    ...(typeof thread === "string" && thread ? { thread } : {}),
+    ...(typeof cwd === "string" && cwd ? { cwd } : {}),
+  };
+  return Object.keys(meta).length ? meta : undefined;
+};
+
+/** One delivery log line as `{id, line, meta?}`; a line that does not parse keeps its raw text under the id `?`. */
+export const parseLogLine = (text: string): TakenEvent => {
+  try {
+    const event = JSON.parse(text) as { id?: unknown; line?: unknown; meta?: unknown };
+    if (typeof event.id === "string" && typeof event.line === "string") {
+      const meta = metaOf(event.meta);
+      return { id: event.id, line: event.line, ...(meta ? { meta } : {}) };
+    }
+  } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  return { id: "?", line: text };
+};
+
+export type Take = {
+  readonly events: readonly TakenEvent[];
+  /** The end of the last printed line: what the receipt covers. */
+  readonly offset: number;
+  /** Complete lines (and their bytes) left past `offset` because of the byte bound. */
+  readonly more?: { readonly lines: number; readonly bytes: number };
+  readonly receipt?: string;
+};
+
+/**
+ * Takes the delivered events past the cursor: whole lines only, at most `maxBytes` of them, but always at least one so
+ * a single long line cannot block progress. Unless `peek`, writes a receipt for exactly the printed range. Nothing new
+ * writes no receipt.
+ */
+export const take = (stateDir: string, options: { readonly maxBytes: number; readonly peek?: boolean; readonly now: number; readonly session?: string }): Take => {
+  const from = takeCursor(stateDir);
+  if (from === undefined) throw new InboxError(`INBOX_UNAVAILABLE the supervisor has not published ${cursorPath(stateDir)} yet; read the end of ${join(stateDir, EVENT_LOG)} instead`);
+  const lines = completeLines(join(stateDir, EVENT_LOG), from);
+  const printed: LogLine[] = [];
+  let start = from;
+  for (const line of lines) {
+    if (printed.length && line.end - from > options.maxBytes) break;
+    printed.push(line);
+    start = line.end;
+  }
+  const events = printed.map((line) => parseLogLine(line.text));
+  const rest = lines.slice(printed.length);
+  const more = rest.length ? { lines: rest.length, bytes: (rest.at(-1)?.end ?? start) - start } : undefined;
+  if (!printed.length || options.peek) return { events, offset: start, ...(more ? { more } : {}) };
+  const path = publishReceipt(stateDir, TAKES_DIR, options.now, { offset: start, ids: events.map((event) => event.id), at: options.now, session: options.session ?? "" });
+  return { events, offset: start, ...(more ? { more } : {}), receipt: path };
+};
+
+/** Event ids the lead has seen without taking them (acked, or printed by SEND_STALE); the newest SEEN_MAX are kept. */
+export const SEEN_FILE = "seen-owner.json";
+const SEEN_MAX = 500;
+const readSeen = (stateDir: string): string[] => {
+  try {
+    const ids: unknown = JSON.parse(readFileSync(join(stateDir, SEEN_FILE), "utf8"));
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+  } catch { return []; }
+};
+export const recordSeen = (stateDir: string, ids: readonly string[]): void => {
+  if (!ids.length) return;
+  const merged = [...new Set([...readSeen(stateDir), ...ids])];
+  writeDurable(join(stateDir, SEEN_FILE), JSON.stringify(merged.slice(-SEEN_MAX)));
+};
+
+/** How many unseen owner messages SEND_STALE prints, and how much of each it shows. */
+export const STALE_PREVIEW_MAX = 5;
+const STALE_PREVIEW_CHARS = 160;
+const OWNER_INBOUND = /^INBOUND (toodo:(?:channel|thread)\/\d+) (\d+) owner(?: (.*))?$/s;
+
+/**
+ * `dori send`'s stale guard: owner messages at `ref` (a canonical Toodo chat ref) that reached the journal and the lead
+ * has not seen. Seen = taken (at or before the take cursor), acked, printed by an earlier SEND_STALE, or among
+ * `answered` (the messages the post marks handled). Returns their count and at most `max` lines
+ * `UNREAD <ref> <messageId> <preview>` (then `UNREAD_MORE <ref> <n>`), and records the printed ones as seen, so a resend
+ * after merging them goes through. No published cursor: nothing to compare, not stale.
+ */
+export const staleOwnerMessages = (
+  stateDir: string, ref: string, answered: readonly number[] = [], max = STALE_PREVIEW_MAX,
+): { readonly count: number; readonly lines: string[] } => {
+  const from = takeCursor(stateDir);
+  if (from === undefined) return { count: 0, lines: [] };
+  const seen = new Set([...readSeen(stateDir), ...answered.map(toodoChatEventId)]);
+  const unseen: { readonly id: string; readonly text: string }[] = [];
+  for (const { text } of completeLines(join(stateDir, EVENT_LOG), from)) {
+    const event = parseLogLine(text);
+    const m = OWNER_INBOUND.exec(event.line);
+    if (!m || m[1] !== ref || event.id !== toodoChatEventId(Number(m[2])) || seen.has(event.id)) continue;
+    const body = (m[3] ?? "").replace(/\s+/g, " ").trim();
+    const preview = body.length > STALE_PREVIEW_CHARS ? `${body.slice(0, STALE_PREVIEW_CHARS)}...` : body;
+    unseen.push({ id: event.id, text: `UNREAD ${ref} ${m[2]}${preview ? ` ${preview}` : ""}` });
+  }
+  if (!unseen.length) return { count: 0, lines: [] };
+  const shown = unseen.slice(0, max);
+  recordSeen(stateDir, shown.map((event) => event.id));
+  return {
+    count: unseen.length,
+    lines: [...shown.map((event) => event.text), ...(unseen.length > max ? [`UNREAD_MORE ${ref} ${unseen.length - max}`] : [])],
+  };
+};
+
+/** Held launches carried across a cold start, printed until the launch queue clears. */
+export const CARRIED_FILE = "carried.json";
+export type Carried = { readonly kind: "held"; readonly id: string; readonly line: string };
+
+export const readCarried = (stateDir: string): Carried[] => {
+  let list: unknown;
+  try { list = JSON.parse(readFileSync(join(stateDir, CARRIED_FILE), "utf8")); } catch { return []; }
+  return Array.isArray(list)
+    ? list.filter((item: Partial<Carried>) => item?.kind === "held" && typeof item.id === "string" && typeof item.line === "string")
+    : [];
+};
+
+/** Durable like the cursor file; an empty list removes the file. */
+export const writeCarried = (stateDir: string, items: readonly Carried[]): void => {
+  if (items.length) writeDurable(join(stateDir, CARRIED_FILE), JSON.stringify(items));
+  else dropTake(join(stateDir, CARRIED_FILE));
+};
+
+export const takeCarriedReminders = (stateDir: string): string[] =>
+  readCarried(stateDir).map((item) => `${item.id}\t${item.line}`);
+
+/** Owner chat lines. */
+const OWNER_LINE = /^INBOUND\b/;
+/** The owner's sticky notes: listed right after the owner chat, under `## memo`, and never counted as chat to answer. */
+const MEMO_LINE = /^STICKY_NOTE\b/;
+
+const metaHeader = (meta: TakenEvent["meta"]): string =>
+  `## ${[meta?.lane ? `lane ${meta.lane}` : "", meta?.thread ? `thread ${meta.thread}` : "", meta?.cwd ? `cwd ${meta.cwd}` : ""].filter(Boolean).join("  ")}`;
+
+/**
+ * The CLI's output for a take: one `id<TAB>line` per event, then INBOX_MORE, or INBOX_EMPTY when there was nothing.
+ * When any event carries meta, the events are grouped under `## lane <lane>  thread <thread>  cwd <cwd>` headers in
+ * first-seen order (absent parts omitted), and the events without meta follow under `## other`. Owner chat leads under
+ * `## owner` and the owner's sticky notes follow under `## memo`, ahead of the lane groups. An event `resolves`
+ * accepts (one that opens a decision obligation) reads `id<TAB>[resolve] line`.
+ */
+export const takeOutput = (result: Take, resolves: (line: string) => boolean = () => false): string[] => {
+  if (!result.events.length) return ["INBOX_EMPTY"];
+  const text = (event: TakenEvent): string => `${event.id}\t${resolves(event.line) ? "[resolve] " : ""}${event.line}`;
+  // Owner chat leads, whatever lane groups follow: it never hides behind lane output (log order kept within each part).
+  const ownerEvents: TakenEvent[] = [];
+  const memoEvents: TakenEvent[] = [];
+  const rest: TakenEvent[] = [];
+  for (const event of result.events) (OWNER_LINE.test(event.line) ? ownerEvents : MEMO_LINE.test(event.line) ? memoEvents : rest).push(event);
+  const events = [...ownerEvents, ...memoEvents, ...rest];
+  let body: string[];
+  if (events.some((event) => event.meta)) {
+    const groups = new Map<string, string[]>();
+    const owner = ownerEvents.map(text);
+    const memo = memoEvents.map(text);
+    const other: string[] = [];
+    for (const event of rest) {
+      if (!event.meta) { other.push(text(event)); continue; }
+      const header = metaHeader(event.meta);
+      const lines = groups.get(header);
+      if (lines) lines.push(text(event));
+      else groups.set(header, [text(event)]);
+    }
+    body = [...(owner.length ? ["## owner", ...owner] : []), ...(memo.length ? ["## memo", ...memo] : []), ...[...groups].flatMap(([header, lines]) => [header, ...lines]), ...(other.length ? ["## other", ...other] : [])];
+  } else body = events.map(text);
+  return [
+    ...body,
+    ...(result.more ? [`INBOX_MORE ${result.more.lines} ${result.more.bytes}`] : []),
+  ];
+};
+
+/**
+ * The one-line checklist for a taken batch that mixes owner chat (INBOUND) with lane outcome obligations (an
+ * outcome event, or an UNREPORTED reminder): `checklist:<first id>\tCHECKLIST this batch owes: ...`, in the same
+ * id<TAB>line shape as the other lines. `lines` are id<TAB>line texts (events plus reminders). Undefined unless both
+ * kinds are present.
+ */
+export const checklistLine = (lines: readonly string[]): string | undefined => {
+  const owners = new Set<string>();
+  const lanes: string[] = [];
+  let firstId: string | undefined;
+  for (const text of lines) {
+    const tab = text.indexOf("\t");
+    if (tab < 0) continue;
+    const id = text.slice(0, tab);
+    const line = text.slice(tab + 1);
+    firstId ??= id;
+    if (OWNER_LINE.test(line)) owners.add(id);
+    const lane = outcomeLane(line) ?? (line.startsWith("UNREPORTED ") ? line.split(" ")[1] : undefined);
+    if (lane && !lanes.includes(lane)) lanes.push(lane);
+  }
+  const owner = owners.size;
+  if (!owner || !lanes.length || firstId === undefined) return undefined;
+  return `checklist:${firstId}\tCHECKLIST this batch owes: reply to ${owner} owner message(s); report lane ${lanes.join(", ")} (dori reported <key> --text ...)`;
+};

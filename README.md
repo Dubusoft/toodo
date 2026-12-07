@@ -7,8 +7,10 @@ keeps the memory of the work: notes, decisions, references, and a timeline of wh
 each task was planned, started, reviewed, and completed, so the year's work can be
 compiled into a performance report.
 
-Toodo does not run the work. Whoever does it, a person or an executor such as Dori that
-creates worktrees, runs agents, and opens pull requests, records the outcome in Toodo.
+Toodo's executor is Dori, which lives in this repository (`dori/`) and is the agent the
+chat names by default: it creates worktrees, runs coding agents, opens pull requests, and
+records the outcome in Toodo. The Toodo server itself runs none of that work, and a person
+or another agent records their work over MCP the same way.
 
 ## Features
 
@@ -17,25 +19,25 @@ creates worktrees, runs agents, and opens pull requests, records the outcome in 
 - **Planning**: create tasks per workspace; express ordering as dependencies (a DAG). A
   planned task is ready once every task it depends on is done; cycles are rejected.
 - **Work memory**: progress, decision, and blocker notes on each task, a completion note,
-  and references (`refs`) such as `lane:<key>`, `discord:<thread>`, `pr:<url>`, or a URL.
+  and references (`refs`) such as `lane:<key>`, `slack:<thread>`, `pr:<url>`, or a URL.
 - **Reasons**: starting, pausing, and completing a task record why, next to the status
   change in its history.
 - **Completion criteria**: `manual` items checked with evidence, and `url` items Toodo
-  checks with an HTTP GET; completing a task makes its dependents ready.
+  checks with an HTTP GET; completing a task releases the dependents waiting on it.
 - **Agent access (MCP)**: coding agents read and plan tasks, record starts, notes, and
   decisions, and complete tasks through the server's MCP endpoint; copy the client config
-  from Agent access in Settings (the gear at the bottom of the sidebar). See
+  from AI app connections in Settings (in the account menu at the bottom of the sidebar). See
   [docs/agents.md](docs/agents.md).
 - **Timeline**: every status change is timestamped; the dependency graph is drawn on a
   time axis showing when each task was planned, started, reviewed, and completed.
-- **Review**: a report of what was planned, started, and completed in a period, built
-  from that history; see [Review](#review).
+- **Recap**: a report of what was planned, started, and completed in a period, built
+  from that history; see [Recap](#recap).
 
 ![Tasks of two workspaces on the timeline, with their dependencies](docs/images/timeline.png)
 
 ## Getting Started
 
-[docs/quickstart.md](docs/quickstart.md) goes from installing the server to a first
+[docs/quickstart.md](docs/quickstart.md) goes from installing the desktop app to a first
 completed task, and [docs/troubleshooting.md](docs/troubleshooting.md) covers the errors
 new setups run into most.
 
@@ -47,27 +49,30 @@ it is highlighted as over capacity; tasks without an estimate or due date are li
 you can fill them in. [docs/architecture.md](docs/architecture.md#plan-view) has the
 rules.
 
-## Review
+## Recap
 
-**Review** in the sidebar reports the work recorded in a week, month, quarter, year, or a
+**Recap** in the sidebar reports the work recorded in a week, month, quarter, year, or a
 custom range, across all workspaces or narrowed to one workspace or label. It is built only
 from recorded facts: status changes and their reasons, decision notes, references, and the
 completion notes you write. Commit and pull request figures recorded by earlier versions
 still show in the periods they cover.
 
-- A summary counts the tasks completed, awaiting completion, started, and planned; it
-  gives the median lead, cycle, active, and review times and what was completed by type
-  and by workspace.
+- A summary counts the tasks completed, awaiting completion, started, and planned, and
+  what was completed by type and by workspace. Commits and pull request changes show
+  when a listed task links a pull request.
 - "Plan vs actual" compares estimates with active time and due dates with completion
   dates, when tasks have them; a year adds a "Year in review" section.
 - Each task is listed once, under the most advanced milestone it reached in the period,
   with its references and completion note.
-- Export copies the review as Markdown, saves it as Markdown or CSV, or prints it.
+- Export & advanced copies the recap as Markdown, saves it as Markdown, CSV, or a
+  snapshot, or prints it. Its "Show advanced details" adds the median lead, cycle,
+  active, and review times, the commit count, the time zone, and saved recaps; the
+  choice is kept in the browser.
 
-The review is the source for status updates and a year-end report.
+The recap is the source for status updates and a year-end report.
 [docs/architecture.md](docs/architecture.md#review) defines each number.
 
-![The week review](docs/images/review.png)
+![The week recap](docs/images/review.png)
 
 ## Keyboard Shortcuts
 
@@ -86,7 +91,7 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
 ## Documentation
 
 - [toodo.dev](https://toodo.dev): website landing page; see [site/README.md](site/README.md) for preview and deployment.
-- [docs/quickstart.md](docs/quickstart.md): from install to a first completed task.
+- [docs/quickstart.md](docs/quickstart.md): from installing the desktop app to a first completed task.
 - [docs/troubleshooting.md](docs/troubleshooting.md): common errors and what to do.
 - [AGENTS.md](AGENTS.md): contributor and AI-agent guidelines, including the language policy.
 - [docs/architecture.md](docs/architecture.md): domain model and system components.
@@ -95,30 +100,43 @@ The web app lists these with `?`. Letter shortcuts do nothing while you type in 
   worker, and where their instructions come from.
 - [docs/server.md](docs/server.md): installing and running `toodo-server`, the web app, and
   its API.
+- [docs/relay.md](docs/relay.md): the relay protocol that carries remote paths end to end
+  encrypted through `relay.toodo.dev`; the relay Worker is in [relay/](relay/README.md), and the web app built for
+  it is served at `app.toodo.dev` from [app/](app/README.md).
 - [docs/migrate-desktop-data.md](docs/migrate-desktop-data.md): moving the data of the former
   Windows desktop app into a `toodo-server`.
 
 ## Requirements
 
-- A Linux machine for `toodo-server`: x64 or arm64 with glibc for the npm packages,
-  x86_64 for the release archive
+- A machine for the server: Linux x86_64 or aarch64 (glibc or musl), macOS x86_64 or
+  arm64, or Windows 10 1809 or later or Windows 11 on x64
 - A current browser to use the web app
-- Optional: Claude Code (`claude`) or Codex (`codex`) on `PATH` when `toodo init` runs, to
-  register the MCP endpoint with them
+- git, for Dori: the install script sets Dori up with Toodo, with omo and hc (see
+  [dori/README.md](dori/README.md))
 
-The recommended install, on Linux x64 or arm64 (glibc or musl) or macOS with Node.js 18 or
-later:
+Without a terminal, get the desktop app for your system from
+[toodo.dev](https://toodo.dev/#install): it installs and starts the server for you (see
+[docs/desktop.md](docs/desktop.md#downloads-on-toododev)). macOS builds appear there once
+signed builds are published.
+
+From a terminal, install the latest release:
 
 ```sh
-npm i -g @dubusoft/toodo
-toodo init
-toodo service install
+curl -fsSL https://toodo.dev/install.sh | bash
 ```
 
-`toodo update` installs the newest version later and restarts the server on it. See
-[Install with npm](docs/server.md#install-with-npm), and [docs/server.md](docs/server.md)
-for installing without Node.js or from a checkout. Continue with
-[docs/quickstart.md](docs/quickstart.md) to sign in and plan a first task.
+On Windows, in Windows PowerShell or PowerShell 7:
+
+```powershell
+irm https://toodo.dev/install.ps1 | iex
+```
+
+To read the script before it runs: `curl -fsSLO <same URL>`, read `install.sh`, then
+`bash install.sh`. `toodo update` updates it (running the script again does too), and a
+release's own `install.sh` on GitHub pins that version for a reproducible install;
+`toodo uninstall` removes it (`--purge` deletes the data too). See [Install and Update](docs/server.md#install-and-update), and
+then sign in from the desktop app or a browser and plan a first task as in
+[docs/quickstart.md](docs/quickstart.md#4-create-a-workspace).
 
 ## End-to-End Tests
 
@@ -128,74 +146,49 @@ temporary data directory, so a run never touches the data of a real server and n
 the default server ports.
 CI does not run it; run it locally before merging changes to the web app.
 
-To run it locally (Node, Rust, and a Linux machine):
+To run it locally (Node and Bun):
 
 ```sh
 npm ci
 npx playwright install chromium                       # once
-(cd src-tauri && cargo build --bin toodo-server)
-npx vite build
 npm run test:e2e
 ```
 
-Rebuild the server after Rust changes and the web app after frontend changes; the tests use
-the last builds. Pass Playwright options after `--`, for example
-`npm run test:e2e -- e2e/timeline.spec.ts --headed`. `TOODO_SERVER_BIN` points the tests at
-another `toodo-server` binary and `TOODO_E2E_WEB_DIR` at another web build. After a failure,
-`npx playwright show-report` opens the report.
+The suite builds the web app into `dist-web/` itself (`npx vite build`) before the tests
+run, and the tests start the server from the checkout (`bun server/src/main.ts`). Pass
+Playwright options after `--`, for example `npm run test:e2e -- e2e/timeline.spec.ts
+--headed`. `TOODO_SERVER_BIN` points the tests at a `toodo-server` binary instead and
+`TOODO_E2E_WEB_DIR` at another web build, which skips the build and must already exist.
+After a failure, `npx playwright show-report` opens the report.
 
 ## Tech Stack
 
-Rust (tokio, axum) for `toodo-server`, React + TypeScript + React Flow for the web app,
+TypeScript on Bun for `toodo-server`, React + TypeScript + React Flow for the web app,
 SQLite. See [AGENTS.md](AGENTS.md#platform-and-stack) for details.
 
 ## Releases
 
-A release ships `toodo-server` together with the web app; servers update with
-`toodo update`, or without npm with `scripts/install-server.sh --release latest` (see
-[docs/server.md](docs/server.md)).
+A push to `main` releases the version in `package.json`: the `Release` workflow starts the
+`npm` workflow, which compiles the `toodo` binary of every platform with Bun, uploads the
+release assets with their SHA-256 and `install.sh` to the GitHub release, and publishes
+`@dubusoft/toodo` to npm; every push to `dev` publishes a `-dev.N` prerelease the same way.
+See [Versions and Releases](docs/server.md#versions-and-releases) and the release notes in
+[docs/releases/](docs/releases/).
 
-To publish a release:
-
-1. On `dev`, run `npm run bump <major|minor|patch|X.Y.Z>`. It sets the same version in
-   `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, and
-   `src-tauri/Cargo.lock`. Commit it as `Release X.Y.Z`. `npm run check-version` checks
-   that the four files agree; the workflow runs it first.
-2. Check that the npm packages install and start, on Linux x64 with Node.js and npm. Build
-   both binaries with the release version and the web app, stage the packages, and run
-   the smoke script on them:
-
-   ```sh
-   npm ci && npm run build
-   (cd src-tauri && TOODO_VERSION=X.Y.Z cargo build --release --bin toodo --bin toodo-server)
-   node scripts/package-npm.mjs --version X.Y.Z --web dist-web --out dist-npm \
-     --binaries linux-x64=src-tauri/target/release
-   node scripts/smoke-npm.mjs dist-npm
-   ```
-
-   `scripts/smoke-npm.mjs` serves the staged packages from a local registry, installs
-   `@dubusoft/toodo` globally into a temporary prefix with npm, runs `toodo init` on a free
-   loopback port with a temporary home and data directory, and checks that the server
-   answers the API and serves the web app. It stops the server and removes the temporary
-   directory afterwards (`--keep` leaves the directory). Fix what it reports before
-   releasing.
-3. Open a pull request from `dev` to `main` and merge it.
-4. On every push to `main`, the `Release` workflow (`.github/workflows/release.yml`)
-   releases the version in `package.json` unless it is already published: on Ubuntu it
-   builds the web app (`npm run build`) and the x86_64 Linux `toodo-server`, packages
-   them with `scripts/package-server.sh`, uploads
-   `toodo-server-vX.Y.Z-linux-x86_64.tar.gz` and then its `.sha256`, and creates the
-   release "Toodo vX.Y.Z" if it is missing. A push to `main` without a version bump does
-   nothing.
-
-Releases run from `main` rather than from tags so the Rust build cache of one release is
-reused by the next. If a release fails, run the `Release` workflow by hand on `main`; it
-completes a release whose server assets were not uploaded yet.
-
-The `Release` workflow also starts the `npm` workflow on `main` with dist-tag `latest` to
-publish the release to npm. If that publish fails or is skipped, run the `npm` workflow by
-hand on `main` with dist-tag `latest`. Every push to `dev` publishes an `X.Y.Z-dev.N`
-prerelease under `dev`; see [npm Packages](docs/server.md#npm-packages).
+- `npm run bump <major|minor|patch|X.Y.Z>` sets the same version in `package.json` and
+  `package-lock.json`, and `npm run check-version` checks that they agree.
+- Before a release: `npm audit` at the root and `bun audit` in
+  `dori/skills/dori-mode/scripts`, then build and smoke-test the packages:
+  `scripts/build-binary.sh <platform> <dir>` and `scripts/package-release.sh` for every
+  platform (Bun cross-compiles, so one machine builds all seven; `package-npm.mjs` needs
+  each one's `.sha256`), then `node scripts/package-npm.mjs` and
+  `node scripts/smoke-npm.mjs`, which needs the network for `toodo init` (see
+  [docs/server.md](docs/server.md#npm)).
+- A source checkout is the contributor setup: a host can run the server from one as
+  `toodo.service` (see [docs/host.md](docs/host.md)). There `toodo` is the command for people (`toodo update`,
+  `status`, `quota`, `doctor`, `logs`, `restart`, `review`), and `dori` is the internal
+  command of the Dori lead, its lanes, and runners; `toodo` runs `dori`'s code for the
+  commands both need.
 
 ## Language Policy
 
@@ -222,3 +215,10 @@ you to offer those users the source of your modified version.
 Versions released before this license change, up to and including v1.3.1, were released
 under the MIT License and remain available under it. Releases after v1.3.1 are
 `AGPL-3.0-only`.
+
+The license covers the whole repository, `dori/` included. Dori mode was developed in the
+now archived [Dubusoft/dori-mode](https://github.com/Dubusoft/dori-mode) repository under
+the MIT License, which still applies to the code published there; in this repository it is
+`AGPL-3.0-only` like the rest of Toodo. Parts of it derive from YeonGyu Kim's MIT-licensed
+Dori mode in [sisyphuslabs/dori-superagent](https://github.com/sisyphuslabs/dori-superagent);
+[`dori/NOTICE.md`](dori/NOTICE.md) keeps that copyright and permission notice.

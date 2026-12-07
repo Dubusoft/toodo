@@ -9,6 +9,7 @@ import {
   periodContaining,
   periodLabel,
   planVsActual,
+  pullRequestRef,
   reviewLabels,
   shiftPeriod,
   startOfWeek,
@@ -110,6 +111,7 @@ const toodo: Workspace = {
   name: "toodo",
   description: null,
   repository: null,
+  machine: null,
   archivedAt: null,
 };
 const herdr: Workspace = { ...toodo, id: 2, name: "herdr" };
@@ -451,6 +453,28 @@ describe("yearInReview", () => {
     expect(yearInReview([entry(1, "started"), completed(2, at, {})])).toBeNull();
   });
 
+});
+
+describe("pullRequestRef", () => {
+  const bare = "https://github.com/Dubusoft/toodo/pull/636";
+  const prefixed = "https://github.com/dubusoft/toodo/pull/636";
+
+  it("takes the first pull request in ref order, as pr:<url> or as a bare GitHub URL", () => {
+    expect(pullRequestRef({ refs: ["lane:review", bare] })).toBe(bare);
+    expect(pullRequestRef({ refs: [`${bare}/files`] })).toBe(`${bare}/files`);
+    expect(pullRequestRef({ refs: [bare, `pr:${prefixed}`] })).toBe(bare);
+    expect(pullRequestRef({ refs: [`pr:${prefixed}`, bare] })).toBe(prefixed);
+  });
+
+  it("skips refs that are no pull request URL", () => {
+    const refs = [
+      "pr:636",
+      "https://github.com/Dubusoft/toodo/issues/12",
+      "https://github.com/Dubusoft/toodo/pull/new",
+      "https://example.com/Dubusoft/toodo/pull/636",
+    ];
+    expect(pullRequestRef({ refs })).toBeNull();
+  });
 });
 
 describe("filterEntries", () => {

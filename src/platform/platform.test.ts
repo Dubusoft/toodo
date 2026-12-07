@@ -1,0 +1,381 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createCapacitorPlatform } from "@/platform/capacitor";
+import { detectPlatformKind } from "@/platform/index";
+import { createTauriPlatform } from "@/platform/tauri";
+import { createWebPlatform, SECURE_KEY_PREFIX } from "@/platform/web";
+
+function setVisibility(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function fakeTauri() {
+  return { invoke: vi.fn(async () => undefined as never), transformCallback: vi.fn(() => 1) };
+}
+
+describe("detectPlatformKind", () => {
+  it("tells Tauri, a native Capacitor app, and a browser apart", () => {
+    expect(detectPlatformKind({ __TAURI_INTERNALS__: fakeTauri() } as unknown as Window)).toBe("tauri");
+    const native = { Capacitor: { isNativePlatform: () => true, Plugins: {} } } as unknown as Window;
+    expect(detectPlatformKind(native)).toBe("capacitor");
+    // Capacitor's web build defines the global in a browser too.
+    const browser = { Capacitor: { isNativePlatform: () => false, Plugins: {} } } as unknown as Window;
+    expect(detectPlatformKind(browser)).toBe("web");
+    expect(detectPlatformKind({} as Window)).toBe("web");
+  });
+});
+
+describe("web platform", () => {
+  afterEach(() => {
+    setVisibility("visible");
+    localStorage.clear();
+  });
+
+  it("resumes when the page is shown, until unsubscribed", () => {
+    const resumed = vi.fn();
+    const stop = createWebPlatform().onResume(resumed);
+
+    setVisibility("hidden");
+    setVisibility("visible");
+    stop();
+    setVisibility("hidden");
+    setVisibility("visible");
+
+    expect(resumed).toHaveBeenCalledOnce();
+  });
+
+  it("reports going offline and online, until unsubscribed", () => {
+    const network = vi.fn();
+    const stop = createWebPlatform().onNetwork(network);
+
+    dispatchEvent(new Event("offline"));
+    dispatchEvent(new Event("online"));
+    stop();
+    dispatchEvent(new Event("offline"));
+
+    expect(network.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it("is never opened with a URL", () => {
+    const opened = vi.fn();
+
+    createWebPlatform().onOpenUrl(opened)();
+
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it("keeps secrets under its own prefix", async () => {
+    const { secureStore } = createWebPlatform();
+
+    await secureStore.set("token", "secret");
+    expect(await secureStore.get("token")).toBe("secret");
+    expect(localStorage.getItem(`${SECURE_KEY_PREFIX}token`)).toBe("secret");
+
+    await secureStore.remove("token");
+    expect(await secureStore.get("token")).toBeNull();
+  });
+
+  it("closes the shown notifications of a read chat place only", async () => {
+    const shown = [
+      { tag: "chat-4", data: { taskId: null, chat: { channelId: 2, threadId: null } }, close: vi.fn() },
+      { tag: "chat-9", data: { taskId: null, chat: { channelId: 2, threadId: null } }, close: vi.fn() },
+      { tag: "chat-3", data: { taskId: null, chat: { channelId: 2, threadId: 5 } }, close: vi.fn() },
+      { tag: "task-1", data: { taskId: 1, chat: null }, close: vi.fn() },
+    ];
+    const getNotifications = vi.fn(async () => shown);
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: { getRegistration: async () => ({ getNotifications }) },
+    });
+    try {
+      await createWebPlatform().clearChatNotifications({ channel: 2 }, 5);
+    } finally {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+    }
+
+    expect(shown.map(({ close }) => close.mock.calls.length)).toEqual([1, 0, 0, 0]);
+  });
+
+  it("clears no notifications without a service worker", async () => {
+    await expect(createWebPlatform().clearChatNotifications({ thread: 5 }, 5)).resolves.toBeUndefined();
+  });
+});
+
+describe("tauri platform", () => {
+  it("opens links through the opener plugin", async () => {
+    const internals = fakeTauri();
+
+    await createTauriPlatform(internals).openUrl("https://toodo.dev");
+
+    expect(internals.invoke).toHaveBeenCalledWith("plugin:opener|open_url", { url: "https://toodo.dev" });
+  });
+
+  it("sends the shell its texts", async () => {
+    const internals = fakeTauri();
+    const texts = {
+      open: "Open",
+      checkForUpdates: "Check",
+      quit: "Quit",
+      installUpdate: "Install {version}",
+      downloadUpdate: "Download {version}",
+      updateAvailable: "{version} is available",
+      upToDate: "Latest version {version}",
+      updateCheckFailed: "Update check failed",
+      installUpdatePrompt: "Install {version} and restart?",
+      installAndRestart: "Install and restart",
+      later: "Later",
+      updateFailed: "Update failed",
+      stillRunning: "Still running",
+    };
+
+    await createTauriPlatform(internals).setShellTexts(texts);
+
+    expect(internals.invoke).toHaveBeenCalledWith("shell_set_texts", { texts });
+  });
+
+  /** A shell that launched the app with `launch` and hands each `deep-link` event to the handlers the page registered. */
+  function deepLinkShell(launch: string[] | null) {
+    const handlers: ((message: unknown) => void)[] = [];
+    const internals = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "plugin:event|listen") return handlers.length as never;
+        if (cmd === "plugin:deep-link|get_current") return launch as never;
+        return undefined as never;
+      }),
+      transformCallback: vi.fn((callback: (message: unknown) => void) => handlers.push(callback)),
+    };
+    const send = (urls: string[]) => handlers.forEach((handler) => handler({ event: "deep-link", id: 1, payload: urls }));
+    return { internals, send };
+  }
+
+  it("delivers the launch links once and each deep link the app is opened with, until unsubscribed", async () => {
+    const { internals, send } = deepLinkShell(["toodo://open#host=launch&grant=g"]);
+    const tauri = createTauriPlatform(internals);
+    const first = vi.fn();
+    const second = vi.fn();
+
+    const stopFirst = tauri.onOpenUrl(first);
+    const stopSecond = tauri.onOpenUrl(second);
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith("toodo://open#host=launch&grant=g"));
+    send(["toodo://open#host=later&grant=h"]);
+    stopFirst();
+    stopSecond();
+
+    expect(internals.invoke).toHaveBeenCalledWith("plugin:event|listen", { event: "deep-link", target: { kind: "Any" }, handler: 1 });
+    expect(internals.invoke.mock.calls.filter(([cmd]) => cmd === "plugin:deep-link|get_current")).toHaveLength(1);
+    expect(first.mock.calls).toEqual([["toodo://open#host=launch&grant=g"], ["toodo://open#host=later&grant=h"]]);
+    expect(second.mock.calls).toEqual([["toodo://open#host=later&grant=h"]]);
+    await vi.waitFor(() => expect(internals.invoke.mock.calls.filter(([cmd]) => cmd === "plugin:event|unlisten")).toHaveLength(2));
+  });
+
+  it("delivers no launch link when the app was started without one", async () => {
+    const { internals } = deepLinkShell(null);
+    const opened = vi.fn();
+
+    createTauriPlatform(internals).onOpenUrl(opened);
+    await vi.waitFor(() => expect(internals.invoke).toHaveBeenCalledWith("plugin:deep-link|get_current"));
+    await Promise.resolve();
+
+    expect(opened).not.toHaveBeenCalled();
+  });
+});
+
+describe("capacitor platform", () => {
+  it("maps network status changes and removes its listener", async () => {
+    let listener: (status: { connected: boolean }) => void = () => {};
+    const remove = vi.fn(async () => {});
+    const Network = {
+      addListener: vi.fn(async (_event: string, cb: typeof listener) => {
+        listener = cb;
+        return { remove };
+      }),
+    };
+    const network = vi.fn();
+
+    const stop = createCapacitorPlatform({ Plugins: { Network } }).onNetwork(network);
+    listener({ connected: false });
+    listener({ connected: true });
+    stop();
+
+    expect(Network.addListener).toHaveBeenCalledWith("networkStatusChange", expect.any(Function));
+    expect(network.mock.calls).toEqual([[false], [true]]);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
+  it("delivers the launch URL once and each URL the app is opened with, until unsubscribed", async () => {
+    const listeners: ((event: { url: string }) => void)[] = [];
+    const remove = vi.fn(async () => {});
+    const App = {
+      addListener: vi.fn((_event: string, cb: (event: { url: string }) => void) => {
+        listeners.push(cb);
+        return { remove };
+      }),
+      getLaunchUrl: vi.fn(async () => ({ url: "toodo://open#host=launch" })),
+    };
+    const Browser = { close: vi.fn(async () => {}) };
+    const capacitor = createCapacitorPlatform({ Plugins: { App, Browser } });
+    const first = vi.fn();
+    const second = vi.fn();
+
+    const stopFirst = capacitor.onOpenUrl(first);
+    const stopSecond = capacitor.onOpenUrl(second);
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith("toodo://open#host=launch"));
+    listeners.forEach((listener) => listener({ url: "https://app.toodo.dev/#host=later" }));
+    stopFirst();
+    stopSecond();
+
+    expect(App.addListener).toHaveBeenCalledWith("appUrlOpen", expect.any(Function));
+    expect(App.getLaunchUrl).toHaveBeenCalledOnce();
+    // Only a URL the running app is opened with closes the in-app browser sheet, not the launch URL.
+    expect(Browser.close).toHaveBeenCalledTimes(2);
+    expect(first.mock.calls).toEqual([["toodo://open#host=launch"], ["https://app.toodo.dev/#host=later"]]);
+    expect(second.mock.calls).toEqual([["https://app.toodo.dev/#host=later"]]);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(2));
+  });
+
+  it("delivers no launch URL when the app was started without one", async () => {
+    const getLaunchUrl = vi.fn(async () => undefined);
+    const App = { addListener: vi.fn(() => ({ remove: async () => {} })), getLaunchUrl };
+    const opened = vi.fn();
+
+    createCapacitorPlatform({ Plugins: { App } }).onOpenUrl(opened);
+    await vi.waitFor(() => expect(getLaunchUrl).toHaveBeenCalledOnce());
+    await Promise.resolve();
+
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it("registers for pushes on iOS with the device's envelope key", async () => {
+    let registered: (data: { value: string }) => void = () => {};
+    const PushNotifications = {
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
+        if (event === "registration") registered = cb;
+        return { remove: async () => {} };
+      }),
+      register: vi.fn(async () => registered({ value: "apns-token" })),
+    };
+    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: "key", environment: "production" })) };
+
+    const registration = await createCapacitorPlatform({
+      getPlatform: () => "ios",
+      Plugins: { PushNotifications, ToodoPushKey },
+    }).pushRegister();
+
+    expect(registration).toEqual({ kind: "native", platform: "apns", token: "apns-token", publicKey: "key", environment: "production" });
+  });
+
+  it("registers for pushes on Android with the device's envelope key and no environment", async () => {
+    let registered: (data: { value: string }) => void = () => {};
+    const PushNotifications = {
+      requestPermissions: vi.fn(async () => ({ receive: "granted" })),
+      addListener: vi.fn((event: string, cb: (data: { value: string }) => void) => {
+        if (event === "registration") registered = cb;
+        return { remove: async () => {} };
+      }),
+      register: vi.fn(async () => registered({ value: "fcm-token" })),
+    };
+    const ToodoPushKey = { get: vi.fn(async () => ({ publicKey: "key" })) };
+
+    const registration = await createCapacitorPlatform({
+      getPlatform: () => "android",
+      Plugins: { PushNotifications, ToodoPushKey },
+    }).pushRegister();
+
+    expect(registration).toStrictEqual({ kind: "native", platform: "fcm", token: "fcm-token", publicKey: "key" });
+  });
+
+  it.each([
+    { receive: "prompt", permission: "prompt" },
+    { receive: "prompt-with-rationale", permission: "denied" },
+    { receive: "granted", permission: "granted" },
+    { receive: "denied", permission: "denied" },
+  ])("reads the push permission $receive as $permission without asking", async ({ receive, permission }) => {
+    const PushNotifications = { checkPermissions: vi.fn(async () => ({ receive })), requestPermissions: vi.fn() };
+
+    await expect(createCapacitorPlatform({ Plugins: { PushNotifications } }).pushPermission()).resolves.toBe(permission);
+
+    expect(PushNotifications.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  it("forwards the data of a tapped notification and stops", async () => {
+    let tapped: (event: { notification: { data?: Record<string, unknown> } }) => void = () => {};
+    const remove = vi.fn(async () => {});
+    const PushNotifications = {
+      addListener: vi.fn((_event: string, cb: typeof tapped) => {
+        tapped = cb;
+        return { remove };
+      }),
+    };
+    const opened = vi.fn();
+
+    const stop = createCapacitorPlatform({ Plugins: { PushNotifications } }).onNotificationOpen(opened);
+    tapped({ notification: { data: { channelId: "2", threadId: 5 } } });
+    tapped({ notification: {} });
+    stop();
+
+    expect(PushNotifications.addListener).toHaveBeenCalledWith("pushNotificationActionPerformed", expect.any(Function));
+    expect(opened.mock.calls).toEqual([[{ channelId: "2", threadId: 5 }], [{}]]);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
+  it("takes the listener handle the injected plugins return without a promise", async () => {
+    const remove = vi.fn(async () => {});
+    const App = { addListener: vi.fn(() => ({ remove })) };
+
+    const stop = createCapacitorPlatform({ Plugins: { App } }).onResume(() => {});
+    stop();
+
+    expect(App.addListener).toHaveBeenCalledWith("appStateChange", expect.any(Function));
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce());
+  });
+
+  it("removes the delivered notifications of a read chat place only", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({
+        notifications: [
+          { id: 1, tag: "chat-4", data: { chat: "true", channelId: "2", threadId: "5", tag: "chat-4" } },
+          { id: 1, tag: "chat-8", data: { chat: "true", channelId: "2", threadId: "5", tag: "chat-8" } },
+          { id: 1, tag: "chat-3", data: { chat: "true", channelId: "2", tag: "chat-3" } },
+          { id: 1, tag: "thread-5-awaiting", data: { chat: "true", channelId: "2", threadId: "5" } },
+          { id: 1, tag: "task", data: { taskId: "7", tag: "task" } },
+        ],
+      })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+
+    await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ thread: 5 }, 6);
+
+    expect(PushNotifications.removeDeliveredNotifications).toHaveBeenCalledExactlyOnceWith({
+      notifications: [
+        { id: 1, tag: "chat-4" },
+        { id: 1, tag: "thread-5-awaiting" },
+      ],
+    });
+  });
+
+  it("removes nothing when no delivered notification matches", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => ({ notifications: [{ id: "a", data: { taskId: 3 } }] })),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+
+    await createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ channel: 2 }, 6);
+
+    expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
+  });
+
+  it("swallows the refusal iOS gives before push registered", async () => {
+    const PushNotifications = {
+      getDeliveredNotifications: vi.fn(async () => {
+        throw new Error("event capacitorDidRegisterForRemoteNotifications not called");
+      }),
+      removeDeliveredNotifications: vi.fn(async () => {}),
+    };
+
+    await expect(
+      createCapacitorPlatform({ Plugins: { PushNotifications } }).clearChatNotifications({ channel: 2 }, 6),
+    ).resolves.toBeUndefined();
+    expect(PushNotifications.removeDeliveredNotifications).not.toHaveBeenCalled();
+  });
+});

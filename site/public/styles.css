@@ -2,7 +2,7 @@
  * toodo.dev
  *
  * Tokens first. The accent is the green of the app icon (src/web/pwa/icon.svg: a #059669
- * tile with #064e3b lines); the neutrals are warm, quiet greys so the green carries the
+ * tile with white nodes); the neutrals are warm, quiet greys so the green carries the
  * page. Everything below the tokens uses the role tokens only.
  */
 
@@ -17,7 +17,7 @@
   --ink: #141614;
   --ink-mid: #3b3f3b;
   --ink-soft: #636862;
-  --ink-faint: #9a9e97;
+  --ink-faint: #80857e;
   --line: rgb(20 22 20 / 0.09);
   --line-strong: rgb(20 22 20 / 0.17);
   --dot: rgb(20 22 20 / 0.14);
@@ -235,6 +235,7 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 }
 
 .btn:active { transform: scale(0.98); }
+.btn[aria-busy="true"] { opacity: 0.7; cursor: progress; }
 
 .btn--primary { background: var(--primary); color: var(--primary-ink); }
 .btn--primary:hover { background: color-mix(in srgb, var(--primary) 86%, var(--accent)); }
@@ -243,6 +244,11 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 .btn--ghost:hover { background: var(--surface-2); }
 
 .btn--sm { min-height: 2.25rem; padding: 0 0.875rem; font-size: var(--text-sm); }
+
+.btn--quiet { color: var(--ink-mid); background: transparent; }
+.btn--quiet:hover { color: var(--ink); background: var(--surface-2); }
+
+.btn:disabled { cursor: wait; color: var(--ink-soft); background: var(--surface-2); }
 
 .btn .arrow { transition: transform var(--dur-ui) var(--ease-standard); }
 .btn:hover .arrow { transform: translateX(3px); }
@@ -299,15 +305,31 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 
 .nav-actions { display: flex; gap: var(--space-2); margin-left: auto; }
 .nav-links + .nav-actions { margin-left: 0; }
+.account-nav { position: relative; display: flex; align-items: center; gap: var(--space-1); }
+.account-nav[aria-busy="true"] { visibility: hidden; }
+/* Floats below the header so a failure never changes the header's height or the buttons' size. */
+.account-nav__status {
+  position: absolute; top: calc(100% + var(--space-2)); right: 0;
+  white-space: nowrap; padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--surface);
+  font-size: var(--text-sm); color: var(--ink-mid);
+}
+.account-nav__status:empty { display: none; }
 
 @media (max-width: 860px) {
   .nav-links { display: none; }
+  .nav-links + .nav-actions { margin-left: auto; }
 }
 
 @media (max-width: 420px) {
-  .nav-gh-label { display: none; }
-  .btn--icon { width: 2.25rem; padding: 0; }
+  .nav { gap: var(--space-2); padding-left: 0.625rem; }
+  .nav-gh-label, .nav-install { display: none; }
+  .btn--icon { width: 2.75rem; padding: 0; }
+  .nav-actions { gap: var(--space-1); }
+  .nav-actions .btn--sm:not(.btn--icon) { padding: 0 0.625rem; }
 }
+
+@media (max-width: 380px) { .nav-actions .btn--icon { display: none; } }
 
 /* Shared type */
 
@@ -377,14 +399,14 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   font-size: var(--text-sm);
 }
 
-.caption a, .hero-makers a, .closing-license a, .footer-made a {
+.caption a, .hero-note a, .hero-makers a, .release-note a, .closing-license a, .footer-made a {
   color: var(--ink);
   text-underline-offset: 3px;
   text-decoration-color: var(--line-strong);
   transition: text-decoration-color var(--dur-ui) var(--ease-standard);
 }
 
-.caption a:hover, .hero-makers a:hover, .closing-license a:hover, .footer-made a:hover { text-decoration-color: currentColor; }
+.caption a:hover, .hero-note a:hover, .hero-makers a:hover, .release-note a:hover, .closing-license a:hover, .footer-made a:hover { text-decoration-color: currentColor; }
 
 .kicker {
   display: inline-flex;
@@ -456,21 +478,6 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   margin-top: var(--space-7);
 }
 
-.cmd {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.625rem;
-  min-height: 2.75rem;
-  max-width: 100%;
-  padding: 0 0.375rem 0 1rem;
-  border-radius: var(--radius-pill);
-  background: var(--primary);
-  color: var(--primary-ink);
-}
-
-.cmd code { font-size: 0.875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cmd-prompt { font-family: var(--font-mono); font-size: 0.875rem; color: color-mix(in srgb, var(--primary-ink) 50%, var(--accent)); }
-
 .copy {
   position: relative;
   display: inline-grid;
@@ -493,14 +500,16 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 .copy .copy-done { opacity: 0; transform: scale(0.6); color: var(--accent); }
 .copy[data-state="copied"] .copy-idle { opacity: 0; transform: scale(0.6); }
 .copy[data-state="copied"] .copy-done { opacity: 1; transform: none; }
-.cmd .copy[data-state="copied"] .copy-done { color: inherit; }
 
-.hero-makers {
+.hero-note, .hero-makers {
   margin: var(--space-5) 0 0;
   font-size: var(--text-xs);
   letter-spacing: 0.02em;
   color: var(--ink-soft);
 }
+
+/* The platform line belongs to the buttons above it, so it sits closer to them than the makers line. */
+.hero-note { margin-top: var(--space-4); text-wrap: balance; }
 
 /* Window frames */
 
@@ -600,7 +609,7 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: #fff;
+  background: var(--term-bg);
 }
 
 /* Dependencies card */
@@ -660,6 +669,40 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 
 .auto-foot { margin: var(--space-5) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
 
+/* Release notes for features ahead of the current release */
+
+.release-note { margin: var(--space-5) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
+
+.pill {
+  display: inline-block;
+  margin-right: var(--space-2);
+  padding: 0.125rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent-wash-2);
+  color: var(--accent-ink);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Dori */
+
+.dori-col { display: grid; gap: var(--space-6); }
+.dori-foot { margin: var(--space-5) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
+.origin h3 { margin: 0 0 var(--space-3); font-size: var(--text-base); font-weight: 600; }
+.origin p { margin: 0; font-size: var(--text-sm); line-height: 1.6; color: var(--ink-mid); }
+.origin .origin-foot { margin-top: var(--space-3); color: var(--ink-soft); }
+
+/* Remote access card */
+
+.steps { display: grid; gap: var(--space-5); margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { display: grid; grid-template-columns: 2rem minmax(0, 1fr); column-gap: var(--space-3); counter-increment: step; }
+.steps li::before { content: counter(step, decimal-leading-zero); grid-row: span 2; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6rem; color: var(--accent); }
+.steps b { font-weight: 600; }
+.steps p { margin: var(--space-1) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
+.remote-cta { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-6); padding-top: var(--space-5); border-top: 1px dashed var(--line-strong); }
+
 
 /* Screenshots */
 
@@ -717,11 +760,10 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 .closing-inner { display: flex; flex-direction: column; align-items: center; text-align: center; }
 .closing .lede { margin-inline: auto; max-width: 46ch; }
 
-.install {
-  width: min(100%, 40rem);
-  margin-top: var(--space-7);
-  text-align: left;
-}
+.closing-group { width: min(100%, 40rem); margin-top: var(--space-7); text-align: left; }
+.closing-group + .closing-group { margin-top: var(--space-8); }
+.closing-group h3 { margin: 0; font-size: var(--text-base); font-weight: 600; }
+.closing-group-text { margin: var(--space-2) 0 var(--space-4); font-size: var(--text-sm); color: var(--ink-soft); text-wrap: pretty; }
 
 .install-tabs { display: flex; gap: 2px; margin-bottom: var(--space-2); }
 
@@ -749,10 +791,12 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
   box-shadow: var(--shadow-frame);
 }
 
+/* The command wraps rather than scrolls, so on a narrow screen it never slides under the copy button. */
 .install-panel pre {
   margin: 0;
   padding: 1.125rem 3.5rem 1.125rem 1.25rem;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 0.9375rem;
   line-height: 1.8;
 }
@@ -761,9 +805,46 @@ use[href="#icon-github"] { fill: currentColor; stroke: none; }
 .install-panel .p { color: var(--accent); user-select: none; -webkit-user-select: none; }
 .install-panel .copy { position: absolute; top: 0.625rem; right: 0.625rem; color: var(--ink-soft); }
 
+/* Touch screens and narrow windows get 44px targets on the small controls. */
+@media (pointer: coarse), (max-width: 420px) {
+  .btn--sm { min-height: 2.75rem; }
+  .copy { width: 2.75rem; height: 2.75rem; }
+  .install-tabs button { min-height: 2.75rem; }
+  .hero-note a { display: inline-block; padding: 0.875rem 0.25rem; margin: -0.875rem -0.25rem; }
+}
+
 .install-meta { margin: var(--space-3) 0 0; font-size: var(--text-xs); line-height: 1.6; color: var(--ink-soft); }
 
-.closing-cta { margin-top: var(--space-7); }
+.desktop-list {
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  background: var(--term-bg);
+  box-shadow: var(--shadow-frame);
+}
+
+.desktop-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+}
+
+.desktop-list li + li { border-top: 1px solid var(--line); }
+.desktop-list li[data-current] { background: var(--surface-2); }
+.desktop-os { min-width: 8rem; font-weight: 500; }
+.desktop-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.desktop-links [hidden] { display: none; }
+.desktop-none { font-size: var(--text-sm); color: var(--ink-soft); }
+
+/* A narrow screen gives each OS its own line, so every row breaks the same way. */
+@media (max-width: 480px) { .desktop-os { flex-basis: 100%; } }
+
+.closing-cta { margin-top: var(--space-8); }
 
 .closing-license { max-width: 52ch; margin: var(--space-6) 0 0; font-size: var(--text-sm); color: var(--ink-soft); }
 .closing-license code { font-size: 0.9em; }

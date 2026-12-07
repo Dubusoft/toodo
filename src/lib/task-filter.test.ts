@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Task } from "@/lib/bindings";
-import { emptyTaskFilter, isFilterActive, matchesFilter, toggleStatus, type TaskFilter } from "@/lib/task-filter";
+import { emptyTaskFilter, isFilterActive, matchesFilter, toggleStatus, type ShownStatus, type TaskFilter } from "@/lib/task-filter";
 
 function task(overrides: Partial<Task> = {}): Task {
   return {
@@ -37,6 +37,18 @@ describe("matchesFilter", () => {
     expect(matchesFilter(storage, { ...emptyTaskFilter, query: "sqlite" }, noTasks)).toBe(true);
     expect(matchesFilter(storage, { ...emptyTaskFilter, query: "  storage   MIGRATIONS " }, noTasks)).toBe(true);
     expect(matchesFilter(storage, { ...emptyTaskFilter, query: "storage timeline" }, noTasks)).toBe(false);
+  });
+
+  it("finds every word of the query in refs, notes, and the completion note", () => {
+    const referenced = task({
+      refs: ["pr:Dubusoft/toodo#412", "lane:refund-rounding"],
+      notes: [{ kind: "decision", body: "Use banker rounding", at: 1 }],
+      completionNote: "Shipped with half-even rounding",
+    });
+    for (const query of ["banker", "412", "refund-rounding", "half-even", "banker 412"]) {
+      expect(matchesFilter(referenced, { ...emptyTaskFilter, query }, noTasks)).toBe(true);
+    }
+    expect(matchesFilter(referenced, { ...emptyTaskFilter, query: "banker nowhere" }, noTasks)).toBe(false);
   });
 
   it("tells paused and not adopted tasks apart from their stored status", () => {
@@ -97,6 +109,23 @@ describe("matchesFilter", () => {
     expect(matchesFilter(pausedTask("blocker"), ready, noTasks)).toBe(true);
     // Paused by hand through MCP, which records the reason as a progress note.
     expect(matchesFilter(pausedTask("progress"), paused, noTasks)).toBe(true);
+  });
+
+  it("shows a task that waits until a time as waiting, neither ready nor blocked, until the wait ends", () => {
+    const done = task({ id: 1, status: "done", resolution: "merged" });
+    const byId = new Map([[done.id, done]]);
+    const filter = (status: ShownStatus): TaskFilter => ({ ...emptyTaskFilter, statuses: [status] });
+    const wait = { until: 2_000_000_000, status: "planned" as const };
+    const paused = { ...task().milestones, startedAt: 20, pausedAt: 30 };
+
+    for (const waiting of [task({ id: 2, dependsOn: [1], wait }), task({ id: 3, milestones: paused, wait: { ...wait, status: "in_progress" } })]) {
+      expect(matchesFilter(waiting, filter("waiting"), byId)).toBe(true);
+      expect(matchesFilter(waiting, filter("ready"), byId)).toBe(false);
+      expect(matchesFilter(waiting, filter("planned"), byId)).toBe(false);
+      expect(matchesFilter(waiting, filter("paused"), byId)).toBe(false);
+    }
+    // The server clears the wait when it ends.
+    expect(matchesFilter(task({ id: 2, dependsOn: [1] }), filter("ready"), byId)).toBe(true);
   });
 
   it("lets tasks of any selected status through", () => {

@@ -2,8 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { TaskList, type TaskDraft } from "@/components/task-list";
+import { TaskList, type ShownTask, type TaskDraft } from "@/components/task-list";
 import { commands, type Task, type TaskId, type TaskListFilter, type Workspace } from "@/lib/bindings";
+import { apiRequest } from "@/web/session";
+import { useDoriConnected } from "@/components/dori-config-panel";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
@@ -13,9 +15,21 @@ vi.mock("@/lib/bindings", () => ({
     createTask: vi.fn(),
     startTask: vi.fn(),
     updateWorkspace: vi.fn(),
-    listGuidelines: vi.fn(),
+    listEffectiveGuidelines: vi.fn(),
     deleteDoneTasks: vi.fn(),
+    listTaskAttachments: vi.fn(),
+    removeTaskAttachment: vi.fn(),
   },
+}));
+
+vi.mock("@/web/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/session")>()),
+  apiRequest: vi.fn(),
+}));
+
+vi.mock("@/components/dori-config-panel", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/dori-config-panel")>()),
+  useDoriConnected: vi.fn(),
 }));
 
 const mocked = vi.mocked(commands);
@@ -25,10 +39,9 @@ const app: Workspace = {
   name: "app",
   description: "The **web** app",
   repository: "acme/app",
+  machine: null,
   archivedAt: null,
 };
-
-const kinds = ["Manual", "URL responds"];
 
 function ok<T>(data: T) {
   return { status: "ok" as const, data };
@@ -124,19 +137,21 @@ function renderTasks(workspace: Workspace, tasks: Task[]) {
   );
 }
 
-/** The labels of the options of a criterion kind picker, an Astryx Selector opened to read them. */
-function kindOptions(combobox: HTMLElement) {
-  fireEvent.click(combobox);
-  const names = within(document.getElementById(combobox.getAttribute("aria-controls")!)!)
-    .getAllByRole("option")
-    .map((option) => option.textContent);
-  fireEvent.click(combobox);
-  return names;
-}
+beforeAll(() => {
+  // jsdom has no modal dialogs; Astryx Dialog opens its <dialog> with showModal.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+});
 
-// The details sheet is lazy-loaded; transform it once here so no test pays for that within its timeout.
+// The details sheet and the Markdown renderer are lazy-loaded; transform them once here so no test
+// pays for that within its timeout.
 beforeAll(async () => {
   await import("@/components/task-details");
+  await import("@/components/markdown");
 });
 
 async function openDetails(title: string) {
@@ -159,17 +174,33 @@ describe("TaskList of a workspace", () => {
       removeEventListener: () => {},
     }));
     mocked.listTaskRelations.mockResolvedValue(ok([]));
-    mocked.listGuidelines.mockResolvedValue(ok([]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+    vi.mocked(useDoriConnected).mockReturnValue(false);
   });
 
-  it("starts a ready task with no reason or references", async () => {
-    mocked.startTask.mockResolvedValue(ok(task(3, app, "Write outline", { status: "in_progress" })));
+  it("shows a message of the app instead of the error of a reply it could not read", async () => {
+    // Both requests of the first page get a reply that holds no list.
+    mocked.listTasks.mockResolvedValueOnce(ok(null as unknown as Task[])).mockResolvedValueOnce(ok(null as unknown as Task[]));
+    renderTasks(app, []);
+
+    const alert = await screen.findByText(/^Failed to load tasks:/);
+    expect(alert).toHaveTextContent("Failed to load tasks: Something went wrong in the app.");
+    expect(alert).not.toHaveTextContent("iterable");
+  });
+
+  it("starts a ready task in a lane whose agent waits for the owner", async () => {
+    vi.mocked(apiRequest).mockResolvedValue(
+      Response.json({ outcome: "started", task: task(3, app, "Write outline", { status: "in_progress" }), laneKey: "wm-3-0a1b2c3d4e" }),
+    );
     renderTasks(app, [task(3, app, "Write outline")]);
 
     const start = await screen.findByRole("button", { name: "Start #3" });
     expect(start).not.toHaveAttribute("aria-disabled", "true");
     fireEvent.click(start);
-    await waitFor(() => expect(mocked.startTask).toHaveBeenCalledWith(3, null, null));
+    await waitFor(() =>
+      expect(apiRequest).toHaveBeenCalledWith("/api/tasks/3/manual-start", expect.objectContaining({ method: "POST" })),
+    );
+    expect(mocked.startTask).not.toHaveBeenCalled();
   });
 
   it("announces when the tasks finish loading and how many a search leaves in one live region", async () => {
@@ -180,6 +211,64 @@ describe("TaskList of a workspace", () => {
     await waitFor(() => expect(status).toHaveTextContent("Showing 2 tasks."));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks" }), { target: { value: "outline" } });
     await waitFor(() => expect(status).toHaveTextContent("Showing 1 of 2 tasks."));
+  });
+
+  it("orders the tasks filtered to Ready by what finishing each frees, and names it on the row", async () => {
+    renderTasks(app, [
+      task(3, app, "Write outline"),
+      task(4, app, "Draft summary"),
+      task(5, app, "Book venue"),
+      task(6, app, "Order snacks"),
+      task(7, app, "Review outline", { dependsOn: [3] }),
+      task(8, app, "Edit summary", { dependsOn: [4] }),
+      task(9, app, "Publish summary", { dependsOn: [8] }),
+      task(10, app, "Send invitations", { dependsOn: [5], dueDate: "2026-12-24" }),
+    ]);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Ready" }));
+
+    const rows = within(screen.getByRole("list", { name: "Task list" })).getAllByRole("listitem");
+    expect(rows.map((row) => row.dataset.taskRow)).toEqual(["5", "4", "3", "6"]);
+    expect(
+      within(rows[0]).getByRole("note", { name: "#5 unblocks 1 waiting task; #10 is due first, on 2026-12-24" }),
+    ).toHaveTextContent("Unblocks 1 → #10 (due 2026-12-24)");
+    expect(within(rows[1]).getByRole("note", { name: "#4 unblocks 2 waiting tasks" })).toHaveTextContent("Unblocks 2");
+    expect(within(rows[3]).queryByRole("note")).toBeNull();
+  });
+
+  it("shows only the Ready, In progress and Done status chips until More is pressed", async () => {
+    renderTasks(app, [task(3, app, "Write outline")]);
+
+    const group = await screen.findByRole("group", { name: "Status filter" });
+    const hidden = ["Blocked", "Scheduled", "Paused", "Awaiting completion", "Not adopted"];
+    for (const name of ["Ready", "In progress", "Done", "More"]) {
+      expect(within(group).getByRole("button", { name })).toBeInTheDocument();
+    }
+    for (const name of hidden) expect(within(group).queryByRole("button", { name })).toBeNull();
+
+    const more = within(group).getByRole("button", { name: "More" });
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(more);
+    expect(more).toHaveAttribute("aria-expanded", "true");
+    for (const name of [...hidden, "Fewer"]) {
+      expect(within(group).getByRole("button", { name })).toBeInTheDocument();
+    }
+
+    fireEvent.click(more);
+    for (const name of hidden) expect(within(group).queryByRole("button", { name })).toBeNull();
+  });
+
+  it("keeps a selected status chip visible while the other statuses are collapsed", async () => {
+    renderTasks(app, [task(3, app, "Write outline")]);
+
+    const group = await screen.findByRole("group", { name: "Status filter" });
+    const more = within(group).getByRole("button", { name: "More" });
+    fireEvent.click(more);
+    fireEvent.click(within(group).getByRole("button", { name: "Paused" }));
+    fireEvent.click(more);
+
+    expect(within(group).getByRole("button", { name: "Paused" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).queryByRole("button", { name: "Blocked" })).toBeNull();
   });
 
   it("shows the workspace repository as a link and saves edits to its details", async () => {
@@ -212,17 +301,19 @@ describe("TaskList of a workspace", () => {
     await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith({ ...bare, repository: "acme/app" }));
   });
 
-  it("offers a new task only manual and URL criteria", async () => {
+  it("offers a new task a plain checklist with an automatic check on the side", async () => {
     mocked.createTask.mockResolvedValue(ok(task(9, app, "Write docs")));
     renderTasks(app, []);
 
     const form = await screen.findByRole("form", { name: "New task" });
     fireEvent.focusIn(within(form).getByLabelText("Task title"));
     fireEvent.change(within(form).getByLabelText("Task title"), { target: { value: "Write docs" } });
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
     expect(within(form).queryByRole("checkbox", { name: "Done when merged" })).not.toBeInTheDocument();
     expect(within(form).queryByLabelText("Issue number")).not.toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Add criterion" }));
-    expect(kindOptions(within(form).getByRole("combobox", { name: "Criterion 1 kind" }))).toEqual(kinds);
+    expect(within(form).queryByRole("combobox", { name: /^Criterion 1 kind/ })).not.toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Add automatic check" })).toBeInTheDocument();
     fireEvent.change(within(form).getByLabelText("Criterion 1 text"), { target: { value: "Docs reviewed" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add task" }));
 
@@ -236,7 +327,7 @@ describe("TaskList of a workspace", () => {
     );
   });
 
-  it("offers an edited task only manual and URL criteria", async () => {
+  it("offers an edited task a plain checklist with an automatic check on the side", async () => {
     renderTasks(app, [task(5, app, "Write docs")]);
 
     await openMenu(5);
@@ -244,7 +335,8 @@ describe("TaskList of a workspace", () => {
     const form = await screen.findByRole("form", { name: "Edit task #5" });
     expect(within(form).queryByRole("checkbox", { name: "Done when merged, #5" })).not.toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Add criterion to #5" }));
-    expect(kindOptions(within(form).getByRole("combobox", { name: "Criterion 1 kind of #5" }))).toEqual(kinds);
+    expect(within(form).queryByRole("combobox", { name: /^Criterion 1 kind/ })).not.toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Add automatic check to #5" })).toBeInTheDocument();
   });
 
   it("shows a started task's lifecycle actions and its references, without execution details", async () => {
@@ -254,17 +346,61 @@ describe("TaskList of a workspace", () => {
 
     const details = await openDetails("Draft chapter");
     expect(within(details).getByRole("button", { name: "Complete #4" })).toBeInTheDocument();
-    expect(within(details).getByRole("button", { name: "Conclude #4 without completing" })).toBeInTheDocument();
+    expect(within(details).getByRole("button", { name: "Pause #4" })).toBeInTheDocument();
+    expect(within(details).queryByRole("button", { name: "Conclude #4 without completing" })).not.toBeInTheDocument();
     for (const name of ["Open pull request for #4", "Open #4 in herdr", "Restore worktree of #4", "Refresh commits of #4"]) {
       expect(within(details).queryByRole("button", { name })).not.toBeInTheDocument();
     }
     for (const name of ["Branch", "Worktree", "Pull request", "Runs", "Git activity"]) {
       expect(within(details).queryByRole("region", { name })).not.toBeInTheDocument();
     }
-    expect(await within(details).findByRole("list", { name: "Refs of #4" })).toHaveTextContent("Lanedraft");
+    const refs = await within(details).findByRole("list", { name: "Links of #4" });
+    expect(within(refs).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["PR#7"]);
+    expect(within(details).getByLabelText("Technical details of #4")).toHaveTextContent("Lanedraft");
+    const pullRequest = within(refs).getByRole("link", { name: "Pull request #7" });
+    expect(pullRequest).toHaveTextContent("#7");
+    expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
+    expect(pullRequest).toHaveAttribute("title", "https://github.com/acme/app/pull/7");
     const menu = await openMenu(4, details);
-    expect(within(menu).getByRole("menuitem", { name: "Pause #4" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Conclude #4 without completing" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Pause #4" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Link issue to #4" })).not.toBeInTheDocument();
+  });
+
+  it("lists the files attached to a task and removes one only once confirmed", async () => {
+    const report = { id: 7, name: "report.md", contentType: "text/markdown", size: 2048 };
+    const shot = { id: 8, name: "shot.png", contentType: "image/png", size: 10 };
+    mocked.listTaskAttachments.mockResolvedValueOnce(ok([report, shot])).mockResolvedValue(ok([report]));
+    mocked.removeTaskAttachment.mockResolvedValue(ok(null));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    expect(within(files).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["report.md2.0 KB", "shot.png10 B"]);
+    expect(mocked.listTaskAttachments).toHaveBeenCalledWith(4);
+    fireEvent.click(within(files).getByRole("button", { name: "Remove shot.png" }));
+    expect(mocked.removeTaskAttachment).not.toHaveBeenCalled();
+    fireEvent.click(within(files).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(mocked.removeTaskAttachment).toHaveBeenCalledWith(4, 8));
+    await waitFor(() => expect(within(files).queryByText("shot.png")).not.toBeInTheDocument());
+  });
+
+  it("opens a Markdown file of a task in the viewer, which Escape closes without the details", async () => {
+    mocked.listTaskAttachments.mockResolvedValue(ok([{ id: 7, name: "report.md", contentType: "text/markdown", size: 2048 }]));
+    vi.mocked(apiRequest).mockImplementation(async () => new Response("| Check | Result |\n| --- | --- |\n| Typecheck | Passed |"));
+    renderTasks(app, [task(4, app, "Draft chapter", { status: "in_progress" })]);
+
+    const details = await openDetails("Draft chapter");
+    const files = await within(details).findByRole("list", { name: "Files of #4" });
+    expect(within(files).getByRole("button", { name: "Download report.md" })).toBeInTheDocument();
+    fireEvent.click(within(files).getByRole("button", { name: "report.md" }));
+    const viewer = await screen.findByRole("dialog", { name: "report.md" });
+    expect(await within(viewer).findByRole("cell", { name: "Passed" })).toBeInTheDocument();
+    expect(apiRequest).toHaveBeenCalledWith("/api/chat/attachments/7");
+
+    fireEvent.keyDown(viewer, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "report.md" })).not.toBeInTheDocument());
+    expect(screen.getByRole("complementary", { name: "Task details" })).toBeInTheDocument();
   });
 
   it("deletes the done tasks of the workspace only once confirmed", async () => {
@@ -278,7 +414,7 @@ describe("TaskList of a workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete done" }));
     const confirmation = await screen.findByRole("group", { name: "Delete 2 done tasks?" });
     expect(confirmation).toHaveTextContent(
-      "Delete 2 done tasks? They move to Settings > Archive with their history, where they can be restored.",
+      "Delete 2 done tasks? They move to Settings > Trash with their history, where they can be restored.",
     );
     const back = within(confirmation).getByRole("button", { name: "Back" });
     expect(back).toHaveFocus();
@@ -326,5 +462,112 @@ describe("TaskList of a workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Done 100" }));
     expect(olderPages()).toBe(1);
     measured.mockRestore();
+  });
+
+  it("marks agent auto-start on the row, filters by it and offers it for a new task while Dori is connected", async () => {
+    vi.mocked(useDoriConnected).mockReturnValue(true);
+    renderTasks(app, [task(3, app, "Write outline", { autopilot: true, autopilotAt: 1_794_441_600 }), task(4, app, "Draft summary")]);
+
+    expect(await screen.findByRole("note", { name: "#3 is set for agent auto-start" })).toHaveTextContent("Agent auto-start");
+    fireEvent.click(screen.getByRole("button", { name: "Agent auto-start" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Draft summary" })).toBeNull());
+    expect(screen.getByRole("button", { name: "Write outline" })).toBeInTheDocument();
+    const form = screen.getByRole("form", { name: "New task" });
+    fireEvent.focusIn(within(form).getByLabelText("Task title"));
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
+    expect(within(form).getByRole("checkbox", { name: "Agent auto-start" })).not.toBeChecked();
+  });
+
+  it("leaves out agent auto-start while Dori is not connected", async () => {
+    renderTasks(app, [task(3, app, "Write outline", { autopilot: true, autopilotAt: 1_794_441_600 })]);
+
+    await screen.findByRole("button", { name: "Write outline" });
+    expect(screen.queryByRole("note", { name: "#3 is set for agent auto-start" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Agent auto-start" })).toBeNull();
+    const form = screen.getByRole("form", { name: "New task" });
+    fireEvent.focusIn(within(form).getByLabelText("Task title"));
+    fireEvent.click(within(form).getByRole("button", { name: "More options" }));
+    expect(within(form).getByLabelText("Estimate")).toBeInTheDocument();
+    expect(within(form).queryByRole("checkbox", { name: "Agent auto-start" })).toBeNull();
+  });
+});
+
+describe("TaskList of every workspace showing a task", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    mocked.listTaskRelations.mockResolvedValue(ok([]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+  });
+
+  /** Renders the list of every workspace with buttons that show #5 and close its details, as the app does. */
+  function renderShowing(tasks: Task[]) {
+    mocked.listWorkspaces.mockResolvedValue(ok([app]));
+    mocked.listTasks.mockImplementation(async (filter) => ok(listed(tasks, filter)));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Page() {
+      const [selected, setSelected] = useState<TaskId | null>(null);
+      const [shown, setShown] = useState<ShownTask | null>(null);
+      return (
+        <>
+          <button
+            onClick={() => {
+              setSelected(5);
+              setShown({ id: 5 });
+            }}
+          >
+            Show #5
+          </button>
+          <button onClick={() => setSelected(null)}>Close #5</button>
+          <TaskList
+            workspace={null}
+            view="list"
+            selectedTask={selected}
+            onSelectTask={setSelected}
+            timelineScale="week"
+            onTimelineScaleChange={() => {}}
+            shownTask={shown}
+            onTaskShown={() => setShown(null)}
+          />
+        </>
+      );
+    }
+    render(
+      <QueryClientProvider client={queryClient}>
+        <Page />
+      </QueryClientProvider>,
+    );
+  }
+
+  const tasks = () => [task(3, app, "Write outline"), task(5, app, "Ship release", { status: "done" })];
+  const search = () => screen.getByRole("searchbox", { name: "Search tasks" });
+
+  it("clears a search hiding the shown task and puts it back once its details close", async () => {
+    renderShowing(tasks());
+    await screen.findByRole("button", { name: "Write outline" });
+    fireEvent.change(search(), { target: { value: "outline" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show #5" }));
+    await waitFor(() => expect(search()).toHaveValue(""));
+    fireEvent.click(screen.getByRole("button", { name: "Close #5" }));
+    await waitFor(() => expect(search()).toHaveValue("outline"));
+  });
+
+  it("keeps a search changed while the shown task's details were open", async () => {
+    renderShowing(tasks());
+    await screen.findByRole("button", { name: "Write outline" });
+    fireEvent.change(search(), { target: { value: "outline" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Show #5" }));
+    await waitFor(() => expect(search()).toHaveValue(""));
+    fireEvent.change(search(), { target: { value: "release" } });
+    fireEvent.click(screen.getByRole("button", { name: "Close #5" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Task details" })).toBeNull());
+    expect(search()).toHaveValue("release");
   });
 });

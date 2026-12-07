@@ -31,7 +31,7 @@ function stubReload() {
   return reload;
 }
 
-// What `redirect: "manual"` gives for Cloudflare Access sending the browser to sign in.
+// What `redirect: "manual"` gives when the proxy sends the browser to sign in.
 const signIn = () => ({ type: "opaqueredirect", status: 0, headers: new Headers(), body: null }) as Response;
 
 describe("reachability", () => {
@@ -74,6 +74,25 @@ describe("reachability", () => {
     await expect(connection.serverFetch("/api/rpc/list_tasks")).rejects.toThrow(TypeError);
     await vi.waitFor(() => expect(connection.reachability()).toBe("reachable"));
 
+    expect(states).toEqual(["checking", "reachable"]);
+  });
+
+  it("lets a probe tell a missed heartbeat from an outage", async () => {
+    const connection = await freshConnection();
+    let asks = 0;
+    serve(down, () => {
+      asks += 1;
+      if (asks === 1) throw new TypeError("Failed to fetch");
+      return new Response(null, { status: 401 });
+    });
+    const states: string[] = [];
+    connection.subscribeReachability(() => states.push(connection.reachability()));
+
+    connection.watchConnection();
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.waitFor(() => expect(connection.reachability()).toBe("reachable"));
+
+    expect(asks).toBe(2);
     expect(states).toEqual(["checking", "reachable"]);
   });
 

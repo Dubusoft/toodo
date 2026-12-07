@@ -1,23 +1,3 @@
-import type { ShownStatus } from "@/lib/task-filter";
-
-/**
- * The one glossary for statuses: chips, the timeline legend, the status filter, history and
- * Review all use these names, so one state never goes by two names.
- */
-export const statusNames: Record<ShownStatus, string> = {
-  // A planned task that cannot start yet, because a prerequisite is not done.
-  planned: "Blocked",
-  ready: "Ready",
-  paused: "Paused",
-  in_progress: "In progress",
-  in_review: "Awaiting completion",
-  done: "Done",
-  not_adopted: "Not adopted",
-};
-
-/** The timeline mark at the time a task was planned; not a status. */
-export const plannedOnName = "Planned on";
-
 /**
  * The one colour map for states shown across the app: status chips, timeline bars, the
  * legend, banners, and notes. Each tone has a single meaning:
@@ -107,7 +87,7 @@ export const barStyles = {
   /** Finished: tinted green; the phase strip still shows how the work went. */
   done: "border-emerald-500 bg-emerald-100 dark:bg-emerald-950",
   /** Not started yet, with every prerequisite done: solid. */
-  ready: "border-amber-500 shadow-none",
+  ready: "border-amber-700 shadow-none dark:border-amber-500",
   /** Not started yet and still blocked: dashed. */
   blocked: "border-dashed border-muted-foreground shadow-none",
   /** Paused by hand: a muted fill and a dashed edge, with text kept at full contrast. */

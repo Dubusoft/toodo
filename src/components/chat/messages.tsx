@@ -1,0 +1,545 @@
+import { memo, Suspense, useEffect, useState, type ReactNode, type Ref } from "react";
+import { Download, Paperclip } from "lucide-react";
+import { Avatar } from "@astryxdesign/core/Avatar";
+import { Carousel } from "@astryxdesign/core/Carousel";
+import { useLightbox } from "@astryxdesign/core/Lightbox";
+import { Thumbnail } from "@astryxdesign/core/Thumbnail";
+import {
+  ChatMessage as Message,
+  ChatMessageBubble,
+  ChatMessageMetadata,
+  ChatSystemMessage,
+  type ChatMessageStatus,
+} from "@astryxdesign/core/Chat";
+import { Button, IconButton } from "@/components/button";
+import { isMarkdown, MarkdownAttachmentViewer } from "@/components/markdown-viewer";
+import { downloadLogged, formatSize } from "@/components/chat/attachments";
+import { MessageMenu, useMessageMenu } from "@/components/chat/message-menu";
+import { Markdown } from "@/components/task-common";
+import { PlainTaskText } from "@/components/task-links";
+import { TypingDots } from "@/components/typing-dots";
+import doriAvatar from "@/web/dori-avatar.png";
+import { events, type ChatAgent, type ChatAttachment, type ChatMessage, type ChatPlace, type TaskId, type Timestamp } from "@/lib/bindings";
+import { discardChatMessage, retryChatMessage, samePlace, type OutboxMessage } from "@/lib/chat-outbox";
+import { randomId } from "@/lib/random-id";
+import { useChatAttachmentUrls, useChooseChatAction } from "@/lib/queries";
+import { fill, useI18n, useMessages } from "@/lib/i18n";
+import { formatFull, formatMessageTime } from "@/lib/timeline";
+import { en, type Messages } from "@/locales/en";
+import { cn } from "@/lib/utils";
+
+/**
+ * The receipt a person's message shows: sent until the agent acknowledges it (read), and a note
+ * while it waits too long. Received by the agent but not yet read stays sent, as in other
+ * messengers.
+ */
+export function receipt(message: ChatMessage, m: Messages = en): { status: ChatMessageStatus; note: string | null } {
+  const status: ChatMessageStatus = message.ackedAt !== null ? "read" : "sent";
+  return { status, note: message.overdue ? m.chat.waitingForAnswer : null };
+}
+
+function Time({ at }: { at: Timestamp }) {
+  const { locale } = useI18n();
+  return (
+    <time dateTime={new Date(at * 1000).toISOString()} title={formatFull(at, locale)}>
+      {formatMessageTime(at, locale)}
+    </time>
+  );
+}
+
+/**
+ * What a message the outbox holds says under it once sending it failed: that it waits for the
+ * server, or why the server refused it, with a retry, and for a refused one a way to drop it.
+ */
+export function OutboxNote({ message, refresh }: { message: OutboxMessage; refresh: () => Promise<unknown> }) {
+  const m = useMessages();
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <span>{message.refused ?? m.chat.outboxWaiting}</span>
+      <Button
+        variant="ghost"
+        size="sm"
+        label={m.common.retry}
+        changesData
+        onClick={() => void retryChatMessage(message.clientId, refresh)}
+      />
+      {message.refused !== null && (
+        <Button variant="ghost" size="sm" label={m.chat.discard} onClick={() => discardChatMessage(message.clientId)} />
+      )}
+    </span>
+  );
+}
+
+/** The images the server sends inline, which the chat shows in place. */
+export const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+function isImage(attachment: ChatAttachment): boolean {
+  return inlineImages.includes(attachment.contentType);
+}
+
+/**
+ * Whether a message with images was sent without text: the server then gives it the names of its
+ * files as its body, which the images already show.
+ */
+function photosAlone(message: ChatMessage): boolean {
+  return message.attachments.some(isImage) && message.body === message.attachments.map((file) => file.name).join(", ");
+}
+
+/** What the viewer shows under a photo: its name and a download of the file. */
+function PhotoCaption({ photo }: { photo: ChatAttachment }) {
+  const m = useMessages();
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-3">
+      <span className="min-w-0 break-all">{photo.name}</span>
+      <button type="button" className="underline underline-offset-2" onClick={() => downloadLogged(photo)}>
+        {m.chat.downloadPhoto(formatSize(photo.size))}
+      </button>
+    </span>
+  );
+}
+
+/**
+ * A message's images in a row that scrolls sideways. Each opens in a viewer that pages through
+ * the message's images.
+ */
+function Photos({ photos }: { photos: readonly ChatAttachment[] }) {
+  const m = useMessages();
+  const urls = useChatAttachmentUrls(photos.map((photo) => photo.id));
+  const viewer = useLightbox({
+    media: photos.map((photo, index) => ({
+      src: urls[index].data ?? "",
+      alt: photo.name,
+      caption: <PhotoCaption photo={photo} />,
+    })),
+  });
+  return (
+    <>
+      <Carousel aria-label={m.chat.photos} gap={1}>
+        {photos.map((photo, index) => {
+          const url = urls[index];
+          return url.data === undefined ? (
+            <Thumbnail key={photo.id} label={photo.name} isLoading={url.isPending} />
+          ) : (
+            <img
+              key={photo.id}
+              src={url.data}
+              alt={photo.name}
+              className="block h-40 max-w-60 shrink-0 cursor-zoom-in rounded-md object-cover"
+              {...viewer.getTriggerProps(index)}
+            />
+          );
+        })}
+      </Carousel>
+      {viewer.element}
+    </>
+  );
+}
+
+/**
+ * The files of a message other than its images, as buttons that download them. A Markdown file
+ * opens in the viewer instead, with a download button of its own beside it.
+ */
+function Files({ files }: { files: readonly ChatAttachment[] }) {
+  const m = useMessages();
+  const [viewing, setViewing] = useState<ChatAttachment | null>(null);
+  if (files.length === 0) return null;
+  return (
+    <>
+      <ul aria-label={m.chat.attachments} className="mt-1.5 flex flex-col gap-1.5">
+        {files.map((attachment) => {
+          const markdown = isMarkdown(attachment);
+          return (
+            <li key={attachment.id} className="flex items-center gap-1">
+              <button
+                type="button"
+                className="flex min-w-0 items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-left text-sm hover:bg-muted"
+                onClick={() => (markdown ? setViewing(attachment) : downloadLogged(attachment))}
+              >
+                <Paperclip aria-hidden className="size-3.5 shrink-0" />
+                <span className="min-w-0 truncate">{attachment.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{formatSize(attachment.size)}</span>
+              </button>
+              {markdown && (
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  label={m.chat.downloadFile(attachment.name)}
+                  icon={<Download />}
+                  onClick={() => downloadLogged(attachment)}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {viewing !== null && <MarkdownAttachmentViewer file={viewing} onClose={() => setViewing(null)} />}
+    </>
+  );
+}
+
+/**
+ * A message's bubbles: its content and other files in one, then its images in a bubble of their
+ * own, with the message's metadata under the last.
+ */
+function Bubbles({
+  content,
+  attachments,
+  metadata,
+  firstRef,
+}: {
+  content: ReactNode;
+  attachments: readonly ChatAttachment[];
+  metadata: ReactNode;
+  /** The first bubble's element. */
+  firstRef?: Ref<HTMLDivElement>;
+}) {
+  const photos = attachments.filter(isImage);
+  const files = attachments.filter((attachment) => !isImage(attachment));
+  const text = (
+    <>
+      {content}
+      <Files files={files} />
+    </>
+  );
+  if (photos.length === 0)
+    return (
+      <ChatMessageBubble ref={firstRef} metadata={metadata}>
+        {text}
+      </ChatMessageBubble>
+    );
+  const hasText = content !== null || files.length > 0;
+  return (
+    <>
+      {hasText && (
+        <ChatMessageBubble ref={firstRef} group="first">
+          {text}
+        </ChatMessageBubble>
+      )}
+      <ChatMessageBubble ref={hasText ? undefined : firstRef} group={hasText ? "last" : undefined} metadata={metadata}>
+        <Photos photos={photos} />
+      </ChatMessageBubble>
+    </>
+  );
+}
+
+/** The choices the agent offers under its message; one may be chosen, which closes the others. */
+function Actions({ message }: { message: ChatMessage }) {
+  const m = useMessages();
+  const choose = useChooseChatAction();
+  if (message.actions.length === 0) return null;
+  const chosen = message.chosen?.key ?? null;
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <div role="group" aria-label={m.chat.choices} className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
+        {message.actions.map((action) => (
+          <Button
+            key={action.key}
+            size="sm"
+            label={action.label}
+            // Labels wrap rather than cut, so every choice reads in full before it is made; the chosen one stays at full strength.
+            className={cn(
+              "h-auto min-h-6 py-1 text-left break-words-keep pointer-coarse:min-h-11 [&_*]:whitespace-normal",
+              chosen === action.key && "opacity-100",
+            )}
+            variant={
+              chosen === action.key
+                ? "primary"
+                : chosen !== null
+                  ? "ghost"
+                  : action.style === "primary"
+                    ? "primary"
+                    : action.style === "danger"
+                      ? "destructive"
+                      : "secondary"
+            }
+            aria-pressed={chosen === action.key}
+            isDisabled={chosen !== null || choose.isPending}
+            isLoading={choose.isPending && choose.variables?.key === action.key}
+            changesData
+            onClick={() => choose.mutate({ messageId: message.id, key: action.key, clientId: randomId() })}
+          />
+        ))}
+      </div>
+      {choose.isError && (
+        <p role="alert" className="text-xs break-words-keep text-destructive">
+          {m.chat.chooseFailed(choose.error.message)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export const defaultAgent: ChatAgent = { name: "Dori", avatarUrl: null };
+
+function AgentAvatar({ agent }: { agent: ChatAgent }) {
+  return <Avatar size="md" name={agent.name} src={agent.avatarUrl ?? doriAvatar} tooltip={false} />;
+}
+
+/**
+ * The agent writing a reply: bouncing dots in a bubble beside its avatar.
+ */
+export function TypingMessage({ agent, bubbleRef }: { agent: ChatAgent; bubbleRef: Ref<HTMLDivElement> }) {
+  const m = useMessages();
+  return (
+    <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
+      <ChatMessageBubble ref={bubbleRef} metadata={<ChatMessageMetadata footer={m.chat.typing} />}>
+        <span role="status" aria-label={m.chat.agentWriting(agent.name)} className="flex h-5 items-center gap-1">
+          <TypingDots className="size-1.5" />
+        </span>
+      </ChatMessageBubble>
+    </Message>
+  );
+}
+
+/**
+ * A message the person sent. Unless it records a choice, which stays as the agent's message shows it chosen, it
+ * has a menu to copy or delete it, opened from its "More" button, a right-click, or a long-press.
+ */
+function UserMessage({
+  message,
+  onShowTask,
+  onDelete,
+}: {
+  message: ChatMessage;
+  onShowTask?: (id: TaskId) => void;
+  onDelete: (message: ChatMessage) => void;
+}) {
+  const m = useMessages();
+  const menu = useMessageMenu();
+  const { status, note } = receipt(message, m);
+  const metadata = (
+    <ChatMessageMetadata
+      timestamp={<Time at={message.at} />}
+      status={status}
+      footer={note === null ? undefined : <span className={cn(message.overdue && "text-warning")}>{note}</span>}
+    />
+  );
+  const text = message.body === "" || photosAlone(message) ? null : message.body;
+  const deletable = message.choiceOf === null;
+  return (
+    <Message
+      sender="user"
+      // A long-press opens the menu, so the browser's own callout and selection stay off it on a touch screen.
+      className={cn("group/message", deletable && "[-webkit-touch-callout:none] [@media(hover:none)]:select-none")}
+      {...(deletable ? menu.handlers : {})}
+    >
+      <Bubbles
+        content={
+          !deletable ? (
+            <span className="whitespace-pre-wrap break-words-keep">
+              {fill(m.chat.chose, { choice: <strong>{message.body}</strong> })}
+            </span>
+          ) : text === null ? null : (
+            <span className="whitespace-pre-wrap break-words-keep [&_button]:text-inherit">
+              <PlainTaskText text={text} onShowTask={onShowTask} />
+            </span>
+          )
+        }
+        attachments={message.attachments}
+        metadata={
+          deletable ? (
+            <span className="flex items-center justify-end gap-1">
+              <MessageMenu message={message} text={text} menu={menu} onDelete={onDelete} />
+              {metadata}
+            </span>
+          ) : (
+            metadata
+          )
+        }
+      />
+    </Message>
+  );
+}
+
+/**
+ * One message. It is memoized, so a render of the conversation that changes nothing of this message,
+ * such as a keystroke in the draft or a new message after it, does not render it, nor parse its Markdown, again.
+ * `growReply` is given to the reply alone, so the other messages' props stay the same.
+ */
+const ConversationMessage = memo(function ConversationMessage({
+  message,
+  agent,
+  growReply,
+  onShowTask,
+  onDelete,
+}: {
+  message: ChatMessage;
+  agent: ChatAgent;
+  growReply?: Ref<HTMLDivElement>;
+  onShowTask?: (id: TaskId) => void;
+  /** Asks before deleting the person's own message. */
+  onDelete: (message: ChatMessage) => void;
+}) {
+  switch (message.author) {
+    case "system":
+      return (
+        <ChatSystemMessage>
+          {/* One item in Astryx's flex box, so a task link wraps with its sentence. */}
+          <span className="text-center break-words-keep">
+            <PlainTaskText text={message.body} onShowTask={onShowTask} />
+          </span>
+        </ChatSystemMessage>
+      );
+    case "agent":
+      return (
+        <Message sender="assistant" avatar={<AgentAvatar agent={agent} />}>
+          <Bubbles
+            content={
+              (message.body === "" || photosAlone(message)) && message.actions.length === 0 ? null : (
+                <>
+                  {!photosAlone(message) && (
+                    <Suspense fallback={<span className="whitespace-pre-wrap break-words-keep">{message.body}</span>}>
+                      <Markdown source={message.body} className="text-inherit" onShowTask={onShowTask} />
+                    </Suspense>
+                  )}
+                  <Actions message={message} />
+                </>
+              )
+            }
+            attachments={message.attachments}
+            metadata={<ChatMessageMetadata timestamp={<Time at={message.at} />} />}
+            firstRef={growReply}
+          />
+        </Message>
+      );
+    case "user":
+      return <UserMessage message={message} onShowTask={onShowTask} onDelete={onDelete} />;
+  }
+});
+
+/**
+ * The messages, the `reply` among them taking the typing dots' place: `growReply` gets its first bubble.
+ * With `onShowTask`, the task numbers in their text link to their tasks. `onDelete` asks before deleting
+ * one of the person's own messages.
+ */
+export function Messages({
+  agent,
+  messages,
+  reply,
+  growReply,
+  onShowTask,
+  onDelete,
+}: {
+  agent: ChatAgent;
+  messages: readonly ChatMessage[];
+  reply: number | null;
+  growReply: Ref<HTMLDivElement>;
+  onShowTask?: (id: TaskId) => void;
+  onDelete: (message: ChatMessage) => void;
+}) {
+  return messages.map((message) => (
+    <ConversationMessage
+      key={message.id}
+      message={message}
+      agent={agent}
+      growReply={message.id === reply ? growReply : undefined}
+      onShowTask={onShowTask}
+      onDelete={onDelete}
+    />
+  ));
+}
+
+/** Whether the agent is writing in `place`: the chat's answer, then its chat-typing events
+ * for that place. */
+export function useTyping(place: ChatPlace, initial: Timestamp | null | undefined): boolean {
+  const [until, setUntil] = useState<Timestamp | null>(null);
+  useEffect(() => setUntil(initial ?? null), [initial]);
+  useEffect(() => {
+    const listening = events.chatTyping.listen((event) => {
+      if (samePlace(event.payload.place, place)) setUntil(event.payload.until);
+    });
+    return () => void listening.then((unlisten) => unlisten());
+  }, []);
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    if (until === null) return;
+    const wait = until * 1000 - Date.now();
+    if (wait <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now() / 1000), wait);
+    return () => clearTimeout(timer);
+  }, [until]);
+  return until !== null && until > Math.max(now, Date.now() / 1000);
+}
+
+export type Size = { width: number; height: number };
+
+export const size = (element: HTMLElement): Size => ({ width: element.offsetWidth, height: element.offsetHeight });
+
+/** How long the typing dots wait, once the agent stops writing, for its reply to load and take their place. */
+const REPLY_WAIT_MS = 4000;
+/** How long the dots' bubble takes to grow into the reply. */
+const GROW_MS = 260;
+
+/**
+ * The typing dots and the reply they turn into. The server stops the agent's typing as the agent posts, a
+ * moment before the reply loads, so the dots stay until the next agent message comes, or for REPLY_WAIT_MS
+ * when the agent stopped without writing. That message is the reply, shown in the dots' place. Typing still
+ * on when the reply came belongs to it, so the dots come back only once typing stops and starts again.
+ */
+export function useTypingReply(typing: boolean, newestAgent: number | undefined) {
+  const [dots, setDots] = useState<{ before: number | undefined; stopped: boolean } | null>(null);
+  const [reply, setReply] = useState<{ id: number; typing: boolean } | null>(null);
+  if (dots !== null && newestAgent !== undefined && newestAgent !== dots.before) {
+    setDots(null);
+    setReply({ id: newestAgent, typing });
+  } else if (reply?.typing && !typing) {
+    setReply({ ...reply, typing: false });
+  } else if (dots === null ? typing && !reply?.typing : dots.stopped === typing) {
+    setDots({ before: dots?.before ?? newestAgent, stopped: !typing });
+  }
+  useEffect(() => {
+    if (!dots?.stopped) return;
+    const timer = setTimeout(() => setDots(null), REPLY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [dots?.stopped]);
+  return { dots: dots !== null, reply: reply?.id ?? null };
+}
+
+/**
+ * Grows `bubble` in place out of a bubble of `from`'s size, the typing dots' bubble it replaces. Its content
+ * keeps its full width all along, so its lines do not rewrap, and fades in as the bubble grows around it;
+ * `follow` keeps the conversation at the bottom meanwhile. Its width and height grow by the same length at
+ * every moment, the side with less to grow stopping once it has its size, so a tall reply on a phone does not
+ * grow taller faster than it grows wide, nor a wide one on a desktop wider faster than tall. Sizes are layout
+ * sizes, which the chat's opening zoom does not scale.
+ */
+export function grow(bubble: HTMLElement, from: Size, follow: () => void) {
+  // jsdom has no Web Animations.
+  if (typeof bubble.animate !== "function" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+  const to = size(bubble);
+  const content = [...bubble.children].filter((child) => child instanceof HTMLElement);
+  for (const child of content) child.style.width = `${child.offsetWidth}px`;
+  bubble.style.overflow = "hidden";
+  const distance = (side: keyof Size) => Math.abs(to[side] - from[side]);
+  const farthest = Math.max(distance("width"), distance("height"));
+  // The easing applies to the progress the keyframe offsets divide, so both sides follow one curve of length.
+  const growing = (["width", "height"] as const)
+    .filter((side) => distance(side) >= 1)
+    .map((side) =>
+      bubble.animate(
+        [
+          { [side]: `${from[side]}px`, offset: 0 },
+          { [side]: `${to[side]}px`, offset: distance(side) / farthest },
+          { [side]: `${to[side]}px`, offset: 1 },
+        ],
+        { duration: GROW_MS, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      ),
+    );
+  for (const child of content) {
+    child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.25 }, { opacity: 1 }], { duration: GROW_MS, easing: "ease-out" });
+  }
+  let frame = requestAnimationFrame(function step() {
+    follow();
+    frame = requestAnimationFrame(step);
+  });
+  const done = () => {
+    cancelAnimationFrame(frame);
+    bubble.style.overflow = "";
+    for (const child of content) child.style.width = "";
+    follow();
+  };
+  const [first] = growing;
+  if (first === undefined) return done();
+  first.onfinish = done;
+  first.oncancel = done;
+}

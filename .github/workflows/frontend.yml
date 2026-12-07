@@ -5,15 +5,21 @@ on:
     branches:
       - dev
       - main
-    paths-ignore:
-      - "src-tauri/**"
-      - "docs/**"
-      - "**.md"
+    paths:
+      - "**"
+      - ".github/**"
+      - "!dori/**"
+      - "dori/skills/dori-mode/scripts/src/credentials.ts"
+      - "!docs/**"
+      - "!**.md"
   pull_request:
-    paths-ignore:
-      - "src-tauri/**"
-      - "docs/**"
-      - "**.md"
+    paths:
+      - "**"
+      - ".github/**"
+      - "!dori/**"
+      - "dori/skills/dori-mode/scripts/src/credentials.ts"
+      - "!docs/**"
+      - "!**.md"
   workflow_dispatch:
 
 permissions:

@@ -2,9 +2,9 @@
 
 Coding agents use Toodo through its MCP server (`/mcp`, see
 [Agents in docs/server.md](server.md#agents) for the client config). Toodo keeps the plan
-and the record of the work; it doesn't run agents, create worktrees, or open pull
-requests. The agent or person doing the work does that elsewhere and writes the results
-back into Toodo.
+and the record of the work; the server doesn't run agents, create worktrees, or open pull
+requests. Dori, Toodo's executor (`dori/`), does that and writes the results back into
+Toodo; a person or any other agent with the token works the same way.
 
 Agents take one of two roles:
 
@@ -24,17 +24,21 @@ An agent gets two texts from Toodo:
 
 - The MCP `initialize` reply carries the server instructions: how to use the tools, for
   any role.
-- `read_toodo_skill` returns the skill (`src-tauri/src/mcp/toodo-skill.md`).
+- `read_toodo_skill` returns the skill (`server/src/mcp/toodo-skill.md`).
 
 Both texts tell the agent to read the guidelines of a task's workspace before working on
 it: rules the owner sets, which the agent follows, and memories, durable lessons recorded
-for the workspace. `start_task` and `get_task` include them in `guidelines`, and
-`get_guidelines` with `workspace_id` lists them. An agent records a new lesson with
-`add_guideline` (kind `memory`, the default) and keeps memories current with
-`update_guideline` and `remove_guideline`; it leaves rules to the user.
+for the workspace. When it starts, the agent also reads the global guidelines, which apply
+to every workspace, with `get_guidelines` `{"scope": "global"}`. `start_task` and
+`get_task` include the effective list in `guidelines` (the global ones, with
+`workspaceId: null`, and the workspace's own), and `get_guidelines` with `workspace_id`
+lists the same. An agent records a new lesson with `add_guideline` (kind `memory`, the
+default) and keeps memories current with `update_guideline` and `remove_guideline`; it
+leaves rules to the user. It can't add, change, or remove a global guideline: the owner
+edits those in Settings > AI guidelines.
 
 Rules both texts state, such as the task description format, how completion criteria are
-checked, and how tasks are concluded, live once in `src-tauri/src/mcp/shared/`. A template
+checked, and how tasks are concluded, live once in `server/src/mcp/shared/`. A template
 marks where one goes with `{{name}}`, and the server fills it in from `shared/<name>.md`
 when it builds the texts. Change such a rule in its fragment file only; a test checks
 that every fragment appears in both texts and that no placeholder is left.
@@ -59,7 +63,6 @@ that every fragment appears in both texts and that no placeholder is left.
      "title": "Send push notifications for blocked tasks",
      "description": "## Purpose\n\nTell the user when a task reports a blocker.\n\n## Background\n\nBlocker notes already exist.",
      "criteria": [{ "text": "A blocker note sends a push notification", "kind": "manual" }],
-     "merge_criterion": false,
      "depends_on": [41],
      "related": [37],
      "labels": ["notifications"],
@@ -80,11 +83,16 @@ that every fragment appears in both texts and that no placeholder is left.
 1. List what can start now:
 
    ```json
-   { "workspace_id": 1, "ready": true }
+   { "workspace_id": 1, "ready": true, "order": "unblocks", "brief": true }
    ```
 
-   `list_tasks` marks each task `ready` and lists `blockedBy`, the prerequisites that
-   aren't done yet.
+   `list_tasks` replies `{ "tasks": [...], "more": false }`. It marks each task `ready`,
+   lists `blockedBy` (prerequisites that aren't done yet) and `dependents` (tasks that
+   depend on it), and counts in `dependentCount` the unfinished tasks waiting on it,
+   directly or not, with `unblocksDue`, the nearest due date among them. `order:
+   "unblocks"` puts first the task to start next: the one freeing work due soonest, then
+   the one freeing the most tasks; `order: "due"` sorts by the task's own due date.
+   `brief: true` leaves out descriptions, notes, and history and lists links as IDs.
 
 2. Record the start with `start_task`, a reason, and refs that tie the task to where the
    work happens. Toodo moves it to `in_progress` and creates nothing else:
@@ -93,7 +101,8 @@ that every fragment appears in both texts and that no placeholder is left.
    { "id": 42, "reason": "Picked up by the search lane", "refs": ["lane:search", "branch:feat/push-blockers"] }
    ```
 
-   The reply carries `guidelines`, the rules and memories of the task's workspace. Read
+   The reply carries `guidelines`, the global rules and memories and those of the task's
+   workspace. Read
    them before the first edit and follow every rule.
 
 3. A worker finds its task again with `current_task` and one of those refs, e.g.
@@ -103,7 +112,10 @@ that every fragment appears in both texts and that no placeholder is left.
    `progress` for a milestone and kind `decision` for a choice and its reason,
    `report_blocker` when someone has to step in, and `pause_task` with a reason when the
    work stops. `resume_task` continues it. `wait_task` pauses it until a time, after
-   which it returns on its own; `end_wait` returns it sooner.
+   which it returns on its own; `end_wait` returns it sooner. These tools reply with a
+   receipt, the task's `id`, `status`, and `ready` with what the call added (such as
+   `noteId` or `criterionId`), and the whole task with `"verbose": true`; see
+   [Agent MCP Tools](server.md#agent-mcp-tools).
 
 5. When the work awaits review, move the task with `update_task`:
 
@@ -113,12 +125,13 @@ that every fragment appears in both texts and that no placeholder is left.
 
 ## Following Progress
 
-- `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` keeps the
-  overview short; page back with `before_id`.
+- `list_tasks` with `status` (e.g. `["in_progress", "in_review"]`) and `limit` (50 when
+  omitted) keeps the overview short; `more: true` says the limit left tasks out, and by
+  ID you page back with `before_id`.
 - `get_task` shows a task's notes, refs, criteria, and status history. A blocker note
   means the worker needs someone; answer it or tell the user.
 - `review_report` renders the review of a week, month, quarter, year, or custom period as
-  Markdown or CSV, the same report the app's Review exports, e.g. `{"period": "week"}`
+  Markdown or CSV, the same report the app's Recap exports, e.g. `{"period": "week"}`
   for a weekly status update. Chat apps can call it with the `toodo.read` scope.
 - A worker that finds a missing prerequisite creates the prerequisite tasks and adds
   them to its own task with `add_dependency`, which pauses it. Once they're done, the
@@ -129,10 +142,10 @@ that every fragment appears in both texts and that no placeholder is left.
 Toodo never completes a task by itself: it doesn't watch pull requests or CI. The
 executor confirms the work shipped, then closes the task. The exact rules are in the
 shared fragments the agents read:
-[`completion.md`](../src-tauri/src/mcp/shared/completion.md),
-[`review-timing.md`](../src-tauri/src/mcp/shared/review-timing.md),
-[`other-tasks.md`](../src-tauri/src/mcp/shared/other-tasks.md), and
-[`merge-policy.md`](../src-tauri/src/mcp/shared/merge-policy.md). In short:
+[`completion.md`](../server/src/mcp/shared/completion.md),
+[`review-timing.md`](../server/src/mcp/shared/review-timing.md),
+[`other-tasks.md`](../server/src/mcp/shared/other-tasks.md), and
+[`merge-policy.md`](../server/src/mcp/shared/merge-policy.md). In short:
 
 - Shipped work: check each `manual` criterion with `check_criterion` and evidence, then
   call `complete_task` with a note and refs. Toodo fetches the `url` criteria and
@@ -140,6 +153,14 @@ shared fragments the agents read:
 
   ```json
   { "id": 42, "note": "Push sent on every new blocker note.", "refs": ["pr:17"] }
+  ```
+
+- Files the work produced (a report, screenshots): upload each with
+  `POST /mcp/attachments?name=<file name>`, then attach the returned ids to the task; the
+  app shows them in the task's details and `get_task` lists them.
+
+  ```json
+  { "task_id": 42, "attachments": [7, 8] }
   ```
 
 - Work that didn't ship (research not adopted, a duplicate, work no longer needed):
@@ -154,6 +175,43 @@ shared fragments the agents read:
   ```json
   { "id": 43, "note": "Shipped in #42.", "outcome": "shipped_with", "shipped_with": 42 }
   ```
+
+## Sticky Notes
+
+The owner posts sticky notes on the app's board: a piece of work in a few words, for a
+workspace or none. The lead turns each into tasks. The sticky note tools are for local
+agents only; chat apps connected over OAuth neither see nor call them.
+
+1. `take_sticky_notes` returns the notes posted since the last take, oldest first, and
+   marks them taken: the board shows them as delivered. A note just posted, or one the
+   owner is editing, waits on the board until the owner is done. `peek_sticky_notes`
+   returns the same notes without marking them. The owner may still remove a note you have (closed as
+   `removed by owner`) or edit it (closed as `replaced by sticky note #<id>`, the edit
+   arriving as that new note); `close_sticky_note` then refuses it, so drop it and work on
+   the new note.
+2. For a clear note, look for duplicates with `search_tasks`, create the tasks with
+   `refs: ["sticky:<id>"]` and the note's `autopilot` value (every note shows it, on by
+   default), then close the note with the tasks it became:
+
+   ```json
+   { "id": 7, "task_ids": [53, 54] }
+   ```
+
+3. For an unclear note, ask the owner in a thread opened for it, post the question with
+   `reply_in_chat` `thread_id`, and mark the thread `awaiting` with `update_thread`. The
+   note is `asking` until it is closed; create no task before the answer.
+
+   ```json
+   { "sticky_note_id": 8, "title": "Note #8: which page?" }
+   ```
+
+   The owner's answer arrives as a chat message in that thread; `get_sticky_note`
+   `{"thread_id": N}` finds the note it is about. Closing the note closes its thread.
+4. A note with nothing to do, such as a duplicate, is dismissed: `close_sticky_note`
+   without `task_ids` and with a `note` saying why.
+
+`list_sticky_notes` lists the open notes, or with `open: false` the closed ones, and
+`get_sticky_note` reads one with its tasks and thread.
 
 ## Rules for Orchestrators
 

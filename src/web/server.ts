@@ -1,20 +1,278 @@
 /**
- * The `toodo-server` the app talks to: the one that serves the app, reached with
- * relative URLs.
+ * The `toodo-server` the app talks to. The app a server serves reaches that server with relative URLs. The app built
+ * for the relay (`VITE_TOODO_RELAY` names the relay; the origins in `RELAY_APPS` serve it) reaches a host through an
+ * end-to-end session of `toodo-relay/1` (docs/relay.md) instead: the host is the one a link names with `#host=<hostId>`
+ * (the pairing QR code, the app link `toodo remote status` prints, or the one a sign-in on toodo.dev opens),
+ * kept in local storage, and the app's local storage keys are that host's own. In a native shell the OS hands the app
+ * such a link (`followOpenedLinks`). In demo mode (`enterDemo`) the app talks to the demo server instead, which holds
+ * sample data in memory and needs no network (`src/web/demo/`).
  */
+import { type ClientSession, connectSession, type ConnectOptions } from "@/lib/relay/session";
+import { HOST_ID_PATTERN } from "@/lib/relay/wire";
+import { platform, type Platform } from "@/platform";
+import { demoServer } from "@/web/demo/server";
 
 export interface Server {
-  /** The URL of `path` (starting with "/") on the server. */
-  url(path: string): string;
   /** The local storage key of `name` for this server. */
   key(name: string): string;
   /** `fetch` for `path` (starting with "/") on the server. */
   fetch(path: string, init?: RequestInit): Promise<Response>;
 }
 
-/** The server this app talks to. */
-export const activeServer: Server = {
-  url: (path) => path,
+/** The local storage key of the host the app built for the relay reaches. */
+const HOST_KEY = "toodo-relay-host";
+
+/** How long opening a session may take before the host counts as unreachable. */
+const CONNECT_TIMEOUT_MS = 15_000;
+
+/** How long a session must take to answer a ping when the app returns before it is replaced. */
+const RESUME_CHECK_MS = 5_000;
+
+/** The host id a link's `hash` names (`#host=<id>`, also after a pairing code: `#pair=<code>&host=<id>`), if any. */
+export function hostIn(hash: string): string | null {
+  const id = new URLSearchParams(hash.replace(/^#/, "")).get("host");
+  return id !== null && HOST_ID_PATTERN.test(id) ? id : null;
+}
+
+/**
+ * Why a toodo.dev sign-in in the system browser opened no machine, as the deep link that brought the app back says:
+ * `machine`, the account has no server to open (`toodo://open#error=machine`), or `serverOffline`, the account has a
+ * server that is not online (`toodo://open#error=machine&server=offline`).
+ */
+export type AccountSignInError = "machine" | "serverOffline";
+
+function signInErrorIn(hash: string): AccountSignInError | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  if (params.get("error") !== "machine") return null;
+  return params.get("server") === "offline" ? "serverOffline" : "machine";
+}
+
+/**
+ * The hash of a link the OS opened the app with (`https://app.toodo.dev/#host=<id>`, or `toodo://<anything>#host=<id>`)
+ * when it names a host or says why a sign-in opened none (`#error=machine`), else null.
+ */
+export function openedLinkHash(url: string): string | null {
+  if (!URL.canParse(url)) return null;
+  const { hash } = new URL(url);
+  return hostIn(hash) === null && signInErrorIn(hash) === null ? null : hash;
+}
+
+/** The session storage key of the last link the app followed, kept across the reload that follows it. */
+const FOLLOWED_LINK_KEY = "toodo-followed-link";
+
+/**
+ * Follows each link naming a host that the OS opens the app with as if the page had been opened with it: the page
+ * reloads with the link's hash, so the host, its grant, and its pairing code are taken as on any start, and so is a
+ * sign-in's error (`accountSignInError`). The shell's launch link outlives that reload, so the same link is followed once.
+ */
+export function followOpenedLinks(onOpenUrl: Platform["onOpenUrl"]): void {
+  onOpenUrl((url) => {
+    const hash = openedLinkHash(url);
+    if (hash === null || sessionStorage.getItem(FOLLOWED_LINK_KEY) === url) return;
+    sessionStorage.setItem(FOLLOWED_LINK_KEY, url);
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${hash}`);
+    location.reload();
+  });
+}
+
+function failure(error: unknown): TypeError {
+  // `connection.ts` takes a TypeError for an unreachable server, as `fetch` throws it.
+  return new TypeError(`could not reach the host through the relay: ${error instanceof Error ? error.message : String(error)}`, {
+    cause: error,
+  });
+}
+
+/**
+ * The host `hostId` through `relay`: one session at a time, opened on the first request and again after it closed.
+ * In the mobile shell the session closes when the app goes to the background, so the first request after it returns
+ * opens a new one with a new handshake instead of waiting on a socket the OS may have cut (docs/relay.md: a reconnect
+ * is a new session). The OS can also cut a socket without a close reaching the app, such as the one a request opened
+ * while the app was in the background, so when the app returns its session must answer a ping within
+ * {@link RESUME_CHECK_MS}; one that does not is closed, failing what waits on it, and the next request opens a new one.
+ * A browser tab keeps its session while hidden: the browser does not cut it.
+ * A request that cannot reach the host rejects with a TypeError; an aborted one with its signal's reason.
+ */
+export function relayedServer(
+  relay: string,
+  hostId: string,
+  connect: (options: ConnectOptions) => Promise<ClientSession> = connectSession,
+  onPause: Platform["onPause"] = (cb) => (platform.kind === "capacitor" ? platform.onPause(cb) : () => undefined),
+  onResume: Platform["onResume"] = (cb) => (platform.kind === "capacitor" ? platform.onResume(cb) : () => undefined),
+): Server {
+  let session: Promise<ClientSession> | null = null;
+  onPause(() => void session?.then((opened) => opened.close(), () => undefined));
+  onResume(() => void session?.then((opened) => opened.verify(RESUME_CHECK_MS), () => undefined));
+  const open = (): Promise<ClientSession> => {
+    if (session !== null) return session;
+    const opening = new Promise<ClientSession>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no session within ${CONNECT_TIMEOUT_MS / 1000} s`)), CONNECT_TIMEOUT_MS);
+      connect({ relay, hostId }).then(
+        (opened) => {
+          clearTimeout(timer);
+          // A session that came after the wait was given up is not used.
+          if (session === opening) resolve(opened);
+          else opened.close();
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
+    session = opening;
+    opening.catch(() => {
+      if (session === opening) session = null;
+    });
+    return opening;
+  };
+  const current = async (signal: AbortSignal | undefined): Promise<ClientSession> => {
+    const opening = open();
+    const opened = await (signal === undefined
+      ? opening
+      : Promise.race([
+          opening,
+          new Promise<never>((_, reject) => {
+            signal.throwIfAborted();
+            signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+          }),
+        ]));
+    if (opened.closed === undefined) return opened;
+    if (session === opening) session = null;
+    return open();
+  };
+  return {
+    key: (name) => `relay:${hostId}:${name}`,
+    async fetch(path, init = {}) {
+      const signal = init.signal ?? undefined;
+      try {
+        const opened = await current(signal);
+        return await opened.fetch({
+          path,
+          ...(init.method === undefined ? {} : { method: init.method }),
+          ...(init.headers === undefined ? {} : { headers: init.headers }),
+          ...(init.body === undefined ? {} : { body: init.body }),
+          ...(signal === undefined ? {} : { signal }),
+        });
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        throw failure(error);
+      }
+    },
+  };
+}
+
+/** The server that serves this app, reached with relative URLs. */
+const servingServer: Server = {
   key: (name) => name,
   fetch: (path, init) => fetch(path, init),
 };
+
+/** The relay the app was built for, or null for the app a server serves. */
+const relay: string | null = import.meta.env.VITE_TOODO_RELAY || null;
+
+/** The host the app built for the relay reaches: the one the link names, else the one it reached before. */
+function chosenHost(): string | null {
+  const linked = hostIn(location.hash);
+  if (linked !== null) localStorage.setItem(HOST_KEY, linked);
+  return linked ?? localStorage.getItem(HOST_KEY);
+}
+
+/** The local storage key of the flag that puts the app in demo mode. */
+const DEMO_KEY = "toodo-demo";
+
+/** Whether the app talks to the demo server: set by `enterDemo`, until `leaveDemo`. */
+export const demoMode = localStorage.getItem(DEMO_KEY) !== null;
+
+/** Puts the app in demo mode; the app reloads to enter it. */
+export function enterDemo(): void {
+  localStorage.setItem(DEMO_KEY, "on");
+}
+
+/** Takes the app out of demo mode, forgetting the demo's sign-in; the app reloads to leave it. */
+export function leaveDemo(): void {
+  localStorage.removeItem(DEMO_KEY);
+  if (demoMode) localStorage.removeItem(activeServer.key("toodo-server-token"));
+}
+
+/** The host id this app reaches through the relay, or null for the app a server serves or the demo. */
+export const relayHost: string | null = relay === null || demoMode ? null : chosenHost();
+
+/** Whether the app was built for the relay, is not in demo mode, and no link has named its host yet. */
+export const needsRelayHost = relay !== null && !demoMode && relayHost === null;
+
+/** Keeps `hostId` as the host the app built for the relay reaches; the app reloads to reach it. */
+export function chooseRelayHost(hostId: string): void {
+  localStorage.setItem(HOST_KEY, hostId);
+}
+
+/**
+ * Forgets the host the app built for the relay reaches, and the link in the address that named it, so the app asks for
+ * another (`RelayHostForm`) once it reloads.
+ */
+export function forgetRelayHost(): void {
+  localStorage.removeItem(HOST_KEY);
+  history.replaceState(history.state, "", `${location.pathname}${location.search}`);
+}
+
+/**
+ * The one-time grant a sign-in on toodo.dev hands the app built for the relay with its link (`#host=<id>&grant=<grant>`),
+ * taken out of the address at once so it is neither kept in the history nor shared with the link.
+ */
+function takeGrant(): string | null {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const grant = params.get("grant");
+  if (grant === null) return null;
+  params.delete("grant");
+  history.replaceState(history.state, "", `${location.pathname}${location.search}${params.size > 0 ? `#${params}` : ""}`);
+  return /^[0-9a-f]{64}$/.test(grant) ? grant : null;
+}
+
+/** The grant this page was opened with, which signs this browser in to the host it names; null for any other page. */
+export const accountGrant: string | null = relayHost === null ? null : takeGrant();
+
+/** The sign-in error this page was opened with (`#error=machine`), taken out of the address at once; else null. */
+function takeSignInError(): AccountSignInError | null {
+  const params = new URLSearchParams(location.hash.replace(/^#/, ""));
+  const error = signInErrorIn(location.hash);
+  if (error === null) return null;
+  params.delete("error");
+  params.delete("server");
+  history.replaceState(history.state, "", `${location.pathname}${location.search}${params.size > 0 ? `#${params}` : ""}`);
+  return error;
+}
+
+/** Why the toodo.dev sign-in that reopened the app built for the relay opened no machine, if it did not. */
+export const accountSignInError: AccountSignInError | null = relay === null || demoMode ? null : takeSignInError();
+
+/** The session storage key that carries a server disconnect from Settings > Account & devices across the reload after it. */
+const LEFT_SERVER_KEY = "toodo-left-server";
+
+/**
+ * Forgets the account's server in this app once Settings > Account & devices has handed its disconnect to toodo.dev; the app
+ * reloads into `RelayHostForm`, which then says how to connect the next server (`leftServer`).
+ */
+export function leaveServer(): void {
+  sessionStorage.setItem(LEFT_SERVER_KEY, "1");
+  forgetRelayHost();
+}
+
+function takeLeftServer(): boolean {
+  const left = sessionStorage.getItem(LEFT_SERVER_KEY) !== null;
+  sessionStorage.removeItem(LEFT_SERVER_KEY);
+  return left;
+}
+
+/** Whether this page loaded right after `leaveServer`. */
+export const leftServer: boolean = relay !== null && !demoMode && takeLeftServer();
+
+/** The server this app talks to. A relay build without a host has none: it shows only `RelayHostForm`. */
+export const activeServer: Server = demoMode
+  ? demoServer()
+  : relay !== null && relayHost !== null
+    ? relayedServer(relay, relayHost)
+    : servingServer;
+
+// The demo needs no sign-in: its token is there from the start, so `ServerAccess` shows the app.
+if (demoMode && localStorage.getItem(activeServer.key("toodo-server-token")) === null) {
+  localStorage.setItem(activeServer.key("toodo-server-token"), "demo");
+}

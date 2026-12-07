@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { WorkspaceGuidelines } from "@/components/workspace-guidelines";
-import { commands, type Guideline, type GuidelineKind, type Workspace } from "@/lib/bindings";
+import { Guidelines, type GuidelineScope } from "@/components/workspace-guidelines";
+import { commands, type Guideline, type GuidelineKind, type Workspace, type WorkspaceId } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
   commands: {
-    listGuidelines: vi.fn(),
+    listEffectiveGuidelines: vi.fn(),
     addGuideline: vi.fn(),
+    addGlobalGuideline: vi.fn(),
     updateGuideline: vi.fn(),
     deleteGuideline: vi.fn(),
   },
@@ -20,6 +21,7 @@ const app: Workspace = {
   name: "app",
   description: null,
   repository: null,
+  machine: null,
   archivedAt: null,
 };
 
@@ -27,20 +29,21 @@ function ok<T>(data: T) {
   return { status: "ok" as const, data };
 }
 
-function guideline(id: number, kind: GuidelineKind, body: string): Guideline {
-  return { id, workspaceId: app.id, kind, body, createdAt: 1700000000, updatedAt: 1700000000 };
+/** A guideline of `app`, or a global one with a null `workspaceId`. */
+function guideline(id: number, kind: GuidelineKind, body: string, workspaceId: WorkspaceId | null = app.id): Guideline {
+  return { id, workspaceId, kind, body, createdAt: 1700000000, updatedAt: 1700000000 };
 }
 
-/** Renders the guidelines of `app`, which the server lists as `entries`. */
-function renderGuidelines(entries: Guideline[]) {
-  mocked.listGuidelines.mockResolvedValue(ok(entries));
+/** Renders the guidelines of `scope`, `app` unless given, which the server lists as `entries`. */
+function renderGuidelines(entries: Guideline[], scope: GuidelineScope = app) {
+  mocked.listEffectiveGuidelines.mockResolvedValue(ok(entries));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <WorkspaceGuidelines workspace={app} />
+      <Guidelines scope={scope} />
     </QueryClientProvider>,
   );
-  return screen.getByRole("region", { name: "Guidelines" });
+  return screen.getByRole("region", { name: scope === "global" ? "AI guidelines" : "Guidelines" });
 }
 
 /** Unfolds the guidelines, which rest folded to their counts once loaded. */
@@ -56,7 +59,7 @@ beforeAll(async () => {
   await import("@/components/markdown");
 });
 
-describe("WorkspaceGuidelines", () => {
+describe("Guidelines", () => {
   beforeEach(() => {
     vi.resetAllMocks();
   });
@@ -81,7 +84,36 @@ describe("WorkspaceGuidelines", () => {
     expect(await within(items[0]).findByText("cargo fmt")).toHaveProperty("tagName", "CODE");
     expect(items[1]).toHaveTextContent("Write everything in English.");
     expect(items[2]).toHaveTextContent("The CI only typechecks.");
-    expect(mocked.listGuidelines).toHaveBeenCalledWith(1);
+    expect(mocked.listEffectiveGuidelines).toHaveBeenCalledWith(1);
+  });
+
+  it("shows the global guidelines a workspace follows read-only, before its own of each kind", async () => {
+    const section = renderGuidelines([
+      guideline(5, "rule", "Write everything in English.", null),
+      guideline(1, "rule", "Run the tests before review."),
+      guideline(6, "memory", "The owner reviews on Fridays.", null),
+      guideline(2, "memory", "The CI only typechecks."),
+    ]);
+
+    expect(await within(section).findByRole("button", { name: "Guidelines 2 rules, 2 memories" })).toBeInTheDocument();
+    await unfold(section);
+
+    const items = within(section).getAllByRole("listitem");
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "Global rule 1",
+      "Rule 1",
+      "Global memory 1",
+      "Memory 1",
+    ]);
+    for (const global of [items[0], items[2]]) {
+      expect(within(global).getByText("Global")).toBeInTheDocument();
+      expect(within(global).queryByRole("button")).not.toBeInTheDocument();
+    }
+    expect(items[0]).toHaveTextContent("Write everything in English.");
+    expect(items[2]).toHaveTextContent("The owner reviews on Fridays.");
+    expect(within(items[1]).getByRole("button", { name: "Edit rule 1" })).toBeInTheDocument();
+    expect(within(items[3]).getByRole("button", { name: "Delete memory 1" })).toBeInTheDocument();
+    expect(within(section).getByText(/change them in Settings > AI guidelines/)).toBeInTheDocument();
   });
 
   it("says what guidelines are for while there are none and adds one of the chosen kind", async () => {
@@ -97,7 +129,7 @@ describe("WorkspaceGuidelines", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: "Guideline" }), {
       target: { value: "  The staging server resets every night.\n" },
     });
-    mocked.listGuidelines.mockResolvedValue(ok([added]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([added]));
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
 
     await waitFor(() =>
@@ -107,6 +139,7 @@ describe("WorkspaceGuidelines", () => {
         body: "The staging server resets every night.",
       }),
     );
+    expect(mocked.addGlobalGuideline).not.toHaveBeenCalled();
     expect(await within(section).findByRole("listitem", { name: "Memory 1" })).toHaveTextContent(
       "The staging server resets every night.",
     );
@@ -125,7 +158,7 @@ describe("WorkspaceGuidelines", () => {
     fireEvent.change(within(form).getByRole("textbox", { name: "Guideline" }), { target: { value: "Keep it short." } });
     fireEvent.click(within(form).getByRole("button", { name: "Add" }));
 
-    expect(await within(form).findByRole("alert")).toHaveTextContent("workspace 1 does not exist");
+    expect(await within(form).findByRole("alert")).toHaveTextContent("What this refers to no longer exists");
     expect(within(form).getByRole("textbox", { name: "Guideline" })).toHaveValue("Keep it short.");
   });
 
@@ -146,7 +179,7 @@ describe("WorkspaceGuidelines", () => {
 
     fireEvent.click(within(form).getByRole("combobox", { name: "Kind" }));
     fireEvent.click(await screen.findByRole("option", { name: "Memory" }));
-    mocked.listGuidelines.mockResolvedValue(ok([edited]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([edited]));
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -175,7 +208,7 @@ describe("WorkspaceGuidelines", () => {
     expect(mocked.deleteGuideline).not.toHaveBeenCalled();
 
     fireEvent.click(within(section).getByRole("button", { name: "Delete memory 1" }));
-    mocked.listGuidelines.mockResolvedValue(ok([guideline(1, "rule", "Write English.")]));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([guideline(1, "rule", "Write English.")]));
     fireEvent.click(within(section).getByRole("button", { name: "Confirm delete memory 1" }));
 
     await waitFor(() => expect(mocked.deleteGuideline).toHaveBeenCalledWith(2));
@@ -183,5 +216,52 @@ describe("WorkspaceGuidelines", () => {
       expect(within(section).queryByRole("listitem", { name: "Memory 1" })).not.toBeInTheDocument(),
     );
     expect(within(section).getByRole("listitem", { name: "Rule 1" })).toBeInTheDocument();
+  });
+
+  it("adds, edits, and deletes the global guidelines, all in view and editable", async () => {
+    const added = guideline(7, "rule", "Answer in English.", null);
+    const edited = guideline(7, "memory", "The owner answers in English.", null);
+    mocked.addGlobalGuideline.mockResolvedValue(ok(added));
+    mocked.updateGuideline.mockResolvedValue(ok(edited));
+    mocked.deleteGuideline.mockResolvedValue(ok(edited));
+    const section = renderGuidelines([], "global");
+
+    // Nothing to unfold: Settings show them all.
+    expect(await within(section).findByText("No AI guidelines yet.")).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: /^Guidelines/ })).not.toBeInTheDocument();
+    expect(mocked.listEffectiveGuidelines).toHaveBeenCalledWith(null);
+
+    fireEvent.click(within(section).getByRole("button", { name: "Add guideline" }));
+    const form = within(section).getByRole("form", { name: "Add guideline" });
+    expect(form).toHaveTextContent("Agents must follow it in every workspace.");
+    fireEvent.change(within(form).getByRole("textbox", { name: "Guideline" }), { target: { value: " Answer in English.\n" } });
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([added]));
+    fireEvent.click(within(form).getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(mocked.addGlobalGuideline).toHaveBeenCalledWith({ kind: "rule", body: "Answer in English." }));
+    expect(mocked.addGuideline).not.toHaveBeenCalled();
+    expect(await within(section).findByRole("listitem", { name: "Rule 1" })).toHaveTextContent("Answer in English.");
+    expect(within(section).queryByText("Global")).not.toBeInTheDocument();
+
+    fireEvent.click(within(section).getByRole("button", { name: "Edit rule 1" }));
+    const edit = within(section).getByRole("form", { name: "Edit rule 1" });
+    fireEvent.click(within(edit).getByRole("combobox", { name: "Kind" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Memory" }));
+    expect(edit).toHaveTextContent("A lesson or fact worth keeping for every workspace.");
+    fireEvent.change(within(edit).getByRole("textbox", { name: "Guideline" }), { target: { value: "The owner answers in English." } });
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([edited]));
+    fireEvent.click(within(edit).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(mocked.updateGuideline).toHaveBeenCalledWith({ id: 7, kind: "memory", body: "The owner answers in English." }),
+    );
+    expect(await within(section).findByRole("listitem", { name: "Memory 1" })).toHaveTextContent("The owner answers in English.");
+
+    fireEvent.click(within(section).getByRole("button", { name: "Delete memory 1" }));
+    mocked.listEffectiveGuidelines.mockResolvedValue(ok([]));
+    fireEvent.click(within(section).getByRole("button", { name: "Confirm delete memory 1" }));
+
+    await waitFor(() => expect(mocked.deleteGuideline).toHaveBeenCalledWith(7));
+    expect(await within(section).findByText("No AI guidelines yet.")).toBeInTheDocument();
   });
 });

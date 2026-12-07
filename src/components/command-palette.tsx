@@ -5,13 +5,16 @@ import {
   useCommandPaletteContext,
 } from "@astryxdesign/core/CommandPalette";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
+import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
+import { useCloseOnBack } from "@/lib/close-on-back";
+import { useI18n, useMessages } from "@/lib/i18n";
 import { shortcuts } from "@/lib/shortcuts";
 
 /** An entry of the command palette: an action, or a task to jump to. */
 export type PaletteCommand = {
   id: string;
-  group: "Actions" | "Tasks";
+  kind?: "task";
   label: string;
   /** Words matched besides the label, such as a task's workspace. */
   keywords?: string;
@@ -37,6 +40,7 @@ function matchCommands(commands: PaletteCommand[], query: string): PaletteComman
 function useModal(onClose: () => void) {
   const close = useRef(onClose);
   close.current = onClose;
+  useCloseOnBack(true, () => close.current());
 
   useLayoutEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -60,7 +64,7 @@ function useModal(onClose: () => void) {
 }
 
 /** Astryx groups the results by `auxiliaryData.group`. */
-type PaletteItem = SearchableItem<PaletteCommand> & { auxiliaryData: PaletteCommand };
+type PaletteItem = SearchableItem<PaletteCommand> & { auxiliaryData: PaletteCommand & { group: string } };
 
 /** Highlights the first match whenever the matches change, so Enter runs it right away. */
 function HighlightFirstMatch() {
@@ -78,13 +82,18 @@ function HighlightFirstMatch() {
  * the highlighted entry and closes it.
  */
 export function CommandPalette({ commands, onClose }: { commands: PaletteCommand[]; onClose: () => void }) {
+  const { locale, m } = useI18n();
   useModal(onClose);
-  const items = commands.map((command): PaletteItem => ({ id: command.id, label: command.label, auxiliaryData: command }));
-  const byId = new Map(items.map((item) => [item.id, item.auxiliaryData]));
+  const items = commands.map((command): PaletteItem => ({
+    id: command.id,
+    label: command.label,
+    auxiliaryData: { ...command, group: command.kind === "task" ? m.app.palette.tasks : m.app.palette.actions },
+  }));
+  const byId = new Map(commands.map((command) => [command.id, command]));
   const source: SearchSource<PaletteItem> = {
     search: (query) => {
-      const matched = new Set(matchCommands(commands, query));
-      return items.filter((item) => matched.has(item.auxiliaryData));
+      const matched = new Set(matchCommands(commands, query).map((command) => command.id));
+      return items.filter((item) => matched.has(item.id));
     },
     bootstrap: () => items,
   };
@@ -96,40 +105,45 @@ export function CommandPalette({ commands, onClose }: { commands: PaletteCommand
     command.run();
   };
 
+  // The palette's own text, such as its keyboard hints, follows the app's language.
   return (
-    <AstryxCommandPalette<PaletteItem>
-      isOpen
-      onOpenChange={(open) => !open && onClose()}
-      label="Command palette"
-      searchSource={source}
-      onValueChange={run}
-      emptySearchText="No actions or tasks match."
-      input={
-        <>
-          <CommandPaletteInput label="Search actions and tasks" placeholder="Jump to a task or run an action..." />
-          <HighlightFirstMatch />
-        </>
-      }
-      renderItem={({ auxiliaryData: command }) => (
-        <span className="flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
-          {command.icon}
-          <span className="min-w-0 flex-1 truncate">{command.label}</span>
-          {command.hint && <span className="shrink-0 text-xs text-muted-foreground">{command.hint}</span>}
-        </span>
-      )}
-    />
+    <InternationalizationProvider locale={locale} overrides={{ [locale]: m.app.palette.astryx }}>
+      <AstryxCommandPalette<PaletteItem>
+        isOpen
+        onOpenChange={(open) => !open && onClose()}
+        label={m.app.palette.title}
+        searchSource={source}
+        onValueChange={run}
+        emptySearchText={m.app.palette.noMatches}
+        input={
+          <>
+            <CommandPaletteInput label={m.app.palette.search} placeholder={m.app.palette.placeholder} />
+            <HighlightFirstMatch />
+          </>
+        }
+        renderItem={({ auxiliaryData: command }) => (
+          <span className="flex min-w-0 flex-1 items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
+            {command.icon}
+            <span className="min-w-0 flex-1 truncate">{command.label}</span>
+            {/* A long workspace name gives way to the label it hints at. */}
+            {command.hint && <span className="max-w-2/5 shrink-0 truncate text-xs text-muted-foreground">{command.hint}</span>}
+          </span>
+        )}
+      />
+    </InternationalizationProvider>
   );
 }
 
 /** The list of keyboard shortcuts, opened with `?` or from the command palette. */
 export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
+  const m = useMessages();
   useModal(onClose);
   return (
     <Dialog isOpen onOpenChange={(open) => !open && onClose()} width={448}>
-      <DialogHeader title="Keyboard shortcuts" onOpenChange={(open) => !open && onClose()} />
+      <DialogHeader title={m.app.shortcuts.title} onOpenChange={(open) => !open && onClose()} />
       <dl className="flex min-h-0 flex-col gap-2 overflow-y-auto py-4 text-sm">
-        {shortcuts.map((shortcut) => (
-          <div key={shortcut.description} className="flex items-baseline gap-3">
+        {shortcuts(m).map((shortcut) => (
+          <div key={shortcut.keys[0]} className="flex items-baseline gap-3">
             <dt className="flex w-32 shrink-0 flex-wrap gap-1">
               {shortcut.keys.map((key) => (
                 <kbd key={key} className="rounded border bg-muted px-1.5 font-mono text-xs">
@@ -137,11 +151,11 @@ export function ShortcutsDialog({ onClose }: { onClose: () => void }) {
                 </kbd>
               ))}
             </dt>
-            <dd className="text-muted-foreground">{shortcut.description}</dd>
+            <dd className="break-words-keep text-muted-foreground">{shortcut.description}</dd>
           </div>
         ))}
       </dl>
-      <p className="border-t pt-2 text-xs text-muted-foreground">Letter shortcuts do nothing while you type in a field.</p>
+      <p className="break-words-keep border-t pt-2 text-xs text-muted-foreground">{m.app.shortcuts.typingHint}</p>
     </Dialog>
   );
 }

@@ -1,0 +1,265 @@
+import { existsSync } from "node:fs";
+import { platform } from "node:os";
+
+import { omoSessionsDir } from "../config.ts";
+import { isRecord } from "../guards.ts";
+import { type HostSample, sampleHost } from "../host-guard.ts";
+import { listPanes, type Pane, readScreen } from "../panes.ts";
+import { readProviderAccounts } from "../provider-login.ts";
+import type { Clock, Runner } from "../run.ts";
+import { hcPaneAbsent } from "../runtime/hc.ts";
+import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
+import { sessionRuntime } from "../runtime/index.ts";
+import { procTable, resolveSession } from "../session-id.ts";
+import { checkDone, type SignalIo } from "../signals.ts";
+import { gitTools, toolVersions } from "../tool-versions.ts";
+import { gitFacts } from "./lane-git.ts";
+import { checkQuery, type RunnerPolicy } from "./policy.ts";
+import type {
+  AnySupervisorControl, JsonValue, LaneInspection, MachineObservation, QueryBodies, QueryResults, QueryType, RunnerControlBodies, WebTerminalAttestation,
+} from "./protocol.ts";
+import { laneStatus } from "./serve.ts";
+import type { RunnerToolJobs } from "./tool-jobs.ts";
+import { checkLaneFilesBody, LaneFileError } from "../lane-file-contract.ts";
+import type { LaneOutputFiles } from "./protocol.ts";
+
+/**
+ * The runner's answers to the supervisor's read-only `q.*` queries (design 0.3, 2.4): control frames that are never
+ * queued, journaled or recorded. Each query is answered by exactly one `q.result` with its `qid`: `ok` with the
+ * `QueryResults[type]` value, or `ok: false` with the failure detail. Everything is read on the runner's own host.
+ */
+
+/** The most screen lines one `q.screen` returns, so a `q.result` stays inside one frame. */
+export const SCREEN_MAX_LINES = 400;
+
+/**
+ * What the runner knows of one of its lanes (its `lanes.json` record): `webManual` and `gen` are what
+ * `q.lane.web-terminal` attests.
+ */
+export type QueryLane = { readonly pane?: string; readonly cwd?: string; readonly webManual?: true; readonly gen?: number };
+
+export type QueryDeps = {
+  readonly files?: (key: string) => LaneOutputFiles | undefined;
+  readonly currentPane?: (key: string, panes: readonly Pane[]) => Promise<Pane | undefined>;
+  readonly run: Runner;
+  /** Starts the watch-only viewer a `styled` screen is read from (default: `hc attach --observe`). */
+  readonly observe?: ObserveSpawn;
+  readonly clock: Clock;
+  /** The runner's own record of lane `key`, if it owns one. */
+  readonly lane: (key: string) => QueryLane | undefined;
+  /** The host's OS label as `guard.sample.os` carries it (default: node's `platform()`). */
+  readonly os?: string;
+  /** The filesystem the disk reading samples (default `/`). */
+  readonly dataPath?: string;
+  readonly readMemInfo?: (path: string) => Promise<string>;
+  readonly exists?: (path: string) => boolean;
+  /** Extra signal I/O for Done checks (tests inject `http`/`home`); `cwd` is always the inspection's. */
+  readonly signalIo?: Omit<SignalIo, "cwd">;
+  /** The agent session directory a `session` inspection reads when the query names none. */
+  readonly sessionsDir?: string;
+  /** The guard thresholds runner-config.json sets (policy.ts `guard`), reported by `q.machine.observe`. */
+  readonly guard?: RunnerPolicy["guard"];
+  /** The agent profiles the runner's policy can start, reported by `q.machine.observe` (review placement reads `review`). */
+  readonly profiles?: readonly string[];
+  /** The runner's tool jobs, read by `q.tool.job`; with them `q.machine.observe` with `tools` reports `toolJobs`. */
+  readonly toolJobs?: Pick<RunnerToolJobs, "read">;
+};
+
+/** Default agent session directory on a host (omo's own). */
+export const defaultSessionsDir = (): string => omoSessionsDir();
+
+type Body<T extends QueryType> = Omit<QueryBodies[T], "qid">;
+
+/** `q.panes`: hc's pane list of this host. */
+export const queryPanes = async (deps: Pick<QueryDeps, "run">): Promise<QueryResults["q.panes"]> => ({ panes: await listPanes(deps.run) });
+
+/**
+ * `q.screen`: the visible screen, or the last `lines` (at most SCREEN_MAX_LINES) of scrollback and screen; `styled` adds
+ * those lines with their colors, and gives the plain ones alone when the viewer painted none.
+ */
+export const queryScreen = async (deps: Pick<QueryDeps, "run" | "observe">, body: Body<"q.screen">): Promise<QueryResults["q.screen"]> => {
+  const lines = Math.min(Math.max(1, body.lines), SCREEN_MAX_LINES);
+  if (body.source === "styled") {
+    const styled = await readStyled(deps.observe ?? spawnObserve, body.pane, lines);
+    if (styled !== undefined) return { text: styled.split("\n").map((row) => plainRow(row).trimEnd()).join("\n"), styled };
+  }
+  return { text: await readScreen(deps.run, body.pane, body.source === "visible" ? undefined : lines) };
+};
+
+/** The process-info of `pane` from the runtime holding it, or that runtime's error text. */
+export const queryProcess = (deps: Pick<QueryDeps, "run">, body: Body<"q.process">): Promise<QueryResults["q.process"]> =>
+  sessionRuntime(deps.run).processInfo(body.pane);
+
+/** `q.stat`: whether each path exists on this host. */
+export const queryStat = (deps: Pick<QueryDeps, "exists">, body: Body<"q.stat">): QueryResults["q.stat"] => {
+  const exists = deps.exists ?? existsSync;
+  return { exists: body.paths.map((p) => exists(p)) };
+};
+
+/**
+ * `q.lane.inspect`: lane `key`'s status from hc's pane list (`laneStatus`), its pane row and process-info when
+ * listed, its cwd (the query's `cwd`, else the record's) and whether it exists, and on request:
+ * - `git`: toplevel/origin/branch of the cwd, the lane's worktrees in the cwd and `roots` with dirty/ahead, and the
+ *   `branches` asked;
+ * - `done`: the Done checks (signals.ts `checkDone`) run in the cwd, or in `doneCwd` when the cwd is gone or unset
+ *   (`fallback` says the cwd was gone);
+ * - `session`: session-id.ts `resolveSession` of the pane on this host.
+ * A lane the runner holds no record of (or no pane for) reads `missing` without listing panes.
+ */
+export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">): Promise<LaneInspection> => {
+  const exists = deps.exists ?? existsSync;
+  const record = deps.lane(body.key);
+  const paneId = record?.pane;
+  let pane: Pane | undefined;
+  if (paneId) {
+    const panes = await listPanes(deps.run);
+    pane = deps.currentPane ? await deps.currentPane(body.key, panes) : panes.find((p) => p.pane_id === paneId);
+  }
+  const process = pane ? (await queryProcess(deps, { pane: pane.pane_id })).info : undefined;
+  const cwd = body.cwd ?? record?.cwd ?? "";
+  const cwdExists = cwd !== "" && exists(cwd);
+  const git = body.git
+    ? await gitFacts(deps.run, { key: body.key, ...(cwdExists ? { cwd } : {}), roots: body.roots ?? [], branches: body.branches ?? [], exists })
+    : undefined;
+  let done: LaneInspection["done"];
+  if (body.done !== undefined) {
+    const where = cwdExists ? cwd : body.doneCwd ?? cwd;
+    const checks = await checkDone(body.done, deps.run, { ...deps.signalIo, ...(where ? { cwd: where } : {}) });
+    done = { cwd: where, fallback: !cwdExists && cwd !== "" && body.doneCwd !== undefined, checks };
+  }
+  let session: LaneInspection["session"];
+  if (body.session) {
+    if (!pane) session = { id: "", via: "none" };
+    else {
+      const hit = await resolveSession(pane.pane_id, cwd, await procTable(deps.run), { run: deps.run, sessionsDir: body.sessionsDir ?? deps.sessionsDir ?? defaultSessionsDir() });
+      session = { id: hit.id, via: hit.via };
+    }
+  }
+  return {
+    status: laneStatus(pane), ...(pane ? { pane } : {}), ...(process ? { process } : {}), cwd, cwdExists,
+    ...(git ? { git } : {}), ...(done ? { done } : {}), ...(session ? { session } : {}),
+  };
+};
+
+/**
+ * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
+ * terminal identity), only for a lane this runner started web-manual. Only a successful hc list proving the recorded
+ * pane is absent answers GONE; a recycled address, changed record or failed read is a refusal.
+ */
+export const queryWebTerminal = async (deps: Pick<QueryDeps, "run" | "lane" | "currentPane">, body: Body<"q.lane.web-terminal">): Promise<WebTerminalAttestation> => {
+  const record = deps.lane(body.key);
+  const refused = `RUNNER_WEB_TERMINAL_REFUSED ${body.key}`;
+  if (!record?.webManual || record.gen === undefined || !record.pane) throw new Error(`${refused} is not a web-manual lane of this runner`);
+  if (!deps.currentPane || (body.expectedPane !== undefined && body.expectedPane !== record.pane)) throw new Error(`${refused} terminal identity is unknown or changed`);
+  let pane: Pane | undefined;
+  let gone: boolean;
+  try {
+    gone = await hcPaneAbsent(deps.run, record.pane);
+    if (!gone) pane = await deps.currentPane(body.key, await listPanes(deps.run));
+  } catch {
+    throw new Error(`${refused} could not read its terminal`);
+  }
+  const fresh = deps.lane(body.key);
+  if (!fresh?.webManual || fresh.gen !== record.gen || fresh.pane !== record.pane) throw new Error(`${refused} terminal identity changed`);
+  if (gone) throw new Error(`RUNNER_WEB_TERMINAL_GONE ${body.key}`);
+  if (pane?.pane_id !== record.pane || !pane.terminal_id) throw new Error(`${refused} terminal identity could not be verified`);
+  return { gen: record.gen, pane: pane.pane_id, terminalId: pane.terminal_id };
+};
+
+/**
+ * `q.machine.observe`: this host's guard sample (its `panes` filled from the pane list, -1 when unreadable), pane list,
+ * the guard thresholds its runner-config.json sets (`guard`, only when it sets any), its agent profiles (`profiles`), and
+ * hc's and omo's versions and git's and gh's (`git`) when the query asks for `tools` (Settings > Dori), with `toolJobs` and the
+ * providers omo signs in with their sign-ins (`accounts`) when this runner can install, update and sign in through
+ * `tool.job`.
+ */
+export const observeMachine = async (deps: QueryDeps, body: Body<"q.machine.observe"> = {}): Promise<MachineObservation> => {
+  let panes: Pane[] | undefined;
+  try { panes = await listPanes(deps.run); } catch { panes = undefined; }
+  const listed = panes;
+  const sample: HostSample = await sampleHost(deps.run, deps.dataPath ?? "/", async () => listed?.length ?? -1, deps.readMemInfo);
+  const guard = deps.guard && Object.keys(deps.guard).length > 0 ? { guard: deps.guard } : {};
+  const [versions, git] = body.tools ? await Promise.all([toolVersions(deps.run), gitTools(deps.run)]) : [];
+  const tools = versions
+    ? {
+      tools: versions,
+      git,
+      ...(deps.toolJobs ? { toolJobs: true as const, accounts: await readProviderAccounts(deps.run) } : {}),
+    }
+    : {};
+  return { os: deps.os ?? platform(), sampledAt: deps.clock.now(), sample, panes: listed ?? [], ...guard, ...(deps.profiles ? { profiles: deps.profiles } : {}), ...tools };
+};
+
+/** Runs one checked query and resolves to its result. */
+export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl): Promise<JsonValue> => {
+  const { qid: _qid, ...body } = query.body as { readonly qid: string } & Record<string, unknown>;
+  const result: QueryResults[QueryType] = await (async () => {
+    switch (query.type) {
+      case "q.lane.files": {
+        if (!deps.files) throw new Error("RUNNER_QUERY_UNSUPPORTED q.lane.files");
+        const files = deps.files((body as Body<"q.lane.files">).key);
+        return files ? { files } : {};
+      }
+      case "q.panes": return queryPanes(deps);
+      case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
+      case "q.process": return queryProcess(deps, body as Body<"q.process">);
+      case "q.stat": return queryStat(deps, body as Body<"q.stat">);
+      case "q.lane.inspect": return laneInspect(deps, body as Body<"q.lane.inspect">);
+      case "q.machine.observe": return observeMachine(deps, body as Body<"q.machine.observe">);
+      case "q.tool.job": {
+        if (!deps.toolJobs) throw new Error("RUNNER_QUERY_UNSUPPORTED q.tool.job");
+        return deps.toolJobs.read((body as Body<"q.tool.job">).job);
+      }
+      case "q.lane.web-terminal": return queryWebTerminal(deps, body as Body<"q.lane.web-terminal">);
+      default: throw new Error(`RUNNER_QUERY_UNSUPPORTED ${query.type}`);
+    }
+  })();
+  return result as unknown as JsonValue;
+};
+
+export type QueryDispatchDeps = QueryDeps & {
+  /** `guard` (runner-config.json's thresholds) and the `agents` names are what `q.machine.observe` reports. */
+  readonly policy: Pick<RunnerPolicy, "jobs" | "guard"> & Partial<Pick<RunnerPolicy, "agents">>;
+  /** Sends the `q.result` control frame (client.ts `control("q.result", ...)`). */
+  readonly reply: (body: RunnerControlBodies["q.result"]) => void;
+  readonly log: (line: string) => void;
+};
+
+
+/**
+ * The runner's query dispatcher, for client.ts `onQuery`: each `q.*` frame is checked (policy.ts `checkQuery`: schema,
+ * and `jobs: "deny"` refuses a `q.lane.inspect` with `done`), answered, and replied to with one `q.result`. A refusal
+ * is `ok: false` with `RUNNER_CMD_REJECTED <rule>`, a failed read `ok: false` with its error. A frame without a usable
+ * `qid` cannot be answered and is only logged; a non-query control frame is ignored.
+ */
+export const queryDispatcher = (deps: QueryDispatchDeps) => (frame: unknown): void => {
+  const type = isRecord(frame) && typeof frame.type === "string" ? frame.type : "?";
+  if (!type.startsWith("q.")) return;
+  const qid = isRecord(frame) && isRecord(frame.body) && typeof frame.body.qid === "string" ? frame.body.qid : undefined;
+  if (!qid) { deps.log(`RUNNER_QUERY_DROPPED type=${type} no qid to answer`); return; }
+  const send = (body: RunnerControlBodies["q.result"]): void => {
+    try { deps.reply(body); } catch (e) { deps.log(`RUNNER_QUERY_REPLY_FAILED qid=${qid} ${e instanceof Error ? e.message : String(e)}`); }
+  };
+  const checked = checkQuery({ agents: {}, allowedRoots: [], sandbox: "optional", ...deps.policy }, frame);
+  if (!checked.ok) {
+    deps.log(`RUNNER_QUERY_REJECTED qid=${qid} type=${type} ${checked.rule}`);
+    send({ qid, ok: false, detail: `RUNNER_CMD_REJECTED ${checked.rule}` });
+    return;
+  }
+  const profiles = deps.profiles ?? (deps.policy.agents ? Object.keys(deps.policy.agents) : undefined);
+  void answerQuery({ ...deps, guard: deps.guard ?? deps.policy.guard, ...(profiles ? { profiles } : {}) }, checked.query).then(
+    (result) => {
+      const response = { qid, ok: true, detail: "", result };
+      if (checked.query.type === "q.lane.files") {
+        try { checkLaneFilesBody(checked.query.body.key, response); }
+        catch (error) { send({ qid, ok: false, detail: (error as Error).message }); return; }
+      }
+      send(response);
+    },
+    (error: unknown) => {
+      const detail = error instanceof LaneFileError ? error.message : `RUNNER_QUERY_FAILED ${type} ${error instanceof Error ? error.message : String(error)}`.slice(0, 400);
+      deps.log(`${detail} qid=${qid}`);
+      send({ qid, ok: false, detail });
+    },
+  );
+};

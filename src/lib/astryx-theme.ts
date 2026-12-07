@@ -22,6 +22,84 @@ const compactControl = {
   },
 };
 
+/**
+ * The rows of every popup menu (DropdownMenu items, its submenus, radio and checkbox rows, and
+ * Selector options): 13px text on a 28px row. The Astryx default (14px with 6px padding, 36px
+ * with an icon) made the account, More, and selector menus larger than the sidebar beside them.
+ * Under a finger, `menuRowTouch` raises them, and the command palette's result items (36px by
+ * default, which Astryx styles with no touch size of its own), to a 44px minimum.
+ */
+const menuRow = {
+  base: {
+    "--text-label-size": "0.8125rem",
+    "--text-label-leading": "1.25rem",
+    "--text-body-size": "0.8125rem",
+    "--text-body-leading": "1.25rem",
+    paddingBlock: "var(--spacing-1)",
+  },
+};
+const menuRowTouch = { base: { minHeight: "2.75rem" } };
+
+/**
+ * Every radio circle (the menu radio rows, such as the account menu's Language, and RadioList):
+ * 16px, in proportion to the 13-14px text beside it. The Astryx default (20px small, 24px medium)
+ * drew the circle nearly twice the height of its label. The dot keeps its share of the circle.
+ * An unchecked circle takes the secondary text colour for its edge: the default border is under
+ * the 3:1 a control's boundary needs against the menu.
+ */
+const radioIndicator = {
+  base: {
+    width: "1rem",
+    height: "1rem",
+    ':not([data-checked="checked"])': {
+      borderColor: "var(--color-text-secondary)",
+    },
+  },
+};
+
+/**
+ * The resting edge of every field (text input, text area, selector, date input) and of an
+ * unchecked checkbox box: the secondary text colour. The Astryx default, `--color-border-emphasized`,
+ * is under the 3:1 a control's boundary needs against the page and cards. Only the resting edge is
+ * set: a focused, status (error, warning, success), or disabled field and a checked box keep the
+ * Astryx colours, which the theme layer would otherwise override, so the scope excludes them.
+ */
+const fieldRestingEdge = {
+  ':not([data-status]):not([data-disabled]):not(:focus-within)': {
+    borderColor: "var(--color-text-secondary)",
+  },
+};
+const fieldEdge = { ...compactControl, base: fieldRestingEdge };
+/** A selector's input look only; its ghost and secondary looks have no field edge to raise. */
+const selectorEdge = { ...compactControl, "variant:input": fieldRestingEdge };
+const checkboxIndicator = {
+  base: {
+    ":not([data-checked]):not([data-disabled])": {
+      borderColor: "var(--color-text-secondary)",
+    },
+  },
+};
+
+/**
+ * A menu radio row's circle before its label under a finger too, where it is under a mouse and
+ * where radios conventionally go. Astryx moves it to the row's end on a coarse pointer, so the
+ * account menu's Language choices put it on opposite sides on a phone and on a laptop.
+ */
+const menuRadioAtStart = { base: { order: "0", marginInlineStart: "0" } };
+
+/**
+ * A dialog's header (DialogHeader) in line with the dialog's body: the app's dialogs put their
+ * content straight in the dialog, inside the dialog's own padding, so the header adds none of its
+ * own across. The Astryx default indented the title and the close button by a further 16px.
+ */
+const dialogHeader = { "container:dialog": { "--layout-padding-own-outer-x": "0px" } };
+
+/**
+ * The owner's chat bubbles in the muted accent, so they read apart from the agent's neutral ones
+ * at a glance, as in a messenger. The Astryx default gives both senders the same gray.
+ */
+const chatMessageBubble = { "sender:user+variant:filled": { backgroundColor: "var(--color-accent-muted)" } };
+
 export const toodoTheme = defineTheme({
   name: "toodo",
   // Geist, loaded in `src/index.css`; Hangul and other scripts it lacks fall back to the
@@ -38,12 +116,33 @@ export const toodoTheme = defineTheme({
   },
   components: {
     button: compactControl,
-    "text-input": compactControl,
-    "text-area": compactControl,
-    selector: compactControl,
-    "date-input": compactControl,
+    "text-input": fieldEdge,
+    "text-area": fieldEdge,
+    selector: selectorEdge,
+    "date-input": fieldEdge,
+    "checkbox-indicator": checkboxIndicator,
     "number-input": compactControl,
     typeahead: compactControl,
     "segmented-control": compactControl,
+    "dropdown-menu-item": menuRow,
+    "selector-option-row": menuRow,
+    "radio-indicator": radioIndicator,
+    "dropdown-menu-radio": menuRadioAtStart,
+    "layout-header": dialogHeader,
+    "chat-message-bubble": chatMessageBubble,
+  },
+  adaptations: {
+    rules: [
+      {
+        when: { pointer: "coarse" },
+        value: {
+          components: {
+            "dropdown-menu-item": menuRowTouch,
+            "selector-option-row": menuRowTouch,
+            "command-palette-item": menuRowTouch,
+          },
+        },
+      },
+    ],
   },
 });

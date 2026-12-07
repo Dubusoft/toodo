@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ConnectedAppsPanel } from "@/components/connected-apps-panel";
+import { ChatAppsCard } from "@/components/connected-apps-panel";
 import { commands, type ConnectedApp } from "@/lib/bindings";
 
 vi.mock("@/lib/bindings", () => ({
@@ -32,14 +32,16 @@ const unnamed: ConnectedApp = {
 };
 
 function renderPanel() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <ConnectedAppsPanel />
+    <QueryClientProvider client={client}>
+      <ChatAppsCard />
     </QueryClientProvider>,
   );
+  return client;
 }
 
-describe("ConnectedAppsPanel", () => {
+describe("ChatAppsCard", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocked.listConnectedApps.mockResolvedValue({ status: "ok", data: { publicMcpUrl, apps: [chatgpt, unnamed] } });
@@ -51,24 +53,31 @@ describe("ConnectedAppsPanel", () => {
     renderPanel();
 
     expect(await screen.findByLabelText("Public MCP URL")).toHaveTextContent(publicMcpUrl);
-    fireEvent.click(screen.getByRole("button", { name: "Copy MCP URL" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy connector address" }));
 
     // Astryx buttons carry empty live regions of their own, so the notice is found by its text.
-    expect(await screen.findByText("Copied the MCP URL.")).toHaveAttribute("role", "status");
+    expect(await screen.findByText("Copied the connector address.")).toHaveAttribute("role", "status");
     expect(writeText).toHaveBeenCalledWith(publicMcpUrl);
   });
 
-  it("names TOODO_PUBLIC_URL when the server is not public and shows that no app is connected", async () => {
+  it("shows no card when the server is not public and no app is connected", async () => {
     mocked.listConnectedApps.mockResolvedValue({ status: "ok", data: { publicMcpUrl: null, apps: [] } });
+    const client = renderPanel();
+
+    await waitFor(() => expect(client.getQueryState(["connected-apps"])?.status).toBe("success"));
+    expect(screen.queryByRole("region", { name: "Chat apps" })).toBeNull();
+    expect(screen.queryByText("TOODO_PUBLIC_URL")).toBeNull();
+  });
+
+  it("keeps apps from an earlier public setup revocable and names TOODO_PUBLIC_URL", async () => {
+    mocked.listConnectedApps.mockResolvedValue({ status: "ok", data: { publicMcpUrl: null, apps: [chatgpt] } });
     renderPanel();
 
-    expect(await screen.findByText("No apps connected yet.")).toBeInTheDocument();
-    const panel = screen.getByRole("region", { name: "Connected apps" });
+    const panel = await screen.findByRole("region", { name: "Chat apps" });
     expect(panel).toHaveTextContent("TOODO_PUBLIC_URL");
-    expect(panel).toHaveTextContent("docs/server.md");
+    expect(within(panel).getByRole("button", { name: "Revoke ChatGPT" })).toBeInTheDocument();
     expect(screen.queryByLabelText("Public MCP URL")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy MCP URL" })).toBeNull();
-    expect(screen.queryByRole("list", { name: "Apps with access" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy connector address" })).toBeNull();
   });
 
   it("lists connected apps with their access and last use", async () => {
@@ -110,7 +119,7 @@ describe("ConnectedAppsPanel", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Revoke" }));
 
     const app = screen.getByRole("listitem", { name: "App ChatGPT" });
-    expect(await within(app).findByRole("alert")).toHaveTextContent("connected app 1 is gone");
+    expect(await within(app).findByRole("alert")).toHaveTextContent("What this refers to no longer exists");
     fireEvent.click(within(app).getByRole("button", { name: "Keep" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });

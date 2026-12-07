@@ -1,7 +1,8 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 import { DropdownMenu, DropdownMenuItem } from "@astryxdesign/core/DropdownMenu";
 import { Ellipsis } from "lucide-react";
-import { IconButton } from "@/components/button";
+import { IconButton, type IconButtonProps } from "@/components/button";
+import { useMessages } from "@/lib/i18n";
 import { reachability, subscribeReachability } from "@/web/connection";
 
 /** An action offered as a button, or as an item of a "More" menu. */
@@ -22,15 +23,35 @@ export type Action = {
   changesData?: boolean;
 };
 
-/** A "More" (`...`) button opening a menu of secondary actions, in the order given. */
-export function MoreMenu({ label, actions }: { label: string; actions: Action[] }) {
+/**
+ * A "More" (`...`) button opening a menu of secondary actions, in the order given; `variant` and `className` style the button.
+ * `open` and `onOpenChange` control the menu, for a caller that also opens it from elsewhere, such as a long-press.
+ */
+export function MoreMenu({
+  label,
+  actions,
+  variant,
+  className,
+  open,
+  onOpenChange,
+}: {
+  label: string;
+  actions: Action[];
+  variant?: IconButtonProps["variant"];
+  className?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const m = useMessages();
   const state = useSyncExternalStore(subscribeReachability, reachability);
   const serverDown = state === "unreachable" || state === "retrying";
   return (
     <DropdownMenu
       alignment="end"
+      isMenuOpen={open}
+      onOpenChange={onOpenChange}
       renderTrigger={(trigger) => (
-        <IconButton {...trigger} label={label} tooltip="More actions" size="sm" icon={<Ellipsis />} />
+        <IconButton {...trigger} label={label} tooltip={m.app.moreActions} size="sm" variant={variant} className={className} icon={<Ellipsis />} />
       )}
     >
       {actions.map((action) => (

@@ -19,6 +19,76 @@
     }
 }
 
+/*
+ * From `md` up the chat popup (`chat-panel.tsx`) and a task's details sheet (`details-sheet.tsx`)
+ * float over the window's right side like sticky notes: each keeps its own size and place, and
+ * where they overlap the one used last lies on top. The chat does, unless the details took a
+ * pointer press or the focus since (`data-front-panel="details"` on the root, set by
+ * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
+ *
+ * From `lg` up, while a lane works on the task shown, its view (`TaskWithLane` in `lane-view.tsx`,
+ * `data-lane-panel="view"`) fills the window from the sidebar's edge (`--sidebar-width`) to the
+ * details, top to bottom, covering the list or timeline. The details then float no more
+ * (`lane-view-open`): they dock against the window's right edge at full height, keeping their
+ * width and the left edge that resizes it. The view layers as part of the details: a press or the
+ * focus in it brings the details to the front, so the two lie above or below the chat together.
+ * A lane alone, without a task, fills the window right of the sidebar by itself (`full` in
+ * `details-sheet.tsx`).
+ */
+:root {
+    --sidebar-width: 16rem;
+}
+@custom-variant chat-open (&:where(body:has([data-chat][data-state="open"]) *));
+@custom-variant details-open (&:where(body:has([data-details-sheet]) *));
+@custom-variant details-front (&:where([data-front-panel="details"] *));
+@custom-variant lane-view-open (&:where(body:has([data-lane-panel="view"]) *));
+
+/*
+ * A navigation machine row (`group/machine` in `machine-tree.tsx`) at rest: from `md` up with a
+ * pointer that hovers, while the row is neither hovered nor holds focus nor an open menu (its
+ * trigger, `aria-haspopup="menu"`, is expanded; the row's collapse toggle is expanded most of
+ * the time and says nothing about a menu). Its buttons then take no room, and showing them moves
+ * nothing else in the row.
+ */
+/*
+ * A window too short to spare room for fixed rows, such as a phone held sideways. The sidebar
+ * (`App.tsx`) keeps its title and account row in place and scrolls only the list between them,
+ * except here, where it scrolls as a whole so the list is not squeezed out of view.
+ */
+@custom-variant short (@media (height <= 500px));
+
+@custom-variant machine-idle {
+    @media (width >= 48rem) and (hover: hover) {
+        :where(.group\/machine:not(:hover, :focus-within, :has([aria-haspopup="menu"][aria-expanded="true"]))) & {
+            @slot;
+        }
+    }
+}
+
+/*
+ * On desktop widths the owner sizes both by dragging their left edges and the chat's top edge or
+ * top-left corner (`src/lib/panel-sizes.ts`), keeping their places: the chat at the bottom right,
+ * the details along the right edge. The sidebar is sized the same way by its right edge, between
+ * 12rem and 28rem. A saved size (`--*-saved`) is clamped to the window so both
+ * stay on screen and at least `--list-room` of the window, the sidebar and some of the list, stays
+ * in view; `--chat-width` and the others are left unset while nothing is saved, so the panels keep
+ * their default sizes. Overlapping, neither gives way, so opening a task from the chat resizes
+ * neither.
+ */
+@media (width >= 64rem) {
+    :root {
+        --sidebar-width: clamp(12rem, var(--sidebar-width-saved, 16rem), 28rem);
+        --list-room: calc(var(--sidebar-width) + 12rem);
+        --chat-width: clamp(24rem, var(--chat-width-saved), calc(100vw - 2rem - var(--list-room)));
+        --chat-height: clamp(20rem, var(--chat-height-saved), calc(100dvh - 7rem));
+        --details-alone-width: clamp(
+            20rem,
+            var(--details-width-saved),
+            calc(100vw - 2rem - var(--list-room))
+        );
+    }
+}
+
 @theme inline {
     --font-heading: var(--font-sans);
     --font-sans: var(--font-family-body);
@@ -39,6 +109,7 @@
     --color-input: var(--input);
     --color-border: var(--border);
     --color-destructive: var(--destructive);
+    --color-warning: var(--warning);
     --color-accent-foreground: var(--accent-foreground);
     --color-accent: var(--accent);
     --color-muted-foreground: var(--muted-foreground);
@@ -60,6 +131,54 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+    /* The chat's typing dots: each rises and brightens in turn. */
+    --animate-typing-dot: typing-dot 1.2s ease-in-out infinite;
+
+    @keyframes typing-dot {
+        0%, 60%, 100% {
+            transform: translateY(0);
+            opacity: 0.4;
+        }
+        30% {
+            transform: translateY(-3px);
+            opacity: 1;
+        }
+    }
+    /*
+     * The chat window pops out of its floating button with a slight spring and shrinks back into
+     * it when it closes; the button's chat mark turns into a close mark while the chat is open.
+     * Used only under `motion-safe`, so reduced-motion users get none of it.
+     */
+    --animate-chat-in: chat-in var(--duration-medium) var(--ease-standard);
+    --animate-chat-out: chat-out var(--duration-exit) var(--ease-exit) forwards;
+    --animate-chat-icon-turn: chat-icon-turn var(--duration-medium) var(--ease-entrance);
+
+    @keyframes chat-in {
+        from {
+            opacity: 0;
+            scale: 0.2;
+        }
+        55% {
+            opacity: 1;
+            scale: 1.05;
+        }
+        80% {
+            scale: 0.99;
+        }
+    }
+    @keyframes chat-out {
+        to {
+            opacity: 0;
+            scale: 0.2;
+        }
+    }
+    @keyframes chat-icon-turn {
+        from {
+            opacity: 0;
+            rotate: -90deg;
+            scale: 0.4;
+        }
+    }
 }
 
 /*
@@ -79,11 +198,17 @@
     --primary-foreground: var(--color-on-accent);
     --secondary: var(--color-neutral);
     --secondary-foreground: var(--color-text-primary);
-    --muted: var(--color-background-muted);
+    /*
+     * Muted boxes (code, logs, chips, banners) are a tint over whatever they sit on. The Astryx
+     * muted background is the same tint in the light theme, but in the dark theme it is the page
+     * color itself, so those boxes vanished on the page background.
+     */
+    --muted: var(--color-overlay-hover);
     --muted-foreground: var(--color-text-secondary);
     --accent: var(--color-overlay-hover);
     --accent-foreground: var(--color-text-primary);
     --destructive: var(--color-text-error);
+    --warning: var(--color-text-warning);
     --border: var(--color-border);
     /* Field edges: at least 3:1 against the background and cards. */
     --input: var(--color-border-emphasized);
@@ -102,7 +227,7 @@
     --sidebar-accent-foreground: var(--color-text-primary);
     --sidebar-border: var(--color-border);
     --sidebar-ring: var(--focus-outline-color);
-    --dependency-line: var(--color-border-emphasized);
+    --dependency-line: var(--muted-foreground);
 }
 
 @layer base {
@@ -136,13 +261,36 @@
 }
 
 /*
- * On a phone, the small print of the main pane (meta lines, chips, notes) is read at 14px.
- * Timeline bars and axis labels keep their size, since their layout is measured in pixels.
+ * On a phone, small print (meta lines, chips, notes) is read at 14px: in the main pane, in the
+ * navigation drawer (the only `<aside>` a phone shows outside main; the others sit inside it or show
+ * only from `lg` up) and in the update banner, the one status region fixed over the page
+ * (`update-banner.tsx`, rendered outside main). The drawer's 11px print, a working lane's progress
+ * line and the working-lane count in `machine-tree.tsx`, is read at 12px: a step below the 14px lane
+ * names, and a size the count's pill still holds within its fixed 18px height. Timeline bars and axis
+ * labels keep their size, since their layout is measured in pixels.
  */
 @media screen and (width < 48rem) {
-  main .text-xs:not(.react-flow__renderer *) {
+  :is(main, aside, [role="status"].fixed) .text-xs:not(.react-flow__renderer *) {
     font-size: var(--text-sm);
     line-height: var(--text-sm--line-height);
+  }
+  aside .text-\[11px\] {
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+  }
+}
+
+/*
+ * On a phone, the time zone Selector's search panel (search row plus a list of about 420 zones) is
+ * taller than the room below its trigger, so Astryx shifts it upward over the trigger and hides the
+ * selected value. Capping the panel keeps it below the trigger; the list takes what the cap leaves and
+ * scrolls. Astryx renders the panel inline next to the trigger, inside `[data-settings]`, and gives
+ * it only hashed utility classes, so it is found by its structure: a popover's search field (a
+ * combobox input) and its listbox sharing one wrapper.
+ */
+@media screen and (width < 48rem) {
+  [data-settings] [popover] div:has(> [role="listbox"]):has(input[role="combobox"]) {
+    max-height: 240px;
   }
 }
 
@@ -150,6 +298,19 @@
 .break-words-keep {
   word-break: keep-all;
   overflow-wrap: anywhere;
+}
+
+/* Tooltips and Astryx's alert dialog (a <dialog role="alertdialog">) render in a portal, outside any `.break-words-keep`; their Hangul breaks between words too. */
+.astryx-tooltip,
+.astryx-tooltip *,
+dialog[role="alertdialog"] {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* The exit confirm mounts already open and Astryx calls showModal() in a passive effect after the first paint, so hide it until it is modal. */
+dialog.exit-confirm:not(:modal) {
+  visibility: hidden;
 }
 
 /*
@@ -181,6 +342,104 @@
 .react-flow .react-flow__handle.connectingfrom {
   opacity: 1;
 }
+
+/*
+ * Popup menu rows draw a Lucide icon passed as an element at its own 24px; Astryx sizes only the
+ * icons it renders itself. They take the 16px of those icons, with the row's 13px text
+ * (`menuRow` in `src/lib/astryx-theme.ts`).
+ */
+.astryx-dropdown-menu-item svg.lucide,
+.astryx-selector-option-row svg.lucide {
+  width: 1rem;
+  height: 1rem;
+}
+
+/*
+ * The chat composer's `#` menu is as wide as the input box it opens above: its layer is anchored
+ * to a span covering the box (`useTriggerMenuAboveComposer` in `composer.tsx`). On a phone the
+ * box sits 0.5rem from the screen's edges, inside a layer's usual spacing-4 gutter, so this layer's
+ * gutter is 0.5rem instead.
+ *
+ * Astryx gives the menu's card no padding and scrolls the list's own padding away with its rows,
+ * so a row scrolled partly out of view was cut on the card's outer edge, right against the
+ * conversation behind it. The card pads the list by spacing-1 above and below, so the row is cut
+ * inside the card instead; the list keeps its own height and scroll range.
+ */
+[popover]:has(> .astryx-popover > .astryx-trigger-menu) {
+  --astryx-layer-inset-inline-start: calc(0.5rem - var(--spacing-4));
+  --astryx-layer-inset-inline-end: calc(0.5rem - var(--spacing-4));
+  width: anchor-size(width);
+}
+.astryx-popover:has(> .astryx-trigger-menu) {
+  padding-block: var(--spacing-1);
+}
+
+/*
+ * Under a finger, selectors, date fields, text fields and number fields take taps out toward 44px
+ * as Astryx's buttons do, without changing their 20-32px box, its look, or anything under a mouse.
+ * `useFieldHitAreas` (`src/lib/field-hit-areas.ts`) writes on each field how far its target may
+ * grow on each side before it would take a tap nearer a neighbour (`--astryx-hit-inset-*`, from
+ * the field's border box), and these invisible layers span that far past its border.
+ *
+ * A selector's layer belongs to its trigger and covers the whole field, so a tap anywhere on it
+ * opens the list. A text, number or date field keeps its input's taps, so a tap there still places
+ * the caret, and gets strips above and below its box instead: a text or number field's are its
+ * own, and a tap on one focuses the input, as a tap on the field's padding does; a date field's
+ * belong to its calendar button, laid out on the field's box, so a tap on one opens the calendar.
+ * A disabled text or number field draws no strips: a tap on its padding does nothing, so a strip
+ * would only take taps from whatever lies under it. Astryx disables the field's input with
+ * `aria-disabled` rather than the native attribute, so the input keeps its place in the tab order,
+ * and the strips test for that.
+ */
+@media (pointer: coarse) {
+  /* A field the watch leaves at zero gets no write, so it must not grow by a watched ancestor's insets. */
+  .astryx-selector,
+  .astryx-date-input,
+  .astryx-text-input,
+  .astryx-number-input,
+  [data-settings] .astryx-checkbox-input > div > [data-astryx-press-box] {
+    --astryx-hit-inset-top: 0px;
+    --astryx-hit-inset-right: 0px;
+    --astryx-hit-inset-bottom: 0px;
+    --astryx-hit-inset-left: 0px;
+  }
+  .astryx-selector > button[aria-expanded]:not(:disabled, [aria-disabled="true"])::after,
+  .astryx-date-input > button:first-of-type:not([aria-disabled="true"])::before,
+  .astryx-date-input > button:first-of-type:not([aria-disabled="true"])::after,
+  .astryx-text-input:not(:has(input[aria-disabled="true"]))::before,
+  .astryx-text-input:not(:has(input[aria-disabled="true"]))::after,
+  .astryx-number-input:not(:has(input[aria-disabled="true"]))::before,
+  .astryx-number-input:not(:has(input[aria-disabled="true"]))::after {
+    content: "";
+    position: absolute;
+    left: calc(-1 * (var(--astryx-hit-inset-left, 0px) + var(--border-width, 1px)));
+    right: calc(-1 * (var(--astryx-hit-inset-right, 0px) + var(--border-width, 1px)));
+  }
+  .astryx-selector > button[aria-expanded]::after {
+    top: calc(-1 * (var(--astryx-hit-inset-top, 0px) + var(--border-width, 1px)));
+    bottom: calc(-1 * (var(--astryx-hit-inset-bottom, 0px) + var(--border-width, 1px)));
+  }
+  .astryx-date-input > button:first-of-type::before,
+  .astryx-text-input::before,
+  .astryx-number-input::before {
+    bottom: 100%;
+    height: calc(var(--astryx-hit-inset-top, 0px) + var(--border-width, 1px));
+  }
+  .astryx-date-input > button:first-of-type::after,
+  .astryx-text-input::after,
+  .astryx-number-input::after {
+    top: 100%;
+    height: calc(var(--astryx-hit-inset-bottom, 0px) + var(--border-width, 1px));
+  }
+  /* Astryx's band covers the outside of the row; grow the invisible input around the box too. */
+  [data-settings] .astryx-checkbox-input > div > [data-astryx-press-box] > input[type="checkbox"]:not(:disabled, [aria-disabled="true"], [readonly]) {
+    width: calc(100% + var(--astryx-hit-inset-left) + var(--astryx-hit-inset-right));
+    height: calc(100% + var(--astryx-hit-inset-top) + var(--astryx-hit-inset-bottom));
+    translate: calc((var(--astryx-hit-inset-right) - var(--astryx-hit-inset-left)) / 2)
+      calc((var(--astryx-hit-inset-bottom) - var(--astryx-hit-inset-top)) / 2);
+  }
+}
+
 /*
  * Printing (or saving as PDF) shows the page content alone: elements marked `print:hidden`,
  * such as the sidebar and the controls, are left out, and sections are not split across pages.

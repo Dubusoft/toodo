@@ -1,13 +1,11 @@
 name: Release
 
-# Releases run from main so the Rust build cache saved by one release is visible to the
-# next one (caches saved under a tag ref are invisible to every other tag). A push to main
-# releases the version in package.json unless that version is already published; run the
-# workflow by hand on main to retry a failed release.
-#
-# A release vX.Y.Z carries the Linux toodo-server and toodo CLI with the web app (a tarball + its
-# sha256). It is skipped when both assets are already there, so a re-run completes a
-# half-done release.
+# A push to main releases the version in package.json: it starts the npm workflow on main
+# for the latest channel, which builds every platform, uploads the assets to the release
+# v<version> (a draft until every asset is there), publishes it, publishes @dubusoft/toodo
+# under the npm dist-tag latest, and uploads the desktop apps (macOS, Linux, and Windows).
+# It is skipped when the release is published with every asset and npm has the version, so a
+# re-run completes a half-done release. Release notes come from docs/releases/v<version>.md when it exists.
 on:
   push:
     branches:
@@ -15,18 +13,20 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  PLATFORMS: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl darwin-x86_64 darwin-aarch64 windows-x86_64
+
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.check.outputs.tag }}
-      server-done: ${{ steps.check.outputs.server-done }}
+      done: ${{ steps.check.outputs.done }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,80 +38,61 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          # npm.yml always uploads the Linux desktop packages and the Windows installer with
+          # their checksums. With the updater key pair set (and every Apple signing secret for
+          # macOS), it also uploads latest.json last, so the release is done only once it is
+          # there.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
         run: |
           version=$(jq -r .version package.json)
           tag="v$version"
-          echo "tag=$tag" >>"$GITHUB_OUTPUT"
-          assets=$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)
-          has() { grep -qxF "$1" <<<"$assets"; }
-          server="toodo-server-$tag-linux-x86_64.tar.gz"
-          if has "$server" && has "$server.sha256"; then
-            echo "server-done=true" >>"$GITHUB_OUTPUT"
-          else
-            echo "server-done=false" >>"$GITHUB_OUTPUT"
+          release=$(gh release view "$tag" --json assets,isDraft 2>/dev/null || echo '{}')
+          assets=$(jq -r '.assets[]?.name' <<<"$release")
+          draft=$(jq -r '.isDraft // true' <<<"$release")
+          done=true
+          [ "$draft" = false ] || done=false
+          for platform in $PLATFORMS; do
+            ext=tar.gz
+            [ "$platform" = windows-x86_64 ] && ext=zip
+            grep -qxF "toodo-$tag-$platform.$ext.sha256" <<<"$assets" || done=false
+          done
+          grep -qxF install.sh <<<"$assets" || done=false
+          for arch in x86_64 aarch64; do
+            for ext in AppImage deb rpm; do
+              grep -qxF "toodo-desktop-$tag-linux-$arch.$ext.sha256" <<<"$assets" || done=false
+            done
+          done
+          grep -qxF "toodo-desktop-$tag-windows-x86_64-setup.exe.sha256" <<<"$assets" || done=false
+          updater=true
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBKEY; do
+            [ -n "${!name}" ] || updater=false
+          done
+          desktop=true
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBKEY; do
+            [ -n "${!name}" ] || desktop=false
+          done
+          if [ "$desktop" = true ] || [ "$updater" = true ]; then
+            grep -qxF latest.json <<<"$assets" || done=false
           fi
-          echo "$tag assets: ${assets:-none}"
+          [ "$(npm view "@dubusoft/toodo@$version" version 2>/dev/null)" = "$version" ] || done=false
+          echo "done=$done" >>"$GITHUB_OUTPUT"
+          echo "$tag (draft: $draft, complete: $done) assets: ${assets:-none}"
 
-  server:
-    needs: version
-    if: needs.version.outputs.server-done == 'false'
-    # The oldest supported runner, so the binary links against an old glibc and runs on
-    # current Debian and Ubuntu LTS releases too.
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: lts/*
-          cache: npm
-
-      - run: npm ci
-
-      - name: Build the web app
-        run: npm run build
-
-      - name: Build toodo-server and toodo
-        working-directory: src-tauri
-        run: >-
-          cargo build --release --locked --bin toodo-server --bin toodo
-          --target x86_64-unknown-linux-gnu
-
-      - name: Package toodo-server
-        id: package
-        run: |
-          tarball=$(scripts/package-server.sh \
-            src-tauri/target/x86_64-unknown-linux-gnu/release/toodo-server dist-web dist-server)
-          expected="dist-server/toodo-server-${{ needs.version.outputs.tag }}-linux-x86_64.tar.gz"
-          [ "$tarball" = "$expected" ] || { echo "::error::built $tarball, expected $expected"; exit 1; }
-          echo "tarball=$tarball" >>"$GITHUB_OUTPUT"
-
-      - name: Upload toodo-server to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.version.outputs.tag }}
-          TARBALL: ${{ steps.package.outputs.tarball }}
-        run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "Toodo $TAG" --target "$GITHUB_SHA" --notes ""
-          fi
-          # The checksum goes last: a release with both assets is complete.
-          gh release upload "$TAG" "$TARBALL" --clobber
-          gh release upload "$TAG" "$TARBALL.sha256" --clobber
-
-  # Starts the npm workflow on main for the latest channel once the release assets exist
-  # (built now or already there). It is dispatched, not called with "uses:", because npm
-  # trusted publishing checks the workflow file that starts the run, which must be npm.yml.
+  # Dispatched, not called with "uses:", because npm trusted publishing checks the workflow
+  # file that starts the run, which must be npm.yml.
   npm:
-    needs: [version, server]
-    if: always() && needs.version.result == 'success' && needs.server.result != 'failure' && needs.server.result != 'cancelled'
+    needs: version
+    if: needs.version.outputs.done == 'false'
     runs-on: ubuntu-latest
     permissions:
       actions: write

@@ -1,30 +1,62 @@
 name: npm
 
-# Builds and publishes the npm packages @dubusoft/toodo (the launcher) and the platform
-# packages @dubusoft/toodo-<target> (the toodo and toodo-server binaries and the web app)
-# for the targets linux-x64, linux-arm64 (glibc), linux-x64-musl, linux-arm64-musl,
-# darwin-x64, and darwin-arm64.
+# Builds the `toodo` binary of every platform with Bun (scripts/build-binary.sh), uploads
+# each as the release asset toodo-v<version>-<platform>.tar.gz (.zip for windows-x86_64) with
+# its .sha256 (scripts/package-release.sh) and scripts/install.sh as install.sh, then publishes
+# @dubusoft/toodo, the npm launcher that fetches the asset of its platform and checks it
+# against the SHA-256 it was published with (scripts/package-npm.mjs).
 #
 # Two channels:
-# - dev: every push to dev publishes a prerelease "<next patch>-dev.<run number>" under the
+# - dev: every push to dev publishes a prerelease "<next patch>-dev.<run number>": the
+#   GitHub prerelease v<version> (a draft until every asset is uploaded) and then the npm
 #   dist-tag "dev" (npm install -g @dubusoft/toodo@dev).
-# - latest: a run of this workflow on main with dist-tag latest publishes the package.json
-#   version under the dist-tag "latest". The Release workflow starts that run after a push
-#   to main (it can also be started by hand). A version that is already on the registry is
-#   skipped, so re-running finishes a half-done publish.
+#   The dev prereleases before the newest 10 are deleted; the v1.x ones stay, since 1.x
+#   installs migrate their database through the last of them.
+# - latest: a run of this workflow on main with dist-tag latest (the Release workflow starts
+#   it after a push to main) uploads the assets to the draft release v<version> the run
+#   creates, publishes the release once every asset is there, and publishes the package.json
+#   version under the npm dist-tag "latest". Assets and versions already published are
+#   skipped, so a re-run finishes a half-done release.
 #
-# Trusted publishing checks the workflow file that starts the run. Release therefore
-# dispatches this workflow instead of calling it with "uses:": a called workflow runs under
-# the caller's identity (release.yml), which the npm trusted publisher does not match.
+# Trusted publishing checks the workflow file that starts the run, so Release dispatches
+# this workflow instead of calling it. Publishing authenticates with the NPM_TOKEN secret
+# when it is set, otherwise with npm trusted publishing (OIDC) when it is configured on
+# npmjs.com for @dubusoft/toodo (repository Dubusoft/toodo, workflow npm.yml). With neither,
+# the release assets are still uploaded and the npm publish is skipped with a notice.
 #
-# Publishing authenticates with the NPM_TOKEN secret when it is set, otherwise with npm
-# trusted publishing (OIDC) when it is configured on npmjs.com for @dubusoft/toodo,
-# @dubusoft/toodo-linux-x64, and @dubusoft/toodo-linux-arm64 (repository Dubusoft/toodo,
-# workflow npm.yml). When neither is available the workflow only prints a notice and
-# succeeds. Under trusted publishing, a platform package of another target is published
-# only once trusted publishing is configured for it too (npm can configure it only for a
-# package that exists, so its first version is published by hand); until then it is left
-# out of the release, and @dubusoft/toodo does not list it.
+# With those secrets (listed below), the build job signs the darwin binaries with the Developer ID,
+# a secure timestamp, and the hardened runtime (scripts/macos-entitlements.plist) before it
+# packages them, since notarizing the desktop app checks the binaries in the archives it bundles.
+#
+# Once the server assets are on the release, the desktop job builds the Tauri app (desktop/)
+# for darwin-aarch64 and darwin-x86_64, which bundles those assets. When the secrets
+# APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_API_ISSUER,
+# APPLE_API_KEY, APPLE_API_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY, and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY are all set, it has
+# Tauri sign, notarize, and staple the .app, then signs, notarizes, and staples the DMG for the
+# release. Otherwise it builds the app and DMG unsigned, with no updater artifact, and uploads
+# the DMG with its .sha256 only as the CI artifact macos-unsigned-<platform>, which never
+# reaches the release or latest.json, with a notice naming the missing values. On every run,
+# desktop-linux builds the app for linux-x86_64 and linux-aarch64 as an AppImage, deb, and rpm;
+# the AppImage is signed for the updater only when TAURI_SIGNING_PRIVATE_KEY,
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD, and TAURI_UPDATER_PUBKEY are set, and is built unsigned
+# otherwise. Also on every run, once the server assets are on the release, desktop-windows
+# builds the NSIS installer for windows-x86_64 (which bundles the Windows server archive),
+# signed for the updater under the same condition as the AppImage, and smoke-tests a silent
+# per-user install and uninstall. desktop-release uploads
+# toodo-desktop-v<version>-<platform>.dmg, .app.tar.gz, and .app.tar.gz.sig (macOS),
+# toodo-desktop-v<version>-linux-<arch>.AppImage, .deb, and .rpm, each with its .sha256, and
+# the .AppImage.sig when signed (Linux), and toodo-desktop-v<version>-windows-x86_64-setup.exe
+# with its .sha256 and the -setup.exe.sig when signed (Windows), to the release, then
+# latest.json for the updater (scripts/desktop-latest-json.mjs) with the signed macOS, Linux,
+# and Windows entries. npm publishing never waits on them.
+#
+# Each channel's desktop builds read their own updater feed (plan's updater-endpoint output,
+# set as plugins.updater.endpoints): latest reads releases/latest/download/latest.json, the
+# newest stable release. GitHub's latest skips prereleases, so dev reads the latest.json on
+# the prerelease updater-dev instead: desktop-release creates it when missing and copies each
+# dev run's latest.json there, unless the feed already holds a newer version. Its URLs still
+# point at the files on v<version>.
 on:
   push:
     branches:
@@ -32,6 +64,7 @@ on:
     paths-ignore:
       - "docs/**"
       - "**.md"
+      - "site/**"
   workflow_dispatch:
     inputs:
       dist-tag:
@@ -41,17 +74,14 @@ on:
           - dev
           - latest
         default: dev
-  workflow_call:
-    inputs:
-      dist-tag:
-        description: Channel to publish to, dev or latest
-        type: string
-        default: latest
 
 permissions:
   contents: read
   id-token: write
 
+# A run holds this group until every job ends, so each job has a timeout-minutes: a stuck job
+# then frees the group (and the dev publishes queued behind it) once its timeout runs out
+# instead of holding it until someone cancels the run.
 concurrency:
   group: npm-${{ github.ref }}
   cancel-in-progress: false
@@ -59,19 +89,21 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.plan.outputs.version }}
       dist-tag: ${{ steps.plan.outputs.dist-tag }}
       mode: ${{ steps.plan.outputs.mode }}
-      targets: ${{ steps.plan.outputs.targets }}
+      desktop: ${{ steps.desktop.outputs.desktop }}
+      macos-missing: ${{ steps.desktop.outputs.macos-missing }}
+      updater: ${{ steps.desktop.outputs.updater }}
+      updater-endpoint: ${{ steps.plan.outputs.updater-endpoint }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Compute the version, dist-tag, and publish mode
         id: plan
         env:
-          # A push to dev and a manual run on dev publish the dev channel; a run on main
-          # started by the Release workflow (or by hand) passes "latest".
           INPUT_TAG: ${{ inputs.dist-tag }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -79,7 +111,7 @@ jobs:
           tag="${INPUT_TAG:-dev}"
           case "$tag" in
             dev|latest) ;;
-            *) echo "::error::dist-tag must be dev or latest, got '$tag'; rerun with dist-tag dev or latest"; exit 1 ;;
+            *) echo "::error::dist-tag must be dev or latest, got '$tag'"; exit 1 ;;
           esac
           if [ "$tag" = latest ] && [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "::error::the latest channel publishes from main; rerun this workflow on main with dist-tag latest"
@@ -88,136 +120,257 @@ jobs:
           base=$(jq -r .version package.json)
           if [ "$tag" = latest ]; then
             version="$base"
+            endpoint=https://github.com/Dubusoft/toodo/releases/latest/download/latest.json
           else
             IFS=. read -r major minor patch <<<"${base%%[-+]*}"
             version="$major.$minor.$((patch + 1))-dev.${GITHUB_RUN_NUMBER}"
+            # GitHub's latest release skips prereleases, so dev apps read the updater-dev feed.
+            endpoint=https://github.com/Dubusoft/toodo/releases/download/updater-dev/latest.json
           fi
-          echo "version=$version" >>"$GITHUB_OUTPUT"
-          echo "dist-tag=$tag" >>"$GITHUB_OUTPUT"
-
-          if [ "$tag" = latest ] && [ -n "$(npm view "@dubusoft/toodo@$version" version 2>/dev/null)" ]; then
-            echo "::notice::@dubusoft/toodo@$version is already on the registry; nothing to publish."
-            echo "mode=skip" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Platform packages the release always carries, and the ones it carries once they
-          # can be published.
-          required="linux-x64 linux-arm64"
-          optional="linux-x64-musl linux-arm64-musl darwin-x64 darwin-arm64"
-          targets="$required"
           mode=skip
           if [ -n "$NPM_TOKEN" ]; then
             mode=token
-            targets="$required $optional"
-          else
-            # Trusted publishing must work for every package, or a publish would stop halfway.
-            id_token=
-            if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
-              id_token=$(curl -fsS "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" \
-                -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r .value || true)
-            fi
+          elif [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            id_token=$(curl -fsS "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" \
+              -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -r .value || true)
             if [ -n "$id_token" ] && [ "$id_token" != null ]; then
-              mode=oidc
-              publishable() {
-                code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
-                  "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/${1//\//%2F}" \
-                  -H "Authorization: Bearer $id_token" || true)
-                case "$code" in
-                  2??) return 0 ;;
-                  *) echo "trusted publishing check for $1 returned HTTP ${code:-none}"; return 1 ;;
-                esac
-              }
-              for name in @dubusoft/toodo @dubusoft/toodo-linux-x64 @dubusoft/toodo-linux-arm64; do
-                publishable "$name" || mode=skip
-              done
-              for target in $optional; do
-                if publishable "@dubusoft/toodo-$target"; then
-                  targets="$targets $target"
-                else
-                  echo "::notice::@dubusoft/toodo-$target is left out: publish its first version by hand, then configure trusted publishing for it on npmjs.com (repository Dubusoft/toodo, workflow npm.yml), and the next run includes it."
-                fi
-              done
+              code=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
+                "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@dubusoft%2Ftoodo" \
+                -H "Authorization: Bearer $id_token" || true)
+              case "$code" in
+                2??) mode=oidc ;;
+                *) echo "trusted publishing check for @dubusoft/toodo returned HTTP ${code:-none}" ;;
+              esac
             fi
           fi
-          echo "mode=$mode" >>"$GITHUB_OUTPUT"
-          echo "targets=$targets" >>"$GITHUB_OUTPUT"
           if [ "$mode" = skip ]; then
-            echo "::notice::Publishing is skipped: set the NPM_TOKEN secret, or configure trusted publishing on npmjs.com for @dubusoft/toodo, @dubusoft/toodo-linux-x64, and @dubusoft/toodo-linux-arm64 (repository Dubusoft/toodo, workflow npm.yml), then rerun this workflow."
+            echo "::notice::Publishing to npm is skipped: set the NPM_TOKEN secret, or configure trusted publishing on npmjs.com for @dubusoft/toodo (repository Dubusoft/toodo, workflow npm.yml). The release assets are uploaded all the same."
           fi
-          echo "version=$version dist-tag=$tag mode=$mode targets=$targets"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "dist-tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "mode=$mode" >>"$GITHUB_OUTPUT"
+          echo "updater-endpoint=$endpoint" >>"$GITHUB_OUTPUT"
+          echo "version=$version dist-tag=$tag mode=$mode updater-endpoint=$endpoint"
+
+      - name: Check the desktop signing secrets
+        id: desktop
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          missing=
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+            APPLE_API_ISSUER APPLE_API_KEY APPLE_API_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            [ -n "${!name}" ] || missing="$missing secret $name,"
+          done
+          [ -n "$TAURI_UPDATER_PUBKEY" ] || missing="$missing variable TAURI_UPDATER_PUBKEY,"
+          if [ -n "$missing" ]; then
+            echo "::notice::The macOS desktop app is built unsigned, as a CI artifact only that never reaches the release; missing:${missing%,}."
+            echo "desktop=false" >>"$GITHUB_OUTPUT"
+            echo "macos-missing=${missing# }" >>"$GITHUB_OUTPUT"
+          else
+            echo "desktop=true" >>"$GITHUB_OUTPUT"
+          fi
+          # The Linux and Windows packages are built either way; only their updater signature and
+          # latest.json entries need the updater key pair.
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" ] &&
+            [ -n "$TAURI_UPDATER_PUBKEY" ]; then
+            echo "updater=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::The Linux and Windows desktop packages are built unsigned and get no latest.json entry; set the secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD and the variable TAURI_UPDATER_PUBKEY to sign the AppImage and the Windows installer for the updater."
+            echo "updater=false" >>"$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: plan
-    if: needs.plan.outputs.mode != 'skip'
+    timeout-minutes: 30
     strategy:
       fail-fast: true
       matrix:
         include:
-          - target: linux-x64
-            # The oldest supported runners, so the binaries link against an old glibc and
-            # run on current Debian and Ubuntu LTS releases too.
-            runner: ubuntu-22.04
-            rust-target: x86_64-unknown-linux-gnu
-          - target: linux-arm64
-            runner: ubuntu-22.04-arm
-            rust-target: aarch64-unknown-linux-gnu
-          # Statically linked against musl, for Alpine and other musl distributions.
-          - target: linux-x64-musl
-            runner: ubuntu-22.04
-            rust-target: x86_64-unknown-linux-musl
-          - target: linux-arm64-musl
-            runner: ubuntu-22.04-arm
-            rust-target: aarch64-unknown-linux-musl
-          # Both macOS targets build on an Apple silicon runner; Xcode cross-compiles x64.
-          - target: darwin-x64
-            runner: macos-15
-            rust-target: x86_64-apple-darwin
-          - target: darwin-arm64
-            runner: macos-15
-            rust-target: aarch64-apple-darwin
+          # Bun cross-compiles the Linux and Windows binaries; the macOS ones are built on
+          # macOS, which signs them as Apple silicon requires.
+          # smoke is the platform whose binary runs on the runner (scripts/smoke-binary.sh).
+          - runner: ubuntu-latest
+            platforms: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl windows-x86_64
+            smoke: linux-x86_64
+          - runner: macos-15
+            platforms: darwin-x86_64 darwin-aarch64
+            smoke: darwin-aarch64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
         with:
-          targets: ${{ matrix.rust-target }}
+          bun-version: latest
 
-      - name: Install the musl C toolchain
-        if: endsWith(matrix.rust-target, '-musl')
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-
-      - uses: swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
         with:
-          workspaces: src-tauri -> target
-          key: npm-${{ matrix.target }}
+          node-version: lts/*
+          cache: npm
 
-      - name: Build toodo and toodo-server
-        working-directory: src-tauri
-        # The binaries report the version they are published as (build.rs).
+      - run: npm ci
+
+      - name: Install Dori's dependencies
+        working-directory: dori/skills/dori-mode/scripts
+        run: bun install --frozen-lockfile
+
+      - name: Build the web app
+        run: npm run build
+
+      # The desktop app bundles the macOS server archives, and notarization checks every
+      # binary inside them, so with the Apple secrets the macOS binaries are signed with the
+      # Developer ID, a secure timestamp, and the hardened runtime before they are packaged.
+      - name: Import the Developer ID certificate
+        if: runner.os == 'macOS' && needs.plan.outputs.desktop == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/binary-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 16)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" >/dev/null
+          # codesign also needs the keychain in the search list to build the certificate chain.
+          read -ra existing < <(security list-keychains -d user | tr -d '"' | xargs)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          echo "CODESIGN_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+
+      - name: Build and package the binaries
         env:
           TOODO_VERSION: ${{ needs.plan.outputs.version }}
-          RUST_TARGET: ${{ matrix.rust-target }}
+          PLATFORMS: ${{ matrix.platforms }}
+          SMOKE: ${{ matrix.smoke }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
         run: |
-          case "$RUST_TARGET" in
-            # C code of the dependencies (SQLite, ring) builds against musl too.
-            *-musl) export "CC_${RUST_TARGET//-/_}=musl-gcc" ;;
-          esac
-          cargo build --release --locked --target "$RUST_TARGET" --bin toodo --bin toodo-server
+          for platform in $PLATFORMS; do
+            scripts/build-binary.sh "$platform" "dist-bin/$platform"
+            binary=dist-bin/$platform/toodo
+            [ "$platform" = windows-x86_64 ] && binary=$binary.exe
+            # Signed before the smoke test, so it also checks the binary runs under the
+            # hardened runtime with the JIT entitlements Bun needs.
+            if [ -n "${CODESIGN_KEYCHAIN:-}" ] && [[ $platform == darwin-* ]]; then
+              codesign --force --timestamp --options runtime \
+                --entitlements scripts/macos-entitlements.plist \
+                --keychain "$CODESIGN_KEYCHAIN" --sign "$APPLE_SIGNING_IDENTITY" "$binary"
+              codesign --verify --strict --verbose=2 "$binary"
+            fi
+            # A module the host loads by URL but the bundle left out fails here, before any upload.
+            [ "$platform" = "$SMOKE" ] && scripts/smoke-binary.sh "$binary"
+            scripts/package-release.sh "$binary" dist-web dist-release "$platform"
+          done
+          ls -l dist-release
+
+      - name: Delete the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: |
+          keychain="$RUNNER_TEMP/binary-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: binaries-${{ matrix.target }}
-          path: |
-            src-tauri/target/${{ matrix.rust-target }}/release/toodo
-            src-tauri/target/${{ matrix.rust-target }}/release/toodo-server
+          name: assets-${{ matrix.runner }}
+          path: dist-release
           if-no-files-found: error
 
-  publish:
+  release:
     needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: assets-*
+          path: dist-release
+          merge-multiple: true
+
+      - name: Upload the assets to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+          PLATFORMS: linux-x86_64 linux-aarch64 linux-x86_64-musl linux-aarch64-musl darwin-x86_64 darwin-aarch64 windows-x86_64
+        run: |
+          tag="v$VERSION"
+          # Every platform's asset and checksum must be here before any goes up.
+          for platform in $PLATFORMS; do
+            ext=tar.gz
+            [ "$platform" = windows-x86_64 ] && ext=zip
+            for file in "toodo-$tag-$platform.$ext" "toodo-$tag-$platform.$ext.sha256"; do
+              [ -f "dist-release/$file" ] || { echo "::error::the build left no $file"; exit 1; }
+            done
+          done
+          cp scripts/install.sh dist-release/install.sh
+          cp scripts/install.ps1 dist-release/install.ps1
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            if [ "$DIST_TAG" = latest ]; then
+              notes=docs/releases/$tag.md
+              [ -f "$notes" ] || notes=$(mktemp)
+              # A draft (both channels start as one) has no tag yet and is not listed as
+              # published, so nothing installs from it before every asset is there.
+              gh release create "$tag" --draft --title "Toodo $tag" --target "$GITHUB_SHA" --notes-file "$notes"
+            else
+              gh release create "$tag" --draft --prerelease --latest=false --target "$GITHUB_SHA" \
+                --title "Toodo $tag" --notes "Prerelease of the dev branch at $GITHUB_SHA."
+            fi
+          fi
+          assets=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          # Each archive goes before its checksum, and the install scripts last: an installer
+          # only takes an asset that has both.
+          for file in dist-release/*.tar.gz dist-release/*.zip dist-release/*.tar.gz.sha256 dist-release/*.zip.sha256 dist-release/install.sh dist-release/install.ps1; do
+            if grep -qxF "$(basename "$file")" <<<"$assets"; then
+              echo "$(basename "$file") is already on $tag; skipping"
+            else
+              gh release upload "$tag" "$file"
+            fi
+          done
+          if [ "$DIST_TAG" = latest ]; then
+            gh release edit "$tag" --draft=false --latest
+          else
+            gh release edit "$tag" --draft=false
+          fi
+
+      - name: Delete older dev prereleases
+        if: needs.plan.outputs.dist-tag == 'dev'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # The newest 10 stay, so an install can still go back a few versions; v1.x stays
+          # whole (see the top of this file).
+          gh release list --limit 1000 --json tagName,isPrerelease,createdAt --jq '
+            [.[] | select(.isPrerelease and (.tagName | test("^v[0-9]+[.][0-9]+[.][0-9]+-dev[.][0-9]+$")) and (.tagName | startswith("v1.") | not))]
+            | sort_by(.createdAt) | reverse | .[10:] | .[].tagName' |
+            while read -r tag; do
+              gh release delete "$tag" --cleanup-tag --yes
+            done
+
+  publish:
+    needs: [plan, build, release]
     if: needs.plan.outputs.mode != 'skip'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
@@ -228,10 +381,8 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-          cache: npm
 
-      # Trusted publishing needs npm 11.5.1 or newer; Node 24 ships a recent enough npm,
-      # this keeps it that way if the bundled npm is older.
+      # Trusted publishing needs npm 11.5.1 or newer.
       - name: Ensure npm supports trusted publishing
         run: |
           current=$(npm --version)
@@ -239,80 +390,616 @@ jobs:
             npm install -g npm@latest
           fi
 
-      - run: npm ci
-
-      - name: Build the web app
-        run: npm run build
-
       - uses: actions/download-artifact@v4
         with:
-          pattern: binaries-*
-          path: artifacts
+          pattern: assets-*
+          path: dist-release
+          merge-multiple: true
 
-      - name: Stage the packages
-        id: stage
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          TARGETS: ${{ needs.plan.outputs.targets }}
-        run: |
-          chmod +x artifacts/*/toodo artifacts/*/toodo-server
-          binaries=()
-          for target in $TARGETS; do
-            binaries+=(--binaries "$target=artifacts/binaries-$target")
-          done
-          node scripts/package-npm.mjs --version "$VERSION" --web dist-web --out dist-npm \
-            "${binaries[@]}" >dirs.txt
-          cat dirs.txt
-
-      - name: Publish the packages
+      - name: Stage and publish @dubusoft/toodo
         env:
           VERSION: ${{ needs.plan.outputs.version }}
           DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
           NODE_AUTH_TOKEN: ${{ needs.plan.outputs.mode == 'token' && secrets.NPM_TOKEN || '' }}
         run: |
-          # Platform packages come first, the main package last, so an install never
-          # resolves a main package whose platform package is missing.
-          #
-          # npm publish returns before the registry has processed a package, and a large
-          # platform package can become visible after the small main package published after
-          # it; an install in between skips the missing optional dependency without a word and
-          # leaves no binary. The metadata can list a version minutes before its tarball
-          # downloads, so the main package is published only once the registry serves the
-          # tarball of every platform package at this version (HTTP 200 on dist.tarball), and
-          # the run fails if one never does.
-          visible() {
-            [ "$(npm view "$1@$VERSION" version --prefer-online 2>/dev/null)" = "$VERSION" ]
-          }
-          served() {
-            local tarball code
-            tarball=$(npm view "$1@$VERSION" dist.tarball --prefer-online 2>/dev/null)
-            [ -n "$tarball" ] || return 1
-            code=$(curl -sS -o /dev/null -w '%{http_code}' "$tarball" || true)
-            echo "GET $tarball: HTTP ${code:-none}"
-            [ "$code" = 200 ]
-          }
-          wait_served() {
-            for _ in $(seq 80); do
-              served "$1" && return 0
-              sleep 15
+          dir=$(node scripts/package-npm.mjs --version "$VERSION" --assets dist-release --out dist-npm)
+          if [ "$(npm view "@dubusoft/toodo@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+            echo "@dubusoft/toodo@$VERSION is already published; skipping"
+            exit 0
+          fi
+          npm publish "$dir" --access public --provenance --tag "$DIST_TAG"
+
+  desktop:
+    # After release: the build bundles the server archives it downloads from the public
+    # release (desktop/scripts/server-archives.mjs), which release has published by then
+    # (a draft serves no downloads). With every Apple secret and the updater key pair
+    # (plan's desktop output) it signs and notarizes for the release; otherwise it builds the
+    # app unsigned and uploads the DMG as a macos-unsigned-* artifact, which desktop-release
+    # never downloads.
+    needs: [plan, release]
+    # Notarization waits on Apple's queue, which has kept a successful run going for nearly two
+    # hours; this job starts after publish, so it only delays the next run.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            platform: darwin-aarch64
+          - target: x86_64-apple-darwin
+            platform: darwin-x86_64
+    runs-on: macos-15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: ${{ matrix.target }}
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      - name: Write the App Store Connect API key
+        if: needs.plan.outputs.desktop == 'true'
+        env:
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s\n' "$APPLE_API_PRIVATE_KEY" >"$key"
+          chmod 600 "$key"
+          echo "APPLE_API_KEY_PATH=$key" >>"$GITHUB_ENV"
+
+      # Tauri imports APPLE_CERTIFICATE into a keychain of its own, signs, notarizes, and
+      # staples the .app (the DMG made next holds the stapled app), and signs the updater
+      # artifact with TAURI_SIGNING_PRIVATE_KEY.
+      - name: Build, sign, and notarize the app
+        if: needs.plan.outputs.desktop == 'true'
+        working-directory: desktop
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ needs.plan.outputs.updater-endpoint }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
+            --arg endpoint "$UPDATER_ENDPOINT" \
+            '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint]}}}')
+          npx tauri build --target "$TARGET" --bundles app --config "$config"
+
+      # Without the Apple secrets or the updater key pair: no APPLE_* variable, so Tauri
+      # neither signs with a Developer ID nor notarizes, and no updater artifact is made, so
+      # the build needs no key.
+      - name: Build the unsigned app
+        if: needs.plan.outputs.desktop != 'true'
+        working-directory: desktop
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          config=$(jq -nc --arg version "$VERSION" \
+            '{version: $version, bundle: {createUpdaterArtifacts: false}}')
+          npx tauri build --target "$TARGET" --bundles app --config "$config"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Tauri's bundle_dmg.sh skips the Finder layout on CI, so the DMG is made here with
+      # dmgbuild, which writes the window layout without Finder.
+      - name: Make the DMG
+        run: |
+          shopt -s nullglob
+          apps=("desktop/target/$TARGET/release/bundle/macos/"*.app)
+          [ "${#apps[@]}" = 1 ] || { echo "::error::expected one .app, found ${#apps[@]}"; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/python" -m pip install dmgbuild==2.0.0
+          mkdir -p "desktop/target/$TARGET/release/bundle/dmg"
+          "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s desktop/scripts/dmg-settings.py \
+            -D app="${apps[0]}" -D icon=desktop/icons/icon.icns \
+            Toodo "desktop/target/$TARGET/release/bundle/dmg/Toodo.dmg"
+
+      # Tauri deletes its keychain when the build ends, so the DMG is signed from a
+      # keychain made here, after the build: made earlier, the same identity would sit in
+      # two keychains while Tauri signs. codesign --keychain picks it without relying on
+      # the search list.
+      - name: Sign, notarize, and staple the DMG
+        if: needs.plan.outputs.desktop == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          shopt -s nullglob
+          dmgs=("desktop/target/$TARGET/release/bundle/dmg/"*.dmg)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
+          dmg=${dmgs[0]}
+          keychain="$RUNNER_TEMP/dmg-signing.keychain-db"
+          keychain_password=$(openssl rand -hex 16)
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode >"$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
+            -k "$keychain_password" "$keychain" >/dev/null
+          # codesign also needs the keychain in the search list to build the certificate chain.
+          read -ra existing < <(security list-keychains -d user | tr -d '"' | xargs)
+          security list-keychains -d user -s "$keychain" "${existing[@]}"
+          codesign --force --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$dmg"
+          xcrun notarytool submit "$dmg" --key "$APPLE_API_KEY_PATH" --key-id "$APPLE_API_KEY" \
+            --issuer "$APPLE_API_ISSUER" --wait
+          xcrun stapler staple "$dmg"
+
+      - name: Check the signatures and notarization
+        if: needs.plan.outputs.desktop == 'true'
+        run: |
+          bundle="desktop/target/$TARGET/release/bundle"
+          shopt -s nullglob
+          apps=("$bundle/macos/"*.app)
+          dmgs=("$bundle/dmg/"*.dmg)
+          [ "${#apps[@]}" = 1 ] || { echo "::error::expected one .app, found ${#apps[@]}"; exit 1; }
+          spctl --assess --type execute -vvv "${apps[0]}"
+          xcrun stapler validate "${dmgs[0]}"
+          spctl -a -t open --context context:primary-signature -v "${dmgs[0]}"
+
+      - name: Name the release assets
+        if: needs.plan.outputs.desktop == 'true'
+        run: |
+          bundle="desktop/target/$TARGET/release/bundle"
+          shopt -s nullglob
+          dmgs=("$bundle/dmg/"*.dmg)
+          updaters=("$bundle/macos/"*.app.tar.gz)
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
+          [ "${#updaters[@]}" = 1 ] || { echo "::error::expected one .app.tar.gz, found ${#updaters[@]}"; exit 1; }
+          [ -f "${updaters[0]}.sig" ] || { echo "::error::the build left no ${updaters[0]}.sig"; exit 1; }
+          name="toodo-desktop-v$VERSION-$PLATFORM"
+          mkdir -p dist-desktop
+          cp "${dmgs[0]}" "dist-desktop/$name.dmg"
+          cp "${updaters[0]}" "dist-desktop/$name.app.tar.gz"
+          cp "${updaters[0]}.sig" "dist-desktop/$name.app.tar.gz.sig"
+          ls -l dist-desktop
+
+      - name: Name the unsigned DMG
+        if: needs.plan.outputs.desktop != 'true'
+        env:
+          MISSING: ${{ needs.plan.outputs.macos-missing }}
+        run: |
+          bundle="desktop/target/$TARGET/release/bundle"
+          shopt -s nullglob
+          apps=("$bundle/macos/"*.app)
+          dmgs=("$bundle/dmg/"*.dmg)
+          [ "${#apps[@]}" = 1 ] || { echo "::error::expected one .app, found ${#apps[@]}"; exit 1; }
+          [ "${#dmgs[@]}" = 1 ] || { echo "::error::expected one DMG, found ${#dmgs[@]}"; exit 1; }
+          name="toodo-desktop-v$VERSION-$PLATFORM"
+          mkdir -p dist-desktop
+          cp "${dmgs[0]}" "dist-desktop/$name.dmg"
+          # The same sha256sum line as the Linux packages.
+          (
+            cd dist-desktop
+            shasum -a 256 "$name.dmg" >"$name.dmg.sha256"
+          )
+          ls -l dist-desktop
+          echo "::notice::The macOS desktop app for $PLATFORM was built unsigned and not notarized; it is a CI artifact only (macos-unsigned-$PLATFORM) and is not uploaded to the release; missing: ${MISSING%,}."
+
+      - name: Delete the signing keychain and key
+        if: always()
+        run: |
+          keychain="$RUNNER_TEMP/dmg-signing.keychain-db"
+          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.desktop == 'true'
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist-desktop
+          if-no-files-found: error
+
+      # Not desktop-*: desktop-release must never publish an unnotarized DMG.
+      - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.desktop != 'true'
+        with:
+          name: macos-unsigned-${{ matrix.platform }}
+          path: dist-desktop
+          if-no-files-found: error
+
+  desktop-linux:
+    # Unlike the macOS build, the Linux packages bundle no server archives, so this starts
+    # with the server builds. ubuntu-22.04, not ubuntu-latest, keeps the glibc floor low.
+    needs: [plan]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      UPDATER: ${{ needs.plan.outputs.updater }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Tauri build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf build-essential curl wget file libxdo-dev libssl-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: linux-${{ matrix.arch }}
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      # With the updater key pair, Tauri signs the AppImage (the updater artifact) into
+      # .AppImage.sig; without it, no updater artifact is made, so the build needs no key.
+      - name: Build the AppImage, deb, and rpm
+        working-directory: desktop
+        env:
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ needs.plan.outputs.updater-endpoint }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [ "$UPDATER" = true ]; then
+            config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
+              --arg endpoint "$UPDATER_ENDPOINT" \
+              '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint]}}}')
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            config=$(jq -nc --arg version "$VERSION" \
+              '{version: $version, bundle: {createUpdaterArtifacts: false}}')
+          fi
+          npx tauri build --bundles appimage,deb,rpm --config "$config"
+
+      - name: Name the release assets
+        run: |
+          bundle=desktop/target/release/bundle
+          shopt -s nullglob
+          appimages=("$bundle/appimage/"*.AppImage)
+          debs=("$bundle/deb/"*.deb)
+          rpms=("$bundle/rpm/"*.rpm)
+          [ "${#appimages[@]}" = 1 ] || { echo "::error::expected one AppImage, found ${#appimages[@]}"; exit 1; }
+          [ "${#debs[@]}" = 1 ] || { echo "::error::expected one .deb, found ${#debs[@]}"; exit 1; }
+          [ "${#rpms[@]}" = 1 ] || { echo "::error::expected one .rpm, found ${#rpms[@]}"; exit 1; }
+          name="toodo-desktop-v$VERSION-linux-$ARCH"
+          mkdir -p dist-desktop
+          cp "${appimages[0]}" "dist-desktop/$name.AppImage"
+          cp "${debs[0]}" "dist-desktop/$name.deb"
+          cp "${rpms[0]}" "dist-desktop/$name.rpm"
+          if [ "$UPDATER" = true ]; then
+            [ -f "${appimages[0]}.sig" ] || { echo "::error::the build left no ${appimages[0]}.sig"; exit 1; }
+            cp "${appimages[0]}.sig" "dist-desktop/$name.AppImage.sig"
+          fi
+          # The same sha256sum line as the server assets (scripts/package-release.sh).
+          (
+            cd dist-desktop
+            for ext in AppImage deb rpm; do
+              sha256sum "$name.$ext" >"$name.$ext.sha256"
             done
-            echo "::error::the tarball of $1@$VERSION is still not downloadable 20 minutes after publishing, so @dubusoft/toodo@$VERSION is not published; rerun this workflow once npm serves it."
-            return 1
+          )
+          ls -l dist-desktop
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux-${{ matrix.arch }}
+          path: dist-desktop
+          if-no-files-found: error
+
+  desktop-windows:
+    # After release, like the macOS build: the installer bundles the Windows server archive,
+    # which desktop/scripts/server-archives.mjs downloads from the published release. Built
+    # natively on Windows (tauri.windows.conf.json: NSIS only, per-user install).
+    # The installer and the app exe are not Authenticode-signed yet.
+    needs: [plan, release]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: x86_64-pc-windows-msvc
+      UPDATER: ${{ needs.plan.outputs.updater }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+          key: windows-x86_64
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      # With the updater key pair, Tauri signs the setup exe (the Windows updater artifact)
+      # into -setup.exe.sig; without it, no updater artifact is made, so the build needs no key.
+      - name: Build the NSIS installer
+        working-directory: desktop
+        env:
+          TOODO_VERSION: ${{ needs.plan.outputs.version }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+          UPDATER_ENDPOINT: ${{ needs.plan.outputs.updater-endpoint }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.plan.outputs.updater == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          if [ "$UPDATER" = true ]; then
+            config=$(jq -nc --arg version "$VERSION" --arg pubkey "$TAURI_UPDATER_PUBKEY" \
+              --arg endpoint "$UPDATER_ENDPOINT" \
+              '{version: $version, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint]}}}')
+          else
+            unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+            config=$(jq -nc --arg version "$VERSION" \
+              '{version: $version, bundle: {createUpdaterArtifacts: false}}')
+          fi
+          npx tauri build --target "$TARGET" --bundles nsis --config "$config"
+
+      - name: Name the release assets
+        run: |
+          shopt -s nullglob
+          setups=("desktop/target/$TARGET/release/bundle/nsis/"*-setup.exe)
+          [ "${#setups[@]}" = 1 ] || { echo "::error::expected one -setup.exe, found ${#setups[@]}"; exit 1; }
+          name="toodo-desktop-v$VERSION-windows-x86_64-setup.exe"
+          mkdir -p dist-desktop
+          cp "${setups[0]}" "dist-desktop/$name"
+          if [ "$UPDATER" = true ]; then
+            [ -f "${setups[0]}.sig" ] || { echo "::error::the build left no ${setups[0]}.sig"; exit 1; }
+            cp "${setups[0]}.sig" "dist-desktop/$name.sig"
+          fi
+          # The same sha256sum line as the server assets (scripts/package-release.sh), written
+          # by hand because Git Bash's sha256sum marks the file name with * (binary mode).
+          (
+            cd dist-desktop
+            hash=$(sha256sum "$name" | cut -d' ' -f1)
+            printf '%s  %s\n' "$hash" "$name" >"$name.sha256"
+          )
+          ls -l dist-desktop
+
+      # Installs and uninstalls the built installer silently, per user, without starting the
+      # app. Tauri's NSIS installer puts <mainBinaryName>.exe (the Cargo package name,
+      # toodo-desktop) in $LOCALAPPDATA\<productName>, registers the toodo:// URL protocol,
+      # and registers an uninstall entry under HKCU named after productName.
+      - name: Smoke-test the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = "dist-desktop\toodo-desktop-v$env:VERSION-windows-x86_64-setup.exe"
+          $appExe = Join-Path $env:LOCALAPPDATA 'Toodo\toodo-desktop.exe'
+          $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          function Get-ToodoEntry {
+            @(Get-ChildItem $uninstallRoot -ErrorAction SilentlyContinue |
+              Get-ItemProperty | Where-Object { $_.DisplayName -eq 'Toodo' })
           }
-          platforms=()
-          while read -r dir; do
-            [ -n "$dir" ] || continue
-            name=$(jq -r .name "$dir/package.json")
-            if [ "$name" = @dubusoft/toodo ]; then
-              for platform in "${platforms[@]}"; do
-                wait_served "$platform"
+
+          $install = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) {
+            Write-Output "::error::the installer exited with $($install.ExitCode)"; exit 1
+          }
+          if (-not (Test-Path -LiteralPath $appExe -PathType Leaf)) {
+            Write-Output "::error::the installer left no $appExe"; exit 1
+          }
+          $entries = Get-ToodoEntry
+          if ($entries.Count -ne 1) {
+            Write-Output "::error::expected one HKCU uninstall entry named Toodo, found $($entries.Count)"; exit 1
+          }
+          $protocolCommand = 'HKCU:\Software\Classes\toodo\shell\open\command'
+          if (-not (Test-Path -LiteralPath $protocolCommand)) {
+            Write-Output "::error::the installer did not register the toodo:// URL protocol"; exit 1
+          }
+          $protocolValue = (Get-Item -LiteralPath $protocolCommand).GetValue('')
+          if ($protocolValue -notlike '*toodo-desktop.exe*') {
+            Write-Output "::error::the toodo:// URL protocol command does not point to toodo-desktop.exe"; exit 1
+          }
+          $uninstaller = $entries[0].UninstallString.Trim().Trim('"')
+          Write-Output "Installed $appExe; uninstalling with $uninstaller"
+
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) {
+            Write-Output "::error::the uninstaller exited with $($uninstall.ExitCode)"; exit 1
+          }
+          # The NSIS uninstaller relaunches itself from a temporary copy and exits at once, so
+          # the removal finishes after it returns.
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Test-Path -LiteralPath $appExe) -or (Get-ToodoEntry).Count -gt 0 -or
+            (Test-Path -LiteralPath 'HKCU:\Software\Classes\toodo')) {
+            if ((Get-Date) -gt $deadline) {
+              Write-Output "::error::60s after the uninstall, $appExe, the Toodo uninstall entry, or the toodo:// URL protocol is still there"; exit 1
+            }
+            Start-Sleep -Seconds 1
+          }
+          Write-Output 'The silent install and uninstall left no app exe, uninstall entry, or toodo:// URL protocol.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-x86_64
+          path: dist-desktop
+          if-no-files-found: error
+
+  desktop-release:
+    # Runs when the Linux and Windows packages are built and desktop succeeded (or was
+    # skipped). The macOS assets come only from a signed desktop run (plan's desktop output):
+    # an unsigned one uploads macos-unsigned-* artifacts, which the desktop-* pattern leaves out.
+    needs: [plan, release, desktop, desktop-linux, desktop-windows]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.release.result == 'success' &&
+      needs.desktop-linux.result == 'success' && needs.desktop-windows.result == 'success' &&
+      (needs.desktop.result == 'success' || needs.desktop.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: dist-desktop
+          merge-multiple: true
+
+      - name: Upload the desktop assets and latest.json to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          DIST_TAG: ${{ needs.plan.outputs.dist-tag }}
+          DESKTOP: ${{ needs.plan.outputs.desktop }}
+          UPDATER: ${{ needs.plan.outputs.updater }}
+          MACOS_PLATFORMS: darwin-aarch64 darwin-x86_64
+          LINUX_ARCHES: x86_64 aarch64
+        run: |
+          tag="v$VERSION"
+          artifacts=()
+          if [ "$DESKTOP" = true ]; then
+            for platform in $MACOS_PLATFORMS; do
+              name="toodo-desktop-$tag-$platform"
+              for file in "$name.dmg" "$name.app.tar.gz" "$name.app.tar.gz.sig"; do
+                [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
               done
-            else
-              platforms+=("$name")
+              artifacts+=("$platform=dist-desktop/$name.app.tar.gz")
+            done
+          fi
+          for arch in $LINUX_ARCHES; do
+            name="toodo-desktop-$tag-linux-$arch"
+            files=()
+            for ext in AppImage deb rpm; do
+              files+=("$name.$ext" "$name.$ext.sha256")
+            done
+            if [ "$UPDATER" = true ]; then files+=("$name.AppImage.sig"); fi
+            for file in "${files[@]}"; do
+              [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
+            done
+            # The AppImage is the Linux updater artifact; the deb and rpm are plain downloads.
+            if [ "$UPDATER" = true ]; then artifacts+=("linux-$arch=dist-desktop/$name.AppImage"); fi
+          done
+          # The setup exe is the Windows updater artifact.
+          setup="toodo-desktop-$tag-windows-x86_64-setup.exe"
+          files=("$setup" "$setup.sha256")
+          if [ "$UPDATER" = true ]; then files+=("$setup.sig"); fi
+          for file in "${files[@]}"; do
+            [ -f "dist-desktop/$file" ] || { echo "::error::the desktop build left no $file"; exit 1; }
+          done
+          if [ "$UPDATER" = true ]; then artifacts+=("windows-x86_64=dist-desktop/$setup"); fi
+          if [ "${#artifacts[@]}" -gt 0 ]; then
+            notes=()
+            if [ "$DIST_TAG" = latest ] && [ -f "docs/releases/$tag.md" ]; then
+              notes=(--notes-file "docs/releases/$tag.md")
             fi
-            if visible "$name"; then
-              echo "$name@$VERSION is already published; skipping"
-              continue
-            fi
-            npm publish "$dir" --access public --provenance --tag "$DIST_TAG"
-          done <dirs.txt
+            node scripts/desktop-latest-json.mjs --version "$VERSION" "${notes[@]}" \
+              --out dist-desktop/latest.json "${artifacts[@]}"
+          else
+            echo "No signed updater artifact; latest.json is not uploaded."
+          fi
+          # Unlike the server assets, these are replaced on a re-run: a rebuild signs the
+          # updater artifacts anew, and latest.json must carry the signatures of the files
+          # on the release. Each package goes before its checksum, and latest.json last, so
+          # the updater only sees a complete set.
+          shopt -s nullglob
+          for file in dist-desktop/*.dmg dist-desktop/*.app.tar.gz dist-desktop/*.app.tar.gz.sig \
+            dist-desktop/*.AppImage dist-desktop/*.AppImage.sig dist-desktop/*.deb dist-desktop/*.rpm \
+            dist-desktop/*-setup.exe dist-desktop/*-setup.exe.sig \
+            dist-desktop/*.AppImage.sha256 dist-desktop/*.deb.sha256 dist-desktop/*.rpm.sha256 \
+            dist-desktop/*-setup.exe.sha256; do
+            gh release upload "$tag" "$file" --clobber
+          done
+          # nullglob drops only unmatched patterns, so an unsigned build's missing latest.json is checked here.
+          if [ -f dist-desktop/latest.json ]; then
+            gh release upload "$tag" dist-desktop/latest.json --clobber
+          fi
+
+      # GitHub's latest release skips prereleases, so dev builds read their updater feed from
+      # the prerelease updater-dev (plan's updater-endpoint), which only holds latest.json.
+      - name: Publish latest.json to the dev updater feed
+        if: needs.plan.outputs.dist-tag == 'dev' && hashFiles('dist-desktop/latest.json') != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          FEED: updater-dev
+        run: |
+          if ! gh release view "$FEED" >/dev/null 2>&1; then
+            gh release create "$FEED" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Dev desktop updater feed" \
+              --notes "Holds only latest.json, the updater feed of the dev desktop builds. It points at the newest dev prerelease v<version>, which has the files."
+          fi
+          # A re-run of an older run must not move installed apps back to its version.
+          current=$(gh release download "$FEED" --pattern latest.json --output - 2>/dev/null |
+            jq -r '.version // empty' || true)
+          if [ -n "$current" ] && [ "$current" != "$VERSION" ] &&
+            [ "$(printf '%s\n' "$current" "$VERSION" | sort -V | tail -n1)" = "$current" ]; then
+            echo "::notice::The dev updater feed already holds $current, newer than $VERSION; it is left as is."
+            exit 0
+          fi
+          gh release upload "$FEED" dist-desktop/latest.json --clobber
+          echo "The dev updater feed now holds $VERSION (was ${current:-empty})."

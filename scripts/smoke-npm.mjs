@@ -1,10 +1,14 @@
 #!/usr/bin/env node
-// Smoke-tests the npm packages staged by scripts/package-npm.mjs before they are published:
-// serves them from a throwaway local registry, installs @dubusoft/toodo globally into a
-// temporary prefix the way users do, runs `toodo init`, and checks that the server answers.
-// Everything (HOME, npm cache, data directory) lives in one temporary directory that is
-// removed afterwards; the server listens on a free loopback port.
-// Usage: node scripts/smoke-npm.mjs <staged dir> [--keep]
+// Smoke-tests the npm package staged by scripts/package-npm.mjs and the release assets of
+// scripts/package-release.sh before they are published: serves the package from a
+// throwaway local registry and the assets as a local release (TOODO_RELEASE_URL), installs
+// @dubusoft/toodo globally into a temporary prefix the way users do (its install step
+// fetches and checks the asset of this platform), runs `toodo init`, and checks that the
+// server answers. Everything (HOME, npm cache, data directory) lives in one temporary
+// directory that is removed afterwards; the server listens on a free loopback port.
+// `toodo init` sets Dori up as on a user's machine, so it needs the network: it downloads
+// bun, hc, and omo, and installs Dori's dependencies from the public npm registry.
+// Usage: node scripts/smoke-npm.mjs <staged dir> --assets <assets dir> [--keep]
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,7 +17,7 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-const USAGE = 'Usage: node scripts/smoke-npm.mjs <dir passed to package-npm.mjs as --out> [--keep]';
+const USAGE = 'Usage: node scripts/smoke-npm.mjs <dir passed to package-npm.mjs as --out> --assets <dir of the release assets> [--keep]';
 const SERVER_PORTS = new Set([47616, 47617]);
 
 class SmokeError extends Error {}
@@ -27,16 +31,18 @@ function step(message) {
 }
 
 function parseArgs(argv) {
-  const args = { dir: null, keep: false };
-  for (const arg of argv) {
+  const args = { dir: null, assets: null, keep: false };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
     if (arg === '--keep') args.keep = true;
+    else if (arg === '--assets' && argv[i + 1] !== undefined) args.assets = argv[++i];
     else if (arg.startsWith('--') || args.dir !== null) {
       console.error(`smoke-npm: unexpected argument "${arg}". ${USAGE}`);
       process.exit(2);
     } else args.dir = arg;
   }
-  if (args.dir === null) {
-    console.error(`smoke-npm: missing the staged directory. ${USAGE}`);
+  if (args.dir === null || args.assets === null) {
+    console.error(`smoke-npm: missing the staged directory or --assets. ${USAGE}`);
     process.exit(2);
   }
   return args;
@@ -56,6 +62,12 @@ function runInherited(command, args, options) {
     child.once('error', (error) => reject(new SmokeError(`cannot run ${command}: ${error.message}; check that it is on PATH.`)));
     child.once('close', (code) => resolve(code));
   });
+}
+
+// A user's machine starts without hc: drop the PATH entries that hold one, or the hc installer
+// links only herdr-core into the scratch ~/.local/bin and toodo init finds no hc there.
+function withoutHc(searchPath) {
+  return searchPath.split(path.delimiter).filter((dir) => dir && !existsSync(path.join(dir, 'hc'))).join(path.delimiter);
 }
 
 function readJson(file) {
@@ -140,7 +152,7 @@ function startRegistry(packages) {
 function isolatedEnv(root, prefix, registry) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (/^(npm_|TOODO_|XDG_|CODEX_HOME$)/i.test(key)) continue;
+    if (/^(npm_|TOODO_|DORI_|XDG_|CODEX_HOME$)/i.test(key)) continue;
     env[key] = value;
   }
   const home = path.join(root, 'home');
@@ -166,67 +178,75 @@ function isolatedEnv(root, prefix, registry) {
   };
 }
 
-async function smoke(staged, root) {
-  if (process.platform !== 'linux' || !['x64', 'arm64'].includes(process.arch)) {
-    fail(`${process.platform}/${process.arch} has no toodo package; run this on Linux x64 or arm64.`);
-  }
-  const target = `toodo-linux-${process.arch}`;
-  for (const name of ['toodo', target]) {
-    if (!existsSync(path.join(staged, name, 'package.json'))) {
-      fail(
-        `${path.join(staged, name)} is not a staged package; stage it with ` +
-          `node scripts/package-npm.mjs --out ${staged} --binaries linux-${process.arch}=<dir> ...`,
-      );
+// Serves <dir>/<file> as <base>/download/<tag>/<file>, the way GitHub serves release assets.
+function startReleases(dir) {
+  const server = createServer((req, res) => {
+    const match = /^\/download\/[^/]+\/([^/]+)$/.exec(decodeURIComponent(new URL(req.url, 'http://releases').pathname));
+    const file = match && path.join(dir, match[1]);
+    if (!file || !existsSync(file)) {
+      res.writeHead(404);
+      res.end();
+      return;
     }
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    createReadStream(file).pipe(res);
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+async function smoke(staged, assets, root) {
+  const pkg = path.join(staged, 'toodo');
+  if (!existsSync(path.join(pkg, 'checksums.json'))) {
+    fail(`${pkg} is not a staged package; stage it with node scripts/package-npm.mjs --assets ${assets} --out ${staged} ...`);
   }
-  const { version } = readJson(path.join(staged, 'toodo', 'package.json'));
+  const { version } = readJson(path.join(pkg, 'package.json'));
 
   const prefix = path.join(root, 'prefix');
   const tarballs = path.join(root, 'tarballs');
   mkdirSync(tarballs, { recursive: true });
   const packEnv = isolatedEnv(root, prefix, 'http://127.0.0.1:9/');
-  const packages = [pack(path.join(staged, 'toodo'), tarballs, packEnv), pack(path.join(staged, target), tarballs, packEnv)];
-  const registry = await startRegistry(packages);
+  const registry = await startRegistry([pack(pkg, tarballs, packEnv)]);
+  const releases = await startReleases(assets);
   try {
     const { address, port: registryPort } = registry.address();
-    const env = isolatedEnv(root, prefix, `http://${address}:${registryPort}/`);
+    const env = {
+      ...isolatedEnv(root, prefix, `http://${address}:${registryPort}/`),
+      TOODO_RELEASE_URL: `http://127.0.0.1:${releases.address().port}`,
+    };
     const spec = `@dubusoft/toodo@${version}`;
 
     step(`installing ${spec} into ${prefix}`);
-    const install = await runInherited('npm', ['install', '-g', spec, '--include=optional'], { env });
+    const install = await runInherited('npm', ['install', '-g', spec], { env });
     if (install !== 0) fail(`npm install -g ${spec} failed (exit ${install}); see the npm output above.`);
     const toodo = path.join(prefix, 'bin', 'toodo');
     if (!existsSync(toodo)) fail(`npm installed no ${toodo}; check "bin" in the staged toodo/package.json.`);
-    const installed = path.join(prefix, 'lib', 'node_modules', '@dubusoft', 'toodo', 'node_modules', '@dubusoft', target);
-    if (!existsSync(installed)) {
-      fail(`npm did not install @dubusoft/${target} under @dubusoft/toodo; check "optionalDependencies" and "os"/"cpu"/"libc" in the staged package.json files.`);
-    }
-
+    // npm may skip the install step (allowScripts, --ignore-scripts); the launcher then fetches the binary on first use.
     const versionRun = run(toodo, ['--version'], { env });
     const reported = `${versionRun.stdout}${versionRun.stderr}`.trim();
-    if (versionRun.status !== 0 || !reported.split(/\s+/).includes(version)) {
-      fail(
-        `toodo --version printed "${reported}" (exit ${versionRun.status}), not version ${version}; ` +
-          `build the binaries with TOODO_VERSION=${version} set, as the npm workflow does, and stage them again.`,
-      );
+    if (versionRun.status !== 0 || reported !== `toodo ${version}`) {
+      fail(`toodo --version printed "${reported}" (exit ${versionRun.status}), not "toodo ${version}".`);
     }
+    const vendor = path.join(prefix, 'lib', 'node_modules', '@dubusoft', 'toodo', 'vendor', 'bin', 'toodo');
+    if (!existsSync(vendor)) fail(`the launcher fetched no ${vendor}; check npm/toodo/lib/platform.js.`);
     step(`toodo --version: ${reported}`);
 
     let port = await freePort();
     while (SERVER_PORTS.has(port)) port = await freePort();
     const data = path.join(root, 'data');
-    const dataFlag = ['--data-dir', data];
     try {
       step(`running toodo init on port ${port}`);
-      const init = run(toodo, ['init', '--no-mcp', '--port', String(port), ...dataFlag], { env });
+      // init installs Dori's dependencies with bun from the public registry: the local one serves
+      // only @dubusoft/toodo, and a synchronous run would also block it from answering.
+      const initEnv = { ...env, PATH: withoutHc(env.PATH), npm_config_registry: 'https://registry.npmjs.org/' };
+      const init = run(toodo, ['init', '--no-service', '--no-mcp', '--port', String(port), '--data-dir', data], { env: initEnv });
       process.stdout.write(init.stdout);
       process.stderr.write(init.stderr);
       if (init.status !== 0) fail(`toodo init failed (exit ${init.status}); see its output above.`);
-      if (init.stdout.includes('No web app')) {
-        fail('toodo init started the server without the web app; check that the staged platform package has web/index.html.');
-      }
 
-      const status = run(toodo, ['status', ...dataFlag], { env });
+      const status = run(toodo, ['status'], { env });
       if (status.status !== 0) fail(`toodo status exited ${status.status}, not 0 (running):\n${status.stdout}${status.stderr}`);
 
       const base = `http://127.0.0.1:${port}`;
@@ -242,7 +262,7 @@ async function smoke(staged, root) {
       const page = await fetch(`${base}/`);
       const html = await page.text();
       if (page.status !== 200 || !html.includes('<div id="root"')) {
-        fail(`GET / returned ${page.status} without the web app page; check web/ in the staged platform package.`);
+        fail(`GET / returned ${page.status} without the web app page; check web/ in the release asset.`);
       }
       step('the server answers: list_tasks is 401 without a token and 200 with it, / serves the web app');
     } catch (error) {
@@ -251,7 +271,7 @@ async function smoke(staged, root) {
       throw error;
     } finally {
       if (existsSync(path.join(data, 'server.pid'))) {
-        const stop = run(toodo, ['stop', ...dataFlag], { env });
+        const stop = run(toodo, ['stop'], { env });
         if (stop.status !== 0) {
           const pid = Number(readFileSync(path.join(data, 'server.pid'), 'utf8').trim());
           console.error(`smoke-npm: toodo stop failed (exit ${stop.status}); killing pid ${pid}.\n${stop.stderr}`);
@@ -262,6 +282,7 @@ async function smoke(staged, root) {
     step(`OK: ${spec} installs from npm and toodo init brings up a working server`);
   } finally {
     await new Promise((resolve) => registry.close(resolve));
+    await new Promise((resolve) => releases.close(resolve));
   }
 }
 
@@ -269,7 +290,7 @@ const args = parseArgs(process.argv.slice(2));
 const root = mkdtempSync(path.join(tmpdir(), 'toodo-smoke-npm-'));
 let code = 0;
 try {
-  await smoke(path.resolve(args.dir), root);
+  await smoke(path.resolve(args.dir), path.resolve(args.assets), root);
 } catch (error) {
   if (!(error instanceof SmokeError)) throw error;
   console.error(`smoke-npm: FAILED: ${error.message}`);

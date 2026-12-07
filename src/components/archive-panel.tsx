@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { Heading } from "@astryxdesign/core/Heading";
+import { fill, useMessages } from "@/lib/i18n";
 import { Button } from "@/components/button";
 import type { TaskId, WorkspaceId } from "@/lib/bindings";
 import { useArchive, usePurgeTask, usePurgeWorkspace, useRestoreTask, useRestoreWorkspace } from "@/lib/queries";
@@ -6,6 +8,8 @@ import { useArchive, usePurgeTask, usePurgeWorkspace, useRestoreTask, useRestore
 type Purge = { kind: "workspace"; id: WorkspaceId; name: string } | { kind: "task"; id: TaskId; name: string };
 
 export function ArchivePanel() {
+  const m = useMessages();
+  const t = m.settings.archivePanel;
   const archive = useArchive();
   const restoreWorkspace = useRestoreWorkspace();
   const restoreTask = useRestoreTask();
@@ -29,41 +33,40 @@ export function ArchivePanel() {
   const tasks = archive.data?.tasks ?? [];
 
   return (
-    <section aria-label="Archive" className="flex flex-col gap-3 text-xs">
+    <section aria-label={m.settings.sections.trash} className="break-words-keep flex flex-col gap-3 text-sm">
       <p className="text-muted-foreground">
-        Deleted workspaces and tasks are kept here with their history and still count in reviews. Restore one to
-        bring it back, or delete it permanently.
+        {t.intro}
       </p>
       {confirming && (
         <div
           role="alertdialog"
-          aria-label="Confirm permanent delete"
+          aria-label={t.confirm}
           className="flex flex-col gap-1 rounded-md border border-destructive/40 p-2"
         >
           <p className="break-words">
-            Permanently delete <span className="font-medium">{confirming.name}</span>
-            {confirming.kind === "workspace" ? " and its tasks" : ""}? Its history, commits, and links are removed
-            and leave the reviews; this cannot be undone.
+            {fill(confirming.kind === "workspace" ? t.confirmWorkspace : t.confirmTask, {
+              name: <span className="font-medium">{confirming.name}</span>,
+            })}
           </p>
           <div className="flex gap-1">
             <Button
               changesData
               size="sm"
               variant="destructive"
-              label={purgeWorkspace.isPending || purgeTask.isPending ? "Deleting..." : "Delete permanently"}
+              label={purgeWorkspace.isPending || purgeTask.isPending ? t.deleting : t.deletePermanent}
               onClick={() => purge(confirming)}
               isDisabled={busy}
             />
-            <Button size="sm" variant="ghost" label="Cancel" autoFocus onClick={() => setConfirming(null)} isDisabled={busy} />
+            <Button size="sm" variant="ghost" label={m.common.cancel} autoFocus onClick={() => setConfirming(null)} isDisabled={busy} />
           </div>
         </div>
       )}
       {error && (
-        <p role="alert" className="break-words text-destructive">
+        <p role="alert" className="break-words rounded-md border border-destructive/40 p-2 text-destructive">
           {error.message}
         </p>
       )}
-      <ArchiveList label="Archived workspaces" empty="No archived workspaces.">
+      <ArchiveList label={t.workspaces} empty={t.emptyWorkspaces}>
         {workspaces.map((workspace) => (
           <ArchiveItem
             key={workspace.id}
@@ -81,23 +84,26 @@ export function ArchivePanel() {
           />
         ))}
       </ArchiveList>
-      <ArchiveList label="Archived tasks" empty="No archived tasks.">
-        {tasks.map((task) => (
-          <ArchiveItem
-            key={task.id}
-            name={`#${task.id} ${task.title}`}
-            detail={task.status.replace("_", " ")}
-            busy={busy}
-            onRestore={() => {
-              reset();
-              restoreTask.mutate(task.id);
-            }}
-            onPurge={() => {
-              reset();
-              setConfirming({ kind: "task", id: task.id, name: `#${task.id} ${task.title}` });
-            }}
-          />
-        ))}
+      <ArchiveList label={t.tasks} empty={t.emptyTasks}>
+        {tasks.map((task) => {
+          const name = `#${task.id}\u00A0${task.title}`;
+          return (
+            <ArchiveItem
+              key={task.id}
+              name={name}
+              detail={m.tasks.statuses[task.status === "done" && task.resolution === "not_adopted" ? "not_adopted" : task.status]}
+              busy={busy}
+              onRestore={() => {
+                reset();
+                restoreTask.mutate(task.id);
+              }}
+              onPurge={() => {
+                reset();
+                setConfirming({ kind: "task", id: task.id, name });
+              }}
+            />
+          );
+        })}
       </ArchiveList>
     </section>
   );
@@ -106,7 +112,7 @@ export function ArchivePanel() {
 function ArchiveList({ label, empty, children }: { label: string; empty: string; children: ReactNode[] }) {
   return (
     <div className="flex flex-col gap-1">
-      <h4 className="font-medium">{label}</h4>
+      <Heading level={4} weight="semibold">{label}</Heading>
       <ul aria-label={label} className="flex flex-col divide-y">
         {children.length === 0 && <li className="text-muted-foreground">{empty}</li>}
         {children}
@@ -128,18 +134,21 @@ function ArchiveItem({
   onRestore: () => void;
   onPurge: () => void;
 }) {
+  const m = useMessages();
+  const t = m.settings.archivePanel;
+  const accessibleName = name.replace(/\u00A0/g, " ");
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 first:pt-0">
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate font-medium">{name}</span>
-        <span className="truncate text-muted-foreground">{detail}</span>
+      <span className="flex min-w-0 flex-1 basis-48 flex-col">
+        <span className="line-clamp-2 font-medium" title={name}>{name}</span>
+        <span className="truncate text-muted-foreground" title={detail || undefined}>{detail}</span>
       </span>
       <span className="flex gap-1">
-        <Button changesData size="sm" variant="secondary" label={`Restore ${name}`} isDisabled={busy} onClick={onRestore}>
-          Restore
+        <Button changesData size="sm" variant="secondary" label={t.restoreItem(accessibleName)} isDisabled={busy} onClick={onRestore}>
+          {t.restore}
         </Button>
-        <Button size="sm" variant="ghost" label={`Delete ${name} permanently`} isDisabled={busy} onClick={onPurge}>
-          Delete permanently
+        <Button size="sm" variant="ghost" label={t.deleteItem(accessibleName)} isDisabled={busy} onClick={onPurge}>
+          {t.deletePermanent}
         </Button>
       </span>
     </li>

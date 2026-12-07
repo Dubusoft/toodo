@@ -1,9 +1,12 @@
 import { useState } from "react";
+import { fill, useI18n } from "@/lib/i18n";
 import { Button } from "@/components/button";
-import type { McpRejectionReason, McpServerInfo } from "@/lib/bindings";
+import { onServerHost } from "@/components/machine-state";
+import type { McpServerInfo } from "@/lib/bindings";
 import { useMcpServerInfo } from "@/lib/queries";
 import { formatFull, formatWhen } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
 import { serverFetch } from "@/web/connection";
 
 export function mcpConfig(info: McpServerInfo): string {
@@ -15,13 +18,26 @@ export function mcpConfig(info: McpServerInfo): string {
   return JSON.stringify({ mcpServers: { toodo: server } }, null, 2);
 }
 
+/** The command that adds Toodo to Claude Code for every project, as `toodo init` prints it. */
+export function claudeCommand(info: McpServerInfo): string {
+  return `claude mcp add --scope user --transport http toodo ${info.url} --header "Authorization: Bearer ${info.token ?? ""}"`;
+}
+
+/** The commands that add Toodo to Codex, which reads the token from `TOODO_MCP_TOKEN`. */
+export function codexCommand(info: McpServerInfo): string {
+  return `codex mcp add toodo --url ${info.url} --bearer-token-env-var TOODO_MCP_TOKEN\nexport TOODO_MCP_TOKEN=${info.token ?? ""}`;
+}
+
 export type ConnectionTest = { ok: boolean; message: string };
+
+/** How long Test connection waits for the server's answer. */
+const TEST_TIMEOUT_MS = 10_000;
 
 /**
  * Sends the MCP `initialize` an agent sends, with the token shown, to this server's `/mcp`, and tells whether the server
  * accepted it and is the instance shown; a 401 gives the server's reason.
  */
-export async function testMcpConnection(info: McpServerInfo): Promise<ConnectionTest> {
+export async function testMcpConnection(info: McpServerInfo, t: Messages["settings"]["agentAccess"]): Promise<ConnectionTest> {
   const headers = {
     Authorization: `Bearer ${info.token ?? ""}`,
     "Content-Type": "application/json",
@@ -33,10 +49,11 @@ export async function testMcpConnection(info: McpServerInfo): Promise<Connection
     method: "initialize",
     params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "toodo-web", version: "1" } },
   };
-  const response = await serverFetch("/mcp", { method: "POST", headers, body: JSON.stringify(initialize) });
+  // A stalled server must not leave the test running forever: past the deadline it fails as unreachable.
+  const response = await serverFetch("/mcp", { method: "POST", headers, body: JSON.stringify(initialize), signal: AbortSignal.timeout(TEST_TIMEOUT_MS) });
   const text = await response.text();
   if (!response.ok) {
-    return { ok: false, message: text.trim() || `The MCP server answered ${response.status} ${response.statusText}.` };
+    return { ok: false, message: text.trim() || t.badResponse(response.status, response.statusText) };
   }
   const session = response.headers.get("mcp-session-id");
   if (session) {
@@ -50,70 +67,78 @@ export async function testMcpConnection(info: McpServerInfo): Promise<Connection
     title = undefined;
   }
   if (typeof title !== "string" || !title.includes(info.instance)) {
-    return { ok: false, message: `The answer came from another server (${String(title ?? "no server title")}), not instance ${info.instance}.` };
+    return { ok: false, message: t.wrongInstance(String(title ?? t.noTitle), info.instance) };
   }
-  return { ok: true, message: `Connected: instance ${info.instance} accepts this token.` };
+  return { ok: true, message: t.connected(info.instance) };
 }
 
-const rejectionReasons: Record<McpRejectionReason, string> = {
-  no_header: "no Authorization header",
-  not_bearer: "the header was not Bearer <token>",
-  wrong_token: "a token this server does not accept (old, mistyped, or another server's)",
-  web_token: "the web sign-in token instead of the MCP token",
-};
-
-/** `url` with a line break opportunity after each "/" that does not start "//", so it never wraps mid-word. */
-function breakableUrl(url: string) {
-  return url.split(/(?<=\/)(?!\/)/).map((part, index) => (
-    <span key={index}>
+/** `url` with a line break opportunity after each "." and each "/" that does not start "//", never at a "-". */
+export function breakableUrl(url: string) {
+  return url.split(/(?<=[/.])(?!\/)/).map((part, index) => (
+    <span key={index} className="whitespace-nowrap">
       {index > 0 && <wbr />}
       {part}
     </span>
   ));
 }
 
-export function AgentAccessPanel() {
+/**
+ * Coding agents in External AI connections: copy the command an agent needs, and test it. The
+ * address, the connection settings and the token itself wait behind Show details.
+ */
+export function CodingAgentsCard() {
+  const { locale, m } = useI18n();
+  const t = m.settings.agentAccess;
   const info = useMcpServerInfo();
   const [notice, setNotice] = useState<string | null>(null);
   const [test, setTest] = useState<ConnectionTest | "testing" | null>(null);
 
-  async function copy(text: string, what: string) {
+  async function copy(text: string, copied: string) {
     try {
       await navigator.clipboard.writeText(text);
-      setNotice(`Copied ${what}.`);
+      setNotice(copied);
     } catch (error) {
-      setNotice(`Could not copy: ${String(error)}`);
+      setNotice(t.copyFailed(String(error)));
     }
   }
 
   async function testConnection(data: McpServerInfo) {
     setTest("testing");
     try {
-      setTest(await testMcpConnection(data));
+      setTest(await testMcpConnection(data, t));
     } catch (error) {
-      setTest({ ok: false, message: `Could not reach the MCP server: ${String(error)}` });
+      setTest({ ok: false, message: t.unreachable(String(error)) });
     }
   }
 
+  // The agent address is a loopback one, useful only on the server's own computer.
+  const onServer = onServerHost(location.hostname);
   const data = info.data;
   const rejection = data?.lastRejection;
 
   return (
-    <section aria-label="Agent access" className="flex flex-col gap-2 text-sm">
-      <p className="text-muted-foreground">
-        Agents on the server can plan tasks and connect dependencies through the Toodo server's MCP endpoint.
-      </p>
+    <section aria-label={m.settings.connections.codingAgents} className="flex flex-col gap-2">
+      <h4 className="font-medium">{m.settings.connections.codingAgents}</h4>
+      <p className="text-muted-foreground">{m.settings.connections.codingAgentsIntro}</p>
+      <ol className="list-decimal pl-5 text-muted-foreground">
+        {m.settings.connections.codingAgentsSteps.map((step) => (
+          <li key={step}>{step}</li>
+        ))}
+      </ol>
+      {info.isPending && <p role="status">{m.settings.connecting}</p>}
+      {info.error && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <p role="alert" className="break-words text-destructive">
+            {t.readFailed(info.error.message)}
+          </p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void info.refetch()} />
+        </div>
+      )}
       {data && (
         <>
-          <code
-            className="overflow-x-auto break-normal rounded bg-muted px-1.5 py-1 [overflow-wrap:normal]"
-            aria-label="MCP server URL"
-          >
-            {breakableUrl(data.url)}
-          </code>
           {data.error ? (
             <p role="alert" className="text-destructive">
-              MCP server is not running: {data.error}
+              {t.notRunning(data.error)}
             </p>
           ) : (
             data.token && (
@@ -121,48 +146,84 @@ export function AgentAccessPanel() {
                 <Button
                   size="sm"
                   variant="primary"
-                  label="Copy MCP config"
-                  onClick={() => void copy(mcpConfig(data), "the MCP config")}
+                  className="max-md:min-h-11"
+                  label={t.copyClaude}
+                  onClick={() => void copy(claudeCommand(data), t.copiedClaude)}
                 />
                 <Button
                   size="sm"
                   variant="secondary"
-                  label="Copy MCP token for agents"
-                  onClick={() => void copy(data.token ?? "", "the MCP token for agents")}
+                  className="max-md:min-h-11"
+                  label={t.copyCodex}
+                  onClick={() => void copy(codexCommand(data), t.copiedCodex)}
                 />
                 <Button
                   size="sm"
                   variant="secondary"
-                  label="Test connection"
+                  className="max-md:min-h-11"
+                  label={t.testButton}
+                  isLoading={test === "testing"}
                   isDisabled={test === "testing"}
                   onClick={() => void testConnection(data)}
                 />
               </div>
             )
           )}
+          {notice && <p role="status">{notice}</p>}
           {test && test !== "testing" && (
-            <p role="status" aria-label="Connection test" className={cn("break-words", !test.ok && "text-destructive")}>
+            <p role="status" aria-label={t.testStatus} className={cn("break-words", !test.ok && "text-destructive")}>
               {test.message}
             </p>
           )}
-          <p className="text-muted-foreground">
-            The MCP token is for agents only; the web app signs in with the server's web token (<code>web-token</code>).
-            Server instance <code aria-label="Server instance">{data.instance}</code>, which agents see in{" "}
-            <code>401</code> replies and <code>serverInfo</code>.
-          </p>
+          <details>
+            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.connections.details}</summary>
+            <div className="flex flex-col gap-2 pt-2">
+              {onServer ? (
+                <code
+                  className="overflow-x-auto break-normal rounded bg-muted px-1.5 py-1 [overflow-wrap:normal]"
+                  aria-label={t.url}
+                >
+                  {breakableUrl(data.url)}
+                </code>
+              ) : (
+                <p className="text-muted-foreground">{m.settings.connections.serverOnly}</p>
+              )}
+              {onServer && data.token && !data.error && (
+                <>
+                  <p className="text-muted-foreground">{m.settings.connections.configNote}</p>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="self-start max-md:min-h-11"
+                    label={t.copyConfig}
+                    onClick={() => void copy(mcpConfig(data), t.copiedConfig)}
+                  />
+                </>
+              )}
+              {data.token && !data.error && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="self-start max-md:min-h-11"
+                  label={t.copyToken}
+                  onClick={() => void copy(data.token ?? "", t.copiedToken)}
+                />
+              )}
+            </div>
+          </details>
           {rejection && (
-            <p aria-label="Last rejected agent request" className="break-words text-destructive">
-              Last rejected agent request{" "}
-              <time dateTime={new Date(rejection.at * 1000).toISOString()} title={formatFull(rejection.at)}>
-                {formatWhen(rejection.at)}
-              </time>
-              : {rejectionReasons[rejection.reason]}
-              {rejection.count > 1 && ` (${rejection.count} since the server started)`}.
+            <p aria-label={t.rejectionLabel} className="break-words text-destructive">
+              {fill(t.rejected, {
+                at: <time dateTime={new Date(rejection.at * 1000).toISOString()} title={formatFull(rejection.at, locale)}>
+                  {formatWhen(rejection.at, undefined, locale, m)}
+                </time>,
+                reason: t.reasons[rejection.reason],
+                count: rejection.count > 1 ? t.count(rejection.count) : "",
+              })}
             </p>
           )}
         </>
       )}
-      {notice && <p role="status">{notice}</p>}
     </section>
   );
 }

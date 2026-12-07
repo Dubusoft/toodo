@@ -4,12 +4,14 @@
  * server does not answer, the offline screen shows (see `src/components/offline-screen.tsx`)
  * and the probe repeats after a growing delay, and at once when the browser comes back
  * online or the page is shown again. Any answer of the server ends it. A proxy that wants the
- * browser to sign in to it again, such as Cloudflare Access whose session ran out, counts as
+ * browser to sign in to it again counts as
  * unreachable too, but only a reload that signs in again ends that; see `signInExpired`. The
  * app reloads itself for it: the service worker loads pages from the network, so the reload
  * follows the proxy to its sign-in page, which returns to the app (see `signInAgain`).
  */
+import { platform } from "@/platform";
 import { activeServer } from "@/web/server";
+import type { Messages } from "@/locales/en";
 
 /**
  * `checking`: a request failed and the probe that tells a blip from an outage runs.
@@ -23,11 +25,11 @@ const MAX_RETRY_MS = 30_000;
 const PROBE_TIMEOUT_MS = 10_000;
 /** How often an idle app asks the server whether it is still there. */
 const HEARTBEAT_MS = 5000;
-/** The heartbeat gives up sooner than a probe, so an outage shows within 10 s. */
+/**
+ * The heartbeat gives up sooner than a probe; a missed one starts the probe that tells a busy
+ * server from an outage, as a failed request does, so an outage shows within about 15 s.
+ */
 const HEARTBEAT_TIMEOUT_MS = 3000;
-/** The cause when a proxy in front of the server sends the browser to sign in to it again. */
-const SIGN_IN_AGAIN =
-  "The sign-in to the proxy in front of the server (such as Cloudflare Access) ran out. Reload the page to sign in again.";
 /** When the tab last reloaded to sign in again, kept across that reload. */
 const SIGN_IN_RELOAD_KEY = "toodo-sign-in-reload-at";
 /** A reload that brought no sign-in page waits this long before the next, so it cannot loop. */
@@ -37,7 +39,11 @@ let state: Reachability = "reachable";
 let delay = FIRST_RETRY_MS;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let recoveries = 0;
-let cause = "";
+type Failure =
+  | { readonly kind: "gateway"; readonly status: number }
+  | { readonly kind: "signInAgain" | "timedOut" | "disconnected" };
+
+let cause: Failure | null = null;
 const listeners = new Set<() => void>();
 const reachableListeners = new Set<() => void>();
 
@@ -57,13 +63,15 @@ export function subscribeReachability(listener: () => void): () => void {
 }
 
 /** Why the server counts as unreachable, for the person looking at the banner. */
-export function unreachableCause(): string {
-  return cause;
+export function unreachableCause(m: Messages): string {
+  if (cause === null) return "";
+  const copy = m.app.connection;
+  return cause.kind === "gateway" ? copy.gateway(cause.status) : copy[cause.kind];
 }
 
 /** Whether the server counts as unreachable because a proxy in front of it wants a new sign-in. */
 export function signInExpired(): boolean {
-  return cause === SIGN_IN_AGAIN;
+  return cause?.kind === "signInAgain";
 }
 
 /** How often the server answered again after it was unreachable, to tell a recovery that came before a wait. */
@@ -78,8 +86,8 @@ export function onReachable(listener: () => void): () => void {
 }
 
 /**
- * Whether `response` comes from a proxy that could not reach the server, such as a tunnel's
- * error page. The server's own command errors (502 for a failed external tool) are JSON.
+ * Whether `response` comes from a proxy that could not reach the server.
+ * The server's own command errors (502 for a failed external tool) are JSON.
  */
 export function isGatewayFailure(response: Response): boolean {
   const { status } = response;
@@ -122,7 +130,7 @@ async function probe(running: "checking" | "retrying") {
 }
 
 /** Asks the server for any answer; returns why it did not give one, or null. */
-async function ask(timeoutMs: number): Promise<string | null> {
+async function ask(timeoutMs: number): Promise<Failure | null> {
   try {
     // Any answer will do: without a token the server answers 401. The server never redirects,
     // but a proxy whose sign-in ran out redirects to its sign-in page on another origin, which
@@ -133,12 +141,12 @@ async function ask(timeoutMs: number): Promise<string | null> {
       signal: AbortSignal.timeout(timeoutMs),
     });
     void response.body?.cancel();
-    if (response.type === "opaqueredirect") return SIGN_IN_AGAIN;
-    return isGatewayFailure(response) ? `A gateway in front of the server answered ${response.status}.` : null;
+    if (response.type === "opaqueredirect") return { kind: "signInAgain" };
+    return isGatewayFailure(response) ? { kind: "gateway", status: response.status } : null;
   } catch (error) {
     return error instanceof DOMException && error.name === "TimeoutError"
-      ? "The server did not answer in time."
-      : "No connection to the server.";
+      ? { kind: "timedOut" }
+      : { kind: "disconnected" };
   }
 }
 
@@ -168,11 +176,7 @@ function giveUp() {
 async function heartbeat() {
   if (state !== "reachable" || document.visibilityState !== "visible") return;
   const failure = await ask(HEARTBEAT_TIMEOUT_MS);
-  if (failure === null) return;
-  if (state === "reachable") {
-    cause = failure;
-    giveUp();
-  }
+  if (failure !== null) unreachable();
 }
 
 export function retryNow(): void {
@@ -203,14 +207,9 @@ export async function serverFetch(path: string, init?: RequestInit): Promise<Res
   return response;
 }
 
-/** Checks the server when the browser goes offline, and probes again when it comes back or the page is shown. */
+/** Checks the server when the device goes offline, and probes again when it comes back or the app resumes. */
 export function watchConnection(): void {
-  addEventListener("offline", unreachable);
-  addEventListener("online", retryNow);
+  platform.onNetwork((online) => (online ? retryNow() : unreachable()));
   setInterval(() => void heartbeat(), HEARTBEAT_MS);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      retryNow();
-    }
-  });
+  platform.onResume(retryNow);
 }

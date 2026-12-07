@@ -1,0 +1,264 @@
+import { Badge } from "@astryxdesign/core/Badge";
+import { ChartGantt, MessageCircle, SquareTerminal } from "lucide-react";
+import { Button } from "@/components/button";
+import { DecisionFlag, decisionFill } from "@/components/chat/place-list";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import { laneStatus, LaneStatusBadge } from "@/components/lane-view";
+import { MachineStateIcon, useMachineName } from "@/components/machine-state";
+import { STALE_AFTER_MS, useNow } from "@/components/supervisor-status-panel";
+import { EmptyState, toneBadges } from "@/components/task-common";
+import { TaskDetails, taskContext } from "@/components/task-list";
+import type { ChatThread, Task, TaskId } from "@/lib/bindings";
+import { useI18n } from "@/lib/i18n";
+import { useChatThreads, useTasks, useWorkspaces } from "@/lib/queries";
+import type { SupervisorLane, SupervisorMachine, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import { waitingThreads } from "@/lib/task-chats";
+import { formatFull, formatWhen } from "@/lib/timeline";
+import { cn } from "@/lib/utils";
+import { useSupervisorStatus } from "@/web/supervisor-status";
+
+/**
+ * Where an open lane stands, most urgent first:
+ *
+ * - `answer`: its task's chat thread waits on the owner's answer.
+ * - `blocked`: it cannot go on by itself: paused, objected to as not done, or its latest report
+ *   says it is blocked.
+ * - `claimed`: it claimed to be done and waits for Dori to verify and close it.
+ * - `working`: everything else.
+ */
+export type LaneStanding = "answer" | "blocked" | "claimed" | "working";
+
+const standingRank: Record<LaneStanding, number> = { answer: 0, blocked: 1, claimed: 2, working: 3 };
+
+export type StandingLane = { lane: SupervisorLane; standing: LaneStanding };
+
+function finished(lane: SupervisorLane): boolean {
+  const status = laneStatus(lane);
+  return status === "verified-done" || status === "closed";
+}
+
+function standingOf(lane: SupervisorLane, waiting: ReadonlySet<number>): LaneStanding {
+  const status = laneStatus(lane);
+  if (lane.task !== null && waiting.has(lane.task)) return "answer";
+  if (status === "paused" || status === "not-done" || lane.report?.kind === "blocked") return "blocked";
+  if (status === "done-claimed") return "claimed";
+  return "working";
+}
+
+function byReport(a: SupervisorLane, b: SupervisorLane): number {
+  return (b.report?.at ?? -Infinity) - (a.report?.at ?? -Infinity) || a.key.localeCompare(b.key);
+}
+
+/**
+ * The snapshot's open lanes, the most urgent first (see `LaneStanding`), each standing the latest
+ * report first; and its finished lanes (verified done or closed), the latest report first.
+ */
+export function agentLanes(
+  snapshot: SupervisorStatusSnapshot,
+  threads: readonly ChatThread[],
+): { open: StandingLane[]; finished: SupervisorLane[] } {
+  const waiting = new Set(waitingThreads(threads).flatMap((thread) => (thread.taskId === null ? [] : [thread.taskId])));
+  const open = snapshot.lanes
+    .filter((lane) => !finished(lane))
+    .map((lane) => ({ lane, standing: standingOf(lane, waiting) }))
+    .sort((a, b) => standingRank[a.standing] - standingRank[b.standing] || byReport(a.lane, b.lane));
+  return { open, finished: snapshot.lanes.filter(finished).sort(byReport) };
+}
+
+function unreachable(machine: SupervisorMachine | undefined): machine is SupervisorMachine {
+  return machine !== undefined && machine.state !== "connected";
+}
+
+function LaneCard({
+  lane,
+  standing,
+  task,
+  workspace,
+  machine,
+  now,
+  muted = false,
+  onOpen,
+}: {
+  lane: SupervisorLane;
+  standing: LaneStanding | null;
+  task: Task | undefined;
+  workspace: string | null;
+  machine: SupervisorMachine | undefined;
+  now: number;
+  muted?: boolean;
+  onOpen: () => void;
+}) {
+  const { locale, m } = useI18n();
+  const t = m.app.agents;
+  const machineName = useMachineName();
+  const title = task !== undefined ? `#${task.id} ${task.title}` : lane.task !== null ? `#${lane.task}` : lane.key;
+  const report = lane.report?.text ?? lane.progress;
+  const chip =
+    standing === "answer" ? (
+      // Filled with a flag as the chat marks a decision, apart from the paler paused chip.
+      <span
+        data-lane-standing="answer"
+        className={cn("flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-semibold", decisionFill)}
+      >
+        <DecisionFlag />
+        {t.needsAnswer}
+      </span>
+    ) : standing === "blocked" && laneStatus(lane) === "working" ? (
+      <Badge data-lane-standing="blocked" variant={toneBadges.danger} label={t.blocked} />
+    ) : (
+      <LaneStatusBadge lane={lane} />
+    );
+  return (
+    <li data-lane={lane.key}>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="flex w-full min-w-0 cursor-pointer flex-col gap-1 px-4 py-3 text-left hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
+      >
+        <span className="flex min-w-0 items-start gap-2">
+          <span className={cn("line-clamp-2 min-w-0 flex-1 font-medium break-words-keep", muted && "text-foreground/80")}>{title}</span>
+          <span className="shrink-0">{chip}</span>
+        </span>
+        <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+          <span className="truncate">{[workspace, machineName(lane.machine, machine)].filter((part) => part !== null).join(" · ")}</span>
+          {/* The state's name is text, never cut with the names before it: a tooltip inside the card's button would open the task too. */}
+          {unreachable(machine) && (
+            <>
+              <MachineStateIcon state={machine.state} label={m.app.machines.states[machine.state]} tooltip={false} />
+              <span aria-hidden className="shrink-0">{m.app.machines.states[machine.state]}</span>
+            </>
+          )}
+        </span>
+        <span className="flex min-w-0 items-baseline gap-2 text-sm text-muted-foreground">
+          <span className="line-clamp-2 min-w-0 flex-1 break-words-keep">{report ?? t.noReport}</span>
+          {lane.report !== undefined && (
+            <time
+              className="shrink-0 text-xs"
+              dateTime={new Date(lane.report.at).toISOString()}
+              title={formatFull(lane.report.at / 1000, locale)}
+            >
+              {formatWhen(lane.report.at / 1000, now / 1000, locale, m)}
+            </time>
+          )}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * The Agents page, shown while Dori is connected: who is working on what, one card per open lane,
+ * the most urgent first, and the lanes that finished lately below them. It follows the Dori status
+ * without `watch`, since it shows no lane screen or quota; its live screens are a button away. A
+ * card selects its lane's task, whose details open over it, or opens a lane without a task alone.
+ */
+export function AgentStatus({
+  selectedTask,
+  onSelectTask,
+  onOpenLane,
+  onOpenChat,
+  onShowTimeline,
+  onShowLiveScreens,
+}: {
+  /** The task whose details are open, owned by the caller so the address keeps it. */
+  selectedTask: TaskId | null;
+  onSelectTask: (id: TaskId | null) => void;
+  onOpenLane: (key: string) => void;
+  onOpenChat: () => void;
+  onShowTimeline: () => void;
+  /** Opens the live screen of each working lane. */
+  onShowLiveScreens: () => void;
+}) {
+  const { m } = useI18n();
+  const t = m.app.agents;
+  const doriConnected = useDoriConnected();
+  const { snapshot, error } = useSupervisorStatus(doriConnected !== false, { watch: false });
+  const threads = useChatThreads({});
+  const workspaces = useWorkspaces();
+  const lanes = snapshot === null ? null : agentLanes(snapshot, threads.data ?? []);
+  // A lane's task, or the one a link opens, may be older than the loaded pages.
+  const tasks = useTasks([selectedTask, ...(snapshot?.lanes.map((lane) => lane.task as TaskId | null) ?? [])]);
+  const context = taskContext(tasks.data, workspaces.data, m);
+  const selected = selectedTask === null ? undefined : context.byId.get(selectedTask);
+  const now = useNow();
+  const card = (lane: SupervisorLane, standing: LaneStanding | null) => {
+    const task = lane.task === null ? undefined : context.byId.get(lane.task as TaskId);
+    return (
+      <LaneCard
+        key={lane.key}
+        lane={lane}
+        standing={standing}
+        task={task}
+        workspace={task === undefined ? null : context.workspaceName(task.workspaceId)}
+        machine={snapshot?.machines?.find((machine) => machine.label === lane.machine)}
+        now={now}
+        muted={standing === null}
+        onOpen={() => (lane.task === null ? onOpenLane(lane.key) : onSelectTask(lane.task as TaskId))}
+      />
+    );
+  };
+  const viewTimeline = <Button variant="ghost" className="max-md:min-h-11" label={t.viewTimeline} icon={<ChartGantt />} onClick={onShowTimeline} />;
+  const empty = lanes !== null && lanes.open.length === 0;
+
+  return (
+    <section aria-labelledby="agent-status-title" className="flex flex-col gap-4 max-md:pb-20">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="agent-status-title" className="text-xl font-semibold tracking-tight">
+          {t.title}
+        </h2>
+        <Button
+          variant="secondary"
+          className="max-md:min-h-11"
+          label={m.app.work.title}
+          icon={<SquareTerminal />}
+          onClick={onShowLiveScreens}
+        />
+      </div>
+      {error !== null && (
+        <p role="alert" className="text-sm text-destructive break-words-keep">
+          {t.streamFailed(error)}
+        </p>
+      )}
+      {snapshot !== null && now - snapshot.at > STALE_AFTER_MS && (
+        <p role="status" className="text-sm text-destructive break-words-keep md:hidden">
+          {m.app.machines.stale}
+        </p>
+      )}
+      {lanes === null ? (
+        error === null && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t.checking}
+          </p>
+        )
+      ) : empty ? (
+        <EmptyState
+          icon={<MessageCircle />}
+          title={t.emptyTitle}
+          hint={t.emptyHint}
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="primary" className="max-md:min-h-11" label={t.giveWork} icon={<MessageCircle />} onClick={onOpenChat} />
+              {viewTimeline}
+            </div>
+          }
+        />
+      ) : (
+        <ul aria-label={t.list} className="flex flex-col divide-y rounded-xl border bg-card shadow-xs">
+          {lanes.open.map(({ lane, standing }) => card(lane, standing))}
+        </ul>
+      )}
+      {lanes !== null && lanes.finished.length > 0 && (
+        <section aria-labelledby="agent-status-finished" className="flex flex-col gap-2">
+          <h3 id="agent-status-finished" className="text-sm font-medium text-muted-foreground">
+            {t.recentlyFinished}
+          </h3>
+          <ul aria-labelledby="agent-status-finished" className="flex flex-col divide-y rounded-xl border bg-card">
+            {lanes.finished.map((lane) => card(lane, null))}
+          </ul>
+        </section>
+      )}
+      {!empty && <div className="flex justify-center">{viewTimeline}</div>}
+      {selected !== undefined && <TaskDetails task={selected} tasks={tasks.data ?? []} context={context} onSelect={onSelectTask} />}
+    </section>
+  );
+}

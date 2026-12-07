@@ -12,7 +12,10 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
   <link rel="stylesheet" href="/styles.css">
+  <!-- Without JS the session check never runs and the download list cannot ask which builds exist, so neither may stay hidden. -->
+  <noscript><style>.account-nav[aria-busy="true"] { visibility: visible; } .desktop-links [data-target][hidden] { display: inline-flex; }</style></noscript>
   <script>document.documentElement.classList.add("js")</script>
+  <script type="module" src="/account-nav.js"></script>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Toodo">
   <meta property="og:url" content="https://toodo.dev/">
@@ -37,6 +40,7 @@
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="icon-github" viewBox="0 0 24 24"><path d="M12 2.5a9.5 9.5 0 0 0-3 18.5c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.2-1.2-3.2-1.2-.5-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.1-.2-4.3-1.1-4.3-4.7 0-1 .4-1.9 1-2.6-.1-.2-.4-1.2.1-2.5 0 0 .8-.3 2.6 1a9 9 0 0 1 4.8 0c1.8-1.3 2.6-1 2.6-1 .5 1.3.2 2.3.1 2.5.6.7 1 1.6 1 2.6 0 3.7-2.2 4.5-4.3 4.7.3.3.6.8.6 1.6v2.4c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5z"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
   </svg>
 
   <header class="nav-wrap">
@@ -47,11 +51,17 @@
         <a href="#criteria">Criteria</a>
         <a href="#agents">Agents</a>
         <a href="#autopilot">Autopilot</a>
+        <a href="#dori">Dori</a>
+        <a href="#remote">Remote access</a>
         <a href="https://github.com/Dubusoft/toodo/tree/main/docs">Docs</a>
       </nav>
       <div class="nav-actions">
         <a class="btn btn--ghost btn--sm btn--icon" href="https://github.com/Dubusoft/toodo" aria-label="Toodo on GitHub"><svg class="icon"><use href="#icon-github"/></svg><span class="nav-gh-label">GitHub</span></a>
-        <a class="btn btn--primary btn--sm" href="#install">Install</a>
+        <a class="btn btn--quiet btn--sm nav-install" href="#download">Download</a>
+        <div class="account-nav" id="account-nav" aria-busy="true">
+          <a class="btn btn--ghost btn--sm" href="/account/?mode=signin">Sign in</a>
+          <a class="btn btn--primary btn--sm" href="/account/?mode=signup">Sign up</a>
+        </div>
       </div>
     </div>
   </header>
@@ -64,15 +74,10 @@
         <h1 id="hero-title" class="display rise" style="--delay: 60ms">Plan the work.<br><span class="soft">Keep the record.</span></h1>
         <p class="hero-sub rise" style="--delay: 120ms">Toodo is a task tracker for people and coding agents. Tasks wait on what they depend on, finish when their criteria pass, and remember every note, decision, and status change along the way.</p>
         <div class="hero-cta rise" style="--delay: 180ms">
-          <div class="cmd">
-            <span class="cmd-prompt" aria-hidden="true">$</span>
-            <code id="hero-command">npx @dubusoft/toodo init</code>
-            <button class="copy" type="button" data-copy-target="hero-command" aria-label="Copy the install command" title="Copy">
-              <svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg>
-            </button>
-          </div>
+          <a class="btn btn--primary" id="hero-download" href="#download"><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg><span>Download the desktop app</span></a>
           <a class="btn btn--ghost" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Quickstart <svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
+        <p class="hero-note rise" style="--delay: 200ms">Windows, macOS, and Linux. Installs and starts the Toodo server on this computer.<br><a href="#download">Other platforms</a> <span aria-hidden="true">·</span> <a href="#server">Install on a server</a></p>
         <p class="hero-makers rise" style="--delay: 220ms">Made by <a href="https://dubusoft.com">Dubusoft</a>. AGPL-3.0, on <a href="https://github.com/Dubusoft/toodo">GitHub</a>.</p>
       </div>
 
@@ -90,8 +95,10 @@
         <li class="rise" style="--delay: 40ms"><a href="#criteria"><span class="n">02</span>Criteria<span class="d">Done means checked</span></a></li>
         <li class="rise" style="--delay: 80ms"><a href="#agents"><span class="n">03</span>Agents<span class="d">MCP for Claude Code and Codex</span></a></li>
         <li class="rise" style="--delay: 120ms"><a href="#autopilot"><span class="n">04</span>Autopilot<span class="d">Marked work an executor may take</span></a></li>
-        <li class="rise" style="--delay: 160ms"><a href="#timeline"><span class="n">05</span>Timeline<span class="d">Every status change, with its reason</span></a></li>
-        <li class="rise" style="--delay: 200ms"><a href="#install"><span class="n">06</span>Install<span class="d">One command on your machine</span></a></li>
+        <li class="rise" style="--delay: 160ms"><a href="#dori"><span class="n">05</span>Dori<span class="d">An agent you message, lanes it follows</span></a></li>
+        <li class="rise" style="--delay: 200ms"><a href="#remote"><span class="n">06</span>Remote access<span class="d">Your server from anywhere, through toodo.dev</span></a></li>
+        <li class="rise" style="--delay: 240ms"><a href="#timeline"><span class="n">07</span>Timeline<span class="d">Every status change, with its reason</span></a></li>
+        <li class="rise" style="--delay: 280ms"><a href="#install"><span class="n">08</span>Download<span class="d">The desktop app, or one command on a server</span></a></li>
       </ol>
     </nav>
 
@@ -102,7 +109,7 @@
         <p class="lede rise">Group tasks in workspaces and point each one at the tasks it depends on. Toodo keeps the graph acyclic, marks a task ready the moment its last prerequisite is done, and links related work that is worth reading together without blocking anything.</p>
       </div>
       <div class="card graph-card rise" style="--delay: 80ms">
-        <img class="card-shot" src="/assets/dependencies.webp" width="446" height="607" loading="lazy" decoding="async" alt="Three tasks in the web-shop list: Add the API endpoints awaiting completion with 2 of 3 criteria met, Build the web screens in progress, and Ship the release, marked for autopilot, blocked and waiting on #4 and #5.">
+        <img class="card-shot" src="/assets/dependencies.webp" width="446" height="559" loading="lazy" decoding="async" alt="Three tasks in the web-shop list: Add the API endpoints awaiting completion with 2 of 3 criteria met, Build the web screens in progress, and Ship the release, marked for autopilot, blocked and waiting on #4 and #5.">
         <div class="g-reject">
           <code>add_dependency</code><span>Write the cart migration → Ship the release</span>
           <p><span class="x" aria-hidden="true">×</span> Rejected: dependency cycle: 3 -&gt; 7 -&gt; 5 -&gt; 3; task 5 already depends on 3.</p>
@@ -148,13 +155,54 @@
         <p class="lede rise">Flag a task for autopilot and an executor of your choice may take it up on its own as soon as its dependencies are done. Toodo only keeps the mark and the list of marked tasks; who does the work, and where, stays up to you.</p>
       </div>
       <div class="card auto-card rise" style="--delay: 80ms">
-        <img class="card-shot" src="/assets/autopilot.webp" width="446" height="411" loading="lazy" decoding="async" alt="The task list filtered to autopilot: Ship the release in web-shop and Announce the release in billing-api, both blocked until the tasks they wait on are done.">
+        <img class="card-shot" src="/assets/autopilot.webp" width="446" height="387" loading="lazy" decoding="async" alt="The task list filtered to autopilot: Ship the release in web-shop and Announce the release in billing-api, both blocked until the tasks they wait on are done.">
         <p class="auto-foot"><code>list_tasks { autopilot: true }</code> returns the marked tasks; the ready ones are fair game.</p>
       </div>
     </section>
 
+    <section id="dori" class="section container aside" aria-labelledby="dori-title">
+      <div class="aside-head">
+        <p class="kicker rise"><span class="num">05</span><span class="rule"></span>Dori<span class="dot"></span></p>
+        <h2 id="dori-title" class="h2 rise">Tell Dori the job. <span class="soft">It follows the work to the merge.</span></h2>
+        <p class="lede rise">Dori is the always-on agent that ships with Toodo. You write to it in the Toodo chat; it opens a lane for each job, a coding-agent session in its own worktree, links the lane to a task, and posts progress in that task's thread. A lane closes only when the work is actually done: the pull request merged, the issue closed, the version published.</p>
+        <p class="release-note rise"><span class="pill">Next release</span>Coming with the next Toodo release. Try it now on the dev channel: <a href="#download">get the desktop app</a> or the <a href="#server">install script</a>.</p>
+        <p class="caption rise"><a href="https://github.com/Dubusoft/toodo/tree/dev/dori">Read about Dori</a></p>
+      </div>
+      <div class="dori-col">
+        <div class="card dori-card rise" style="--delay: 80ms">
+          <img class="card-shot" src="/assets/dori-chat.webp" width="515" height="672" loading="lazy" decoding="async" alt="The Toodo chat in #general: asked to add cursor pagination to the orders API in acme/web-shop and open a PR, Dori opens lane orders-pagination for #11, then reports the orders API tests passing, PR #58 open with CI green, and finally PR #58 merged, #11 completed, and the lane closed.">
+          <p class="dori-foot">Dori closed lane <code>orders-pagination</code> only after checking for itself that PR #58 had merged.</p>
+        </div>
+        <aside class="card origin rise" style="--delay: 120ms" aria-labelledby="origin-title">
+          <h3 id="origin-title">Where the name comes from</h3>
+          <p>Toodo's Dori is inspired by <a href="https://sisyphuslabs.ai/">Dori from Sisyphus Labs</a>, and keeps its name. It started from the Dori mode skill Sisyphus Labs published under the MIT License in <a href="https://github.com/sisyphuslabs/dori-superagent">dori-superagent</a>, and has since been rebuilt around the Toodo chat and tasks.</p>
+          <p class="origin-foot">Toodo and Dubusoft are not affiliated with Sisyphus Labs.</p>
+        </aside>
+      </div>
+    </section>
+
+    <section id="remote" class="section container aside" aria-labelledby="remote-title">
+      <div class="aside-head">
+        <p class="kicker rise"><span class="num">06</span><span class="rule"></span>Remote access<span class="dot"></span></p>
+        <h2 id="remote-title" class="h2 rise">Your Toodo, away from home. <span class="soft">With no port to open.</span></h2>
+        <p class="lede rise">Link your server to your toodo.dev account and sign in from anywhere: its web app opens at <code>https://app.toodo.dev</code> through an end-to-end encrypted relay, on your phone or any other browser. You need no domain or Cloudflare account of your own: your toodo.dev account approves the machine. A server password stays available if you'd rather sign in without it.</p>
+        <p class="release-note rise"><span class="pill">Next release</span>Linking from the server comes with the next Toodo release, and works on the dev channel now. You can create your account today.</p>
+      </div>
+      <div class="card remote-card rise" style="--delay: 80ms">
+        <ol class="steps">
+          <li><b>Create an account</b><p>Sign up on toodo.dev with your Google or Apple account.</p></li>
+          <li><b>Link your server</b><p>On a fresh server choose "Link to your toodo.dev account", or run <code>toodo remote connect</code> on it; Toodo shows a code.</p></li>
+          <li><b>Approve the machine</b><p>Check that toodo.dev shows the same code and approve. Your web app is then online at its link on app.toodo.dev, and signing in with your toodo.dev account opens it.</p></li>
+        </ol>
+        <div class="remote-cta">
+          <a class="btn btn--primary" href="/account/">Open your account <svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+          <a class="btn btn--ghost" href="https://github.com/Dubusoft/toodo/blob/dev/docs/server.md#remote-access-through-toododev">How it works</a>
+        </div>
+      </div>
+    </section>
+
     <section id="timeline" class="section container" aria-labelledby="timeline-title">
-      <p class="kicker rise"><span class="num">05</span><span class="rule"></span>Timeline<span class="dot"></span></p>
+      <p class="kicker rise"><span class="num">07</span><span class="rule"></span>Timeline<span class="dot"></span></p>
       <h2 id="timeline-title" class="h2 rise">Every task remembers why. <span class="soft">Your year, from recorded facts.</span></h2>
       <p class="lede rise">Starting, pausing, reviewing, and completing a task each leave a timestamp and a reason. The timeline draws the graph on a time axis, and the review report turns the same history into a week, a month, or a year of work you can export as Markdown or CSV.</p>
       <figure class="shot shot--main rise">
@@ -167,7 +215,7 @@
           <figcaption>Task list: a workspace with status, criteria, and what each task waits on.</figcaption>
         </figure>
         <figure class="shot rise" style="--delay: 80ms">
-          <img src="/assets/task-details.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Task details of Add the API endpoints open beside the timeline: criteria with evidence, dependencies, the pull request ref, when it was planned, started, and sent for review, and a decision note.">
+          <img src="/assets/task-details.webp" width="1440" height="900" loading="lazy" decoding="async" alt="Task details of Add the API endpoints open beside the timeline: criteria with evidence, dependencies, the pull request ref, when it was planned, started, and marked awaiting completion, and a decision note.">
           <figcaption>Task details: criteria, refs, notes, and each status change with its reason.</figcaption>
         </figure>
       </div>
@@ -181,7 +229,7 @@
         <li class="rise" style="--delay: 80ms"><b>Waits and pauses</b><p>Pause with a reason, or wait until a time and let the task come back on its own.</p></li>
         <li class="rise" style="--delay: 120ms"><b>An app on every device</b><p>The server serves a web app you can install on a desktop or a phone, with push notifications.</p></li>
         <li class="rise"><b>Your data, one file</b><p>Tasks and their history live in a SQLite database on the machine you run the server on.</p></li>
-        <li class="rise" style="--delay: 40ms"><b>Updates that roll back</b><p><code>toodo update</code> restarts on the new version and returns to the old one if it does not answer.</p></li>
+        <li class="rise" style="--delay: 40ms"><b>Updates in one command</b><p><code>toodo update</code> installs the newest version and restarts on it; your data stays.</p></li>
         <li class="rise" style="--delay: 80ms"><b>Review exports</b><p>Copy a report as Markdown, save it as Markdown or CSV, or print it.</p></li>
         <li class="rise" style="--delay: 120ms"><b>Plans in one call</b><p>An agent can create a whole plan, tasks and dependencies together, and you see it on the timeline.</p></li>
       </ul>
@@ -189,24 +237,47 @@
 
     <section id="install" class="closing" aria-labelledby="install-title">
       <div class="container closing-inner">
-        <h2 id="install-title" class="h2 rise">One command.</h2>
-        <p class="lede rise">Install the server, open the web app it prints, and plan your first task. Your coding agents are registered on the way.</p>
-        <div class="install rise" data-tabs>
+        <h2 id="install-title" class="h2 rise">Get Toodo</h2>
+        <p class="lede rise">The desktop app installs the Toodo server on your computer and starts it, then signs the computer in to toodo.dev with your account.</p>
+        <div class="closing-group rise" id="download" aria-labelledby="desktop-title" role="group">
+          <h3 id="desktop-title">Desktop app</h3>
+          <ul class="desktop-list">
+            <li data-os="windows"><span class="desktop-os">Windows</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="windows-x86_64" href="/download/windows-x86_64" hidden>x64 installer</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+            <li data-os="macos"><span class="desktop-os">macOS</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="macos-aarch64" href="/download/macos-aarch64" hidden>Apple silicon</a>
+              <a class="btn btn--ghost btn--sm" data-target="macos-x86_64" href="/download/macos-x86_64" hidden>Intel</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+            <li data-os="linux"><span class="desktop-os">Linux x86_64</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="linux-x86_64-appimage" href="/download/linux-x86_64-appimage" hidden>AppImage</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-x86_64-deb" href="/download/linux-x86_64-deb" hidden>deb</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-x86_64-rpm" href="/download/linux-x86_64-rpm" hidden>rpm</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+            <li data-os="linux"><span class="desktop-os">Linux aarch64</span><span class="desktop-links">
+              <a class="btn btn--ghost btn--sm" data-target="linux-aarch64-appimage" href="/download/linux-aarch64-appimage" hidden>AppImage</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-aarch64-deb" href="/download/linux-aarch64-deb" hidden>deb</a>
+              <a class="btn btn--ghost btn--sm" data-target="linux-aarch64-rpm" href="/download/linux-aarch64-rpm" hidden>rpm</a>
+              <span class="desktop-none" hidden>Not released yet</span></span></li>
+          </ul>
+          <p class="install-meta"><span id="desktop-version"></span>Every build is also on <a href="https://github.com/Dubusoft/toodo/releases">GitHub Releases</a>, each with its SHA-256 checksum.</p>
+        </div>
+        <div class="closing-group rise" id="server" aria-labelledby="server-title" role="group" data-tabs>
+          <h3 id="server-title">Install on a server</h3>
+          <p class="closing-group-text">For a headless or remote machine, or if you'd rather use the terminal: install the server with one command, open the web app it prints, and plan your first task. The install script sets Dori up with it, with omo and hc.</p>
           <div class="install-tabs" role="tablist" aria-label="Install method">
-            <button type="button" role="tab" id="tab-npx" aria-controls="panel-npx" aria-selected="true">npx</button>
-            <button type="button" role="tab" id="tab-global" aria-controls="panel-global" aria-selected="false" tabindex="-1">npm, as a service</button>
+            <button type="button" role="tab" id="tab-script" aria-controls="panel-script" aria-selected="true">Install script</button>
+            <button type="button" role="tab" id="tab-windows" aria-controls="panel-windows" aria-selected="false" tabindex="-1">Windows</button>
           </div>
-          <div class="install-panel" role="tabpanel" id="panel-npx" aria-labelledby="tab-npx">
-            <pre><code id="install-npx"><span class="p" aria-hidden="true">$ </span>npx @dubusoft/toodo init</code></pre>
-            <button class="copy" type="button" data-copy-target="install-npx" aria-label="Copy the npx command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          <div class="install-panel" role="tabpanel" id="panel-script" aria-labelledby="tab-script">
+            <pre><code id="install-script"><span class="p" aria-hidden="true">$ </span>curl -fsSL https://toodo.dev/install.sh | bash</code></pre>
+            <button class="copy" type="button" data-copy-target="install-script" aria-label="Copy the install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
-          <div class="install-panel" role="tabpanel" id="panel-global" aria-labelledby="tab-global" hidden>
-            <pre><code id="install-global"><span class="p" aria-hidden="true">$ </span>npm i -g @dubusoft/toodo
-<span class="p" aria-hidden="true">$ </span>toodo init
-<span class="p" aria-hidden="true">$ </span>toodo service install</code></pre>
-            <button class="copy" type="button" data-copy-target="install-global" aria-label="Copy the npm commands" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
+          <div class="install-panel" role="tabpanel" id="panel-windows" aria-labelledby="tab-windows" hidden>
+            <pre><code id="install-windows"><span class="p" aria-hidden="true">PS> </span>irm https://toodo.dev/install.ps1 | iex</code></pre>
+            <button class="copy" type="button" data-copy-target="install-windows" aria-label="Copy the Windows install command" title="Copy"><svg class="icon copy-idle" aria-hidden="true"><use href="#icon-copy"/></svg><svg class="icon copy-done" aria-hidden="true"><use href="#icon-check"/></svg></button>
           </div>
-          <p class="install-meta">Linux (x64, arm64) or macOS, with Node.js 18 or later. <code>toodo service install</code> keeps the server running with systemd or launchd.</p>
+          <p class="install-meta">Linux (x86_64, aarch64), macOS, or Windows 10 1809 or later and Windows 11 (x64). The script needs only curl, and the Windows command runs in Windows PowerShell or PowerShell 7. Toodo 2 is on the dev channel until its release, so both install its newest build. Toodo runs as a systemd user service, a launchd agent, or on Windows a task that starts when you sign in. Dori comes with every install (it needs git); if its setup stops, <code>toodo init</code> again finishes it.</p>
         </div>
         <div class="hero-cta closing-cta rise">
           <a class="btn btn--primary" href="https://github.com/Dubusoft/toodo/blob/main/docs/quickstart.md">Read the quickstart</a>
@@ -224,7 +295,9 @@
       <a class="brand" href="/"><img src="/favicon.svg" width="22" height="22" alt=""><span>Toodo</span></a>
       <nav aria-label="Footer">
         <a href="https://github.com/Dubusoft/toodo/tree/main/docs">Docs</a>
+        <a href="/account/">Account</a>
         <a href="https://github.com/Dubusoft/toodo/releases">Releases</a>
+        <a href="/privacy/">Privacy</a>
         <a href="https://github.com/Dubusoft/toodo">GitHub</a>
         <a href="https://github.com/Dubusoft/toodo/blob/main/LICENSE">License</a>
       </nav>
@@ -275,6 +348,52 @@
           next.focus();
         });
       }
+
+      (async () => {
+        const desktop = document.getElementById("download");
+        const version = document.getElementById("desktop-version");
+        const hero = document.getElementById("hero-download");
+        const heroLabel = hero.querySelector("span");
+        const fallbackLabel = heroLabel.textContent;
+        const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+        // An iPad reports a Mac platform; its touch screen gives it away, and like a phone it gets the list.
+        const os = /win/i.test(platform) ? "windows" : /mac/i.test(platform) ? (navigator.maxTouchPoints > 1 ? null : "macos")
+          : /linux|x11/i.test(platform) && !/android/i.test(navigator.userAgent) ? "linux" : null;
+        const rows = [...desktop.querySelectorAll("[data-os]")];
+        for (const row of rows) row.toggleAttribute("data-current", row.dataset.os === os);
+        // The hero names the OS at once, but links to its build only once the list confirms there is one.
+        if (os) heroLabel.textContent = `Download for ${{ windows: "Windows", macos: "macOS", linux: "Linux" }[os]}`;
+        const architecture = navigator.userAgentData
+          ? navigator.userAgentData.getHighEntropyValues(["architecture"]).then((hints) => hints.architecture, () => "")
+          : Promise.resolve(/arm|aarch64/i.test(navigator.platform) ? "arm" : "");
+        const describe = (build) => `${build.asset}, ${Math.round(build.size / 1048576)} MB`;
+        try {
+          const response = await fetch("/api/v1/downloads");
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const { downloads } = await response.json();
+          const builds = new Map(downloads.filter((d) => d.available).map((d) => [d.target, d]));
+          for (const link of desktop.querySelectorAll("[data-target]")) {
+            const build = builds.get(link.dataset.target);
+            if (!build) continue;
+            link.href = build.url;
+            link.title = describe(build);
+            if (link.closest("[data-current]")) link.classList.replace("btn--ghost", "btn--primary");
+            link.hidden = false;
+          }
+          for (const row of rows) row.querySelector(".desktop-none").hidden = row.querySelector("[data-target]:not([hidden])") !== null;
+          const versions = [...new Set([...builds.values()].map((b) => b.version + (b.prerelease ? " (dev build)" : "")))];
+          if (versions.length) version.textContent = `Version ${versions.join(", ")}. `;
+          const arch = await architecture;
+          const build = builds.get({ windows: "windows-x86_64", macos: arch === "x86" ? "macos-x86_64" : "macos-aarch64",
+            linux: arch === "arm" ? "linux-aarch64-appimage" : "linux-x86_64-appimage" }[os]);
+          if (build) Object.assign(hero, { href: build.url, title: describe(build) });
+          else heroLabel.textContent = fallbackLabel;
+        } catch {
+          version.textContent = "The download list could not be loaded. ";
+          for (const row of rows) Object.assign(row.querySelector(".desktop-none"), { textContent: "Unavailable", hidden: false });
+          heroLabel.textContent = fallbackLabel;
+        }
+      })();
 
       const items = document.querySelectorAll(".rise");
       if (!("IntersectionObserver" in window)) {

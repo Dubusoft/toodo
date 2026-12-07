@@ -1,65 +1,125 @@
+import type { ReactNode } from "react";
 import { BellRing } from "lucide-react";
 import { Badge, type BadgeVariant } from "@astryxdesign/core/Badge";
+import { DecisionMark } from "@/components/chat/place-list";
+import { useCursorTooltip } from "@/components/cursor-tooltip";
+import { toneBadges } from "@/components/task-common";
 import { needsAttention, type AttentionReason } from "@/lib/attention";
 import type { TaskId } from "@/lib/bindings";
-import { useTasks } from "@/lib/queries";
-import { toneChip, toneText } from "@/lib/status-styles";
+import { useMessages } from "@/lib/i18n";
+import { useChatThreads, useTasks } from "@/lib/queries";
+import { toneText } from "@/lib/status-styles";
+import { waitingThreads } from "@/lib/task-chats";
 import { cn } from "@/lib/utils";
-
-const reasonLabels: Record<AttentionReason, string> = {
-  blocker_note: "Blocker",
-  stalled: "Stalled",
-};
+import type { ChatTarget } from "@/web/push";
 
 const reasonVariants: Record<AttentionReason, BadgeVariant> = {
-  blocker_note: "warning",
-  stalled: "neutral",
+  blocker_note: toneBadges.attention,
+  stalled: toneBadges.neutral,
 };
 
+const itemButton =
+  "flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
+
+/** A row's one tooltip: the full title the row truncates, over the action a press does. */
+function RowHint({ title, hint }: { title: string; hint: string }) {
+  return (
+    <>
+      {title}
+      <br />
+      {hint}
+    </>
+  );
+}
+
+/** A row's button, whose tooltip opens at the cursor rather than past the row's far end. */
+function AttentionRow({ title, hint, onClick, children }: { title: string; hint: string; onClick: () => void; children: ReactNode }) {
+  const { ref, triggerProps, tooltip } = useCursorTooltip<HTMLButtonElement>({ content: <RowHint title={title} hint={hint} /> });
+  return (
+    <li className="flex items-start gap-0.5 rounded-md hover:bg-sidebar-accent">
+      <button ref={ref} type="button" className={itemButton} onClick={onClick} {...triggerProps}>
+        {children}
+      </button>
+      {tooltip}
+    </li>
+  );
+}
+
 /**
- * Tasks waiting on the user, gathered at the top of the sidebar so an alert leads straight to
- * its task. Hidden while nothing needs attention.
+ * What waits on the user, gathered at the top of the sidebar so an alert leads straight to it:
+ * first the chat threads waiting on their decision, each opening its thread in the chat, then
+ * the tasks needing attention, each shown on the timeline. Hidden while nothing does.
  */
-export function NeedsAttention({ onShow }: { onShow: (id: TaskId) => void }) {
+export function NeedsAttention({
+  onShow,
+  onOpenChat,
+}: {
+  onShow: (id: TaskId) => void;
+  onOpenChat: (target: ChatTarget) => void;
+}) {
+  const { app: { attention: copy } } = useMessages();
   const tasks = useTasks();
+  const threads = useChatThreads({});
+  const decisions = waitingThreads(threads.data ?? []);
   const items = needsAttention(tasks.data ?? [], Date.now() / 1000);
-  if (items.length === 0) {
+  const taskOf = new Map((tasks.data ?? []).map((task) => [task.id, task]));
+  const count = decisions.length + items.length;
+  if (count === 0) {
     return null;
   }
   return (
     <section aria-labelledby="attention-heading" className="flex flex-col gap-1">
       <h2
         id="attention-heading"
-        className={cn("flex items-center gap-1.5 px-1 text-xs font-medium uppercase", toneText.attention)}
+        className={cn("flex items-center gap-1.5 text-xs font-medium uppercase", toneText.attention)}
       >
         <BellRing aria-hidden className="size-3.5" />
-        Needs attention
-        <span className={cn("ml-auto rounded-full px-1.5 tabular-nums", toneChip.attention)}>
-          {items.length}
-        </span>
+        {copy.title}
+        {/* The same badge as the reasons below, so the block uses one attention colour. */}
+        <Badge variant={toneBadges.attention} label={count} className="ml-auto tabular-nums" />
       </h2>
-      <ul aria-label="Tasks needing attention" className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
-        {items.map(({ task, reasons }) => (
-          <li key={task.id} className="flex items-start gap-0.5 rounded-md hover:bg-sidebar-accent">
-            <button
-              type="button"
-              title="Show on the timeline"
-              className="flex min-w-0 flex-1 flex-col gap-1 rounded-md px-1.5 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-              onClick={() => onShow(task.id)}
-            >
-              <span className="flex min-w-0 items-center gap-1.5 text-xs">
-                <span className="tabular-nums text-muted-foreground">#{task.id}</span>
-                <span className="truncate font-medium">{task.title}</span>
-              </span>
-              <span className="flex flex-wrap gap-1">
-                {reasons.map((reason) => (
-                  <Badge key={reason} data-reason={reason} variant={reasonVariants[reason]} label={reasonLabels[reason]} />
-                ))}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">
+        {decisions.length > 0 && (
+          <ul aria-label={copy.waiting} className="flex flex-col gap-0.5">
+            {decisions.map((thread) => {
+              const task = thread.taskId === null ? undefined : taskOf.get(thread.taskId);
+              return (
+                <AttentionRow
+                  key={thread.id}
+                  title={task?.title ?? thread.title}
+                  hint={copy.openChat}
+                  onClick={() => onOpenChat({ channel: thread.channelId, thread: thread.id })}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                    {task !== undefined && <span className="tabular-nums text-muted-foreground">#{task.id}</span>}
+                    <span className="truncate font-medium">{task?.title ?? thread.title}</span>
+                  </span>
+                  <span className="flex flex-wrap gap-1">
+                    <DecisionMark />
+                  </span>
+                </AttentionRow>
+              );
+            })}
+          </ul>
+        )}
+        {items.length > 0 && (
+          <ul aria-label={copy.tasks} className="flex flex-col gap-0.5">
+            {items.map(({ task, reasons }) => (
+              <AttentionRow key={task.id} title={task.title} hint={copy.showTimeline} onClick={() => onShow(task.id)}>
+                <span className="flex min-w-0 items-center gap-1.5 text-xs">
+                  <span className="tabular-nums text-muted-foreground">#{task.id}</span>
+                  <span className="truncate font-medium">{task.title}</span>
+                </span>
+                <span className="flex flex-wrap gap-1">
+                  {reasons.map((reason) => (
+                    <Badge key={reason} data-reason={reason} variant={reasonVariants[reason]} label={copy.reasons[reason]} />
+                  ))}
+                </span>
+              </AttentionRow>
+            ))}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }

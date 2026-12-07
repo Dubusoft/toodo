@@ -6,8 +6,8 @@ along the way.
 Toodo is a tracker. It keeps the task DAG and the memory of the work: descriptions,
 notes, decisions, refs, and a timestamped status history. It doesn't run the work.
 Preparing a worktree, implementing, recording commits, opening a pull request, and
-noticing a merge all happen outside Toodo, done by the agent or person doing the work (an
-executor such as Dori, for example). That executor tells Toodo what happened by changing
+noticing a merge all happen outside Toodo, done by Dori, Toodo's executor (or by a person
+or another agent doing the work). That executor tells Toodo what happened by changing
 the task status through MCP or the web app.
 
 ## Task States
@@ -29,7 +29,7 @@ planned ------------------------- conclude_task ---------------------> done (not
 | --- | --- |
 | `planned` | Nobody works on the task: it wasn't started yet, or it was paused. |
 | `in_progress` | Someone recorded the start of the work with `start_task` (or "Start" in the app). |
-| `in_review` | The work awaits review. The executor sets this with `update_task` and `status: "in_review"`, usually with a `pr:` ref once it opened a pull request. |
+| `in_review` | The work awaits review. The executor sets this with `update_task` and `status: "in_review"`, usually with a `pr:` ref once it opened a pull request. A Dori lane does it when it claims done. |
 | `done` | Finished. Its `resolution` says how: `completed`, or `not_adopted` (concluded without adopting the work; dependents stay blocked). Tasks finished before the tracker-only model may read `merged`. |
 
 A `planned` task that was worked on before shows as **paused**. Pausing isn't a separate
@@ -38,13 +38,20 @@ records the required reason.
 
 A task can also **wait** until a time: `wait_task` (or "Wait until..." in the app) pauses
 an `in_progress` or `in_review` task until then, and a `planned` task keeps its status.
-The task shows as waiting with the time and the status it returns to. When the time
+The task shows as waiting with the time and the status it returns to, and its status chip
+reads "Planned" with the time left, e.g. `Planned ~7d`: a waiting task is neither ready
+(`list_tasks` and `get_task` report `ready: false`) nor blocked, and the status filter
+lists it under Planned. The time left is in minutes under an hour (`~45m`), half hours
+under a day (`~1.5h`), days under two weeks (`~7d`), then whole weeks, months, and years
+(`~3w`, `~5mo`, `~2y`), each rounded down. When the time
 passes, the server returns it to that status on its own, within a few seconds, also when
 the time passed while the server was stopped: then it happens at the next start. Calling
 `wait_task` on a waiting task moves the time; `end_wait` ("End wait" in the app) returns
 it now. Any other status change ends the wait, e.g. resuming or concluding the task by
 hand. A task that was `in_progress` stays paused when a prerequisite added during the wait
-is not done yet; a blocker note names it. The pause and the return are status changes
+is not done yet; a blocker note names it. An archived task, or a task of an archived
+workspace, keeps its wait as it is while archived; once restored, a wait whose time has
+passed ends at the next check, as for a server that was stopped. The pause and the return are status changes
 like any other, so they appear in the history and as `task-status-changed` events; a
 waiting `planned` task does not change status and records its wait as progress notes.
 
@@ -71,7 +78,7 @@ who checked it when. There are two kinds:
 | Kind | Checked by | Met when |
 | --- | --- | --- |
 | `manual` | a person in the app, or the executor through MCP (`check_criterion`, evidence required) | someone checks it |
-| `url` | Toodo, when the task is completed | a GET of its target, an http(s) URL, answers 2xx |
+| `url` | Toodo, when the task is completed | a GET of its target, an http(s) URL on a public address, answers 2xx without a redirect |
 
 The `url` check is the only outside call the server makes. Toodo never checks whether a
 pull request merged or CI passed; the executor checks that before it completes the task,
@@ -79,9 +86,8 @@ and records it as a `manual` criterion if the task needs it written down.
 
 Criteria are set when the task is created (`create_task`) and can be edited until the
 task is done (`update_task`, or one at a time with `add_criterion` and
-`remove_criterion`). Pass `merge_criterion: false` to `create_task` so no merge criterion
-is added. Criteria of older kinds were turned into `manual` criteria by a migration, met
-when they had been met before.
+`remove_criterion`). Criteria of older kinds were turned into `manual` criteria by a
+migration, met when they had been met before.
 
 `complete_task` is rejected while a `manual` criterion is unchecked or a `url` criterion
 fails, and the error lists what isn't met. A task without criteria completes when someone
@@ -93,8 +99,10 @@ calls it. Done tasks keep their criteria as a record.
 
 A workspace is a group of tasks. It has a name, an optional Markdown description, and an
 optional repository reference: a free string such as `Dubusoft/toodo` or
-`discord:<channel>`. Toodo doesn't interpret it. A GitHub `owner/repo` value is shown as a
-link. There's no directory, machine, or branch, so work that has no repository fits too.
+`slack:<channel>`. Toodo doesn't interpret it. A GitHub `owner/repo` value is shown as a
+link. There's no directory or branch, so work that has no repository fits too. A workspace
+can also name the machine it lives on (the server's host or a Dori runner), which the
+navigation shows it under; without one it sits under the machines its lanes run on.
 
 Create one in the app or with `create_workspace`, change it with `update_workspace`, and
 archive it with `archive_workspace`. Archiving takes its tasks with it; they stay in the
@@ -113,7 +121,7 @@ Each task has a type (`feat`, `fix`, `modify`, `refactor`, `docs`, `test`, `chor
 reference (`link_issue` stores it; Toodo creates no issues), and refs.
 
 Refs are an ordered list of strings without duplicates, by convention
-`<kind>:<value>`: `lane:<key>`, `discord:<thread>`, `pr:<url or number>`,
+`<kind>:<value>`: `lane:<key>`, `slack:<thread>`, `pr:<url or number>`,
 `branch:<name>`, or a plain `http(s)://` URL, which is shown as a link. Toodo stores them
 as given. `create_task`, `update_task`, `start_task`, and `complete_task` append refs,
 `update_task` with `remove_refs` removes them, and `search_tasks` searches them.
@@ -157,13 +165,20 @@ When the work awaits review, the executor moves the task to `in_review` with
 `pr:<url>`. Toodo records `reviewAt`. Review itself happens wherever the executor put the
 work.
 
+A Dori lane keeps its task in step with the lane. Its done claim moves the task to
+`in_review` with a `pr:<url>` ref per claimed PR, and pausing or resuming the lane pauses
+or resumes the task. When the lead objects that the lane isn't done, Dori returns the task
+to `in_progress` with `pause_task` then `resume_task`, because `in_review` can't go
+straight back to `in_progress`.
+
 ### 6. Complete
 
 Once the work shipped and its criteria hold, the executor checks the `manual` criteria
 with `check_criterion` and calls `complete_task` with an optional note and refs. Toodo
 runs the `url` checks, moves the task to `done` with resolution `completed`, records
-`completedAt` and the note, and the dependents become ready. In the app, "Complete" does
-the same.
+`completedAt` and the note, and the task no longer holds back its dependents: each one
+becomes ready once its other dependencies are done too. In the app, "Complete" does the
+same.
 
 Work that ends without being adopted, typically research, is concluded instead.
 `conclude_task` takes a required note (what was tried, what was found, why it isn't
@@ -173,8 +188,11 @@ without starting it first, e.g. an idea that is dropped before anyone works on i
 prerequisites don't have to be done. In the app, "Conclude" does the same.
 
 When another task's work shipped this one, call `conclude_task` with outcome
-`shipped_with` and `shipped_with` set to that task's id. The task counts as done and its
-dependents become ready.
+`shipped_with` and `shipped_with` set to that task's id. The task counts as done and no
+longer holds back its dependents; each one becomes ready once its other dependencies are
+done too. This also corrects a task already concluded as `not_adopted`, as does Set
+outcome (`set_task_outcome`) with `completed`; either releases its dependents the same
+way and announces those it makes ready with a `task-ready` event.
 
 The completion note can be edited later in the app.
 
@@ -190,7 +208,7 @@ earlier outcome. Reopening is rejected while a task that depends on it has start
 `delete_task` (or "Delete" in the app) archives the task record. It touches nothing
 outside Toodo. An archived task leaves the task lists and stops holding back its
 dependents, but keeps its history and notes, and the review report still counts it.
-Settings > Archive restores an archived workspace or task, or deletes it for good after a
+Settings > Trash restores an archived workspace or task, or deletes it for good after a
 confirmation.
 
 Only `planned` and `done` tasks can be deleted; pause an `in_progress` or `in_review`

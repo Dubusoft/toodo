@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "toodo-relay",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // A route outranks a custom domain on the same hostname, so the second one keeps relay.toodo.dev here even while a
+  // "*.toodo.dev/*" route of the handles' former addresses is left in the zone.
+  "routes": [
+    { "pattern": "relay.toodo.dev", "custom_domain": true },
+    { "pattern": "relay.toodo.dev/*", "zone_name": "toodo.dev" }
+  ],
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "HOSTS", "class_name": "HostRelay" }]
+  },
+  // v1 and v2 are the classes of the relay this one replaced; v3 removes the two it no longer has.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["HostRelay", "PairSlot"] },
+    { "tag": "v2", "new_sqlite_classes": ["PassKeyStore"] },
+    { "tag": "v3", "deleted_classes": ["PairSlot", "PassKeyStore"] }
+  ],
+  "ratelimits": [
+    { "name": "CONNECT_LIMIT", "namespace_id": "18651", "simple": { "limit": 60, "period": 60 } }
+  ],
+  // toodo.dev's Worker answers the link check of a host's uplink.
+  "services": [{ "binding": "SITE", "service": "toodo-dev" }]
+}

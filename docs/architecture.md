@@ -9,9 +9,10 @@ it's always clear what can start now and what waits on what. And it keeps the wo
 memory of every task: what it's for, what was decided, what blocked it, why it started,
 paused, or ended, and when each of those happened.
 
-Executing the work isn't Toodo's job. Worktrees, branches, coding agents, pull requests,
-CI, and merges happen outside Toodo, run by the agent or person doing the work (an
-executor such as Dori, or a developer at a terminal). That executor writes the results
+Executing the work is the job of Dori, Toodo's executor, which ships in this repository
+(`dori/`) and is the agent the chat names by default. Worktrees, branches, coding agents,
+pull requests, CI, and merges happen outside the Toodo server, run by Dori (or by a
+person or another agent doing the work). That executor writes the results
 into Toodo through MCP or the web app: it starts the task, adds notes, moves the task to
 review, and completes or concludes it. The server runs no git, gh, ssh, or agent
 commands.
@@ -33,7 +34,8 @@ directory or a repository; a channel or a project fits too.
 | `id` | Stable identifier. |
 | `name` | Display name. |
 | `description` | Optional Markdown about the workspace. |
-| `repository` | Optional free text naming where the work lives, such as `Dubusoft/toodo` or `discord:<channel>`. Toodo doesn't interpret it; a GitHub `owner/repo` form is shown as a link. |
+| `repository` | Optional free text naming where the work lives, such as `Dubusoft/toodo` or `slack:<channel>`. Toodo doesn't interpret it; a GitHub `owner/repo` form is shown as a link. |
+| `machine` | Optional machine the workspace lives on, as Dori labels its runner (`local` for the server's host). The navigation shows the workspace under it; unset, the workspace sits under the machines its lanes run on, else under the server. Dori places a lane of one of its tasks there when no `--machine` or runner repo match decides first, its runner is connected, and that runner declares the repository; otherwise `placement.defaultMachine`. |
 | `archivedAt` | Set when the workspace is archived (removed from the app); `null` otherwise. |
 
 MCP tools: `list_workspaces`, `create_workspace`, `update_workspace`,
@@ -46,8 +48,14 @@ not empty, at most 4000 characters), `createdAt`, and `updatedAt`. The kinds:
 - `rule`: set by the owner; agents must follow it and change it only when the user asks.
 - `memory`: a durable lesson or fact about the workspace, often recorded by an agent.
 
-They are listed rules first, then memories, each by ascending id. `get_task` and the
-`start_task` reply include the guidelines of the task's workspace.
+A guideline with no workspace (`workspaceId: null`) is **global**: it applies to every
+workspace. Only the owner writes global guidelines, in Settings > AI guidelines.
+A workspace's **effective** guidelines are the global ones plus its own, listed global
+rules, workspace rules, global memories, then workspace memories, each by ascending id.
+A workspace's own list alone is rules first, then memories. `get_task` and the
+`start_task` reply include the effective guidelines of the task's workspace, or only the
+global ones when that workspace is archived. Removing a workspace removes its own
+guidelines and leaves the global ones.
 
 MCP tools: `get_guidelines`, `add_guideline`, `update_guideline`, `remove_guideline`.
 
@@ -107,7 +115,10 @@ them.
 - `start_task` is rejected while a prerequisite isn't done; the message names it.
   Dependents can be planned at any time.
 - A task concluded as `not_adopted` doesn't release its dependents: they stay blocked
-  until the dependency is removed or replaced.
+  until the dependency is removed or replaced, or its outcome is corrected to adopted
+  (Set outcome, or `conclude_task` with `shipped_with`). The correction is kept as an
+  adoption record, since the status history doesn't change, and announces the dependents
+  it makes ready.
 - Dependencies change while a task is `planned` or `in_progress`. A new prerequisite that
   isn't done pauses an `in_progress` task in the same transaction (back to `planned`,
   with a status event naming the prerequisites it waits on).
@@ -129,9 +140,9 @@ them.
 ### Refs
 
 A task's `refs` say where its work is tracked or discussed. They're an ordered,
-de-duplicated list of strings (`tasks.refs`, a JSON array, in the order they were
-added). The convention is `<kind>:<value>`, for example `lane:<key>`,
-`discord:<thread>`, `pr:<url or number>`, or `branch:<name>`; a plain `http(s)://` URL is
+de-duplicated list of strings (rows of `task_refs`, one per ref at its position, in the
+order they were added; an index on the ref lets `current_task` find its tasks directly). The convention is `<kind>:<value>`, for example `lane:<key>`,
+`slack:<thread>`, `pr:<url or number>`, or `branch:<name>`; a plain `http(s)://` URL is
 shown as a link. Toodo stores refs without interpreting them.
 
 - `create_task`, `update_task`, `start_task`, and `complete_task` append refs;
@@ -164,14 +175,13 @@ state (`pending`, `met`, `failed`), evidence, and who checked it when.
 | Kind | Checked by |
 | --- | --- |
 | `manual` | A person or the executor, with `check_criterion` and evidence. |
-| `url` | Toodo itself: an HTTP GET of the target passes on a 2xx response. This is the only outside call the server makes. |
+| `url` | Toodo itself: an HTTP GET of the target passes on a 2xx response. This is the only outside call the server makes; it reaches only public addresses, without a proxy, and does not follow redirects. A result counts only for the target it checked. |
 
 `complete_task` succeeds once every `manual` criterion is checked and every `url`
 criterion passes. Toodo doesn't check whether a pull request merged; the executor checks
 that before it calls `complete_task`. Older criterion kinds (`pr_merged`,
 `pr_open_ci_green`, `branch_merged_locally`, `command`) were turned into `manual`
-criteria by a migration, checked when they had been met. `create_task` takes
-`merge_criterion: false` to add no merge criterion. See
+criteria by a migration, checked when they had been met. See
 [workflow.md](workflow.md#completion-criteria).
 
 ### Task Timeline
@@ -201,7 +211,7 @@ The task details list these under Timeline.
 - Events are never edited or deleted on their own. Deleting a task or its workspace
   archives it (`archived_at` on `tasks` or `workspaces`): it leaves the task lists and the
   DAG, but its history and links stay, and reviews still report its work, marked
-  archived. Settings > Archive restores it (`restore_task`, `restore_workspace`) or
+  archived. Settings > Trash restores it (`restore_task`, `restore_workspace`) or
   deletes it for good (`purge_task`, `purge_workspace`); only that purge removes its
   events, and it accepts archived items only.
 - The milestones used by the timeline view and reports are derived from the history:
@@ -227,10 +237,57 @@ The task details list these under Timeline.
 ### Historic Records
 
 Before the tracker-only model, Toodo recorded the commits of each task branch and a
-snapshot of each merged pull request (size, reviews, merge time). Those rows stay in
-storage and still appear in reviews of past periods, read-only. New work records no
-commits or pull request snapshots, so reviews of new periods have no commit counts or
-changed lines.
+snapshot of each merged pull request (size, reviews, merge time). Schema version 71
+dropped those rows, so no review has commit counts or changed lines any more; only
+reviews saved before then still carry them.
+
+### Sticky Notes
+
+A sticky note is a piece of work the owner jots down for the lead to turn into tasks,
+optionally for a workspace. Notes live in `sticky_notes`, the tasks a note was registered
+as in `sticky_note_tasks`; the rules of their statuses are in `server/src/domain/sticky.ts`.
+
+| Status | Meaning |
+| --- | --- |
+| `posted` | On the board. The owner edits it in place or removes it. The lead takes it once the board no longer holds it (`held_until`). |
+| `taken` | Handed to the lead, which does not mean the lead read it. The owner may still remove it, or edit it, which replaces it with a new posted note. |
+| `asking` | The lead asks the owner about it in its chat thread (`thread_id`). |
+| `registered` | Closed with the tasks the lead made for it. |
+| `dismissed` | Closed without tasks, with a note why; the owner's removal of an open note, and the edit of a taken or asking one, end here. |
+
+- A closed note is kept (`closed_at`, `close_note`) so the board can show what became of it.
+  The owner changes no closed note: a registered one's work lives on in its tasks.
+- Once the lead has a note, the owner's edit does not change it under the lead: the note is
+  dismissed as `replaced by sticky note #<id>` and the edit is posted as that new note, which
+  the supervisor hands to the lead as a note of its own. A removal dismisses it as
+  `removed by owner`. Either closes the note's question thread, and the lead's
+  `close_sticky_note` on it is refused, so `get_sticky_note` tells the lead what happened.
+- A posted note is held on the board (`held_until`) for 30 seconds after it is posted and
+  while the owner edits it, so the lead takes the text the owner settled on instead of a
+  draft. Opening an edit holds it for two minutes, renewed every minute while the edit stays
+  open; saving or closing the edit lets it go, and a hold left by a closed tab lapses on its
+  own. When the earliest hold ends the server announces `sticky-notes-changed`, so the
+  supervisor takes the note then. A note the lead has already is not held: its edit replaces
+  it.
+- Each note carries an `autopilot` flag, on unless the owner turns it off when posting or
+  editing it: the lead creates the note's tasks with that autopilot value, and an edit that
+  replaces a taken note carries the flag over to the new note.
+- `client_id` makes posting idempotent: the web app's retry of a lost answer returns the
+  note first stored.
+- A note is overdue while it stays `posted` for more than 10 minutes; once the lead has it,
+  the lead's own reminders cover it.
+- A chat thread names the note asked about in it (`ChatThread.stickyNoteId`), so the
+  owner's answer in the thread leads back to its note.
+- The web app reads and changes notes with `list_sticky_notes`, `create_sticky_note`,
+  `update_sticky_note`, `hold_sticky_note`, and `remove_sticky_note`; each change is
+  announced as `sticky-notes-changed`.
+- The lead takes, asks about, and closes notes with MCP tools only local agents reach
+  (`take_sticky_notes`, `create_thread` with `sticky_note_id`, `close_sticky_note`; see
+  [Sticky Notes in docs/server.md](server.md#sticky-notes)).
+- Removing a workspace, a thread, or a task keeps the note: its workspace or thread becomes
+  unset, and a purged task drops off its list.
+- A merge import leaves the other server's notes out; the tasks they became come over as
+  tasks.
 
 ## Timeline View
 
@@ -270,7 +327,12 @@ the task list with its done tasks unfolded), "Load older finished tasks" loads t
   the `completedAt` of its last prerequisite when the task became ready later than it
   was planned. The axis starts early enough to show the earliest `plannedAt`.
 - Every task has its own row. Rows are in dependency order: a task comes after all the
-  tasks it depends on, otherwise in order of start time. A task that hasn't started is
+  tasks it depends on, otherwise in order of start time. Work in progress keeps its chain
+  together: the tasks that depend on an active task (in progress or in review), directly
+  or through others, follow right after their last prerequisite, and a done prerequisite
+  of an active task (shown when the status filter includes done ones) sits right above
+  it. Only statuses and dependencies move a row, so the order holds while time passes and
+  through filter changes. A task that hasn't started is
   also placed to the right of its prerequisites' bars, so a chain of waiting tasks reads
   left to right from the current time. Its bar is as long as its estimate at the current
   scale, or a small fixed box without one; its label sits past the bar's right end when
@@ -293,8 +355,9 @@ the task list with its done tasks unfolded), "Load older finished tasks" loads t
 ## Plan View
 
 "Plan" in the "All workspaces" view (`?view=plan`) shows whether a quarter or a year of
-planned work fits, before it slips. Like the timeline it can be narrowed to one
-workspace, and the search, status, and type filters apply.
+planned work fits, before it slips. The view switcher offers it once a loaded task has an
+estimate; until then `?view=plan` shows the timeline. Like the timeline it can be narrowed
+to one workspace, and the search, status, and type filters apply.
 
 - Each task counts in the calendar quarter or year of its due date, with its estimate
   converted to seconds as everywhere else (a day is 24 hours, a week 7 days, a month 30
@@ -307,8 +370,11 @@ workspace, and the search, status, and type filters apply.
   estimate.
 - The capacity is an amount of work per quarter in an estimate unit; a year holds four
   quarters. A period whose summed estimate is more than its capacity is highlighted as
-  over capacity, with the excess. The capacity is saved in the browser (`localStorage`),
-  like the theme; without one, no period is highlighted.
+  over capacity, with the excess; without a capacity, no period is highlighted. Its fields
+  are folded behind a button that names the capacity set, or offers to set one; folded,
+  only the line saying whether every period fits shows, once a capacity is set. The
+  capacity is saved in this browser only (`localStorage`), like the theme, so each device
+  keeps its own.
 
 ## Review
 
@@ -323,14 +389,14 @@ or guessed by an agent.
   command takes the first and last day, and the server turns them into the half-open
   period `[start, end)` from midnight of the first day to midnight after the last day in
   its review time zone, so the same days give the same numbers on every device.
-- The review time zone is a server setting (`settings` table), changed from the Review
-  page (Change time zone) or with `set_review_time_zone`; until one is set, it's the
+- The review time zone is a server setting (`settings` table), changed from the Recap
+  page (Change time zone, with Export & advanced > Show advanced details) or with `set_review_time_zone`; until one is set, it's the
   server's own time zone (UTC when that has no IANA name). The review's monthly counts are
   in it too.
-- A review can be saved as a snapshot (Export > Save as snapshot, or
+- A review can be saved as a snapshot (Export & advanced > Save as snapshot, or
   `save_review_snapshot`): the server stores its reviewed tasks as JSON, the names of
   their workspaces, the time zone, and the Markdown and CSV reports in
-  `review_snapshots`. Reopening it from Saved reviews shows and exports exactly what was
+  `review_snapshots`. Reopening it from Saved recaps (shown with the advanced details) shows and exports exactly what was
   saved, with durations and due dates judged at the time it was saved, however the tasks
   change later. Snapshots are kept until deleted and aren't merged by
   `toodo-server import`.
@@ -384,7 +450,9 @@ or guessed by an agent.
 - The review can be copied as Markdown, or saved as a Markdown or CSV file (one row per
   task with its milestones as local times, its resolution, its active hours so far, its
   estimate and unit, its due date and whether it was met (`On time`, `Late`, `Overdue`,
-  or `Not due yet`), and its completion note; UTF-8 with a byte order mark). The server
+  or `Not due yet`), and its completion note; UTF-8 with a byte order mark; a text cell
+  that starts with `=`, `+`, `-`, `@`, a tab, or a carriage return gets a leading `'` so
+  spreadsheet apps don't evaluate it as a formula, while numbers stay as they are). The server
   renders both reports with the `review_report` command, in the review time zone unless
   the caller names another IANA time zone, and the browser downloads the file. Agents get
   the same report from the MCP tool `review_report`, and the CLI prints it with
@@ -396,7 +464,7 @@ or guessed by an agent.
 
 ```
 +-----------------+      +-------------------+      +------------------+
-| Toodo UI (PWA)  | ---> | Toodo Core (Rust) | ---> | Storage (SQLite) |
+| Toodo UI (PWA)  | ---> | Toodo Core (Bun)  | ---> | Storage (SQLite) |
 | React + React   | HTTP | (tasks, DAG rules,|      | (workspaces,     |
 | Flow, browser   | SSE  |  lifecycle)       |      |  tasks, history) |
 +-----------------+      +-------------------+      +------------------+
@@ -412,14 +480,14 @@ or guessed by an agent.
   server-sent events, MCP on `/mcp`, Web Push, and the web app, all on one port. It also
   handles backups, `toodo-server import`, and device access. It needs no other program
   on `PATH`. See [server.md](server.md).
-- **Toodo Core**: the domain rules in `src-tauri/src/domain/`: DAG validation, readiness,
+- **Toodo Core**: the domain rules in `server/src/domain/`: DAG validation, readiness,
   and the task state machine. Pure logic with no I/O.
 - **Web app**: React, TanStack Query, and React Flow, installable as a PWA. It shows the
   task lists, the timeline, the plan view, task details with notes and history, and the
   review.
-- **MCP server** (`src-tauri/src/mcp/`): how coding agents and other executors read and
+- **MCP server** (`server/src/mcp/`): how coding agents and other executors read and
   record work while the server runs.
-  - Served by `toodo-server` itself (rmcp, Streamable HTTP, stateless JSON responses) on
+  - Served by `toodo-server` itself (Streamable HTTP, stateless JSON responses) on
     `/mcp` of its port (`http://127.0.0.1:47616/mcp` by default), loopback only. It shares
     the database lock with the commands and emits `TasksChanged`, so the UI refreshes like
     after any command.
@@ -455,24 +523,27 @@ or guessed by an agent.
     structured content `{ "error": { "kind", "code", "message" } }`; unknown arguments
     are rejected, naming the ones the tool accepts.
   - The `initialize` instructions and the `toodo` skill (`toodo-skill.md`) share rules
-    kept once in `src-tauri/src/mcp/shared/` and filled in where a template says
+    kept once in `server/src/mcp/shared/` and filled in where a template says
     `{{name}}`; see [agents.md](agents.md). They tell agents to search before planning,
     record decisions and blockers as they work, and use `add_dependency` only for real
     prerequisites. Toodo never prompts agents itself.
-  - Agent access in Settings copies an MCP client config with the URL and token
-    (`mcp_server_info`), tests that the server accepts that token, and shows the last
-    request `/mcp` turned away with its reason.
-- **OAuth server** (`src-tauri/src/oauth/`): the single-owner authorization server that
-  lets chat apps reach `/mcp` when `TOODO_PUBLIC_URL` is set. It serves discovery
+  - The coding agents card under Settings > External AI connections copies the Claude Code and
+    Codex commands or an MCP client config with the URL and token (`mcp_server_info`), tests that the server accepts that
+    token, and shows the last request `/mcp` turned away with its reason; Settings >
+    Advanced names the server instance agents reach.
+- **OAuth server** (`server/src/oauth/`): the single-owner authorization server that
+  lets chat apps reach `/mcp` in public mode: at `TOODO_PUBLIC_URL`,
+  read on every request so it starts without a restart. It serves discovery
   metadata, dynamic client registration and client ID metadata documents, the consent
   page (the owner approves with `web-token`), and the token and revocation endpoints.
   Grants carry an owner key and the scopes `toodo.read` and `toodo.write`; tokens and
-  secrets are stored as SHA-256 hashes in `storage/oauth.rs`, while codes and pending
+  secrets are stored as SHA-256 hashes in `storage/oauth.ts`, while codes and pending
   consents stay in memory. Off by default, when its routes aren't mounted.
-- **Web Push** (`src-tauri/src/server/push/`): notifications to subscribed browsers.
+- **Web Push** (`server/src/push/`): notifications to subscribed browsers.
 - **Storage**: SQLite database `toodo.sqlite3` in the server's data directory
   (`TOODO_DATA_DIR`) for workspaces, tasks, dependencies, related links, notes,
-  criteria, status history, reviews, and the historic records (`src-tauri/src/storage/`).
+  criteria, status history, reviews, sticky notes, and the historic records
+  (`server/src/storage/`).
   - The schema is versioned with `PRAGMA user_version` and migrated forward on startup;
     a database from a newer Toodo version is refused rather than modified. Migrations
     are only appended, never edited once released.
@@ -485,14 +556,84 @@ or guessed by an agent.
   - Deleting a workspace or task archives it; only purging an archived one deletes its
     tasks, dependency edges, and status history.
 
+### Native shells
+
+The Tauri 2 desktop and Capacitor mobile apps load the same web build, bundled in the app and
+never fetched from a remote address. `npm run build:shell` builds it into `dist-web/` with
+relative asset URLs (`tauri://` and `capacitor://` origins have no server root). `src/platform/`
+detects the runtime (`window.__TAURI_INTERNALS__`, then `window.Capacitor.isNativePlatform()`,
+else web) and reaches the shell through those injected globals. Only the web registers the
+service worker and the install offer. The desktop app's `tauri://` page cannot register a service
+worker, so it gets no Web Push: its notifications are local to the computer, their settings kept in
+`localStorage`, and the page shows them while the app runs (`src/web/push.ts`). The page's origin is the bundle, not a Toodo server, so
+the shell must build with `VITE_TOODO_RELAY` or otherwise provide the server
+(`src/web/server.ts`); `src/platform/server-compat.ts` checks the server's version. The
+desktop shell lives in `desktop/`; see [desktop.md](desktop.md).
+
+#### Mobile shell (Capacitor)
+
+`mobile/` is the Capacitor 8.6 project (`appId` `com.dubusoft.toodo`) with its `ios/` (Swift
+Package Manager) and `android/` platforms and the official App, Network, Browser, and Push
+Notifications plugins. Its `webDir` is `../dist-web` and it has no `server.url`: the UI is
+always the bundled build. In `mobile/`, `npm run build:web+sync` runs `build:shell` and
+`cap sync`; `npx cap open ios` and `npx cap open android` open Xcode and Android Studio.
+The Android app is the App Link handler of `https://app.toodo.dev` and `https://dev.toodo.dev`
+(`RELAY_APPS`), verified by `app/.well-known/assetlinks.json`, and of the `toodo:` scheme; such a
+link reaches `platform.onOpenUrl` and `followOpenedLinks` (`src/web/server.ts`). Its local
+plugins are `ToodoSecureStorage` (`SecureStoragePlugin.java`: values encrypted with an AES-GCM
+key in the Android Keystore, kept out of backups) and `BarcodeScanner`
+(`BarcodeScannerPlugin.java`: Google Play services' code scanner, which needs no camera
+permission; unsupported on a device without Play services). A release build is signed when
+`TOODO_ANDROID_KEYSTORE_FILE`, `TOODO_ANDROID_KEYSTORE_PASSWORD`, `TOODO_ANDROID_KEY_ALIAS`, and
+`TOODO_ANDROID_KEY_PASSWORD` name the upload key, whose certificate fingerprint
+`assetlinks.json` lists. Push needs APNs signing (the iOS target's `App.entitlements` sets
+`aps-environment`) and `android/app/google-services.json`, both supplied later; without that
+file the Android build skips the google-services plugin.
+
+##### Android release (Play internal testing)
+
+The `Android` workflow (`.github/workflows/android.yml`) builds `bundleRelease` and signs the AAB with the
+upload key. It runs on a push to `dev` or a manual dispatch, and builds without uploading on a pull request to
+`dev`. Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
+`ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
+`GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
+(`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName`
+(`TOODO_ANDROID_VERSION_NAME`) is the root `package.json` version. The signed AAB is always kept as the
+`toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
+upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
+owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
+release status. CI never publishes to production. Play re-signs what it delivers with the app signing key, so
+`assetlinks.json` lists that key's fingerprint (Play Console > App integrity > App signing) next to the upload key's.
+
+##### iOS release (TestFlight internal testing)
+
+The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight for internal testing
+only; it never submits a build for review or releases it. On each push to `dev` that touches the
+app, and when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
+`mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
+temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
+Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,
+register `com.dubusoft.toodo.NotificationService` when it is missing, and reuse or create one
+App Store profile per bundle id (`Toodo App Store <bundle id>`, holding the certificate whose
+serial the `.p12` carries). The script installs those profiles for the run, archives the App
+scheme (with the NotificationService extension) with manual signing (Apple Distribution and
+those profiles), so Xcode never provisions by itself or creates an Apple Development certificate,
+then exports with the same manual signing and uploads the build. The workflow needs the repository
+secrets `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_API_KEY_P8` (the `.p8` key's text),
+`IOS_DIST_P12_B64` (the certificate's `.p12` in base64), and `IOS_DIST_P12_PASSWORD`, and uses
+build number `github.run_number + 100`, which leaves 1-100 for builds uploaded by hand. To run the
+script on a Mac, export the same variables plus `BUILD_NUMBER` (greater than any earlier upload)
+and `UPLOAD=0` to export only the signed `.ipa`, or `UPLOAD=1` to upload it. Output goes to
+`mobile/ios/build/`. The upload fails until the app's App Store Connect record exists.
+
 ## Decisions
 
 - Toodo tracks; it doesn't execute. Worktrees, branches, agents, pull requests, CI, and
   merges stay with the executor, which records the outcome through MCP. This keeps the
   server free of external tools and lets any kind of executor use it.
 - Target: `toodo-server` on Linux, used through the web app (PWA) in a browser.
-- Backend in Rust (tokio); frontend in React + TypeScript with React Flow for the DAG.
-- Storage uses SQLite through `rusqlite` (single-user server; no async pool needed).
+- Backend in TypeScript on Bun; frontend in React + TypeScript with React Flow for the DAG.
+- Storage uses SQLite through `bun:sqlite` (single-user server; no async pool needed).
 - Task types are a fixed set (see [Task Types](#task-types)).
 - Completion criteria are `manual` or `url` only; Toodo doesn't read pull request or CI
   state.

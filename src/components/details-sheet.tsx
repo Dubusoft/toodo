@@ -1,13 +1,31 @@
+import { useMessages } from "@/lib/i18n";
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode, type Ref } from "react";
 import { XIcon } from "lucide-react";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { IconButton } from "@/components/button";
-import { useSwipeClose } from "@/lib/swipe-close";
+import { ResizeHandle } from "@/components/resize-handle";
+import { bringToFront } from "@/lib/front-panel";
+import { cn } from "@/lib/utils";
+
+/** Matches an open task details sheet. */
+export const detailsSheet = "[data-details-sheet]";
 
 /**
  * The frame of a task details sheet. From `md` up, a panel floating over the window's right side,
- * `width` wide. Below it, a bottom sheet sized to its content up to 90% of the screen, with a
- * grabber: dragging the grabber or the header down closes it.
+ * `width` wide. Below it, a page of its own filling the screen inside its safe-area insets, as the
+ * chat is there.
+ *
+ * From `md` up it keeps its place and width with the chat open, and the chat popup floats over it
+ * like a sticky note (see `src/index.css`): opening leaves the chat on top, even when the sheet takes
+ * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
+ * front, and one inside the chat brings the chat back. On a phone opening a task closes the
+ * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
+ * A lane working on the task shows with it (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
+ * full view of its own left of the sheet, layered with it, while the sheet docks against the
+ * window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Lane
+ * tab beside the Task tab in the sheet.
+ * `full` makes the sheet itself such a view from `lg` up, as a lane alone without a task shows:
+ * it fills the window from the sidebar's edge to the right edge, top to bottom, and is not resized.
  *
  * Opening it moves the focus to its heading, unless `takeFocus` is false; closing it returns
  * the focus to `returnFocus()`, or to what had it before, when the focus was in the sheet.
@@ -16,6 +34,8 @@ import { useSwipeClose } from "@/lib/swipe-close";
 export function DetailsSheet({
   ref,
   width,
+  title,
+  full = false,
   takeFocus = true,
   returnFocus,
   onClose,
@@ -24,23 +44,31 @@ export function DetailsSheet({
 }: {
   ref?: Ref<HTMLElement>;
   width: string;
+  /** The sheet's name and heading; Task details unless given. */
+  title?: string;
+  /** From `lg` up, fill the window right of the sidebar rather than float at `width`. */
+  full?: boolean;
   takeFocus?: boolean;
   returnFocus?: () => HTMLElement | null | undefined;
   onClose: () => void;
   banner?: ReactNode;
   children: ReactNode;
 }) {
+  const m = useMessages();
   const sheet = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  // Set while the sheet focuses its heading on opening, which leaves the chat on top.
+  const opening = useRef(false);
   const restore = useRef(returnFocus);
   restore.current = returnFocus;
-  const drag = useSwipeClose(onClose);
 
   useLayoutEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const element = sheet.current;
     if (takeFocus) {
+      opening.current = true;
       heading.current?.focus({ preventScroll: true });
+      opening.current = false;
     }
     return () => {
       const active = document.activeElement;
@@ -55,7 +83,16 @@ export function DetailsSheet({
     };
   }, []);
 
-  const dragHandlers = drag.handlers;
+  // The task list reads the sheet's width to stay clear of it.
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty("--details-width", width);
+    return () => {
+      document.documentElement.style.removeProperty("--details-width");
+    };
+  }, [width]);
+
+  // Closed, it leaves the chat on top again.
+  useLayoutEffect(() => () => bringToFront("chat"), []);
 
   return (
     <aside
@@ -67,37 +104,42 @@ export function DetailsSheet({
           ref.current = element;
         }
       }}
-      aria-label="Task details"
-      data-dragging={drag.dragging ? "" : undefined}
-      className="fixed z-40 flex flex-col overflow-hidden border bg-card shadow-xl max-md:inset-x-0 max-md:bottom-0 max-md:max-h-[90dvh] max-md:rounded-t-2xl max-md:border-b-0 max-md:pb-[env(safe-area-inset-bottom)] max-md:transition-transform max-md:data-dragging:transition-none motion-reduce:transition-none md:inset-y-4 md:right-4 md:w-(--sheet-width) md:rounded-xl"
-      style={
-        {
-          "--sheet-width": width,
-          transform: drag.offset === 0 ? undefined : `translateY(${drag.offset}px)`,
-        } as CSSProperties
-      }
+      aria-label={title ?? m.details.sheet.title}
+      data-details-sheet=""
+      onPointerDown={() => bringToFront("details")}
+      onFocus={() => {
+        if (!opening.current) bringToFront("details");
+      }}
+      className={cn(
+        "fixed z-40 flex flex-col overflow-hidden border bg-card shadow-xl",
+        "max-md:inset-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
+        "md:inset-y-4 md:right-4 md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
+        // Beside a lane's full view, docked against the window's right edge at full height.
+        "lg:lane-view-open:inset-y-0 lg:lane-view-open:right-0 lg:lane-view-open:rounded-none lg:lane-view-open:border-y-0 lg:lane-view-open:border-r-0 lg:lane-view-open:shadow-none",
+        // A full sheet is the view itself, right of the sidebar.
+        full && "lg:inset-y-0 lg:right-0 lg:left-(--sidebar-width) lg:w-auto lg:rounded-none lg:border-0 lg:shadow-none",
+      )}
+      style={{ "--sheet-width": width } as CSSProperties}
     >
-      <div className="flex shrink-0 justify-center pt-2 pb-1 md:hidden touch-none" {...dragHandlers}>
-        <span data-grabber aria-hidden className="h-1 w-9 rounded-full bg-muted-foreground/40" />
-      </div>
-      <div
-        className="flex shrink-0 items-center justify-between border-b px-4 py-2 max-md:touch-none max-md:pt-0"
-        {...dragHandlers}
-      >
+      {!full && <ResizeHandle label={m.details.sheet.resize} width="details-width" />}
+      <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">
         <h3 ref={heading} tabIndex={-1} className="text-xs font-medium text-muted-foreground outline-none">
-          Task details
+          {title ?? m.details.sheet.title}
         </h3>
         <IconButton
           size="sm"
           variant="ghost"
-          label="Close details"
-          tooltip="Close details (Esc)"
+          className="max-md:min-h-11 max-md:min-w-11"
+          label={m.details.sheet.close}
+          tooltip={m.details.sheet.closeTooltip}
           icon={<XIcon />}
           onClick={onClose}
         />
       </div>
       {banner}
-      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      {/* The bottom padding lets the end scroll clear of the chat button floating over this corner. A full sheet's
+          list is a column, so the lane in it grows to its foot (`LoneLane`). */}
+      <ul className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain pb-20", full && "lg:flex lg:flex-col")}>
         <ErrorBoundary label="the task details" as="li" className="m-4">
           {children}
         </ErrorBoundary>

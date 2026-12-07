@@ -1,0 +1,40 @@
+---
+name: toodo
+description: Record task plans, notes, dependencies, references, and status in Toodo.
+---
+
+# Task records
+
+Call list_workspaces and search_tasks before creating records. Read get_task for the task description, notes, references, status history, dependencies, dependents, and related tasks. current_task finds a task by ref, such as lane:search; use get_task with id when the task id is known.
+
+move_task moves a task, in any status, into another live workspace when it was filed in the wrong one. Only its workspace changes; its refs stay as recorded, and it follows the guidelines of its new workspace along with the global ones.
+
+When you change a task's criteria, especially to narrow its scope, reread the description and revise it in the same update_task call. An executor's brief is built from the description, so a stale one sends it after work the criteria dropped; the reply's notice says when criteria changed and the description didn't.
+
+{{task-description}}
+
+# Work and memory
+
+{{guidelines}}
+
+{{other-tasks}}
+
+To pick the next task, call list_tasks {"ready": true, "order": "unblocks", "brief": true}: ready tasks whose finish frees work due soonest come first, then those that free the most tasks.
+
+Set autopilot true in create_task, create_plan, or update_task only when the user asks for autopilot on that task: an executor may then take it up on its own once it is ready. A follow-up task is not marked unless the user asks for that one too. update_task with autopilot false clears the mark. list_tasks with autopilot true lists the marked tasks of every workspace, or of workspace_id; autopilotAt says since when each one is marked.
+
+{{merge-policy}}
+
+# Sticky notes
+
+The owner posts sticky notes on the app's board for the lead to turn into tasks. take_sticky_notes returns the notes posted since the last take and marks them taken; peek_sticky_notes reads them without marking them. Reply to people's chat messages before working through notes, and leave long investigation to a task: a note only needs to be registered.
+
+For a clear note, check search_tasks for duplicates, create the tasks with refs ["sticky:<id>"] and autopilot set to the note's autopilot, then call close_sticky_note with their task_ids. For an unclear note, call create_thread with sticky_note_id, ask in it with reply_in_chat thread_id, and set update_thread awaiting true; create no task until the owner answers there. get_sticky_note with thread_id finds the note an answer in that thread is about. A note with nothing to do is closed without task_ids and with a note saying why, such as a duplicate.
+
+# Completion and review
+
+{{completion}}
+
+{{review-timing}}
+
+Use add_dependency for prerequisites and add_related for context. Dependencies must remain acyclic. Read review_report to summarize recorded work in a period.

@@ -4,12 +4,18 @@ import {
   canAddDependency,
   dependenciesDone,
   dependencyEdges,
+  directDependents,
+  downstreamTasks,
   layoutTimeline,
   majorLabelOffset,
   openingViewport,
   relatedTasks,
+  rootBlockers,
+  type TimelineBar,
   timelineAxis,
+  timelineEdgeClearance,
   timelineEdgePath,
+  timelineOrder,
   timelineYears,
   yearPeriod,
 } from "@/lib/task-graph";
@@ -75,6 +81,35 @@ describe("timelineEdgePath", () => {
   it("turns back for a dependent that started the moment its prerequisite finished", () => {
     expect(timelineEdgePath({ x: 100, y: 20 }, { x: 100, y: 60 }, 40)).toBe("M 100 20 H 108 V 40 H 92 V 60 H 100");
   });
+
+  it("detours through the gap under the source row to a lane left of the labels in between", () => {
+    expect(timelineEdgePath({ x: 100, y: 20 }, { x: 300, y: 100 }, 40, 60)).toBe(
+      "M 100 20 H 108 V 40 H 52 V 80 H 292 V 100 H 300",
+    );
+  });
+});
+
+describe("timelineEdgeClearance", () => {
+  const bar = (row: number, x: number, blocks: { x: number; width: number }[]) =>
+    ({ row, x, width: 50, blocks }) as unknown as TimelineBar;
+  const bars = [
+    bar(0, 10, [{ x: 0, width: 50 }]),
+    bar(1, 200, [
+      { x: 5, width: 20 },
+      { x: 40, width: 10 },
+    ]),
+    bar(2, 150, []),
+    bar(3, 5, [{ x: 0, width: 50 }]),
+  ];
+
+  it("takes the end of the first block of the rows strictly between, or the bar start without blocks", () => {
+    expect(timelineEdgeClearance(bars, 0, 3)).toBe(150);
+    expect(timelineEdgeClearance(bars, 0, 2)).toBe(225);
+  });
+
+  it("is Infinity when no row lies between", () => {
+    expect(timelineEdgeClearance(bars, 1, 2)).toBe(Infinity);
+  });
 });
 
 describe("relatedTasks", () => {
@@ -92,6 +127,57 @@ describe("relatedTasks", () => {
     expect([...relatedTasks(tasks, 2)].sort()).toEqual([1, 2, 3]);
     expect([...relatedTasks(tasks, 1)].sort()).toEqual([1, 2, 3, 4]);
     expect([...relatedTasks(tasks, 6)]).toEqual([6]);
+  });
+});
+
+describe("directDependents", () => {
+  it("lists the tasks that depend on the task directly", () => {
+    const tasks = [task(1), task(2, { dependsOn: [1] }), task(3, { dependsOn: [2] }), task(4, { dependsOn: [1, 2] })];
+    expect(directDependents(tasks, 1)).toEqual([2, 4]);
+    expect(directDependents(tasks, 3)).toEqual([]);
+  });
+});
+
+describe("downstreamTasks", () => {
+  it("collects every task that depends on the task, directly or not", () => {
+    const tasks = [task(1), task(2, { dependsOn: [1] }), task(3, { dependsOn: [2] }), task(4, { dependsOn: [3, 2] }), task(5)];
+    expect([...downstreamTasks(tasks, 1)].sort()).toEqual([2, 3, 4]);
+    expect(downstreamTasks(tasks, 4).size).toBe(0);
+  });
+
+  it("stops on a cycle and never counts the task itself", () => {
+    const tasks = [task(1, { dependsOn: [3] }), task(2, { dependsOn: [1] }), task(3, { dependsOn: [2] })];
+    expect([...downstreamTasks(tasks, 1)].sort()).toEqual([2, 3]);
+  });
+});
+
+describe("rootBlockers", () => {
+  const byIdOf = (tasks: ReturnType<typeof task>[]) => new Map(tasks.map((each) => [each.id, each]));
+
+  it("finds the unfinished upstream tasks that wait on nothing unfinished", () => {
+    const tasks = [
+      task(1, { status: "in_progress" }),
+      task(2, { dependsOn: [1] }),
+      task(3, { status: "done" }),
+      task(4, { dependsOn: [3] }),
+      task(5, { dependsOn: [2, 4] }),
+    ];
+    expect(rootBlockers(tasks[4], byIdOf(tasks))).toEqual([4, 1]);
+  });
+
+  it("names a direct prerequisite that waits on nothing as its own root", () => {
+    const tasks = [task(1), task(2, { dependsOn: [1] })];
+    expect(rootBlockers(tasks[1], byIdOf(tasks))).toEqual([1]);
+  });
+
+  it("is empty when every prerequisite is done or unknown", () => {
+    const tasks = [task(1, { status: "done" }), task(2, { dependsOn: [1, 99] })];
+    expect(rootBlockers(tasks[1], byIdOf(tasks))).toEqual([]);
+  });
+
+  it("terminates on a cycle of prerequisites, which has no root", () => {
+    const tasks = [task(1, { dependsOn: [2] }), task(2, { dependsOn: [1] }), task(3, { dependsOn: [1] })];
+    expect(rootBlockers(tasks[2], byIdOf(tasks))).toEqual([]);
   });
 });
 
@@ -372,6 +458,16 @@ describe("layoutTimeline", () => {
     expect(after.majorTicks.map((tick) => tick.label)).toEqual(["2026-02"]);
   });
 
+  it("labels a fine hour or day alone outside English, under the date of the coarse tick", () => {
+    const hours = layoutTimeline([done], { now, scale: "hour", period: null });
+    const labels = (axis: ReturnType<typeof timelineAxis>) => [axis.ticks, axis.majorTicks].map((ticks) => ticks.map((tick) => tick.label));
+
+    expect(labels(timelineAxis(hours, 13 * 40, 15 * 40, "ko"))).toEqual([["13시", "14시"], ["2026년 1월 1일"]]);
+    expect(labels(timelineAxis(hours, 13 * 40, 15 * 40))).toEqual([["13:00", "14:00"], ["2026-01-01"]]);
+    const days = layoutTimeline([done], { now, scale: "day", period: null });
+    expect(labels(timelineAxis(days, -2 * 48, 0, "ko"))).toEqual([["30일", "31일"], ["2025년 12월"]]);
+  });
+
   it("draws the wait from the planned time through the completion of the last prerequisite", () => {
     const blocked = task(9, {
       dependsOn: [1],
@@ -398,6 +494,32 @@ describe("layoutTimeline", () => {
     expect(x.get(5)).toBe(layout.nowX! + 28 + 16);
     expect(x.get(7)).toBe(layout.nowX! + 2 * (28 + 16));
     expect(x.get(8)).toBe(layout.nowX);
+  });
+
+  it("keeps the chain of work in progress together: done prerequisite above it, followers right below", () => {
+    const older = task(10, {
+      status: "done",
+      milestones: milestones({ plannedAt: jan(1), startedAt: jan(2), completedAt: jan(3) }),
+    });
+    const prerequisite = task(11, {
+      status: "done",
+      milestones: milestones({ plannedAt: jan(1), startedAt: jan(1), completedAt: jan(4) }),
+    });
+    const active = task(12, {
+      status: "in_progress",
+      dependsOn: [11],
+      milestones: milestones({ plannedAt: jan(4), startedAt: jan(5) }),
+    });
+    const unrelated = task(13, { status: "planned" });
+    const follower = task(14, { status: "planned", dependsOn: [12] });
+    const next = task(15, { status: "planned", dependsOn: [14] });
+    const shown = [next, unrelated, follower, active, prerequisite, older];
+
+    const rows = (tasks: typeof shown) =>
+      layoutTimeline(tasks, { now, scale: "day", period: null }).bars.map((bar) => bar.task.id);
+    expect(rows(shown)).toEqual([10, 11, 12, 14, 15, 13]);
+    expect(rows(shown.filter((each) => each.status !== "done"))).toEqual([12, 14, 15, 13]);
+    expect(timelineOrder(shown, now).map((each) => each.id)).toEqual(rows(shown));
   });
 
   it("draws a task not started as long as its estimate, but never narrower than one without", () => {
@@ -467,14 +589,22 @@ describe("majorLabelOffset", () => {
 describe("openingViewport", () => {
   const panel = { visible: 1000 };
 
-  it("opens Hour, Day and Week with Now at the left edge and the first row at the top", () => {
+  it("opens Hour, Day and Week with Now a third of the way in and the first row at the top", () => {
     for (const scale of ["hour", "day", "week"] as const) {
-      expect(openingViewport({ scale, nowX: 50000, width: 96000 }, panel)).toEqual({ x: 16 - 50000, y: 0, zoom: 1 });
+      expect(openingViewport({ scale, nowX: 50000, width: 96000 }, panel)).toEqual({ x: 1000 / 3 - 50000, y: 0, zoom: 1 });
     }
   });
 
-  it("opens Month on the newest end of the axis", () => {
-    expect(openingViewport({ scale: "month", nowX: 200, width: 3000 }, panel)).toEqual({ x: -2016, y: 0, zoom: 1 });
+  it("opens on the start of the axis when fewer past days than a third of the panel come before Now", () => {
+    expect(openingViewport({ scale: "week", nowX: 120, width: 3000 }, panel)).toEqual({ x: 16, y: 0, zoom: 1 });
+  });
+
+  it("opens Month on the newest end of an axis that fits the panel", () => {
+    expect(openingViewport({ scale: "month", nowX: 200, width: 990 }, panel)).toEqual({ x: -6, y: 0, zoom: 1 });
+  });
+
+  it("opens Month with Now a third of the way in when its axis is wider than the panel", () => {
+    expect(openingViewport({ scale: "month", nowX: 2000, width: 3000 }, panel)).toEqual({ x: 1000 / 3 - 2000, y: 0, zoom: 1 });
   });
 
   it("falls back to the newest end of the axis when Now is outside it", () => {
