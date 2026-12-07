@@ -9,7 +9,7 @@ import { type AutopilotContract, planTask, taskRepo } from "./autopilot-plan.ts"
 import type { FlowDeps } from "./done-flow.ts";
 import { type LaunchInput, SandboxRefusal, validateLaunch } from "./launch.ts";
 import { laneReportFile, missingLaneFiles } from "./lane-files.ts";
-import { admitLaunch, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
+import { admitLaunch, createLaunchWorktree, type LaunchOutcome, placeLaunch, type PlacedLaunch } from "./launch-service.ts";
 import { type Observed, type Operation, type OperationSpec, type OperationStore, perform, plan, reconcile, settleOperation } from "./operations.ts";
 import type { Lane } from "./registry.ts";
 import { type RepoFacts, readRepoFacts } from "./repo-facts.ts";
@@ -30,6 +30,11 @@ import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
  * HOLD admission has its own row and leaves the launch planned. A queued key is drained only by that same execution,
  * after checking pause and the contract again. Queue presence never proves an attempted launch did not happen.
  *
+ * A repo task starts in its own worktree <worktree root>/<repo name>-<key> on the machine it is placed on, made before
+ * the lane starts by createLaunchWorktree (`dori launch --worktree`'s runner ops, reused when a resumed launch already
+ * made it): the runner names the repo's omo memory in it, and omo binds a session's memory from its cwd at start, so
+ * lanes of one repo share a memory only when they start inside a worktree that names it. When no worktree can be made
+ * (no checkout on that machine, a failed fetch) the launch goes on as below, with an AUTOPILOT_WORKTREE_FALLBACK line.
  * Remote placement deliberately drops the runner's declared checkout: launchLane without cwd lets the runner create
  * its own lanes/<key> directory, and the standard footer creates the worktree under that runner's reported root.
  * Local lanes cannot omit cwd (launchLane falls back to leadCwd) and cannot start under stateDir (the lane sandbox
@@ -90,6 +95,8 @@ export type ExecutorDeps = Omit<AutopilotDeps, "toodo"> & {
   readonly worktreeRoot: (label: string) => string | undefined;
   /** Creates the empty local lane directory and its parents; an existing directory is fine. */
   readonly makeLaneDir: (path: string) => Promise<void>;
+  /** Makes (or, already there, reuses) the lane's worktree of `repo` at `base` (`origin/<branch>`) on its placed machine; returns its path. */
+  readonly makeWorktree: (input: LaunchInput, placed: PlacedLaunch, repo: string, base: string) => Promise<string>;
   readonly readBrief: (path: string) => Promise<string | undefined>;
   readonly notify: (id: string, line: string) => void;
   /** The repo's real base branch and CI (readRepoFacts); absent or undefined keeps the configured merge base. */
@@ -335,13 +342,17 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
     if (!deps.queue().some((q) => q.key === data.laneKey)) return stop(deps, row, "review", ["hold-dropped"]);
   }
   const placement = await deps.place({ ...input, cwd: undefined });
-  let localCwd: string | undefined;
-  if (!placement.machine) {
-    const root = deps.worktreeRoot(machineRunner(undefined))?.replace(/\/+$/, "");
-    if (!root) return stop(deps, row, "review", ["worktree-root-missing"]);
-    localCwd = join(root, data.contract.repo === null ? data.laneKey : `${data.contract.repo.split("/").pop()}-${data.laneKey}`);
+  const repo = data.contract.repo;
+  const localRoot = placement.machine ? undefined : deps.worktreeRoot(machineRunner(undefined))?.replace(/\/+$/, "");
+  if (!placement.machine && !localRoot) return stop(deps, row, "review", ["worktree-root-missing"]);
+  let worktree: string | undefined;
+  if (repo !== null) {
+    try { worktree = await deps.makeWorktree(input, placement, repo, `origin/${data.contract.base}`); } catch (e) {
+      deps.out(`AUTOPILOT_WORKTREE_FALLBACK ${data.laneKey}: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
-  const placed = { ...placement, cwd: localCwd };
+  const localCwd = worktree === undefined && localRoot ? join(localRoot, repo === null ? data.laneKey : `${repo.split("/").pop()}-${data.laneKey}`) : undefined;
+  const placed = { ...placement, cwd: worktree ?? localCwd };
   const launch = { ...input, machine: placed.machine, cwd: placed.cwd };
   data = save(deps, row, { input: launch, placed });
   if (localCwd) {
@@ -514,6 +525,11 @@ export const liveExecutorDeps = (
     // The local runner's own report first; config.worktreeRoot is the lead's fallback for that host (ci-follow.ts does the same).
     worktreeRoot: (label) => (flow.runnerWorktreeRoot ?? ((l) => runnerWorktreeRoot(flow.config.stateDir, l)))(label) || flow.config.worktreeRoot || undefined,
     makeLaneDir: async (path) => { mkdirSync(dirname(path), { recursive: true }); ensureRunnerSubdir(dirname(path), basename(path)); },
+    makeWorktree: async (input, placed, repo, base) => {
+      const made = await createLaunchWorktree(flow, input, placed, { repo, base, reuse: true });
+      log(made.line);
+      return made.path;
+    },
     readBrief: async (path) => {
       try { return readFileSync(path, "utf8"); } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
