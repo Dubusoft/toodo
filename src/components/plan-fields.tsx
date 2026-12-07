@@ -1,5 +1,5 @@
 import { useI18n, useMessages } from "@/lib/i18n";
-import { useEffect, useRef, type Ref } from "react";
+import { useEffect, useId, useRef, type Ref } from "react";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { DateInput, type DateInputProps } from "@astryxdesign/core/DateInput";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
@@ -101,55 +101,65 @@ export function PlanFields({
 }) {
   const { m } = useI18n();
   const invalid = planEstimate(plan) === undefined;
+  const estimateErrorId = useId();
   // DateInput does not take autoFocus, so the due date is focused here, once, like the attribute.
   const dueDate = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (autoFocus === "dueDate") dueDate.current?.focus();
   }, []);
   return (
-    <div className="flex flex-wrap items-end gap-2">
-      <span title={m.tasks.estimateFieldHint}>
-        <TextInput
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-end gap-2">
+        <span title={m.tasks.estimateFieldHint}>
+          <TextInput
+            size="sm"
+            width={80}
+            inputMode="decimal"
+            placeholder={m.tasks.optional}
+            label={m.tasks.estimate}
+            aria-label={m.tasks.estimateField(suffix)}
+            // The border marks the error; the explanation is the message below the row, since the
+            // 80px field would wrap an inline status and a tooltip is not visible without hovering.
+            status={invalid ? { type: "error" } : undefined}
+            aria-describedby={invalid ? estimateErrorId : undefined}
+            hasAutoFocus={autoFocus === "estimate"}
+            value={plan.estimate}
+            onChange={(estimate) => onChange({ ...plan, estimate })}
+          />
+        </span>
+        <Selector
           size="sm"
-          width={80}
-          inputMode="decimal"
-          placeholder={m.tasks.optional}
-          label={m.tasks.estimate}
-          aria-label={m.tasks.estimateField(suffix)}
-          status={invalid ? { type: "error" } : undefined}
-          statusVariant="tooltip"
-          hasAutoFocus={autoFocus === "estimate"}
-          value={plan.estimate}
-          onChange={(estimate) => onChange({ ...plan, estimate })}
+          width={96}
+          label={m.tasks.estimateUnit(suffix)}
+          isLabelHidden
+          options={estimateUnits.map((value) => ({ value, label: m.tasks.estimateUnits[value] }))}
+          value={plan.estimateUnit}
+          onChange={(unit) => onChange({ ...plan, estimateUnit: unit as EstimateUnit })}
         />
-      </span>
-      <Selector
-        size="sm"
-        width={96}
-        label={m.tasks.estimateUnit(suffix)}
-        isLabelHidden
-        options={estimateUnits.map((value) => ({ value, label: m.tasks.estimateUnits[value] }))}
-        value={plan.estimateUnit}
-        onChange={(unit) => onChange({ ...plan, estimateUnit: unit as EstimateUnit })}
-      />
-      {!hideDueDate && (
-        <DueDateField
-          suffix={suffix}
-          value={plan.dueDate}
-          onChange={(dueDate) => onChange({ ...plan, dueDate })}
-          inputRef={dueDate}
-        />
+        {!hideDueDate && (
+          <DueDateField
+            suffix={suffix}
+            value={plan.dueDate}
+            onChange={(dueDate) => onChange({ ...plan, dueDate })}
+            inputRef={dueDate}
+          />
+        )}
+        <span className="min-w-48 flex-1" title={m.tasks.labelsFieldHint}>
+          <TextInput
+            size="sm"
+            placeholder={m.tasks.labelsFieldPlaceholder}
+            label={m.tasks.labels}
+            aria-label={m.tasks.labelsField(suffix)}
+            value={plan.labels}
+            onChange={(labels) => onChange({ ...plan, labels })}
+          />
+        </span>
+      </div>
+      {invalid && (
+        <p id={estimateErrorId} role="alert" className="text-xs text-destructive">
+          {m.tasks.estimateFieldHint}
+        </p>
       )}
-      <span className="min-w-48 flex-1" title={m.tasks.labelsFieldHint}>
-        <TextInput
-          size="sm"
-          placeholder={m.tasks.labelsFieldPlaceholder}
-          label={m.tasks.labels}
-          aria-label={m.tasks.labelsField(suffix)}
-          value={plan.labels}
-          onChange={(labels) => onChange({ ...plan, labels })}
-        />
-      </span>
     </div>
   );
 }
