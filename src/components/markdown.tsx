@@ -1,6 +1,6 @@
 import { openUrl } from "@/web/opener";
 import { Square, SquareCheck } from "lucide-react";
-import type { Parent, RootContent } from "mdast";
+import type { Parent, Root, RootContent } from "mdast";
 import { memo, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -128,6 +128,45 @@ function remarkTaskNumbers() {
   return linkTaskNumbers;
 }
 
+// A word that names a Windows path: one starting with a drive (C:\), a share (\\host), a variable (%USERPROFILE%\),
+// or ., .., or ~ and a backslash, or one with two backslashes, at least one before a letter or digit (runner\lanes\x).
+const windowsPathStart = /(?:^|[^\w\\])(?:[A-Za-z]:|%\w+%|\.{1,2}|~)\\|^\W*\\\\\w/;
+const isWindowsPath = (word: string) =>
+  windowsPathStart.test(word) || (/\\\w/.test(word) && word.split("\\").length > 2);
+// The characters Markdown lets a backslash escape: every ASCII punctuation mark.
+const escapedPunctuation = /\\([!-/:-@[-`{-~])/g;
+
+function keepPathBackslashes(parent: Parent, source: string) {
+  for (const child of parent.children) {
+    if (child.type === "text") {
+      const start = child.position?.start.offset;
+      const end = child.position?.end.offset;
+      if (start === undefined || end === undefined) continue;
+      let value = child.value;
+      let from = 0;
+      for (const [word] of source.slice(start, end).matchAll(/\S+/g)) {
+        const shown = word.replace(escapedPunctuation, "$1");
+        if (shown === word || !isWindowsPath(word)) continue;
+        const at = value.indexOf(shown, from);
+        if (at === -1) continue;
+        value = value.slice(0, at) + word + value.slice(at + shown.length);
+        from = at + word.length;
+      }
+      child.value = value;
+    } else if ("children" in child) {
+      keepPathBackslashes(child, source);
+    }
+  }
+}
+
+/**
+ * Puts back the backslashes Markdown's escapes took out of Windows paths, so `%USERPROFILE%\.toodo` does not show
+ * as `%USERPROFILE%.toodo`. Elsewhere a backslash still escapes, and code keeps its text as written anyway.
+ */
+function remarkPathBackslashes() {
+  return (tree: Root, file: { value: unknown }) => keepPathBackslashes(tree, String(file.value));
+}
+
 // A Markdown file read on its own, under the title of the dialog that shows it: its top two heading
 // levels stand out as a document's, and its web images show, requested without the app's address
 // as the referrer. Raw HTML stays text here too.
@@ -149,9 +188,14 @@ const documentComponents: Components = {
 
 // Only ~~double~~ tildes strike through: a single tilde shows up in home paths (~/.dori)
 // and ranges (10~20), and remark-gfm's default strikes everything between two of them.
-// The plugin lists are constants, so react-markdown keeps its processor between renders.
-const gfmPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }]];
-const gfmTaskNumberPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkTaskNumbers];
+// The plugin lists are constants, so react-markdown keeps its processor between renders. Backslashes go back
+// before task numbers split the text, while its nodes still point into the source.
+const gfmPlugins: Options["remarkPlugins"] = [[remarkGfm, { singleTilde: false }], remarkPathBackslashes];
+const gfmTaskNumberPlugins: Options["remarkPlugins"] = [
+  [remarkGfm, { singleTilde: false }],
+  remarkPathBackslashes,
+  remarkTaskNumbers,
+];
 
 /**
  * GitHub-flavored Markdown: a task description, note, or message, or with `variant="document"` a

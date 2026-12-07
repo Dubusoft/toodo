@@ -38,6 +38,19 @@ describe("Markdown", () => {
     expect(container).toHaveTextContent("Logs (~/.dori/out) and (~/.toodo/in) took 10~20 min, 30~40 min.");
   });
 
+  it("keeps the backslashes of Windows paths, while other escapes still work", () => {
+    const source =
+      "Out in C:\\Users\\hsnam\\.toodo\\runner\\lanes\\ap-782-1\\out\\VFT and **%USERPROFILE%\\.toodo**. " +
+      "\\*not emphasis\\* and `C:\\a\\.b`";
+    const { container } = render(<Markdown source={source} />);
+
+    expect(container).toHaveTextContent(
+      "Out in C:\\Users\\hsnam\\.toodo\\runner\\lanes\\ap-782-1\\out\\VFT and %USERPROFILE%\\.toodo. *not emphasis* and C:\\a\\.b",
+    );
+    expect(container.querySelector("strong")).toHaveTextContent(/^%USERPROFILE%\\\.toodo$/);
+    expect(container.querySelector("em")).toBeNull();
+  });
+
   it("drops links that are not web or mail links", () => {
     const { container } = render(<Markdown source={"[run](javascript:alert(1)) and [file](docs/a.md)"} />);
 
