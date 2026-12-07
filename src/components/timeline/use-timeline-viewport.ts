@@ -143,7 +143,8 @@ export function useTimelineViewport<N extends Node>({
 
   /**
    * Pans the timeline so the bar of a task is on screen: clear of the floating details sheet
-   * when `behindSheet`, and of the axis header and the panel's bottom edge.
+   * when `behindSheet` and the sheet floats over the window (md and wider), and of the axis
+   * header and the panel's bottom edge.
    */
   function reveal(id: TaskId, behindSheet: boolean) {
     const instance = flow.current;
@@ -152,8 +153,10 @@ export function useTimelineViewport<N extends Node>({
     if (instance === null || box === undefined || bar === undefined) {
       return;
     }
+    // Below md, the details are a page of their own, not a sheet over the chart.
+    const sheetFloats = window.matchMedia?.("(min-width: 768px)").matches ?? true;
     const sheetLeft = window.innerWidth - sheetMargin - sheetWidthIn(window.innerWidth);
-    const visibleRight = (behindSheet ? Math.min(box.right, sheetLeft) : box.right) - 16;
+    const visibleRight = (behindSheet && sheetFloats ? Math.min(box.right, sheetLeft) : box.right) - 16;
     const { x, y, zoom } = instance.getViewport();
     const left = box.left + x + bar.x;
     // Shifts that put the bar's left end at the panel's left edge, or its right end at the visible right.
