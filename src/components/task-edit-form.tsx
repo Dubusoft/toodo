@@ -142,10 +142,18 @@ export function TaskEditForm({
             type="submit"
             size="sm"
             variant="primary"
+            className="max-md:min-h-11"
             label={updateTask.isPending ? m.details.actions.saving : m.common.save}
             isDisabled={updateTask.isPending || estimate === undefined || criteriaInvalid || title.trim() === ""}
           />
-          <Button type="button" size="sm" variant="ghost" label={m.details.actions.discard} onClick={guard.request} />
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="max-md:min-h-11"
+            label={m.details.actions.discard}
+            onClick={guard.request}
+          />
         </div>
       )}
       {updateTask.isError && (
