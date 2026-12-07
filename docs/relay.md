@@ -197,8 +197,10 @@ the host by command inside the session, as anywhere else (`server/src/http/sign-
 The app learns the host from its link, `#host=<hostId>`, and keeps it. The relay stays on by itself while the host is
 signed in to toodo.dev, and signing in with that account on toodo.dev or in an app opens
 `https://app.toodo.dev/#host=<hostId>`: the device reaches the host from anywhere, the host id in the link is the one its identity check pins,
-and the device signs in with the command its screen shows. A build without a host asks for the link and starts nothing
-else. The Capacitor shell (`mobile/`, whose `build:web` sets `VITE_TOODO_RELAY`) bundles this build: a link the OS
+and the device signs in with the command its screen shows. A build without a host offers the
+toodo.dev account sign-in and starts nothing else; the browser build shows a sign-in link, and
+the native shells open sign-in in the system browser. The Capacitor shell (`mobile/`, whose
+`build:web` sets `VITE_TOODO_RELAY`) bundles this build: a link the OS
 opens it with (`https://app.toodo.dev/#host=<hostId>` or `toodo://...#host=<hostId>`) reloads it with the link's hash,
 and going to the background closes its session, so the first request after it returns opens a new one. The Tauri
 desktop shell bundles it too and follows `toodo://...#host=<hostId>` links the same way. Both shells sign in with

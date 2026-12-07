@@ -153,7 +153,7 @@ describe("ServerAccess", () => {
     expect(screen.getByText("Connecting to the server...")).toHaveAttribute("role", "status");
     expect(screen.queryByText("Sign in with your toodo.dev account to open your tasks.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign in with your toodo.dev account" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Use a different server" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use a different server" })).toBeNull();
 
     await act(async () => answer(reply(404, "not found")));
 
@@ -162,11 +162,8 @@ describe("ServerAccess", () => {
     expect(screen.queryByText("Connecting to the server...")).toBeNull();
   });
 
-  it("says a relay host did not answer, offers another server, and asks it again once the server answers", async () => {
+  it("says a relay host did not answer, offers the account's current server instead, and asks it again once the server answers", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
-    localStorage.setItem("toodo-relay-host", relay.host);
-    const reload = vi.fn();
-    vi.stubGlobal("location", { ...location, reload });
     const server = fakeServer("waiting");
     let reachable = false;
     vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
@@ -176,7 +173,7 @@ describe("ServerAccess", () => {
     renderAccess();
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("This server did not answer. It may be offline, or the link may be wrong.");
+    expect(alert).toHaveTextContent("This server did not answer. It may be offline.");
     expect(alert).not.toHaveTextContent("TypeError");
     const raw = screen.getByText("could not reach the host through the relay: no session within 15 s");
     expect(raw.closest("details")).not.toBeNull();
@@ -185,15 +182,18 @@ describe("ServerAccess", () => {
     expect(screen.queryByRole("button", { name: "Retry now" })).toBeNull();
     expect(screen.queryByText("Sign in with your toodo.dev account to open your tasks.")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Use a different server" }));
-    expect(localStorage.getItem("toodo-relay-host")).toBeNull();
-    expect(reload).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Use a different server" })).toBeNull();
+    // The sign-in names no host, so toodo.dev opens the account's current server in place of this one.
+    expect(screen.getByText("To open the server your toodo.dev account has now, sign in with that account.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with your toodo.dev account" }).getAttribute("href")).not.toContain("host=");
 
     // The failed question marked the server unreachable, so the offline banner's retry brings it back.
     await waitFor(() => expect(reachability()).toBe("unreachable"));
     reachable = true;
     act(() => retryNow());
-    expect(await screen.findByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
+    // The unreachable screen has the same sign-in link, so wait for the sign-in screen's own intro.
+    expect(await screen.findByText("Sign in with your toodo.dev account to open your tasks.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
     expect(reachability()).toBe("reachable");
     expect(screen.queryByRole("alert")).toBeNull();
   });

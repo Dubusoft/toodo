@@ -112,12 +112,9 @@ grant as a page opened with the link would. Other links are ignored.
 ### Account Sign-in
 
 On Windows, macOS, and Linux, an app that knows no host yet opens on **Sign in with your
-toodo.dev account**, with a folded **Connect with a server link instead** toggle below it as the
-other way in. The toggle is closed by default; it opens the **Server link or host ID** field, which
-is only needed for a server that is not linked to the toodo.dev account, with where to get the
-value (on that server, `toodo remote status` prints the app link while the relay is online;
-the 26-character host ID works too). A toodo.dev
-account has one server, and the sign-in opens it directly. When the account's server is linked
+toodo.dev account**. Native shells open the account sign-in in the system browser; the browser
+build shows a link to the toodo.dev sign-in. When sign-in returns to the app, it opens the
+account's server directly. When the account's server is linked
 but not online (`toodo://open#error=machine&server=offline`), the app stays on the sign-in and
 says to check that Toodo runs there, or to disconnect it on toodo.dev first to use another
 server; it offers no install. Only when toodo.dev answers that the account has no server
@@ -137,7 +134,7 @@ server; it offers no install. Only when toodo.dev answers that the account has n
     release, pinned to it with `--version`), finish its first-run setup in a browser with **Link to your
     toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
     then choose **Connect to the server** to go on as below.
-- **2. Connect to a server** goes back to the sign-in, with the folded server link toggle below it.
+- **2. Connect to a server** goes back to the sign-in.
 
 Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
 the card.
@@ -148,6 +145,11 @@ server** signs it out of the account, and takes the app back to its first screen
 what comes next. The disconnected server keeps its tasks and data, and running the account
 page's install command there connects it again. toodo.dev refuses a second server while the
 account has one, with a message that names it; Dori runners link next to the server as before.
+
+The app itself can also forget the server it opens, without disconnecting it: Settings >
+Advanced > **Use a different server** asks for confirmation, then returns the app to its first
+screen. When the server does not answer before sign-in, its screen offers the toodo.dev sign-in,
+which opens the account's current server instead.
 
 To use this computer as your first Toodo machine, choose **1. Install a server**, then
 **1) Install on this computer**, and wait until **Use this computer** offers linking:

@@ -23,7 +23,7 @@ import {
   type SignInPlatform,
 } from "@/web/devices";
 import { reachability, serverFetch, subscribeReachability } from "@/web/connection";
-import { accountGrant, forgetRelayHost, relayHost } from "@/web/server";
+import { accountGrant, relayHost } from "@/web/server";
 import { isSignedIn, setToken, subscribeToken } from "@/web/session";
 import { setupState, type SetupState } from "@/web/setup";
 
@@ -61,7 +61,7 @@ export function ServerAccess({ children }: { children: ReactNode }) {
  * setting up; one that cannot say, such as a server from before setup, gets the sign-in screen. A server reached
  * through the relay is linked to an account, so it is set up already: it is asked for that link only to learn that it
  * answers. Until it has, its screen says the app is connecting rather than that it is linked, and one that cannot be
- * reached offers to choose another server. The relay host is asked through `serverFetch`, so a failure also marks the
+ * reached says so and offers the toodo.dev sign-in. The relay host is asked through `serverFetch`, so a failure also marks the
  * server unreachable: the app's offline banner offers the retry, and once the server answers again the host is asked
  * again.
  */
@@ -120,14 +120,14 @@ function Connecting() {
   return (
     <AccessCard title={t.title}>
       <Progress>{t.connecting}</Progress>
-      <DifferentServer />
     </AccessCard>
   );
 }
 
 /**
- * The screen of a relay host that did not answer: what that means, the failure itself only on request, and the way back
- * to choosing another server. Its retry is the offline banner's, which shows at the same time.
+ * The screen of a relay host that did not answer: what that means, the failure itself only on request, and the toodo.dev
+ * sign-in, which opens the account's current server in its place (its link names that host). Its retry is the offline
+ * banner's, which shows at the same time.
  */
 function Unreachable({ error }: { error: string }) {
   const t = useMessages().settings.serverAccess;
@@ -138,25 +138,20 @@ function Unreachable({ error }: { error: string }) {
         <summary className="cursor-pointer py-3.5">{t.accountOpenFailedDetails}</summary>
         <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{error}</p>
       </details>
-      <DifferentServer />
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">{t.relayUnreachableAccount}</p>
+        {accountSignInInBrowser() ? (
+          <BrowserAccountSignIn hostId={null} />
+        ) : (
+          <a
+            href={accountSignInUrl(null)}
+            className="self-start rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+          >
+            {t.account}
+          </a>
+        )}
+      </div>
     </AccessCard>
-  );
-}
-
-/** Forgets the relay host this app reaches and reloads into the form that asks for another. */
-function DifferentServer() {
-  const t = useMessages().settings.serverAccess;
-  return (
-    <Button
-      type="button"
-      variant="secondary"
-      className="self-start"
-      label={t.differentServer}
-      onClick={() => {
-        forgetRelayHost();
-        location.reload();
-      }}
-    />
   );
 }
 
