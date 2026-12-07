@@ -70,7 +70,7 @@ export const tasks: Partial<Messages["tasks"]> = {
   taskFilters: "태스크 필터",
   searchTasks: "태스크 검색",
   searchPlaceholder: "태스크 또는 #번호 검색",
-  searchHint: "제목, 설명, 노트, ref 또는 #번호 검색",
+  searchHint: "제목, 설명, 노트, 참조 또는 #번호 검색",
   statusFilter: "상태 필터",
   typeFilter: "유형 필터",
   autopilotFilter: "에이전트 자동 시작으로 표시된 태스크만 보기",

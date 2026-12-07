@@ -352,8 +352,9 @@ describe("TaskList of a workspace", () => {
     for (const name of ["Branch", "Worktree", "Pull request", "Runs", "Git activity"]) {
       expect(within(details).queryByRole("region", { name })).not.toBeInTheDocument();
     }
-    const refs = await within(details).findByRole("list", { name: "Refs of #4" });
-    expect(within(refs).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Lanedraft", "PR#7"]);
+    const refs = await within(details).findByRole("list", { name: "Links of #4" });
+    expect(within(refs).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["PR#7"]);
+    expect(within(details).getByLabelText("Technical details of #4")).toHaveTextContent("Lanedraft");
     const pullRequest = within(refs).getByRole("link", { name: "Pull request #7" });
     expect(pullRequest).toHaveTextContent("#7");
     expect(pullRequest).toHaveAttribute("href", "https://github.com/acme/app/pull/7");

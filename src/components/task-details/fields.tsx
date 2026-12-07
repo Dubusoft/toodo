@@ -36,17 +36,24 @@ function eventLabel(event: TaskEvent, m: Messages): string {
   }
 }
 
+/** Reasons an agent run wrote when it started a task: `Lane <key>`, `Autopilot <key>: <mode>`, or the older `Started Autopilot ...`. */
+const runReason = /^(?:Lane \S+$|Autopilot \S+: |Started Autopilot\b)/;
+
+function isRunReason(event: TaskEvent): boolean {
+  return event.reason !== null && runReason.test(event.reason);
+}
+
 /** The status changes of `task` that were recorded with a reason, oldest first. */
-function TaskReasons({ task }: { task: Task }) {
+function TaskReasons({ id, events }: { id: number; events: TaskEvent[] }) {
   const { locale, m } = useI18n();
-  const reasons = task.timeline.filter((event) => event.reason !== null);
+  const reasons = events.filter((event) => event.reason !== null);
   if (reasons.length === 0) {
     return null;
   }
   return (
     // From md up the times, labels, and reasons line up in columns; on a phone each reason takes a line of its own.
     <ol
-      aria-label={m.details.fields.reasons(task.id)}
+      aria-label={m.details.fields.reasons(id)}
       className="mt-1 flex flex-col gap-0.5 max-md:gap-2 md:grid md:grid-cols-[auto_auto_minmax(0,1fr)] md:gap-x-2"
     >
       {reasons.map((event, index) => (
@@ -108,16 +115,22 @@ function TaskRef({ value }: { value: string }) {
   );
 }
 
-/** Where the work of a task is tracked or discussed, in the order the references were added. */
+/** Whether a reference opens in the browser: a URL or a `pr:<url>`. */
+function isLinkRef(value: string): boolean {
+  return httpUrl.test(value) || (value.startsWith("pr:") && httpUrl.test(value.slice(3)));
+}
+
+/** The references of a task that open in the browser, in the order they were added. */
 export function TaskRefs({ task }: { task: Task }) {
   const m = useMessages();
-  if (task.refs.length === 0) {
+  const links = task.refs.filter(isLinkRef);
+  if (links.length === 0) {
     return null;
   }
   return (
     <DetailField label={m.details.fields.refs}>
       <ul aria-label={m.details.fields.refsOf(task.id)} className="flex flex-col gap-0.5">
-        {task.refs.map((value) => (
+        {links.map((value) => (
           <li key={value} className="flex min-w-0">
             <TaskRef value={value} />
           </li>
@@ -127,6 +140,32 @@ export function TaskRefs({ task }: { task: Task }) {
   );
 }
 
+/** What is only of use to debug a task: references that are no links and the runs that started it. Collapsed. */
+export function TaskTechnicalInfo({ task }: { task: Task }) {
+  const m = useMessages();
+  const refs = task.refs.filter((value) => !isLinkRef(value));
+  const runs = task.timeline.filter(isRunReason);
+  if (refs.length === 0 && runs.length === 0) {
+    return null;
+  }
+  return (
+    <details aria-label={m.details.fields.technicalOf(task.id)} className="text-xs">
+      <summary className="cursor-pointer rounded-sm py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11 max-md:py-3">
+        {m.details.fields.technical}
+      </summary>
+      {refs.length > 0 && (
+        <ul aria-label={m.details.fields.rawRefsOf(task.id)} className="mt-1 flex flex-col gap-0.5">
+          {refs.map((value) => (
+            <li key={value} className="flex min-w-0">
+              <TaskRef value={value} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <TaskReasons id={task.id} events={runs} />
+    </details>
+  );
+}
 
 export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean }) {
   const m = useMessages();
@@ -147,7 +186,7 @@ export function TaskTimeline({ task, detailed }: { task: Task; detailed: boolean
             </div>
           ))}
         </dl>
-        <TaskReasons task={task} />
+        <TaskReasons id={task.id} events={task.timeline.filter((event) => !isRunReason(event))} />
       </DetailField>
     );
   }
