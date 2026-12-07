@@ -5,14 +5,14 @@ import { tonePanel } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { leaveDemo } from "@/web/server";
 
-/** Leaves demo mode for the app's first screen, which asks for the host to reach. */
+/** Leaves demo mode for the app's first screen (getting started), which asks for the host to reach. */
 export function exitDemo(): void {
   leaveDemo();
   location.reload();
 }
 
 /**
- * Says the app shows the demo's sample data, and offers to leave it. Fixed over the top, since the app fills the screen:
+ * Says the app shows the demo's sample data, and offers to leave it for getting started. Fixed over the top, since the app fills the screen:
  * centered on a wide screen, and at the right on a phone, where the header's title takes the left.
  */
 export function DemoBanner() {
@@ -27,8 +27,10 @@ export function DemoBanner() {
       )}
     >
       <FlaskConical aria-hidden className="size-3.5 shrink-0" />
-      <span className="font-medium">{t.region}</span>
-      <span className="truncate max-md:hidden">{t.banner}</span>
+      <span className="font-medium" title={t.banner}>
+        {t.sample}
+      </span>
+      <span className="truncate max-md:hidden">· {t.banner}</span>
       <Button size="sm" variant="secondary" label={t.exit} onClick={exitDemo} />
     </div>
   );

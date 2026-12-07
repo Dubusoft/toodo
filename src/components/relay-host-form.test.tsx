@@ -96,7 +96,7 @@ describe("RelayHostForm", () => {
     vi.stubGlobal("location", { ...location, reload });
     render(<RelayHostForm />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Try the demo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Look around first" }));
 
     expect(localStorage.getItem("toodo-demo")).not.toBeNull();
     expect(reload).toHaveBeenCalledOnce();
@@ -330,7 +330,7 @@ describe("RelayHostForm", () => {
     expect(screen.queryByRole("button", { name: t.startConnect })).toBeNull();
     expect(screen.queryByText(t.accountNoMachineHere)).toBeNull();
     expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Look around first" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: shown(t.manageAccount) })).toBeInTheDocument();
   });
 
@@ -372,7 +372,7 @@ describe("RelayHostForm", () => {
     expect(screen.getByRole("button", { name: t.installHere })).toBeInTheDocument();
     choose("Back");
     expect(screen.getByRole("button", { name: t.startInstall })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try the demo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Look around first" })).toBeInTheDocument();
     choose("Back");
     expect(screen.getByRole("button", { name: "Sign in with your toodo.dev account" })).toBeInTheDocument();
   });
