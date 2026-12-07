@@ -179,8 +179,10 @@ See [Versions and Releases](docs/server.md#versions-and-releases) and the releas
   `package-lock.json`, and `npm run check-version` checks that they agree.
 - Before a release: `npm audit` at the root and `bun audit` in
   `dori/skills/dori-mode/scripts`, then build and smoke-test the packages:
-  `scripts/build-binary.sh <platform> <dir>`, `scripts/package-release.sh`,
-  `node scripts/package-npm.mjs`, and `node scripts/smoke-npm.mjs` (see
+  `scripts/build-binary.sh <platform> <dir>` and `scripts/package-release.sh` for every
+  platform (Bun cross-compiles, so one machine builds all seven; `package-npm.mjs` needs
+  each one's `.sha256`), then `node scripts/package-npm.mjs` and
+  `node scripts/smoke-npm.mjs`, which needs the network for `toodo init` (see
   [docs/server.md](docs/server.md#npm)).
 - A source checkout is the contributor setup: a host can run the server from one as
   `toodo.service` (see [docs/host.md](docs/host.md)). There `toodo` is the command for people (`toodo update`,

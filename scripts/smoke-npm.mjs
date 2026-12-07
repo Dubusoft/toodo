@@ -6,6 +6,8 @@
 // fetches and checks the asset of this platform), runs `toodo init`, and checks that the
 // server answers. Everything (HOME, npm cache, data directory) lives in one temporary
 // directory that is removed afterwards; the server listens on a free loopback port.
+// `toodo init` sets Dori up as on a user's machine, so it needs the network: it downloads
+// bun, hc, and omo, and installs Dori's dependencies from the public npm registry.
 // Usage: node scripts/smoke-npm.mjs <staged dir> --assets <assets dir> [--keep]
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -60,6 +62,12 @@ function runInherited(command, args, options) {
     child.once('error', (error) => reject(new SmokeError(`cannot run ${command}: ${error.message}; check that it is on PATH.`)));
     child.once('close', (code) => resolve(code));
   });
+}
+
+// A user's machine starts without hc: drop the PATH entries that hold one, or the hc installer
+// links only herdr-core into the scratch ~/.local/bin and toodo init finds no hc there.
+function withoutHc(searchPath) {
+  return searchPath.split(path.delimiter).filter((dir) => dir && !existsSync(path.join(dir, 'hc'))).join(path.delimiter);
 }
 
 function readJson(file) {
@@ -144,7 +152,7 @@ function startRegistry(packages) {
 function isolatedEnv(root, prefix, registry) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (/^(npm_|TOODO_|XDG_|CODEX_HOME$)/i.test(key)) continue;
+    if (/^(npm_|TOODO_|DORI_|XDG_|CODEX_HOME$)/i.test(key)) continue;
     env[key] = value;
   }
   const home = path.join(root, 'home');
@@ -230,7 +238,10 @@ async function smoke(staged, assets, root) {
     const data = path.join(root, 'data');
     try {
       step(`running toodo init on port ${port}`);
-      const init = run(toodo, ['init', '--no-service', '--no-mcp', '--port', String(port), '--data-dir', data], { env });
+      // init installs Dori's dependencies with bun from the public registry: the local one serves
+      // only @dubusoft/toodo, and a synchronous run would also block it from answering.
+      const initEnv = { ...env, PATH: withoutHc(env.PATH), npm_config_registry: 'https://registry.npmjs.org/' };
+      const init = run(toodo, ['init', '--no-service', '--no-mcp', '--port', String(port), '--data-dir', data], { env: initEnv });
       process.stdout.write(init.stdout);
       process.stderr.write(init.stderr);
       if (init.status !== 0) fail(`toodo init failed (exit ${init.status}); see its output above.`);
