@@ -62,6 +62,8 @@ export function serverText(text: string, m: Messages, locale: Locale): string {
  * the same time: `Paused: <reason>` and `Resumed: <reason>` beside a pause or resume
  * (`server/src/mcp/tools/lifecycle.ts`), and `Paused: waiting on <tasks>` beside the
  * `Waiting on <tasks>` of a prerequisite's pause (`server/src/storage/task-dependencies.ts`).
+ * It also covers the wait sentences recorded as both event reasons and notes by
+ * `server/src/storage/task-waits.ts`.
  */
 export function restatesStatusReason(note: TaskNote, timeline: TaskEvent[]): boolean {
   return timeline.some(
@@ -70,12 +72,16 @@ export function restatesStatusReason(note: TaskNote, timeline: TaskEvent[]): boo
       at === note.at &&
       (note.body === `Paused: ${reason}` ||
         note.body === `Resumed: ${reason}` ||
-        (reason.startsWith("Waiting on ") && note.body === `Paused: waiting on ${reason.slice("Waiting on ".length)}`)),
+        (reason.startsWith("Waiting on ") && note.body === `Paused: waiting on ${reason.slice("Waiting on ".length)}`) ||
+        (note.body === reason && WAIT_REASON.test(reason))),
   );
 }
 
 /** A wait's time as the server writes it: RFC 3339 in UTC, or Unix seconds out of its range. */
 const WAIT_TIME = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z|-?\\d+";
+const WAIT_REASON = new RegExp(
+  `^(?:Waiting until (?:${WAIT_TIME})(?::[\\s\\S]*)?|Wait ended early(?::[\\s\\S]*)?|Wait until (?:${WAIT_TIME}) ended)$`,
+);
 
 function waitTime(value: string, locale: Locale): string {
   const millis = Date.parse(value);
