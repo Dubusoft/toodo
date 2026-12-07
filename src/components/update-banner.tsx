@@ -25,7 +25,8 @@ export function UpdateBanner() {
       role="status"
       aria-label={m.app.update.region}
       className={cn(
-        "fixed inset-x-2 top-2 z-50 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
+        // On a phone it sits below the header (menu button) and under the drawer's z-30 backdrop, so an open drawer covers it.
+        "fixed inset-x-2 top-2 z-50 max-md:top-16 max-md:z-20 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-lg p-3 text-sm shadow-md print:hidden",
         tonePanel.info,
       )}
     >
