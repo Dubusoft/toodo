@@ -21,7 +21,6 @@ export const settings: Partial<Messages["settings"]> = {
     guidelines: "AI 지침",
     backups: "백업 및 복원",
     trash: "휴지통",
-    about: "정보",
     advanced: "고급",
   },
   groups: { mine: "내 설정", data: "데이터", advanced: "고급" },
@@ -31,11 +30,17 @@ export const settings: Partial<Messages["settings"]> = {
   voiceAutoSendDescription:
     "채팅에서 말을 멈추면 짧은 카운트다운 뒤 메시지를 자동으로 보냅니다. 끄면 보내기 버튼으로 보냅니다. 이 기기에만 적용됩니다.",
   version: "버전",
-  connecting: "백엔드에 연결하는 중...",
-  newVersion: (version: string) => `Toodo ${version} 업데이트가 나왔습니다`,
-  howToUpdate: "업데이트 방법",
-  updateAvailable: "{channel} 채널에 {version}이(가) 나왔습니다.",
-  updateHow: "Toodo 서버가 실행 중인 컴퓨터에서 {command}를 실행하세요.",
+  connecting: "불러오는 중…",
+  newVersion: (version: string, channel: string) => `Toodo ${version} 업데이트가 나왔습니다 (${channel}\u00a0채널)`,
+  upToDate: "최신 버전입니다.",
+  updateHow: {
+    web: "Toodo 서버가 실행 중인 컴퓨터에서 서버를 업데이트하세요. 업데이트가 끝나면 이\u00a0페이지에서 새로고침을 안내합니다.",
+    tauri: "Toodo 서버가 실행 중인 컴퓨터에서 서버를 업데이트하세요. 이\u00a0데스크톱 앱 자체는 메뉴\u00a0막대나 시스템 트레이 아이콘의 {menu}에서 업데이트하세요.",
+    capacitor: "Toodo 서버가 실행 중인 컴퓨터에서 서버를 업데이트하세요. 이\u00a0기기에서는 업데이트할\u00a0수\u00a0없습니다.",
+  },
+  showCommand: "명령 보기",
+  copyCommand: "복사",
+  copiedCommand: "복사됨",
   showHow: "방법 보기",
   updateCheckFailed: (error: string) => `업데이트 확인: ${error}`,
   appLanguage: "앱 언어",
@@ -726,9 +731,6 @@ export const settings: Partial<Messages["settings"]> = {
     replaced: (name) => `${name}을(를) 교체했습니다.`,
     deleted: (name) => `${name}을(를) 삭제했습니다.`,
   },
-  about: {
-    upToDate: "최신 버전입니다.",
-  },
   advanced: {
     intro: "Toodo 서버와 Dori를 운영하는 사람을 위한 자세한 정보입니다. 평소에는 필요하지 않습니다.",
     agentConnection: "코딩 에이전트 연결",
@@ -740,7 +742,6 @@ export const settings: Partial<Messages["settings"]> = {
     setupPrerequisites:
       "에이전트를 실행하는 모든 컴퓨터에는 git과 GitHub CLI(gh)\u2060도 필요하고, gh는 GitHub에 로그인되어 있어야 합니다. {site}에서 gh를 설치한 뒤 그 컴퓨터에서 {login} 명령을 실행하세요. {doctor} 명령이 git과 gh 설치, gh 로그인 여부를 확인합니다.",
     hostOnlyKeys: (count: number) => `호스트에서만 변경 (${count}개)`,
-    updateCheck: "업데이트 확인",
     differentServer: "다른 서버 사용",
     differentServerIntro: "이 앱이 지금 연결된 서버를 잊고 첫 로그인 화면으로 돌아갑니다. 서버의 데이터는 그대로 남습니다.",
     differentServerTitle: "다른 서버를 사용할까요?",

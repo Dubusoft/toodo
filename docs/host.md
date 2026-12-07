@@ -36,7 +36,7 @@ in a new data directory.
 - `systemctl --user reload toodo.service` (`SIGHUP`) replaces only the Worker with the code
   on disk. `TOODO_SUPERVISOR=off` in the unit runs the core alone (safe mode).
 - Every minute the host pings healthchecks.io (see [Health Checks](#health-checks)).
-- The checkout reports the version of its branch (Settings > About, `toodo --version`): on
+- The checkout reports the version of its branch (Settings > General, `toodo --version`): on
   `main` the version in `package.json`; on any other branch the dev channel's next patch
   with the commit, e.g. `2.0.1-dev+2dc7be1`. npm publishes no such build, so the update
   check says the checkout updates with `toodo update` instead of comparing it with the GitHub releases.

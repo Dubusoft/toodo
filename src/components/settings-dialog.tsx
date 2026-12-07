@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEv
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Selector } from "@astryxdesign/core/Selector";
-import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, CircleArrowUp, DatabaseBackup, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
 import { useAppLanguageChoice } from "@/components/app-language-setting";
@@ -17,7 +17,7 @@ import { Button, IconButton } from "@/components/button";
 import { useServerDown } from "@/components/task-common";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Guidelines } from "@/components/workspace-guidelines";
-import { commands, type UpdateCheck } from "@/lib/bindings";
+import { commands } from "@/lib/bindings";
 import { useGuidelines, useMcpServerInfo } from "@/lib/queries";
 import { fill, useMessages } from "@/lib/i18n";
 import { appInfoKey, updateCheckKey } from "@/lib/queries/keys";
@@ -25,8 +25,10 @@ import { en, type Messages } from "@/locales/en";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
+import { toneText } from "@/lib/status-styles";
 import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
 import { cn } from "@/lib/utils";
+import { platform } from "@/platform";
 
 export type SettingsSection =
   | "general"
@@ -37,7 +39,6 @@ export type SettingsSection =
   | "guidelines"
   | "backups"
   | "trash"
-  | "about"
   | "advanced";
 
 type Section = {
@@ -58,22 +59,21 @@ const SECTIONS = {
   guidelines: { id: "guidelines", icon: <ScrollText /> },
   backups: { id: "backups", icon: <DatabaseBackup />, status: <BackupStatusLabel /> },
   trash: { id: "trash", icon: <Trash2 /> },
-  about: { id: "about", icon: <Info /> },
   advanced: { id: "advanced", icon: <Wrench /> },
 } satisfies Record<string, Section>;
 
 /**
- * The sections in three groups, most used first: My settings, with About last; Data; and Advanced,
- * which holds the connections, Dori's section only once the server has Dori (Advanced says how to
- * turn it on once it is known not to), the AI guidelines only once an agent is connected, and
- * Advanced. My settings holds Account & devices, which in the app built for the relay also carries
- * the toodo.dev account and its deletion.
+ * The sections in three groups, most used first: My settings; Data; and Advanced, which holds the
+ * connections, Dori's section only once the server has Dori (Advanced says how to turn it on once
+ * it is known not to), the AI guidelines only once an agent is connected, and Advanced. My settings
+ * holds General, which ends with the server's version, and Account & devices, which in the app
+ * built for the relay also carries the toodo.dev account and its deletion.
  */
 function groupsFor(doriConnected: boolean | null, agentConnected: boolean): Group[] {
   return [
     {
       id: "mine",
-      sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices, SECTIONS.about],
+      sections: [SECTIONS.general, SECTIONS.notifications, SECTIONS.devices],
     },
     { id: "data", sections: [SECTIONS.backups, SECTIONS.trash] },
     {
@@ -105,7 +105,7 @@ function useUpdateCheck() {
   return useQuery({ queryKey: updateCheckKey, queryFn: () => commands.checkUpdate(), staleTime: 6 * 60 * 60 * 1000 });
 }
 
-function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefined; onShowAbout: () => void }) {
+function GeneralSettings() {
   const m = useMessages();
   const voiceAutoSend = useVoiceAutoSend();
   const language = useAppLanguageChoice();
@@ -142,41 +142,80 @@ function GeneralSettings({ update, onShowAbout }: { update: UpdateCheck | undefi
           onChange={setVoiceAutoSend}
         />
       )}
-      {update?.newer && (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
-          <span role="status" className="font-medium">{m.settings.newVersion(`v${update.latest}`)}</span>
-          <Button size="sm" variant="secondary" className="ml-auto" label={m.settings.howToUpdate} onClick={onShowAbout} />
-        </div>
-      )}
+      <VersionSettings />
     </section>
   );
 }
 
-function AboutSettings({ update }: { update: UpdateCheck | undefined }) {
+/** The command that updates the Toodo server, run on the computer the server runs on. */
+const UPDATE_COMMAND = "toodo update";
+
+/** How long the copy button says it copied before it offers to copy again. */
+const COPIED_MS = 2_000;
+
+/** The update command with a button that copies it, as the Show command disclosure holds it. */
+function UpdateCommand() {
+  const m = useMessages();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  function copy() {
+    navigator.clipboard.writeText(UPDATE_COMMAND).then(
+      () => setCopied(true),
+      (failure: unknown) => console.error("Failed to copy the update command", failure),
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 pt-2">
+      <code className="min-w-0 flex-1 select-all rounded-md bg-muted px-2 py-1 font-mono text-xs">{UPDATE_COMMAND}</code>
+      {/* A page served over plain HTTP has no clipboard: there the command is selected and copied by hand. */}
+      {typeof navigator.clipboard?.writeText === "function" && (
+        <Button size="sm" variant="secondary" label={copied ? m.settings.copiedCommand : m.settings.copyCommand} onClick={copy} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The version the server runs, at the foot of Settings > General. Once a newer one is out it says
+ * so, with how the server gets it from the app this is (the web app, the desktop app, or the mobile
+ * app) and the command folded away; otherwise that this is the latest one, or why the check failed.
+ */
+function VersionSettings() {
   const m = useMessages();
   const appInfo = useQuery({ queryKey: appInfoKey, queryFn: () => commands.appInfo() });
+  const update = useUpdateCheck().data;
   return (
-    <section aria-label={m.settings.sections.about} className="break-words-keep flex flex-col gap-3 text-sm">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{m.settings.version}</span>
-        <span className="ml-auto text-muted-foreground">
-          {appInfo.data ? `v${appInfo.data.version}` : m.settings.connecting}
-        </span>
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold">{m.settings.version}</span>
+        <span className="text-muted-foreground">{appInfo.data ? `v${appInfo.data.version}` : m.settings.connecting}</span>
       </div>
       {update?.newer ? (
         <div className="flex flex-col gap-1">
-          <p role="status">
-            {fill(m.settings.updateAvailable, { version: `v${update.latest}`, channel: update.channel })}
+          <p role="status" className="flex items-start gap-1.5 font-medium">
+            <CircleArrowUp aria-hidden className={cn("mt-0.5 size-4 shrink-0", toneText.info)} />
+            {m.settings.newVersion(`v${update.latest}`, update.channel)}
+          </p>
+          <p className="text-muted-foreground">
+            {fill(m.settings.updateHow[platform.kind], {
+              menu: <span className="font-medium text-foreground">{m.app.desktopShell.checkForUpdates}</span>,
+            })}
           </p>
           <details>
-            <summary className="cursor-pointer text-muted-foreground">{m.settings.showHow}</summary>
-            <p className="pt-2 text-muted-foreground">{fill(m.settings.updateHow, { command: <code>toodo update</code> })}</p>
+            {/* Under a finger the folded line takes a 44px touch box without moving its neighbours; opened, the command below takes its lower part, where the Copy button's own touch band then reaches. */}
+            <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.showCommand}</summary>
+            <UpdateCommand />
           </details>
         </div>
       ) : (
-        update && !update.error && <p className="text-muted-foreground">{m.settings.about.upToDate}</p>
+        update && !update.error && <p className="text-muted-foreground">{m.settings.upToDate}</p>
       )}
-    </section>
+      {update?.error && <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(update.error)}</p>}
+    </div>
   );
 }
 
@@ -232,7 +271,6 @@ export function SettingsDialog({
   // The Advanced group lists its sections while opened, and always while the shown one is its own.
   const expanded = (group: Group) => group.id !== "advanced" || advancedOpen || group.sections.some((item) => item.id === shown);
   const visible = groups.filter(expanded).flatMap((group) => group.sections);
-  const update = useUpdateCheck();
   const close = useRef(onClose);
   close.current = onClose;
   const restore = useRef(returnFocus);
@@ -419,7 +457,7 @@ export function SettingsDialog({
               >
                 <ErrorBoundary label={`the ${en.settings.sections[item.id]} settings`}>
                   {item.id === "general" ? (
-                    <GeneralSettings update={update.data} onShowAbout={() => choose("about")} />
+                    <GeneralSettings />
                   ) : item.id === "notifications" ? (
                     <NotificationsPanel />
                   ) : item.id === "devices" ? (
@@ -434,10 +472,8 @@ export function SettingsDialog({
                     <BackupPanel />
                   ) : item.id === "trash" ? (
                     <ArchivePanel />
-                  ) : item.id === "about" ? (
-                    <AboutSettings update={update.data} />
                   ) : (
-                    <AdvancedSettings updateError={update.data?.error ?? null} />
+                    <AdvancedSettings />
                   )}
                 </ErrorBoundary>
               </div>

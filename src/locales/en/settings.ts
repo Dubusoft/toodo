@@ -23,7 +23,6 @@ export const settings = {
     guidelines: "AI guidelines",
     backups: "Backup & restore",
     trash: "Trash",
-    about: "About",
     advanced: "Advanced",
   },
   groups: { mine: "My settings", data: "Data", advanced: "Advanced" },
@@ -33,11 +32,18 @@ export const settings = {
   voiceAutoSendDescription:
     "When you stop speaking in the chat, a short countdown starts and the message sends itself. Off: send it with the send button. Applies to this device.",
   version: "Version",
-  connecting: "Connecting to backend...",
-  newVersion: (version: string) => `Toodo ${version} is available`,
-  howToUpdate: "How to update",
-  updateAvailable: "{version} is available on the {channel} channel.",
-  updateHow: "Run {command} on the computer the Toodo server runs on.",
+  connecting: "Loading…",
+  newVersion: (version: string, channel: string) => `Toodo ${version} is available (${channel} channel)`,
+  upToDate: "This is the latest version.",
+  /** How the server gets the newer version, by the app that says so: the web app, the desktop app, or the mobile app. {menu}: Check for updates, in the desktop app's tray menu. */
+  updateHow: {
+    web: "Update the server on the computer it runs on. This page offers to reload once it is updated.",
+    tauri: "Update the server on the computer it runs on. To update this desktop app itself, choose {menu} from its menu bar or system tray icon.",
+    capacitor: "Update the server on the computer it runs on. It cannot be updated from this device.",
+  },
+  showCommand: "Show command",
+  copyCommand: "Copy",
+  copiedCommand: "Copied",
   showHow: "Show how",
   updateCheckFailed: (error: string) => `Update check: ${error}`,
   appLanguage: "App language",
@@ -732,9 +738,6 @@ export const settings = {
     replaced: (name: string) => `Replaced ${name}.`,
     deleted: (name: string) => `Deleted ${name}.`,
   },
-  about: {
-    upToDate: "This is the latest version.",
-  },
   advanced: {
     intro: "Details for whoever runs the Toodo server and Dori. Nothing here is needed for everyday use.",
     agentConnection: "Coding agent connection",
@@ -746,7 +749,6 @@ export const settings = {
     setupPrerequisites:
       "Every computer that runs agents also needs git and the GitHub CLI (gh), with gh signed in to GitHub: install gh from {site}, then run {login} there. {doctor} checks both.",
     hostOnlyKeys: (count: number) => `Changed only on the host (${count})`,
-    updateCheck: "Update check",
     differentServer: "Use a different server",
     differentServerIntro: "This app forgets the server it opens and goes back to the first sign-in screen. The server keeps its data.",
     differentServerTitle: "Use a different server?",
