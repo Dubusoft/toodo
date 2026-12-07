@@ -19,13 +19,14 @@ import { Guidelines } from "@/components/workspace-guidelines";
 import { commands } from "@/lib/bindings";
 import { useGuidelines, useMcpServerInfo } from "@/lib/queries";
 import { DORI_TIME_ZONE_KEY, type DoriConfigView } from "@/lib/dori-config";
-import { displayTimeZoneKey, fill, useDisplayTimeZone, useMessages } from "@/lib/i18n";
+import { displayTimeZoneKey, fill, useDisplayTimeZone, useI18n, useMessages } from "@/lib/i18n";
 import { unwrap } from "@/lib/queries/command";
 import { appInfoKey, doriConfigKey, updateCheckKey } from "@/lib/queries/keys";
 import { en, type Messages } from "@/locales/en";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
+import { serverText } from "@/lib/server-text";
 import { toneText } from "@/lib/status-styles";
 import { cn } from "@/lib/utils";
 import { platform } from "@/platform";
@@ -175,6 +176,8 @@ function DisplayTimeZoneField() {
         description={m.settings.displayTimeZoneDescription}
         options={options}
         hasSearch
+        searchPlaceholder={m.settings.timeZoneSearch}
+        emptySearchText={m.settings.timeZoneNoMatches}
         value={shown}
         isDisabled={saved.data === undefined || save.isPending || serverDown}
         onChange={(value) => save.mutate(value || null)}
@@ -222,7 +225,7 @@ function UpdateCommand() {
  * app) and the command folded away; otherwise that this is the latest one, or why the check failed.
  */
 function VersionSettings() {
-  const m = useMessages();
+  const { locale, m } = useI18n();
   const appInfo = useQuery({ queryKey: appInfoKey, queryFn: () => commands.appInfo() });
   const update = useUpdateCheck().data;
   const instance = useMcpServerInfo().data?.instance;
@@ -258,7 +261,7 @@ function VersionSettings() {
       ) : (
         update && !update.error && <p className="text-muted-foreground">{m.settings.upToDate}</p>
       )}
-      {update?.error && <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(update.error)}</p>}
+      {update?.error && <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(serverText(update.error, m, locale))}</p>}
     </div>
   );
 }
@@ -362,7 +365,10 @@ export function SettingsDialog({
   };
 
   const onTabKeyDown = (event: ReactKeyboardEvent) => {
-    const index = visible.findIndex((item) => item.id === shown);
+    // Below md the list is a menu: an arrow key only moves focus from the tab that has it, because the
+    // shown section is not the focused one and selecting would swap the list out from under the focus.
+    const focused = visible.findIndex((item) => tabId(item.id) === document.activeElement?.id);
+    const index = narrow && focused !== -1 ? focused : visible.findIndex((item) => item.id === shown);
     const next =
       event.key === "ArrowDown"
         ? (index + 1) % visible.length
@@ -376,7 +382,7 @@ export function SettingsDialog({
     if (next === null) return;
     event.preventDefault();
     const id = visible[next].id;
-    setSection(id);
+    if (!narrow) setSection(id);
     document.getElementById(tabId(id))?.focus();
   };
 
@@ -428,7 +434,7 @@ export function SettingsDialog({
                     type="button"
                     aria-expanded={expanded(group)}
                     onClick={() => setAdvancedOpen(!advancedOpen)}
-                    className="mt-3 flex items-center gap-1 rounded-md px-2.5 pt-0 pb-0 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0"
+                    className="mt-2 flex items-center gap-1 rounded-md px-2.5 py-1 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 max-md:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0"
                   >
                     <ChevronDown aria-hidden className={cn("transition-transform", !expanded(group) && "-rotate-90")} />
                     <span>{m.settings.groups[group.id]}</span>
@@ -471,7 +477,8 @@ export function SettingsDialog({
             <IconButton
               variant="ghost"
               size="sm"
-              className="md:hidden"
+              // Fit a 44px touch box in the header row without growing it.
+              className="pointer-coarse:-my-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11 md:hidden"
               label={m.settings.back}
               icon={<ChevronLeft />}
               onClick={back}
@@ -482,7 +489,8 @@ export function SettingsDialog({
             <IconButton
               variant="ghost"
               size="sm"
-              className="ml-auto"
+              // Fit a 44px touch box in the header row without growing it.
+              className="ml-auto pointer-coarse:-my-2.5 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
               label={m.settings.close}
               tooltip={m.settings.closeTooltip}
               icon={<X />}

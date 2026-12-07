@@ -51,6 +51,8 @@ export const settings = {
   displayTimeZoneDescription:
     "Dates and times in the app are shown in this time zone. Not set: this device's time zone. Dori also uses it for the times it writes to you.",
   timeZoneUnset: "Not set (this device's time zone)",
+  timeZoneSearch: "Search time zones",
+  timeZoneNoMatches: "No matching time zone",
   savedNow: "Saved. Dori applies it now, without a restart.",
   savedAfterRestart: "Saved. Dori applies it after its next restart.",
   hintList: "Comma separated, or a JSON array.",

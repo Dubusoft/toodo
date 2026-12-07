@@ -48,6 +48,8 @@ export const settings: Partial<Messages["settings"]> = {
   displayTimeZoneDescription:
     "앱의 날짜와 시각을 이 시간대로 표시합니다. 설정하지 않으면 이 기기의 시간대를 씁니다. Dori도 나에게 알려 주는 시각에 이 시간대를 씁니다.",
   timeZoneUnset: "설정 안 함 (이 기기의 시간대)",
+  timeZoneSearch: "시간대 검색",
+  timeZoneNoMatches: "맞는 시간대가 없습니다",
   savedNow: "저장했습니다. Dori가 재시작 없이 바로 적용합니다.",
   savedAfterRestart: "저장했습니다. Dori가 다음에 다시 시작할 때 적용합니다.",
   hintList: "쉼표로 구분하거나 JSON 배열로 입력합니다.",
