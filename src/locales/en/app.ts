@@ -33,7 +33,7 @@ export const app = {
     signOut: "Log out",
     signOutTitle: "Log out of this browser?",
   },
-  // The desktop shell shows these in its tray menu, update notification, and first-close notice; it replaces "{version}".
+  // The desktop shell shows these in its tray menu, update notification, update-check result notifications, install confirmation, and first-close notice; it replaces "{version}".
   desktopShell: {
     open: "Open Toodo",
     checkForUpdates: "Check for updates",
@@ -41,6 +41,12 @@ export const app = {
     installUpdate: "Install update {version}",
     downloadUpdate: "Download update {version}",
     updateAvailable: "Toodo {version} is available",
+    upToDate: "You're on the latest version ({version}).",
+    updateCheckFailed: "Couldn't check for updates. Try again later.",
+    installUpdatePrompt: "Install Toodo {version} and restart?",
+    installAndRestart: "Install and restart",
+    later: "Later",
+    updateFailed: "Couldn't install the update. Try again later.",
     stillRunning: "Toodo is still running in the menu bar or system tray. To quit, right-click its icon and choose Quit.",
   },
   exit: {

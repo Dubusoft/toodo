@@ -1,4 +1,4 @@
-//! The texts the shell shows itself (tray menu, update notification, first-close notice). The web app owns the
+//! The texts the shell shows itself (tray menu, update notifications and prompt, first-close notice). The web app owns the
 //! localization and sends them with `shell_set_texts`; the last ones are kept in the app config
 //! dir so the next start already speaks that language before the page loads.
 
@@ -14,10 +14,11 @@ use crate::{tray, updater};
 /// The file in the app config dir that keeps the last texts.
 const FILE_NAME: &str = "shell-texts.json";
 
-/// The placeholder in a template that stands for the update's version.
+/// The placeholder in a template that stands for a version: the update's, or the running app's
+/// in `up_to_date`.
 const VERSION: &str = "{version}";
 
-/// The shell's texts; the `*_update*` ones are templates with a `{version}` placeholder.
+/// The shell's texts; any of them may be a template with a `{version}` placeholder.
 /// A field missing from saved or sent texts keeps its English default.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -28,6 +29,12 @@ pub struct ShellTexts {
     pub install_update: String,
     pub download_update: String,
     pub update_available: String,
+    pub up_to_date: String,
+    pub update_check_failed: String,
+    pub install_update_prompt: String,
+    pub install_and_restart: String,
+    pub later: String,
+    pub update_failed: String,
     pub still_running: String,
 }
 
@@ -40,6 +47,12 @@ impl Default for ShellTexts {
             install_update: "Install update {version}".into(),
             download_update: "Download update {version}".into(),
             update_available: "Toodo {version} is available".into(),
+            up_to_date: "You're on the latest version ({version}).".into(),
+            update_check_failed: "Couldn't check for updates. Try again later.".into(),
+            install_update_prompt: "Install Toodo {version} and restart?".into(),
+            install_and_restart: "Install and restart".into(),
+            later: "Later".into(),
+            update_failed: "Couldn't install the update. Try again later.".into(),
             still_running: "Toodo is still running in the menu bar or system tray. To quit, right-click its icon and choose Quit.".into(),
         }
     }
@@ -129,12 +142,17 @@ mod tests {
         let json = r#"{
             "open": "a", "checkForUpdates": "b", "quit": "c",
             "installUpdate": "d {version}", "downloadUpdate": "e {version}",
-            "updateAvailable": "f {version}"
+            "updateAvailable": "f {version}", "upToDate": "g {version}",
+            "installUpdatePrompt": "h {version}", "installAndRestart": "i"
         }"#;
 
         let texts: ShellTexts = serde_json::from_str(json).unwrap();
 
         assert_eq!(texts.check_for_updates, "b");
         assert_eq!(texts.update_available, "f {version}");
+        assert_eq!(texts.up_to_date, "g {version}");
+        assert_eq!(texts.install_update_prompt, "h {version}");
+        assert_eq!(texts.install_and_restart, "i");
+        assert_eq!(texts.later, "Later");
     }
 }
