@@ -78,7 +78,7 @@ function StatusSummary({ active, onRetry }: { active: boolean; onRetry: () => vo
       <p className="text-muted-foreground">{lanes.length === 0 ? t.noLanes : t.lanes(lanes.length)}</p>
       {lanes.length > 0 && (
         <details>
-          <summary className="cursor-pointer text-muted-foreground">{t.viewLanes}</summary>
+          <summary className="cursor-pointer text-muted-foreground pointer-coarse:-my-3 pointer-coarse:py-3">{t.viewLanes}</summary>
           <ul className="flex flex-col gap-2 pt-2">
             {lanes.map((lane) => (
               <li key={lane.key} aria-label={units.lane(lane.key)} className="flex flex-col">
@@ -158,7 +158,7 @@ export function DoriPanel({ active, onOpenChat }: { active: boolean; onOpenChat:
       </Block>
       <BehaviorSettings />
       <details>
-        <summary className="cursor-pointer font-medium">{m.settings.doriPanel.details}</summary>
+        <summary className="cursor-pointer font-medium pointer-coarse:-my-3 pointer-coarse:py-3">{m.settings.doriPanel.details}</summary>
         <div className="flex flex-col gap-6 pt-4">
           <Block title={m.settings.secrets.title}>
             <DoriSecretsPanel active={active} />
