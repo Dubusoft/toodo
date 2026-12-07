@@ -15,10 +15,11 @@ export const installedLaneSandbox = (home: string): string => join(home, ".local
 /**
  * Credential stores and secrets under $HOME no lane may read, files and directories alike: the one list both lane
  * sandbox templates hide (rendered into their CREDENTIALS block by laneSandboxScript) and `dori doctor` probes. A lane
+ * reads everything else the host user can (writes are a separate, narrower set). A lane
  * gets a credential only through its environment at launch (dori secret env). An entry may be a glob (* and ? within one path component, [...] a
  * class): Linux hides each existing match, macOS refuses every path it matches. Paths that need a subtree hidden with parts of it re-opened
- * (the runner dir, ~/.ssh, ~/.config) are handled by each template itself, not listed here. What the Toodo root holds is
- * in ROOT_DENY: the root need not be under $HOME.
+ * (~/.ssh, the root's state) are handled by each template itself, not listed here. What the Toodo root holds is
+ * in ROOT_DENY and what its runner dir holds in RUNNER_DENY: the root need not be under $HOME.
  */
 export const CREDENTIAL_DENY: readonly string[] = [
   ".secrets",
@@ -45,12 +46,21 @@ export const CREDENTIAL_DENY: readonly string[] = [
 ];
 
 /**
- * What no lane may read in the Toodo root, relative to it: Dori's secrets, its supervisor state (review-inputs aside,
- * which each template re-opens), the hide list itself, the gateway locks, the server's data (database and tokens) and
- * the migration backups (copies of the config and the hide list). Both templates hide them under the resolved root
- * (ROOT_CREDENTIALS in their ROOT block) and `dori doctor` probes them there.
+ * What no lane may read in the Toodo root, relative to it: the host environment written at install, Dori's secrets,
+ * its supervisor state (tokens in lane state; review-inputs aside, which each template re-opens), the server's data
+ * (database, push and gateway keys) and the migration backups (copies of env and secrets). Both templates hide them
+ * under the resolved root (ROOT_CREDENTIALS in their ROOT block) and `dori doctor` probes them there.
  */
-export const ROOT_DENY: readonly string[] = ["env", "secrets", "state", "lane-sandbox-hide", "gateway-locks", "data", "backup"];
+export const ROOT_DENY: readonly string[] = ["env", "secrets", "state", "data", "backup"];
+
+/**
+ * What no lane may read in the root's runner dir, relative to it (globs as in CREDENTIAL_DENY): the runner's keys,
+ * its relay key, a secrets or browser store left there, its sockets (the lane socket, sock/lane.d, is re-opened by each
+ * template), its state and outbox (command and event bodies) with the bodies moved out of them, and every lane's token
+ * (a lane's own, DORI_LANE_TOKEN_FILE, is re-opened). The rest of the runner dir (other lanes' briefs and dirs, logs,
+ * bin) is readable. Both templates hide these under the resolved runner dir (RUNNER_CREDENTIALS in their ROOT block).
+ */
+export const RUNNER_DENY: readonly string[] = ["keys", "relay", "secrets", "browser", "sock", "bodies", "state.sqlite*", "outbox.sqlite*", "briefs/*.token"];
 
 const CREDENTIALS_BLOCK = /^# BEGIN CREDENTIALS\b.*\n[\s\S]*?^# END CREDENTIALS$/m;
 const ROOT_BLOCK = /^# BEGIN ROOT\b.*\n[\s\S]*?^# END ROOT$/m;
@@ -74,13 +84,14 @@ const credentialsBlock = (): string =>
 
 /**
  * The ROOT block of a template: the Toodo root as the runner resolves it (T, RUNNER_DIR_SH), what no lane reads in it
- * (ROOT_DENY) and the directories that will hold the move's compatibility links (compatLinkParents), none of which a
+ * (ROOT_DENY) and in its runner dir (RUNNER_DENY), and the directories that will hold the move's compatibility links (compatLinkParents), none of which a
  * lane may get writable.
  */
 const rootBlock = (): string => [
-  "# BEGIN ROOT (rendered from ROOT_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)",
+  "# BEGIN ROOT (rendered from ROOT_DENY, RUNNER_DENY and compatLinkParents in src/lane-sandbox-install.ts; edit them there)",
   RUNNER_DIR_SH,
   ...shellList("ROOT_CREDENTIALS", ROOT_DENY),
+  ...shellList("RUNNER_CREDENTIALS", RUNNER_DENY),
   `LINK_PARENTS=(${compatLinkParents("$HOME", posix).map((p) => `"${p}"`).join(" ")})`,
   "# END ROOT",
 ].join("\n");
