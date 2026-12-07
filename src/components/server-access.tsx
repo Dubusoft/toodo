@@ -308,7 +308,8 @@ function SignIn() {
               variant="primary"
               className="self-start max-md:min-h-11"
               label={passwordSigningIn ? t.passwordSigningIn : t.passwordSignIn}
-              isDisabled={passwordSigningIn || password === "" || !device.label.trim()}
+              isLoading={passwordSigningIn}
+              isDisabled={password === "" || !device.label.trim()}
               onClick={() => void signInByPassword()}
             />
             <p className="mt-2 text-sm font-medium">{t.passwordOr}</p>
