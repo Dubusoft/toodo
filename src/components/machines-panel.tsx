@@ -1,9 +1,11 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { ProblemText } from "@/components/add-machine";
+import { Plus } from "lucide-react";
+import { AddMachineDialog, ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
+import { MachineFacts, MachineMenu } from "@/components/machine-actions";
 import { MachineStateIcon } from "@/components/machine-state";
 import { toneBadges } from "@/components/task-common";
 import { escapeCloses } from "@/components/workspace-list";
@@ -19,8 +21,10 @@ import {
   type RunnerConfigView,
   type SignInPrompt,
 } from "@/lib/machines";
+import type { SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import type { Messages } from "@/locales/en";
 import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useSaveRunnerConfig } from "@/web/machines";
+import { useSupervisorStatus } from "@/web/supervisor-status";
 
 type Texts = Messages["settings"]["machines"];
 
@@ -271,18 +275,34 @@ export function RunnerSettings({ active }: { active: boolean }) {
   );
 }
 
-function MachineCard({ row, jobs, t }: { row: MachineRow; jobs: readonly MachineJob[]; t: Texts }) {
+/**
+ * One machine: its state, name and last reading, with its menu to rename it or, for a machine other than the server's
+ * host, remove it once no lane runs there; then its tools, sign-ins and the jobs that change them. `snapshot` is the
+ * Dori status the reading and the lanes come from, `null` until it arrives.
+ */
+function MachineCard({ row, jobs, snapshot, t }: { row: MachineRow; jobs: readonly MachineJob[]; snapshot: SupervisorStatusSnapshot | null; t: Texts }) {
   const host = row.label === HOST_MACHINE;
+  const name = machineName(row, t);
   const busy = (tool: MachineTool) => jobs.some((job) => job.machine === row.label && job.tool === tool && job.state === "running");
   const meta = [row.os, row.version === null ? null : t.runnerVersion(row.version)].filter(Boolean).join(" \u00b7 ");
   return (
-    <li aria-label={t.machine(machineName(row, t))} className="flex flex-col gap-2 rounded-lg border p-3">
+    <li aria-label={t.machine(name)} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex items-center gap-2">
         <MachineStateIcon state={row.state} label={t.states[row.state]} />
-        <span className="min-w-0 font-medium">{machineName(row, t)}</span>
+        <span className="min-w-0 font-medium">{name}</span>
         {(host || row.name !== null) && <span className="font-mono text-xs text-muted-foreground">{row.label}</span>}
+        <span className="ml-auto shrink-0">
+          <MachineMenu
+            label={row.label}
+            name={name}
+            custom={row.name ?? ""}
+            lanes={snapshot?.lanes.filter((lane) => lane.machine === row.label) ?? []}
+            removable={!host}
+          />
+        </span>
       </div>
       {meta && <p className="text-muted-foreground">{meta}</p>}
+      {snapshot !== null && <MachineFacts machine={snapshot.machines?.find((machine) => machine.label === row.label) ?? null} />}
       <ToolVersions row={row} t={t} />
       {row.git !== null && <GitHubTools git={row.git} os={row.os} machine={row.label} t={t} />}
       {row.tools && row.jobsUnavailable === null && (
@@ -415,8 +435,8 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
 }
 
 /**
- * Settings > Machines & accounts: the server host and every runner Dori knows, with their state
- * and hc's and omo's versions, the provider accounts omo signs in there, and the jobs that
+ * Settings > Machines & accounts, where machines are managed: Add machine, and the server host and every runner Dori
+ * knows, each with its state and last reading, its menu to rename or remove it, hc's and omo's versions, the provider accounts omo signs in there, and the jobs that
  * install or update hc and omo or sign those accounts in on the host or a runner, their logs
  * streamed while they run. On a server whose Dori setup has not finished it is the Set up Dori
  * entry (`setup`). It asks the server only while shown (`active`).
@@ -427,11 +447,34 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
   const machines = useMachines(active && !setup);
   const jobs = useMachineJobs(active && !setup, machines.data?.jobs ?? []);
   const rows = machines.data?.machines ?? [];
+  // Like the navigation, it follows the Dori status without making Dori read lane screens or quota.
+  const { snapshot } = useSupervisorStatus(active && !setup, { watch: false });
+  const [adding, setAdding] = useState(false);
+  const addButton = useRef<HTMLButtonElement>(null);
   return (
     <section aria-label={m.settings.sections[setup ? "dori-setup" : "machines"]} className="flex flex-col gap-4 text-sm break-words-keep">
       <p className="text-muted-foreground">{setup ? t.setupIntro : t.intro}</p>
       {!setup && (
         <>
+          <Button
+            ref={addButton}
+            size="sm"
+            variant="secondary"
+            className="self-start"
+            icon={<Plus />}
+            label={m.app.machines.add}
+            tooltip={m.app.machines.addTooltip}
+            aria-haspopup="dialog"
+            onClick={() => setAdding(true)}
+          />
+          {adding && (
+            <AddMachineDialog
+              onClose={() => {
+                setAdding(false);
+                addButton.current?.focus();
+              }}
+            />
+          )}
           {machines.isPending && <p role="status" className="text-muted-foreground">{t.loading}</p>}
           {machines.error && (
             <div role="alert" className="flex flex-col items-start gap-2 text-destructive">
@@ -442,7 +485,7 @@ export function MachinesPanel({ setup = false, active = false }: { setup?: boole
           {machines.data && rows.length === 0 && <p className="text-muted-foreground">{t.empty}</p>}
           {rows.length > 0 && (
             <ul aria-label={t.list} className="flex flex-col gap-3">
-              {rows.map((row) => <MachineCard key={row.label} row={row} jobs={jobs} t={t} />)}
+              {rows.map((row) => <MachineCard key={row.label} row={row} jobs={jobs} snapshot={snapshot} t={t} />)}
             </ul>
           )}
           {jobs.length > 0 && (

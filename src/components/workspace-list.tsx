@@ -1,22 +1,21 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { AddMachineDialog } from "@/components/add-machine";
 import { Button } from "@/components/button";
-import { MachineSelector, MachineTree, WorkingCount } from "@/components/machine-tree";
+import { MachineSelector, WorkingCount, workingCount } from "@/components/machine-tree";
 import { MoreMenu } from "@/components/more-menu";
 import { useServerDown } from "@/components/task-common";
-import type { NewWorkspace, Workspace, WorkspaceId } from "@/lib/bindings";
+import type { NewWorkspace, TaskId, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { errorMessage } from "@/lib/error-messages";
 import { useMessages } from "@/lib/i18n";
 import { useNarrow } from "@/lib/narrow";
-import { useCreateWorkspace, useDeleteWorkspace, useWorkspaces } from "@/lib/queries";
-import type { SupervisorLane } from "@/lib/supervisor-status";
+import { useCreateWorkspace, useDeleteWorkspace, useTasks, useWorkspaces } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { unreachableCause } from "@/web/connection";
+import { useSupervisorStatus } from "@/web/supervisor-status";
 
 export const inputClass =
   "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none max-md:h-11 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -24,38 +23,38 @@ export const inputClass =
 type WorkspaceListProps = {
   selectedId: WorkspaceId | null;
   onSelect: (id: WorkspaceId) => void;
-  /** Shows a lane, from the machine tree. */
-  onShowLane: (lane: SupervisorLane) => void;
-  /** Set while Dori is not set up on the server: Add machine opens its setup, which a machine needs first. */
-  onSetUpDori?: () => void;
 };
 
 /**
- * The machines, each with its workspaces (see `MachineTree`): the heading's button adds a machine
- * and each machine's button adds a workspace on it.
+ * The workspaces, flat in the workspace list's order, each with the count of its working lanes;
+ * the heading's button adds a workspace. Machines and lanes live in Settings > Machines and on the
+ * Agents and Work pages. The counts follow the Dori status without counting as a status panel, so
+ * Dori reads no lane screens or quota for them.
  */
-export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }: WorkspaceListProps) {
+export function WorkspaceList({ selectedId, onSelect }: WorkspaceListProps) {
   const m = useMessages();
   const copy = m.app.workspace;
-  const t = m.app.machines;
   const workspaces = useWorkspaces();
   const serverDown = useServerDown();
-  // The machine a new workspace is being added on (`null`: on none), while one is.
-  const [adding, setAdding] = useState<{ machine: string | null } | null>(null);
+  const [adding, setAdding] = useState(false);
   // The new workspace dialog gives the focus back to the button that opened it.
-  const opener = useRef<HTMLElement | null>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const stopAdding = () => {
-    setAdding(null);
-    opener.current?.focus();
+    setAdding(false);
+    addButton.current?.focus();
   };
-  const [addingMachine, setAddingMachine] = useState(false);
-  const addMachineButton = useRef<HTMLButtonElement>(null);
+  const { snapshot } = useSupervisorStatus(true, { watch: false });
+  const lanes = snapshot?.lanes ?? [];
+  const tasks = useTasks(lanes.map((lane) => lane.task as TaskId | null));
+  const workspaceOf = new Map((tasks.data ?? []).map((task) => [task.id, task.workspaceId]));
+  const working = (id: WorkspaceId) =>
+    workingCount(lanes.filter((lane) => lane.task !== null && workspaceOf.get(lane.task as TaskId) === id));
 
   return (
-    <section aria-labelledby="machines-heading" className="flex shrink-0 flex-col gap-2">
+    <section aria-labelledby="workspaces-heading" className="flex shrink-0 flex-col gap-2">
       <div className="flex items-center gap-1">
-        <h2 id="machines-heading" className="min-w-0 flex-1 text-xs font-medium uppercase text-muted-foreground">
-          {t.title}
+        <h2 id="workspaces-heading" className="min-w-0 flex-1 text-xs font-medium uppercase text-muted-foreground">
+          {copy.title}
         </h2>
         <Button
           size="sm"
@@ -63,51 +62,40 @@ export function WorkspaceList({ selectedId, onSelect, onShowLane, onSetUpDori }:
           className="max-md:min-h-11"
           label={m.app.add}
           icon={<Plus />}
-          aria-label={t.add}
-          tooltip={t.addTooltip}
+          aria-label={copy.add}
+          tooltip={copy.addTooltip}
           aria-haspopup="dialog"
-          ref={addMachineButton}
-          onClick={onSetUpDori ?? (() => setAddingMachine(true))}
+          ref={addButton}
+          onClick={() => setAdding(true)}
         />
       </div>
       {workspaces.isPending && !serverDown && (
         <p className="text-sm text-muted-foreground">{copy.loading}</p>
       )}
       <WorkspaceLoadError />
-      {workspaces.data?.length === 0 && adding === null && (
+      {workspaces.data?.length === 0 && !adding && (
         <p className="text-sm text-muted-foreground">{copy.empty}</p>
       )}
-      {workspaces.data && (
-        <MachineTree
-          workspaces={workspaces.data}
-          onShowLane={onShowLane}
-          onAddWorkspace={(machine, button) => {
-            opener.current = button;
-            setAdding({ machine });
-          }}
-          renderWorkspace={(workspace, lanes, working) => (
-            <WorkspaceItem workspace={workspace} selected={workspace.id === selectedId} working={working} onSelect={onSelect}>
-              {lanes}
-            </WorkspaceItem>
-          )}
-        />
+      {workspaces.data && workspaces.data.length > 0 && (
+        <ul className="flex flex-col gap-1">
+          {workspaces.data.map((workspace) => (
+            <WorkspaceItem
+              key={workspace.id}
+              workspace={workspace}
+              selected={workspace.id === selectedId}
+              working={working(workspace.id)}
+              onSelect={onSelect}
+            />
+          ))}
+        </ul>
       )}
       {adding && (
         <NewWorkspaceDialog
-          machine={adding.machine}
           onCreated={(workspace) => {
             stopAdding();
             onSelect(workspace.id);
           }}
           onClose={stopAdding}
-        />
-      )}
-      {addingMachine && (
-        <AddMachineDialog
-          onClose={() => {
-            setAddingMachine(false);
-            addMachineButton.current?.focus();
-          }}
         />
       )}
     </section>
@@ -148,18 +136,15 @@ type WorkspaceItemProps = {
   /** How many of its lanes work, counted on its row. */
   working: number;
   onSelect: (id: WorkspaceId) => void;
-  /** The workspace's lanes, shown under it. */
-  children?: ReactNode;
 };
 
 /**
- * A workspace in the list, with a folder icon and the count of its working lanes, so it reads
- * apart from the smaller lane rows under it. The selected one is tinted, with its folder open in
+ * A workspace in the list, with a folder icon and the count of its working lanes. The selected one is tinted, with its folder open in
  * the primary colour, so it reads apart from a hovered row. Its "More" button, holding Remove,
  * shows on the selected row, and on another row only while it is hovered or has the focus within
  * (or its menu is open), on every device; Remove asks for confirmation inline first.
  */
-function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
+function WorkspaceItem({ workspace, selected, working, onSelect }: WorkspaceItemProps) {
   const m = useMessages();
   const copy = m.app.workspace;
   const deleteWorkspace = useDeleteWorkspace();
@@ -264,7 +249,6 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
           </div>
         </div>
       )}
-      {children}
     </li>
   );
 }
