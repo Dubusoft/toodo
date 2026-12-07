@@ -67,7 +67,14 @@ export const laneStatus = (lane: SupervisorLane): SupervisorLaneStatus => lane.s
 export function LaneStatusBadge({ lane, className }: { lane: SupervisorLane; className?: string }) {
   const t = useMessages().app.machines;
   const status = laneStatus(lane);
-  return <Badge data-lane-status={status} variant={toneBadges[laneTones[status]]} label={t.laneStatus[status]} className={className} />;
+  // The badge shows a short label and its title the full meaning. Badge's props omit `title` and a
+  // string label becomes the badge's own title, which would cover the wrapper's on hover, so the
+  // label goes in as an element and the wrapper, the flex item, carries the title.
+  return (
+    <span title={t.laneStatusHint[status]} className={className}>
+      <Badge data-lane-status={status} variant={toneBadges[laneTones[status]]} label={<>{t.laneStatus[status]}</>} />
+    </span>
+  );
 }
 
 function LaneLink({ label, url }: { label: string; url: string }) {
