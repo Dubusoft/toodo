@@ -44,6 +44,7 @@ import { Button, IconButton } from "@/components/button";
 import { NewWorkspaceDialog, WorkspaceList, WorkspaceLoadError } from "@/components/workspace-list";
 import { WorkScreen } from "@/components/work-screen";
 import type { ChatChannelId, ChatThread, Task, TaskId, WorkspaceId } from "@/lib/bindings";
+import type { SupervisorLane } from "@/lib/supervisor-status";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useLocaleFromSettings, useMessages } from "@/lib/i18n";
@@ -154,13 +155,22 @@ export default function App() {
   };
   // A clicked notification opens its task.
   useEffect(() => listenForOpenTask(showTask), []);
-  // A lane without a task opens alone.
+  // A lane from the navigation opens its task's details, beside which a working lane shows itself,
+  // or the lane alone without a task.
   const [loneLane, setLoneLane] = useState<string | null>(null);
   useCloseOnBack(loneLane !== null, () => setLoneLane(null));
   const showLoneLane = (key: string) => {
     if ("task" in route && route.task !== null) navigate({ ...route, task: null });
     setLoneLane(key);
     setMenuOpen(false);
+  };
+  const showLane = (lane: SupervisorLane) => {
+    if (lane.task === null) {
+      showLoneLane(lane.key);
+    } else {
+      setLoneLane(null);
+      showTask(lane.task as TaskId);
+    }
   };
   const routeTask = "task" in route ? route.task : null;
   // A task shown closes a lone lane.
@@ -421,6 +431,8 @@ export default function App() {
               <WorkspaceList
                 selectedId={selectedId === null ? null : (selected?.id ?? null)}
                 onSelect={(id) => openPage({ page: "workspace", workspace: id, task: null })}
+                onShowLane={showLane}
+                onSetUpDori={doriConnected === false ? () => openSettings("dori-setup") : undefined}
               />
             </ErrorBoundary>
           </div>

@@ -1,5 +1,6 @@
 /**
- * The open and close motion shared by the folding sections, such as the chat list's sections. A section's content slides between its heights and its chevron turns with
+ * The open and close motion shared by the folding sections: the navigation's machines and the
+ * chat list's sections. A section's content slides between its heights and its chevron turns with
  * it, over the same short ease-out; with reduced motion asked for, both switch at once.
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";

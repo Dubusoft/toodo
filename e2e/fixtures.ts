@@ -33,7 +33,7 @@ export const test = base.extend<Fixtures>({
       headers: { Authorization: `Bearer ${server.webToken}` },
     });
     expect(approved.status).toBe(200);
-    await expect(page.getByRole("button", { name: "Open menu" }).or(page.getByText("Workspaces").first())).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open menu" }).or(page.getByText("Machines").first())).toBeVisible();
     await use(page);
   },
 });

@@ -214,9 +214,7 @@ export const app = {
       "This browser is signed in without a device of its own, so it cannot receive notifications. Sign in again to register it as a device.",
   },
   workspace: {
-    title: "Workspaces",
     add: "Add workspace",
-    addTooltip: "Add a workspace to group tasks",
     loading: "Loading workspaces...",
     loadFailed: (error: string) => `Failed to load workspaces: ${error}`,
     noReply: "The Toodo server does not answer.",
@@ -248,8 +246,8 @@ export const app = {
     discardLabel: "Discard workspace changes",
     discardQuestion: "Discard the changes to the workspace?",
     machine: "Machine",
-    machineHint: "Where the workspace lives; Dori prefers it for the workspace's lanes.",
-    noMachine: "Not set",
+    machineHint: "Where the workspace lives; the navigation shows it under this machine.",
+    noMachine: "Not set (by its lanes)",
   },
   guidelines: {
     title: "Guidelines",
@@ -288,8 +286,12 @@ export const app = {
     discardNewQuestion: "Discard the new guideline?",
   },
   machines: {
+    title: "Machines",
     add: "Add machine",
     addTooltip: "Add a computer as a machine",
+    addWorkspace: (name: string) => `Add a workspace on ${name}`,
+    addUnassignedWorkspace: "Add a workspace with no machine",
+    noMachine: "Machine not set",
     more: (name: string) => `More for ${name}`,
     rename: "Rename",
     renameName: (name: string) => `Rename machine ${name}`,
@@ -304,7 +306,7 @@ export const app = {
     removeName: (name: string) => `Remove machine ${name}`,
     removeTitle: (name: string) => `Remove ${name}?`,
     removeQuestion: (name: string) =>
-      `${name} is disconnected and its runner can no longer connect. Its workspaces stay, with no machine set. Nothing on the computer itself is deleted.`,
+      `${name} is disconnected and its runner can no longer connect. Its workspaces stay, under Machine not set. Nothing on the computer itself is deleted.`,
     removing: "Removing...",
     removeBlocked: (lanes: number) => `Remove machine: close ${lanes === 1 ? "its lane" : `its ${lanes} lanes`} first`,
     removeRefused: (name: string, lanes: number) =>
@@ -317,7 +319,13 @@ export const app = {
     memoryFree: (percent: number) => `${percent}% memory free`,
     diskFree: (gb: string) => `${gb} GB disk free`,
     noSample: "No reading yet",
+    noLanes: "No lanes",
+    collapse: (name: string) => `Collapse ${name}`,
+    expand: (name: string) => `Expand ${name}`,
+    folded: (workspaces: number) => `${workspaces} ${workspaces === 1 ? "workspace" : "workspaces"} folded`,
+    lanesOf: (name: string) => `Lanes in ${name}`,
     working: (count: number) => `${count} ${count === 1 ? "agent" : "agents"} working`,
+    noWorkspace: "No workspace",
     laneStatus: {
       working: "Working",
       paused: "Paused",
@@ -326,6 +334,7 @@ export const app = {
       "not-done": "Not done",
       closed: "Closed",
     },
+    showLane: (key: string) => `Show lane ${key}`,
     stale: "Dori has not reported for a while; these states may be old.",
   },
 };

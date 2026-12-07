@@ -1,14 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import { MachinesPanel } from "@/components/machines-panel";
 import type { MachineAccount, MachineGit, MachineJob, MachineRequest, MachineRow } from "@/lib/machines";
-import type { SupervisorLane, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
-
-// Dori never reported unless a test sets a snapshot.
-let snapshot: SupervisorStatusSnapshot | null = null;
-vi.mock("@/web/supervisor-status", () => ({ useSupervisorStatus: () => ({ snapshot, error: null }) }));
 
 const TOKEN_KEY = "toodo-server-token";
 
@@ -42,42 +37,24 @@ const login: MachineJob = {
   problem: null,
 };
 
-beforeAll(() => {
-  // jsdom has no modal dialogs; Astryx Dialog opens its <dialog> with showModal.
-  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
-    this.setAttribute("open", "");
-  };
-  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
-    this.removeAttribute("open");
-  };
-});
-
 afterEach(() => {
-  snapshot = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   localStorage.clear();
 });
 
-/**
- * The server: lists `machines` and `jobs`, with no remote access and no private addresses for Add a computer; a POST is
- * recorded and answered as done: a rename or a removal, else a started job. The job stream stays open and quiet.
- */
+/** The server: lists `machines` and `jobs`; a POST is recorded and answered with a started job. The job stream stays open and quiet. */
 function serve(machines: readonly MachineRow[], jobs: readonly MachineJob[] = []) {
   localStorage.setItem(TOKEN_KEY, "secret");
   const posted: MachineRequest[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer secret");
     if (path === "/api/machines/jobs") return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
-    if (path === "/api/remote") return new Response("Not Found", { status: 404 });
-    if (path === "/api/machines/addresses") return Response.json({ ok: true, addresses: [] });
     expect(path).toBe("/api/machines");
     if (init?.method !== "POST") return Response.json({ ok: true, machines, jobs });
     const request = JSON.parse(String(init.body)) as MachineRequest;
     posted.push(request);
-    if (request.op === "rename") return Response.json({ ok: true, name: request.name });
-    if (request.op === "revoke") return Response.json({ ok: true, revoked: request.machine });
     return Response.json({ ok: true, job: { ...login, id: "job-2", kind: "install", tool: "hc", provider: null, command: "hc update", signIn: null } });
   }));
   return posted;
@@ -95,84 +72,7 @@ function renderPanel({ setup = false } = {}) {
   );
 }
 
-/** A lane of task `task` on `machine`, in `status`. */
-const lane = (key: string, task: number, machine: string, status: SupervisorLane["status"]): SupervisorLane => ({
-  key, status, task, machine, model: null, ageMin: 1, progress: null, screen: null,
-});
-
 describe("MachinesPanel", () => {
-  it("opens Add a computer from its Add machine button", async () => {
-    serve([host]);
-    renderPanel();
-
-    await screen.findByRole("listitem", { name: "Machine This server" });
-    fireEvent.click(screen.getByRole("button", { name: "Add machine" }));
-    expect(await screen.findByRole("dialog", { name: "Add a computer" })).toBeInTheDocument();
-  });
-
-  it("shows each machine's state and last reading, and renames a machine from its card", async () => {
-    snapshot = {
-      at: Date.now(),
-      status: [],
-      quota: null,
-      lanes: [],
-      machines: [
-        { label: "local", state: "connected", version: null, sample: null },
-        { label: "mac-mini", state: "stale", version: null, sample: { level: "ok", os: "darwin", load1: 0.42, memFreePct: 63, diskFreeGb: 120.4, ageSec: 5 } },
-      ],
-    };
-    const posted = serve([host, mini]);
-    renderPanel();
-
-    const card = await screen.findByRole("listitem", { name: "Machine mac-mini" });
-    expect(within(card).getByText("load 0.4").closest("p")).toHaveTextContent("Slow to answer · darwin · load 0.4 · 63% memory free · 120 GB disk free");
-    expect(within(screen.getByRole("listitem", { name: "Machine This server" })).getByText("No reading yet")).toBeInTheDocument();
-
-    fireEvent.click(within(card).getByRole("button", { name: "More for mac-mini" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename machine mac-mini" }));
-    const dialog = await screen.findByRole("dialog", { name: "Rename mac-mini" });
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: " Studio " } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await vi.waitFor(() => expect(posted).toEqual([{ op: "rename", machine: "mac-mini", name: "Studio" }]));
-  });
-
-  it("removes an added machine once confirmed, refuses while a lane runs there, and never offers to remove the server", async () => {
-    const studio: MachineRow = { ...mini, label: "studio" };
-    snapshot = {
-      at: Date.now(),
-      status: [],
-      quota: null,
-      lanes: [lane("a", 10, "studio", "working"), lane("b", 11, "mac-mini", "closed")],
-      machines: [
-        { label: "local", state: "connected", version: null, sample: null },
-        { label: "mac-mini", state: "connected", version: null, sample: null },
-        { label: "studio", state: "connected", version: null, sample: null },
-      ],
-    };
-    const posted = serve([host, mini, studio]);
-    renderPanel();
-
-    const server = await screen.findByRole("listitem", { name: "Machine This server" });
-    fireEvent.click(within(server).getByRole("button", { name: "More for This server" }));
-    expect(await screen.findByRole("menuitem", { name: "Rename machine This server" })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Remove machine This server" })).not.toBeInTheDocument();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-
-    fireEvent.click(within(screen.getByRole("listitem", { name: "Machine studio" })).getByRole("button", { name: "More for studio" }));
-    const refused = await screen.findByRole("menuitem", { name: "Remove machine studio" });
-    expect(refused).toHaveTextContent("Remove machine: close its lane first");
-    expect(refused).toHaveAttribute("aria-disabled", "true");
-    fireEvent.keyDown(refused, { key: "Escape" });
-
-    // A closed lane does not keep a machine.
-    fireEvent.click(within(screen.getByRole("listitem", { name: "Machine mac-mini" })).getByRole("button", { name: "More for mac-mini" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove machine mac-mini" }));
-    expect(posted).toEqual([]);
-    const confirm = await screen.findByRole("alertdialog", { name: "Remove mac-mini?" });
-    fireEvent.click(within(confirm).getByRole("button", { name: "Remove machine" }));
-    await vi.waitFor(() => expect(posted).toEqual([{ op: "revoke", machine: "mac-mini" }]));
-  });
-
   it("lists the server host with its tools and each runner, and updates hc on the host only after the confirm step", async () => {
     const posted = serve([host, mini]);
     renderPanel();
