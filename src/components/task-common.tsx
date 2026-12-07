@@ -19,14 +19,17 @@ export function EmptyState({
   hint,
   icon,
   action,
+  bordered = true,
 }: {
   title: string;
   hint?: string;
   icon?: ReactNode;
   action?: ReactNode;
+  /** False inside a panel that has its own border, which would otherwise double. */
+  bordered?: boolean;
 }) {
   return (
-    <div className="flex flex-col items-center gap-1 rounded-xl border border-dashed px-6 py-10 text-center">
+    <div className={cn("flex flex-col items-center gap-1 px-6 py-10 text-center", bordered && "rounded-xl border border-dashed")}>
       <span aria-hidden className="mb-1 text-muted-foreground [&_svg]:size-6">
         {icon ?? <Inbox />}
       </span>

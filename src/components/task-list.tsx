@@ -8,6 +8,7 @@ import { ToggleButton, ToggleButtonGroup } from "@astryxdesign/core/ToggleButton
 import { Button } from "@/components/button";
 import { escapeCloses } from "@/components/workspace-list";
 import { ErrorBoundary } from "@/components/error-boundary";
+import { DetailsSheet } from "@/components/details-sheet";
 import { errorMessage } from "@/lib/error-messages";
 import type { Task, TaskId, TaskType, Workspace, WorkspaceId } from "@/lib/bindings";
 import { useDeleteDoneTasks, useDoneTaskCount, useOlderTasksWhileShown, useTasks, useWorkspaces } from "@/lib/queries";
@@ -25,7 +26,7 @@ import {
 } from "@/lib/task-filter";
 import { toneChip, toneFill, toneOutline, type Tone } from "@/lib/status-styles";
 import { singleKeyShortcut } from "@/lib/shortcuts";
-import { useNarrow } from "@/lib/narrow";
+import { belowLg, useNarrow } from "@/lib/narrow";
 import { cn } from "@/lib/utils";
 import {
   EmptyState,
@@ -95,15 +96,15 @@ export function TaskDetails({
 }) {
   const m = useMessages();
   return (
-    // While its code loads, the notice stands where the sheet will open, not below a long list.
+    // While its code loads, the sheet's frame (light, and already in the main bundle through the
+    // timeline's sheet) stands where the sheet will open, with a close button, not below a long list.
     <Suspense
       fallback={
-        <p
-          role="status"
-          className="fixed z-40 border bg-card p-4 text-sm text-muted-foreground shadow-xl max-md:inset-0 md:top-4 md:right-4 md:w-[min(480px,max(360px,40vw),calc(100vw-32px))] md:rounded-xl"
-        >
-          {m.tasks.loadingDetails}
-        </p>
+        <DetailsSheet width="min(480px, max(360px, 40vw), calc(100vw - 32px))" onClose={() => onSelect(null)}>
+          <p role="status" className="text-sm text-muted-foreground">
+            {m.tasks.loadingDetails}
+          </p>
+        </DetailsSheet>
       }
     >
       <TaskDetailsSheet onClose={() => onSelect(null)}>
@@ -183,6 +184,7 @@ export function TaskList({
   // On a phone the filters fold behind a button so the view gets most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
   const narrow = useNarrow();
+  const wide = !useNarrow(belowLg);
   // Done tasks are folded away until asked for, or while a search or filter is narrowing the list.
   const [doneShown, setDoneShown] = useState<boolean | null>(null);
   const context = taskContext(allTasks.data, workspaces.data, m);
@@ -236,6 +238,13 @@ export function TaskList({
       matchesFilter(task, activeFilter, context.byId),
   );
   const detailsOpen = detailId !== null && context.byId.has(detailId);
+  // From `lg` up an open details sheet narrows the view beside it, so the filters fold there too:
+  // unfolded they would wrap onto more lines and push every row down, under the pointer.
+  const folded = narrow || (detailsOpen && wide);
+  // From `lg` up content keeps clear of an open details sheet, rather than going under it: the
+  // padding is what the sheet covers past the main area's own 2rem padding, plus a 1rem gap. The
+  // chat floats over the sheet, so it adds nothing.
+  const clearOfDetails = "lg:details-open:pr-(--details-alone-width,var(--details-width))";
   const timelineTasks = numbered === undefined ? (filtered ?? []) : [numbered, ...(filtered ?? [])];
   // Older finished tasks load as the user scrolls toward them, wherever finished tasks are shown:
   // up to the top of the list, or into the past on the timeline. Hidden again, they are dropped,
@@ -344,14 +353,12 @@ export function TaskList({
       aria-labelledby="tasks-heading"
       className={cn(
         "flex flex-1 flex-col gap-4 max-md:gap-3",
-        // From `lg` up the list and its edit forms keep clear of an open details sheet, rather than
-        // going under it: the padding is what the sheet covers past the main area's own 2rem padding,
-        // plus a 1rem gap. The chat floats over the sheet, so it adds nothing. The timeline keeps its
-        // full width under the sheet.
-        !showTimeline && "lg:details-open:pr-(--details-alone-width,var(--details-width))",
+        // The list and its edit forms keep clear of the sheet. The timeline keeps its full width
+        // under it, while its header and toolbar stay clear so the search and filters remain visible.
+        !showTimeline && clearOfDetails,
       )}
     >
-      <header className="flex flex-col max-md:gap-2">
+      <header className={cn("flex flex-col max-md:gap-2", showTimeline && clearOfDetails)}>
         <h2 id="tasks-heading" className="break-words-keep text-xl font-semibold tracking-tight">
           {workspace?.name ?? m.tasks.allWorkspaces}
         </h2>
@@ -375,9 +382,12 @@ export function TaskList({
             : ""}
       </p>
       {allTasks.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {m.tasks.loadTasksError(errorMessage(allTasks.error, m))}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">
+            {m.tasks.loadTasksError(errorMessage(allTasks.error, m))}
+          </p>
+          <Button size="sm" variant="secondary" label={m.app.retryNow} onClick={() => void allTasks.refetch()} />
+        </div>
       )}
       {tasks?.length === 0 && (
         <EmptyState
@@ -392,7 +402,7 @@ export function TaskList({
       {allTasks.data && tasks && filtered && tasks.length > 0 && (
         <>
           {/* From md up the view switcher lines up with the first row of filters, not the middle of both. */}
-          <div className="flex flex-wrap items-center gap-2 md:items-start">
+          <div className={cn("flex flex-wrap items-center gap-2 md:items-start", showTimeline && clearOfDetails)}>
             {workspace === null && (
               <ToggleButtonGroup
                 label={m.tasks.taskView}
@@ -410,7 +420,7 @@ export function TaskList({
             <Button
               size="sm"
               variant="secondary"
-              className="ml-auto md:hidden"
+              className={cn("ml-auto max-md:min-h-11", !folded && "hidden")}
               label={activeFilters > 0 ? m.tasks.activeFilters(activeFilters) : m.tasks.filters}
               icon={<SlidersHorizontal />}
               endContent={activeFilters > 0 ? <Badge variant="info" label={activeFilters} /> : undefined}
@@ -421,15 +431,16 @@ export function TaskList({
               {m.tasks.filters}
             </Button>
             {/* Folded filters keep their Clear button in reach, beside the button that unfolds them. */}
-            {narrow && activeFilters > 0 && (
-              <Button size="sm" variant="secondary" label={m.tasks.clearFilters} icon={<X />} onClick={clearFilters} />
+            {folded && activeFilters > 0 && (
+              <Button size="sm" variant="secondary" className="max-md:min-h-11" label={m.tasks.clearFilters} icon={<X />} onClick={clearFilters} />
             )}
-            <div id="task-filters" className={cn("contents", !filtersOpen && "max-md:hidden")}>
+            <div id="task-filters" className={folded && !filtersOpen ? "hidden" : "contents"}>
               {narrowable && (
                 <Selector
                   label={showPlan ? m.tasks.planWorkspace : m.tasks.timelineWorkspace}
                   isLabelHidden
                   size="sm"
+                  controlClassName="max-md:min-h-11"
                   value={filter === null ? "all" : String(filter)}
                   options={[
                     { value: "all", label: m.tasks.allWorkspaces },
@@ -443,7 +454,7 @@ export function TaskList({
                 onChange={setTaskFilter}
                 autopilot={doriConnected}
                 finished={showTimeline ? { shown: showFinished, onChange: setShowFinished } : undefined}
-                onClear={!narrow && activeFilters > 0 ? clearFilters : undefined}
+                onClear={!folded && activeFilters > 0 ? clearFilters : undefined}
               />
             </div>
           </div>
@@ -523,6 +534,7 @@ export function TaskList({
               <Suspense fallback={<TimelineSkeleton />}>
                 <TaskGraph
                   tasks={[...timelineTasks, ...prerequisites]}
+                  filtered={timelineTasks.length === 0 && (tasks?.length ?? 0) > 0}
                   allTasks={allTasks.data}
                   dimmed={new Set(prerequisites.map((task) => task.id))}
                   workspaceLabel={(task) =>
@@ -638,7 +650,7 @@ function OlderTasksLoader({ loading, failed, onLoad }: { loading: boolean; faile
  */
 function filterChipStyle(tone: Tone, pressed: boolean, filled: string = toneChip[tone]) {
   return cn(
-    "gap-1 rounded-full border px-2",
+    "gap-1 rounded-full border px-2 max-md:min-h-11",
     pressed
       ? cn(filled, "border-transparent hover:brightness-95 dark:hover:brightness-125")
       : cn(toneOutline[tone], "bg-transparent"),
@@ -687,6 +699,7 @@ function TaskFilterBar({
           size="sm"
           placeholder={m.tasks.searchPlaceholder}
           containerClassName="w-full"
+          controlClassName="max-md:min-h-11 max-md:[&_input]:text-base"
           value={filter.query}
           onChange={(query) => onChange({ ...filter, query })}
         />
@@ -720,6 +733,7 @@ function TaskFilterBar({
           <Button
             size="sm"
             variant="ghost"
+            className="max-md:min-h-11"
             label={moreStatuses ? m.tasks.fewerStatuses : m.tasks.moreStatuses}
             aria-expanded={moreStatuses}
             onClick={() => setMoreStatuses(!moreStatuses)}
@@ -730,6 +744,7 @@ function TaskFilterBar({
         label={m.tasks.typeFilter}
         isLabelHidden
         size="sm"
+        controlClassName="max-md:min-h-11"
         value={filter.type ?? "all"}
         options={[{ value: "all", label: m.tasks.allTypes }, ...taskTypeOptions(m)]}
         onChange={(value) => onChange({ ...filter, type: value === "all" ? null : (value as TaskType) })}
@@ -760,7 +775,9 @@ function TaskFilterBar({
           {m.tasks.showFinished}
         </ToggleButton>
       )}
-      {onClear && <Button size="sm" variant="ghost" label={m.tasks.clearFilters} icon={<X />} onClick={onClear} />}
+      {onClear && (
+        <Button size="sm" variant="ghost" className="max-md:min-h-11" label={m.tasks.clearFilters} icon={<X />} onClick={onClear} />
+      )}
     </div>
   );
 }
@@ -800,7 +817,7 @@ function DeleteDoneTasks({ workspace }: { workspace: Workspace }) {
       >
         {confirming ? (
           <>
-            <span className="min-w-0 flex-1 basis-48 text-xs">
+            <span className="break-words-keep min-w-0 flex-1 basis-48 text-xs">
               {counted === undefined
                 ? m.tasks.countingDone
                 : m.tasks.deleteDoneDescription(counted)}
