@@ -9,7 +9,8 @@ import { forgetRunner, HUB_FILE } from "../src/runner/hub.ts";
 import { encodedPowerShell } from "../src/remote-guard.ts";
 import type { Ran, RunOptions } from "../src/run.ts";
 import { readRunnerEndpoints, removeRunnerEndpoint, writeRunnerEndpoint } from "../src/runner/endpoints.ts";
-import { readRunnerMachines, removeRunnerMachine, writeRunnerMachine } from "../src/runner/machines.ts";
+import { installedTransport, readRunnerMachines, removeRunnerMachine, removeRunnerTransport, writeRunnerMachine, writeRunnerTransport } from "../src/runner/machines.ts";
+import { readHcMachines, removeHcMachine, WEB_TERMINAL_FILE, writeHcMachine } from "../src/runner/hc-machines.ts";
 
 const machine = { label: "worker-a", target: "dori@worker-a" };
 const dirs: string[] = [];
@@ -52,6 +53,40 @@ test("on a Windows worker the uninstall is an encoded PowerShell command that pu
   expect(ps).toContain("Unregister-ScheduledTask -TaskPath '\\dori\\' -TaskName 'dori-runner' -Confirm:$false");
   expect(ps).toContain("taskkill.exe");
   expect(ps).toContain("Remove-Item -LiteralPath $R -Recurse -Force");
+});
+
+test("an ssh worker this host's hc knows is forgotten there after the uninstall, best-effort, on POSIX and Windows", async () => {
+  for (const kind of [posixKind, windowsKind]) {
+    const lines: string[] = [];
+    const { run, calls } = fakeRun();
+    expect(await removeRunner({ run, kind, progress: (l) => lines.push(l) }, { machine, label: "worker-a", hcMachine: true })).toEqual({ ok: true });
+    expect(calls.map((c) => c.argv[0])).toEqual(["ssh", "hc"]);
+    expect(calls[1]!.argv).toEqual(["hc", "--json", "machine", "rm", "worker-a"]);
+    expect(lines).toContain("RUNNER_STEP runner=worker-a live view done: hc machine worker-a forgotten");
+  }
+  const failing = async (argv: readonly string[], opts?: RunOptions): Promise<Ran> =>
+    argv[0] === "hc" ? { code: 1, out: "", err: '{"error":{"message":"core down"}}' } as Ran : fakeRun().run(argv, opts);
+  expect(await removeRunner({ run: failing, kind: posixKind }, { machine, label: "worker-a", hcMachine: true })).toEqual({ ok: true });
+  const unknown = fakeRun();
+  await removeRunner({ run: unknown.run, kind: posixKind }, { machine, label: "worker-a" });
+  expect(unknown.calls.map((c) => c.argv[0])).toEqual(["ssh"]);
+});
+
+test("upgrade and remove follow the recorded transport; a runner with none is hc's only when hc knows its label", () => {
+  const stateDir = tempDir("runner-remove-transport-");
+  const known = new Set(["worker-a", "worker-b"]);
+  // Legacy runners: before transports were recorded only hc installs were hc machines.
+  expect(installedTransport(stateDir, "worker-a", known)).toBe("hc");
+  expect(installedTransport(stateDir, "worker-c", known)).toBe("ssh");
+  writeRunnerTransport(stateDir, "worker-a", "ssh");
+  writeRunnerTransport(stateDir, "worker-c", "hc");
+  expect(installedTransport(stateDir, "worker-a", known)).toBe("ssh");
+  expect(installedTransport(stateDir, "worker-b", known)).toBe("hc");
+  expect(installedTransport(stateDir, "worker-c", new Set())).toBe("hc");
+  removeRunnerTransport(stateDir, "worker-a");
+  removeRunnerTransport(stateDir, "worker-d");
+  expect(installedTransport(stateDir, "worker-a", new Set())).toBe("ssh");
+  expect(JSON.parse(readFileSync(join(stateDir, "runner-transports.json"), "utf8"))).toEqual({ "worker-c": "hc" });
 });
 
 test("over hc the runner's kept terminal is closed and the script runs on hc exec", async () => {
@@ -170,6 +205,18 @@ test("removing an endpoint or a machine keeps the other labels, and a missing fi
   expect(readRunnerMachines(stateDir)).toEqual({ "worker-b": "dori@worker-b" });
   removeRunnerEndpoint(stateDir, "worker-c");
   expect(readRunnerEndpoints(stateDir)).toEqual({ "worker-b": ["100.101.1.3:7411"] });
+});
+
+test("the live view's hc machines are set and dropped per runner, keeping the file's other keys", () => {
+  const stateDir = tempDir("runner-remove-hc-machines-");
+  removeHcMachine(stateDir, "worker-a");
+  expect(existsSync(join(stateDir, WEB_TERMINAL_FILE))).toBe(false);
+  writeFileSync(join(stateDir, WEB_TERMINAL_FILE), JSON.stringify({ other: { keep: 1 }, hcMachines: { "worker-b": "mini", bad: 3 } }));
+  writeHcMachine(stateDir, "worker-a", "worker-a");
+  expect(readHcMachines(stateDir)).toEqual({ "worker-a": "worker-a", "worker-b": "mini" });
+  removeHcMachine(stateDir, "worker-b");
+  removeHcMachine(stateDir, "worker-c");
+  expect(JSON.parse(readFileSync(join(stateDir, WEB_TERMINAL_FILE), "utf8"))).toEqual({ other: { keep: 1 }, hcMachines: { "worker-a": "worker-a" } });
 });
 
 /** A runners.sqlite with the hub's two tables and auth's runner_keys, holding worker-a (revoked) and worker-b. */

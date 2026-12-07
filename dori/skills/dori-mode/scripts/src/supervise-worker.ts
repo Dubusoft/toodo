@@ -1,7 +1,6 @@
 // The supervisor as the host's Worker (host/src/main.ts): the same run as `dori supervise`, stopped by the host's
 // `stop` message instead of a signal, with a heartbeat the host's watchdog reads.
 import { homedir } from "node:os";
-import { join } from "node:path";
 
 import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type LaneHostToWorker, type WorkerToHost } from "../../../../../host/src/protocol.ts";
 import { leadContext } from "./commands/context.ts";
@@ -14,6 +13,7 @@ import { Registry } from "./registry.ts";
 import { handleScheduleRequest } from "./schedule-admin.ts";
 import { realClock, run, setDefaultRunTimeout } from "./run.ts";
 import { defaultRunnerDir } from "./runner/fs-safety.ts";
+import { readHcMachines } from "./runner/hc-machines.ts";
 import { hcExecutable } from "./runtime/hc.ts";
 import { HcTerminalConnection } from "./runtime/hc-terminal.ts";
 import { convertJsonState } from "./store-convert.ts";
@@ -87,16 +87,9 @@ const deps: Parameters<typeof endManualLane>[0] = {
     post({ type: "manual-lane-ended", task, laneKey, cause });
   },
 };
-const terminalsConfig: unknown = await Bun.file(join(config.stateDir, "web-terminal.json")).json().catch(() => undefined);
-const hcMachines = new Map<string, string>();
-if (terminalsConfig && typeof terminalsConfig === "object" && "hcMachines" in terminalsConfig &&
-    terminalsConfig.hcMachines && typeof terminalsConfig.hcMachines === "object" && !Array.isArray(terminalsConfig.hcMachines)) {
-  for (const [runner, machine] of Object.entries(terminalsConfig.hcMachines)) {
-    if (typeof machine === "string") hcMachines.set(runner, machine);
-  }
-}
 const terminals = new WebTerminals({
-  registry, ops: deps.ops, hcMachine: (runner) => hcMachines.get(runner),
+  // Read per lookup (only when a terminal opens), so a runner `dori runner install` just added needs no restart.
+  registry, ops: deps.ops, hcMachine: (runner) => readHcMachines(config.stateDir)[runner],
   // hc routes remote attachments through this same local core using machine/tN.
   connect: () => HcTerminalConnection.open({ hcPath: hcExecutable(), env: process.env }),
   laneEnded: async (laneKey, task) => (await endManualLane(deps, { task, laneKey }, "exited")).outcome === "ended",

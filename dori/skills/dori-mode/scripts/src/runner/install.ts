@@ -10,6 +10,8 @@ import { RUNNER_VERSION_DEFINE, sourceVersion } from "./version.ts";
 import type { RunnerRelayLink } from "../../../../../../src/lib/machines.ts";
 import type { SupervisorAuth } from "./auth.ts";
 import { writeRunnerEndpoint } from "./endpoints.ts";
+import { writeHcMachine } from "./hc-machines.ts";
+import { type InstallTransport, writeRunnerTransport } from "./machines.ts";
 import { decodeFrame, encodeFrame, supervisorControl, type RunnerControlBodies } from "./protocol.ts";
 import { isPrivateListen } from "./ws-transport.ts";
 import { stepper, type Progress } from "./steps.ts";
@@ -85,6 +87,12 @@ import { sha256 } from "../hash.ts";
  * finish): each pass uploads the script with scp as `.dori-runner-install-<random>.ps1` into the user's profile directory
  * (the scp start directory on Windows OpenSSH), then runs the short `winRun` encoded command over ssh, which reads that
  * file, deletes it (it holds the one-time enrollment code) and runs its text as a scriptblock.
+ *
+ * Every ssh install or upgrade, POSIX or Windows, then adds the host to this host's hc under the runner's label (`hc
+ * machine add --install`, which copies hc there; Windows gets hc's x64 build) and records it in hc-machines.ts, so the
+ * web live view attaches its lanes as `<label>/tN`. The runner itself stays where ssh put it. When hc cannot add it the
+ * install still succeeds and the live view falls back to the runner's screen reads. Each successful install records
+ * its transport (machines.ts writeRunnerTransport), which later upgrades and removes follow.
  */
 
 export const RUNNER_REMOTE_UNIT_TEMPLATE = join(import.meta.dir, "..", "..", "templates", "dori-runner-remote.service");
@@ -123,8 +131,6 @@ export type InstallResult =
 export const hcInstallNote = (hc: HcInstall | undefined): string =>
   hc === "enabled" ? "hc=enabled (its core starts at boot)" : hc === "terminal" ? `hc=terminal (the runner runs in the kept hc terminal ${HC_RUNNER_TERMINAL})` : "hc=unknown";
 
-/** How a runner is installed: over ssh as a service unit, or through the supervisor host's hc into a kept hc terminal. */
-export type InstallTransport = "ssh" | "hc";
 /** The hc terminal a runner installed over hc runs in, on its machine: `<label>/dori-runner`. */
 export const HC_RUNNER_TERMINAL = "dori-runner";
 /** The first line the script prints in its "hc" mode: without it, a failed `hc exec` is hc's own failure. */
@@ -851,6 +857,32 @@ export const hcDetail = (what: string, r: Ran): string => {
 
 const unreachableRan = (r: Ran): boolean => r.timedOut === true || r.code === RUN_TIMEOUT_CODE;
 
+/**
+ * An ssh install's last step: this host's hc adds the host as machine `label` (once) and the web live view records it.
+ * A failure is reported and leaves the live view on screen reads; it never fails the install.
+ */
+const addLiveViewMachine = async (run: Runner, req: InstallRequest, step: ReturnType<typeof stepper>): Promise<void> => {
+  const fallback = "the web live view falls back to screen polling";
+  step("live view", "start", `hc machine ${req.label}`);
+  let known: boolean;
+  try {
+    known = (await hcMachineNames(run)).has(req.label);
+  } catch (error) {
+    step("live view", "failed", `${error instanceof Error ? error.message : String(error)}; ${fallback}`);
+    return;
+  }
+  if (!known) {
+    const added = await run(["hc", "--json", "machine", "add", "--install", "--name", req.label, req.machine.target], { timeoutMs: INSTALL_TIMEOUT_MS })
+      .catch((error: unknown) => ({ code: 127, out: "", err: error instanceof Error ? error.message : String(error) }) as Ran);
+    if (added.code !== 0) {
+      step("live view", "failed", `${hcDetail("machine add", added)}; ${fallback}`);
+      return;
+    }
+  }
+  writeHcMachine(req.stateDir, req.label, req.label);
+  step("live view", "done", `hc machine ${req.label}${known ? " (already added)" : ""}; web live view attaches over hc`);
+};
+
 /** installRunner over the supervisor host's hc (`req.transport` "hc"); see the module comment. */
 const installOverHc = async (deps: InstallDeps, req: InstallRequest): Promise<InstallResult> => {
   const { run } = deps;
@@ -942,7 +974,10 @@ const installOverHc = async (deps: InstallDeps, req: InstallRequest): Promise<In
   step("service", "done", `runner started in the kept hc terminal ${label}/${HC_RUNNER_TERMINAL}${removed.length ? `; removed the earlier ${removed.join(", ")}` : ""}`);
   step("verify", "start");
   writeRunnerEndpoint(req.stateDir, label, req.listenAddress);
-  step("verify", "done", `hc exec pass exited 0, version=${result.version}, endpoint ${req.listenAddress} recorded`);
+  writeRunnerTransport(req.stateDir, label, "hc");
+  // The machine is named after the runner, so the web live view attaches its lanes as `<label>/tN`.
+  writeHcMachine(req.stateDir, label, label);
+  step("verify", "done", `hc exec pass exited 0, version=${result.version}, endpoint ${req.listenAddress} and live view machine recorded`);
   return { ok: true, version: result.version, hc: "terminal" };
 };
 
@@ -1046,8 +1081,10 @@ export const installRunner = async (deps: InstallDeps, req: InstallRequest): Pro
     const migrated = [...r.out.matchAll(/^RUNNER_CONFIG_UNSANDBOXED .*$/gm)].map((m) => m[0].trim());
     step("sandbox", refused.length ? "failed" : "done", [...refused, ...migrated, "none: Windows has no lane sandbox, so lanes here run unsandboxed (SANDBOX_SKIPPED at each launch)"].join("; "));
   }
+  await addLiveViewMachine(deps.run, req, step);
   step("verify", "start");
   writeRunnerEndpoint(req.stateDir, req.label, req.listenAddress);
+  writeRunnerTransport(req.stateDir, req.label, "ssh");
   step("verify", "done", `remote pass exited 0, version=${result.version}, endpoint ${req.listenAddress} recorded`);
   return result;
 };

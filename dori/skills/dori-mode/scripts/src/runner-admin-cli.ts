@@ -44,8 +44,8 @@ const runnerSetupNow = async (
  * failures are logged and never change the exit code), then each worker runner gets the new bundle through
  * `dori runner install`'s path, one at a time, each confirmed by a hello with a higher gen within 2 minutes. The local
  * runner is the supervisor's child, so the supervisor restart that `dori update` already did restarted it on the
- * updated checkout. A worker this host's hc knows by its label (`hc machine ls`) is installed over hc, into its kept hc
- * terminal; a worker with no ssh machine (added by a pasted command, or linked over the relay) gets it over its own
+ * updated checkout. A worker whose last install was over hc (machines.ts installedTransport; before transports were
+ * recorded, one this host's hc knows by its label) is installed over hc, into its kept hc terminal; a worker with no ssh machine (added by a pasted command, or linked over the relay) gets it over its own
  * runner link (upgrade.ts upgradeOverLink) once it is connected; every other one over ssh, as its service unit. A
  * runner that already reports this source's version (a checkout's SHA or a release's version) is skipped. Then every
  * runner, upgraded or not (the local one and each worker the hub knows over ssh), gets runner setup in "new" mode (asks
@@ -58,6 +58,7 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
   const { checkRunnerPolicies, staleRunnerLabels, upgradeOverLink, upgradeRunners } = await import("./runner/upgrade.ts");
   const { sourceVersion } = await import("./runner/version.ts");
   const { buildBundle, installRunner } = await import("./runner/install.ts");
+  const { installedTransport } = await import("./runner/machines.ts");
   const { runnerListenAddress } = await import("./runner/endpoints.ts");
   const { SupervisorAuth } = await import("./runner/auth.ts");
   const { hcMachineNames } = await import("./runtime/hc.ts");
@@ -94,10 +95,10 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
         const machine = machines.find((m) => m.label === label);
         if (!machine) return overLink(label);
         bundle ??= await buildBundle(run, undefined, cfg.stateDir)();
-        const viaHc = (await (hcMachines ??= hcMachineNames(run))).has(label);
+        const transport = installedTransport(cfg.stateDir, label, await (hcMachines ??= hcMachineNames(run)));
         const done = await installRunner({ run, bundle: async () => bundle as string }, {
           machine, label, listenAddress: await runnerListenAddress(machine.target), stateDir: cfg.stateDir,
-          agentCommand: cfg.agentCommand, transport: viaHc ? "hc" : "ssh",
+          agentCommand: cfg.agentCommand, transport,
           issue: () => ({ code: auth.issueCode(label).code, fingerprint: auth.fingerprint }),
           enroll: (body) => auth.enroll(body),
         });
@@ -228,7 +229,7 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     // Exactly one of a positional ssh target (user@ip, ip, user@host) or --machine LABEL.
     if ((target === undefined) === (parsed.values.machine === undefined)) die(usage);
     if (parsed.values.machine !== undefined && parsed.values.label !== undefined) die(usage);
-    const { labelFromHost, parseInstallTarget, writeRunnerMachine } = await import("./runner/machines.ts");
+    const { installedTransport, labelFromHost, parseInstallTarget, writeRunnerMachine } = await import("./runner/machines.ts");
     let direct: { label: string; target: string } | undefined;
     if (target !== undefined) {
       try {
@@ -247,10 +248,10 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     const { buildBundle, hcInstallNote, installRunner } = await import("./runner/install.ts");
     const { runnerListenAddress } = await import("./runner/endpoints.ts");
     const { hcMachineNames } = await import("./runtime/hc.ts");
-    // --hc adds the machine to this host's hc; one hc already knows by this label is installed over hc too.
+    // --hc installs over this host's hc; otherwise the runner keeps the transport its last install recorded.
     let viaHc = parsed.values.hc === true;
     try {
-      viaHc ||= (await hcMachineNames(run)).has(label);
+      viaHc ||= installedTransport(cfg.stateDir, label, await hcMachineNames(run)) === "hc";
     } catch (e) {
       die(`RUNNER_INSTALL_UNREACHABLE runner=${label} ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -284,8 +285,10 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     setDefaultRunTimeout(cfg.runTimeoutMs);
     const { hasLocalRunnerState, planRemove, removeRunner } = await import("./runner/remove.ts");
     const { hcMachineNames } = await import("./runtime/hc.ts");
-    // A runner installed over hc (its label is one of this host's hc machines) is removed over hc, as install decides.
-    const viaHc = await hcMachineNames(run).then((names) => names.has(label), (e: unknown) => die(`RUNNER_REMOVE_UNREACHABLE runner=${label} ${e instanceof Error ? e.message : String(e)}`));
+    const { installedTransport } = await import("./runner/machines.ts");
+    const hcNames = await hcMachineNames(run).catch((e: unknown) => die(`RUNNER_REMOVE_UNREACHABLE runner=${label} ${e instanceof Error ? e.message : String(e)}`));
+    // A runner installed over hc is removed over hc, as its recorded transport (or, before one was recorded, hc) says.
+    const viaHc = installedTransport(cfg.stateDir, label, hcNames) === "hc";
     // A label dropped from config and runner-machines state but still known locally (keys, hub row, endpoint) is cleaned up here only.
     const plan = planRemove(listGuardMachines(cfg.guardMachines, cfg.stateDir), label, hasLocalRunnerState(cfg.stateDir, label), viaHc);
     if (plan.kind === "unknown") die(`RUNNER_UNKNOWN_MACHINE ${label}`);
@@ -296,18 +299,19 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     const { stepper } = await import("./runner/steps.ts");
     const step = stepper((line) => { console.log(line); }, label);
     if (plan.kind === "remote") {
-      const result = await removeRunner({ run, progress: (line) => { console.log(line); } }, { machine: plan.machine, label, transport: plan.transport });
+      const result = await removeRunner({ run, progress: (line) => { console.log(line); } }, { machine: plan.machine, label, transport: plan.transport, hcMachine: hcNames.has(label) });
       if (!result.ok) die(`${result.code} runner=${label} ${result.detail}`);
       if (result.ok && result.linkKept !== undefined) console.log(`RUNNER_LINK_KEPT runner=${label} ${result.linkKept} did not sign the runner's toodo.dev link out; remove the machine on the account page there`);
     } else {
       step("uninstall", "skipped", "no saved machine; the worker is not touched");
     }
-    step("cleanup", "start", "key, supervisor link, endpoint, machine, hub row");
+    step("cleanup", "start", "key, supervisor link, endpoint, machine, live view machine, hub row");
     // Only after the worker is clean: the key, a live supervisor's link, the endpoint and the remembered machine go.
     const { SupervisorAuth } = await import("./runner/auth.ts");
     const { queueRunnerAdmin } = await import("./runner/serve.ts");
     const { removeRunnerEndpoint } = await import("./runner/endpoints.ts");
-    const { removeRunnerMachine } = await import("./runner/machines.ts");
+    const { removeRunnerMachine, removeRunnerTransport } = await import("./runner/machines.ts");
+    const { removeHcMachine } = await import("./runner/hc-machines.ts");
     const auth = new SupervisorAuth(cfg.stateDir, { now: realClock.now });
     try {
       auth.revoke(label);
@@ -317,6 +321,8 @@ export const runnerAdminMain = async ({ die }: RunnerAdminDeps): Promise<number>
     queueRunnerAdmin(cfg.stateDir, "revoke", label, realClock.now());
     removeRunnerEndpoint(cfg.stateDir, label);
     removeRunnerMachine(cfg.stateDir, label);
+    removeRunnerTransport(cfg.stateDir, label);
+    removeHcMachine(cfg.stateDir, label);
     const { forgetRunner } = await import("./runner/hub.ts");
     forgetRunner(cfg.stateDir, label);
     step("cleanup", "done");

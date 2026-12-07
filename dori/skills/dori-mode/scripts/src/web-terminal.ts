@@ -164,7 +164,8 @@ export class WebTerminals {
     const lane = await this.eligible(request.laneKey, mode);
     if (!lane) return refuse("not-eligible", mode === "watch" ? "The lane has no open hc terminal" : "The lane is not open for manual control");
     const machine = this.machine(lane);
-    // hc cannot reach such a runner (a Windows one): it is watched through its runner's screen reads instead.
+    // A runner not added to this host's hc (no hc-machines.ts entry) cannot be attached over hc: it is watched through
+    // its runner's screen reads instead.
     const polled = mode === "watch" && runnerOf(lane) !== LOCAL_RUNNER && machine === undefined;
     if (runnerOf(lane) !== LOCAL_RUNNER && !polled && (!machine || !/^[\w.-]+$/.test(machine) || machine === "." || machine === ".."))
       return unavailable();
