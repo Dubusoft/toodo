@@ -1,5 +1,5 @@
 # Makes this Windows computer a Dori runner of a Toodo server it may not be able to reach, like runner-enroll.sh: the
-# command Settings > Machines & accounts > Add a computer shows sets DORI_HOST (the server's relay host id),
+# command Settings > Dori > Add a computer shows sets DORI_HOST (the server's relay host id),
 # DORI_LABEL, DORI_CODE and DORI_FINGERPRINT and pipes this script into Invoke-Expression. It downloads the pinned bun
 # (checked against its sha256, the build the runner installer pins), runs the relay client (runner-relay.js) that
 # serves the server's /runner-enroll/ routes on loopback through an end-to-end encrypted session to DORI_HOST, and

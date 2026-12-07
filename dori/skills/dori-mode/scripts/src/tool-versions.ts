@@ -1,5 +1,5 @@
 // The versions of the tools a Dori host needs (hc, omo) and of git and gh (with gh's sign-in state), as Settings >
-// Machines & accounts shows them: read on the supervisor host by the supervisor and on a worker by its runner
+// Dori shows them: read on the supervisor host by the supervisor and on a worker by its runner
 // (`q.machine.observe` with `tools`).
 import type { Runner } from "./run.ts";
 import { hcVersion } from "./runtime/hc.ts";

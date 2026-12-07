@@ -29,8 +29,6 @@ export const app: Partial<Messages["app"]> = {
     fallbackName: "계정",
     thisBrowser: (label: string) => `이 브라우저: ${label}`,
     language: "언어",
-    usage: "사용량",
-    usageIntro: "Dori가 마지막으로 읽은 AI 계정별 사용량입니다.",
     signOut: "로그아웃",
     signOutTitle: "이 브라우저에서 로그아웃할까요?",
   },

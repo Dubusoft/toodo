@@ -565,7 +565,7 @@ const COMMAND_SCHEMAS = {
   "guard.kill": cmd({ keys: req("string[]") }),
   /**
    * Installs or updates hc or omo (`install`), or signs omo provider `provider` in the way `auth` names (`login`, tool
-   * `omo`), on the runner's host (Settings > Machines & accounts), as job `job`; its state and log are read with
+   * `omo`), on the runner's host (Settings > Dori), as job `job`; its state and log are read with
    * `q.tool.job`. A runner reports it can with `q.machine.observe` `toolJobs` (and `accounts` for sign-in), so no proto
    * bump: an older runner refuses it `RUNNER_CMD_REJECTED unknown-type`.
    */

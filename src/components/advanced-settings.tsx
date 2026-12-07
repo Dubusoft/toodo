@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from "react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AgentConnectionDetails } from "@/components/agent-access-panel";
-import { DoriConfigPanel, useDoriConfig, useDoriConnected } from "@/components/dori-config-panel";
-import { GH_LOGIN, GH_SITE, PageLink, RunnerSettings } from "@/components/machines-panel";
-import { SupervisorStatusPanel } from "@/components/supervisor-status-panel";
+import { useDoriConnected } from "@/components/dori-config-panel";
+import { GH_LOGIN, GH_SITE, PageLink } from "@/components/machines-panel";
 import { Button } from "@/components/button";
 import { fill, useMessages } from "@/lib/i18n";
 import { forgetRelayHost, relayHost } from "@/web/server";
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+/** A titled block of a settings section. */
+export function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
       <h4 className="font-medium">{title}</h4>
@@ -71,15 +71,13 @@ function TurnOnDori() {
 }
 
 /**
- * Settings > Advanced, the last section: what whoever runs the server and Dori looks at when
- * something is wrong. The coding agents' token, how to turn Dori on on a server without it, Dori's
- * status in full, its config file key by key, each machine's runner settings, and why the update
- * check failed. It follows Dori only while `active` (shown).
+ * Settings > Advanced, the last section: what whoever runs the server looks at when something is
+ * wrong. The coding agents' token, how to turn Dori on on a server without it, the way to a
+ * different server, and why the update check failed. Dori's own details are in Settings > Dori.
  */
-export function AdvancedSettings({ active, updateError }: { active: boolean; updateError: string | null }) {
+export function AdvancedSettings({ updateError }: { updateError: string | null }) {
   const m = useMessages();
   const t = m.settings.advanced;
-  const dori = useDoriConfig().data;
   return (
     <section aria-label={m.settings.sections.advanced} className="break-words-keep flex flex-col gap-6 text-sm">
       <p className="text-muted-foreground">{t.intro}</p>
@@ -87,21 +85,6 @@ export function AdvancedSettings({ active, updateError }: { active: boolean; upd
         <AgentConnectionDetails />
       </Block>
       <TurnOnDori />
-      {dori?.present && (
-        <Block title={t.supervisor}>
-          <SupervisorStatusPanel active={active} />
-        </Block>
-      )}
-      {dori && (
-        <Block title={t.doriConfig}>
-          <DoriConfigPanel active={active} />
-        </Block>
-      )}
-      {dori?.present && (
-        <Block title={m.settings.machines.config}>
-          <RunnerSettings active={active} />
-        </Block>
-      )}
       <DifferentServer />
       {updateError !== null && (
         <Block title={t.updateCheck}>

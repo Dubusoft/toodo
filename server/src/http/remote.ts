@@ -1,4 +1,4 @@
-// Remote access in Settings > Machines & accounts (src/lib/remote-access.ts): `GET /api/remote`
+// Remote access in Settings > Dori (src/lib/remote-access.ts): `GET /api/remote`
 // shows what the host's remote access is doing and `POST /api/remote` makes one change. The core
 // runs nothing for either: the host signs the machine in to the service and runs the relay
 // uplink. A server without the host answers 404. A remote device may not make changes that

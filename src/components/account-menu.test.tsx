@@ -113,7 +113,7 @@ describe("AccountMenu", () => {
     await waitFor(() => expect(account).toHaveTextContent("Chrome on macOS"));
     fireEvent.click(account);
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Log out"]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Settings" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
 
@@ -239,7 +239,7 @@ describe("AccountMenu", () => {
     renderMenu();
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Usage", "Log out"]);
+    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Language", "Settings", "Log out"]);
     expect(within(menu).queryByRole("menuitem", { name: "Delete toodo.dev account" })).toBeNull();
   });
 

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
-import { ChoiceSetting, useDoriConfig } from "@/components/dori-config-panel";
+import { Block } from "@/components/advanced-settings";
+import { ChoiceSetting, DoriConfigPanel, useDoriConfig } from "@/components/dori-config-panel";
+import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
+import { MachinesPanel, RunnerSettings } from "@/components/machines-panel";
 import { SchedulesPanel } from "@/components/schedules-panel";
-import { STALE_AFTER_MS, age, useNow } from "@/components/supervisor-status-panel";
+import { Quota, STALE_AFTER_MS, SupervisorStatusPanel, age, useNow } from "@/components/supervisor-status-panel";
 import type { DoriConfigEntry } from "@/lib/dori-config";
 import { useMessages } from "@/lib/i18n";
 import { supervisorDown, useHostSupervisor } from "@/web/host-status";
@@ -11,8 +14,8 @@ import { useSupervisorStatus, workingLanes } from "@/web/supervisor-status";
 const FIRST_REPORT_WAIT_MS = 30_000;
 
 /**
- * Dori at a glance: whether it reports and the working lanes. Its usage is in the account menu, and
- * the full status and lane screens are in Advanced. It follows the status only while `active`.
+ * Dori at a glance: whether it reports, the working lanes, and its usage of its AI accounts as it
+ * last read them. It follows the status only while `active`.
  */
 function StatusSummary({ active }: { active: boolean }) {
   const m = useMessages();
@@ -26,15 +29,12 @@ function StatusSummary({ active }: { active: boolean }) {
     if (active) setSince(Date.now());
   }, [active]);
 
-  // The host says Dori is not running: say so plainly; Advanced has the state and what to do.
+  // The host says Dori is not running: say so plainly; Details below has the state in full.
   if (supervisorDown(supervisor)) {
     return (
-      <div className="flex flex-col gap-1.5">
-        <p role="status" className="font-medium text-destructive">
-          {supervisor.state === "absent" ? t.notRunning : supervisor.state === "off" ? t.off : t.unresponsive}
-        </p>
-        <p className="text-muted-foreground">{t.rawHint}</p>
-      </div>
+      <p role="status" className="font-medium text-destructive">
+        {supervisor.state === "absent" ? t.notRunning : supervisor.state === "off" ? t.off : t.unresponsive}
+      </p>
     );
   }
   if (snapshot === null) {
@@ -73,7 +73,8 @@ function StatusSummary({ active }: { active: boolean }) {
           </ul>
         </details>
       )}
-      <p className="text-muted-foreground">{t.rawHint}</p>
+      <p className="pt-2 text-muted-foreground">{t.usageIntro}</p>
+      <Quota quota={snapshot.quota} />
     </div>
   );
 }
@@ -110,20 +111,50 @@ function BehaviorSettings() {
   );
 }
 
-/** Settings > Dori: its status at a glance, its scheduled jobs, and how it works. */
+/**
+ * Settings > Dori, everything about Dori in one place: its status at a glance with its usage, its
+ * scheduled jobs, the computers it works on, its secrets, and how it works; then, folded away under
+ * Details, its status in full, its config file key by key, and each machine's runner settings. It
+ * follows Dori only while `active` (shown).
+ */
 export function DoriPanel({ active }: { active: boolean }) {
   const m = useMessages();
+  const dori = useDoriConfig().data;
   return (
     <section aria-label={m.settings.sections.dori} className="break-words-keep flex flex-col gap-6 text-sm">
-      <div className="flex flex-col gap-2">
-        <h4 className="font-medium">{m.settings.doriPanel.status}</h4>
+      <Block title={m.settings.doriPanel.status}>
         <StatusSummary active={active} />
-      </div>
-      <div className="flex flex-col gap-2">
-        <h4 className="font-medium">{m.settings.schedules.title}</h4>
+      </Block>
+      <Block title={m.settings.schedules.title}>
         <SchedulesPanel active={active} />
-      </div>
+      </Block>
+      <Block title={m.settings.sections.machines}>
+        <MachinesPanel active={active} />
+      </Block>
+      <Block title={m.settings.sections.secrets}>
+        <DoriSecretsPanel active={active} />
+      </Block>
       <BehaviorSettings />
+      <details>
+        <summary className="cursor-pointer font-medium">{m.settings.doriPanel.details}</summary>
+        <div className="flex flex-col gap-6 pt-4">
+          {dori?.present && (
+            <Block title={m.settings.advanced.supervisor}>
+              <SupervisorStatusPanel active={active} />
+            </Block>
+          )}
+          {dori && (
+            <Block title={m.settings.advanced.doriConfig}>
+              <DoriConfigPanel active={active} />
+            </Block>
+          )}
+          {dori?.present && (
+            <Block title={m.settings.machines.config}>
+              <RunnerSettings active={active} />
+            </Block>
+          )}
+        </div>
+      </details>
     </section>
   );
 }

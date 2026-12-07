@@ -208,7 +208,7 @@ one body chunk, and the receiver splits chunks back into lines. The session is e
 handshake, frame MACs, the one-connection rule, the 10 s handshake bound and the redial backoff above apply inside
 it unchanged. Enrollment (`serve --enroll --relay ...`) runs over the same link.
 
-A runner added by a pasted command (Settings > Machines & accounts) of a server signed in to toodo.dev needs none of
+A runner added by a pasted command (Settings > Dori) of a server signed in to toodo.dev needs none of
 these steps. The server gets a one-time link code for its own account (`POST /api/v1/relay/link-code`), the installer's
 first pass prints `RUNNER_RELAY_HOST <hostId>` with the enrollment request, the supervisor records `relay:<hostId>` after
 the private endpoint when it accepts the enrollment, and the second pass runs `runner relay-link --link-code-stdin` with
@@ -395,7 +395,7 @@ answers `cmd.result failed RUNNER_CMD_UNSUPPORTED <type>`. Under `jobs: deny` bo
   supervisor allows 30 s past `timeoutSec`; a failed or malformed answer is `RUNNER_JOB_REFUSED runner=<label>`.
 - `tool.job` installs or updates hc or omo (`install`), or signs in omo provider `provider` (an omo provider id) the way
   `auth` names (`login`, tool `omo`; refused unless omo there lists it and it is not `blocked`), on the runner's host for
-  Settings > Machines & accounts, the same way the supervisor does on its own host (`src/tool-jobs.ts`: hc's installer
+  Settings > Dori, the same way the supervisor does on its own host (`src/tool-jobs.ts`: hc's installer
   or `hc update`, omo's installer or `omo update`; `src/provider-login.ts`: `omo --mode rpc` driven through its headless
   sign-in route, or `verify_api_key` and `login_api_key`), `~/.local/bin` on the PATH. It answers once the job has
   started; the supervisor names the job and reads its state with `q.tool.job` while it runs: `log` is its output so far
@@ -547,7 +547,7 @@ only then revokes the runner and drops it from both state files.
 - The enrollment code and the supervisor fingerprint are shell variables in the script. They reach
   `runner serve --enroll-only` through a pipe from the `printf` builtin, so they appear in no process's argv on either
   machine. A worker that already has `~/.toodo/runner/keys/supervisor.pub` skips enrollment: a reinstall or an upgrade
-  keeps its keys. A pasted install (Settings > Machines & accounts) enrolls every time, so a computer removed in the
+  keeps its keys. A pasted install (Settings > Dori) enrolls every time, so a computer removed in the
   web app, whose key the supervisor revoked and whose endpoints it dropped, gets both back when it is added again.
 - On macOS the install boots the agent out of its domain, waits up to 30 s for launchd to let go of a runner that is
   still stopping, and then bootstraps it, retried 5 times; the last failure is printed as

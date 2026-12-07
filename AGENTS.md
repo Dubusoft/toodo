@@ -191,7 +191,7 @@ Layout:
     (`files.ts`), chat attachments (`attachments.ts`), Web Push routes (`push.ts`), the
     Dori status panel's latest snapshot and its stream (`supervisor-status.ts`), the
     scheduled jobs panel's requests, which the host hands to the supervisor
-    (`supervisor-schedules.ts`), Settings > Machines & accounts' requests and job stream, which
+    (`supervisor-schedules.ts`), Settings > Dori's computer requests and job stream, which
     the host hands to and relays from the supervisor (`machines.ts`), the downloads and the
     enrollment exchange of a computer added by a pasted command (`runner-enroll.ts`), remote
     access through toodo.dev, which the host runs and only this machine may switch

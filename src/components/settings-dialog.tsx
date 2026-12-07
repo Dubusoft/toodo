@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
-import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, KeyRound, MonitorSmartphone, Plug, ScrollText, Server, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
+import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, DatabaseBackup, Info, MonitorSmartphone, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AccountSettings } from "@/components/account-settings";
 import { AdvancedSettings } from "@/components/advanced-settings";
 import { AiConnectionsPanel } from "@/components/ai-connections-panel";
@@ -10,8 +10,6 @@ import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
 import { TimeZoneSettingField, useDoriConnected } from "@/components/dori-config-panel";
 import { DoriPanel } from "@/components/dori-panel";
-import { DoriSecretsPanel } from "@/components/dori-secrets-panel";
-import { MachinesPanel } from "@/components/machines-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
 import { Button, IconButton } from "@/components/button";
@@ -34,8 +32,6 @@ export type SettingsSection =
   | "account"
   | "connections"
   | "dori"
-  | "machines"
-  | "secrets"
   | "guidelines"
   | "backups"
   | "trash"
@@ -58,8 +54,6 @@ const SECTIONS = {
   account: { id: "account", icon: <UserRound /> },
   connections: { id: "connections", icon: <Plug /> },
   dori: { id: "dori", icon: <Activity /> },
-  machines: { id: "machines", icon: <Server /> },
-  secrets: { id: "secrets", icon: <KeyRound /> },
   guidelines: { id: "guidelines", icon: <ScrollText /> },
   backups: { id: "backups", icon: <DatabaseBackup />, status: <BackupStatusLabel /> },
   trash: { id: "trash", icon: <Trash2 /> },
@@ -69,7 +63,7 @@ const SECTIONS = {
 
 /**
  * The sections in three groups, most used first: My settings, with About last; Data; and Advanced,
- * which holds the connections, Dori's sections only once the server has Dori (Advanced says how to
+ * which holds the connections, Dori's section only once the server has Dori (Advanced says how to
  * turn it on once it is known not to), the global guidelines, and Advanced. Account, with
  * deleting the toodo.dev account, only in the app built for the relay, which signs in with that account.
  */
@@ -84,7 +78,7 @@ function groupsFor(doriConnected: boolean | null, relayed: boolean): Group[] {
       id: "advanced",
       sections: [
         SECTIONS.connections,
-        ...(doriConnected ? [SECTIONS.dori, SECTIONS.machines, SECTIONS.secrets] : []),
+        ...(doriConnected ? [SECTIONS.dori] : []),
         SECTIONS.guidelines,
         SECTIONS.advanced,
       ],
@@ -397,10 +391,6 @@ export function SettingsDialog({
                     <AiConnectionsPanel />
                   ) : item.id === "dori" ? (
                     <DoriPanel active={open && shown === "dori"} />
-                  ) : item.id === "machines" ? (
-                    <MachinesPanel active={open && shown === "machines"} />
-                  ) : item.id === "secrets" ? (
-                    <DoriSecretsPanel active={open && shown === "secrets"} />
                   ) : item.id === "guidelines" ? (
                     <Guidelines scope="global" />
                   ) : item.id === "backups" ? (
@@ -410,7 +400,7 @@ export function SettingsDialog({
                   ) : item.id === "about" ? (
                     <AboutSettings update={update.data} />
                   ) : (
-                    <AdvancedSettings active={open && shown === "advanced"} updateError={update.data?.error ?? null} />
+                    <AdvancedSettings updateError={update.data?.error ?? null} />
                   )}
                 </ErrorBoundary>
               </div>

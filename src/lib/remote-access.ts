@@ -170,7 +170,7 @@ export type ServiceError = {
   readonly message: string;
 };
 
-// The core's `/api/remote` for Settings > Machines & accounts (`server/src/http/remote.ts`),
+// The core's `/api/remote` for Settings > Dori's work computers (`server/src/http/remote.ts`),
 // answered by the host (`host/src/remote/`).
 
 /** What the host's remote access is doing. */

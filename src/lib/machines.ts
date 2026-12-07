@@ -1,4 +1,4 @@
-// Settings > Machines & accounts: the server host and the runner machines Dori knows, each
+// Settings > Dori's work computers: the server host and the runner machines Dori knows, each
 // runner's runner-config.json, the jobs that install or update hc and omo on the host or a
 // runner or sign the provider accounts omo uses in there, and adding another computer as a runner: over ssh from the host, or by a
 // one-line command pasted on the new computer (`/runner-enroll/...`). The web app calls the core (`GET /api/machines`, `GET

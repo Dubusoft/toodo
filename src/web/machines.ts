@@ -1,5 +1,5 @@
 /**
- * Settings > Machines & accounts' calls: `GET /api/machines` lists the machines and the latest
+ * Settings > Dori's work computers' calls: `GET /api/machines` lists the machines and the latest
  * jobs, `GET /api/machines/<label>/config` reads a runner's runner-config.json, `POST
  * /api/machines` changes a key, starts a job, pre-checks a computer to add or makes its enrollment
  * command, and `GET /api/machines/jobs` streams each job's state while it runs, so its log grows on

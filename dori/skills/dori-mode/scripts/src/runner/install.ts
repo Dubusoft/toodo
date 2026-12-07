@@ -363,7 +363,7 @@ export const installScript = (
     `    printf 'Installing omo (${OMO_INSTALL_URL}) into %s ...\\n' "$LB" >&2`,
     `    curl -fsSL ${OMO_INSTALL_URL} </dev/null | bash >&2`,
     '  fi',
-    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Machines & accounts\\n'; fi`,
+    `  if [ -x "$LB/omo" ]; then NEW=1; else printf 'RUNNER_OMO_MISSING omo could not be installed: run curl -fsSL ${OMO_INSTALL_URL} | bash on this computer, or install it from Settings > Dori\\n'; fi`,
     'fi',
     'if [ -n "$NEW" ]; then',
     '  case ":$LP:" in *":$LB:"*) ;; *) LP="$LB:$LP" ;; esac',

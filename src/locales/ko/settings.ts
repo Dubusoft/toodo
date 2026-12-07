@@ -559,7 +559,8 @@ export const settings: Partial<Messages["settings"]> = {
     lanes: (count: number) => `레인 ${count}개 작업 중`,
     noLanes: "작업 중인 레인 없음",
     viewLanes: "레인 보기",
-    rawHint: "사용량은 계정 메뉴에 있습니다. 전체 상태, 레인 화면, Dori가 멈추었을 때 할 일은 고급에 있습니다.",
+    usageIntro: "Dori가 마지막으로 읽은 AI 계정별 사용량입니다.",
+    details: "자세히",
     behavior: "Dori 동작 설정",
     autoReportOptions: {
       off: "Dori가 직접 보고를 씁니다",

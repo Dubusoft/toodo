@@ -415,7 +415,7 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
 }
 
 /**
- * Settings > Machines & accounts: the server host and every runner Dori knows, with their state
+ * Settings > Dori's work computers: the server host and every runner Dori knows, with their state
  * and hc's and omo's versions, the provider accounts omo signs in there, and the jobs that
  * install or update hc and omo or sign those accounts in on the host or a runner, their logs
  * streamed while they run. It asks the server only while shown (`active`).

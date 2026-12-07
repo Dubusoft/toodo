@@ -563,7 +563,8 @@ export const settings = {
     lanes: (count: number) => (count === 1 ? "1 lane working" : `${count} lanes working`),
     noLanes: "No lane is working",
     viewLanes: "View lanes",
-    rawHint: "Usage is in the account menu. The full status, lane screens, and what to do when Dori stops are under Advanced.",
+    usageIntro: "How much of its AI accounts' limits Dori has used, as it last read them.",
+    details: "Details",
     behavior: "How Dori works",
     autoReportOptions: {
       off: "Dori writes each report itself",

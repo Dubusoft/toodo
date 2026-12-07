@@ -59,7 +59,7 @@ export type RouterOptions = {
   readonly doriConfig?: DoriConfigStore;
   /** Dori's secret store, which the Settings page lists and changes (the host); without it `/api/dori/secrets` is 404. */
   readonly doriSecrets?: DoriSecretStore;
-  /** Settings > Machines & accounts, when the supervisor runs beside the core (the host). */
+  /** Settings > Dori, when the supervisor runs beside the core (the host). */
   readonly machines?: machines.MachineBridge;
   /** The machines jobs the supervisor sends; without it the job stream stays empty. */
   readonly machineJobs?: machines.MachineJobFeed;

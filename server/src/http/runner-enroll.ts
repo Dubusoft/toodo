@@ -1,4 +1,4 @@
-// `/runner-enroll/` on the core: what a computer enrolled by a pasted command (Settings > Machines & accounts > Add a
+// `/runner-enroll/` on the core: what a computer enrolled by a pasted command (Settings > Dori > Add a
 // computer) downloads and sends. `GET /runner-enroll/install.sh` and `install.ps1` are the bootstrap scripts, which hold
 // no secret; `GET /runner-enroll/script?label=&shell=&address=` is the runner's installer (`address`: the private IP the
 // new computer found for itself), `POST /runner-enroll/exchange?label=&relay=` its enrollment request (`relay`: the

@@ -84,7 +84,7 @@ const upgradeRunnersNow = async (cfg: Awaited<ReturnType<typeof loadConfig>>): P
       return await upgradeOverLink(bundle, (part) => ops.runnerUpgrade(label, part));
     } catch (e) {
       const detail = e instanceof Error ? e.message : String(e);
-      return { ok: false, detail: detail.includes("unknown-type") ? `${detail}; this runner predates upgrades over its link: run its Add a computer command (Settings > Machines & accounts) on that computer once` : detail };
+      return { ok: false, detail: detail.includes("unknown-type") ? `${detail}; this runner predates upgrades over its link: run its Add a computer command (Settings > Dori) on that computer once` : detail };
     }
   };
   try {
