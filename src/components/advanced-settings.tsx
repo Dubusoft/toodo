@@ -1,9 +1,12 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { AgentConnectionDetails } from "@/components/agent-access-panel";
 import { DoriConfigPanel, useDoriConfig } from "@/components/dori-config-panel";
 import { RunnerSettings } from "@/components/machines-panel";
 import { SupervisorStatusPanel } from "@/components/supervisor-status-panel";
+import { Button } from "@/components/button";
 import { useMessages } from "@/lib/i18n";
+import { forgetRelayHost, relayHost } from "@/web/server";
 
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -11,6 +14,38 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
       <h4 className="font-medium">{title}</h4>
       {children}
     </div>
+  );
+}
+
+/**
+ * The way back to the first sign-in screen for an app that reaches a server through the relay: after a confirmation it
+ * forgets that server and reloads. The server keeps its data. Nothing shows for an app that opens its server directly.
+ */
+export function DifferentServer() {
+  const m = useMessages();
+  const t = m.settings.advanced;
+  const [confirming, setConfirming] = useState(false);
+  if (relayHost === null) return null;
+  return (
+    <Block title={t.differentServer}>
+      <p className="text-muted-foreground">{t.differentServerIntro}</p>
+      <Button variant="secondary" className="self-start" label={t.differentServer} onClick={() => setConfirming(true)} />
+      {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
+      {confirming && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => setConfirming(isOpen)}
+          title={t.differentServerTitle}
+          description={t.differentServerIntro}
+          actionLabel={t.differentServerAction}
+          cancelLabel={m.common.cancel}
+          onAction={() => {
+            forgetRelayHost();
+            location.reload();
+          }}
+        />
+      )}
+    </Block>
   );
 }
 
@@ -44,6 +79,7 @@ export function AdvancedSettings({ active, updateError }: { active: boolean; upd
           <RunnerSettings active={active} />
         </Block>
       )}
+      <DifferentServer />
       {updateError !== null && (
         <Block title={t.updateCheck}>
           <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(updateError)}</p>
