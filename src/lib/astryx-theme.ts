@@ -26,7 +26,8 @@ const compactControl = {
  * The rows of every popup menu (DropdownMenu items, its submenus, radio and checkbox rows, and
  * Selector options): 13px text on a 28px row. The Astryx default (14px with 6px padding, 36px
  * with an icon) made the account, More, and selector menus larger than the sidebar beside them.
- * Under a finger, `menuRowTouch` raises them to a 44px minimum.
+ * Under a finger, `menuRowTouch` raises them, and the command palette's result items (36px by
+ * default, which Astryx styles with no touch size of its own), to a 44px minimum.
  */
 const menuRow = {
   base: {
@@ -51,6 +52,29 @@ const radioIndicator = {
     width: "1rem",
     height: "1rem",
     ':not([data-checked="checked"])': {
+      borderColor: "var(--color-text-secondary)",
+    },
+  },
+};
+
+/**
+ * The resting edge of every field (text input, text area, selector, date input) and of an
+ * unchecked checkbox box: the secondary text colour. The Astryx default, `--color-border-emphasized`,
+ * is under the 3:1 a control's boundary needs against the page and cards. Only the resting edge is
+ * set: a focused, status (error, warning, success), or disabled field and a checked box keep the
+ * Astryx colours, which the theme layer would otherwise override, so the scope excludes them.
+ */
+const fieldRestingEdge = {
+  ':not([data-status]):not([data-disabled]):not(:focus-within)': {
+    borderColor: "var(--color-text-secondary)",
+  },
+};
+const fieldEdge = { ...compactControl, base: fieldRestingEdge };
+/** A selector's input look only; its ghost and secondary looks have no field edge to raise. */
+const selectorEdge = { ...compactControl, "variant:input": fieldRestingEdge };
+const checkboxIndicator = {
+  base: {
+    ":not([data-checked]):not([data-disabled])": {
       borderColor: "var(--color-text-secondary)",
     },
   },
@@ -92,10 +116,11 @@ export const toodoTheme = defineTheme({
   },
   components: {
     button: compactControl,
-    "text-input": compactControl,
-    "text-area": compactControl,
-    selector: compactControl,
-    "date-input": compactControl,
+    "text-input": fieldEdge,
+    "text-area": fieldEdge,
+    selector: selectorEdge,
+    "date-input": fieldEdge,
+    "checkbox-indicator": checkboxIndicator,
     "number-input": compactControl,
     typeahead: compactControl,
     "segmented-control": compactControl,
@@ -110,7 +135,13 @@ export const toodoTheme = defineTheme({
     rules: [
       {
         when: { pointer: "coarse" },
-        value: { components: { "dropdown-menu-item": menuRowTouch, "selector-option-row": menuRowTouch } },
+        value: {
+          components: {
+            "dropdown-menu-item": menuRowTouch,
+            "selector-option-row": menuRowTouch,
+            "command-palette-item": menuRowTouch,
+          },
+        },
       },
     ],
   },
