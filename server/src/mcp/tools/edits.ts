@@ -41,6 +41,24 @@ export function updateTask(storage: Storage, request: R.UpdateTask): B.Task {
   return task(storedTask(storage, request.id));
 }
 
+const CRITERIA_NOTICE =
+  "The criteria changed but the description did not. Reread the description and rewrite or remove every instruction, comparison, or output path the new criteria no longer call for (update_task description): an executor's brief carries both.";
+
+/** The reply key that tells an agent its criteria edit may have left a stale description
+ * behind: an executor's brief is built from both. Empty when the description is blank, since
+ * then there is nothing to go stale. */
+export function descriptionNotice(after: B.Task): { notice?: string } {
+  return trim(after.description) === "" ? {} : { notice: CRITERIA_NOTICE };
+}
+
+/** The notice of an `update_task` that changed the task's criteria but not its description. */
+export function criteriaNotice(before: B.Task, after: B.Task): { notice?: string } {
+  const shape = (criteria: B.Criterion[]) =>
+    JSON.stringify(criteria.map(({ text, kind, target }) => [text, kind, target]));
+  if (shape(before.criteria) === shape(after.criteria) || before.description !== after.description) return {};
+  return descriptionNotice(after);
+}
+
 /** An edit of task `id` that replaces its criteria with `criteria` and keeps the rest. */
 function criteriaEdit(id: number, criteria: B.CriterionInput[]): R.UpdateTask {
   return {

@@ -769,6 +769,10 @@ it, plus what the call changed:
   criterion; `remove_criterion`: `criterionId` of the removed one.
 - `update_task`, `pause_task`, `end_wait`, `resume_task`: nothing more; `wait_task` adds
   `wait`, `complete_task` adds `resolution`, and `start_task` adds `guidelines`.
+- `update_task`, `add_criterion`, `remove_criterion` also add `notice`, a string, when the
+  call changed the task's criteria but not its description. It tells the agent to reread the
+  description and drop the instructions, comparisons, and output paths the new criteria no
+  longer call for, since an executor's brief carries both.
 
 Each of them takes `"verbose": true` to reply with the whole task instead, as before. The
 other tools reply as they did, and `get_task` reads the whole task.

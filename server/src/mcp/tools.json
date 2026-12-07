@@ -26,7 +26,7 @@
   },
   {
     "name": "add_criterion",
-    "description": "Add a completion criterion to an unfinished task. Use manual or url with target. Returns a receipt {id, status, ready, criterionId, state} of the new criterion, whose criterionId check_criterion takes. Pass verbose true for the whole task instead.",
+    "description": "Add a completion criterion to an unfinished task. Use manual or url with target. Returns a receipt {id, status, ready, criterionId, state} of the new criterion, whose criterionId check_criterion takes. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {
@@ -1643,7 +1643,7 @@
   },
   {
     "name": "remove_criterion",
-    "description": "Remove a criterion from an unfinished task with criterion_id. Read get_task first to inspect its criteria. Returns a receipt {id, status, ready, criterionId} of the removed criterion. Pass verbose true for the whole task instead.",
+    "description": "Remove a criterion from an unfinished task with criterion_id. Read get_task first to inspect its criteria. Returns a receipt {id, status, ready, criterionId} of the removed criterion. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2370,7 +2370,7 @@
   },
   {
     "name": "update_task",
-    "description": "Change supplied task fields and append or remove refs. Set status in_review when work awaits review. Use lifecycle tools for other status changes. Returns a receipt {id, status, ready}. Pass verbose true for the whole task instead.",
+    "description": "Change supplied task fields and append or remove refs. Set status in_review when work awaits review. Use lifecycle tools for other status changes. Returns a receipt {id, status, ready}. Pass verbose true for the whole task instead. When the criteria change and the description does not, the reply carries a notice to revise the description.",
     "inputSchema": {
       "$defs": {
         "CheckKind": {

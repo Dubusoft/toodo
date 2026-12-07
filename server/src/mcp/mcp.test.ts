@@ -211,6 +211,43 @@ test("Task changes reply with a receipt, and with the whole task when verbose", 
   expect(verbose.title).toBe("Write the docs");
 });
 
+test("Criteria edits that leave a description behind reply with a notice", async () => {
+  const [storage, task] = storageWithTask();
+  const { served } = endpoint(storage);
+  const id = task.id;
+  const keep = { id: (await value(served, "add_criterion", { task_id: id, text: "Reviewed", kind: "manual" })).criterionId };
+  const described = await value(served, "update_task", { id, description: "Compare against the old output" });
+  expect(described).not.toHaveProperty("notice");
+  const criteria = [keep, { text: "Docs updated", kind: "manual" }];
+
+  const receipt = await value(served, "update_task", { id, criteria });
+  expect(receipt.notice).toStartWith("The criteria changed but the description did not.");
+  const verbose = await value(served, "update_task", { id, criteria: [keep], verbose: true });
+  expect(verbose.notice).toBe(receipt.notice);
+  expect(verbose.criteria).toHaveLength(1);
+
+  expect(await value(served, "update_task", { id, criteria: [keep] })).not.toHaveProperty("notice");
+  const rewritten = await value(served, "update_task", { id, description: "Docs only", criteria });
+  expect(rewritten).not.toHaveProperty("notice");
+  const sameText = await value(served, "update_task", { id, description: "Docs only", criteria: [keep, { text: "Again", kind: "manual" }] });
+  expect(sameText.notice).toBe(receipt.notice);
+
+  const added = await value(served, "add_criterion", { task_id: id, text: "Extra", kind: "manual" });
+  expect(added.notice).toBe(receipt.notice);
+  expect((await value(served, "remove_criterion", { criterion_id: added.criterionId })).notice).toBe(receipt.notice);
+});
+
+test("Criteria edits of a task without a description reply without a notice", async () => {
+  const [storage] = storageWithTask();
+  const { served } = endpoint(storage);
+  const bare = storage.createTask(newTask(workspace(storage, "Bare"), "No description"));
+  expect(bare.description).toBe("");
+  const added = await value(served, "add_criterion", { task_id: bare.id, text: "Extra", kind: "manual" });
+  expect(added).not.toHaveProperty("notice");
+  const updated = await value(served, "update_task", { id: bare.id, criteria: [], verbose: true });
+  expect(updated).not.toHaveProperty("notice");
+});
+
 test("JSON tool replies are compact, with estimate amounts kept as floats", async () => {
   const [storage, task] = storageWithTask();
   const { served } = endpoint(storage);

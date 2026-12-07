@@ -8,7 +8,7 @@ Autopilot decides which ready toodo tasks may run as lanes without a fresh word 
 - Toodo does not record who set the mark, so the lead sets it only when the owner asked for autopilot on that task, and adds the owner's message as a task ref `owner:<ref>` (e.g. `owner:toodo:thread/<id>`). A marked task without such a ref refuses `owner-ref-missing`.
 - A marked task needs at least one criterion, so the lane has something to verify (`criteria-missing` otherwise).
 - Toodo accepts such a task as written (the `owner:` ref is dori's convention, and the mark and refs may be set in either order), so the supervisor's tick tells the lead instead: see Supervisor tick (`AUTOPILOT_CONTRACT_MISSING`).
-- Editing a marked task does not withdraw the mark; there is no content hash. When the lead changes a marked task's scope (title, criteria), it records the change as a `decision` progress note.
+- Editing a marked task does not withdraw the mark; there is no content hash. When the lead changes a marked task's scope (title, criteria), it records the change as a `decision` progress note and rewrites the description in the same `update_task` call, since the lane brief carries the description as written. The MCP reply's `notice` field flags a criteria change that left the description as it was.
 - A follow-up task is never marked by inheritance; the owner asks for it on that task.
 
 Toodo's web RPC `list_tasks` filter has no `autopilot` key, so dori reads every planned task (`{ statuses: ["planned"] }`, all workspaces) and keeps the marked ones.
