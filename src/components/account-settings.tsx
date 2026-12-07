@@ -5,13 +5,16 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Button } from "@/components/button";
 import { useMessages } from "@/lib/i18n";
 import { ACCOUNT_DELETE_URL, ACCOUNT_SERVER_URL, ACCOUNT_URL } from "@/lib/remote-access";
+import { signOutThisDevice } from "@/web/devices";
 import { openUrl } from "@/web/opener";
 import { useRemoteAccess } from "@/web/remote-access";
 import { leaveServer } from "@/web/server";
+import { forgetToken } from "@/web/session";
 
 /**
  * Settings > Account, in the app built for the relay: one line naming the toodo.dev account this app signs in with and
- * one entry that opens its page on toodo.dev. Behind a collapsed Advanced disclosure sit the account's one server with
+ * one entry that opens its page on toodo.dev, then a button that signs this device out (the account menu's sign-out,
+ * after a confirmation). Behind a collapsed Advanced disclosure sit the account's one server with
  * the way to disconnect it to switch to another (its confirmation says how the server and the Dori runners relate), and
  * the way to delete the account, which the app stores require in the app. Both
  * happen on toodo.dev, in a browser, since only an account session there may make them. Opening toodo.dev for the
@@ -23,7 +26,7 @@ export function AccountSettings() {
   const t = m.settings.accountPanel;
   const remote = useRemoteAccess(true);
   const handle = remote.data && "handle" in remote.data ? remote.data.handle : null;
-  const [confirming, setConfirming] = useState<"disconnect" | "delete" | null>(null);
+  const [confirming, setConfirming] = useState<"disconnect" | "delete" | "signOut" | null>(null);
   const manageAccount = useMutation({ mutationFn: () => openUrl(ACCOUNT_URL) });
   const disconnectServer = useMutation({
     mutationFn: () => openUrl(ACCOUNT_SERVER_URL),
@@ -33,13 +36,17 @@ export function AccountSettings() {
     mutationFn: () => openUrl(ACCOUNT_DELETE_URL),
     onSuccess: () => setConfirming(null),
   });
-  const pending = disconnectServer.isPending || deleteAccount.isPending;
+  const signOut = useMutation({ mutationFn: signOutThisDevice, onSuccess: forgetToken });
+  const pending = disconnectServer.isPending || deleteAccount.isPending || signOut.isPending;
   return (
     <section aria-label={m.settings.sections.account} className="break-words-keep flex flex-col gap-5 text-sm">
       <p className="text-muted-foreground">{handle === null ? t.intro : t.signedInAs(handle)}</p>
       <div className="flex flex-col items-start gap-2">
         <Button variant="primary" label={t.manageAccount} onClick={() => manageAccount.mutate()} />
         {manageAccount.error && <p className="text-destructive">{manageAccount.error.message}</p>}
+      </div>
+      <div className="flex flex-col items-start gap-2">
+        <Button variant="secondary" label={t.signOut} onClick={() => setConfirming("signOut")} />
       </div>
       <details>
         <summary className="cursor-pointer text-muted-foreground">{t.advanced}</summary>
@@ -67,6 +74,18 @@ export function AccountSettings() {
         </div>
       </details>
       {/* Mounted only while shown: a closed dialog stays in the page as a modal, which pauses the single-key shortcuts. */}
+      {confirming === "signOut" && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => !pending && setConfirming(isOpen ? "signOut" : null)}
+          title={m.app.account.signOutTitle}
+          description={signOut.error?.message ?? m.settings.devicesPanel.revokeCurrent}
+          actionLabel={t.signOut}
+          cancelLabel={m.common.cancel}
+          isActionLoading={signOut.isPending}
+          onAction={() => signOut.mutate()}
+        />
+      )}
       {confirming === "disconnect" && (
         <AlertDialog
           isOpen

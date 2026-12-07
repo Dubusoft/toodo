@@ -356,6 +356,7 @@ export const settings = {
     intro: "This app signs in with your toodo.dev account.",
     signedInAs: (handle: string) => `This app is signed in with the toodo.dev account ${handle}.`,
     manageAccount: "Manage account on toodo.dev",
+    signOut: "Sign out of this device",
     advanced: "Advanced",
     deleteAccount: "Delete toodo.dev account",
     deleteAccountTitle: "Delete your toodo.dev account?",

@@ -3,14 +3,14 @@ import { mocked, setUpApp } from "@/test/app";
 import { createRef, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { AccountMenu } from "@/components/account-menu";
 import type { DoriConfigView } from "@/lib/dori-config";
 import { I18nProvider, useLocaleFromSettings } from "@/lib/i18n";
 import { fetchDoriConfig, saveDoriConfig } from "@/web/dori-config";
-import { listDevices, revokeDevice, signOutOfAccount, type Device } from "@/web/devices";
+import type { Device } from "@/web/devices";
 import { useRemoteAccess } from "@/web/remote-access";
-import { forgetToken } from "@/web/session";
+import { apiRequest, forgetToken } from "@/web/session";
 
 const relay = vi.hoisted(() => ({ host: null as string | null, kind: "web" as string }));
 
@@ -25,12 +25,6 @@ vi.mock("@/platform", async (actual) => {
   };
 });
 
-vi.mock("@/web/devices", () => ({
-  listDevices: vi.fn(),
-  revokeDevice: vi.fn(),
-  signOutOfAccount: vi.fn(),
-  accountSignInInBrowser: () => relay.kind !== "web",
-}));
 vi.mock("@/web/server", async (actual) => ({
   ...(await actual<typeof import("@/web/server")>()),
   get relayHost() {
@@ -39,9 +33,21 @@ vi.mock("@/web/server", async (actual) => ({
 }));
 vi.mock("@/web/remote-access", () => ({ useRemoteAccess: vi.fn() }));
 vi.mock("@/web/dori-config", () => ({ fetchDoriConfig: vi.fn(), saveDoriConfig: vi.fn() }));
-vi.mock("@/web/session", async (actual) => ({ ...(await actual<typeof import("@/web/session")>()), forgetToken: vi.fn() }));
+vi.mock("@/web/session", async (actual) => ({ ...(await actual<typeof import("@/web/session")>()), forgetToken: vi.fn(), apiRequest: vi.fn() }));
 
 const laptop: Device = { id: 2, label: "Chrome on macOS", createdAt: 1_791_960_000, lastSeenAt: 1_791_971_000, revokedAt: null, expiresAt: null, scope: "full", current: true };
+
+const REVOKE_PATH = `/api/devices/${laptop.id}/revoke`;
+
+/** Serves the device list, and answers this device's revoke with `revoke`; the real sign-out flow runs over these requests. */
+function serveDevices(revoke: () => Promise<Response> = async () => Response.json({ ...laptop, revokedAt: 1_791_972_000 })) {
+  vi.mocked(apiRequest).mockImplementation(async (path) => (path === "/api/devices" ? Response.json([laptop]) : revoke()));
+}
+
+const revokeCalls = () => vi.mocked(apiRequest).mock.calls.filter(([path]) => path === REVOKE_PATH);
+
+/** The request that ends the toodo.dev account session. */
+let accountLogout: MockInstance<typeof fetch>;
 
 /** A server whose Dori writes to its owner in `language`. */
 const doriConfig = (language: string): DoriConfigView => ({
@@ -87,7 +93,8 @@ describe("AccountMenu", () => {
   beforeEach(() => {
     relay.host = null;
     relay.kind = "web";
-    vi.mocked(listDevices).mockResolvedValue([laptop]);
+    serveDevices();
+    accountLogout = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null));
     vi.mocked(useRemoteAccess).mockReturnValue({ data: { state: "online", handle: "dubu", service: "https://toodo.dev" } } as ReturnType<typeof useRemoteAccess>);
     vi.mocked(fetchDoriConfig).mockRejectedValue(new Error("Not Found"));
     vi.mocked(saveDoriConfig).mockReset();
@@ -95,6 +102,8 @@ describe("AccountMenu", () => {
     localStorage.removeItem("toodo-locale");
     localStorage.removeItem("toodo-theme");
   });
+
+  afterEach(() => accountLogout.mockRestore());
 
   it("shows the toodo.dev handle and this browser, and opens Settings and saves the language from its menu", async () => {
     mocked.setAppLanguage.mockResolvedValue("ko");
@@ -183,25 +192,24 @@ describe("AccountMenu", () => {
   });
 
   it("logs this browser out only after confirmation, revoking its device and forgetting its token", async () => {
-    vi.mocked(revokeDevice).mockResolvedValue({ ...laptop, revokedAt: 1_791_972_000 });
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
     const confirm = screen.getByRole("alertdialog", { name: "Log out of this browser?" });
-    expect(revokeDevice).not.toHaveBeenCalled();
+    expect(revokeCalls()).toHaveLength(0);
     fireEvent.click(within(confirm).getByRole("button", { name: "Log out" }));
 
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
-    expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
-    expect(signOutOfAccount).not.toHaveBeenCalled();
+    expect(revokeCalls()).toHaveLength(1);
+    expect(accountLogout).not.toHaveBeenCalled();
   });
 
   it("in the app built for the relay, also ends the toodo.dev account session before revoking the device", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
     const order: string[] = [];
-    vi.mocked(signOutOfAccount).mockImplementation(async () => void order.push("account"));
-    vi.mocked(revokeDevice).mockImplementation(async () => (order.push("device"), { ...laptop, revokedAt: 1_791_972_000 }));
+    accountLogout.mockImplementation(async () => (order.push("account"), new Response(null)));
+    serveDevices(async () => (order.push("device"), Response.json({ ...laptop, revokedAt: 1_791_972_000 })));
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
@@ -215,7 +223,6 @@ describe("AccountMenu", () => {
   it("in the native shell, revokes the device without calling the toodo.dev account logout", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
     relay.kind = "capacitor";
-    vi.mocked(revokeDevice).mockResolvedValue({ ...laptop, revokedAt: 1_791_972_000 });
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
@@ -223,8 +230,8 @@ describe("AccountMenu", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
 
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
-    expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
-    expect(signOutOfAccount).not.toHaveBeenCalled();
+    expect(revokeCalls()).toHaveLength(1);
+    expect(accountLogout).not.toHaveBeenCalled();
   });
 
   it("leaves deleting the toodo.dev account to Settings, even in the app built for the relay", async () => {
@@ -239,7 +246,6 @@ describe("AccountMenu", () => {
   it("in the desktop shell, revokes the device without calling the toodo.dev account logout", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
     relay.kind = "tauri";
-    vi.mocked(revokeDevice).mockResolvedValue({ ...laptop, revokedAt: 1_791_972_000 });
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
@@ -247,15 +253,14 @@ describe("AccountMenu", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
 
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
-    expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
-    expect(signOutOfAccount).not.toHaveBeenCalled();
+    expect(revokeCalls()).toHaveLength(1);
+    expect(accountLogout).not.toHaveBeenCalled();
   });
 
   it("still revokes the device and forgets the token when toodo.dev cannot end the account session", async () => {
     relay.host = "abcdefghijklmnopqrstuvwxya";
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.mocked(signOutOfAccount).mockRejectedValue(new TypeError("Failed to fetch"));
-    vi.mocked(revokeDevice).mockResolvedValue({ ...laptop, revokedAt: 1_791_972_000 });
+    accountLogout.mockRejectedValue(new TypeError("Failed to fetch"));
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
@@ -263,14 +268,14 @@ describe("AccountMenu", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
 
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
-    expect(vi.mocked(revokeDevice).mock.calls[0][0]).toBe(2);
+    expect(revokeCalls()).toHaveLength(1);
     expect(warn).toHaveBeenCalledWith("toodo: ending the toodo.dev account session failed", expect.any(TypeError));
     warn.mockRestore();
   });
 
   it("forgets the token even when revoking the device fails", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.mocked(revokeDevice).mockRejectedValue(new Error("offline"));
+    serveDevices(async () => Promise.reject(new Error("offline")));
     renderMenu();
 
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
@@ -286,12 +291,12 @@ describe("AccountMenu", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     renderMenu();
     fireEvent.click(await screen.findByRole("button", { name: "Account: dubu" }));
-    vi.mocked(listDevices).mockRejectedValue(new Error("offline"));
+    vi.mocked(apiRequest).mockRejectedValue(new Error("offline"));
     fireEvent.click(within(await screen.findByRole("menu")).getByRole("menuitem", { name: "Log out" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Log out" }));
 
     await waitFor(() => expect(forgetToken).toHaveBeenCalled());
-    expect(revokeDevice).not.toHaveBeenCalled();
+    expect(revokeCalls()).toHaveLength(0);
     warn.mockRestore();
   });
 });

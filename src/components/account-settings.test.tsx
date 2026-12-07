@@ -6,13 +6,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountSettings } from "@/components/account-settings";
 import { I18nProvider } from "@/lib/i18n";
 import { ACCOUNT_DELETE_URL, ACCOUNT_SERVER_URL, ACCOUNT_URL } from "@/lib/remote-access";
+import { signOutThisDevice } from "@/web/devices";
 import { openUrl } from "@/web/opener";
 import { useRemoteAccess } from "@/web/remote-access";
 import { leaveServer } from "@/web/server";
+import { forgetToken } from "@/web/session";
 
+vi.mock("@/web/devices", () => ({ signOutThisDevice: vi.fn() }));
 vi.mock("@/web/opener", () => ({ openUrl: vi.fn() }));
 vi.mock("@/web/remote-access", () => ({ useRemoteAccess: vi.fn() }));
 vi.mock("@/web/server", async (original) => ({ ...(await original<typeof import("@/web/server")>()), leaveServer: vi.fn() }));
+vi.mock("@/web/session", async (original) => ({ ...(await original<typeof import("@/web/session")>()), forgetToken: vi.fn() }));
 
 function renderPanel() {
   render(
@@ -30,6 +34,8 @@ describe("AccountSettings", () => {
     vi.mocked(useRemoteAccess).mockReturnValue({ data: { state: "online", handle: "dubu", service: "https://toodo.dev" } } as ReturnType<typeof useRemoteAccess>);
     vi.mocked(openUrl).mockReset();
     vi.mocked(leaveServer).mockReset();
+    vi.mocked(signOutThisDevice).mockReset();
+    vi.mocked(forgetToken).mockReset();
   });
 
   function openAdvanced() {
@@ -46,6 +52,21 @@ describe("AccountSettings", () => {
 
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith(ACCOUNT_URL));
     expect(ACCOUNT_URL).toBe("https://toodo.dev/account/");
+  });
+
+  it("signs this device out from a button outside Advanced, only after confirmation", async () => {
+    vi.mocked(signOutThisDevice).mockResolvedValue();
+    renderPanel();
+
+    const button = screen.getByRole("button", { name: "Sign out of this device" });
+    expect(button.closest("details")).toBeNull();
+    fireEvent.click(button);
+    const confirm = screen.getByRole("alertdialog", { name: "Log out of this browser?" });
+    expect(signOutThisDevice).not.toHaveBeenCalled();
+    fireEvent.click(within(confirm).getByRole("button", { name: "Sign out of this device" }));
+
+    await waitFor(() => expect(forgetToken).toHaveBeenCalled());
+    expect(signOutThisDevice).toHaveBeenCalledOnce();
   });
 
   it("says why the account page did not open", async () => {
