@@ -84,22 +84,25 @@ export function ArchivePanel() {
         ))}
       </ArchiveList>
       <ArchiveList label={t.tasks} empty={t.emptyTasks}>
-        {tasks.map((task) => (
-          <ArchiveItem
-            key={task.id}
-            name={`#${task.id} ${task.title}`}
-            detail={m.tasks.statuses[task.status === "done" && task.resolution === "not_adopted" ? "not_adopted" : task.status]}
-            busy={busy}
-            onRestore={() => {
-              reset();
-              restoreTask.mutate(task.id);
-            }}
-            onPurge={() => {
-              reset();
-              setConfirming({ kind: "task", id: task.id, name: `#${task.id} ${task.title}` });
-            }}
-          />
-        ))}
+        {tasks.map((task) => {
+          const name = `#${task.id}\u00A0${task.title}`;
+          return (
+            <ArchiveItem
+              key={task.id}
+              name={name}
+              detail={m.tasks.statuses[task.status === "done" && task.resolution === "not_adopted" ? "not_adopted" : task.status]}
+              busy={busy}
+              onRestore={() => {
+                reset();
+                restoreTask.mutate(task.id);
+              }}
+              onPurge={() => {
+                reset();
+                setConfirming({ kind: "task", id: task.id, name });
+              }}
+            />
+          );
+        })}
       </ArchiveList>
     </section>
   );
