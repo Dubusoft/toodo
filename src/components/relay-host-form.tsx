@@ -4,7 +4,7 @@ import { BrowserAccountSignIn } from "@/components/browser-account-sign-in";
 import { Button } from "@/components/button";
 import { Progress } from "@/components/progress";
 import { fill, useMessages } from "@/lib/i18n";
-import { ACCOUNT_DELETE_URL, type RemoteOp } from "@/lib/remote-access";
+import type { RemoteOp } from "@/lib/remote-access";
 import { platform, type DesktopServer } from "@/platform";
 import { accountSignInInBrowser, accountSignInUrl, openAccountSignIn } from "@/web/devices";
 import { openUrl } from "@/web/opener";
@@ -382,15 +382,6 @@ export function RelayHostForm() {
           }}
         />
       </section>
-      <Button
-        variant="ghost"
-        size="sm"
-        label={t.manageAccount.replace("{domain}", "toodo.dev")}
-        children={fill(t.manageAccount, { domain })}
-        onClick={() => {
-          openUrl(ACCOUNT_DELETE_URL).catch((error: unknown) => console.error("Failed to open the account page", error));
-        }}
-      />
     </main>
   );
 }

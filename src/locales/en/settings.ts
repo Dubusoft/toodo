@@ -482,7 +482,6 @@ export const settings = {
     installElsewhereConnect: "Come back here and connect to the server with the same toodo.dev account.",
     installElsewhereNext: "Connect to the server",
     installCommandPosix: "macOS or Linux",
-    manageAccount: "Manage or delete your {domain} account",
   },
   setup: {
     checking: "Checking the server...",

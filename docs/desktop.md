@@ -139,8 +139,8 @@ advanced link:
     toodo.dev account** (and the setup code `toodo init` printed, when the page asks for it),
     then choose **Connect to the server** to go on as below.
 
-Each step has **Back**, and the demo and **Manage or delete your toodo.dev account** stay below
-the card.
+Each step has **Back**, and the demo stays below the card. Managing or deleting the toodo.dev
+account is in Settings > Account after you sign in.
 
 To switch to another server, disconnect the current one first: Settings > Account >
 **Disconnect server** opens the server on the toodo.dev account page, where **Disconnect
