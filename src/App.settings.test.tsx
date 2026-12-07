@@ -63,12 +63,13 @@ describe("App: workspaces and settings", () => {
     // Its only prerequisite is done, so #2 can be started now.
     expect(within(row("Add UI")).getByText("Ready")).toBeInTheDocument();
     expect(within(tasks).queryByText("Fix ssh")).not.toBeInTheDocument();
-    let details = await openDetails("Add UI");
-    const dependencies = within(details).getByRole("group", { name: "Linked tasks of #2" });
+    await openDetails("Add UI");
+    const details = () => within(screen.getByRole("complementary", { name: "Task details" }));
+    const dependencies = await waitFor(() => details().getByRole("group", { name: "Linked tasks of #2" }));
     expect(within(dependencies).getByRole("button", { name: "Open #1" })).toBeInTheDocument();
-    expect(within(details).queryByLabelText("Timeline of #2")).not.toBeInTheDocument();
-    details = await openDetails("Add storage");
-    const timeline = within(details).getByLabelText("Timeline of #1");
+    expect(details().queryByLabelText("Timeline of #2")).not.toBeInTheDocument();
+    await openDetails("Add storage");
+    const timeline = await waitFor(() => details().getByLabelText("Timeline of #1"));
     expect(timeline).toHaveTextContent(`Planned${formatWhen(1760000000)}`);
     expect(timeline).toHaveTextContent(`Completed${formatWhen(1760500000)}`);
     expect(within(timeline).getByText(formatWhen(1760500000))).toHaveAttribute("title", formatFull(1760500000));
