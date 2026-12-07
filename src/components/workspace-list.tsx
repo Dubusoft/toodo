@@ -157,7 +157,8 @@ type WorkspaceItemProps = {
  * apart from the smaller lane rows under it. The selected one is tinted, with its folder open in
  * the primary colour, so it reads apart from a hovered row. Its "More" button, holding Remove,
  * shows on the selected row, and on another row only while it is hovered or has the focus within
- * (or its menu is open), on every device; Remove asks for confirmation inline first.
+ * (or its menu is open); on a device without hover it always shows, so it never takes taps while
+ * invisible. Remove asks for confirmation inline first.
  */
 function WorkspaceItem({ workspace, selected, working, onSelect, children }: WorkspaceItemProps) {
   const m = useMessages();
@@ -201,7 +202,7 @@ function WorkspaceItem({ workspace, selected, working, onSelect, children }: Wor
             label={copy.more(workspace.name)}
             variant="ghost"
             className={cn(
-              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 max-md:min-h-11 max-md:min-w-11",
+              "mr-1 shrink-0 group-hover:opacity-100 group-focus-within:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100 max-md:min-h-11 max-md:min-w-11",
               selected ? "opacity-100" : "opacity-0",
             )}
             actions={[
