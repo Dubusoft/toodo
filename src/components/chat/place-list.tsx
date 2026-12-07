@@ -7,6 +7,7 @@ import { Collapse, CollapseChevron } from "@/components/collapse";
 import { useCursorTooltip } from "@/components/cursor-tooltip";
 import { storedSectionShown, storeSectionShown, type Section, type Selection } from "@/components/chat/storage";
 import { threadsUnread, threadUnread, type SectionUnread } from "@/components/chat/unread";
+import { ReportPreview } from "@/components/chat/report-tag";
 import { useReorderDrag } from "@/components/use-reorder-drag";
 import type { ChatChannel, ChatThread, ChatThreadStatus } from "@/lib/bindings";
 import { useCreateChatChannel, useMarkChatPlacesRead, useReorderChatChannels } from "@/lib/queries";
@@ -221,7 +222,7 @@ function TaskPlace({ chat, selected, onOpen }: { chat: TaskChat; selected: boole
               </span>
             )}
           </span>
-          {status !== "" && <span className="truncate text-xs font-normal text-muted-foreground">{status}</span>}
+          {status !== "" && <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={status} /></span>}
         </span>
         <PlaceMarks thread={thread} />
       </PlaceButton>
@@ -628,7 +629,7 @@ function ThreadPlace({
             {nameOf(thread)}
           </span>
           {thread.lastMessage !== null && (
-            <span className="truncate text-xs font-normal text-muted-foreground">{thread.lastMessage}</span>
+            <span className="truncate text-xs font-normal text-muted-foreground"><ReportPreview text={thread.lastMessage} /></span>
           )}
         </span>
         <ThreadStatusBadge status={thread.status} />

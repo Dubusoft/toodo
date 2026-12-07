@@ -4,6 +4,7 @@ import { taskName } from "@/components/chat/composer";
 import { Conversation, MentionInChannel } from "@/components/chat/conversation";
 import { ThreadActions } from "@/components/chat/place-header";
 import { ThreadStatusBadge } from "@/components/chat/place-list";
+import { useDoriConnected } from "@/components/dori-config-panel";
 import { DetailField } from "@/components/task-common";
 import type { ChatThreadId, Task } from "@/lib/bindings";
 import { useChatChannels, useChatThreads } from "@/lib/queries";
@@ -13,10 +14,11 @@ import { cn } from "@/lib/utils";
  * The chat thread that follows the task, opening its conversation in place. A task has one
  * thread, which the agent opens (or the chat, when the task is opened there); left out while
  * the task has none. A finished task's thread takes no more messages: it offers a mention of the
- * task in the channel instead, as in the chat.
+ * task in the channel instead, as in the chat. Shown only while Dori is connected, like the chat itself.
  */
 export function TaskThreads({ task }: { task: Task }) {
   const m = useMessages();
+  const doriConnected = useDoriConnected();
   const threads = useChatThreads({ taskId: task.id });
   const channels = useChatChannels();
   const [shown, setShown] = useState<ChatThreadId | null>(null);
@@ -24,7 +26,7 @@ export function TaskThreads({ task }: { task: Task }) {
   const finished = task.status === "done";
   const list = threads.data ?? [];
   const channelName = (id: number) => channels.data?.find((channel) => channel.id === id)?.name ?? String(id);
-  if (list.length === 0) return null;
+  if (doriConnected !== true || list.length === 0) return null;
   const name = taskName(task);
 
   return (

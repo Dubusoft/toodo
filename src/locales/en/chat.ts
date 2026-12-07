@@ -120,6 +120,14 @@ export const chat = {
     "@astryx.lightbox.captionMore": "more",
     "@astryx.lightbox.captionLess": "less",
   },
+  reportKinds: {
+    milestone: "Milestone",
+    progress: "Progress",
+    question: "Question",
+    request: "Request",
+    blocked: "Blocked",
+    done: "Done",
+  },
   taskMenu: "Tasks",
   noMatchingTasks: "No matching tasks",
 };
