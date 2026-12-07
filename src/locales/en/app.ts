@@ -331,7 +331,7 @@ export const app = {
     laneStatus: {
       working: "Working",
       paused: "Paused",
-      "done-claimed": "Needs check",
+      "done-claimed": "Claimed done",
       "verified-done": "Verified",
       "not-done": "Not done",
       closed: "Closed",
@@ -339,7 +339,7 @@ export const app = {
     laneStatusHint: {
       working: "The lane is working on its task.",
       paused: "The lane is paused and will not continue until resumed.",
-      "done-claimed": "The lane reported done; the result still needs a check.",
+      "done-claimed": "The lane claimed its work is done; the supervisor verifies it automatically through CI and the merge.",
       "verified-done": "The lane's result was checked and confirmed done.",
       "not-done": "The check found the work is not done yet.",
       closed: "The lane is closed.",
