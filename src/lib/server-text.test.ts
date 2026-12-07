@@ -57,6 +57,9 @@ describe("serverText", () => {
       { status: "planned" as const, at: 200, reopened: false, reason: "Waiting for the API design" },
       { status: "in_progress" as const, at: 300, reopened: false, reason: "Ready again" },
       { status: "planned" as const, at: 400, reopened: false, reason: "Waiting on #3 Build API (in_progress)" },
+      { status: "planned" as const, at: 500, reopened: false, reason: "Waiting until 2026-12-09T03:33:00Z: Apple review" },
+      { status: "in_progress" as const, at: 600, reopened: false, reason: "Wait until 2026-12-09T03:33:00Z ended" },
+      { status: "in_progress" as const, at: 700, reopened: false, reason: "Wait ended early: approved" },
     ];
     const restates = (body: string, at: number) => restatesStatusReason({ kind: "progress", body, at }, timeline);
 
@@ -66,6 +69,10 @@ describe("serverText", () => {
     expect(restates("Paused: Waiting for the API design", 250)).toBe(false);
     expect(restates("Paused: Something else", 200)).toBe(false);
     expect(restates("Resumed: ", 100)).toBe(false);
+    expect(restates("Waiting until 2026-12-09T03:33:00Z: Apple review", 500)).toBe(true);
+    expect(restates("Waiting until 2026-12-09T03:33:00Z: Apple review", 200)).toBe(false);
+    expect(restates("Wait until 2026-12-09T03:33:00Z ended", 600)).toBe(true);
+    expect(restates("Wait ended early: approved", 700)).toBe(true);
   });
 
   it("keeps text it does not know, and the server's English in English", () => {
