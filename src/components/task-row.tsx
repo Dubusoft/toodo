@@ -359,7 +359,7 @@ export function TaskRow({
         tooltip={action.title}
         isDisabled={action.disabled}
         onClick={action.onSelect}
-        className={action.className}
+        className={cn(action.className, "max-md:min-h-11")}
       />
     );
   }
@@ -440,12 +440,12 @@ export function TaskRow({
               // The title opens the details sheet. Below md it gets a line of its own under the chips.
               <button
                 type="button"
-                className="break-words-keep line-clamp-2 min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 max-md:order-last max-md:min-h-11 max-md:basis-full md:min-w-32 md:flex-1 md:text-sm"
+                className="relative min-w-0 cursor-pointer rounded-sm text-left text-base font-semibold hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:order-last max-md:basis-full max-md:before:absolute max-md:before:inset-x-0 max-md:before:-inset-y-2.5 max-md:before:content-[''] md:min-w-32 md:flex-1 md:text-sm"
                 title={task.title}
                 data-task-title
                 onClick={onShowDetails}
               >
-                {task.title}
+                <span className="break-words-keep line-clamp-2">{task.title}</span>
               </button>
             )}
             {blocker && (
@@ -570,6 +570,12 @@ export function TaskRow({
                         size="sm"
                         width={192}
                         controlClassName="max-md:min-h-11"
+                        // The list grows to its longest label; a capped label keeps it inside the sheet.
+                        renderOption={(option) => (
+                          <span className="block max-w-72 truncate" title={option.label}>
+                            {option.label}
+                          </span>
+                        )}
                         placeholder={m.tasks.addDependency}
                         // Nothing stays chosen: picking a task adds it and the picker resets.
                         value=""
@@ -710,20 +716,23 @@ export function TaskRow({
           >
             {confirming ? (
               <>
-                <span className="min-w-0 flex-1 basis-48 text-xs">
+                <span className="break-words-keep min-w-0 flex-1 basis-48 text-xs">
                   {m.tasks.deleteTaskDescription(task.id)}
                 </span>
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  label={deleteTask.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
-                  icon={<Trash2 />}
-                  aria-label={m.tasks.confirmDeleteTask(task.id)}
-                  isDisabled={deleteTask.isPending}
-                  onClick={() => deleteTask.mutate(task.id, { onSettled: () => setConfirming(false) })}
-                />
-                {/* Focus lands on Back, under the pointer, so a double click cannot delete. */}
-                <Button key="back" size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={() => setConfirming(false)} />
+                {/* The two buttons wrap as one unit, so Confirm never stays beside the text while Back drops. */}
+                <div className="flex shrink-0 items-center gap-1 max-md:gap-2">
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    label={deleteTask.isPending ? m.tasks.deleting : m.tasks.confirmDelete}
+                    icon={<Trash2 />}
+                    aria-label={m.tasks.confirmDeleteTask(task.id)}
+                    isDisabled={deleteTask.isPending}
+                    onClick={() => deleteTask.mutate(task.id, { onSettled: () => setConfirming(false) })}
+                  />
+                  {/* Focus lands on Back, under the pointer, so a double click cannot delete. */}
+                  <Button key="back" size="sm" variant="ghost" label={m.tasks.back} autoFocus onClick={() => setConfirming(false)} />
+                </div>
               </>
             ) : (
               menu.length > 0 && <MoreMenu label={m.tasks.moreTaskActions(task.id)} actions={menu} />
