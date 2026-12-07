@@ -187,6 +187,8 @@ export const tasks = {
   fewerFields: "Fewer options",
   taskTitle: "Task title",
   addTask: "Add task",
+  adding: "Adding...",
+  titleRequired: "Enter a title",
   description: "Description",
   descriptionHint: "Description (optional, Markdown)",
   completionCriteria: "Completion criteria",

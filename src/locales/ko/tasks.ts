@@ -188,6 +188,8 @@ export const tasks: Partial<Messages["tasks"]> = {
   fewerFields: "접기",
   taskTitle: "태스크 제목",
   addTask: "태스크 추가",
+  adding: "추가 중...",
+  titleRequired: "제목을 입력하세요",
   description: "설명",
   descriptionHint: "설명 (선택 사항, Markdown)",
   completionCriteria: "완료 기준",
