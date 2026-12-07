@@ -30,6 +30,13 @@ export function makeCommands(invoke: Invoke) {
 		getAppLanguage: () => invoke<AppLanguage | null>("get_app_language"),
 		/**  Sets the language of the web app's screens on every device; `null` unsets it. */
 		setAppLanguage: (language: AppLanguage | null) => invoke<AppLanguage | null>("set_app_language", { language }),
+		/**
+		 *  The IANA time zone the web app shows dates in on every device; `null` while none is
+		 *  set, and each device shows its own.
+		 */
+		getDisplayTimeZone: () => typedError<string | null, CommandError>(invoke("get_display_time_zone")),
+		/**  Sets the IANA time zone the web app shows dates in on every device; `null` or blank unsets it. */
+		setDisplayTimeZone: (timeZone: string | null) => typedError<string | null, CommandError>(invoke("set_display_time_zone", { timeZone })),
 		listWorkspaces: () => typedError<Workspace[], CommandError>(invoke("list_workspaces")),
 		getWorkspace: (id: WorkspaceId) => typedError<Workspace, CommandError>(invoke("get_workspace", { id })),
 		/**  Stores a workspace without inspecting its external location. */

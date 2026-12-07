@@ -40,6 +40,10 @@ export const chat: Partial<Messages["chat"]> = {
   messageAgent: (name) => `${name}에게 메시지 보내기`,
   send: "보내기",
   voiceInput: "음성 입력",
+  voiceSettings: "음성 입력 설정",
+  voiceAutoSend: "음성 메시지 자동 전송",
+  voiceAutoSendDescription:
+    "채팅에서 말을 멈추면 짧은 카운트다운 뒤 메시지를 자동으로 보냅니다. 끄면 보내기 버튼으로 보냅니다. 이 기기에만 적용됩니다.",
   listening: "듣는 중...",
   autoSendCountdown: (seconds) => `${seconds}초 후 보냅니다...`,
   cancelAutoSend: "취소",

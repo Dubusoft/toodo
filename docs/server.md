@@ -908,7 +908,7 @@ browser's language, joins the draft, which they send like typed text. Once they 
 speaking, the draft sends itself: after 1.5 seconds of silence a two-second countdown
 shows with a **Cancel** button. More speech starts the wait over; Cancel, typing, or
 stopping the microphone by hand keeps the draft unsent for editing. **Send voice messages
-automatically** in Settings > General turns this off on that device, leaving the send
+automatically** in the chat turns this off on that device, leaving the send
 button. The browser recognizes speech through its own service, so voice input needs a
 connection; the server receives only the text.
 

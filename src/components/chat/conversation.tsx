@@ -8,7 +8,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, SendHorizontal } from "lucide-react";
+import { Plus, SendHorizontal, Settings2 } from "lucide-react";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Popover } from "@astryxdesign/core/Popover";
 import { InternationalizationProvider } from "@astryxdesign/core/i18n";
 import { Thumbnail } from "@astryxdesign/core/Thumbnail";
 import { Token } from "@astryxdesign/core/Token";
@@ -59,7 +61,7 @@ import {
 } from "@/lib/queries";
 import { useI18n, useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { useVoiceInput } from "@/lib/voice";
+import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 
 /**
  * Opens the chat on `channel` with a finished task's number started in its composer, as the task's
@@ -191,6 +193,7 @@ export function Conversation({
     });
   const uploading = uploads.some((upload) => upload.attachment === null && upload.error === null);
   const failedUpload = uploads.find((upload): upload is Upload & { error: string } => upload.error !== null);
+  const voiceAutoSend = useVoiceAutoSend();
   // As in other messengers, the microphone holds the send button's place until there is something to send,
   // and keeps it while it listens, so dictation can be stopped once its first phrase lands in the draft.
   const showsMicrophone = voice.speech.isSupported && (voice.speech.isListening || (draft.trim() === "" && uploads.length === 0));
@@ -380,6 +383,25 @@ export function Conversation({
                   document.execCommand("insertLineBreak");
                 }}
               />
+              {voice.speech.isSupported && (
+                <Popover
+                  label={m.chat.voiceSettings}
+                  placement="above"
+                  alignment="end"
+                  width={280}
+                  content={
+                    <CheckboxInput
+                      size="sm"
+                      label={m.chat.voiceAutoSend}
+                      description={m.chat.voiceAutoSendDescription}
+                      value={voiceAutoSend}
+                      onChange={setVoiceAutoSend}
+                    />
+                  }
+                >
+                  <IconButton variant="ghost" size="sm" label={m.chat.voiceSettings} icon={<Settings2 />} />
+                </Popover>
+              )}
               {showsMicrophone ? (
                 <ChatDictationButton dictation={voice.speech} size="sm" label={m.chat.voiceInput} />
               ) : (

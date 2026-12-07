@@ -99,8 +99,13 @@ Layout:
     to the owner's toodo.dev account (go to toodo.dev and approve the machine), or set a
     server password and sign in instead, over `src/web/setup.ts`.
   - `src/lib/i18n.tsx` and `src/locales/`: the web app's UI language and time zone. The
-    Time zone setting in Settings > General (Dori's `displayTimeZone`) sets the zone the
-    shared formatters of `src/lib/timeline.ts` show dates in. Settings > General also holds the
+    Date display time zone in Settings > General (`get_display_time_zone` /
+    `set_display_time_zone`, the server's `display_time_zone` setting in
+    `server/src/storage/display-time-zone.ts`, shared by every device, always shown) sets the
+    zone the shared formatters of `src/lib/timeline.ts` show dates in. While it is unset (or the
+    server is older than it) the app follows Dori's `displayTimeZone`, else this device's zone;
+    saving it also saves Dori's `displayTimeZone` when Dori's config lets the app edit that key,
+    so the times Dori writes match. Settings > General also holds the
     theme and two language settings, and the account menu (the account row at the foot of the
     sidebar, `src/components/account-menu.tsx`) offers the same as a shortcut: the theme and,
     under Language, the two language settings, plus Dori's usage (Usage, the same as Settings > Dori shows). App language (`get_app_language` /

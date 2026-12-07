@@ -28,9 +28,6 @@ export const settings = {
   groups: { mine: "My settings", data: "Data", advanced: "Advanced" },
   theme: "Theme",
   themes: { light: "Light theme", dark: "Dark theme", system: "System theme" },
-  voiceAutoSend: "Send voice messages automatically",
-  voiceAutoSendDescription:
-    "When you stop speaking in the chat, a short countdown starts and the message sends itself. Off: send it with the send button. Applies to this device.",
   version: "Version",
   connecting: "Loading…",
   newVersion: (version: string, channel: string) => `Toodo ${version} is available (${channel} channel)`,
@@ -50,6 +47,9 @@ export const settings = {
   doriLanguage: "Dori's language",
   languageUnset: "Not set (the language of each message)",
   languageNames: { Korean: "Korean", English: "English" },
+  displayTimeZone: "Date display time zone",
+  displayTimeZoneDescription:
+    "Dates and times in the app are shown in this time zone. Not set: this device's time zone. Dori also uses it for the times it writes to you.",
   timeZoneUnset: "Not set (this device's time zone)",
   savedNow: "Saved. Dori applies it now, without a restart.",
   savedAfterRestart: "Saved. Dori applies it after its next restart.",
@@ -101,10 +101,6 @@ export const settings = {
       leadArgs: { label: "Lead's extra arguments", description: "Arguments added to the agent command for the lead session only." },
       githubIssueAuthors: { label: "GitHub issue authors", description: "GitHub accounts whose new or reopened issues wake the lead." },
       ownerLanguage: { label: "Dori's language", description: "The language Dori and its lanes write to you in." },
-      displayTimeZone: {
-        label: "Time zone",
-        description: "The app shows dates and times in this time zone, and Dori writes times to you in it.",
-      },
       laneRules: { label: "Lane rules", description: "Your rules that every new lane is given, one per item." },
       laneSandbox: { label: "Lane sandbox", description: "The command that wraps the agent command of every new local lane." },
       guardMachines: { label: "Guarded machines", description: "The machines the remote guard watches, each with the ssh target that reaches it." },

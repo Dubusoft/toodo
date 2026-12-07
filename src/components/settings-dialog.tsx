@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Activity, Bell, ChevronDown, ChevronLeft, ChevronRight, CircleArrowUp, DatabaseBackup, Plug, ScrollText, SlidersHorizontal, Trash2, UserRound, Wrench, X } from "lucide-react";
 import { AdvancedSettings } from "@/components/advanced-settings";
@@ -9,7 +8,7 @@ import { useAppLanguageChoice } from "@/components/app-language-setting";
 import { ArchivePanel } from "@/components/archive-panel";
 import { BackupPanel, BackupStatusLabel } from "@/components/backup-panel";
 import { DevicesPanel, DevicesStatus } from "@/components/devices-panel";
-import { TimeZoneSettingField, useDoriConnected, useDoriLanguageChoice } from "@/components/dori-config-panel";
+import { useDoriConfig, useDoriConnected, useDoriLanguageChoice } from "@/components/dori-config-panel";
 import { DoriPanel } from "@/components/dori-panel";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { NotificationsPanel, NotificationsStatus } from "@/components/notifications-panel";
@@ -19,16 +18,18 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Guidelines } from "@/components/workspace-guidelines";
 import { commands } from "@/lib/bindings";
 import { useGuidelines, useMcpServerInfo } from "@/lib/queries";
-import { fill, useMessages } from "@/lib/i18n";
-import { appInfoKey, updateCheckKey } from "@/lib/queries/keys";
+import { DORI_TIME_ZONE_KEY, type DoriConfigView } from "@/lib/dori-config";
+import { displayTimeZoneKey, fill, useDisplayTimeZone, useMessages } from "@/lib/i18n";
+import { unwrap } from "@/lib/queries/command";
+import { appInfoKey, doriConfigKey, updateCheckKey } from "@/lib/queries/keys";
 import { en, type Messages } from "@/locales/en";
 import { useCloseOnBack } from "@/lib/close-on-back";
 import { keepFocusIn } from "@/lib/focus-trap";
 import { useNarrow } from "@/lib/narrow";
 import { toneText } from "@/lib/status-styles";
-import { setVoiceAutoSend, useVoiceAutoSend, voiceInputSupported } from "@/lib/voice";
 import { cn } from "@/lib/utils";
 import { platform } from "@/platform";
+import { saveDoriConfig } from "@/web/dori-config";
 
 export type SettingsSection =
   | "general"
@@ -107,7 +108,6 @@ function useUpdateCheck() {
 
 function GeneralSettings() {
   const m = useMessages();
-  const voiceAutoSend = useVoiceAutoSend();
   const language = useAppLanguageChoice();
   const doriLanguage = useDoriLanguageChoice();
   const serverDown = useServerDown();
@@ -133,17 +133,54 @@ function GeneralSettings() {
           onChange={(value) => value !== undefined && doriLanguage.choose(value)}
         />
       )}
-      <TimeZoneSettingField />
-      {voiceInputSupported() && (
-        <CheckboxInput
-          label={m.settings.voiceAutoSend}
-          description={m.settings.voiceAutoSendDescription}
-          value={voiceAutoSend}
-          onChange={setVoiceAutoSend}
-        />
-      )}
+      <DisplayTimeZoneField />
       <VersionSettings />
     </section>
+  );
+}
+
+/**
+ * The Date display time zone: the zone the app shows dates in on every device, a server setting.
+ * While it is unset the app follows Dori's `displayTimeZone` (set before the server kept this
+ * setting), so that is what shows then. A save goes to the server and, when Dori's config has the
+ * key and lets the app edit it, to Dori too, so the times Dori writes match the app's.
+ */
+function DisplayTimeZoneField() {
+  const m = useMessages();
+  const queryClient = useQueryClient();
+  const serverDown = useServerDown();
+  const saved = useDisplayTimeZone();
+  const dori = useDoriConfig().data?.entries.find((entry) => entry.key === DORI_TIME_ZONE_KEY);
+  const save = useMutation({
+    mutationFn: async (zone: string | null) => {
+      const set = await unwrap(commands.setDisplayTimeZone(zone));
+      queryClient.setQueryData(displayTimeZoneKey, set);
+      if (dori?.access === "edit" && dori.value !== (set ?? "")) {
+        const doriSaved = await saveDoriConfig({ key: DORI_TIME_ZONE_KEY, value: set ?? "" });
+        queryClient.setQueryData<DoriConfigView>(doriConfigKey, doriSaved.view);
+      }
+      return set;
+    },
+  });
+  const shown = saved.data ?? dori?.value ?? "";
+  const zones = Intl.supportedValuesOf("timeZone");
+  const options = [
+    { value: "", label: m.settings.timeZoneUnset },
+    ...(shown === "" || zones.includes(shown) ? zones : [...zones, shown]).map((zone) => ({ value: zone, label: zone.replaceAll("_", " ") })),
+  ];
+  return (
+    <div className="flex flex-col gap-1">
+      <Selector
+        label={m.settings.displayTimeZone}
+        description={m.settings.displayTimeZoneDescription}
+        options={options}
+        hasSearch
+        value={shown}
+        isDisabled={saved.data === undefined || save.isPending || serverDown}
+        onChange={(value) => save.mutate(value || null)}
+      />
+      {save.error && <p role="alert" className="break-words text-destructive">{save.error.message}</p>}
+    </div>
   );
 }
 

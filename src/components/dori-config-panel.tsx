@@ -178,27 +178,6 @@ export function useDoriLanguageChoice() {
   };
 }
 
-/**
- * The Time zone setting of the General section: the time zone the app shows dates in and Dori
- * writes times to its owner in. A server without Dori has no such setting, so nothing shows.
- */
-export function TimeZoneSettingField() {
-  const m = useMessages();
-  const entry = useDoriConfig().data?.entries.find((e) => e.key === DORI_TIME_ZONE_KEY);
-  if (!entry) return null;
-  const zones = Intl.supportedValuesOf("timeZone").map((zone) => ({ value: zone, label: zone.replaceAll("_", " ") }));
-  const text = m.settings.doriConfig.keys.displayTimeZone;
-  return (
-    <ChoiceSetting
-      entry={entry}
-      label={text.label}
-      description={text.description}
-      options={[{ value: UNSET, label: m.settings.timeZoneUnset }, ...zones]}
-      searchable
-    />
-  );
-}
-
 type KeyText = { readonly label: string; readonly description: string };
 
 function keyText(key: string, m: Messages): KeyText | undefined {

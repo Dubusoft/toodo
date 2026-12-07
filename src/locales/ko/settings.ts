@@ -26,9 +26,6 @@ export const settings: Partial<Messages["settings"]> = {
   groups: { mine: "내 설정", data: "데이터", advanced: "고급" },
   theme: "테마",
   themes: { light: "라이트 테마", dark: "다크 테마", system: "시스템 테마" },
-  voiceAutoSend: "음성 메시지 자동 전송",
-  voiceAutoSendDescription:
-    "채팅에서 말을 멈추면 짧은 카운트다운 뒤 메시지를 자동으로 보냅니다. 끄면 보내기 버튼으로 보냅니다. 이 기기에만 적용됩니다.",
   version: "버전",
   connecting: "불러오는 중…",
   newVersion: (version: string, channel: string) => `Toodo ${version} 업데이트가 나왔습니다 (${channel}\u00a0채널)`,
@@ -47,6 +44,9 @@ export const settings: Partial<Messages["settings"]> = {
   doriLanguage: "Dori 언어",
   languageUnset: "설정 안 함 (메시지마다 그 언어로)",
   languageNames: { Korean: "한국어", English: "영어" },
+  displayTimeZone: "날짜 표시 기준 시간대",
+  displayTimeZoneDescription:
+    "앱의 날짜와 시각을 이 시간대로 표시합니다. 설정하지 않으면 이 기기의 시간대를 씁니다. Dori도 나에게 알려 주는 시각에 이 시간대를 씁니다.",
   timeZoneUnset: "설정 안 함 (이 기기의 시간대)",
   savedNow: "저장했습니다. Dori가 재시작 없이 바로 적용합니다.",
   savedAfterRestart: "저장했습니다. Dori가 다음에 다시 시작할 때 적용합니다.",
@@ -96,10 +96,6 @@ export const settings: Partial<Messages["settings"]> = {
       leadArgs: { label: "리드 추가 인수", description: "리드 세션의 에이전트 명령에만 덧붙이는 인수입니다." },
       githubIssueAuthors: { label: "GitHub 이슈 작성자", description: "이 GitHub 계정이 이슈를 새로 열거나 다시 열면 리드를 깨웁니다." },
       ownerLanguage: { label: "Dori 언어", description: "Dori와 레인이 나에게 글을 쓰는 언어입니다." },
-      displayTimeZone: {
-        label: "시간대",
-        description: "앱이 날짜와 시각을 이 시간대로 표시하고, Dori도 이 시간대로 시각을 알려 줍니다.",
-      },
       laneRules: { label: "레인 규칙", description: "새 레인마다 전달하는 내 규칙입니다. 항목 하나가 규칙 하나입니다." },
       laneSandbox: { label: "레인 샌드박스", description: "새 로컬 레인마다 에이전트 명령을 감싸는 명령입니다." },
       guardMachines: { label: "가드 대상 작업용 컴퓨터", description: "원격 가드가 지켜보는 작업용 컴퓨터와 각 컴퓨터에 접속하는 ssh 대상입니다." },
