@@ -35,6 +35,21 @@ const probe: SupervisorDagRun = {
   waves: [["a"], ["b"]],
 };
 
+/** A run of a single wave of `count` steps, none of them started yet. */
+function fanOut(count: number): SupervisorDagRun {
+  const ids = Array.from({ length: count }, (_, index) => `check-${index + 1}`);
+  return {
+    runId: `dag_fan_${count}`,
+    name: `Fan out to ${count}`,
+    status: "running",
+    createdAt: "2026-12-08T01:20:00.000Z",
+    updatedAt: "2026-12-08T01:20:00.000Z",
+    counts: { total: count, pending: count },
+    nodes: ids.map((id) => step(id, "pending")),
+    waves: [ids],
+  };
+}
+
 /** The box the graph draws for the step named `name`. */
 const box = (name: string) => screen.getByText(name).closest("[data-state]");
 
@@ -43,6 +58,12 @@ const stepsOf = (run: string) =>
   within(screen.getByRole("list", { name: `Steps of ${run}` }))
     .getAllByRole("listitem")
     .map((item) => item.textContent);
+
+/** The height, in pixels, of the panel the graph is drawn in: the one the Workflow heading folds. */
+function panelHeight(): number {
+  const heading = screen.getByRole("button", { name: "Workflow" });
+  return Number.parseFloat(document.getElementById(heading.getAttribute("aria-controls")!)!.style.height);
+}
 
 async function pickRun(name: RegExp) {
   fireEvent.click(screen.getByRole("combobox", { name: "Workflow run" }));
@@ -99,5 +120,18 @@ describe("LaneDag", () => {
     expect(screen.queryByText("Build the view")).not.toBeInTheDocument();
     expect(screen.getByText("Ship the view")).toBeInTheDocument();
     expect(screen.getByText("1/3 done")).toBeInTheDocument();
+  });
+
+  it("sizes the graph's panel to the graph: a taller wave gets a taller panel, up to 480 pixels", () => {
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} />);
+    const twoWaves = panelHeight();
+
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6)] }} />);
+    const sixSteps = panelHeight();
+
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [shipping, fanOut(6), fanOut(20)] }} />);
+
+    expect(sixSteps).toBeGreaterThan(twoWaves);
+    expect(panelHeight()).toBe(480);
   });
 });
