@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { SupervisorStatusSnapshot } from "../../../../../src/lib/supervisor-status.ts";
+import type { SupervisorDagRun, SupervisorStatusSnapshot } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaReportText, type UsageLookup } from "../src/claude-quota.ts";
 import { collectPanel, STATUS_PANEL_IDLE_MS, STATUS_PANEL_WATCHED_MS, type StatusPanelDeps, statusPanelPass } from "../src/status-panel.ts";
 import { type Status, statusPages } from "../src/status.ts";
@@ -173,6 +173,37 @@ test("a failed quota read or screen is shown as its error, not dropped", async (
   expect(snapshot.lanes.map((lane) => lane.screen)).toEqual([{ text: "ok" }, { error: "RUNNER_UNAVAILABLE runner=mac-mini" }]);
 });
 
+const run = (state: string): SupervisorDagRun => ({
+  runId: "dag_1", name: "probe", status: "running", createdAt: "2026-10-21T00:50:00.000Z", updatedAt: "2026-10-21T00:53:00.000Z",
+  counts: { total: 1, [state]: 1 }, nodes: [{ id: "a", state, dependsOn: [], attempt: 1 }], waves: [["a"]],
+});
+
+test("a watched snapshot carries each working lane's dag (none as null, a failed read as its error); an unwatched one reads none", async () => {
+  const reads: string[] = [];
+  const dag: StatusPanelDeps["dag"] = async (key) => {
+    reads.push(key);
+    if (key === "ap-2-1") throw new Error("RUNNER_UNAVAILABLE runner=mac-mini");
+    return key === "ap-1-1" ? { at: AT, runs: [run("running")] } : undefined;
+  };
+  const withOther = async (): Promise<Status> => ({
+    ...status,
+    lanes: [...status.lanes, { key: "ap-4-1", ageMin: 1, machine: "local" }],
+    otherLanes: [{ key: "ap-3-1", ageMin: 50, machine: "local", status: "done-claimed" }],
+  });
+  const watched = await collectPanel(deps({ status: withOther, dag }), true);
+  expect(watched.lanes.map((lane) => [lane.key, lane.dag])).toEqual([
+    ["ap-1-1", { at: AT, runs: [run("running")] }],
+    ["ap-2-1", { error: "RUNNER_UNAVAILABLE runner=mac-mini" }],
+    ["ap-4-1", null],
+    ["ap-3-1", null],
+  ]);
+  expect(reads).toEqual(["ap-1-1", "ap-2-1", "ap-4-1"]);
+  const unwatched = await collectPanel(deps({ status: withOther, dag }), false);
+  expect(unwatched.lanes.map((lane) => lane.dag)).toEqual([null, null, null, null]);
+  expect(reads).toHaveLength(3);
+  expect((await collectPanel(deps(), true)).lanes.some((lane) => "dag" in lane)).toBe(false);
+});
+
 type Call = { readonly method: string; readonly url: string; readonly auth: string | null; readonly body?: SupervisorStatusSnapshot };
 
 /** A core that answers every call with `watchers()` panels open. */
@@ -252,6 +283,35 @@ test("a panel that opens gets a full snapshot on the pass that hears of it, from
     ["PUT", null],
     ["PUT", { text: "screen of ap-1-1" }],
   ]);
+});
+
+test("while a panel watches, a lane's changed runs are pushed on the next pass, ahead of the schedule; a rewrite of the same runs is not", async () => {
+  let now = AT;
+  let dag = { at: AT, runs: [run("running")] };
+  const server = core(() => 1);
+  const pass = statusPanelPass(deps({ now: () => now, fetch: server.fetch, dag: async (key) => (key === "ap-1-1" ? dag : undefined) }));
+
+  // The first push hears of the panel and pushes the full snapshot at once.
+  await pass();
+  expect(server.calls.map((call) => call.method)).toEqual(["PUT", "PUT"]);
+
+  dag = { at: AT + 4_000, runs: [run("running")] };
+  now += 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(2);
+
+  dag = { at: AT + 6_000, runs: [run("completed")] };
+  now += 1_000;
+  await pass();
+  expect(server.calls).toHaveLength(3);
+  expect(server.calls[2]?.body?.lanes[0]?.dag).toEqual({ at: AT + 6_000, runs: [run("completed")] });
+
+  now += 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(3);
+  now += STATUS_PANEL_WATCHED_MS - 5_000;
+  await pass();
+  expect(server.calls).toHaveLength(4);
 });
 
 test("a runner that joins or leaves is pushed on the next pass, ahead of the schedule", async () => {

@@ -1,0 +1,103 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { LaneDag } from "@/components/lane-dag";
+import type { SupervisorDagNode, SupervisorDagRun } from "@/lib/supervisor-status";
+
+function step(id: string, state: string, dependsOn: string[] = [], more: Partial<SupervisorDagNode> = {}): SupervisorDagNode {
+  return { id, state, dependsOn, attempt: 1, ...more };
+}
+
+/** A run of two waves: a finished step, then one on its second attempt running beside one that failed. */
+const shipping: SupervisorDagRun = {
+  runId: "dag_2",
+  name: "Ship the view",
+  status: "running",
+  createdAt: "2026-12-08T01:10:00.000Z",
+  updatedAt: "2026-12-08T01:12:00.000Z",
+  counts: { total: 3, pending: 0, running: 1, completed: 1, failed: 1 },
+  nodes: [
+    step("plan", "completed"),
+    step("build", "running", ["plan"], { label: "Build the view", attempt: 2 }),
+    step("lint", "failed", ["plan"], { error: "2 lint errors" }),
+  ],
+  waves: [["plan"], ["build", "lint"]],
+};
+
+const probe: SupervisorDagRun = {
+  runId: "dag_1",
+  name: "Probe",
+  status: "completed",
+  createdAt: "2026-12-08T01:06:13.112Z",
+  updatedAt: "2026-12-08T01:06:43.464Z",
+  completedAt: "2026-12-08T01:06:43.464Z",
+  counts: { total: 2, completed: 2 },
+  nodes: [step("a", "completed"), step("b", "completed", ["a"])],
+  waves: [["a"], ["b"]],
+};
+
+/** The box the graph draws for the step named `name`. */
+const box = (name: string) => screen.getByText(name).closest("[data-state]");
+
+/** What the screen reader's list of the run named `run` says of each of its steps. */
+const stepsOf = (run: string) =>
+  within(screen.getByRole("list", { name: `Steps of ${run}` }))
+    .getAllByRole("listitem")
+    .map((item) => item.textContent);
+
+async function pickRun(name: RegExp) {
+  fireEvent.click(screen.getByRole("combobox", { name: "Workflow run" }));
+  fireEvent.click(await screen.findByRole("option", { name }));
+}
+
+describe("LaneDag", () => {
+  it("draws the newest run's steps wave by wave with their states, and says the run's status and progress", () => {
+    render(<LaneDag dag={{ at: Date.now() - 12_000, runs: [probe, shipping] }} />);
+
+    expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Ship the view");
+    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("1/3 done")).toBeInTheDocument();
+    expect(screen.getByText("Reported 12 s ago")).toBeInTheDocument();
+    expect(box("plan")).toHaveAttribute("data-state", "completed");
+    expect(box("Build the view")).toHaveAttribute("data-state", "running");
+    expect(box("Build the view")).toHaveTextContent("Running · Attempt 2");
+    expect(box("lint")).toHaveAttribute("data-state", "failed");
+    expect(box("lint")).toHaveAttribute("title", "lint\n2 lint errors");
+    expect(stepsOf("Ship the view")).toEqual([
+      "plan: Completed",
+      "Build the view: Running · Attempt 2, after plan",
+      "lint: Failed, after plan, 2 lint errors",
+    ]);
+  });
+
+  it("shows an earlier run picked in the newest's place, keeps it as newer runs arrive, and follows the newest once picked again", async () => {
+    const { rerender } = render(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping] }} />);
+
+    await pickRun(/^Probe/);
+    expect(screen.getByText("2/2 done")).toBeInTheDocument();
+    expect(stepsOf("Probe")).toEqual(["a: Completed", "b: Completed, after a"]);
+    expect(screen.queryByText("Build the view")).not.toBeInTheDocument();
+
+    const fixing = { ...shipping, runId: "dag_3", name: "Ship the fix" };
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping, fixing] }} />);
+    expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Probe");
+
+    await pickRun(/^Ship the fix/);
+    const more = { ...shipping, runId: "dag_4", name: "Ship more" };
+    rerender(<LaneDag dag={{ at: Date.now(), runs: [probe, shipping, fixing, more] }} />);
+    expect(screen.getByRole("combobox", { name: "Workflow run" })).toHaveTextContent("Ship more");
+    expect(stepsOf("Ship more")).toHaveLength(3);
+  });
+
+  it("folds the graph away under its heading, keeping the run's line", () => {
+    render(<LaneDag dag={{ at: Date.now(), runs: [shipping] }} />);
+    const heading = screen.getByRole("button", { name: "Workflow" });
+
+    fireEvent.click(heading);
+
+    expect(heading).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("list", { name: "Steps of Ship the view" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Build the view")).not.toBeInTheDocument();
+    expect(screen.getByText("Ship the view")).toBeInTheDocument();
+    expect(screen.getByText("1/3 done")).toBeInTheDocument();
+  });
+});

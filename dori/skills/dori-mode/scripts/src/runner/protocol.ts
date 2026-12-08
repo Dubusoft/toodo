@@ -22,14 +22,16 @@ import type { Pane } from "../panes.ts";
 import type { ProviderAccount, SignIn } from "../provider-login.ts";
 import type { Check } from "../signals.ts";
 import { isRecord } from "../guards.ts";
+import type { SupervisorLaneDag } from "../../../../../../src/lib/supervisor-status.ts";
 
 /**
  * The protocol version this code speaks. A runner speaks exactly this; a supervisor also accepts `PROTO - 1`. Proto 6
  * adds the secret control frames, proto 7 the `lane.attach` command, proto 9 `lanes.closed`, proto 10 `toodo.read`,
  * proto 11 the heartbeat's `cmdAck`, proto 12 the `styled` source of `q.screen`, proto 13 the web-manual lane
- * (`lane.start` `webManual`, `q.lane.web-terminal`), so the supervisor must be upgraded before its runners.
+ * (`lane.start` `webManual`, `q.lane.web-terminal`), proto 14 the `q.lane.dag` query, so the supervisor must be upgraded
+ * before its runners.
  */
-export const PROTO = 13;
+export const PROTO = 14;
 /** The lowest protocol version a supervisor admits (`checkProto`): every admitted connection speaks at least this. */
 export const MIN_PROTO = PROTO - 1;
 /** The first protocol version with `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). */
@@ -40,6 +42,8 @@ export const TOODO_READ_PROTO = 10;
 export const STYLED_SCREEN_PROTO = 12;
 /** The first protocol version with `lane.start` `webManual` and the `q.lane.web-terminal` query; an older runner gets neither. */
 export const WEB_MANUAL_PROTO = 13;
+/** The first protocol version with the `q.lane.dag` query; an older runner would drop it unanswered. */
+export const LANE_DAG_PROTO = 14;
 /** The first protocol version with the secret frames (`secret.get`, `secret.value`, `secret.run`, `secret.run.result`). */
 export const SECRET_PROTO = 6;
 /** Whether a peer that announced `proto` understands the secret frames; an unknown version does not. */
@@ -327,6 +331,8 @@ export type QueryResults = {
   readonly "q.machine.observe": MachineObservation;
   /** `files` is absent for a lane without a file run (a legacy lane). */
   readonly "q.lane.files": { readonly files?: LaneOutputFiles };
+  /** Since proto 14 (LANE_DAG_PROTO); `dag` is absent for a lane whose DAG bridge has written no readable file. */
+  readonly "q.lane.dag": { readonly dag?: SupervisorLaneDag };
   readonly "q.tool.job": ToolJobView;
   /** Since proto 13 (WEB_MANUAL_PROTO). */
   readonly "q.lane.web-terminal": WebTerminalAttestation;
@@ -662,6 +668,8 @@ const QUERY_SCHEMAS = {
   "q.machine.observe": query({ tools: opt("bool") }),
   /** Since proto 5: the runner's current DORI_LANE_OUT snapshot of lane `key`. */
   "q.lane.files": query({ key: req("string") }),
+  /** Since proto 14: lane `key`'s workflow runs, as its DAG bridge last wrote them (lane-dag.ts). */
+  "q.lane.dag": query({ key: req("string") }),
   /** The state and log so far of the runner's tool job `job` (`tool.job`). */
   "q.tool.job": query({ job: req("string") }),
   /** Since proto 13: lane `key`'s generation and live hc terminal, attested only for a web-manual lane (`WebTerminalAttestation`). */

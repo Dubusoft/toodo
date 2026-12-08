@@ -152,6 +152,38 @@ describe("supervisor status", () => {
     expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, reported("waiting"))).status).toBe(400);
   });
 
+  test("a lane may carry its workflow DAG, and malformed DAG data is refused", async () => {
+    const server = await start();
+    const withDag = (dag: unknown) => ({
+      ...snapshot(1),
+      lanes: [{ ...snapshot(1).lanes[0]!, dag }],
+    });
+    const dag = {
+      at: 1,
+      runs: [
+        {
+          runId: "dag-1",
+          name: "workflow",
+          status: "completed",
+          createdAt: "2026-12-08T01:00:00.000Z",
+          updatedAt: "2026-12-08T01:01:00.000Z",
+          completedAt: "2026-12-08T01:01:00.000Z",
+          counts: { total: 1, completed: 1 },
+          nodes: [{ id: "a", state: "completed", dependsOn: [], attempt: 1 }],
+          waves: [["a"]],
+        },
+      ],
+    };
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag(dag))).status).toBe(200);
+    expect((await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({ ...dag, runs: "invalid" }))).status).toBe(400);
+    expect(
+      (await server.send("PUT", "/mcp/supervisor-status", AGENT, withDag({
+        ...dag,
+        runs: [{ ...dag.runs[0]!, nodes: [{ state: "completed", dependsOn: [], attempt: 1 }] }],
+      }))).status,
+    ).toBe(400);
+  });
+
   test("a lane may be marked webManual, only as true", async () => {
     const server = await start();
     const marked = (webManual: unknown) => ({ ...snapshot(1), lanes: [{ ...snapshot(1).lanes[0]!, webManual }] });

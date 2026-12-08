@@ -795,6 +795,11 @@ export const supervise = async (
           if (!lane) throw new Error(`lane ${key} is not open`);
           return deps.ops.styledScreen(lane, STATUS_PANEL_SCREEN_LINES);
         },
+        dag: async (key) => {
+          const lane = (await deps.registry.open()).find((open) => open.key === key);
+          if (!lane) throw new Error(`lane ${key} is not open`);
+          return deps.ops.dag(lane);
+        },
         machines: () => readRunnerRows(deps.config.stateDir).map((row) => row.label),
       })),
     ]);

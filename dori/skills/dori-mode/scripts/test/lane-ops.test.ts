@@ -53,6 +53,15 @@ const TOOL_JOB = {
 };
 
 const WEB_TERMINAL = { gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" };
+const DAG = {
+  at: 5,
+  runs: [{
+    runId: "dag_1", name: "probe", status: "running", createdAt: "2026-12-08T01:06:13.112Z", updatedAt: "2026-12-08T01:06:20.000Z",
+    counts: { total: 2, running: 1, pending: 1 },
+    nodes: [{ id: "a", state: "running", dependsOn: [], attempt: 1 }, { id: "b", state: "pending", dependsOn: ["a"], attempt: 0 }],
+    waves: [["a"], ["b"]],
+  }],
+};
 
 const clock = () => { const c = { at: 1_000_000, now: () => c.at }; return c; };
 
@@ -84,6 +93,7 @@ const ALL = {
     "q.lane.inspect": () => INSPECTION,
     "q.machine.observe": () => OBSERVATION,
     "q.lane.files": () => ({}),
+    "q.lane.dag": () => ({ dag: DAG }),
     "q.tool.job": () => TOOL_JOB,
     "q.lane.web-terminal": () => WEB_TERMINAL,
   },
@@ -112,6 +122,7 @@ describe("laneOps: one runner call per method", () => {
       { fn: "query", label: LOCAL_RUNNER, type: "q.lane.inspect", body: { key: "demo", cwd: "/repo/demo", git: true, roots: ["/repo"], branches: ["b1"], session: true, sessionsDir: "/s" } }, INSPECTION],
     ["observeMachine", (o) => o.observeMachine("box"), { fn: "query", label: "box", type: "q.machine.observe", body: {} }, OBSERVATION],
     ["files", (o) => o.files(remote), { fn: "query", label: "box", type: "q.lane.files", body: { key: "far" } }, undefined],
+    ["dag", (o) => o.dag(remote), { fn: "query", label: "box", type: "q.lane.dag", body: { key: "far" } }, DAG],
     ["send", (o) => o.send(remote, "hi", { mode: "guarded", refuseWhileAsking: true, inputCheck: false, cmdId: "op:9" }),
       { fn: "call", label: "box", type: "lane.send", body: { key: "far", text: "hi", verify: false, mode: "guarded", refuseWhileAsking: true }, opts: { cmdId: "op:9" } }, "delivered"],
     ["pause", (o) => o.pause(local, "stop"), { fn: "call", label: LOCAL_RUNNER, type: "lane.pause", body: { key: "demo", step: "stop" } },
@@ -221,6 +232,16 @@ describe("laneOps routing", () => {
     for (const value of [{ files: null }, { extra: true }, { files: { run: {}, tree: {} } }]) {
       const call = recording({ queries: { "q.lane.files": () => value } });
       await expect(laneOps(call, clock()).files(remote)).rejects.toThrow("malformed q.result q.lane.files");
+    }
+  });
+
+  test("dag reads none from a lane without one or a runner too old for the query, and rejects a malformed dag", async () => {
+    expect(await laneOps(recording({ queries: { "q.lane.dag": () => ({}) } }), clock()).dag(remote)).toBeUndefined();
+    expect(await laneOps(recording({ queries: { "q.lane.dag": down("box", "outdated") } }), clock()).dag(remote)).toBeUndefined();
+    await expect(laneOps(recording({ queries: { "q.lane.dag": down("box") } }), clock()).dag(remote)).rejects.toThrow("RUNNER_UNAVAILABLE");
+    for (const value of [{ dag: null }, { extra: true }, { dag: { at: 5, runs: [{ runId: "r" }] } }]) {
+      const call = recording({ queries: { "q.lane.dag": () => value } });
+      await expect(laneOps(call, clock()).dag(remote)).rejects.toThrow("malformed q.result q.lane.dag");
     }
   });
 

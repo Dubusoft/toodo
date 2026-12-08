@@ -9,6 +9,8 @@ import type {
 } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
 import { isLaneOutputFiles } from "./lane-files.ts";
+import { LANE_DAG_VERSION, parseLaneDag } from "./lane-dag.ts";
+import type { SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
 import { checkLaneFilesBody } from "./lane-file-contract.ts";
 import type { LaneBriefFiles, LaneFileTree, LaneOutputFiles } from "./runner/protocol.ts";
 import { errText } from "./line-text.ts";
@@ -86,6 +88,11 @@ export const machineRunner = (machine: string | undefined): string => machine ??
 /** Every lane and host-pane operation the supervisor and the CLI need. Supervisor modules import only this; this module imports only RunnerCall. */
 export type LaneOps = {
   readonly files: (lane: LaneRef) => Promise<LaneOutputFiles | undefined>;
+  /**
+   * The lane's workflow runs as its runner reads them (`q.lane.dag`); undefined when its DAG bridge wrote none, or its
+   * runner is older than LANE_DAG_PROTO.
+   */
+  readonly dag: (lane: LaneRef) => Promise<SupervisorLaneDag | undefined>;
   // reads (q.*; throw LaneOpsError RUNNER_UNAVAILABLE / RUNNER_OUTDATED / LANE_OP_FAILED)
   readonly panes: (machine?: string) => Promise<Pane[]>;
   /** `lines` undefined: the visible screen; n: the last n lines of scrollback and screen ("recent"). */
@@ -177,7 +184,12 @@ const isTurn = (v: unknown): boolean => isObj(v) && isNum(v.gen) && isNum(v.stop
   && oneOf(["finished", "aborted", "system-aborted", "provider-failed"])(v.cause)
   && oneOf(["none", "goal-paused", "session-paused", "goal-stopped", "goal-blocked", "goal-complete", "no-goal", "question"])(v.hold);
 
+/** A runner's lane DAG, checked by the rules the runner read the bridge's file with (lane-dag.ts parseLaneDag). */
+const isLaneDag = (v: unknown): boolean =>
+  isObj(v) && parseLaneDag(JSON.stringify({ v: LANE_DAG_VERSION, session: "", at: v.at, runs: v.runs })) !== undefined;
+
 const QUERY_GUARDS: { readonly [T in QueryType]: (v: unknown) => boolean } = {
+  "q.lane.dag": (v) => isObj(v) && Object.keys(v).every((k) => k === "dag") && (v.dag === undefined || isLaneDag(v.dag)),
   "q.lane.files": (v) => isObj(v) && Object.keys(v).every((k) => k === "files") && (v.files === undefined || isLaneOutputFiles(v.files)),
   "q.panes": (v) => isObj(v) && listOf(v.panes, isPane),
   "q.screen": (v) => isObj(v) && isStr(v.text) && optStr(v.styled),
@@ -297,6 +309,14 @@ export const laneOps = (call: RunnerCall, deps: { readonly now: () => number; re
 
   return {
     files: async (lane) => (await query(runnerOf(lane), "q.lane.files", { key: lane.key })).files,
+    dag: async (lane) => {
+      try {
+        return (await query(runnerOf(lane), "q.lane.dag", { key: lane.key })).dag;
+      } catch (e) {
+        if (e instanceof LaneOpsError && e.code === "RUNNER_OUTDATED") return undefined;
+        throw e;
+      }
+    },
     panes,
     screen: async (ref, lines) => {
       const label = machineRunner(ref.machine);
