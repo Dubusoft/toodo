@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Archives the Toodo iOS app (App + NotificationService extension), signs both for App Store
-# distribution, and uploads the build to TestFlight for internal testing only. It never submits
-# for review or releases. Runs in CI (.github/workflows/ios.yml) and locally on a Mac after
+# distribution, and uploads the build to TestFlight, where it can be tested and attached to an
+# App Store version for review. This script never submits for review or releases. Runs in CI
+# (.github/workflows/ios.yml) and locally on a Mac after
 # `npm --prefix mobile run build:web` and `npx cap sync ios` (in mobile/).
 #
 # Signing is manual: the Apple Distribution certificate comes from the .p12, and asc-profiles.mjs
@@ -196,8 +197,6 @@ $PROFILE_ENTRIES
   <string>$DESTINATION</string>
   <key>manageAppVersionAndBuildNumber</key>
   <false/>
-  <key>testFlightInternalTestingOnly</key>
-  <true/>
   <key>uploadSymbols</key>
   <true/>
 </dict>
@@ -205,7 +204,7 @@ $PROFILE_ENTRIES
 EOF
 
 if [ "$UPLOAD" = 1 ]; then
-  echo "Exporting and uploading to TestFlight (internal testing only)"
+  echo "Exporting and uploading to TestFlight"
 else
   echo "Exporting the signed .ipa to $EXPORT_DIR"
 fi

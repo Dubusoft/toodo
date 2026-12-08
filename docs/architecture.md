@@ -605,11 +605,12 @@ owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; 
 release status. CI never publishes to production. Play re-signs what it delivers with the app signing key, so
 `assetlinks.json` lists that key's fingerprint (Play Console > App integrity > App signing) next to the upload key's.
 
-##### iOS release (TestFlight internal testing)
+##### iOS release (TestFlight)
 
-The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight for internal testing
-only; it never submits a build for review or releases it. On each push to `dev` that touches the
-app, and when dispatched by hand, it builds the web bundle, runs `cap sync ios`, and runs
+The iOS workflow (`.github/workflows/ios.yml`) uploads the app to TestFlight, where a CI build can
+be tested and attached to an App Store version for review. The workflow itself never submits a
+build for review or releases it. On each push to `dev` that touches the app, and when dispatched by
+hand, it builds the web bundle, runs `cap sync ios`, and runs
 `mobile/ios/scripts/testflight.sh`. That script imports the Apple Distribution certificate into a
 temporary keychain and runs `mobile/ios/scripts/asc-profiles.mjs`, which uses the App Store
 Connect API key to enable Push Notifications and Associated Domains on `com.dubusoft.toodo`,

@@ -1,9 +1,10 @@
 name: iOS
 
 # Archives the Capacitor iOS app (mobile/ios) with its NotificationService extension, signs both
-# for App Store distribution, and uploads the build to TestFlight for internal testing only, on
-# every push to dev that touches the app and when dispatched by hand. It never submits a build for
-# review or releases it; mobile/ios/scripts/testflight.sh does the signing and the upload.
+# for App Store distribution, and uploads the build to TestFlight, where it can be tested and
+# attached to an App Store version for review, on every push to dev that touches the app and when
+# dispatched by hand. This workflow never submits a build for review or releases it;
+# mobile/ios/scripts/testflight.sh does the signing and the upload.
 on:
   push:
     branches:
