@@ -79,7 +79,7 @@ export function LaneWatch({
         ref={container}
         role="group"
         aria-label={label}
-        className="sticky top-0 min-h-full w-full font-mono text-xs [&_.xterm-scrollable-element>.scrollbar]:hidden [&_.xterm-viewport]:overflow-clip!"
+        className="sticky top-0 min-h-full w-full font-terminal text-xs [&_.xterm-scrollable-element>.scrollbar]:hidden [&_.xterm-viewport]:overflow-clip!"
       />
       <div ref={spacer} aria-hidden="true" />
     </div>

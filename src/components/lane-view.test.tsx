@@ -737,6 +737,37 @@ describe("LaneWatch history", () => {
     expect(room.scrollTop).toBe(470);
   });
 
+  it("measures its cell again once its font loaded, unless it was closed first", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    const loads: { face: string; loaded: () => void }[] = [];
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        check: () => false,
+        load: (face: string) => new Promise<void>((loaded) => loads.push({ face, loaded })),
+      },
+    });
+    try {
+      const shown = (key: string) => {
+        const rendered = render(<LaneWatch laneKey={key} label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+        const terminal = FakeTerminal.last;
+        if (terminal === undefined) throw new Error("Missing live terminal");
+        return { terminal, family: terminal.options.fontFamily, unmount: rendered.unmount };
+      };
+      const closed = shown("ap-8-1");
+      closed.unmount();
+      const open = shown("ap-7-1");
+      expect(loads.map((load) => load.face.startsWith("bold "))).toEqual([false, true, false, true]);
+      // The closed terminal's font loads first, so it has been left alone by the time the open one measured again.
+      for (const load of loads) load.loaded();
+      await vi.waitFor(() => expect(open.terminal.options.fontFamily).toBe(`${String(open.family)}, monospace`));
+      expect(closed.terminal.options.fontFamily).toBe(closed.family);
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
+  });
+
   it("draws with WebGL until its context is lost", () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
