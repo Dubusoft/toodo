@@ -15,6 +15,7 @@ import { EventLog } from "./http/event-log.ts";
 import type { LaneBridge } from "./http/lane-terminal.ts";
 import { mainPortClient, remoteClient } from "./http/auth.ts";
 import { type MachineBridge, MachineJobFeed, serverAddresses } from "./http/machines.ts";
+import type { ServerUpdateBridge } from "./http/server-update.ts";
 import { createHandler } from "./http/server.ts";
 import type { RemoteBridge } from "./http/remote.ts";
 import { loopbackOrigin } from "./http/sign-in.ts";
@@ -151,6 +152,8 @@ export type CoreOptions = {
   readonly schedules?: ScheduleBridge;
   readonly machines?: MachineBridge;
   readonly lanes?: LaneBridge;
+  /** The server's own update, started from the app and run by the supervisor. */
+  readonly serverUpdate?: ServerUpdateBridge;
   readonly doriConfig?: DoriConfigStore;
   readonly doriSecrets?: DoriSecretStore;
   readonly remote?: RemoteBridge;
@@ -224,6 +227,7 @@ export async function openCore(config: Config, options: CoreOptions = {}): Promi
     ...(options.doriSecrets ? { doriSecrets: options.doriSecrets } : {}),
     ...(options.machines ? { machines: options.machines } : {}),
     ...(options.lanes ? { lanes: options.lanes } : {}),
+    ...(options.serverUpdate ? { serverUpdate: options.serverUpdate } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: {

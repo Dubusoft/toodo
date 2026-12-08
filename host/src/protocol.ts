@@ -2,12 +2,20 @@
 // and constants only: the Worker entry lives in dori/ and must not pull host code onto its thread.
 import type {
   LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
+  ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
 
 /** How often the Worker reports that its event loop still runs. */
 export const HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** The server's own update, read or started from the app: `status` reads it, `start` starts the supervisor's update now. */
+export type ServerUpdateRequest = { readonly op: "status" } | { readonly op: "start" };
+/** The update as it stands after the request, and for `start` whether this request started it (false: one already ran). */
+export type ServerUpdateReply =
+  | { readonly ok: true; readonly update: ServerUpdateStatus; readonly started?: boolean }
+  | { readonly ok: false; readonly error: string };
 
 /**
  * Host to Worker: shut down and post `stopped` once done; or apply a scheduled-jobs, machines, manual-lane or web terminal
@@ -17,6 +25,7 @@ export type HostToWorker =
   | { readonly type: "stop" }
   | { readonly type: "schedules"; readonly id: number; readonly request: ScheduleRequest }
   | { readonly type: "machines"; readonly id: number; readonly request: MachineRequest }
+  | { readonly type: "server-update"; readonly id: number; readonly request: ServerUpdateRequest }
   | LaneHostToWorker;
 
 /** Host to Worker for manual lanes and their web terminals, each answered with its `id` under the same `type`. */
@@ -39,6 +48,7 @@ export type WorkerToHost =
   | { readonly type: "schedules"; readonly id: number; readonly reply: ScheduleReply }
   | { readonly type: "machines"; readonly id: number; readonly reply: MachineReply }
   | { readonly type: "machine-job"; readonly job: MachineJob }
+  | { readonly type: "server-update"; readonly id: number; readonly reply: ServerUpdateReply }
   | { readonly type: "manual-start"; readonly id: number; readonly reply: ManualLaneStageReply }
   | { readonly type: "manual-discard"; readonly id: number; readonly reply: ManualLaneDiscardReply }
   | { readonly type: "manual-end"; readonly id: number; readonly reply: ManualLaneEndReply }

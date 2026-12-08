@@ -54,6 +54,7 @@ import { type LaneReportStore, openLaneReports } from "./lane-report-store.ts";
 import { pressureIo } from "./supervise-guard.ts";
 import { runnerCallsOf, SupervisorRunners } from "./supervise-runners.ts";
 import { PACKAGE_DIR, type Sweep, supervisorSweeps, runSweeps } from "./supervise-sweeps.ts";
+import type { AutoUpdate } from "./auto-update.ts";
 import { watchSecretStore } from "./supervise-secrets.ts";
 import { decisionDeliveryTick, reconcileDecisionsAtStart } from "./decision-delivery.ts";
 import { type DecisionContext, openLaneDecision, ownerDecisionTick } from "./owner-decisions.ts";
@@ -369,6 +370,7 @@ type SweepTaskParts = {
   readonly runnerGuard: () => RunnerGuardBoard | undefined;
   readonly openPulls: () => readonly OpenPull[];
   readonly ownerAlert: (text: string) => void;
+  readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
 };
 
 /**
@@ -392,7 +394,7 @@ const sweepTask = (p: SweepTaskParts): (() => Promise<void>) => {
   });
   // The watch sweep holds a lane whose review is pending through the same gate CI follow-up merges with (D11).
   const sweepDeps: FlowDeps = withReviewHold({ ...deps, leadDelivered: (id) => supervisor.leadDelivered(id), finishTask, blockTask: taskBlocker(toodoWriter), autoReport }, p.review);
-  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert).map(([name, step]): Sweep => [name, async (emit) =>
+  const sweeps = supervisorSweeps(sweepDeps, home, async (line, id) => { enqueue(id, line); }, p.reports, pressureIo(sweepDeps), p.runnerGuard, p.openPulls, p.ownerAlert, p.onAutoUpdate).map(([name, step]): Sweep => [name, async (emit) =>
     p.watchdog.track(`sweep:${name}`, sweepProbe.step(`loop:sweep:${name}`, () => step(emit)))]);
   const recentWarnings = new Map<string, number>();
   let sequence = 0;
@@ -629,10 +631,12 @@ export const supervise = async (
     readonly spawnRunner?: LocalChildDeps["spawn"];
     /** The config.json to hot-reload (cli.ts: configPath()); without it nothing is watched. */
     readonly configFile?: string;
+    /** Gets the automatic update's AutoUpdate once the sweeps made it: the host's Worker starts the app's update with it. */
+    readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void;
   } = {},
   notify: (state: string) => Promise<boolean> = sdNotify, probe = new StartupProbe(), wait: Pause = pause,
 ): Promise<void> => {
-  const { spawnRunner, configFile } = options;
+  const { spawnRunner, configFile, onAutoUpdate } = options;
   checkSuperviseConfig(deps);
   setDefaultRunTimeout(deps.config.runTimeoutMs);
   let release: (() => void) | undefined;
@@ -700,7 +704,7 @@ export const supervise = async (
     ci = follow;
     const boot = randomUUID();
     const sweep = sweepTask({
-      deps, supervisor, review, registry, enqueue: enqueueSweep, home, boot, watchdog, probe,
+      deps, supervisor, review, registry, enqueue: enqueueSweep, home, boot, watchdog, probe, ...(onAutoUpdate ? { onAutoUpdate } : {}),
       reports: () => reports, runnerGuard: () => runners?.guard, openPulls: () => github.openPulls(),
       // A failed automatic update is also a system notice in the Toodo chat's default room; a failed post is only logged.
       ownerAlert: (text) => {

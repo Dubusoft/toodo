@@ -21,6 +21,7 @@ import { Services } from "./services.ts";
 import type { MachineBridge, MachineJobFeed } from "./machines.ts";
 import type { RemoteBridge } from "./remote.ts";
 import type { ScheduleBridge } from "./supervisor-schedules.ts";
+import type { ServerUpdateBridge } from "./server-update.ts";
 
 export const WEB = "web";
 export const AGENT = "agent";
@@ -60,6 +61,8 @@ export type TestServerOptions = {
   serverAddresses?: () => readonly string[];
   /** Remote access through toodo.dev, as the host hands it over. */
   remote?: RemoteBridge;
+  /** The server's own update, as the host hands it over. */
+  serverUpdate?: ServerUpdateBridge;
   /** The host's status for `/api/host`, as the host hands it over. */
   hostStatus?: () => unknown;
   /** Whether native notifications go through the fake gateway; on unless `false`
@@ -130,6 +133,7 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     ...(options.machineJobs ? { machineJobs: options.machineJobs } : {}),
     ...(options.serverAddresses ? { serverAddresses: options.serverAddresses } : {}),
     ...(options.remote ? { remote: options.remote } : {}),
+    ...(options.serverUpdate ? { serverUpdate: options.serverUpdate } : {}),
     ...(options.hostStatus ? { hostStatus: options.hostStatus } : {}),
     signIn: {
       webTokenFile: join(dir, "web-token"),
