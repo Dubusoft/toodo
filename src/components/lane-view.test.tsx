@@ -780,6 +780,35 @@ describe("LaneWatch history", () => {
   });
 });
 
+describe("LaneWatch font", () => {
+  it("draws the lane's screen in the largest font that fits the room's width, growing past its own font", async () => {
+    const { streams, send } = serveWatches();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+    const terminal = FakeTerminal.last;
+    const view = screen.getByRole("group", { name: "Live screen" });
+    const room = view.parentElement;
+    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
+    Object.defineProperty(room, "clientWidth", { configurable: true, value: 656 });
+    // A cell is a whole number of pixels, three fifths of the font, as a monospace font draws at one device pixel per CSS pixel.
+    const terminalScreen = document.createElement("div");
+    terminalScreen.className = "xterm-screen";
+    vi.spyOn(terminalScreen, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, terminal.cols * Math.floor(0.6 * Number(terminal.options.fontSize)), 240),
+    );
+    view.append(terminalScreen);
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    send({ type: "size", cols: 82, rows: 24 });
+    await vi.waitFor(() => expect(terminal.cols).toBe(82));
+    // 8-pixel cells fill the 656 pixels; the 9-pixel cells of a 15-pixel font would overflow them.
+    expect(terminal.options.fontSize).toBe(14.75);
+
+    send({ type: "size", cols: 200, rows: 50 });
+    await vi.waitFor(() => expect(terminal.cols).toBe(200));
+    expect(terminal.options.fontSize).toBe(7);
+  });
+});
+
 describe("LaneWatch on the alternate screen", () => {
   /**
    * Shows lane ap-7-1's watch with a drawn screen of ten-pixel lines once its lease is granted, its scroll actions
@@ -975,7 +1004,9 @@ function serveWatches() {
     watches,
     streams,
     /** Writes `event` to the stream opened last, as the server sends it. */
-    send(event: { type: "ready" } | { type: "closed"; reason: LaneTerminalCloseReason }) {
+    send(
+      event: { type: "ready" } | { type: "size"; cols: number; rows: number } | { type: "closed"; reason: LaneTerminalCloseReason },
+    ) {
       streams.at(-1)?.enqueue(new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
     },
   };
