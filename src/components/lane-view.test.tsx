@@ -665,23 +665,41 @@ describe("LaneView status line", () => {
 });
 
 describe("LaneWatch history", () => {
-  it("keeps a scrollback and scrolls it with the wheel, taking the wheel from xterm", () => {
+  it("leaves the wheel to the room and maps the room's scroll position to scrollback", () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
     render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
-    const terminal = FakeTerminal.last!;
+    const terminal = FakeTerminal.last;
     const view = screen.getByRole("group", { name: "Live screen" });
+    const room = view.parentElement;
+    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
     expect(terminal.options.scrollback).toBe(LANE_SCROLLBACK);
 
+    const terminalScreen = document.createElement("div");
+    terminalScreen.className = "xterm-screen";
+    vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
+    const innerWheel = vi.fn();
+    terminalScreen.addEventListener("wheel", innerWheel);
+    view.append(terminalScreen);
     terminal.buffer.active.baseY = 40;
     terminal.buffer.active.viewportY = 40;
-    expect(fireEvent.wheel(view, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(false);
-    expect(terminal.scrolled).toEqual([-3]);
+    terminal.write(new Uint8Array(), () => {});
+    expect(room.scrollTop).toBe(400);
 
-    // At the bottom of the history the wheel goes on to the room.
-    terminal.buffer.active.viewportY = 40;
-    expect(fireEvent.wheel(view, { deltaY: 3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
-    expect(terminal.scrolled).toEqual([-3]);
+    expect(fireEvent.wheel(terminalScreen, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
+    expect(innerWheel).not.toHaveBeenCalled();
+    room.scrollTop = 374;
+    fireEvent.scroll(room);
+    expect(terminal.buffer.active.viewportY).toBe(37);
+    expect(room.scrollTop).toBe(374);
+
+    room.scrollTop = 450;
+    fireEvent.scroll(room);
+    expect(terminal.buffer.active.viewportY).toBe(40);
+    terminal.buffer.active.baseY = 42;
+    terminal.buffer.active.viewportY = 42;
+    terminal.write(new Uint8Array(), () => {});
+    expect(room.scrollTop).toBe(470);
   });
 });
 
