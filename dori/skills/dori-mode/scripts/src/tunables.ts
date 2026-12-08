@@ -33,10 +33,17 @@ export type Tunables = {
   /** `--thinking` level for lanes; absent or blank keeps whatever `agentCommand` carries. The lead never reads it. */
   readonly laneThinking: string;
   readonly sessionsDir: string;
+  /** Minutes of silence before a lane's first freshness nudge (or a working lane's NO-PROGRESS). Must be positive. */
   readonly nudgeAfterMin: number;
   /**
-   * Minutes an idle lane may stay silent after its freshness nudge before the lead hears urgent IDLE-ESCALATE; each
-   * further one for the same silence waits twice as long. Must be positive.
+   * Period of an idle silent lane's repeated nudges: after the first one at nudgeAfterMin, it is nudged again each time
+   * its silence reaches a multiple of nudgeEveryMin past nudgeAfterMin (defaults: 10, 20, 40, 60, 80, ... minutes;
+   * freshness.ts nextNudgeMin). A report or reply restarts the schedule. Must be positive.
+   */
+  readonly nudgeEveryMin: number;
+  /**
+   * Minutes after an idle lane's first freshness nudge of a silence before the lead hears urgent IDLE-ESCALATE; each
+   * further one for the same silence waits twice as long, while the lane keeps getting nudged. Must be positive.
    */
   readonly idleEscalateMin: number;
   readonly closeAfterMin: number;
@@ -105,7 +112,8 @@ export const builtInTunables = (home = homedir(), data = resolveToodoHome(home).
   massLaunchKeywords: "/mass-ulw set goal and work",
   laneThinking: "medium",
   sessionsDir: omoSessionsDir(home),
-  nudgeAfterMin: 15,
+  nudgeAfterMin: 10,
+  nudgeEveryMin: 20,
   idleEscalateMin: 30,
   closeAfterMin: 5,
   mergeWaitMaxMin: 60,

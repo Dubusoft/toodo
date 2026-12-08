@@ -255,6 +255,7 @@ const checkSuperviseConfig = (deps: FlowDeps): void => {
     [deps.tunables, "reportTimeoutMin", "positive"],
     [deps.tunables, "resolveTimeoutMin", "positive"], [deps.config, "leadStuckRestartMin", "positive"],
     [deps.config, "leadChildWaitMaxMin", "positive"], [deps.tunables, "idleEscalateMin", "positive"],
+    [deps.tunables, "nudgeAfterMin", "positive"], [deps.tunables, "nudgeEveryMin", "positive"],
     [deps.tunables, "waitMaxFailures", "a positive integer"],
   ];
   for (const [source, key, rule] of bounds) {
