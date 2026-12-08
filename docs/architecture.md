@@ -597,9 +597,10 @@ upload key. It runs on a push to `dev` or a manual dispatch, and builds without 
 `dev`. Secrets: `ANDROID_UPLOAD_KEYSTORE_B64` (the base64 PKCS12 keystore), `ANDROID_UPLOAD_KEYSTORE_PASSWORD`,
 `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON`, and
 `GOOGLE_SERVICES_JSON` (the Firebase `google-services.json` contents). The `versionCode`
-(`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName`
-(`TOODO_ANDROID_VERSION_NAME`) is the root `package.json` version. The signed AAB is always kept as the
-`toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
+(`TOODO_ANDROID_VERSION_CODE`) is the workflow's run number plus 100, so it only increases; the `versionName` is
+the app version, `mobile/package.json`'s `version`, which `app/build.gradle` reads and the iOS app shares (the root
+`package.json` version is the server's). Raise it once a version has shipped to the stores. The signed AAB is
+always kept as the `toodo-android-aab-<versionCode>` artifact. A new Play app takes its first AAB only by hand in Play Console, so the
 upload to the internal testing track runs only when the repository variable `PLAY_UPLOAD` is `true`, which the
 owner sets after that first upload; `PLAY_RELEASE_STATUS` (default `completed`; a draft app needs `draft`) sets the
 release status. CI never publishes to production. Play re-signs what it delivers with the app signing key, so
@@ -622,7 +623,9 @@ those profiles), so Xcode never provisions by itself or creates an Apple Develop
 then exports with the same manual signing and uploads the build. The workflow needs the repository
 secrets `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_API_KEY_P8` (the `.p8` key's text),
 `IOS_DIST_P12_B64` (the certificate's `.p12` in base64), and `IOS_DIST_P12_PASSWORD`, and uses
-build number `github.run_number + 100`, which leaves 1-100 for builds uploaded by hand. To run the
+build number `github.run_number + 100`, which leaves 1-100 for builds uploaded by hand. The script
+sets the marketing version (`MARKETING_VERSION`) to `mobile/package.json`'s `version`, the same app
+version the Android `versionName` uses. To run the
 script on a Mac, export the same variables plus `BUILD_NUMBER` (greater than any earlier upload)
 and `UPLOAD=0` to export only the signed `.ipa`, or `UPLOAD=1` to upload it. Output goes to
 `mobile/ios/build/`. The upload fails until the app's App Store Connect record exists.
