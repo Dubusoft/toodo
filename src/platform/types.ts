@@ -78,6 +78,22 @@ export interface DesktopServer {
   enableLinger(): Promise<void>;
 }
 
+/** What the app shell knows about its own version. */
+export interface AppUpdateStatus {
+  readonly version: string;
+  /** The newest released version, or null when unknown or none is newer. */
+  readonly latest: string | null;
+  /** Why the latest version could not be determined; null when the check ran. */
+  readonly error: string | null;
+}
+
+/** The app's own update, as far as the shell can see or run it. */
+export interface AppUpdate {
+  status(): Promise<AppUpdateStatus>;
+  /** Checks and, after the person confirms, installs and restarts; absent where an app store updates the app. */
+  update?(): Promise<void>;
+}
+
 /** The texts the desktop shell shows itself; the shell replaces `{version}` in a template with the version. */
 export interface ShellTexts {
   readonly open: string;
@@ -143,6 +159,8 @@ export interface Platform {
   setShellTexts(texts: ShellTexts): Promise<void>;
   /** The local server the desktop shell manages; null outside Tauri. */
   readonly server: DesktopServer | null;
+  /** The native app's version and update; absent in a browser, whose build reloads itself. */
+  readonly appUpdate?: AppUpdate;
 }
 
 /** Turns a listener whose removal is known only later into an `Unsubscribe` usable at once. */

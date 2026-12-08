@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use serde::Serialize;
 use tauri::utils::config::BundleType;
 use tauri::utils::platform::bundle_type;
 use tauri::{AppHandle, Manager};
@@ -91,6 +92,46 @@ pub fn check_on_schedule(app: AppHandle) {
 
 pub fn check_from_tray(app: AppHandle) {
     tauri::async_runtime::spawn(run(app, Trigger::Tray));
+}
+
+/// What the app's settings show about the app itself.
+#[derive(Serialize)]
+pub struct AppStatus {
+    version: String,
+    latest: Option<String>,
+    error: Option<String>,
+}
+
+/// The running version and the release's latest one, checked without installing anything.
+#[tauri::command]
+pub async fn desktop_app_status(app: AppHandle) -> AppStatus {
+    let version = app.package_info().version.to_string();
+    let checked = match app.updater() {
+        Ok(updater) => updater.check().await,
+        Err(err) => Err(err),
+    };
+    match checked {
+        Ok(update) => AppStatus {
+            version,
+            latest: update.map(|update| update.version),
+            error: None,
+        },
+        Err(err) => {
+            log::warn!("updater: status check failed: {err}");
+            AppStatus {
+                version,
+                latest: None,
+                error: Some(err.to_string()),
+            }
+        }
+    }
+}
+
+/// The tray's "Check for updates" path, started from the app window: reports the outcome and
+/// asks before installing. Returns once the operation ends; ignored while another one runs.
+#[tauri::command]
+pub async fn desktop_app_update(app: AppHandle) {
+    run(app, Trigger::Tray).await;
 }
 
 /// Clears the busy flag however the operation ends.

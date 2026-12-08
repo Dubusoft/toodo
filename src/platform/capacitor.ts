@@ -45,6 +45,7 @@ type AppPlugin = Listen<{
   backButton: { canGoBack: boolean };
 }> & {
   getLaunchUrl(): Promise<{ url: string } | undefined>;
+  getInfo(): Promise<{ version: string }>;
   /** Finishes the Android activity; iOS has no such call. */
   exitApp(): Promise<void>;
 };
@@ -210,5 +211,9 @@ export function createCapacitorPlatform(capacitor: CapacitorGlobal): Platform {
     // Only the desktop shell has a tray and update notifications of its own.
     setShellTexts: async () => {},
     server: null,
+    // The stores update the app, so only the installed version is known and there is nothing to run.
+    appUpdate: {
+      status: async () => ({ version: (await plugin("App").getInfo()).version, latest: null, error: null }),
+    },
   };
 }

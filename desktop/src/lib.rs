@@ -74,6 +74,8 @@ pub fn run() {
             server::server_uninstall,
             server::server_update,
             shell_texts::shell_set_texts,
+            updater::desktop_app_status,
+            updater::desktop_app_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Toodo desktop shell")
