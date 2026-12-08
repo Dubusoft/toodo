@@ -102,7 +102,10 @@ function useAgentConnected(doriConnected: boolean | null) {
   return doriConnected === true || lastAgentAt != null || (guidelines?.length ?? 0) > 0;
 }
 
-/** Whether a newer Toodo is published; the server asks the npm registry, so once in a while is enough. */
+/** How old the server's version or update check may be when the Version section is shown before it is read again. */
+const VERSION_FRESH_MS = 60 * 1000;
+
+/** Whether a newer Toodo is published; the server asks GitHub's releases, so once in a while is enough. */
 function useUpdateCheck() {
   return useQuery({ queryKey: updateCheckKey, queryFn: () => commands.checkUpdate(), staleTime: 6 * 60 * 60 * 1000 });
 }
@@ -191,12 +194,23 @@ function DisplayTimeZoneField() {
 /**
  * The versions at the foot of Settings > General (`active` while it is shown), each with whether a newer one is out
  * and its own update: the app's, then the server's, which `appInfo` names, with its instance, what its update check
- * found, and its update.
+ * found, and its update, whose button is disabled while the check finds the server on the newest version. The server's
+ * version and update check are read again when the section is shown if they are older than a minute, as an automatic
+ * server update goes unseen and the cached check can be hours old.
  */
 export function VersionSettings({ active }: { active: boolean }) {
   const { locale, m } = useI18n();
   const appInfo = useQuery({ queryKey: appInfoKey, queryFn: () => commands.appInfo() });
-  const update = useUpdateCheck().data;
+  const queryClient = useQueryClient();
+  const check = useUpdateCheck();
+  const update = check.data;
+  useEffect(() => {
+    if (!active) return;
+    const old = (query: { state: { dataUpdatedAt: number } }) => Date.now() - query.state.dataUpdatedAt > VERSION_FRESH_MS;
+    for (const queryKey of [appInfoKey, updateCheckKey]) {
+      void queryClient.refetchQueries({ queryKey, exact: true, predicate: old }, { cancelRefetch: false });
+    }
+  }, [active, queryClient]);
   const instance = useMcpServerInfo().data?.instance;
   return (
     <div className="flex flex-col gap-4">
@@ -214,8 +228,9 @@ export function VersionSettings({ active }: { active: boolean }) {
         ) : (
           update && !update.error && <p className="text-muted-foreground">{m.settings.upToDate}</p>
         )}
+        {!update && !check.error && <p className="text-muted-foreground">{m.settings.checkingUpdate}</p>}
         {update?.error && <p className="break-words text-muted-foreground">{m.settings.updateCheckFailed(serverText(update.error, m, locale))}</p>}
-        <ServerUpdate active={active} />
+        <ServerUpdate active={active} check={update} />
       </VersionRow>
     </div>
   );

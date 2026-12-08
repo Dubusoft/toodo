@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ServerUpdate } from "@/components/server-update";
 import { VersionSettings } from "@/components/settings-dialog";
-import type { ServerUpdateStatus } from "@/lib/bindings";
+import type { ServerUpdateStatus, UpdateCheck } from "@/lib/bindings";
 import { I18nProvider } from "@/lib/i18n";
 import { appInfoKey, updateCheckKey } from "@/lib/queries/keys";
 import { checkForNewBuild } from "@/web/build";
@@ -30,6 +30,7 @@ const TOKEN_KEY = "toodo-server-token";
 
 const idle: ServerUpdateStatus = { supported: true, state: "idle", trigger: null, startedAt: null, endedAt: null, exitCode: null, log: "" };
 const running = (log: string): ServerUpdateStatus => ({ ...idle, state: "running", trigger: "manual", startedAt: 1, log });
+const check = (over: Partial<UpdateCheck>): UpdateCheck => ({ current: "2.0.0", channel: "latest", latest: "2.0.0", newer: false, error: null, ...over });
 const ended = (exitCode: number, log: string): ServerUpdateStatus => ({
   ...idle, state: exitCode === 0 ? "succeeded" : "failed", trigger: "manual", startedAt: 1, endedAt: 2, exitCode, log,
 });
@@ -81,7 +82,7 @@ function renderShown(ui: ReactNode) {
 describe("ServerUpdate", () => {
   it("asks before it updates the server, and Back or Escape starts nothing", async () => {
     const server = serve(idle);
-    renderShown(<ServerUpdate active />);
+    renderShown(<ServerUpdate active check={undefined} />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Update server" }));
     const confirm = screen.getByRole("alertdialog", { name: "Update server" });
@@ -97,7 +98,7 @@ describe("ServerUpdate", () => {
   it("starts the update on Run, follows its log every second, keeps the last log while the server restarts, and shows how it ended", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const server = serve(idle);
-    const queryClient = renderShown(<ServerUpdate active />);
+    const queryClient = renderShown(<ServerUpdate active check={undefined} />);
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
     fireEvent.click(await screen.findByRole("button", { name: "Update server" }));
@@ -138,7 +139,7 @@ describe("ServerUpdate", () => {
 
   it("says nothing was installed when a succeeded update log says it was up to date", async () => {
     serve(ended(0, "$ dori update\nUP_TO_DATE npm @dubusoft/toodo@2.0.1-dev.747\n"));
-    renderShown(<ServerUpdate active />);
+    renderShown(<ServerUpdate active check={undefined} />);
 
     const job = await screen.findByRole("listitem", { name: "Server update" });
     expect(within(job).getByText("The server already runs the newest version; nothing was installed.")).toBeInTheDocument();
@@ -150,7 +151,7 @@ describe("ServerUpdate", () => {
     { exitCode: 2, installed: true },
   ])("shows a failed update's exit code $exitCode with its log", async ({ exitCode, installed }) => {
     serve(ended(exitCode, "npm ERR! network timeout\n"));
-    renderShown(<ServerUpdate active />);
+    renderShown(<ServerUpdate active check={undefined} />);
 
     const job = await screen.findByRole("listitem", { name: "Server update" });
     expect(within(job).getByText("Failed")).toBeInTheDocument();
@@ -161,11 +162,25 @@ describe("ServerUpdate", () => {
     expect(screen.getByRole("button", { name: "Update server" })).not.toHaveAttribute("aria-disabled", "true");
   });
 
+  it.each([
+    { name: "up to date", value: check({}), label: "Update server", disabled: true },
+    { name: "newer", value: check({ latest: "2.1.0", newer: true }), label: "Update server to v2.1.0", disabled: false },
+    { name: "failed", value: check({ latest: null, error: "unreachable" }), label: "Update server", disabled: false },
+    { name: "unknown", value: undefined, label: "Update server", disabled: false },
+  ])("sets the update button for a check that is $name", async ({ value, label, disabled }) => {
+    serve(idle);
+    renderShown(<ServerUpdate active check={value} />);
+
+    const button = await screen.findByRole("button", { name: label });
+    if (disabled) expect(button).toHaveAttribute("aria-disabled", "true");
+    else expect(button).not.toHaveAttribute("aria-disabled", "true");
+  });
+
   it("shows how to update a server that cannot update itself from the app, with the command to copy", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const server = serve({ ...idle, supported: false });
-    const queryClient = renderShown(<ServerUpdate active />);
+    const queryClient = renderShown(<ServerUpdate active check={undefined} />);
     await vi.waitFor(() => {
       expect(server.reads).toBeGreaterThan(0);
       expect(queryClient.isFetching()).toBe(0);
@@ -197,11 +212,11 @@ describe("VersionSettings", () => {
     expect(await within(server).findByText("v2.0.0")).toBeInTheDocument();
     expect(await within(server).findByText("Toodo v2.1.0 is available (latest channel)")).toBeInTheDocument();
     expect(await within(server).findByText("0123456789ab")).toBeInTheDocument();
-    expect(await within(server).findByRole("button", { name: "Update server" })).toBeInTheDocument();
+    expect(await within(server).findByRole("button", { name: "Update server to v2.1.0" })).toBeInTheDocument();
     // Each row keeps to its own version, instance, and update.
     expect(within(app).queryByText("v2.0.0")).not.toBeInTheDocument();
     expect(within(app).queryByText("0123456789ab")).not.toBeInTheDocument();
-    expect(within(app).queryByRole("button", { name: "Update server" })).not.toBeInTheDocument();
+    expect(within(app).queryByRole("button", { name: /^Update server/ })).not.toBeInTheDocument();
     expect(within(server).queryByText(/^Build /)).not.toBeInTheDocument();
     expect(within(server).queryByRole("button", { name: "Update app" })).not.toBeInTheDocument();
   });

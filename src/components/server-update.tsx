@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/button";
 import { JobCard, JobConfirm } from "@/components/job-controls";
+import type { UpdateCheck } from "@/lib/bindings";
 import { useMessages } from "@/lib/i18n";
 import { platform } from "@/platform";
 import { ServerUpdateUnreachable, useServerUpdate, useStartServerUpdate } from "@/web/server-update";
@@ -57,18 +58,25 @@ function UpdateElsewhere() {
   );
 }
 
-/** Update server, then the confirm step in its place, which says why a start failed. */
-function StartUpdate({ running }: { running: boolean }) {
+/**
+ * Update server, then the confirm step in its place, which says why a start failed. The button is disabled while an
+ * update runs and while the update check finds the server on the newest version; when a newer one is out it names it.
+ * An unknown check (still loading, or failed: GitHub unreachable, a source checkout) leaves the button enabled with
+ * its plain label, as the update itself asks npm or git and ends with "nothing installed" when there is nothing new.
+ */
+function StartUpdate({ running, check }: { running: boolean; check: UpdateCheck | undefined }) {
   const m = useMessages();
   const t = m.settings.serverUpdate;
+  const upToDate = check !== undefined && check.error === null && !check.newer;
+  const label = check?.newer && check.latest ? t.actionTo(`v${check.latest}`) : t.action;
   const [confirming, setConfirming] = useState(false);
   const start = useStartServerUpdate();
   if (!confirming) {
-    return <Button size="sm" variant="secondary" className="self-start" label={t.action} isDisabled={running} onClick={() => setConfirming(true)} />;
+    return <Button size="sm" variant="secondary" className="self-start" label={label} isDisabled={running || upToDate} onClick={() => setConfirming(true)} />;
   }
   return (
     <JobConfirm
-      label={t.action}
+      label={label}
       pending={start.isPending}
       error={start.error}
       onRun={() => start.mutate(undefined, { onSuccess: () => setConfirming(false) })}
@@ -82,12 +90,12 @@ function StartUpdate({ running }: { running: boolean }) {
 
 /**
  * The server's update, under its version: Update server, which has Dori's supervisor update the server after a confirm
- * step, disabled while an update runs, and the latest update's state and log, read until it ends while the server
- * restarts on the way. A server that cannot update itself from the app (no Dori supervisor, an older server, or no
+ * step, disabled while an update runs or while the server's update `check` finds it on the newest version, and the
+ * latest update's state and log, read until it ends while the server restarts on the way. A server that cannot update itself from the app (no Dori supervisor, an older server, or no
  * answer yet) shows how to update it on its computer instead, with the command. It reads the update once mounted and
  * again each time it is shown (`active`).
  */
-export function ServerUpdate({ active }: { active: boolean }) {
+export function ServerUpdate({ active, check }: { active: boolean; check: UpdateCheck | undefined }) {
   const m = useMessages();
   const t = m.settings.serverUpdate;
   const update = useServerUpdate(active);
@@ -96,7 +104,7 @@ export function ServerUpdate({ active }: { active: boolean }) {
   const unreachable = update.error instanceof ServerUpdateUnreachable;
   return (
     <div className="flex flex-col gap-2">
-      <StartUpdate running={status.state === "running"} />
+      <StartUpdate running={status.state === "running"} check={check} />
       {status.state !== "idle" && (
         <ul>
           <JobCard
