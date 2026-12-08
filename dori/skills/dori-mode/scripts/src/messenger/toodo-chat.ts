@@ -126,18 +126,25 @@ export class ToodoChat {
   /**
    * Posts Dori's message at `place`; `handles` are the people's messages it answers, which it marks handled, and
    * `attachments` the ids of files uploaded for it (`upload`). A message with files may have no text. `actions` are
-   * buttons under it, of which a person may choose one.
+   * buttons under it, of which a person may choose one; with `changeable` a person may choose another until the
+   * actions are closed (closeActions).
    */
   async reply(
     place: ToodoPlace, body: string, handles: readonly number[] = [], attachments: readonly number[] = [], actions: readonly ToodoAction[] = [],
+    changeable = false,
   ): Promise<ToodoChatMessage> {
     const text = guardText(body).trim();
     if (!text && !attachments.length) throw new ToodoChatError("a Toodo chat message needs text or a file");
     if (attachments.length > TOODO_FILES_MAX) throw new ToodoChatError(`a Toodo chat message takes at most ${TOODO_FILES_MAX} files`);
     return toMessage(await this.mcp.call("reply_in_chat", {
       body: text, ...placeArgs(place), handles: [...handles], ...(attachments.length ? { attachments: [...attachments] } : {}),
-      ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}),
+      ...(actions.length ? { actions: actions.map((a) => ({ ...a })) } : {}), ...(changeable ? { changeable: true } : {}),
     }), "reply_in_chat");
+  }
+
+  /** Locks the buttons of Dori's message `id`: no choice is taken after this, and the app shows the choice as applied. */
+  async closeActions(id: number): Promise<void> {
+    await this.mcp.call("close_chat_actions", { id });
   }
 
   /** Uploads a file for Dori's next message; `reply` takes the returned id. */

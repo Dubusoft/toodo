@@ -36,6 +36,7 @@ import {
   type AgentPost,
   ackChatMessages,
   chooseChatAction,
+  closeChatActions,
   deleteUserMessage,
   markChatHandled,
   pendingChatDeletions,
@@ -53,7 +54,7 @@ function say(db: Database, place: ChatPlace, body: string, clientId: string, at 
 }
 
 function reply(db: Database, post: Partial<AgentPost> & { body: string }, at = 100) {
-  return postAgentMessage(db, { place: null, handles: [], actions: [], attachments: [], ...post }, at);
+  return postAgentMessage(db, { place: null, handles: [], actions: [], changeable: false, attachments: [], ...post }, at);
 }
 
 function allMessages(db: Database, place: ChatPlace | null = null) {
@@ -506,6 +507,44 @@ describe("chat actions and attachments", () => {
       throw new Error("yesNo offers no actions");
     }
     expect(() => reply(db, { place: GENERAL, body: "Twice", actions: [yes, yes] })).toThrow(SQLiteError);
+  });
+
+  test("a changeable message takes new choices until its actions are closed", () => {
+    const db = openMemoryDatabase();
+    const asked = reply(db, { place: GENERAL, body: "Deploy now?", actions: yesNo(), changeable: true });
+    expect([asked.changeable, asked.choices, asked.actionsClosed]).toEqual([true, [], null]);
+    const first = chooseChatAction(db, { message: asked.id, key: "yes", clientId: "k1" }, 200).choice;
+    // Choosing the current choice again is no new choice.
+    const again = chooseChatAction(db, { message: asked.id, key: "yes", clientId: "k2" }, 250);
+    expect(again.choice.id).toBe(first.id);
+    expect(again.offered.choices).toHaveLength(1);
+    const { choice: second, offered } = chooseChatAction(db, { message: asked.id, key: "no", clientId: "k3" }, 300);
+    expect([second.body, second.choiceOf]).toEqual(["No", { messageId: asked.id, key: "no" }]);
+    expect(offered.choices).toEqual([
+      { key: "yes", at: 200, choiceId: first.id },
+      { key: "no", at: 300, choiceId: second.id },
+    ]);
+    expect(offered.chosen).toEqual({ key: "no", at: 300, choiceId: second.id });
+    // Each choice reaches the agent as a person's message.
+    expect(pendingChatMessages(db, true, 300).map((m) => m.id)).toEqual([first.id, second.id]);
+    // Replaying an earlier click returns its own choice.
+    expect(chooseChatAction(db, { message: asked.id, key: "yes", clientId: "k1" }, 400).choice.id).toBe(first.id);
+
+    expect(closeChatActions(db, asked.id, 400).actionsClosed).toEqual({ at: 400 });
+    expect(closeChatActions(db, asked.id, 500).actionsClosed).toEqual({ at: 400 });
+    expect(failure(() => chooseChatAction(db, { message: asked.id, key: "yes", clientId: "k4" }, 500))).toEqual({
+      kind: "chat_actions_closed",
+      message: asked.id,
+      at: 400,
+    });
+    // A message that is not changeable is closed too once the agent says so.
+    const plain = reply(db, { place: GENERAL, body: "And?", actions: yesNo() });
+    expect(plain.changeable).toBe(false);
+    closeChatActions(db, plain.id, 500);
+    expect(failure(() => chooseChatAction(db, { message: plain.id, key: "yes", clientId: "k5" }, 500)).kind).toBe(
+      "chat_actions_closed",
+    );
+    expect(failure(() => closeChatActions(db, first.id, 500)).kind).toBe("not_an_agents_message");
   });
 
   test("uploads go once on a message of their own side and stale ones are dropped", () => {

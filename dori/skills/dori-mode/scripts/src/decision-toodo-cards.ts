@@ -1,7 +1,7 @@
 import { decisionNoticeText } from "./decision-delivery.ts";
 import { answeredEventId, type DirectRouting, recordOwnerAnswer, routeDecisionClick, routeOwnerMessage } from "./decision-inbound.ts";
 import { directAnswer, type OwnerDecision, patchOne, readDecisions } from "./decision-store.ts";
-import { TOODO_CHOICE_KEY } from "./decision-toodo.ts";
+import { TOODO_CHOICE_KEY, toodoCardActions } from "./decision-toodo.ts";
 import {
   parseToodoRef, type ToodoChat, type ToodoChatMessage, type ToodoThreadState, toodoErrorText, toodoRef,
 } from "./messenger/toodo-chat.ts";
@@ -19,12 +19,31 @@ export type ToodoDecisionDeps = {
   readonly log: (line: string) => void;
 };
 
+/** Whether `d`'s card buttons are settled: the lane acked the newest direct answer, or the decision closed (or was cancelled). */
+const settled = (d: OwnerDecision): boolean => d.state === "closed" || d.revisions?.at(-1)?.delivery.state === "acked";
+
 /**
- * Keeps each card thread's waiting mark in sync with its decisions, judged on the thread's real state from the server
+ * Locks the buttons of each settled card once (close_chat_actions), so the owner can no longer change the choice and
+ * the app shows it as applied; a failure is retried next round.
+ */
+const lockSettledCards = async (deps: ToodoDecisionDeps, chat: ToodoChat): Promise<void> => {
+  for (const d of readDecisions(deps.stateDir).decisions) {
+    if (!d.toodo || d.toodo.actionsClosed || !settled(d) || !toodoCardActions(d).length) continue;
+    try {
+      await chat.closeActions(d.toodo.message);
+      patchOne(deps.stateDir, d.id, (x) => (x.toodo ? { ...x, toodo: { ...x.toodo, actionsClosed: true } } : x));
+      deps.log(`TOODO_DECISION_LOCKED ${d.id} ${d.toodo.place} ${d.toodo.message}`);
+    } catch (e) { deps.log(`TOODO_DECISION_LOCK_FAILED ${d.id} ${d.toodo.place} ${d.toodo.message}: ${toodoErrorText(e)}; retried next round`); }
+  }
+};
+
+/**
+ * Locks each settled card's buttons (lockSettledCards), and keeps each card thread's waiting mark in sync with its decisions, judged on the thread's real state from the server
  * (one read per round): a mark wiped there, or a waiting thread closed there, is set again (the server reopens it).
  */
 export const toodoDecisionTick = async (deps: ToodoDecisionDeps): Promise<void> => {
   const chat = deps.chat();
+  await lockSettledCards(deps, chat);
   const threads = new Map<string, OwnerDecision[]>();
   for (const d of readDecisions(deps.stateDir).decisions) {
     if (d.toodo?.place.startsWith("toodo:thread/")) threads.set(d.toodo.place, [...(threads.get(d.toodo.place) ?? []), d]);

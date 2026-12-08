@@ -1,5 +1,5 @@
-import { memo, Suspense, useEffect, useState, type ReactNode, type Ref } from "react";
-import { Download, Paperclip } from "lucide-react";
+import { memo, Suspense, useEffect, useId, useState, type ReactNode, type Ref } from "react";
+import { Download, Lock, Paperclip } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Carousel } from "@astryxdesign/core/Carousel";
 import { useLightbox } from "@astryxdesign/core/Lightbox";
@@ -222,12 +222,20 @@ function Bubbles({
   );
 }
 
-/** The choices the agent offers under its message; one may be chosen, which closes the others. */
+/**
+ * The choices the agent offers under its message. Choosing one closes the others, unless the agent made the
+ * message changeable: then another may be chosen in its place until the agent closes the actions, once it has
+ * applied the choice, and each change is listed under the buttons.
+ */
 function Actions({ message }: { message: ChatMessage }) {
   const m = useMessages();
   const choose = useChooseChatAction();
+  const historyId = useId();
   if (message.actions.length === 0) return null;
   const chosen = message.chosen?.key ?? null;
+  // Closed actions take no choice, nor does a message that is not changeable once one is chosen.
+  const locked = message.actionsClosed !== null || (chosen !== null && !message.changeable);
+  const labelOf = (key: string) => message.actions.find((action) => action.key === key)?.label ?? key;
   return (
     <div className="mt-2 flex flex-col gap-1">
       <div role="group" aria-label={m.chat.choices} className="flex flex-wrap gap-1.5 pointer-coarse:gap-2">
@@ -244,22 +252,51 @@ function Actions({ message }: { message: ChatMessage }) {
             variant={
               chosen === action.key
                 ? "primary"
-                : chosen !== null
+                : locked
                   ? "ghost"
-                  : action.style === "primary"
-                    ? "primary"
-                    : action.style === "danger"
-                      ? "destructive"
-                      : "secondary"
+                  : chosen !== null
+                    ? "secondary"
+                    : action.style === "primary"
+                      ? "primary"
+                      : action.style === "danger"
+                        ? "destructive"
+                        : "secondary"
             }
             aria-pressed={chosen === action.key}
-            isDisabled={chosen !== null || choose.isPending}
+            isDisabled={locked || chosen === action.key || choose.isPending}
             isLoading={choose.isPending && choose.variables?.key === action.key}
             changesData
             onClick={() => choose.mutate({ messageId: message.id, key: action.key, clientId: randomId() })}
           />
         ))}
       </div>
+      {message.actionsClosed !== null && (
+        <p className="flex items-center gap-1 text-xs text-muted-foreground">
+          <Lock aria-hidden className="size-3 shrink-0" />
+          {m.chat.choiceApplied}
+        </p>
+      )}
+      {message.choices.length > 1 && (
+        <div className="mt-1 flex flex-col gap-0.5 text-xs text-muted-foreground">
+          <p id={historyId} className="text-xs font-medium text-muted-foreground">
+            {m.chat.choiceHistory}
+          </p>
+          <ol aria-labelledby={historyId} className="flex flex-col gap-0.5">
+            {/* Each change after the first choice, from the choice it replaced, `choices[index]`. */}
+            {message.choices.slice(1).map((choice, index) => (
+              // The time first, so the changes line up under one another however their labels wrap.
+              <li key={choice.choiceId} className="flex gap-1.5">
+                <span className="shrink-0 whitespace-nowrap tabular-nums">
+                  <Time at={choice.at} />
+                </span>
+                <span className="min-w-0 break-words-keep">
+                  {fill(m.chat.choiceChange, { from: labelOf(message.choices[index].key), to: labelOf(choice.key) })}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       {choose.isError && (
         <p role="alert" className="text-xs break-words-keep text-destructive">
           {m.chat.chooseFailed(choose.error.message)}

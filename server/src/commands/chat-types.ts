@@ -222,6 +222,9 @@ export function message(m: ChatMessage, now: number): B.ChatMessage {
     overdue: isOverdue(m, now),
     actions: m.actions.map((a) => ({ key: a.key, label: a.label, style: a.style })),
     chosen: m.chosen === null ? null : { key: m.chosen.key, at: m.chosen.at, choiceId: m.chosen.choiceId },
+    choices: m.choices.map((c) => ({ key: c.key, at: c.at, choiceId: c.choiceId })),
+    changeable: m.changeable,
+    actionsClosed: m.actionsClosed === null ? null : { at: m.actionsClosed.at },
     choiceOf: m.choiceOf === null ? null : { messageId: m.choiceOf.messageId, key: m.choiceOf.key },
     attachments: m.attachments.map(attachment),
   };

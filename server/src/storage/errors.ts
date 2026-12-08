@@ -63,6 +63,8 @@ export type StorageFailure =
   | { readonly kind: "chat_action_not_found"; readonly message: number; readonly key: string }
   /** A person chose an action on the message already, the one with `key`. */
   | { readonly kind: "chat_action_chosen"; readonly message: number; readonly key: string }
+  /** The agent closed the message's actions at `at`; it takes no choice since. */
+  | { readonly kind: "chat_actions_closed"; readonly message: number; readonly at: number }
   | { readonly kind: "chat_attachment_not_found"; readonly attachment: number }
   /** The upload is on a message or a task already, or was uploaded by the other side of the chat. */
   | { readonly kind: "chat_attachment_not_free"; readonly attachment: number }
@@ -172,6 +174,8 @@ function describe(failure: StorageFailure): string {
       return `chat message ${failure.message} offers no action ${debugString(failure.key)}; list_chat shows a message's actions and their keys`;
     case "chat_action_chosen":
       return `action ${debugString(failure.key)} was chosen on chat message ${failure.message} already; a message takes one choice`;
+    case "chat_actions_closed":
+      return `the actions of chat message ${failure.message} were closed at ${failure.at}; it takes no other choice`;
     case "chat_attachment_not_found":
       return `chat attachment ${failure.attachment} does not exist; upload the file first and pass the id it returns`;
     case "chat_attachment_not_free":

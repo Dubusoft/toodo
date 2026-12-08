@@ -60,11 +60,17 @@ export function replyInChat(
   const now = storage.now();
   const posted = posts.postAgentMessage(
     storage.db,
-    { place, body, handles: request.handles.map(chatMessageId), actions, attachments },
+    { place, body, handles: request.handles.map(chatMessageId), actions, changeable: request.changeable, attachments },
     now,
   );
   const notice = channels.chatNotice(storage.db, posted.channelId, posted.threadId);
   return { message: message(posted, now), notice };
+}
+
+/** Closes the actions of the agent's message, so people choose no further. */
+export function closeChatActions(storage: Storage, request: ReturnType<typeof R.closeChatActions>): B.ChatMessage {
+  const now = storage.now();
+  return message(posts.closeChatActions(storage.db, chatMessageId(request.id), now), now);
 }
 
 /** Where the agent says it is writing: `channel_id` or `thread_id`, else the first channel. */

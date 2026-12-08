@@ -743,7 +743,7 @@ The MCP server has 44 tools:
   is refused with code `rejected`. The owner edits them in Settings > AI guidelines.
 - Review: `review_report`.
 - Chat (see [Chat](#chat)): `peek_pending`, `take_pending`, `peek_deleted_chat`,
-  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
+  `take_deleted_chat`, `ack_chat`, `reply_in_chat`, `close_chat_actions`, `mark_chat_handled`, `list_chat`, `search_chat`, `set_typing`, `list_channels`,
   `create_channel`, `list_threads`, `create_thread`, `update_thread`.
 - Sticky notes (see [Sticky notes](#sticky-notes)): `peek_sticky_notes`,
   `take_sticky_notes`, `list_sticky_notes`, `get_sticky_note`, `close_sticky_note`.
@@ -879,6 +879,16 @@ body and `choiceOf: { messageId, key }`, so `take_pending`, the receipts, and th
 note apply to it as to any message; the agent's message shows it in `chosen`
 (`{ key, at, choiceId }`). `GET /api/events` also announces it as `chat-action-chosen`.
 Toodo stores the choice only: what it means stays with the agent.
+
+With `changeable: true` on `reply_in_chat`, a person may change the choice: choosing a
+different action stores a new choice message, delivered and announced like the first, and
+choosing the current one again returns it unchanged. Every message lists its choices in
+`choices` (oldest first; `chosen` is the newest) and says whether it is `changeable`. Once
+the agent has acted on the answer it calls `close_chat_actions` with the message's `id`:
+`actionsClosed` becomes `{ at }` (closing again keeps the first time), the app refreshes
+on `chat-changed`, and any further choice on the message is refused with HTTP 409 and a
+`chat_actions_closed` storage failure. Without `changeable` a second choice is refused as
+before.
 
 **Attachments.** People attach files in the app and the agent with
 `POST /mcp/attachments?name=<file name>` (the file as the body, its `Content-Type`, and the

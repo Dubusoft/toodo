@@ -111,7 +111,7 @@ test("The tool list is the Rust server's, every tool of it served", async () => 
   const listed = (await rpc(served, "tools/list")).result.tools as Array<{ name: string; inputSchema: Json }>;
   expect(listed).toEqual(TOOL_LIST as never);
   expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(TOOLS).sort());
-  expect(listed).toHaveLength(58);
+  expect(listed).toHaveLength(59);
   const start = listed.find((tool) => tool.name === "start_task");
   expect(start?.inputSchema.properties.agent_command).toBeUndefined();
 });
@@ -378,6 +378,31 @@ test("The agent offers actions, receives the choice, and searches the chat", asy
   const hits = await value(served, "search_chat", { query: "release BUILD" });
   expect(hits).toHaveLength(1);
   expect([hits[0].message.id, hits[0].channelName]).toEqual([asked.id, "general"]);
+});
+
+test("The agent offers a changeable choice and closes its actions", async () => {
+  const storage = memoryStorage();
+  const { served, chat } = endpoint(storage);
+  const plain = await value(served, "reply_in_chat", { body: "Once?", actions: [{ key: "a", label: "A" }] });
+  expect([plain.changeable, plain.choices, plain.actionsClosed]).toEqual([false, [], null]);
+  const asked = await value(served, "reply_in_chat", {
+    body: "Which?",
+    actions: [{ key: "a", label: "A" }, { key: "b", label: "B" }],
+    changeable: true,
+  });
+  expect(asked.changeable).toBe(true);
+  const id = chatMessageId(asked.id);
+  chooseChatAction(storage.db, { message: id, key: "a", clientId: "k1" }, storage.now());
+  chooseChatAction(storage.db, { message: id, key: "b", clientId: "k2" }, storage.now());
+  const taken = await value(served, "take_pending");
+  expect(taken.map((m: { choiceOf: { key: string } }) => m.choiceOf.key)).toEqual(["a", "b"]);
+  const before = chat.length;
+  const closed = await value(served, "close_chat_actions", { id: asked.id });
+  expect(closed.actionsClosed).toEqual({ at: storage.now() });
+  expect(closed.choices.map((c: { key: string }) => c.key)).toEqual(["a", "b"]);
+  expect(chat.length).toBe(before + 1);
+  const missing = await call(served, "close_chat_actions", { id: 999 });
+  expect(missing.isError).toBe(true);
 });
 
 test("The agent peeks and takes the messages people deleted", async () => {

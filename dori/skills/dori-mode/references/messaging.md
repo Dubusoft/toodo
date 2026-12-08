@@ -56,7 +56,7 @@ Only two forms qualify. The whole message, after trimming whitespace, must be on
 
 ### Answer buttons
 
-A question with options (a lane's, or one the lead opened with `dori decision open`; never a `[요청]` request) is a card with one button per option (Decision cards in the Toodo chat, below). A press names the decision and the option, so a button answers exactly one question even in a shared thread. A press is routed like this, and the owner sees a status line or a refusal under the card:
+A question with options (a lane's, or one the lead opened with `dori decision open`; never a `[요청]` request) is a card with one button per option (Decision cards in the Toodo chat, below). A press names the decision and the option, so a button answers exactly one question even in a shared thread. The card is posted changeable (`reply_in_chat` with `changeable: true`): the owner may press another button, and the app shows each change (the previous choice, the new one, and when), until the lane acks the answer or the decision closes (or is cancelled). Then the supervisor locks the card (`close_chat_actions`, once, from the round that keeps the cards current; `TOODO_DECISION_LOCK_FAILED` and a retry next round when that fails): toodo-server refuses any further press, and the app shows the choice as already applied. A press is routed like this, and the owner sees a status line or a refusal under the card:
 
 - a press on a closed decision says it is closed; one after the lane acked the answer says the lane already has it and records nothing;
 - a press on the option already chosen changes nothing;

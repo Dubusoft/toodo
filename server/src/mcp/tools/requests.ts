@@ -300,8 +300,11 @@ export const replyInChat = struct("ReplyInChat", {
   channel_id: optional(i64),
   thread_id: optional(i64),
   actions: list(chatAction),
+  changeable: defaulted(bool, () => false),
   attachments: list(i64),
 });
+
+export const closeChatActions = struct("CloseChatActions", { id: required(i64) });
 
 export const attachToTask = struct("AttachToTask", {
   task_id: required(i64),

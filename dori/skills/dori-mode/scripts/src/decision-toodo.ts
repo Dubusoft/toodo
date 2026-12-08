@@ -52,9 +52,14 @@ export const toodoCardText = (d: OwnerDecision, home: string): string => {
   ].join("\n\n"), home);
 };
 
-/** Posts `d`'s card at `place`: its text and buttons. */
-export const postToodoCard = (chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string): Promise<ToodoChatMessage> =>
-  chat.reply(place, toodoCardText(d, home), [], [], toodoCardActions(d));
+/**
+ * Posts `d`'s card at `place`: its text and buttons. The buttons stay changeable, so the owner may pick another option
+ * until the supervisor locks the card (decision-toodo-cards.ts) once the lane acked the answer or the decision closed.
+ */
+export const postToodoCard = (chat: Pick<ToodoChat, "reply">, place: ToodoPlace, d: OwnerDecision, home: string): Promise<ToodoChatMessage> => {
+  const actions = toodoCardActions(d);
+  return chat.reply(place, toodoCardText(d, home), [], [], actions, actions.length > 0);
+};
 
 /** The `channel` a decision on the Toodo chat is recorded with (its thread is the place's chat ref). */
 export const TOODO_DECISION_CHANNEL = TOODO_DEFAULT_ROOM_REF;
