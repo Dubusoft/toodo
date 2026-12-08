@@ -231,6 +231,10 @@ export const runHost = async (): Promise<void> => {
           terminal: (request) => supervisor?.terminal(request) ?? Promise.reject(new Error("the supervisor has not started")),
           onOutput: (listener) => supervisor?.onTerminalOutput(listener) ?? (() => {}),
         },
+        serverUpdate: {
+          status: () => supervisor?.serverUpdateStatus() ?? Promise.reject(new Error("the supervisor has not started")),
+          start: () => supervisor?.serverUpdateStart() ?? Promise.reject(new Error("the supervisor has not started")),
+        },
       }),
       doriConfig: await loadDoriConfigStore(),
       doriSecrets: await loadDoriSecretStore(),

@@ -1,9 +1,12 @@
 import type {
   LaneTerminalOutput, LaneTerminalReply, LaneTerminalRequest, ManualLaneDiscard, ManualLaneDiscardReply, ManualLaneEnd, ManualLaneEndReply, ManualLaneStage, ManualLaneStageReply,
+  ServerUpdateStatus,
 } from "../../src/lib/api.ts";
 import type { MachineJob, MachineReply, MachineRequest } from "../../src/lib/machines.ts";
 import type { ScheduleReply, ScheduleRequest } from "../../src/lib/supervisor-schedules.ts";
-import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type WorkerToHost } from "./protocol.ts";
+import {
+  HEARTBEAT_INTERVAL_MS, type HostToWorker, type ManualLaneEnded, type ServerUpdateReply, type ServerUpdateRequest, type WorkerToHost,
+} from "./protocol.ts";
 
 export type WorkerHandle = {
   readonly post: (message: HostToWorker) => void;
@@ -56,6 +59,8 @@ export type SupervisorTunables = {
   readonly manualDiscardTimeoutMs: number;
   /** A terminal operation may ask the runner (15 s) and verify the hc terminal. */
   readonly terminalTimeoutMs: number;
+  /** Starting the server update waits for its launcher (up to 60 s registering the Windows task) and a release's version. */
+  readonly serverUpdateTimeoutMs: number;
 };
 
 export const DEFAULT_TUNABLES: SupervisorTunables = {
@@ -74,6 +79,7 @@ export const DEFAULT_TUNABLES: SupervisorTunables = {
   manualStartTimeoutMs: 150_000,
   manualDiscardTimeoutMs: 90_000,
   terminalTimeoutMs: 20_000,
+  serverUpdateTimeoutMs: 90_000,
 };
 
 export type SupervisorState = "idle" | "starting" | "running" | "backoff" | "open" | "stopping" | "stopped";
@@ -196,6 +202,22 @@ export class SupervisorHost {
     );
   }
 
+  /** The server's own update as the running Worker reads it from the supervisor's state; rejects when it cannot. */
+  serverUpdateStatus(): Promise<ServerUpdateStatus> {
+    return this.#serverUpdate({ op: "status" }, this.#tune.requestTimeoutMs).then((reply) => reply.update);
+  }
+
+  /** Has the running Worker start the server's update now; `started` is false when one already runs. */
+  serverUpdateStart(): Promise<{ readonly started: boolean; readonly update: ServerUpdateStatus }> {
+    return this.#serverUpdate({ op: "start" }, this.#tune.serverUpdateTimeoutMs).then((reply) => ({ started: reply.started === true, update: reply.update }));
+  }
+
+  async #serverUpdate(request: ServerUpdateRequest, timeoutMs: number): Promise<Extract<ServerUpdateReply, { ok: true }>> {
+    const reply = await this.#request<ServerUpdateReply>((id) => ({ type: "server-update", id, request }), timeoutMs);
+    if (!reply.ok) throw new Error(reply.error);
+    return reply;
+  }
+
   /** Follows the output and end of every attached web terminal lease, as the Worker sends them. */
   onTerminalOutput(listener: (output: LaneTerminalOutput) => void): () => void {
     this.#outputListeners.add(listener);
@@ -271,7 +293,7 @@ export class SupervisorHost {
     } else if (message.type === "stopped" && this.#stopping) {
       this.#stopping.finish(false);
     } else if (message.type === "schedules" || message.type === "machines" || message.type === "manual-start"
-      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal") {
+      || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal" || message.type === "server-update") {
       const request = this.#requests.get(message.id);
       if (request === undefined) return;
       this.#requests.delete(message.id);

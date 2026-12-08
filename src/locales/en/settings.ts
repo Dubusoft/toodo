@@ -29,14 +29,48 @@ export const settings = {
   theme: "Theme",
   themes: { light: "Light theme", dark: "Dark theme", system: "System theme" },
   version: "Version",
+  /** The two rows of Settings > General > Version: the app this is, and the server it uses. */
+  appVersion: "App version",
+  serverVersion: "Server version",
   connecting: "Loading…",
   newVersion: (version: string, channel: string) => `Toodo ${version} is available (${channel} channel)`,
   upToDate: "This is the latest version.",
-  /** How the server gets the newer version, by the app that says so: the web app, the desktop app, or the mobile app. {menu}: Check for updates, in the desktop app's tray menu. */
+  /** How a server that cannot update itself from the app is updated, by the app that says so: the web app, the desktop app, or the mobile app, which App version updates. */
   updateHow: {
     web: "Update the server on the computer it runs on. This page offers to reload once it is updated.",
-    tauri: "Update the server on the computer it runs on. To update this desktop app itself, choose {menu} from its menu bar or system tray icon.",
-    capacitor: "Update the server on the computer it runs on. It cannot be updated from this device.",
+    tauri: "Update the server on the computer it runs on. This desktop app updates separately, under App version.",
+    capacitor: "Update the server on the computer it runs on. This app updates from its store, under App version.",
+  },
+  /** App version: the web app's build (named by a hash of its files), or the desktop or mobile app's release. */
+  appUpdate: {
+    build: (id: string) => `Build ${id}`,
+    /** The app the dev server serves, which names no build to compare. */
+    devBuild: "Development build",
+    newBuild: "A new version of the app is available",
+    latestBuild: "This is the latest version of the app.",
+    notChecked: "Not checked yet.",
+    newVersion: (version: string) => `Version ${version} of the app is available`,
+    update: "Update app",
+    checkInStore: "Check for app updates in the store.",
+    /** Where the mobile app's updates come from: Google Play's testing track on Android, TestFlight on iOS. */
+    storeHow: {
+      android: "Open Google Play with the account you test Toodo with, then update Toodo under Manage apps & device if an update is listed.",
+      ios: "Open TestFlight with the account you test Toodo with, then install Toodo's newest build if it offers one.",
+    },
+  },
+  /** Server version: the update Dori's supervisor runs on the server's computer, its confirm step, and its card, with the Run, Back, state, exit code, and log texts of `machines`. */
+  serverUpdate: {
+    action: "Update server",
+    confirm: "Update the server to the newest release of its channel? It restarts on the way, so the app loses its connection for a moment, and Dori's runners are updated too. The log shows here while it runs.",
+    jobTitle: "Server update",
+    autoJobTitle: "Automatic server update",
+    reconnecting: "Reconnecting to the server…",
+    succeeded: "The server is updated.",
+    /** Exit code 2: the new version is installed, but work after the install failed. */
+    degraded: "The new version is installed, but some work after the install failed. The log says what.",
+    noToken: "No access token for the Toodo server.",
+    unreachable: "The server is not answering right now.",
+    requestFailed: (status: number, detail: string) => `The server update request failed: HTTP ${status}${detail}`,
   },
   showCommand: "Show command",
   copyCommand: "Copy",

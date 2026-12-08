@@ -1511,6 +1511,25 @@ export type UpdateCheck = {
 	error: string | null,
 };
 
+/**
+ * The server's own update as `GET /api/server-update` answers it: the supervisor's `dori update`, started from the app
+ * or by the supervisor itself.
+ */
+export type ServerUpdateStatus = {
+	/** False when this server cannot update itself from the app (no Dori supervisor, e.g. `toodo init --no-dori`). */
+	readonly supported: boolean;
+	readonly state: "idle" | "running" | "succeeded" | "failed";
+	readonly trigger: "manual" | "auto" | null;
+	/** Epoch ms. */
+	readonly startedAt: number | null;
+	/** Epoch ms. */
+	readonly endedAt: number | null;
+	/** 0 succeeded; non-zero failed (2 = installed but degraded post-install work). */
+	readonly exitCode: number | null;
+	/** The live log while running; the result lines once ended. */
+	readonly log: string;
+};
+
 export type Workspace = {
 	id: WorkspaceId,
 	name: string,

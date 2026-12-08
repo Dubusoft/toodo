@@ -1,12 +1,11 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { ProblemText } from "@/components/add-machine";
 import { Button } from "@/components/button";
 import { ConfigEntryRow } from "@/components/dori-config-panel";
+import { JobCard, JobConfirm } from "@/components/job-controls";
 import { MachineStateIcon } from "@/components/machine-state";
-import { toneBadges } from "@/components/task-common";
-import { escapeCloses } from "@/components/workspace-list";
 import { fill, useMessages } from "@/lib/i18n";
 import {
   HOST_MACHINE,
@@ -23,8 +22,6 @@ import type { Messages } from "@/locales/en";
 import { useMachineJobAction, useMachineJobs, useMachines, useRunnerConfig, useSaveRunnerConfig } from "@/web/machines";
 
 type Texts = Messages["settings"]["machines"];
-
-const JOB_VARIANTS = { running: toneBadges.info, succeeded: toneBadges.success, failed: toneBadges.danger, cancelled: toneBadges.neutral };
 
 /** Where git and gh are downloaded on an OS whose install command the hints do not name, and gh's Linux install steps. */
 const GIT_DOWNLOADS = "https://git-scm.com/downloads";
@@ -90,26 +87,16 @@ function InstallButton({ machine, tool, installed, busy, t }: { machine: string;
     return <Button size="sm" variant="secondary" label={label} isDisabled={busy} onClick={() => setConfirming(true)} />;
   }
   return (
-    <div
-      role="alertdialog"
-      aria-label={label}
-      className="flex basis-full flex-col gap-1 rounded-md border p-2"
-      onKeyDown={escapeCloses(() => setConfirming(false), action.isPending)}
+    <JobConfirm
+      label={label}
+      pending={action.isPending}
+      error={action.error}
+      onRun={() => action.mutate({ op: "install", machine, tool }, { onSuccess: () => setConfirming(false) })}
+      onBack={() => setConfirming(false)}
+      t={t}
     >
-      <p>{installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t))}</p>
-      <div className="flex gap-1">
-        <Button
-          changesData
-          size="sm"
-          variant="primary"
-          label={t.run}
-          isDisabled={action.isPending}
-          onClick={() => action.mutate({ op: "install", machine, tool }, { onSuccess: () => setConfirming(false) })}
-        />
-        <Button size="sm" variant="ghost" label={t.back} autoFocus onClick={() => setConfirming(false)} />
-      </div>
-      {action.error && <p role="alert" className="break-words text-destructive">{action.error.message}</p>}
-    </div>
+      {installed ? t.confirmUpdate(name, machineHere(machine, t)) : t.confirmInstall(name, machineHere(machine, t))}
+    </JobConfirm>
   );
 }
 
@@ -400,36 +387,33 @@ function SignInBox({ job, signIn, t }: { job: MachineJob; signIn: SignInPrompt; 
   );
 }
 
-function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
+function MachineJobCard({ job, t }: { job: MachineJob; t: Texts }) {
   const title =
     job.kind === "login" ? t.jobTitle.login(job.provider?.name ?? t.toolNames.omo)
     : job.kind === "runner" ? t.jobTitle.runner(job.machine)
     : t.jobTitle.install(job.tool ? t.toolNames[job.tool] : "");
   const cancel = useMachineJobAction();
-  const log = useRef<HTMLPreElement>(null);
-  // The newest output is at the bottom: follow it while the job runs.
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [job.log]);
   return (
-    <li aria-label={title} data-state={job.state} className="flex flex-col gap-2 rounded-lg border p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{title}</span>
-        {job.kind !== "runner" && <span className="text-muted-foreground">{t.jobOn(machineHere(job.machine, t))}</span>}
-        <Badge variant={JOB_VARIANTS[job.state]} label={t.jobStates[job.state]} />
-        {job.exitCode !== null && job.state === "failed" && <span className="text-muted-foreground">{t.exitCode(job.exitCode)}</span>}
-        {job.state === "running" && (
-          <Button
-            changesData
-            size="sm"
-            variant="ghost"
-            className="ml-auto"
-            label={t.stop}
-            isDisabled={cancel.isPending}
-            onClick={() => cancel.mutate({ op: "cancel", job: job.id })}
-          />
-        )}
-      </div>
+    <JobCard
+      title={title}
+      state={job.state}
+      exitCode={job.exitCode}
+      log={job.log}
+      t={t}
+      meta={job.kind !== "runner" && <span className="text-muted-foreground">{t.jobOn(machineHere(job.machine, t))}</span>}
+      action={job.state === "running" && (
+        <Button
+          changesData
+          size="sm"
+          variant="ghost"
+          className="ml-auto"
+          label={t.stop}
+          isDisabled={cancel.isPending}
+          onClick={() => cancel.mutate({ op: "cancel", job: job.id })}
+        />
+      )}
+      footer={cancel.error && <p role="alert" className="break-words text-destructive">{cancel.error.message}</p>}
+    >
       {job.state === "running" && job.signIn && <SignInBox job={job} signIn={job.signIn} t={t} />}
       {job.state === "succeeded" && job.kind === "login" && job.provider && <p role="status">{t.signedInNow(job.provider.name)}</p>}
       {job.state === "succeeded" && job.kind === "install" && job.tool && job.version && <p role="status">{t.nowVersion(t.toolNames[job.tool], job.version)}</p>}
@@ -439,17 +423,7 @@ function JobCard({ job, t }: { job: MachineJob; t: Texts }) {
           <ProblemText problem={{ code: job.problem }} t={t} />
         </div>
       )}
-      {job.log && (
-        <pre
-          ref={log}
-          aria-label={t.jobLog(title)}
-          className="max-h-64 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere"
-        >
-          {job.log}
-        </pre>
-      )}
-      {cancel.error && <p role="alert" className="break-words text-destructive">{cancel.error.message}</p>}
-    </li>
+    </JobCard>
   );
 }
 
@@ -486,7 +460,7 @@ export function MachinesPanel({ active = false }: { active?: boolean }) {
         <div className="flex flex-col gap-2">
           <h4 className="font-medium">{t.jobs}</h4>
           <ul aria-label={t.jobs} className="flex flex-col gap-3">
-            {jobs.map((job) => <JobCard key={job.id} job={job} t={t} />)}
+            {jobs.map((job) => <MachineJobCard key={job.id} job={job} t={t} />)}
           </ul>
         </div>
       )}

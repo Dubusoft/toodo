@@ -2,7 +2,10 @@
 // `stop` message instead of a signal, with a heartbeat the host's watchdog reads.
 import { homedir } from "node:os";
 
-import { HEARTBEAT_INTERVAL_MS, type HostToWorker, type LaneHostToWorker, type WorkerToHost } from "../../../../../host/src/protocol.ts";
+import {
+  HEARTBEAT_INTERVAL_MS, type HostToWorker, type LaneHostToWorker, type ServerUpdateRequest, type WorkerToHost,
+} from "../../../../../host/src/protocol.ts";
+import { type AutoUpdate, readServerUpdateStatus } from "./auto-update.ts";
 import { leadContext } from "./commands/context.ts";
 import { envFilePath, loadEnvFile } from "./credentials.ts";
 import { runSupervisor } from "./commands/supervise.ts";
@@ -56,6 +59,17 @@ const handleLaneRequest = async (message: LaneHostToWorker): Promise<void> => {
       catch { post({ type, id, reply: { ok: false, code: "unavailable", detail: "The terminal is unavailable" } }); }
   }
 };
+// The app's server update: its status is read from the state dir, a start goes to the sweeps' AutoUpdate once it exists.
+const autoUpdateReady = Promise.withResolvers<AutoUpdate>();
+const handleServerUpdate = async (id: number, request: ServerUpdateRequest): Promise<void> => {
+  try {
+    const { stateDir } = await configured;
+    const started = request.op === "start" ? (await (await autoUpdateReady.promise).startManual()) === "started" : undefined;
+    post({ type: "server-update", id, reply: { ok: true, update: readServerUpdateStatus(stateDir), ...(started === undefined ? {} : { started }) } });
+  } catch (e) {
+    post({ type: "server-update", id, reply: { ok: false, error: e instanceof Error ? e.message : String(e) } });
+  }
+};
 self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToWorker>) => {
   const message = event.data;
   if (message.type === "stop") {
@@ -65,6 +79,7 @@ self.addEventListener("message", (event: MessageEvent<HostToWorker | LaneHostToW
   // The Toodo web app's scheduled-jobs panel, relayed by the host: applied to sources.json, which the next pass reads.
   else if (message.type === "schedules") void configured.then((config) => { post({ type: "schedules", id: message.id, reply: handleScheduleRequest(config.stateDir, config.displayTimeZone, message.request, Date.now()) }); });
   else if (message.type === "manual-start" || message.type === "manual-discard" || message.type === "manual-end" || message.type === "lane-terminal") void handleLaneRequest(message);
+  else if (message.type === "server-update") void handleServerUpdate(message.id, message.request);
   else void machinesReady.promise.then((admin) => admin.handle(message.request)).then((reply) => { post({ type: "machines", id: message.id, reply }); });
 });
 
@@ -105,7 +120,7 @@ machinesReady.resolve(new MachineAdmin({
   publish: (job) => { post({ type: "machine-job", job }); },
 }));
 post({ type: "ready" });
-try { await runSupervisor(deps, controller.signal); }
+try { await runSupervisor(deps, controller.signal, { onAutoUpdate: autoUpdateReady.resolve }); }
 finally { terminals.closeAll(); }
 clearInterval(heartbeat);
 console.log("SUPERVISOR_STOPPED");

@@ -1,6 +1,6 @@
 /** The Tauri 2 desktop shell, reached through the `__TAURI_INTERNALS__` it injects. */
 import type { RemoteAccessView } from "@/lib/remote-access";
-import { deferUnsubscribe, PlatformError, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
+import { deferUnsubscribe, PlatformError, type AppUpdateStatus, type DesktopServerStatus, type Platform, type Unsubscribe } from "@/platform/types";
 import { onNetworkEvents } from "@/platform/web";
 import { closeReadChatNotifications } from "@/web/chat-notifications";
 
@@ -28,6 +28,10 @@ export const TAURI_SHELL_COMMANDS = [
   "server_enable_linger",
   /** `{ texts }` -> `()`: the tray menu, update notification, update-check result notifications, install confirmation, and first-close notice texts in the UI language (`open`, `checkForUpdates`, `quit`, `installUpdate`, `downloadUpdate`, `updateAvailable`, `upToDate`, `updateCheckFailed`, `installUpdatePrompt`, `installAndRestart`, `later`, `updateFailed`, `stillRunning`; `{version}` is replaced by the shell). */
   "shell_set_texts",
+  /** `()` -> `{ version, latest: Option<String>, error: Option<String> }`: the running app version and the newest release, checked without installing. */
+  "desktop_app_status",
+  /** `()` -> `()`: the tray's update check from the window; asks before installing and restarting. */
+  "desktop_app_update",
 ] as const;
 
 /** The plugin command `openUrl` uses: the shell must enable `tauri-plugin-opener`. */
@@ -120,6 +124,10 @@ export function createTauriPlatform(internals: TauriInternals): Platform {
       update: () => invoke("server_update"),
       uninstall: () => invoke("server_uninstall"),
       enableLinger: () => invoke("server_enable_linger"),
+    },
+    appUpdate: {
+      status: () => invoke<AppUpdateStatus>("desktop_app_status"),
+      update: () => invoke("desktop_app_update"),
     },
   };
 }

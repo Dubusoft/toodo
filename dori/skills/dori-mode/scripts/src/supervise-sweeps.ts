@@ -52,6 +52,7 @@ export const supervisorSweeps = (
   runnerGuard: () => RunnerGuardBoard | undefined = () => undefined,
   openPulls: () => readonly OpenPull[] = () => [],
   ownerAlert: (text: string) => void = () => undefined,
+  onAutoUpdate: (autoUpdate: AutoUpdate) => void = () => undefined,
 ): readonly Sweep[] => {
   const guard: GuardState = { alerting: false };
   const critical = new Map<string, boolean>();
@@ -79,6 +80,8 @@ export const supervisorSweeps = (
     ...(release ? { release: releaseUpdates(deps.run, release.bundle) } : {}),
     alert: (line) => { ownerAlert(`Toodo 자동 업데이트가 끝까지 되지 않았습니다. ${line}`); },
   });
+  // The app's server update starts this same run (AutoUpdate.startManual), one at a time with the sweep's.
+  onAutoUpdate(autoUpdate);
   return [
     ["snapshot", async (emit) => {
       view = passthroughView(deps.ops);

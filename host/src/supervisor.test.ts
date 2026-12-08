@@ -124,6 +124,35 @@ describe("SupervisorHost", () => {
     await expect(pending).rejects.toThrow("the supervisor stopped before it answered");
   });
 
+  test("relays the server update's status and start, and rejects what the Worker could not do or answer in time", async () => {
+    const { host, timers, latest } = setup({ requestTimeoutMs: 10_000, serverUpdateTimeoutMs: 90_000 });
+    host.start();
+    await expect(host.serverUpdateStatus()).rejects.toThrow("the supervisor is starting");
+    latest().events.message({ type: "ready" });
+    const update = { supported: true, state: "running", trigger: "manual", startedAt: 1, endedAt: null, exitCode: null, log: "" } as const;
+    const status = host.serverUpdateStatus();
+    const start = host.serverUpdateStart();
+    const again = host.serverUpdateStart();
+    expect(latest().posted).toEqual([
+      { type: "server-update", id: 1, request: { op: "status" } },
+      { type: "server-update", id: 2, request: { op: "start" } },
+      { type: "server-update", id: 3, request: { op: "start" } },
+    ]);
+    latest().events.message({ type: "server-update", id: 3, reply: { ok: true, update, started: false } });
+    latest().events.message({ type: "server-update", id: 2, reply: { ok: true, update, started: true } });
+    latest().events.message({ type: "server-update", id: 1, reply: { ok: false, error: "state dir unreadable" } });
+    expect(await start).toEqual({ started: true, update });
+    expect(await again).toEqual({ started: false, update });
+    await expect(status).rejects.toThrow("state dir unreadable");
+    // A status read waits the short deadline, a start the long one.
+    const silentStatus = host.serverUpdateStatus();
+    const silentStart = host.serverUpdateStart();
+    timers.advance(10_000);
+    await expect(silentStatus).rejects.toThrow("within 10000 ms");
+    timers.advance(80_000);
+    await expect(silentStart).rejects.toThrow("within 90000 ms");
+  });
+
   test("answers manual-lane and terminal requests by id, each with its own deadline", async () => {
     const { host, timers, latest } = setup({ terminalTimeoutMs: 5_000 });
     host.start();
