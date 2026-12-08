@@ -61,6 +61,16 @@ export const LANE_PERMISSION_FLAGS: readonly string[] = ["--permission-preset", 
 export const LANE_NO_ASK_FLAG = "--no-ask-user=true";
 
 /**
+ * Keeps omo off the alternate screen in a lane. omo's `tuiMode: "fullscreen"` setting would put it there (`\e[?1049h`) with
+ * its history in its own scroll view; Toodo's web terminal paints a lane's scrollback only for the main screen, and a
+ * watcher cannot scroll back on the alternate one. `--tui-mode` overrides the setting at startup.
+ */
+export const LANE_TUI_MODE_FLAGS: readonly string[] = ["--tui-mode", "regular"];
+
+/** Whether `template` already names omo's `--tui-mode`, which its owner then keeps. */
+const namesTuiMode = (template: readonly string[]): boolean => template.some((part) => /^--tui-mode(?:=|$)/.test(part));
+
+/**
  * The omo `--permission` value for a lane whose machine opted in to run unsandboxed, where
  * full-access alone would leave nothing in place: every path outside the lane's cwd is refused without a prompt, except
  * each `allowed` directory and everything under it. A directory whose path holds `,` or `=` cannot be written as an omo
@@ -73,9 +83,10 @@ export const outsideDenyRules = (allowed: readonly string[], join: (dir: string,
 ].join(",");
 
 /**
- * `template` with LANE_PERMISSION_FLAGS (and `--permission <outsideRules>` when given) and LANE_NO_ASK_FLAG before its
- * `{prompt}` slot. The permission flags are left out when it already names a preset, the no-ask flag when it already
- * has it; a template without a slot is unchanged.
+ * `template` with LANE_PERMISSION_FLAGS (and `--permission <outsideRules>` when given), LANE_NO_ASK_FLAG and
+ * LANE_TUI_MODE_FLAGS before its `{prompt}` slot. The permission flags are left out when it already names a preset, the
+ * no-ask flag when it already has it, the tui-mode flags when it already names `--tui-mode`; a template without a slot
+ * is unchanged.
  */
 export const lanePermissionArgv = (template: readonly string[], outsideRules?: string): readonly string[] => {
   const at = template.findIndex((part) => part.includes("{prompt}"));
@@ -84,6 +95,7 @@ export const lanePermissionArgv = (template: readonly string[], outsideRules?: s
   const flags = [
     ...(preset ? [] : [...LANE_PERMISSION_FLAGS, ...(outsideRules ? ["--permission", outsideRules] : [])]),
     ...(template.some((part) => /^--no-ask-user(?:=|$)/.test(part)) ? [] : [LANE_NO_ASK_FLAG]),
+    ...(namesTuiMode(template) ? [] : LANE_TUI_MODE_FLAGS),
   ];
   return [...template.slice(0, at), ...flags, ...template.slice(at)];
 };
@@ -114,8 +126,9 @@ const UNATTENDED_PART = /^--(?:permission-preset|permission|no-ask-user|session|
 
 /**
  * The agent argv of a web-manual lane (`lane.start` `webManual`): `profile`'s template with its one standalone `{prompt}`
- * part left out entirely (not filled with ""), `{model}` and `{brief}` filled in, and none of the lane permission or
- * no-ask flags `lanePermissionArgv` adds, so the agent opens idle and waits for the owner at its keyboard. Throws
+ * part replaced by LANE_TUI_MODE_FLAGS (unless the template names `--tui-mode`) and otherwise left out (not filled with
+ * ""), `{model}` and `{brief}` filled in, and none of the lane permission or no-ask flags `lanePermissionArgv` adds, so the
+ * agent opens idle and waits for the owner at its keyboard. Throws
  * `RUNNER_LANE_MANUAL_TEMPLATE` for a template that cannot keep that contract: no standalone `{prompt}` part, `{prompt}`
  * inside another part or more than once, or a preset, no-ask or session flag of its own.
  */
@@ -128,5 +141,6 @@ export const manualAgentArgv = (policy: RunnerPolicy, profile: string, values: {
   }
   const unattended = configured.find((part) => UNATTENDED_PART.test(part));
   if (unattended) throw new Error(`RUNNER_LANE_MANUAL_TEMPLATE ${profile}: ${unattended} does not fit a lane its owner drives`);
-  return configured.filter((part) => part !== "{prompt}").map((part) => part.replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
+  const tuiMode = namesTuiMode(configured) ? [] : LANE_TUI_MODE_FLAGS;
+  return configured.flatMap((part) => (part === "{prompt}" ? tuiMode : [part])).map((part) => part.replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
 };
