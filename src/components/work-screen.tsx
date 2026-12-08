@@ -145,14 +145,14 @@ export function WorkScreen({
             <Tab value="task" label={m.details.lane.taskTab} panelId={taskPanel} />
           </TabList>
         )}
-        {/* A column, so the lane in it reaches the foot and its terminal grows into the room left. With nothing beside
+        {/* A column that does not scroll: the lane fills it and its terminal takes the room left. With nothing beside
             it, the floating chat buttons are, so it ends above them. */}
         <div
           id={terminalPanel}
           role={narrow ? "tabpanel" : undefined}
           aria-label={narrow ? m.details.lane.terminal : undefined}
           hidden={!terminalShown}
-          className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4", !detailsShown && "pb-18")}
+          className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4", !detailsShown && "pb-18")}
         >
           {terminalShown && <LaneView key={selected.key} laneKey={selected.key} snapshot={snapshot} error={error} />}
         </div>
