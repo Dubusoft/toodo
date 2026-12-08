@@ -35,6 +35,7 @@ export const settings = {
   connecting: "Loading…",
   newVersion: (version: string, channel: string) => `Toodo ${version} is available (${channel} channel)`,
   upToDate: "This is the latest version.",
+  checkingUpdate: "Checking for a newer version…",
   /** How a server that cannot update itself from the app is updated, by the app that says so: the web app, the desktop app, or the mobile app, which App version updates. */
   updateHow: {
     web: "Update the server on the computer it runs on. This page offers to reload once it is updated.",
@@ -61,6 +62,7 @@ export const settings = {
   /** Server version: the update Dori's supervisor runs on the server's computer, its confirm step, and its card, with the Run, Back, state, exit code, and log texts of `machines`. */
   serverUpdate: {
     action: "Update server",
+    actionTo: (version: string) => `Update server to ${version}`,
     confirm: "Update the server to the newest release of its channel? It restarts on the way, so the app loses its connection for a moment, and Dori's runners are updated too. The log shows here while it runs.",
     jobTitle: "Server update",
     autoJobTitle: "Automatic server update",

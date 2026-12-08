@@ -32,6 +32,7 @@ export const settings: Partial<Messages["settings"]> = {
   connecting: "불러오는 중…",
   newVersion: (version: string, channel: string) => `Toodo ${version} 업데이트가 나왔습니다 (${channel}\u00a0채널)`,
   upToDate: "최신 버전입니다.",
+  checkingUpdate: "새 버전을 확인하는 중…",
   updateHow: {
     web: "Toodo 서버가 실행 중인 컴퓨터에서 서버를 업데이트하세요. 업데이트가 끝나면 이\u00a0페이지에서 새로고침을 안내합니다.",
     tauri: "Toodo 서버가 실행 중인 컴퓨터에서 서버를 업데이트하세요. 이\u00a0데스크톱 앱은 앱\u00a0버전에서 따로 업데이트합니다.",
@@ -53,6 +54,7 @@ export const settings: Partial<Messages["settings"]> = {
   },
   serverUpdate: {
     action: "서버 업데이트",
+    actionTo: (version: string) => `서버 업데이트 (${version})`,
     confirm: "서버를 채널의 최신 릴리스로 업데이트할까요? 도중에 서버가 다시 시작되어 앱 연결이 잠시 끊기고, Dori의 러너도 함께 업데이트됩니다. 실행하는 동안 로그가 여기에 표시됩니다.",
     jobTitle: "서버 업데이트 작업",
     autoJobTitle: "자동 서버 업데이트",
