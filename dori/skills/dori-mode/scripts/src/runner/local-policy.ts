@@ -72,7 +72,10 @@ export const LAYERED_KEYS: readonly string[] = ["grants"];
 /**
  * The local runner's policy when `<runnerDir>/runner-config.json` exists: a file that sets only PLACEMENT_ONLY_KEYS
  * (and LAYERED_KEYS) layers them onto `localPolicy(cfg)` (the lead host declares its repos in the same format as a worker), and a file
- * with any other key is the whole policy, unchanged. A layered `reposRoot` and the effective worktree root join
+ * with any other key is the whole policy, with the host's placement filled in: when the file sets no `reposRoot` it
+ * keeps `localPolicy`'s `sandboxReposRoot`, and when it sets neither `worktreeRoot` nor `reposRoot` it keeps the config's
+ * worktree root (also added to allowedRoots), so lane clones are swept and lanes can write the repos' `.git`. Every other
+ * key of a whole policy stays as the file has it. A layered `reposRoot` and the effective worktree root join
  * allowedRoots, so the repos discovered there pass the root check. The file's effective worktree root (its
  * `worktreeRoot`, else `<reposRoot>/worktrees`) replaces the config's; without either the config's stays. Retired keys
  * are ignored (with a `warn` line) for that choice too.
@@ -83,9 +86,16 @@ export const localRunnerPolicy = (
   const raw: unknown = JSON.parse(readFileSync(join(runnerDir, POLICY_FILE), "utf8"));
   const parsed = parsePolicy(raw, env.home ?? homedir(), tmpdir(), { runnerDir, ...(env.warn ? { warn: env.warn } : {}), ...runtimeDirOption() });
   const keys = typeof raw === "object" && raw !== null ? Object.keys(raw).filter((key) => !Object.hasOwn(RETIRED_POLICY_KEYS, key)) : [];
-  if (!keys.every((key) => PLACEMENT_ONLY_KEYS.includes(key) || LAYERED_KEYS.includes(key))) return parsed;
   const local = localPolicy(cfg, env);
   const worktreeRoot = effectiveWorktreeRoot(parsed);
+  if (!keys.every((key) => PLACEMENT_ONLY_KEYS.includes(key) || LAYERED_KEYS.includes(key))) {
+    const inherited = worktreeRoot === undefined ? local.worktreeRoot : undefined;
+    return {
+      ...parsed,
+      ...(inherited !== undefined ? { worktreeRoot: inherited, allowedRoots: [...new Set([...parsed.allowedRoots, inherited])] } : {}),
+      ...(parsed.reposRoot === undefined && local.sandboxReposRoot !== undefined ? { sandboxReposRoot: local.sandboxReposRoot } : {}),
+    };
+  }
   return {
     ...local,
     allowedRoots: [...new Set([...local.allowedRoots, ...[parsed.reposRoot, worktreeRoot].filter((r): r is string => r !== undefined)])],
