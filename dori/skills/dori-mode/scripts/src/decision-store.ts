@@ -87,8 +87,11 @@ export type OwnerDecision = DecisionChoices & {
   readonly toodo?: ToodoCard;
 };
 
-/** A decision card and the last waiting mark recorded for its chat place. */
-export type ToodoCard = { readonly place: string; readonly message: number; readonly awaiting?: boolean };
+/**
+ * A decision card and the last waiting mark recorded for its chat place; `actionsClosed` once its buttons were locked
+ * (decision-toodo-cards.ts).
+ */
+export type ToodoCard = { readonly place: string; readonly message: number; readonly awaiting?: boolean; readonly actionsClosed?: boolean };
 
 /** Whether owner messages in this chat place may answer the decision. */
 export const answersIn = (d: Pick<OwnerDecision, "thread" | "toodo">, channel: string): boolean =>

@@ -128,6 +128,8 @@ export interface AgentPost {
   handles: readonly ChatMessageId[];
   /** The choices it offers; keys are unique within the message. */
   actions: readonly ChatAction[];
+  /** Whether a person may change the choice until the agent closes the actions. */
+  changeable: boolean;
   /** The agent's free uploads. */
   attachments: readonly ChatAttachmentId[];
 }
@@ -150,6 +152,9 @@ export function postAgentMessage(db: Database, post: AgentPost, at: number): Cha
       place = { kind: "channel", id: FIRST_CHANNEL };
     }
     const id = insert(db, openPlace(db, place), "agent", post.body, at);
+    if (post.changeable) {
+      db.run("UPDATE chat_messages SET changeable = 1 WHERE id = ?1", [id]);
+    }
     post.actions.forEach((action, position) => {
       db.run(
         `INSERT INTO chat_actions (message_id, position, key, label, style)
@@ -185,20 +190,28 @@ export interface ChosenAction {
  * Records that a person chose the action `click.key` on the agent's message
  * `click.message`, as a person's message in the same place whose body is the action's
  * label, so the agent receives it like any other message. A message takes one choice, and
- * only while its place takes messages. `click.clientId` names the click, so sending it
- * again returns the stored choice.
+ * only while its place takes messages. A changeable message takes a different choice as a
+ * new one, recorded beside the earlier ones, until the agent closes its actions; choosing
+ * its current choice again returns that choice. `click.clientId` names the click, so
+ * sending it again returns the stored choice.
  */
 export function chooseChatAction(db: Database, click: ChatClick, at: number): ChosenAction {
   return db.transaction(() => {
     let choiceId = messageWithClientId(db, click.clientId);
     if (choiceId === null) {
       const offered = agentMessage(db, click.message);
-      if (offered.chosen !== null) {
+      if (offered.chosen !== null && !offered.changeable) {
         throw new StorageError({ kind: "chat_action_chosen", message: click.message, key: offered.chosen.key });
+      }
+      if (offered.actionsClosed !== null) {
+        throw new StorageError({ kind: "chat_actions_closed", message: click.message, at: offered.actionsClosed.at });
       }
       const action = offered.actions.find((candidate) => candidate.key === click.key);
       if (action === undefined) {
         throw new StorageError({ kind: "chat_action_not_found", message: click.message, key: click.key });
+      }
+      if (offered.chosen !== null && offered.chosen.key === click.key) {
+        return { choice: storedMessage(db, offered.chosen.choiceId), offered };
       }
       choiceId = insert(db, openPlace(db, messagePlace(offered)), "user", action.label, at);
       setClientId(db, choiceId, click.clientId);
@@ -216,6 +229,18 @@ export function chooseChatAction(db: Database, click: ChatClick, at: number): Ch
       });
     }
     return { choice, offered: storedMessage(db, choice.choiceOf.messageId) };
+  })();
+}
+
+/**
+ * Closes the actions of the agent's message `id`, so it takes no further choice; closing
+ * them again keeps the first time.
+ */
+export function closeChatActions(db: Database, id: ChatMessageId, at: number): ChatMessage {
+  return db.transaction(() => {
+    agentMessage(db, id);
+    db.run("UPDATE chat_messages SET actions_closed_at = coalesce(actions_closed_at, ?2) WHERE id = ?1", [id, at]);
+    return storedMessage(db, id);
   })();
 }
 

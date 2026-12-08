@@ -564,6 +564,9 @@ function demoCommands(data: DemoData, now: () => Timestamp): Map<string, (args: 
         overdue: false,
         actions: [],
         chosen: null,
+        choices: [],
+        changeable: false,
+        actionsClosed: null,
         choiceOf: null,
         attachments: [],
       };

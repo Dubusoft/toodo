@@ -481,6 +481,72 @@ describe("Chat", () => {
     expect(clientId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  it("lets a changeable message's choice be changed until the agent closes it, listing each change", async () => {
+    const actions = [
+      { key: "approve", label: "Approve" },
+      { key: "reject", label: "Reject" },
+      { key: "later", label: "Later" },
+    ];
+    const choices = [
+      { key: "approve", at: 1700000010, choiceId: 2 },
+      { key: "reject", at: 1700000020, choiceId: 3 },
+      { key: "later", at: 1700000030, choiceId: 4 },
+    ];
+    serve([message(1, "agent", "Deploy?", { actions, changeable: true, choices, chosen: choices[2] })]);
+    mocked.chooseChatAction.mockClear();
+    mocked.chooseChatAction.mockResolvedValue({
+      status: "ok",
+      data: message(5, "user", "Approve", { choiceOf: { messageId: 1, key: "approve" } }),
+    });
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const group = await screen.findByRole("group", { name: "Choices" });
+    expect(within(group).getByRole("button", { name: "Later" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(group).getByRole("button", { name: "Approve" })).not.toHaveAttribute("aria-disabled", "true");
+    expect(within(group).getByRole("button", { name: "Reject" })).not.toHaveAttribute("aria-disabled", "true");
+    const changes = within(screen.getByRole("list", { name: "Change history" })).getAllByRole("listitem");
+    expect(changes.map((change) => change.textContent)).toEqual([
+      expect.stringContaining("Approve → Reject"),
+      expect.stringContaining("Reject → Later"),
+    ]);
+    // Each change shows when it was made, the time of the choice it made.
+    expect(changes.map((change) => change.querySelector("time")?.getAttribute("datetime"))).toEqual([
+      new Date(1700000020 * 1000).toISOString(),
+      new Date(1700000030 * 1000).toISOString(),
+    ]);
+    expect(screen.queryByText("Already applied")).not.toBeInTheDocument();
+
+    fireEvent.click(within(group).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(mocked.chooseChatAction).toHaveBeenCalledOnce());
+    expect(mocked.chooseChatAction.mock.calls[0].slice(0, 2)).toEqual([1, "approve"]);
+  });
+
+  it("locks a changeable message's choices once the agent closes them, showing the choice as already applied", async () => {
+    const actions = [
+      { key: "approve", label: "Approve" },
+      { key: "reject", label: "Reject" },
+    ];
+    const choices = [{ key: "approve", at: 1700000010, choiceId: 2 }];
+    serve([
+      message(1, "agent", "Deploy?", { actions, changeable: true, choices, chosen: choices[0], actionsClosed: { at: 1700000040 } }),
+    ]);
+    mocked.chooseChatAction.mockClear();
+    renderChat();
+    fireEvent.click(await screen.findByRole("button", { name: "Open chat" }));
+
+    const group = await screen.findByRole("group", { name: "Choices" });
+    expect(within(group).getByRole("button", { name: "Approve" })).toHaveAttribute("aria-pressed", "true");
+    const reject = within(group).getByRole("button", { name: "Reject" });
+    expect(reject).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText("Already applied")).toBeInTheDocument();
+    // A single choice has no change to list.
+    expect(screen.queryByRole("list", { name: "Change history" })).not.toBeInTheDocument();
+
+    fireEvent.click(reject);
+    expect(mocked.chooseChatAction).not.toHaveBeenCalled();
+  });
+
   it("shows a message's images in a bubble of their own and pages through them in a viewer", async () => {
     // jsdom has no object URLs.
     URL.createObjectURL = () => `blob:${crypto.randomUUID()}`;

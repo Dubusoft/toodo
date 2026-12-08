@@ -526,8 +526,17 @@ export type ChatMessage = {
 	overdue: boolean,
 	/**  The choices the agent offers on its message, shown as buttons. */
 	actions: ChatAction[],
-	/**  The action a person chose on the agent's message; the message takes no other. */
+	/**
+	 *  The action a person chose on the agent's message: the newest of `choices`. A message
+	 *  takes no other unless it is `changeable` and its actions are not closed.
+	 */
 	chosen: ChatChoice | null,
+	/**  Every choice made on the agent's message, oldest first. */
+	choices: ChatChoice[],
+	/**  Whether a person may change the choice until the agent closes the actions. */
+	changeable: boolean,
+	/**  When the agent closed the actions: the message takes no choice since. */
+	actionsClosed: { at: Timestamp } | null,
 	/**  On a person's message that records a choice: the agent's message and the action. */
 	choiceOf: ChatChoiceOf | null,
 	attachments: ChatAttachment[],

@@ -147,6 +147,7 @@ function storageCode(failure: StorageFailure): CommandErrorCode {
     case "chat_thread_not_open":
     case "chat_thread_task_taken":
     case "chat_action_chosen":
+    case "chat_actions_closed":
     case "chat_attachment_not_free":
     case "sticky_note_not_open":
       return "rejected";
