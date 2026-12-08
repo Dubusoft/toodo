@@ -4,18 +4,22 @@ import { openLaneWatch } from "@/web/lane-terminal";
 
 /** The smallest font a lane's screen shrinks to, to fit the room's width; a screen wider than that scrolls sideways. */
 const MIN_FONT_SIZE = 7;
+/** How many times the element's own font a lane's screen grows to, to fill a room wider than it; past that it stays narrower. */
+const MAX_FONT_SCALE = 2;
+/** The steps the screen's font is sized in, so the same room and screen always settle at the same font. */
 const FONT_STEP = 0.25;
 
 /**
  * A working lane's terminal, live and watch-only. Mounting it opens a watch of the terminal for the room it is given,
  * streams the terminal's output into xterm.js and credits what xterm rendered; unmounting it closes the watch. It never
  * types into the terminal or resizes it: it takes the size the lane's terminal reports (until then, the room's), drawn
- * in a font scaled down to fit the room's width. The room scrolls through history with the screen pinned at its top,
- * then reveals any overflow of the newest screen; a wide screen can still scroll sideways. While the agent draws on the
- * alternate screen, which keeps no history here, the wheel and a finger scroll the agent's own history through the
- * watch once the room can scroll no further their way, so a screen taller than the room is still revealed first (a
- * server that does not know scrolls leaves them to the room). `onReady` tells that the
- * terminal is attached; `onEnd` that the watch ended without an unmount, after which nothing more is sent.
+ * in the largest font at which it fits the room's width, so it fills the room without overflowing it. The room scrolls
+ * through history with the screen pinned at its top, then reveals any overflow of the newest screen; a wide screen can
+ * still scroll sideways. While the agent draws on the alternate screen, which keeps no history here, the wheel and a
+ * finger scroll the agent's own history through the watch once the room can scroll no further their way, so a screen
+ * taller than the room is still revealed first (a server that does not know scrolls leaves them to the room).
+ * `onReady` tells that the terminal is attached; `onEnd` that the watch ended without an unmount, after which nothing
+ * more is sent.
  */
 export function LaneWatch({
   laneKey,
@@ -43,20 +47,30 @@ export function LaneWatch({
     view.scrollHistory({ room: box, spacer: history });
     const { terminal } = view;
     let sized = false;
+    const maxFontSize = MAX_FONT_SCALE * view.baseFontSize;
     let fontSize = view.baseFontSize;
     const setFontSize = (size: number) => {
-      fontSize = size;
-      terminal.options.fontSize = size;
+      fontSize = Math.min(maxFontSize, Math.max(MIN_FONT_SIZE, Math.floor(size / FONT_STEP) * FONT_STEP));
+      terminal.options.fontSize = fontSize;
     };
+    /** The room's and the screen's widths the font was last fitted to: the same pair again needs no new fit. */
+    let fitted = { room: 0, screen: 0 };
+    /**
+     * Sets the largest font, in steps, at which the screen is no wider than the room. xterm.js lays the screen out
+     * again as soon as its size or font is set, so each step reads the width it gives. A cell is a whole number of
+     * device pixels, which grows by jumps with the font, so a screen that fits can still leave the room a little wider.
+     */
     const fitFont = () => {
       const screen = element.querySelector(".xterm-screen");
-      const width = screen?.getBoundingClientRect().width ?? 0;
-      if (screen === null || width === 0 || box.clientWidth === 0) return;
-      setFontSize(Math.min(view.baseFontSize, Math.max(MIN_FONT_SIZE, (fontSize * box.clientWidth) / width)));
-      // Glyphs do not widen quite in proportion to the font: shrink on while the screen is still wider than the room.
-      while (fontSize > MIN_FONT_SIZE && screen.getBoundingClientRect().width > box.clientWidth) {
-        setFontSize(Math.max(MIN_FONT_SIZE, fontSize - FONT_STEP));
-      }
+      const room = box.clientWidth;
+      const width = () => screen?.getBoundingClientRect().width ?? 0;
+      if (screen === null || width() === 0 || room === 0) return;
+      if (room === fitted.room && width() === fitted.screen) return;
+      // The width of a column at this font gives the first guess; the screen's own widths settle it.
+      setFontSize((fontSize * room) / width());
+      while (fontSize < maxFontSize && width() <= room) setFontSize(fontSize + FONT_STEP);
+      while (fontSize > MIN_FONT_SIZE && width() > room) setFontSize(fontSize - FONT_STEP);
+      fitted = { room, screen: width() };
     };
     view.fitToRoom();
     view.observeRoom(box, () => (sized ? fitFont() : view.fitToRoom()));
