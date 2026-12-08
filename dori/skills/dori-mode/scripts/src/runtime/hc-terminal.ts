@@ -1,4 +1,4 @@
-// One framed hc connection per lease (or per lane scroller): the verified target, attach channel and
+// One framed hc connection per lease (or per lane watch control): the verified target, attach channel and
 // pending paint all die together. Nothing from the browser is an hc RPC, and a scroll from the browser
 // reaches hc only as fixed mouse wheel reports, never as bytes the browser chose.
 import type { ReadableStreamDefaultReader } from "node:stream/web";
@@ -45,11 +45,20 @@ export type HcObserver = HcViewer & {
   onResize(fn: (size: Size) => void): void;
 };
 
-// An input-only attachment of a label-verified terminal: it can turn the mouse wheel and nothing else. It never
-// resizes the pane, and the pane's output it receives is discarded and credited back so hc never waits on it.
-export type HcWheelAttachment = HcWheel & {
+// A writer attachment of a label-verified terminal that can resize the pane and turn the mouse wheel, and write nothing
+// else. The pane's output it receives is discarded and credited back so hc never waits on it.
+export type HcWatchControl = HcWheel & {
+  resize(cols: number, rows: number): void;
   detach(): void;
   onClose(fn: () => void): void;
+};
+
+const sizeBytes = (cols: number, rows: number): Uint8Array => {
+  const bytes = new Uint8Array(4);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, cols, true);
+  view.setUint16(2, rows, true);
+  return bytes;
 };
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
@@ -294,19 +303,13 @@ export class HcTerminalConnection {
       ...viewer,
       write: (bytes) => send(Kind.DATA, Uint8Array.from(bytes)),
       wheel: (direction, count) => send(Kind.DATA, wheelBytes(direction, count)),
-      resize: (cols, rows) => {
-        const bytes = new Uint8Array(4);
-        const view = new DataView(bytes.buffer);
-        view.setUint16(0, cols, true);
-        view.setUint16(2, rows, true);
-        send(Kind.RESIZE, bytes);
-      },
+      resize: (cols, rows) => send(Kind.RESIZE, sizeBytes(cols, rows)),
     };
   }
 
-  // Attaches a label-verified target as a writer that only turns the wheel. `size` must be the pane's current size:
-  // hc resizes the pane to an attaching writer's size, so any other size would resize it until detach.
-  async attachWheel(target: string, size: Size): Promise<HcWheelAttachment> {
+  // Attaches a label-verified target, at `size`, as a writer that only resizes the pane and turns the wheel: hc ignores
+  // an observer's resizes, so this is how watches size the pane. hc resizes the pane to an attaching writer's size.
+  async attachWatchControl(target: string, size: Size): Promise<HcWatchControl> {
     const { channel, send } = await this.openChannel(target, size, true, { observe: false, history: 0 });
     let end: (() => void) | undefined;
     let channelClosed = false;
@@ -327,6 +330,7 @@ export class HcTerminalConnection {
     this.early = [];
     for (const frame of early) if (!this.closed && frame.channel === channel) onFrame(frame);
     return {
+      resize: (cols, rows) => send(Kind.RESIZE, sizeBytes(cols, rows)),
       wheel: (direction, count) => {
         if (channelClosed) throw new HcTerminalError("hc channel closed");
         send(Kind.DATA, wheelBytes(direction, count));

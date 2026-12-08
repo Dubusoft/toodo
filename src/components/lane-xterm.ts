@@ -209,16 +209,10 @@ export class LaneXterm {
   /**
    * Lets the wheel and the trackpad scroll the terminal's history (xterm.js would turn a wheel over a terminal that takes
    * no input into dropped arrow keys). Whole lines scroll, the rest of a trackpad's smooth movement carried to the next
-   * event. In the watch, the room scrolls natively through a spacer for the history, then through the overflow of the
-   * newest screen. Without a room (a writer), only the shift key, or an app that did not ask for mouse reports, scrolls
-   * the history, and only where it can scroll; otherwise the app keeps the wheel. A finger can drag and fling a
-   * writer's history when the app has not asked for mouse reports; see `#scrollHistoryOnTouch`.
+   * event. On the alternate screen a watch forwards fixed wheel steps; a writer leaves mouse reports to the app.
    */
-  scrollHistory(watch?: { readonly room: HTMLElement; readonly spacer: HTMLElement }): void {
-    if (watch !== undefined) {
-      this.#scrollRoomHistory(watch);
-      return;
-    }
+  scrollHistory(mode: "writer" | "watch" = "writer"): void {
+    const unalternate = mode === "watch" ? this.#scrollAlternateScreen() : undefined;
     let carried = 0;
     const onWheel = (event: WheelEvent) => {
       const { terminal } = this;
@@ -226,7 +220,7 @@ export class LaneXterm {
       const up = event.deltaY < 0;
       const lines = this.#wheelLines(event);
       const canScroll = lines !== undefined && event.deltaY !== 0 && (up ? buffer.viewportY > 0 : buffer.viewportY < buffer.baseY);
-      if (!canScroll || (!event.shiftKey && terminal.modes.mouseTrackingMode !== "none")) {
+      if (!canScroll || (mode === "writer" && !event.shiftKey && terminal.modes.mouseTrackingMode !== "none")) {
         carried = 0;
         return;
       }
@@ -238,103 +232,23 @@ export class LaneXterm {
       if (whole !== 0) terminal.scrollLines(whole);
     };
     this.#element.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    const untouch = this.#scrollHistoryOnTouch();
+    const untouch = this.#scrollHistoryOnTouch(mode);
     this.#unscroll = () => {
       this.#element.removeEventListener("wheel", onWheel, { capture: true });
       untouch();
+      unalternate?.();
     };
   }
 
-  /**
-   * Makes `room` the watch's one vertical scroller: `spacer`, below the terminal pinned at the room's top, is as tall as
-   * the history, and the room's scroll through it picks the history line the terminal shows; past it, the room reveals
-   * the rest of the newest screen. Each change of the terminal (output, its own scroll, a new line height) sizes the
-   * spacer again and keeps the room on the line shown, or, at the newest screen, as far into it as it was. The line
-   * height is measured once and again only when the screen's size changes, never per write. The wheel and a finger are
-   * kept from xterm.js, unprevented, so the room scrolls natively; see `#scrollAlternateScreen` for the alternate screen.
-   */
-  #scrollRoomHistory({ room, spacer }: { readonly room: HTMLElement; readonly spacer: HTMLElement }): void {
-    const { terminal } = this;
-    const screen = this.#element.querySelector(".xterm-screen");
-    let lineHeight = 0;
-    /** The screen's line height as last measured: 0 while nothing is drawn, undefined until measured. */
-    let measured: number | undefined;
-    let spacerHeight = 0;
-    let scrollingTerminal = false;
-    const roomLine = (baseY: number) => Math.max(0, Math.min(baseY, Math.round(room.scrollTop / lineHeight)));
-    const fromRoom = () => {
-      if (lineHeight === 0) return;
-      const { baseY, viewportY } = terminal.buffer.active;
-      const line = roomLine(baseY);
-      if (line === viewportY) return;
-      scrollingTerminal = true;
-      terminal.scrollToLine(line);
-      scrollingTerminal = false;
-    };
-    const fromTerminal = () => {
-      if (scrollingTerminal) return;
-      measured ??= this.#lineHeight();
-      const height = measured;
-      if (height === undefined || height === 0) return;
-      const { baseY, viewportY } = terminal.buffer.active;
-      const nextSpacer = baseY * height;
-      if (height === lineHeight && nextSpacer === spacerHeight && viewportY === roomLine(baseY)) return;
-      const screenOffset = Math.max(0, room.scrollTop - spacerHeight);
-      lineHeight = height;
-      spacerHeight = nextSpacer;
-      spacer.style.height = `${spacerHeight}px`;
-      room.scrollTop = viewportY >= baseY ? spacerHeight + screenOffset : viewportY * lineHeight;
-    };
-    const observer = new ResizeObserver(([entry]) => {
-      measured = (entry?.borderBoxSize[0]?.blockSize ?? 0) / terminal.rows;
-      fromTerminal();
-    });
-    if (screen !== null) observer.observe(screen);
-    const scroll = terminal.onScroll(fromTerminal);
-    const write = terminal.onWriteParsed(fromTerminal);
-    const stop = (event: Event) => event.stopPropagation();
-    const inputs = ["wheel", "touchstart", "touchmove", "touchend", "touchcancel"] as const;
-    for (const input of inputs) this.#element.addEventListener(input, stop, { capture: true, passive: true });
-    room.addEventListener("scroll", fromRoom);
-    fromTerminal();
-    const unscrollAlternate = this.#scrollAlternateScreen(room);
-    this.#unscroll = () => {
-      unscrollAlternate();
-      room.removeEventListener("scroll", fromRoom);
-      for (const input of inputs) this.#element.removeEventListener(input, stop, true);
-      observer.disconnect();
-      scroll.dispose();
-      write.dispose();
-    };
-  }
-
-  /**
-   * Lets the wheel and one finger dragging up and down scroll the agent's own history while the watched terminal is on
-   * the alternate screen, which keeps no history of its own here, and returns what stops it. The room still moves
-   * first: a screen taller than the room (scaled to its width only) scrolls natively to reveal its overflow, and only a
-   * step the room can go no further in is taken from it (prevented) and sent as whole wheel steps through the lease's
-   * session (`LaneTerminalSession.scroll`), the rest of a trackpad's or a finger's movement carried to the next: down
-   * the wheel, or a finger going up, toward newer output. The room's scroll position is read only as the wheel or a
-   * finger moves. A drag is told once it moved a few pixels; one going sideways or joined by a second finger is left to
-   * the room, as is a mostly sideways wheel, and a finger lifted glides no further. On the main screen, before the
-   * lease is granted, and once its server refused scrolls, the room scrolls natively as ever. Which screen shows is
-   * followed as xterm.js switches buffers, never read per write.
-   */
-  #scrollAlternateScreen(room: HTMLElement): () => void {
+  /** Routes vertical wheel and touch steps to a watched alternate screen, which has no xterm scrollback. */
+  #scrollAlternateScreen(): () => void {
     const element = this.#element;
     const { terminal } = this;
     let carried = 0;
     let drag: Omit<TouchDrag, "samples"> | null = null;
     const forwarding = () => this.#session?.scrollable === true;
-    /** Whether the room can still scroll toward the newer output (down), or the older (up). */
-    const roomMoves = (newer: boolean) =>
-      newer ? room.scrollTop + room.clientHeight < room.scrollHeight - 1 : room.scrollTop > 0;
-    /** Sends `lines` unless the room can still move that way, and tells whether it took them from the room. */
     const scrollBy = (lines: number) => {
-      if (lines === 0 || roomMoves(lines > 0)) {
-        carried = 0;
-        return false;
-      }
+      if (lines === 0) return false;
       const total = carried + lines;
       const whole = Math.trunc(total);
       carried = total - whole;
@@ -347,7 +261,7 @@ export class LaneXterm {
         carried = 0;
         return;
       }
-      if (scrollBy(lines)) event.preventDefault();
+      if (scrollBy(lines)) { event.preventDefault(); event.stopPropagation(); }
     };
     const onStart = (event: TouchEvent) => {
       carried = 0;
@@ -377,7 +291,7 @@ export class LaneXterm {
         drag.claimed = true;
       }
       const height = this.#lineHeight();
-      if (height !== undefined && scrollBy((drag.y - touch.clientY) / height)) event.preventDefault();
+      if (height !== undefined && scrollBy((drag.y - touch.clientY) / height)) { event.preventDefault(); event.stopPropagation(); }
       drag.y = touch.clientY;
     };
     const onEnd = () => {
@@ -416,7 +330,7 @@ export class LaneXterm {
    * ask for mouse reports. A finger lifted while moving glides on until it stops, the history can scroll no further,
    * or another touch starts.
    */
-  #scrollHistoryOnTouch(): () => void {
+  #scrollHistoryOnTouch(mode: "writer" | "watch"): () => void {
     const element = this.#element;
     const { terminal } = this;
     let carried = 0;
@@ -428,7 +342,7 @@ export class LaneXterm {
       if (this.#lineHeight() === undefined) return 0;
       return older ? buffer.viewportY : buffer.baseY - buffer.viewportY;
     };
-    const canScroll = (older: boolean) => terminal.modes.mouseTrackingMode === "none" && historySpace(older) > 0;
+    const canScroll = (older: boolean) => (mode === "watch" || terminal.modes.mouseTrackingMode === "none") && historySpace(older) > 0;
     const scrollBy = (pixels: number) => {
       if (pixels === 0) return true;
       const height = this.#lineHeight();
@@ -464,7 +378,7 @@ export class LaneXterm {
     const onStart = (event: TouchEvent) => {
       stopFling();
       carried = 0;
-      const touch = event.touches.length === 1 ? event.touches.item(0) : null;
+      const touch = event.touches.length === 1 ? event.touches[0] ?? null : null;
       const onScrollbar = event.target instanceof Element && event.target.closest(SCROLLBAR) !== null;
       drag =
         touch === null || onScrollbar

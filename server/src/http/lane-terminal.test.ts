@@ -569,7 +569,7 @@ describe("lane terminal watch", () => {
     expect((await (await start(null)).fetch("/api/lanes/ap-2088-1/terminal/watch", { body: { cols: 80, rows: 24 } })).status).toBe(503);
   });
 
-  test("streams size and data, takes credit and close, and refuses input and resize", async () => {
+  test("streams size and data, takes resize, credit and close, but refuses input", async () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
     const { id, next } = await watch(server, "ap-2088-1");
@@ -581,9 +581,9 @@ describe("lane terminal watch", () => {
 
     const act = (body: unknown) => server.fetch(`/api/lanes/ap-2088-1/terminal/${id}/actions`, { body });
     expect((await act({ type: "input", seq: 1, bytesB64: Buffer.from("ls\r").toString("base64") })).status).toBe(403);
-    expect((await act({ type: "resize", seq: 1, cols: 100, rows: 30 })).status).toBe(403);
+    expect((await act({ type: "resize", seq: 1, cols: 100, rows: 30 })).status).toBe(204);
     expect((await act({ type: "credit", through: 2 })).status).toBe(204);
-    expect(lanes.terminal.slice(1)).toEqual([{ op: "credit", lease: id, through: 2 }]);
+    expect(lanes.terminal.slice(1)).toEqual([{ op: "resize", lease: id, seq: 1, cols: 100, rows: 30 }, { op: "credit", lease: id, through: 2 }]);
     expect((await act({ type: "close" })).status).toBe(204);
     expect(await next()).toEqual({ type: "closed", reason: "closed" });
   });
@@ -611,7 +611,7 @@ describe("lane terminal watch", () => {
     }
     expect((await act({ type: "scroll" })).status).toBe(400);
     expect((await act({ type: "input", seq: 1, bytesB64: "" })).status).toBe(403);
-    expect((await act({ type: "resize", seq: 1, cols: 100, rows: 30 })).status).toBe(403);
+    expect((await act({ type: "resize", seq: 1, cols: 0, rows: 30 })).status).toBe(400);
     expect(lanes.terminal).toHaveLength(sent);
 
     lanes.terminalReply = () => ({ ok: false, code: "not-eligible", detail: "the screen is not the alternate one" });
@@ -647,6 +647,15 @@ describe("lane terminal watch", () => {
     expect(await watcher.next()).toEqual({ type: "data", offset: 0, bytesB64: "AQ==" });
     expect(lanes.terminal.map((request) => request.op)).toEqual(["watch", "check", "attach", "watch"]);
     expect([writer.id, second.id]).not.toContain(watcher.id);
+    // Even the ignored resize goes to the supervisor, which owns writer arbitration and the lease sequence.
+    const resize = (seq: number) => server.fetch(`/api/lanes/${key}/terminal/${watcher.id}/actions`, { body: { type: "resize", seq, cols: 110, rows: 30 } });
+    expect((await resize(1)).status).toBe(204);
+    expect((await server.fetch(`/api/lanes/${key}/terminal/${writer.id}/actions`, { body: { type: "close" } })).status).toBe(204);
+    expect((await resize(2)).status).toBe(204);
+    expect(lanes.terminal.slice(-3)).toEqual([
+      { op: "resize", lease: watcher.id, seq: 1, cols: 110, rows: 30 }, { op: "close", lease: writer.id },
+      { op: "resize", lease: watcher.id, seq: 2, cols: 110, rows: 30 },
+    ]);
   });
 });
 
