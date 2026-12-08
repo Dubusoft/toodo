@@ -428,6 +428,45 @@ test("worktree-add names the repo's omo memory in every new worktree, excluded f
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test("worktreeState refreshes origin before counting unpushed commits, so a merged and deleted remote branch is not ahead", async () => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "lane-git-stale-"));
+  try {
+    const origin = join(dir, "origin.git");
+    const a = join(dir, "a");
+    const b = join(dir, "b");
+    const c = join(dir, "c");
+    const noOrigin = join(dir, "none");
+    await realGit("init", "-q", "--bare", "-b", "main", origin);
+    await realGit("clone", "-q", origin, a);
+    writeFileSync(join(a, "a"), "a");
+    await realGit("-C", a, "add", "a");
+    await realGit("-C", a, "commit", "-qm", "a");
+    await realGit("-C", a, "push", "-q", "origin", "HEAD:main");
+    // The lane clone pushes its branch, then the branch is merged into main and deleted remotely.
+    await realGit("clone", "-q", origin, b);
+    await realGit("-C", b, "checkout", "-q", "-b", "lane");
+    await realGit("-C", b, "commit", "-qm", "lane work", "--allow-empty");
+    await realGit("-C", b, "push", "-q", "origin", "lane");
+    await realGit("-C", a, "fetch", "-q");
+    await realGit("-C", a, "merge", "-q", "--no-ff", "-m", "merge lane", "origin/lane");
+    await realGit("-C", a, "push", "-q", "origin", "HEAD:main", ":lane");
+    // B's refs are stale: it never saw the merge, and its remote-tracking ref of the branch is gone.
+    await realGit("-C", b, "update-ref", "-d", "refs/remotes/origin/lane");
+    expect(await realGit("-C", b, "rev-list", "--count", "HEAD", "--not", "--remotes")).toBe("1");
+    expect((await worktreeState(realRun, { path: b }, existsSync)).ahead).toBe(0);
+
+    // A genuinely unpushed commit stays counted after the refresh.
+    await realGit("clone", "-q", origin, c);
+    await realGit("-C", c, "commit", "-qm", "local only", "--allow-empty");
+    expect((await worktreeState(realRun, { path: c }, existsSync)).ahead).toBe(1);
+
+    // No origin: the first count stands and nothing fails.
+    await realGit("init", "-q", "-b", "main", noOrigin);
+    await realGit("-C", noOrigin, "commit", "-qm", "first", "--allow-empty");
+    expect(await worktreeState(realRun, { path: noOrigin }, existsSync)).toMatchObject({ dirty: false, ahead: 1 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 test("a branch delete refuses when the worktree list cannot be read, without running the delete", async () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   const { run, calls } = recording((argv) => argv.includes("worktree") ? { code: 128, out: "", err: "fatal: permission denied" } : ok());
