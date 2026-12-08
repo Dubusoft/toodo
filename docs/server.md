@@ -1297,6 +1297,20 @@ command without a toodo.dev account.
   lines with their SGR colors, read as a watch-only viewer that never types into or resizes the lane's
   terminal; the lane view draws them in the terminal's colors, scaled down to the panel's width instead
   of scrolling sideways.
+- `POST /api/tasks/{id}/manual-start`, `POST /api/lanes/{key}/end`, and `/api/lanes/{key}/terminal`
+  (`server/src/http/lane-terminal.ts`): lanes' web terminals. Start in the web app opens a lane whose agent waits for
+  the owner (web-manual, `wm-<task>-<hex10>`), and End lane closes it. `POST .../terminal` reserves a lane's one
+  writer, whose single-use ticket opens the terminal's output as server-sent events (`GET .../terminal` with the
+  ticket in `x-toodo-terminal-ticket`), and `POST .../terminal/{lease}/actions` takes its input, resizes, credit, and
+  close; `POST .../terminal/watch` reserves a watch-only viewer of any open lane instead, for any signed-in device,
+  read-only included. Only the owner writes: the shared web token from this machine, or a device with full access. A
+  web-manual lane takes a writer while its task is in progress on it. Any other lane's writer is the owner taking over
+  an autopilot lane (Take over in its lane view, confirmed first): while it stays attached, Dori treats the lane as a
+  web-manual one, sending it no nudges, CI or rebase messages, decision answers, or resume commands and holding any
+  done claim, and the status lists the lane with `takeover` (another browser shows Owner in control); once it detaches
+  (Release control, the view closing, the connection dropping), the lane goes back to its automatic flow. The
+  supervisor decides whether a lane can be taken over, refusing one it cannot with `404`; a lane that has a writer
+  refuses another with `409`.
 - `GET /api/supervisor/schedules` and `POST /api/supervisor/schedules`: the scheduled jobs
   panel (Settings > Dori), the supervisor's `dori schedule` jobs. `GET` answers
   `{ "ok": true, "jobs": [...], "timeZone": { "name", "label" } }`, each job with its

@@ -4,7 +4,7 @@ import { laneOwnerWait, type LaneOwnerWait, readDecisions } from "./decision-sto
 import type { FlowDeps, LaneReads } from "./done-flow.ts";
 import type { LaneReportStore } from "./lane-report-store.ts";
 import { checkPausedLane } from "./pause.ts";
-import { type Lane, statusOf } from "./registry.ts";
+import { type Lane, ownerDriven, statusOf } from "./registry.ts";
 import { RUNNER_LANE_CLI } from "./launch-footer.ts";
 import type { SweepView } from "./sweep-view.ts";
 import type { Tunables } from "./tunables.ts";
@@ -86,8 +86,9 @@ export const freshnessTick = async (deps: FlowDeps, view?: SweepView, reports?: 
   const open = await deps.registry.open();
   for (const lane of open) {
     try {
-      // A web-manual lane waits for its owner: never nudged, escalated or interrupted.
-      if (!admitted(lane.machine) || lane.webManual) continue;
+      // A web-manual lane waits for its owner, and so does one the owner took over: never nudged, escalated or
+      // interrupted. A released takeover's silence counts from the release (registry.ts takeoverReleased).
+      if (!admitted(lane.machine) || ownerDriven(lane)) continue;
       if (statusOf(lane) === "paused") {
         const checked = view ? await checkPausedLane(deps, lane, view) : await checkPausedLane(deps, lane);
         if (checked && checked.lane.lastFreshnessNote !== "working-while-paused") {

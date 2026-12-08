@@ -482,6 +482,18 @@ test("item 6: lanes pending or exhausted on recovery are a status problem and ma
   expect(text).toContain("\n- [복구 대기] held (");
 });
 
+test("a lane the owner took over in the web terminal is marked takeover in the status and its lane line", async () => {
+  const f = await fixture();
+  await f.registry.write(lane("owned", { ownerTakeover: { since: "2026-01-01T00:00:00.000Z", lease: "lease-1" } }));
+  await f.registry.write(lane("auto"));
+  const s = await collectStatus(f.deps);
+  expect(s.lanes.map((l) => [l.key, l.takeover])).toEqual(expect.arrayContaining([["owned", true], ["auto", undefined]]));
+  expect("takeover" in s.lanes.find((l) => l.key === "auto")!).toBe(false);
+  const text = renderStatus(s);
+  expect(text).toContain("\n- [주인 직접 조작] owned (");
+  expect(text).toContain("\n- auto (");
+});
+
 test("RUNNER lanes= follows the registry's open lanes on each runner's machine, not the count of the last hello", async () => {
   const f = await fixture();
   new RunnerHub({ stateDir: f.dir, commit: () => true, now: () => NOW, monotonic: () => 0, epoch: 1 }).close();

@@ -10,7 +10,7 @@ import { laneOps } from "../src/lane-ops.ts";
 import { Registry, type Lane } from "../src/registry.ts";
 import { HC_INITIAL_CREDIT, HcTerminalConnection } from "../src/runtime/hc-terminal.ts";
 import { watchRunnerScreen } from "../src/runner-screen-watch.ts";
-import { WebTerminals } from "../src/web-terminal.ts";
+import { clearOwnerTakeovers, WebTerminals } from "../src/web-terminal.ts";
 
 // Separate process speaking hc's captured wire contract, including paint before
 // the attach reply and multiple frames in the same write.
@@ -145,7 +145,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string, task: number) => Promise<boolean> } = {}) => {
+const setup = async (options: { lane?: Lane; mode?: string; binding?: string; now?: () => number; address?: string; laneEnded?: (key: string, task: number) => Promise<boolean>; log?: (line: string) => void } = {}) => {
   const address = options.address ?? "t7";
   const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
   dirs.push(dir);
@@ -197,6 +197,7 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   const terminals = new WebTerminals({
     registry, ops, now: options.now ?? Date.now, hcMachine: () => options.binding,
     laneEnded: options.laneEnded ?? (async () => false),
+    ...(options.log ? { log: options.log } : {}),
     connect: async (machine) => {
       connects++;
       machines.push(machine);
@@ -267,14 +268,80 @@ test("confirmed disappearance closes the writer and watcher once and reports one
   expect(ended).toEqual([[manual.key, 42]]);
 });
 
-test("an autopilot lane cannot start transport, take a writer, write DATA or resize", async () => {
-  const f = await setup({ lane: { ...manual, webManual: undefined } });
+// An autopilot lane: the same hc terminal as the fixture, opened by the supervisor instead of the owner.
+const autopilot: Lane = { ...manual, webManual: undefined, manualRequest: undefined, task: 2535 };
+// Collects the takeover log lines and resolves `released` on the first release line.
+const takeoverLog = () => {
+  const lines: string[] = [];
+  const released = Promise.withResolvers<void>();
+  const log = (line: string) => {
+    lines.push(line);
+    if (line.startsWith("LANE_OWNER_RELEASED") || line.startsWith("LANE_OWNER_RELEASE_FAILED")) released.resolve();
+  };
+  return { lines, released: released.promise, log };
+};
+
+test("the owner's writer takes over an autopilot lane until it detaches", async () => {
+  const log = takeoverLog();
+  const f = await setup({ lane: autopilot, log: log.log, now: () => 1_000_000 });
+  expect(await f.terminals.handle({ op: "check", laneKey: manual.key })).toEqual({ ok: true, gen: 9 });
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toBeUndefined();
+  expect(text(await f.open())).toBe("\u20ac paint");
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toEqual({ since: new Date(1_000_000).toISOString(), lease: attach.lease });
+  const echo = f.next((event) => event.type === "data");
+  expect(await f.input(1, "typed")).toEqual({ ok: true });
+  expect(JSON.parse(text(await echo)).text).toBe("typed");
+  expect(await f.terminals.handle({ op: "close", lease: attach.lease })).toEqual({ ok: true });
+  await log.released;
+  const released = await f.registry.read(manual.key);
+  expect(released?.ownerTakeover).toBeUndefined();
+  // Its silence counts from the release, not from before the takeover.
+  expect(released?.lastReplyAt).toBe(1_000_000);
+  expect(log.lines.map((line) => line.split(" ")[0])).toEqual(["LANE_OWNER_TAKEOVER", "LANE_OWNER_RELEASED"]);
+});
+
+test("a lease's release never clears a takeover recorded by another lease", async () => {
+  const log = takeoverLog();
+  const f = await setup({ lane: autopilot, log: log.log });
+  await f.open();
+  await f.registry.patch(manual.key, { ownerTakeover: { since: "2026-12-09T00:00:00.000Z", lease: "newer" } });
+  expect(await f.terminals.handle({ op: "close", lease: attach.lease })).toEqual({ ok: true });
+  await log.released;
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toEqual({ since: "2026-12-09T00:00:00.000Z", lease: "newer" });
+});
+
+test.each([
+  ["a review lane", { ...autopilot, review: true as const }],
+  ["a lane without an hc terminal", { ...autopilot, pane: undefined }],
+  ["a recovering lane", { ...autopilot, recoveryPending: true }],
+])("%s cannot be taken over, nor write DATA or resize", async (_, lane) => {
+  const f = await setup({ lane });
   expect(await f.terminals.handle({ op: "check", laneKey: manual.key })).toMatchObject({ ok: false, code: "not-eligible" });
   expect(await f.terminals.handle(attach)).toMatchObject({ ok: false, code: "not-eligible" });
   expect(await f.input(1, "x")).toMatchObject({ ok: false, code: "stale" });
   expect(await f.terminals.handle({ op: "resize", lease: attach.lease, seq: 1, cols: 90, rows: 30 }))
     .toMatchObject({ ok: false, code: "stale" });
   expect(f.connects()).toBe(0);
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toBeUndefined();
+});
+
+test("a web-manual lane's writer records no takeover", async () => {
+  const f = await setup();
+  await f.open();
+  expect((await f.registry.read(manual.key))?.ownerTakeover).toBeUndefined();
+});
+
+test("clearOwnerTakeovers releases every takeover a previous worker left", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dori-web-terminal-"));
+  dirs.push(dir);
+  const registry = new Registry(dir);
+  await registry.write({ ...autopilot, key: "ap-1-1", ownerTakeover: { since: "2026-12-09T00:00:00.000Z", lease: "old" }, lastReplyAt: 5 });
+  await registry.write({ ...autopilot, key: "ap-2-1" });
+  expect(await clearOwnerTakeovers(registry, 77)).toEqual(["ap-1-1"]);
+  const cleared = await registry.read("ap-1-1");
+  expect(cleared?.ownerTakeover).toBeUndefined();
+  expect(cleared?.lastReplyAt).toBe(77);
+  expect((await registry.read("ap-2-1"))?.version).toBe(1);
 });
 
 test.each(["wrong-label", "changed"])("refuses unverifiable hc identity (%s) without posting paint", async (mode) => {

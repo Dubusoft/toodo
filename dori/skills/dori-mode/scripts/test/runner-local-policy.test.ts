@@ -316,7 +316,7 @@ test("the runner never steers a web-manual lane: send, pause and resume are refu
   expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 2, pane: "hc:t2" });
 });
 
-test("q.lane.web-terminal attests only a web-manual lane's generation and live terminal, and LaneOps rejects any other answer shape", async () => {
+test("q.lane.web-terminal attests any lane's generation and live terminal this runner started, and LaneOps rejects any other answer shape", async () => {
   const t = manualSetup();
   t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
   t.world.proc.t1 = EXECED;
@@ -335,7 +335,9 @@ test("q.lane.web-terminal attests only a web-manual lane's generation and live t
   };
   t.world.panes = [{ pane_id: "hc:t1" }, { pane_id: "hc:t2" }];
   expect(await queryWebTerminal(deps, { key: "wm-1" })).toEqual({ gen: 1, pane: "hc:t1", terminalId: "hc:t1@0" });
-  await expect(queryWebTerminal(deps, { key: "ap-1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED ap-1 is not a web-manual lane");
+  // An autopilot lane is attested too, so the owner can take it over.
+  expect(await queryWebTerminal(deps, { key: "ap-1" })).toMatchObject({ gen: 1, pane: t.lanes.records()["ap-1"]?.pane });
+  await expect(queryWebTerminal(deps, { key: "ap-9" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED ap-9 is not a lane this runner started with a terminal; open the terminal again once the lane is running here");
   t.world.panes = [{ pane_id: "hc:t2" }];
   await expect(queryWebTerminal(deps, { key: "wm-1", expectedPane: "hc:t1" })).rejects.toThrow("RUNNER_WEB_TERMINAL_GONE wm-1");
   await expect(queryWebTerminal(deps, { key: "wm-1", expectedPane: "hc:t3" })).rejects.toThrow("RUNNER_WEB_TERMINAL_REFUSED wm-1");

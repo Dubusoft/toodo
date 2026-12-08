@@ -339,8 +339,9 @@ export type QueryResults = {
 };
 
 /**
- * A web-manual lane's terminal as its runner verified it now (`q.lane.web-terminal` on lane `key`): `gen` the lane's
- * launch generation, `pane` its hc terminal and `terminalId` that terminal's hc identity. Any other lane is refused
+ * A lane's terminal as its runner verified it now (`q.lane.web-terminal` on lane `key`): `gen` the lane's launch
+ * generation, `pane` its hc terminal and `terminalId` that terminal's hc identity. A lane the runner has no record of
+ * (with a generation and pane) is refused; a runner before the owner takeover refuses every lane that is not web-manual
  * (`ok: false`), and the query never types into, resizes or attaches to the pane.
  */
 export type WebTerminalAttestation = { readonly gen: number; readonly pane: string; readonly terminalId: string };

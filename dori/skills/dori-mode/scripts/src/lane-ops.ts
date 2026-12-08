@@ -110,8 +110,9 @@ export type LaneOps = {
   /** The state and log so far of tool job `job` on that machine's runner. */
   readonly toolJobState: (machine: string, job: string) => Promise<ToolJobView>;
   /**
-   * A web-manual lane's generation and live hc terminal as its runner verifies them now (`q.lane.web-terminal`);
-   * RUNNER_OUTDATED below WEB_MANUAL_PROTO, LANE_OP_FAILED with the runner's detail for any other lane.
+   * A lane's generation and live hc terminal as its runner verifies them now (`q.lane.web-terminal`), for the owner's
+   * web terminal writer; RUNNER_OUTDATED below WEB_MANUAL_PROTO, LANE_OP_FAILED with the runner's detail for a lane it
+   * did not start (an older runner refuses every lane that is not web-manual).
    */
   readonly webTerminal: (lane: LaneRef, expectedPane?: string) => Promise<WebTerminalAttestation>;
   // effects (durable commands)

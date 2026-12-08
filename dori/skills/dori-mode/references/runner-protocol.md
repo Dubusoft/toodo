@@ -881,7 +881,7 @@ The current protocol is 14, so a supervisor accepts runners at 14 and 13 (`check
 hello with `RUNNER_PROTO_MISMATCH`: one at 12 or below as too old (`dori runner update` upgrades it), one at 15 or
 above as newer than the supervisor. Protocol 14 adds `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
 without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
-the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`). Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
+the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`); a current runner attests `q.lane.web-terminal` for any lane it started (the owner's takeover of a lane), while an older one refuses every lane that is not web-manual, so its lanes cannot be taken over. Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),
 since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to the heartbeat. Protocol 10 added `toodo.read` / `toodo.read.result`. Protocol 9 added
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since

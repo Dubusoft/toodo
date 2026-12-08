@@ -375,12 +375,11 @@ describe("lane terminal", () => {
     expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: expired.token, body: { cols: 80, rows: 24 } })).status).toBe(401);
   });
 
-  test("refuses lanes no web start linked, and what the supervisor refuses, before attaching anything", async () => {
+  test("refuses manual lanes no web start linked, and what the supervisor refuses, before attaching anything", async () => {
     const lanes = new FakeLanes();
     const server = await start(lanes.bridge);
     const key = await started(server, await plannedTask(server.base));
 
-    expect((await server.fetch("/api/lanes/ap-2088-1/terminal", { body: { cols: 80, rows: 24 } })).status).toBe(404);
     expect((await server.fetch(`/api/lanes/${manualLaneKey(99, REQUEST)}/terminal`, { body: { cols: 80, rows: 24 } })).status).toBe(404);
     expect((await server.fetch(`/api/lanes/${key}/terminal`, { body: { cols: 1, rows: 24 } })).status).toBe(400);
     expect(lanes.terminal).toEqual([]);
@@ -460,6 +459,78 @@ describe("lane terminal", () => {
     expect(await third.next()).toEqual({ type: "closed", reason: "lane" });
     expect(lanes.terminal.at(-1)).toEqual({ op: "close", lease: third.id });
     expect((await server.fetch(`/api/lanes/${key}/terminal`, { body: { cols: 80, rows: 24 } })).status).toBe(404);
+  });
+});
+
+describe("lane terminal takeover", () => {
+  test("lets the owner take over an autopilot lane's terminal, leaving whether it can be taken over to the supervisor", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const key = "ap-2088-1";
+
+    // A manual lane's key still needs its linked task; any other key goes to the supervisor.
+    expect((await server.fetch(`/api/lanes/${manualLaneKey(99, REQUEST)}/terminal`, { body: { cols: 80, rows: 24 } })).status).toBe(404);
+    expect(lanes.terminal).toEqual([]);
+    const { id, next } = await attach(server, key);
+    expect(lanes.terminal).toEqual([
+      { op: "check", laneKey: key },
+      { op: "attach", lease: id, laneKey: key, gen: 3, cols: 80, rows: 24 },
+    ]);
+
+    const act = (body: unknown) => server.fetch(`/api/lanes/${key}/terminal/${id}/actions`, { body });
+    expect((await act({ type: "input", seq: 1, bytesB64: Buffer.from("ls\r").toString("base64") })).status).toBe(204);
+    expect((await act({ type: "resize", seq: 2, cols: 100, rows: 30 })).status).toBe(204);
+    expect(lanes.terminal.slice(2)).toEqual([
+      { op: "input", lease: id, seq: 1, bytes: new TextEncoder().encode("ls\r") },
+      { op: "resize", lease: id, seq: 2, cols: 100, rows: 30 },
+    ]);
+
+    // One writer at a time, on an autopilot lane too.
+    const laptop = (await signInDevice(server.base, { label: "Laptop", scope: "full" })).body.token as string;
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: laptop, body: { cols: 80, rows: 24 } })).status).toBe(409);
+
+    lanes.terminalReply = () => ({ ok: false, code: "not-eligible", detail: "a review lane" });
+    expect((await server.fetch("/api/lanes/ap-2088-2/terminal", { body: { cols: 80, rows: 24 } })).status).toBe(404);
+    lanes.terminalReply = () => ({ ok: true });
+    expect((await act({ type: "close" })).status).toBe(204);
+    expect(await next()).toEqual({ type: "closed", reason: "closed" });
+  });
+
+  test("refuses a read-only device and the shared token off this machine as an autopilot lane's writer", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const reader = (await signInDevice(server.base, { label: "Reader", scope: "read" })).body.token as string;
+    const key = "ap-2088-1";
+
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: reader, body: { cols: 80, rows: 24 } })).status).toBe(403);
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { token: reader, remote: true, body: { cols: 80, rows: 24 } })).status).toBe(403);
+    expect((await server.fetch(`/api/lanes/${key}/terminal`, { remote: true, body: { cols: 80, rows: 24 } })).status).toBe(403);
+    expect(lanes.terminal).toEqual([]);
+
+    // The owner's writer stays the owner's: the read-only device neither types into it nor closes it.
+    const writer = await attach(server, key);
+    for (const body of [{ type: "input", seq: 1, bytesB64: "" }, { type: "close" }]) {
+      expect((await server.fetch(`/api/lanes/${key}/terminal/${writer.id}/actions`, { token: reader, body })).status).toBe(403);
+    }
+    // It may still watch the lane, typing nothing.
+    const watched = await watch(server, key, reader);
+    expect((await server.fetch(`/api/lanes/${key}/terminal/${watched.id}/actions`, { token: reader, body: { type: "input", seq: 1, bytesB64: "" } })).status).toBe(403);
+    expect(lanes.terminal.map((request) => request.op)).toEqual(["check", "attach", "watch"]);
+  });
+
+  test("keeps an autopilot lane's writer through the task changes that end a manual lane's", async () => {
+    const lanes = new FakeLanes();
+    const server = await start(lanes.bridge);
+    const task = await plannedTask(server.base);
+    const manual = await attach(server, await started(server, task));
+    const takeover = await attach(server, "ap-2088-1");
+
+    await server.base.send("POST", "/api/rpc/pause_task", WEB, { id: task });
+    expect(await manual.next()).toEqual({ type: "closed", reason: "lane" });
+    lanes.emit({ type: "data", lease: takeover.id, offset: 0, bytes: new TextEncoder().encode("$ ") });
+    expect(await takeover.next()).toEqual({ type: "data", offset: 0, bytesB64: Buffer.from("$ ").toString("base64") });
+    expect((await server.fetch(`/api/lanes/ap-2088-1/terminal/${takeover.id}/actions`, { body: { type: "input", seq: 1, bytesB64: "" } })).status).toBe(204);
+    expect(lanes.terminal.filter((request) => request.op === "close")).toEqual([{ op: "close", lease: manual.id }]);
   });
 });
 
@@ -582,7 +653,7 @@ describe("lane terminal watch", () => {
 describe("lane terminal reply shapes", () => {
   test("a text refusal is the message plus a newline, as plain text that is never cached", async () => {
     const server = await start(new FakeLanes().bridge);
-    const response = await server.fetch("/api/lanes/ap-2088-1/terminal", { body: { cols: 80, rows: 24 } });
+    const response = await server.fetch(`/api/lanes/${manualLaneKey(99, REQUEST)}/terminal`, { body: { cols: 80, rows: 24 } });
     expect(response.status).toBe(404);
     expect(await response.text()).toBe("Toodo API: no task in progress was started from the web app in this lane.\n");
     expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");

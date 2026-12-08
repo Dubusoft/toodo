@@ -1,14 +1,18 @@
 // Manual lanes from the web app: `POST /api/tasks/:id/manual-start` opens a lane whose agent waits for the owner and
 // starts the task in it (a planned task, never started or paused, unless an autopilot lane's ref is on it), and the
-// owner-only web terminal of such a lane: `POST /api/lanes/:key/terminal` reserves the lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
+// owner-only web terminal of a lane: `POST /api/lanes/:key/terminal` reserves the lane's one writer (a lease and a single-use ticket), `GET /api/lanes/:key/terminal` with the ticket attaches it and
 // streams the terminal's output as server-sent events, and `POST /api/lanes/:key/terminal/:id/actions` sends input,
-// resizes, credits rendered output, or closes. `POST /api/lanes/:key/terminal/watch` reserves a watch-only viewer of
-// any open lane's hc terminal instead (autopilot or manual): its ticket opens the same stream, which then carries the
-// lane terminal's `size` too, and its actions only credit or close; it never types, resizes, or blocks the writer. The
-// core runs no lane and no terminal itself: the host hands each request to the supervisor Worker (`LaneBridge`), which
-// checks the lane is a web-manual one before a writer attaches, and that it has an hc pane before a watcher does. A
-// lane whose runner has no hc machine mapping (a Windows runner) is watched through its runner's screen reads,
-// repainted about once a second; it gets no writer.
+// resizes, credits rendered output, or closes. A manual lane's writer (a `wm-<task>-<hex10>` key) needs the task its
+// start linked still in progress on it. The writer of any other lane is the owner taking over an autopilot lane, which
+// no task links: the supervisor treats the lane as a web-manual one while that writer stays attached and hands it back
+// to its automatic flow once the writer detaches, and it alone decides whether the lane can be taken over.
+// `POST /api/lanes/:key/terminal/watch` reserves a watch-only viewer of any open lane's hc terminal instead (autopilot
+// or manual): its ticket opens the same stream, which then carries the lane terminal's `size` too, and its actions only
+// credit or close; it never types, resizes, or blocks the writer. The core runs no lane and no terminal itself: the
+// host hands each request to the supervisor Worker (`LaneBridge`), which checks the lane can take a writer before one
+// attaches (a web-manual lane, or an autopilot lane it can hand over, answering `not-eligible` otherwise), and that it
+// has an hc pane before a watcher does. A lane whose runner has no hc machine mapping (a Windows runner) is watched
+// through its runner's screen reads, repainted about once a second; it gets no writer.
 //
 // Only the owner writes: the shared web token from this machine, or an active full device from any connection
 // (relayed included); read-only devices are refused on every writer route, the stream
@@ -72,12 +76,12 @@ export const LANE_OPEN_BODY_LIMIT = 1024;
 /** The largest body of a terminal action: base64 of `LANE_TERMINAL_INPUT_MAX_BYTES` and its fields. */
 export const LANE_ACTION_BODY_LIMIT = 8 * 1024;
 
-/** A writer controls a manual lane's terminal; a watcher only views any lane's. */
+/** A writer controls a lane's terminal (a manual lane's, or an autopilot lane's the owner takes over); a watcher only views any lane's. */
 type Mode = "writer" | "watch";
 
 /** How long a reserved lease's ticket opens its stream. */
 const TICKET_MS = 30_000;
-/** How often an open stream checks again that its caller may control the lane and the task still names it. */
+/** How often an open stream checks again that its caller may control the lane and, for a manual lane, that its task still names it. */
 const RECHECK_MS = 30_000;
 /** How often an idle stream gets a comment, so proxies and browsers keep it open. */
 const KEEP_ALIVE_MS = 15_000;
@@ -106,6 +110,9 @@ const noLane = (status: 503, code: ManualLaneStartNoLane["code"], message: strin
   json(status, { code, message } satisfies ManualLaneStartNoLane, NO_STORE);
 
 const UNAVAILABLE = (): Response => serverFailure(503, "Toodo API: the Dori supervisor does not run in this server or cannot answer now; retry once it runs.");
+
+/** The next step a writer refused for another one's control takes. */
+const RELEASE_THERE = "release control in that browser, then take control again";
 
 const REFUSAL_STATUS: Record<LaneTerminalRefusal, number> = {
   "not-eligible": 404,
@@ -229,7 +236,7 @@ export class LaneRoutes {
     this.#bridge = bridge;
     this.#now = now;
     bridge?.onEnded((end, cause) => this.#manualLaneEnded(end, cause));
-    // A task change can end a lane's link at once: a finished or paused task closes its terminal.
+    // A task change can end a manual lane's link at once: a finished or paused task closes its writer.
     services.onChange(() => {
       for (const lease of this.#leases.values()) if (lease.attached) this.#recheck(lease);
     });
@@ -277,7 +284,11 @@ export class LaneRoutes {
     if (caller.kind === "device") {
       const device = listDevices(this.#services.reader.db).find((found) => found.id === caller.id);
       if (device?.scope !== "full") {
-        return { status: 403, reason: "revoked", message: "this device signed in read-only, so it cannot start or control lanes" };
+        return {
+          status: 403,
+          reason: "revoked",
+          message: "this device signed in read-only, so it cannot start or control lanes; control the lane from a device with full access, or revoke this device under Settings > Account & devices and sign in again with the shared web token, choosing full access",
+        };
       }
     }
     if (reach.local) return null;
@@ -285,7 +296,7 @@ export class LaneRoutes {
     return {
       status: 403,
       reason: "revoked",
-      message: "manual lanes are started and controlled from this machine, or from a signed-in full device",
+      message: "lanes are started and controlled from this machine, or from a device signed in with full access; open the web app on this machine, or sign this browser in with the shared web token, choosing full access",
     };
   }
 
@@ -313,6 +324,15 @@ export class LaneRoutes {
     if (id === null) return null;
     const found = this.#services.reader.getTask(taskId(id));
     return found !== null && found.status === "in_progress" && found.refs.includes(`lane:${key}`) ? found : null;
+  }
+
+  /**
+   * Whether the core lets lane `key` have a writer: a manual lane only while its task is linked (`#linkedTask`). Any other
+   * lane is an autopilot lane the owner takes over, which no web start linked: the supervisor alone decides that one,
+   * refusing a lane it cannot hand over as `not-eligible`.
+   */
+  #writable(key: string): boolean {
+    return keyTask(key) === null || this.#linkedTask(key) !== null;
   }
 
   /** `POST /api/tasks/:id/manual-start`. */
@@ -481,13 +501,13 @@ export class LaneRoutes {
     }
     const bridge = this.#bridge;
     if (bridge === null) return UNAVAILABLE();
-    if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.\n", NO_STORE);
+    if (!this.#writable(key)) return text(404, "Toodo API: no task in progress was started from the web app in this lane.\n", NO_STORE);
     this.#dropExpiredTickets();
     const name = callerName(caller);
-    if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.\n", NO_STORE);
+    if (this.#attachedLease(key) !== undefined) return text(409, `Toodo API: someone controls this lane's terminal already; ${RELEASE_THERE}.\n`, NO_STORE);
     for (const [ticket, held] of this.#tickets) {
       if (held.laneKey !== key || held.mode !== "writer") continue;
-      if (held.caller !== name) return text(409, "Toodo API: someone is taking control of this lane's terminal.\n", NO_STORE);
+      if (held.caller !== name) return text(409, `Toodo API: someone is taking control of this lane's terminal; ${RELEASE_THERE}.\n`, NO_STORE);
       this.#tickets.delete(ticket);
     }
     let checked: LaneTerminalReply;
@@ -521,8 +541,8 @@ export class LaneRoutes {
     }
     this.#tickets.delete(presented);
     if (held.mode === "writer") {
-      if (this.#linkedTask(key) === null) return text(404, "Toodo API: no task in progress was started from the web app in this lane.\n", NO_STORE);
-      if (this.#attachedLease(key) !== undefined) return text(409, "Toodo API: someone controls this lane's terminal already.\n", NO_STORE);
+      if (!this.#writable(key)) return text(404, "Toodo API: no task in progress was started from the web app in this lane.\n", NO_STORE);
+      if (this.#attachedLease(key) !== undefined) return text(409, `Toodo API: someone controls this lane's terminal already; ${RELEASE_THERE}.\n`, NO_STORE);
     }
 
     const lease: Lease = {
@@ -587,7 +607,7 @@ export class LaneRoutes {
       if (action.type === "input" || action.type === "resize") return text(403, "Toodo API: a watch-only terminal takes no input.\n", NO_STORE);
     } else if (action.type === "scroll") {
       return text(403, "Toodo API: a writer scrolls through its own input.\n", NO_STORE);
-    } else if (this.#linkedTask(key) === null) {
+    } else if (!this.#writable(key)) {
       this.#end(lease, "lane", true);
       return text(404, "Toodo API: the task no longer runs in this lane.\n", NO_STORE);
     }
@@ -645,12 +665,12 @@ export class LaneRoutes {
     lease.controller?.enqueue(event({ type: "data", offset: output.offset, bytesB64: Buffer.from(output.bytes).toString("base64") }));
   }
 
-  /** Ends an attached lease whose caller lost access or, for a writer, whose task no longer names its lane. */
+  /** Ends an attached lease whose caller lost access or, for a manual lane's writer, whose task no longer names its lane. */
   #recheck(lease: Lease): void {
     if (lease.closed) return;
     const refusal = lease.mode === "watch" ? this.#watchRefusal(lease.caller) : this.#refusal(lease.caller, lease.reach);
     if (refusal !== null) this.#end(lease, refusal.reason, true);
-    else if (lease.mode === "writer" && this.#linkedTask(lease.laneKey) === null) this.#end(lease, "lane", true);
+    else if (lease.mode === "writer" && !this.#writable(lease.laneKey)) this.#end(lease, "lane", true);
   }
 
   /** Drops a lease that never attached. */

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutationState, type MutationState } from "@tanstack/react-query";
-import { Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
+import { Keyboard, Power, RefreshCw, SquareTerminal, XIcon } from "lucide-react";
 import { AlertDialog } from "@astryxdesign/core/AlertDialog";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
@@ -128,25 +128,33 @@ function endFailedText(failure: EndFailure, m: Messages): string {
 }
 
 /**
- * The screen of a lane the owner started from the web app (`webManual`): `children`, its screen as every open lane
- * shows it (`LiveLaneScreen`), and Take control, which puts the lane's terminal in its place to type into, closing
- * that screen's watch. Only that click takes control, or `takeControl`, which its view passes once for a lane the owner
- * just started there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
+ * The screen of a working lane the owner may type into: `children`, its screen as every open lane shows it
+ * (`LiveLaneScreen`), and a button that puts the lane's terminal in its place to type into, closing that screen's
+ * watch. A lane the owner started from the web app (`webManual`) offers Take control. An autopilot lane (`takeover`)
+ * offers Take over, which asks first: while the owner holds its terminal, Dori sends the lane none of its automatic
+ * input and holds any done claim, and Release control hands the lane back to its automatic flow. Only that click (once
+ * confirmed) takes control, or `takeControl`, which its view passes once for a web-manual lane the owner just started
+ * there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
  * Release, closing the lane's view, or the server ending control brings the screen back, watching anew, and says why
- * control ended.
- * End lane, beside either button, ends the lane of task `task` once the owner confirms it: its agent stops, the task
- * pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says why, and may be
- * tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited (`ended`), the
- * screen says so and offers neither control nor End lane again.
+ * control ended. While the status lists the lane taken over (`takenOver`) and this view neither holds it nor held it
+ * since the status last listed it free, another browser does: Owner in control shows in Take over's place.
+ * End lane, beside a web-manual lane's buttons, ends the lane of task `task` once the owner confirms it: its agent
+ * stops, the task pauses, and the lane's worktree and branch stay. An end the server refused or could not confirm says
+ * why, and may be tried again. Once the lane ended, by End lane or as the server ended control saying its agent exited
+ * (`ended`), the screen says so and offers neither control nor End lane again.
  */
 function ManualLaneScreen({
   laneKey,
   task,
+  takeover,
+  takenOver,
   takeControl,
   children,
 }: {
   laneKey: string;
   task: number | null;
+  takeover: boolean;
+  takenOver: boolean;
   takeControl: boolean;
   children: ReactNode;
 }) {
@@ -154,6 +162,15 @@ function ManualLaneScreen({
   const t = m.details.lane;
   const [control, setControl] = useState<"connecting" | "live" | null>(takeControl ? "connecting" : null);
   const [ending, setEnding] = useState<TerminalEnding | null>(null);
+  const [confirmingTakeover, setConfirmingTakeover] = useState(false);
+  // Whether a takeover the status lists may be this view's own: from its control going live until the status lists none.
+  const [held, setHeld] = useState(false);
+  if (held && control === null && !takenOver) setHeld(false);
+  const elsewhere = takeover && takenOver && !held;
+  const take = () => {
+    setEnding(null);
+    setControl("connecting");
+  };
   const [confirmingEnd, setConfirmingEnd] = useState(false);
   const [endPending, setEndPending] = useState(false);
   const [endFailure, setEndFailure] = useState<EndFailure | null>(null);
@@ -176,7 +193,7 @@ function ManualLaneScreen({
       setConfirmingEnd(false);
     }
   };
-  const endButton = task !== null && !ended && (
+  const endButton = !takeover && task !== null && !ended && (
     <Button
       size="sm"
       variant="destructive"
@@ -200,18 +217,21 @@ function ManualLaneScreen({
           {children}
           {!ended && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                label={t.takeControl}
-                icon={<SquareTerminal />}
-                changesData
-                onClick={() => {
-                  setEnding(null);
-                  setControl("connecting");
-                }}
-              />
-              <p className="min-w-0 flex-1 basis-48 text-xs text-muted-foreground">{t.takeControlHint}</p>
+              {elsewhere ? (
+                <Badge variant={toneBadges.attention} label={t.ownerInControl} />
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  label={takeover ? t.takeOver : t.takeControl}
+                  icon={takeover ? <Keyboard /> : <SquareTerminal />}
+                  changesData
+                  onClick={takeover ? () => setConfirmingTakeover(true) : take}
+                />
+              )}
+              <p className="min-w-0 flex-1 basis-48 text-xs break-words-keep text-muted-foreground">
+                {elsewhere ? t.ownerInControlHint : takeover ? t.takeOverHint : t.takeControlHint}
+              </p>
               {endButton}
             </div>
           )}
@@ -233,17 +253,26 @@ function ManualLaneScreen({
               <Badge variant={toneBadges[live ? "success" : "neutral"]} label={live ? t.inControl : t.connecting} />
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="secondary" label={t.releaseControl} onClick={() => setControl(null)} />
+              <Button
+                size="sm"
+                variant="secondary"
+                label={takeover ? t.releaseTakeover : t.releaseControl}
+                onClick={() => setControl(null)}
+              />
               {endButton}
             </div>
           </div>
+          {takeover && <p className="text-xs break-words-keep text-muted-foreground">{t.takenOverNote}</p>}
           {endFailed}
           <LiveTerminalBox>
             <Suspense fallback={null}>
               <ManualTerminal
                 laneKey={laneKey}
                 label={t.terminalOf(laneKey)}
-                onReady={() => setControl("live")}
+                onReady={() => {
+                  setControl("live");
+                  setHeld(true);
+                }}
                 onEnd={(next) => {
                   setEnding(next);
                   setControl(null);
@@ -265,6 +294,21 @@ function ManualLaneScreen({
           cancelLabel={m.common.cancel}
           isActionLoading={endPending}
           onAction={() => void endLane(task)}
+        />
+      )}
+      {confirmingTakeover && (
+        <AlertDialog
+          isOpen
+          onOpenChange={(isOpen) => !isOpen && setConfirmingTakeover(false)}
+          title={t.takeOverTitle}
+          description={t.takeOverQuestion}
+          actionLabel={t.takeOver}
+          actionVariant="primary"
+          cancelLabel={m.common.cancel}
+          onAction={() => {
+            setConfirmingTakeover(false);
+            take();
+          }}
         />
       )}
     </>
@@ -465,8 +509,9 @@ function LiveLaneScreen({
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
  * The supervisor reads screens only while a panel follows the status with `watch`, so whoever shows
- * this view follows it so (see `useSupervisorStatus`). `takeControl` takes control of a web-manual lane's terminal as
- * the view first shows it (`ManualLaneScreen`).
+ * this view follows it so (see `useSupervisorStatus`). A working lane's terminal can be typed into (`ManualLaneScreen`):
+ * a web-manual lane's, or an autopilot lane's once the owner takes it over. `takeControl` takes control of a web-manual
+ * lane's terminal as the view first shows it.
  */
 export function LaneView({
   laneKey,
@@ -582,8 +627,15 @@ export function LaneView({
           <LaneDag dag={dag} />
         </Suspense>
       )}
-      {working && lane.webManual === true ? (
-        <ManualLaneScreen key={lane.key} laneKey={lane.key} task={lane.task} takeControl={takeControl}>
+      {working ? (
+        <ManualLaneScreen
+          key={lane.key}
+          laneKey={lane.key}
+          task={lane.task}
+          takeover={lane.webManual !== true}
+          takenOver={lane.takeover === true}
+          takeControl={lane.webManual === true && takeControl}
+        >
           {screen}
         </ManualLaneScreen>
       ) : (

@@ -87,6 +87,13 @@ export type Lane = {
   readonly webManual?: true;
   /** The ManualLaneStage request id that staged (or last reused) the web-manual lane. */
   readonly manualRequest?: string;
+  /**
+   * The owner took over this lane (not web-manual) as the one writer of its web terminal (web-terminal.ts): `since` when
+   * the writer attached, `lease` its web terminal lease. While set, the lane is treated like a web-manual lane by every
+   * automatic input path (steering and lane messages, nudges, IDLE-ESCALATE, goal resume, claim settlement and merges,
+   * dori lane send). Cleared when that lease ends for any reason, and every stale one when the supervisor worker starts.
+   */
+  readonly ownerTakeover?: { readonly since: string; readonly lease: string };
   readonly recoveryPending?: boolean;
   readonly recoveryPreviousPane?: string;
   /**
@@ -175,6 +182,15 @@ export type Lane = {
 };
 
 export const statusOf = (lane: Lane): LaneStatus => (lane.closedAt ? "closed" : (lane.status ?? "working"));
+
+/** Driven by its owner, so no automatic input reaches it: a web-manual lane, or one the owner took over (ownerTakeover). */
+export const ownerDriven = (lane: Pick<Lane, "webManual" | "ownerTakeover">): boolean => lane.webManual === true || lane.ownerTakeover !== undefined;
+
+/**
+ * The fields that end an owner takeover: the flag goes, and the lane's silence counts from `now` (lastReplyAt), so the
+ * time the owner spent in its terminal never makes it look idle (no nudge or IDLE-ESCALATE the moment it is released).
+ */
+export const takeoverReleased = (lane: Lane, now: number): Partial<Lane> => ({ ownerTakeover: undefined, lastReplyAt: Math.max(lane.lastReplyAt ?? 0, now) });
 
 export const preservesWork = ({ receipt }: Lane): boolean =>
   typeof receipt === "object" && receipt !== null && "preserveWork" in receipt && receipt.preserveWork === true;

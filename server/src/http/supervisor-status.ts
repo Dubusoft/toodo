@@ -133,6 +133,7 @@ const isLane = (value: unknown): boolean =>
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
+  (value.takeover === undefined || value.takeover === true) &&
   isDag(value.dag) &&
   isScreen(value.screen);
 

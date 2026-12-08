@@ -6,7 +6,7 @@ import {
   type LaneTerminalReply, type LaneTerminalRequest,
 } from "../../../../../src/lib/api.ts";
 import { runnerOf, type LaneOps, webTerminalGone } from "./lane-ops.ts";
-import { statusOf, type Lane, type Registry } from "./registry.ts";
+import { statusOf, takeoverReleased, type Lane, type Registry } from "./registry.ts";
 import { watchRunnerScreen } from "./runner-screen-watch.ts";
 import type { WebTerminalAttestation } from "./runner/protocol.ts";
 import { LOCAL_RUNNER } from "./runner/serve.ts";
@@ -22,6 +22,8 @@ export type WebTerminalDeps = {
   readonly post: (output: LaneTerminalOutput) => void;
   readonly laneEnded: (laneKey: string, task: number) => Promise<boolean>;
   readonly now: () => number;
+  // Where the takeover start and release lines go (the supervisor log by default).
+  readonly log?: (line: string) => void;
   // How often a watch of a runner without an hc machine mapping reads its screen.
   readonly screenPollMs?: number;
 };
@@ -68,6 +70,8 @@ type Lease = {
   hc?: HcTerminalConnection;
   attached?: Attached;
   checkingEnd?: true;
+  // A writer on a lane that is not web-manual: the write of its Lane.ownerTakeover, which its release waits behind.
+  takeover?: Promise<unknown>;
 };
 
 // A lease posts at most ~60 data events per second: the first output after an idle gap goes out at once.
@@ -101,6 +105,22 @@ const trackScreen = (screen: Screen, bytes: Uint8Array): void => {
 const sameTerminal = (a: WebTerminalAttestation, b: WebTerminalAttestation): boolean =>
   a.gen === b.gen && a.pane === b.pane && a.terminalId === b.terminalId;
 const hcPane = (pane: string | undefined): string | undefined => /^hc:(t[0-9a-z]+)$/.exec(pane ?? "")?.[1];
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").slice(0, 200);
+
+/**
+ * Clears every Lane.ownerTakeover left in the registry: no web terminal lease survives a supervisor worker restart, so
+ * each one is stale when the worker starts. Returns the keys released.
+ */
+export const clearOwnerTakeovers = async (registry: Registry, now: number): Promise<string[]> => {
+  const released: string[] = [];
+  for (const lane of await registry.open()) {
+    if (!lane.ownerTakeover) continue;
+    await registry.patch(lane.key, (fresh) => (fresh.ownerTakeover ? takeoverReleased(fresh, now) : undefined));
+    released.push(lane.key);
+  }
+  return released;
+};
+
 // hc starts with more credit than the browser window and is granted only
 // what the browser confirmed, so it may send this much before `through`.
 const hcAllowance = (through: number): number => Math.max(HC_INITIAL_CREDIT, through + LANE_TERMINAL_WINDOW_BYTES);
@@ -178,8 +198,9 @@ export class WebTerminals {
     if (lane?.key !== key || statusOf(lane) === "closed" || lane.recoveryPending || lane.launchUnconfirmed)
       return undefined;
     if (mode === "watch") return hcPane(lane.pane) ? lane : undefined;
-    return lane.webManual === true && typeof lane.task === "number" && Number.isSafeInteger(lane.task) &&
-      lane.task > 0 ? lane : undefined;
+    // Any other lane with an hc terminal can be taken over by the owner (Lane.ownerTakeover); never a review lane.
+    if (lane.webManual !== true) return !lane.review && hcPane(lane.pane) ? lane : undefined;
+    return typeof lane.task === "number" && Number.isSafeInteger(lane.task) && lane.task > 0 ? lane : undefined;
   }
 
   private async current(route: Route): Promise<Lane | undefined> {
@@ -199,7 +220,10 @@ export class WebTerminals {
   private async open(request: Extract<LaneTerminalRequest, { op: "attach" | "check" | "watch" }>): Promise<LaneTerminalReply> {
     const mode = request.op === "watch" ? "watch" : "writer";
     const lane = await this.eligible(request.laneKey, mode);
-    if (!lane) return refuse("not-eligible", mode === "watch" ? "The lane has no open hc terminal" : "The lane is not open for manual control");
+    if (!lane) {
+      return refuse("not-eligible", mode === "watch" ? "The lane has no open hc terminal; watch it again once it shows a terminal"
+        : "The lane is not open for manual control (closed, a review lane, recovering, or without an hc terminal); try again once it shows a terminal");
+    }
     const machine = this.machine(lane);
     // A runner not added to this host's hc (no hc-machines.ts entry) cannot be attached over hc: it is watched through
     // its runner's screen reads instead.
@@ -262,6 +286,15 @@ export class WebTerminals {
         channel.detach();
         return stale();
       }
+      // The owner's writer on a lane that is not web-manual takes it over: recorded before any input is accepted, so
+      // every automatic input path leaves the lane alone from here on.
+      if (terminal.mode === "writer" && !lane.webManual) {
+        await this.takeover(lease);
+        if (!this.opening(lease)) {
+          channel.detach();
+          return unavailable();
+        }
+      }
       if (terminal.mode === "writer") terminal.channel.resize(request.cols, request.rows);
       const attached: Attached = {
         terminal, buffer: new Uint8Array(LANE_TERMINAL_DATA_MAX_BYTES), backlog: [], received: 0, used: 0, sent: 0,
@@ -309,6 +342,32 @@ export class WebTerminals {
       hc.close();
       throw e;
     }
+  }
+
+  private takeover(lease: Lease): Promise<unknown> {
+    const key = lease.route.lane.key;
+    const ownerTakeover = { since: new Date(this.deps.now()).toISOString(), lease: lease.id };
+    const write = this.deps.registry.patch(key, (fresh) => (statusOf(fresh) === "closed" ? undefined : { ownerTakeover }));
+    lease.takeover = write.then(() => this.log(`LANE_OWNER_TAKEOVER ${key} lease=${lease.id}: the owner writes in its web terminal; automatic input waits until the owner releases it`));
+    return lease.takeover;
+  }
+
+  // Clears the lane's takeover once its write settled, only while it is still this lease's.
+  private release(lease: Lease, reason: LaneTerminalCloseReason): void {
+    const written = lease.takeover;
+    if (!written) return;
+    lease.takeover = undefined;
+    const key = lease.route.lane.key;
+    void written.catch(() => undefined)
+      .then(() => this.deps.registry.patch(key, (fresh) => (fresh.ownerTakeover?.lease === lease.id ? takeoverReleased(fresh, this.deps.now()) : undefined)))
+      .then(
+        () => this.log(`LANE_OWNER_RELEASED ${key} lease=${lease.id} (${reason}): automatic input resumes`),
+        (e: unknown) => this.log(`LANE_OWNER_RELEASE_FAILED ${key} lease=${lease.id}: ${errorText(e)}; restart the supervisor to clear the takeover`),
+      );
+  }
+
+  private log(line: string): void {
+    (this.deps.log ?? ((text: string) => { console.error(text); }))(line);
   }
 
   private active(lease: Lease): boolean {
@@ -509,6 +568,7 @@ export class WebTerminals {
       try { attached.terminal.channel.detach(); } catch { /* hc already lost the channel */ }
     }
     lease.hc?.close();
+    this.release(lease, reason);
     if (attached) this.deps.post({ type: "end", lease: lease.id, reason });
   }
 

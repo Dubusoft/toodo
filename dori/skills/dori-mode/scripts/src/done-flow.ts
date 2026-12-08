@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ManualLaneEnd } from "../../../../../src/lib/api.ts";
 import { type DoriConfig, reportQuietLane } from "./config.ts";
 import { githubTargets } from "./github-events.ts";
-import { type Claim, type ClaimedPull, type Lane, type Registry, statusOf, withStatus } from "./registry.ts";
+import { type Claim, type ClaimedPull, type Lane, ownerDriven, type Registry, statusOf, withStatus } from "./registry.ts";
 import { ghJson } from "./gh-json.ts";
 import { type Clock, iso, type Ran, type Runner } from "./run.ts";
 import { OPEN_STATES, openOperations, type Operation, operationId, type OperationStore, plan, type ReadBack, settleOperation } from "./operations.ts";
@@ -933,8 +933,9 @@ const watchLane = async (deps: FlowDeps, listed: Lane, push: Emit): Promise<void
   let claim = lane.claim;
   if (statusOf(lane) !== "done-claimed" || !claim) return;
   // A review lane's claim is the review gate's to take in and close (D7); the done watcher never settles it. Nor a
-  // web-manual lane's: its owner drives it and completes its task.
-  if (lane.review || lane.webManual) return;
+  // web-manual lane's: its owner drives it and completes its task. A lane the owner took over keeps its claim as it is
+  // (not announced, objected to, settled or closed) until the owner releases it; the next pass after that goes on.
+  if (lane.review || ownerDriven(lane)) return;
   const machine = machineClose(lane);
   if (!claim.emitted) {
     // Enqueued before the emitted mark is saved: a crash in between repeats the announcement instead of losing it
