@@ -37,6 +37,12 @@ const ROW_GAP = 12;
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1;
 const FIT_PADDING = 0.1;
+/**
+ * The least and the most height of the graph's panel, in pixels: room for one row of steps, and a limit past which a
+ * tall graph is drawn smaller rather than push the lane's terminal below it out of view.
+ */
+const MIN_GRAPH_HEIGHT = 96;
+const MAX_GRAPH_HEIGHT = 480;
 
 /**
  * Where edges meet a step: the middle of its left side, where they come in, and of its right side, where they leave.
@@ -113,8 +119,18 @@ type StepData = {
 };
 type StepNode = Node<StepData, "step">;
 
-/** A run laid out for React Flow: `key` changes only when a step moves, and `steps` lists the steps column by column. */
-type RunLayout = { readonly key: string; readonly nodes: StepNode[]; readonly edges: Edge[]; readonly steps: readonly StepData[] };
+/**
+ * A run laid out for React Flow: `key` changes only when a step moves, `steps` lists the steps column by column, and
+ * `width` and `height` are the graph's size at zoom 1.
+ */
+type RunLayout = {
+  readonly key: string;
+  readonly nodes: StepNode[];
+  readonly edges: Edge[];
+  readonly steps: readonly StepData[];
+  readonly width: number;
+  readonly height: number;
+};
 
 /**
  * Lays `run` out left to right: a column for each wave, in order, its steps stacked and centred on the tallest column,
@@ -188,6 +204,8 @@ function layoutRun(run: SupervisorDagRun, t: DagMessages): RunLayout {
     nodes,
     edges,
     steps: nodes.map((node) => node.data),
+    width: columns.length * (STEP_WIDTH + COLUMN_GAP) - COLUMN_GAP,
+    height: tallest * (STEP_HEIGHT + ROW_GAP) - ROW_GAP,
   };
 }
 
@@ -244,32 +262,56 @@ function FitOnChange({ layout }: { layout: string }) {
 }
 
 /**
- * `run`'s graph in a panel of a fixed height, fitted to it, which React Flow draws read-only: nothing is dragged,
- * connected, selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader cannot
- * read inside React Flow's application role, so a list it reads says the same. Callers key it by run.
+ * The height of the panel `layout` is drawn in when the panel is `width` pixels wide: the graph's height at the zoom
+ * that fits its width, with the margin around it, kept within the panel's least and most height.
+ */
+function panelHeight(layout: RunLayout, width: number): number {
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, width / ((1 + FIT_PADDING) * layout.width)));
+  return Math.min(MAX_GRAPH_HEIGHT, Math.max(MIN_GRAPH_HEIGHT, Math.ceil(layout.height * zoom * (1 + FIT_PADDING))));
+}
+
+/**
+ * `run`'s graph in a panel as tall as the graph is at the zoom that fits it to the panel's width (`panelHeight`),
+ * fitted to it, which React Flow draws read-only: nothing is dragged, connected, selected, or deleted, and dragging
+ * pans the view. The graph is drawn for the eye: a screen reader cannot read inside React Flow's application role, so
+ * a list it reads says the same. Callers key it by run.
  */
 function RunGraph({ id, run }: { id: string; run: SupervisorDagRun }) {
   const t = useMessages().details.lane.dag;
   const layout = layoutRun(run, t);
   const box = useRef<HTMLDivElement>(null);
-  // The panel's size, read before the first paint, so that React Flow draws the graph fitted from the start.
-  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  // The panel's width, read before the first paint so that React Flow draws the graph fitted from the start, and again
+  // whenever the panel changes size; its height follows from it.
+  const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
     const element = box.current;
-    if (element !== null) setSize({ width: element.clientWidth, height: element.clientHeight });
+    if (element === null) return;
+    // Sized at once, not at the next render, so that a fold opening around the panel slides to the height it ends at.
+    element.style.height = `${panelHeight(layout, element.clientWidth)}px`;
+    setWidth(element.clientWidth);
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
+  const height = panelHeight(layout, width ?? 0);
   return (
-    <div id={id} className="relative h-44 overflow-hidden rounded-md border">
-      <div ref={box} aria-hidden className="size-full">
-        {size !== null && (
+    <div
+      id={id}
+      ref={box}
+      // The height inside the border, where React Flow draws.
+      style={{ height }}
+      className="relative box-content overflow-hidden rounded-md border"
+    >
+      <div aria-hidden className="size-full">
+        {width !== null && (
           <ReactFlow
             nodes={layout.nodes}
             edges={layout.edges}
             nodeTypes={nodeTypes}
             // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
             defaultMarkerColor={null}
-            width={size.width}
-            height={size.height}
+            width={width}
+            height={height}
             fitView
             fitViewOptions={{ padding: FIT_PADDING }}
             minZoom={MIN_ZOOM}
