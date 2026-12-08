@@ -9,7 +9,7 @@ import { runStartupCheck } from "../src/runner/fs-safety.ts";
 import { HUB_FILE, readRunnerRows, RUNNER_OFFLINE_MS, RUNNER_SILENT_CLOSE_MS, RunnerHub } from "../src/runner/hub.ts";
 import { Outbox } from "../src/runner/outbox.ts";
 import { acceptRunners, drainRunnerAdmin, loadIdentity, type ObservedLane, queueRunnerAdmin, runnerAdminResult, serveRunner, trackedConnector } from "../src/runner/serve.ts";
-import { decodeFrame, encodeFrame, MAX_FRAME_BYTES, MIN_PROTO, runnerControl } from "../src/runner/protocol.ts";
+import { decodeFrame, encodeFrame, MAX_FRAME_BYTES, MIN_PROTO, PROTO, runnerControl } from "../src/runner/protocol.ts";
 import type { Timers } from "../src/runner/call.ts";
 import { memoryNetwork } from "./support/memory-transport.ts";
 import { RunnerState } from "../src/runner/state.ts";
@@ -30,7 +30,7 @@ const waiter = <T>() => {
   };
 };
 
-test.each([12, 13])("direct and queued file operations pass admitted proto %i and enforce the frame limits", async (proto) => {
+test.each([MIN_PROTO, PROTO])("direct and queued file operations pass admitted proto %i and enforce the frame limits", async (proto) => {
   const tmp = withState(); cleanups.push(tmp.done);
   const hub = new RunnerHub({ stateDir: tmp.dir, now: () => 1000, monotonic: () => 1000, epoch: 1, commit: () => true });
   cleanups.push(() => hub.close());
@@ -184,7 +184,7 @@ test("a local runner over the real unix socket says hello, replays its outbox, h
 
   // dori status reads the persisted row.
   const status = await collectStatus(deps);
-  expect(status.runners?.[0]).toMatchObject({ label: "local", state: "connected", proto: 13, gen: 1, heartbeatAgeSec: 0 });
+  expect(status.runners?.[0]).toMatchObject({ label: "local", state: "connected", proto: 14, gen: 1, heartbeatAgeSec: 0 });
   // The lane count is the registry's open lanes on the machine, not the hello inventory ("demo" is not in the registry).
   expect(renderStatus(status)).toMatch(/^- local: 연결됨 · 레인 0개 · 미전달 이벤트 1개 \(가장 오래된 것 \d+초 전\)$/m);
 

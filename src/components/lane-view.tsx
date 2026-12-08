@@ -33,6 +33,8 @@ import { useSupervisorStatus } from "@/web/supervisor-status";
 // xterm.js loads with the first lane terminal shown live or taken control of.
 const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => ({ default: module.LaneWatch })));
 const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
+// React Flow loads with the first lane workflow shown.
+const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
 
 /** The live terminal's height: the share of the window a lane's recent screen may take (`terminal-screen.tsx`). */
 const LIVE_TERMINAL_HEIGHT = "60dvh";
@@ -457,7 +459,8 @@ function LiveLaneScreen({
 
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
- * progress line, its thread and pull request, and its terminal, live while it works (`LiveLaneScreen`).
+ * progress line, its thread and pull request, its workflow runs while it works (`LaneDag`), and its terminal, live
+ * while it works (`LiveLaneScreen`).
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -512,6 +515,11 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
+  // A working lane's workflow runs, once its omo reported any; a read that failed shows nothing.
+  const dag =
+    working && lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && lane.dag.runs.length > 0
+      ? lane.dag
+      : null;
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
   const screen = working ? (
@@ -572,6 +580,11 @@ export function LaneView({
           {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         </dl>
       </details>
+      {dag !== null && (
+        <Suspense fallback={null}>
+          <LaneDag dag={dag} />
+        </Suspense>
+      )}
       {working && lane.webManual === true ? (
         <ManualLaneScreen key={lane.key} laneKey={lane.key} task={lane.task} takeControl={takeControl}>
           {screen}

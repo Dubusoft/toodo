@@ -1,0 +1,58 @@
+// A lane's workflow (DAG) runs, as the app draws them. omo publishes each change of a session's workflow runs as the
+// `omo.dag.updated` extension event (`pi.rpc.emit`), which a TUI session's control socket does not forward but its own
+// extensions hear on the in-process bus (`senpi:extension-rpc-event`). A runner therefore starts each omo lane with the
+// DAG bridge extension (omo-dag-bridge.ts), which writes the lane session's runs, without prompts, to the lane's DAG file;
+// the runner reads that file for `q.lane.dag`, and the status panel sends it with the lane's screen.
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag } from "../../../../../src/lib/supervisor-status.ts";
+
+/** The environment variable naming the file the bridge writes. */
+export const LANE_DAG_ENV = "DORI_LANE_DAG";
+/** The version of the file's shape; a file of another version is not read. */
+export const LANE_DAG_VERSION = 1;
+/** The newest runs the bridge keeps. */
+export const LANE_DAG_MAX_RUNS = 5;
+/** The nodes of one run the bridge keeps. */
+export const LANE_DAG_MAX_NODES = 128;
+/** The longest error message the bridge keeps for a node. */
+export const LANE_DAG_ERROR_CHARS = 300;
+/** The largest DAG file the runner reads, in bytes. */
+export const LANE_DAG_MAX_BYTES = 256 * 1024;
+
+/**
+ * The file the bridge writes: `session`, the omo session the runs belong to; `at`, the epoch milliseconds it wrote them;
+ * `runs`, its newest runs (at most LANE_DAG_MAX_RUNS), oldest first.
+ */
+export type LaneDagFile = { readonly v: typeof LANE_DAG_VERSION; readonly session: string; readonly at: number; readonly runs: readonly SupervisorDagRun[] };
+
+/**
+ * Lane `key`'s DAG file on its host: under `~/.cache`, which the lane sandbox lets the lane write and the runner reads.
+ * Keyed by lane, so a recovered lane's new omo process writes over its predecessor's file.
+ */
+export const laneDagFile = (key: string, home: string = homedir()): string => join(home, ".cache", "dori", "lane-dag", `${key}.json`);
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === "string";
+const optText = (v: unknown): boolean => v === undefined || isText(v);
+
+const isNode = (v: unknown): v is SupervisorDagNode =>
+  isObject(v) && isText(v.id) && optText(v.label) && isText(v.state) &&
+  Array.isArray(v.dependsOn) && v.dependsOn.every(isText) && Number.isSafeInteger(v.attempt) &&
+  (v.paused === undefined || v.paused === true) && optText(v.startedAt) && optText(v.completedAt) && optText(v.error);
+
+const isRun = (v: unknown): v is SupervisorDagRun =>
+  isObject(v) && isText(v.runId) && (v.name === null || isText(v.name)) && isText(v.status) &&
+  isText(v.createdAt) && isText(v.updatedAt) && optText(v.completedAt) &&
+  isObject(v.counts) && Object.values(v.counts).every((n) => Number.isSafeInteger(n)) &&
+  Array.isArray(v.nodes) && v.nodes.length <= LANE_DAG_MAX_NODES && v.nodes.every(isNode) &&
+  Array.isArray(v.waves) && v.waves.every((wave) => Array.isArray(wave) && wave.every(isText));
+
+/** The runs a DAG file holds, as the panel sends them; undefined for a file of another version or shape. */
+export const parseLaneDag = (text: string): SupervisorLaneDag | undefined => {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return undefined; }
+  if (!isObject(value) || value.v !== LANE_DAG_VERSION || !isText(value.session) || !Number.isFinite(value.at)) return undefined;
+  if (!Array.isArray(value.runs) || value.runs.length > LANE_DAG_MAX_RUNS || !value.runs.every(isRun)) return undefined;
+  return { at: value.at as number, runs: value.runs };
+};

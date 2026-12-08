@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { RunnerCalls, RunnerUnavailable, QueryFailed } from "../src/runner/call.ts";
 import type { RunnerCallsDeps, Timers } from "../src/runner/call.ts";
-import { MIN_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
+import { LANE_DAG_PROTO, MIN_PROTO, STYLED_SCREEN_PROTO, type AnyRunnerEvent, type RunnerControl } from "../src/runner/protocol.ts";
 
 type Timer = { fn: () => void; ms: number; live: boolean };
 const fakeTimers = () => {
@@ -168,6 +168,17 @@ test("a styled screen is refused as outdated before a send or timer for a runner
   const current = setup({ proto: STYLED_SCREEN_PROTO });
   void current.calls.query("box", "q.screen", { pane: "p", lines: 40, source: "styled" });
   expect(current.controls.map((c) => c.body.source)).toEqual(["styled"]);
+});
+
+test("a q.lane.dag is refused as outdated before a send or timer for a runner older than it, and sent to one that has it", async () => {
+  for (const proto of [LANE_DAG_PROTO - 1, undefined]) {
+    const old = setup({ proto });
+    await expect(old.calls.query("box", "q.lane.dag", { key: "a" })).rejects.toMatchObject({ why: "outdated" });
+    expect([old.controls.length, old.t.timers.length, old.calls.pending()]).toEqual([0, 0, 0]);
+  }
+  const current = setup({ proto: LANE_DAG_PROTO });
+  void current.calls.query("box", "q.lane.dag", { key: "a" });
+  expect(current.controls.map((c) => c.type)).toEqual(["q.lane.dag"]);
 });
 
 test("an unknown proto still sends commands and ordinary queries", async () => {

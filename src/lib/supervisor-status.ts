@@ -12,6 +12,52 @@ export type SupervisorLaneStatus = "working" | "paused" | "done-claimed" | "veri
  */
 export type SupervisorScreen = { readonly text: string; readonly styled?: string };
 
+/**
+ * A workflow node's state as omo's DAG names it: `pending`, `blocked`, `scheduled`, `running`, `completed`, `failed`,
+ * `cancelled` or `skipped`. A string, so a state a newer omo adds still reaches the app, which draws it as unknown.
+ */
+export type SupervisorDagNodeState = string;
+
+/** One node of a lane's workflow run: its id, the label it was given, its state and what it waits for. */
+export type SupervisorDagNode = {
+  readonly id: string;
+  readonly label?: string;
+  readonly state: SupervisorDagNodeState;
+  /** The ids of the nodes it depends on (its incoming edges). */
+  readonly dependsOn: readonly string[];
+  readonly attempt: number;
+  /** The node is held by a paused run. */
+  readonly paused?: true;
+  /** ISO times the node started and settled, when it has. */
+  readonly startedAt?: string;
+  readonly completedAt?: string;
+  /** The last error's message, cut short. */
+  readonly error?: string;
+};
+
+/** One workflow (mass-ulw) run of a lane's omo session, as omo's `omo.dag.updated` projects it, without prompts. */
+export type SupervisorDagRun = {
+  readonly runId: string;
+  readonly name: string | null;
+  /** The run's status as omo names it (`running`, `paused`, `completed`, `failed`, `cancelled`, ...). */
+  readonly status: string;
+  /** ISO times. */
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly completedAt?: string;
+  /** How many nodes are in each state, and `total`. */
+  readonly counts: Readonly<Record<string, number>>;
+  readonly nodes: readonly SupervisorDagNode[];
+  /** The waves in order, each the ids of its nodes. */
+  readonly waves: readonly (readonly string[])[];
+};
+
+/**
+ * A lane's workflow runs, newest last, and `at`, the epoch milliseconds the lane's omo last reported them. Empty `runs`
+ * when its session has started none.
+ */
+export type SupervisorLaneDag = { readonly at: number; readonly runs: readonly SupervisorDagRun[] };
+
 /** One open lane as the panel shows it. */
 export type SupervisorLane = {
   readonly key: string;
@@ -43,6 +89,12 @@ export type SupervisorLane = {
    * nobody was watching the panel then, an error when the screen could not be read.
    */
   readonly screen: SupervisorScreen | { readonly error: string } | null;
+  /**
+   * The lane's workflow runs, read with its screen while a panel is watching: `null` when nobody was, or when its omo
+   * has reported none (an agent without the DAG bridge, a runner too old to read it); an error when the read failed.
+   * Absent from an older supervisor.
+   */
+  readonly dag?: SupervisorLaneDag | { readonly error: string } | null;
 };
 
 /** One runner machine Dori knows, connected or not, `local` (this host) first. */

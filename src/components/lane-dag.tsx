@@ -1,0 +1,370 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  Ban,
+  Circle,
+  CircleCheck,
+  CircleHelp,
+  CircleX,
+  Clock,
+  LoaderCircle,
+  Lock,
+  SkipForward,
+  type LucideIcon,
+} from "lucide-react";
+import { Badge } from "@astryxdesign/core/Badge";
+import { Selector } from "@astryxdesign/core/Selector";
+import { Handle, MarkerType, Position, ReactFlow, useReactFlow, useStore, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { Collapse, CollapseChevron } from "@/components/collapse";
+import { age, useNow } from "@/components/supervisor-status-panel";
+import { toneBadges } from "@/components/task-common";
+import { panDuration } from "@/components/timeline/geometry";
+import { useI18n, useMessages, type Locale } from "@/lib/i18n";
+import { barStyles, toneOutline, tonePanel, toneText, type Tone } from "@/lib/status-styles";
+import type { SupervisorDagNode, SupervisorDagRun, SupervisorLaneDag } from "@/lib/supervisor-status";
+import { formatClock } from "@/lib/timeline";
+import { cn } from "@/lib/utils";
+import type { Messages } from "@/locales/en";
+
+type DagMessages = Messages["details"]["lane"]["dag"];
+
+/** A step's box, and the room between the columns (waves) and between the steps of a column, in pixels at zoom 1. */
+const STEP_WIDTH = 176;
+const STEP_HEIGHT = 44;
+const COLUMN_GAP = 40;
+const ROW_GAP = 12;
+/** The zoom the graph is fitted within, never larger than life nor too small to read, and the margin around it. */
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 1;
+const FIT_PADDING = 0.1;
+
+/**
+ * Where edges meet a step: the middle of its left side, where they come in, and of its right side, where they leave.
+ * Given with each step's size, they let React Flow draw the edges without measuring the steps, and keep the edges in
+ * place while each new snapshot draws the graph again. Each step also draws them as handles of no size (`pointHandle`):
+ * React Flow measures a step's handles again whenever it observes the step, and finds them at the same points.
+ */
+const STEP_HANDLES = [
+  { type: "target" as const, position: Position.Left, x: 0, y: STEP_HEIGHT / 2, width: 0, height: 0 },
+  { type: "source" as const, position: Position.Right, x: STEP_WIDTH, y: STEP_HEIGHT / 2, width: 0, height: 0 },
+];
+const pointHandle = { width: 0, height: 0, minWidth: 0, minHeight: 0, border: 0 };
+
+const arrow = { type: MarkerType.ArrowClosed };
+/** The edges into a running step stand out, as the timeline's chain of a selected task does. */
+const activeArrow = { type: MarkerType.ArrowClosed, color: "var(--foreground)" };
+const activeEdgeStyle = { stroke: "var(--foreground)", strokeWidth: 1.5 };
+
+/** The step states omo names; a step in any other state is drawn as unknown. */
+type StepState = "pending" | "blocked" | "scheduled" | "running" | "completed" | "failed" | "cancelled" | "skipped";
+
+/** A step's box, the color of its state line, and the icon that starts that line. */
+type StepLook = { readonly box: string; readonly text: string; readonly icon: LucideIcon };
+
+/** A step that has not run yet is outlined with dashes, as the timeline draws a task that cannot start yet. */
+const notRun = cn(barStyles.blocked, "bg-card");
+
+const stepLooks: Record<StepState, StepLook> = {
+  pending: { box: notRun, text: toneText.neutral, icon: Circle },
+  blocked: { box: notRun, text: toneText.neutral, icon: Lock },
+  scheduled: { box: notRun, text: toneText.neutral, icon: Clock },
+  running: { box: cn(tonePanel.info, "border-sky-500 shadow-sm dark:border-sky-400"), text: toneText.info, icon: LoaderCircle },
+  completed: { box: barStyles.done, text: toneText.success, icon: CircleCheck },
+  failed: { box: tonePanel.danger, text: toneText.danger, icon: CircleX },
+  cancelled: { box: cn(toneOutline.neutral, "bg-muted"), text: toneText.neutral, icon: Ban },
+  skipped: { box: cn(barStyles.blocked, "bg-muted text-muted-foreground"), text: toneText.neutral, icon: SkipForward },
+};
+const unknownLook: StepLook = { box: cn(toneOutline.neutral, "bg-card"), text: toneText.neutral, icon: CircleHelp };
+
+/** The run statuses omo names and the tone of each; a run in any other status is neutral. */
+const runTones: Record<"running" | "paused" | "completed" | "failed" | "cancelled", Tone> = {
+  running: "info",
+  paused: "attention",
+  completed: "success",
+  failed: "danger",
+  cancelled: "neutral",
+};
+
+/** Whether `key`, a state or status from omo, is one of `record`'s own keys, never a name inherited from `Object`. */
+function own<K extends string>(record: Record<K, unknown>, key: string): key is K {
+  return Object.hasOwn(record, key);
+}
+
+const runName = (run: SupervisorDagRun) => run.name ?? run.runId;
+const runStatus = (status: string, t: DagMessages) => (own(t.runStatus, status) ? t.runStatus[status] : status);
+
+/** A run as the run switch lists it: its status and when it started, which tell apart two runs of one name. */
+function runDescription(run: SupervisorDagRun, t: DagMessages, locale: Locale): string {
+  const started = Date.parse(run.createdAt);
+  const status = runStatus(run.status, t);
+  return Number.isNaN(started) ? status : `${status} · ${formatClock(Math.floor(started / 1000), locale)}`;
+}
+
+/** Whether the user asks for less motion: the edges into a running step then stay still. */
+const lessMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+
+/** A step with its name (label or id), its state line, its look, and the names of the steps it runs after. */
+type StepData = {
+  readonly step: SupervisorDagNode;
+  readonly name: string;
+  readonly detail: string;
+  readonly look: StepLook;
+  readonly after: readonly string[];
+};
+type StepNode = Node<StepData, "step">;
+
+/** A run laid out for React Flow: `key` changes only when a step moves, and `steps` lists the steps column by column. */
+type RunLayout = { readonly key: string; readonly nodes: StepNode[]; readonly edges: Edge[]; readonly steps: readonly StepData[] };
+
+/**
+ * Lays `run` out left to right: a column for each wave, in order, its steps stacked and centred on the tallest column,
+ * then a column of the steps no wave names. An edge leads into each step from each step it depends on.
+ */
+function layoutRun(run: SupervisorDagRun, t: DagMessages): RunLayout {
+  const byId = new Map(run.nodes.map((step) => [step.id, step]));
+  const placed = new Set<string>();
+  const columns: SupervisorDagNode[][] = [];
+  for (const wave of run.waves) {
+    const column = wave.flatMap((id) => {
+      const step = byId.get(id);
+      if (step === undefined || placed.has(id)) return [];
+      placed.add(id);
+      return [step];
+    });
+    if (column.length > 0) columns.push(column);
+  }
+  const unplaced = run.nodes.filter((step) => !placed.has(step.id));
+  if (unplaced.length > 0) columns.push(unplaced);
+  const nameOf = (step: SupervisorDagNode) => step.label ?? step.id;
+  const dataOf = (step: SupervisorDagNode): StepData => ({
+    step,
+    name: nameOf(step),
+    detail: [
+      own(t.stepState, step.state) ? t.stepState[step.state] : step.state,
+      step.attempt > 1 ? t.attempt(step.attempt) : null,
+      step.paused === true ? t.paused : null,
+    ]
+      .filter((part) => part !== null)
+      .join(" · "),
+    look: own(stepLooks, step.state) ? stepLooks[step.state] : unknownLook,
+    after: step.dependsOn.flatMap((id) => {
+      const prerequisite = byId.get(id);
+      return prerequisite === undefined ? [] : [nameOf(prerequisite)];
+    }),
+  });
+  const tallest = Math.max(0, ...columns.map((column) => column.length));
+  const nodes = columns.flatMap((column, x) =>
+    column.map(
+      (step, y): StepNode => ({
+        id: step.id,
+        type: "step",
+        position: { x: x * (STEP_WIDTH + COLUMN_GAP), y: ((tallest - column.length) / 2 + y) * (STEP_HEIGHT + ROW_GAP) },
+        data: dataOf(step),
+        width: STEP_WIDTH,
+        height: STEP_HEIGHT,
+        measured: { width: STEP_WIDTH, height: STEP_HEIGHT },
+        handles: STEP_HANDLES,
+      }),
+    ),
+  );
+  const still = lessMotion();
+  const edges = run.nodes.flatMap((step) => {
+    const running = step.state === "running";
+    return step.dependsOn
+      .filter((id) => byId.has(id))
+      .map(
+        (id): Edge => ({
+          id: `${id}->${step.id}`,
+          source: id,
+          target: step.id,
+          animated: running && !still,
+          markerEnd: running ? activeArrow : arrow,
+          style: running ? activeEdgeStyle : undefined,
+        }),
+      );
+  });
+  return {
+    key: columns.map((column) => column.map((step) => step.id).join(",")).join("|"),
+    nodes,
+    edges,
+    steps: nodes.map((node) => node.data),
+  };
+}
+
+const nodeTypes = { step: StepView };
+
+/** A step's box: its name, then its state line, which starts with its state's icon. A failed step says why on hover. */
+function StepView({ data: { step, name, detail, look } }: NodeProps<StepNode>) {
+  const Icon = look.icon;
+  return (
+    <div
+      data-state={step.state}
+      title={step.state === "failed" && step.error !== undefined ? `${name}\n${step.error}` : name}
+      className={cn("flex size-full flex-col justify-center rounded-md border bg-card px-2 py-1 text-xs text-foreground", look.box)}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} style={pointHandle} />
+      <span className="truncate font-medium">{name}</span>
+      <span className={cn("flex min-w-0 items-center gap-1", look.text)}>
+        <Icon aria-hidden className={cn("size-3 shrink-0", step.state === "running" && "motion-safe:animate-spin")} />
+        <span className="truncate">{detail}</span>
+      </span>
+      <Handle type="source" position={Position.Right} isConnectable={false} style={pointHandle} />
+    </div>
+  );
+}
+
+/** A step as the screen reader's list of a run's steps says it: its name and state line, what it runs after, and why it failed. */
+function stepText({ step, name, detail, after }: StepData, t: DagMessages): string {
+  return [
+    `${name}: ${detail}`,
+    after.length > 0 ? t.after(after.join(", ")) : null,
+    step.state === "failed" ? (step.error ?? null) : null,
+  ]
+    .filter((part) => part !== null)
+    .join(", ");
+}
+
+/**
+ * Fits the graph to its panel again when a step moves or the panel changes size, the view moving there as the timeline
+ * pans. The first fit is React Flow's own, drawn before the first paint.
+ */
+function FitOnChange({ layout }: { layout: string }) {
+  const { fitView } = useReactFlow();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    void fitView({ padding: FIT_PADDING, duration: panDuration() });
+  }, [layout, width, height]);
+  return null;
+}
+
+/**
+ * `run`'s graph in a panel of a fixed height, fitted to it, which React Flow draws read-only: nothing is dragged,
+ * connected, selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader cannot
+ * read inside React Flow's application role, so a list it reads says the same. Callers key it by run.
+ */
+function RunGraph({ id, run }: { id: string; run: SupervisorDagRun }) {
+  const t = useMessages().details.lane.dag;
+  const layout = layoutRun(run, t);
+  const box = useRef<HTMLDivElement>(null);
+  // The panel's size, read before the first paint, so that React Flow draws the graph fitted from the start.
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element !== null) setSize({ width: element.clientWidth, height: element.clientHeight });
+  }, []);
+  return (
+    <div id={id} className="relative h-44 overflow-hidden rounded-md border">
+      <div ref={box} aria-hidden className="size-full">
+        {size !== null && (
+          <ReactFlow
+            nodes={layout.nodes}
+            edges={layout.edges}
+            nodeTypes={nodeTypes}
+            // Arrowheads take the line color (`--xy-edge-stroke`) instead of a fixed light gray.
+            defaultMarkerColor={null}
+            width={size.width}
+            height={size.height}
+            fitView
+            fitViewOptions={{ padding: FIT_PADDING }}
+            minZoom={MIN_ZOOM}
+            maxZoom={MAX_ZOOM}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            nodesFocusable={false}
+            edgesFocusable={false}
+            elementsSelectable={false}
+            disableKeyboardA11y
+            deleteKeyCode={null}
+            selectionKeyCode={null}
+            multiSelectionKeyCode={null}
+            // The wheel scrolls the lane's view past the graph, as it would past a picture.
+            zoomOnScroll={false}
+            zoomOnDoubleClick={false}
+            preventScrolling={false}
+            proOptions={{ hideAttribution: true }}
+          >
+            <FitOnChange layout={layout.key} />
+          </ReactFlow>
+        )}
+      </div>
+      <ol aria-label={t.steps(runName(run))} className="sr-only">
+        {layout.steps.map((step) => (
+          <li key={step.step.id}>{stepText(step, t)}</li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/**
+ * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live: the newest run, or an earlier
+ * one picked in its place, as a graph with a column for each wave (`RunGraph`). Above it a line says the run's name,
+ * status, and progress, and how long ago the lane reported its runs. Picking the newest run again follows the newest as
+ * more arrive. The graph folds away under its heading, which keeps that line.
+ */
+export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
+  const { locale, m } = useI18n();
+  const t = m.details.lane.dag;
+  const now = useNow();
+  const graphId = useId();
+  const [open, setOpen] = useState(true);
+  // The run picked among the lane's earlier ones; null follows the newest.
+  const [picked, setPicked] = useState<string | null>(null);
+  const newest = dag.runs[dag.runs.length - 1];
+  const run = dag.runs.find((candidate) => candidate.runId === picked) ?? newest;
+  const name = runName(run);
+  const tone = own(runTones, run.status) ? runTones[run.status] : "neutral";
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <h5 className="text-xs font-medium text-muted-foreground">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={graphId}
+              className="-mx-1 flex items-center gap-1 rounded-sm px-1 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-md:min-h-11"
+              onClick={() => setOpen(!open)}
+            >
+              <CollapseChevron open={open} className="size-3.5" />
+              {t.title}
+            </button>
+          </h5>
+          {dag.runs.length > 1 ? (
+            <Selector
+              label={t.run}
+              isLabelHidden
+              size="sm"
+              controlClassName="max-md:min-h-11"
+              options={[...dag.runs].reverse().map((option) => ({
+                value: option.runId,
+                label: runName(option),
+                description: runDescription(option, t, locale),
+              }))}
+              value={run.runId}
+              onChange={(value) => setPicked(value === null || value === newest.runId ? null : value)}
+            />
+          ) : (
+            <span className="min-w-0 truncate text-xs font-medium" title={name}>
+              {name}
+            </span>
+          )}
+          <Badge variant={toneBadges[tone]} label={runStatus(run.status, t)} />
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {t.progress(run.counts.completed ?? 0, run.counts.total ?? run.nodes.length)}
+          </span>
+        </div>
+        <span className="text-xs text-muted-foreground">{t.reported(age(now - dag.at, m.settings.supervisorPanel))}</span>
+      </div>
+      <Collapse open={open}>
+        <RunGraph key={run.runId} id={graphId} run={run} />
+      </Collapse>
+    </div>
+  );
+}

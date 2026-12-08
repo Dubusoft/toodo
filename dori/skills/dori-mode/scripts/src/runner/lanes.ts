@@ -6,7 +6,9 @@ import type { Proc } from "../lane-memory.ts";
 import { ASK_SCREEN_LINES, askingLine, sandboxOutsidePrompt, screenQuestion, type ScreenQuestion } from "../ask-user.ts";
 import { listPanes, paneAlive, readScreen, sendGuarded, sendVerified, type Pane } from "../panes.ts";
 import type { Clock, Runner } from "../run.ts";
-import { agentArgv, argvModel, manualAgentArgv, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
+import { agentArgv, argvModel, manualAgentArgv, omoBridgeArgv, outsideDenyRules, powershellLaunchLine, quote, removeLegacyLaneMcp } from "./lane-launch.ts";
+import { LANE_DAG_ENV, laneDagFile } from "../lane-dag.ts";
+import { installOmoDagBridge } from "../omo-dag-bridge.ts";
 import { ensureRunnerSubdir, RUNNER_PATHS, writeRunnerFile } from "./fs-safety.ts";
 import { pause, resume, resumeArgv, startupPoll } from "./lane-control.ts";
 import { SECRET_ENV_LOAD } from "./lane-cli.ts";
@@ -30,7 +32,8 @@ export { LANE_SOCKET, type LaneRequest, type LaneSocketLanes, serveLaneSocket } 
  * `lane.start` opens an hc terminal labelled with the lane key, writes the
  * brief to `<runnerDir>/briefs/<key>.md` (not /tmp), issues the lane a fresh 32-byte token, writes it to
  * `briefs/<key>.<gen>.token` (0600, one file per launch generation) and runs the agent of the requested profile from the runner's policy with
- * `DO_NOT_TRACK=1`, `DORI_LANE_KEY` and `DORI_LANE_TOKEN_FILE` (and `DORI_HEAVY_SLOTS` / `DORI_HEAVY_MAX_LOAD` when given, and
+ * `DO_NOT_TRACK=1`, `DORI_LANE_KEY`, `DORI_LANE_DAG` (the DAG bridge's file; an omo lane also loads the bridge) and
+ * `DORI_LANE_TOKEN_FILE` (and `DORI_HEAVY_SLOTS` / `DORI_HEAVY_MAX_LOAD` when given, and
  * `LANE_SANDBOX_REPOS` / `LANE_SANDBOX_WORKTREES` when the policy has a repos or worktree root) in front of it,
  * so the token itself is never on a command line (shell history, process listings). Only the token's sha256 is kept,
  * in `lanes.json` (0600) with the lane's pane, tab and cwd; that file is the hello inventory. The agent runs inside
@@ -377,10 +380,11 @@ export class RunnerLanes {
       })
       : undefined;
     const outside = sandboxedLane(input.profile, input.sandbox) ? undefined : this.outsideRules(cwd);
-    // A web-manual lane opens with no prompt and resumes no session, whatever the start or record carries.
-    const argv = input.webManual
+    // A web-manual lane opens with no prompt and resumes no session, whatever the start or record carries. An omo lane
+    // also loads the DAG bridge, which writes its workflow runs to the lane's DAG file (DORI_LANE_DAG).
+    const argv = omoBridgeArgv(input.webManual
       ? manualAgentArgv(this.deps.policy, input.profile, { model: input.model, brief })
-      : agentArgv(this.deps.policy, input.profile, agentValues, input.session, outside);
+      : agentArgv(this.deps.policy, input.profile, agentValues, input.session, outside), installOmoDagBridge(this.deps.runnerDir));
     const resumed = !input.webManual && input.session !== undefined && resumeArgv(this.deps.policy.agents[input.profile] ?? [], input.session) !== undefined;
     const runtime = sessionRuntime(this.deps.run);
     const { pane, terminalId, shellPid } = await runtime.open({ key, cwd });
@@ -495,7 +499,7 @@ export class RunnerLanes {
       if (review) throw new Error(`RUNNER_LANE_REVIEW_UNSANDBOXED ${key}: a review lane runs only in the lane sandbox, which a Windows runner does not have`);
       return {
         command: powershellLaunchLine([
-          ["DO_NOT_TRACK", "1"], ["DORI_LANE_KEY", key], ["DORI_LANE_TOKEN_FILE", tokenFile],
+          ["DO_NOT_TRACK", "1"], ["DORI_LANE_KEY", key], [LANE_DAG_ENV, laneDagFile(key)], ["DORI_LANE_TOKEN_FILE", tokenFile],
           ...(input.fileRun ? [["DORI_LANE_OUT", laneFilePaths(this.deps.runnerDir, key).output] as const] : []),
           ...(input.heavySlots !== undefined ? [["DORI_HEAVY_SLOTS", String(input.heavySlots)] as const] : []),
           ...(input.heavyMaxLoad !== undefined ? [["DORI_HEAVY_MAX_LOAD", String(input.heavyMaxLoad)] as const] : []),
@@ -510,7 +514,7 @@ export class RunnerLanes {
       // omo 5.1.84+ asks a first-run telemetry consent question on screen; a lane cannot answer it (and a sandboxed
       // lane may not keep the answer), so every lane starts opted out and never stops at that dialog.
       "DO_NOT_TRACK=1",
-      `DORI_LANE_KEY=${quote(key)}`, `DORI_LANE_TOKEN_FILE=${quote(tokenFile)}`,
+      `DORI_LANE_KEY=${quote(key)}`, `${LANE_DAG_ENV}=${quote(laneDagFile(key))}`, `DORI_LANE_TOKEN_FILE=${quote(tokenFile)}`,
       ...(input.fileRun ? [`DORI_LANE_OUT=${quote(laneFilePaths(this.deps.runnerDir, key).output)}`] : []),
       ...(input.heavySlots !== undefined ? [`DORI_HEAVY_SLOTS=${input.heavySlots}`] : []),
       ...(input.heavyMaxLoad !== undefined ? [`DORI_HEAVY_MAX_LOAD=${input.heavyMaxLoad}`] : []),

@@ -121,6 +121,17 @@ export const agentArgv = (
   return parts.map((part) => part.replaceAll("{prompt}", values.prompt).replaceAll("{model}", values.model).replaceAll("{brief}", values.brief));
 };
 
+/**
+ * `argv` with omo's `--extension <bridge>` (the DAG bridge, omo-dag-bridge.ts) right after omo when its leading command
+ * chain (the parts before its first flag, e.g. `lane-sandbox omo`) runs omo (by basename, without `.exe` or `.cmd`); any
+ * other argv unchanged.
+ */
+export const omoBridgeArgv = (argv: readonly string[], bridge: string): string[] => {
+  const flag = argv.findIndex((part) => part.startsWith("-"));
+  const at = (flag < 0 ? argv : argv.slice(0, flag)).findIndex((part) => part.split(/[\\/]/).pop()?.replace(/\.(?:exe|cmd)$/i, "") === "omo");
+  return at < 0 ? [...argv] : [...argv.slice(0, at + 1), "--extension", bridge, ...argv.slice(at + 1)];
+};
+
 /** Template parts a web-manual lane refuses: an unattended permission preset, the no-ask flag, or a session resume. */
 const UNATTENDED_PART = /^--(?:permission-preset|permission|no-ask-user|session|session-id|resume|continue|fork)(?:=|$)|^-[rc]$/;
 

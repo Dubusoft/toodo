@@ -110,6 +110,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
 | `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true` and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
 A `q.result` must fit one frame (1 MiB). `ok: false` carries the reason in `detail`.
@@ -876,18 +877,20 @@ in the schema and bump `PROTO`. The hub accepts runners at its own protocol vers
 so a supervisor can be upgraded before its runners. An older runner never sends the new field, and code reading it
 must handle its absence. On disk, new hub columns are added with `ALTER TABLE` and read back as optional.
 
-The current protocol is 12, so a supervisor accepts runners at 12 and 11 (`checkProto`). Any other runner is refused at
-hello with `RUNNER_PROTO_MISMATCH`: one at 10 or below as too old (`dori runner update` upgrades it), one at 13 or
-above as newer than the supervisor. Protocol 12 adds the `styled` source of `q.screen`; the supervisor asks a proto 11
+The current protocol is 14, so a supervisor accepts runners at 14 and 13 (`checkProto`). Any other runner is refused at
+hello with `RUNNER_PROTO_MISMATCH`: one at 12 or below as too old (`dori runner update` upgrades it), one at 15 or
+above as newer than the supervisor. Protocol 14 adds `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
+without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
+the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`). Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),
 since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to the heartbeat. Protocol 10 added `toodo.read` / `toodo.read.result`. Protocol 9 added
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since
 removed; the protocol number stays).
 
-**Upgrade the supervisor before its runners**: a proto 11 runner still connects to a proto 12 supervisor, but a proto 12
-runner is refused by a proto 11 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
-to the supervisor's version before the next bump: a supervisor at protocol 13 would accept 13 and 12 and refuse a
-runner still at 11.
+**Upgrade the supervisor before its runners**: a proto 13 runner still connects to a proto 14 supervisor, but a proto 14
+runner is refused by a proto 13 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
+to the supervisor's version before the next bump: a supervisor at protocol 15 would accept 15 and 14 and refuse a
+runner still at 13.
 
 Historical note (runners below protocol 8 can no longer connect): protocol 3 added the queries, the `cmd.result`
 `result` and the other protocol 3 fields above, and the runner's `state.sqlite` gained the nullable

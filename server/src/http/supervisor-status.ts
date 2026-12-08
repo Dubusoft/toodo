@@ -82,6 +82,45 @@ const isMachine = (value: unknown): boolean =>
 const isReport = (value: unknown): boolean =>
   value === undefined || (isObject(value) && isText(value.kind) && isText(value.text) && Number.isFinite(value.at));
 
+const isDagNode = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.id) &&
+  (value.label === undefined || isText(value.label)) &&
+  isText(value.state) &&
+  Array.isArray(value.dependsOn) &&
+  value.dependsOn.every(isText) &&
+  Number.isSafeInteger(value.attempt) &&
+  (value.paused === undefined || value.paused === true) &&
+  (value.startedAt === undefined || isText(value.startedAt)) &&
+  (value.completedAt === undefined || isText(value.completedAt)) &&
+  (value.error === undefined || isText(value.error));
+
+const isDagRun = (value: unknown): boolean =>
+  isObject(value) &&
+  isText(value.runId) &&
+  isNullableText(value.name) &&
+  isText(value.status) &&
+  isText(value.createdAt) &&
+  isText(value.updatedAt) &&
+  (value.completedAt === undefined || isText(value.completedAt)) &&
+  isObject(value.counts) &&
+  Object.values(value.counts).every(Number.isSafeInteger) &&
+  Array.isArray(value.nodes) &&
+  value.nodes.length <= 128 &&
+  value.nodes.every(isDagNode) &&
+  Array.isArray(value.waves) &&
+  value.waves.every((wave) => Array.isArray(wave) && wave.every(isText));
+
+const isDag = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  (isObject(value) && isText(value.error)) ||
+  (isObject(value) &&
+    Number.isFinite(value.at) &&
+    Array.isArray(value.runs) &&
+    value.runs.length <= 5 &&
+    value.runs.every(isDagRun));
+
 const isLane = (value: unknown): boolean =>
   isObject(value) &&
   isText(value.key) &&
@@ -94,6 +133,7 @@ const isLane = (value: unknown): boolean =>
   isReport(value.report) &&
   isOptionalLink(value.prUrl) &&
   (value.webManual === undefined || value.webManual === true) &&
+  isDag(value.dag) &&
   isScreen(value.screen);
 
 /** Whether a pushed body is a snapshot the panel can show. */
