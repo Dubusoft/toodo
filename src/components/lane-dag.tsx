@@ -327,10 +327,23 @@ function stepText({ step, name, detail, after }: StepData, t: DagMessages): stri
 }
 
 /**
- * Fits the graph to its panel again when a step moves or the panel changes size, the view moving there as the timeline
- * pans. The first fit is React Flow's own, drawn before the first paint.
+ * The nodes to fit the view to in a panel `width` pixels wide: the wave the run is at when the whole graph, at the least
+ * zoom, is wider than the panel, and undefined (the whole graph) otherwise. A wave spans the graph's full height, so
+ * fitting it keeps the zoom the panel's height was sized for and centers that wave, the waves it has passed to its left
+ * and those still to come to its right, instead of centering a graph whose current wave may be off screen.
  */
-function FitOnChange({ layout }: { layout: string }) {
+function focusOf(layout: RunLayout, width: number): { id: string }[] | undefined {
+  if (layout.current === null || layout.width * (1 + FIT_PADDING) * MIN_ZOOM <= width) return undefined;
+  return [{ id: `wave:${layout.current}` }];
+}
+
+/**
+ * Fits the graph to its panel again when a step moves, the panel changes size, or the wave in focus changes, the view
+ * moving there as the timeline pans. The run's current wave advances without any step moving, so `focus` names the wave
+ * in focus (or is empty for the whole graph) to refit then. The first fit is React Flow's own, drawn before the first
+ * paint.
+ */
+function FitOnChange({ layout, focus, nodes }: { layout: string; focus: string; nodes: { id: string }[] | undefined }) {
   const { fitView } = useReactFlow();
   const width = useStore((state) => state.width);
   const height = useStore((state) => state.height);
@@ -340,8 +353,8 @@ function FitOnChange({ layout }: { layout: string }) {
       first.current = false;
       return;
     }
-    void fitView({ padding: FIT_PADDING, duration: panDuration() });
-  }, [layout, width, height]);
+    void fitView({ padding: FIT_PADDING, nodes, duration: panDuration() });
+  }, [layout, width, height, focus]);
   return null;
 }
 
@@ -356,8 +369,9 @@ function panelHeight(layout: RunLayout, width: number): number {
 
 /**
  * The graph of the run named `name`, laid out as `layout`, in a panel as tall as the graph is at the zoom that fits it
- * to the panel's width (`panelHeight`), fitted to it, which React Flow draws read-only: nothing is dragged, connected,
- * selected, or deleted, and dragging pans the view. The graph is drawn for the eye: a screen reader cannot read inside
+ * to the panel's width (`panelHeight`), fitted to it (to the wave the run is at when the whole graph is too wide for
+ * the panel, `focusOf`), which React Flow draws read-only: nothing is dragged, connected, selected, or deleted, and
+ * dragging pans the view. The graph is drawn for the eye: a screen reader cannot read inside
  * React Flow's application role, so a list it reads says the same of the steps, and the line above the graph says which
  * wave the run is at. Callers key it by run.
  */
@@ -378,6 +392,7 @@ function RunGraph({ id, name, layout }: { id: string; name: string; layout: RunL
     return () => observer.disconnect();
   }, []);
   const height = panelHeight(layout, width ?? 0);
+  const focus = focusOf(layout, width ?? 0);
   return (
     <div
       id={id}
@@ -397,7 +412,7 @@ function RunGraph({ id, name, layout }: { id: string; name: string; layout: RunL
             width={width}
             height={height}
             fitView
-            fitViewOptions={{ padding: FIT_PADDING }}
+            fitViewOptions={{ padding: FIT_PADDING, nodes: focus }}
             minZoom={MIN_ZOOM}
             maxZoom={MAX_ZOOM}
             nodesDraggable={false}
@@ -415,7 +430,7 @@ function RunGraph({ id, name, layout }: { id: string; name: string; layout: RunL
             preventScrolling={false}
             proOptions={{ hideAttribution: true }}
           >
-            <FitOnChange layout={layout.key} />
+            <FitOnChange layout={layout.key} focus={focus?.[0].id ?? ""} nodes={focus} />
           </ReactFlow>
         )}
       </div>
@@ -430,9 +445,9 @@ function RunGraph({ id, name, layout }: { id: string; name: string; layout: RunL
 
 /**
  * A working lane's workflow (mass-ulw) runs, `dag`, which holds at least one, drawn live: the newest run, or an earlier
- * one picked in its place, as a graph with a labeled column for each wave, the wave the run is at set apart
- * (`RunGraph`). Above it a line says the run's name, status, and progress, which of its waves the run is at when it has
- * more than one, and how long ago the lane reported its runs. Picking the newest run again follows the newest as more
+ * one picked in its place, as a graph with a labeled column for each wave, the wave the run is at set apart and kept
+ * in view when the graph is wider than its panel (`RunGraph`). Above it a line says the run's name, status, and
+ * progress, which of its waves the run is at when it has more than one, and how long ago the lane reported its runs. Picking the newest run again follows the newest as more
  * arrive. The graph folds away under its heading, which keeps that line.
  */
 export function LaneDag({ dag }: { dag: SupervisorLaneDag }) {
