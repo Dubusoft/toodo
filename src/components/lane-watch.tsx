@@ -10,9 +10,9 @@ const FONT_STEP = 0.25;
  * A working lane's terminal, live and watch-only. Mounting it opens a watch of the terminal for the room it is given,
  * streams the terminal's output into xterm.js and credits what xterm rendered; unmounting it closes the watch. It never
  * types into the terminal or resizes it: it takes the size the lane's terminal reports (until then, the room's), drawn
- * in a font scaled down to fit the room's width, and the room scrolls what still does not fit; the wheel and a finger
- * scroll back through the output above the screen. `onReady` tells that the terminal is attached; `onEnd` that the
- * watch ended without an unmount, after which nothing more is sent.
+ * in a font scaled down to fit the room's width. The room scrolls through history with the screen pinned at its top,
+ * then reveals any overflow of the newest screen; a wide screen can still scroll sideways. `onReady` tells that the
+ * terminal is attached; `onEnd` that the watch ended without an unmount, after which nothing more is sent.
  */
 export function LaneWatch({
   laneKey,
@@ -27,16 +27,17 @@ export function LaneWatch({
 }) {
   const room = useRef<HTMLDivElement>(null);
   const container = useRef<HTMLDivElement>(null);
+  const spacer = useRef<HTMLDivElement>(null);
   const ready = useEffectEvent(onReady);
   const end = useEffectEvent(onEnd);
 
   useEffect(() => {
     const box = room.current;
     const element = container.current;
-    if (box === null || element === null) return;
-    // The terminal's history scrolls above its screen, and the room scrolls a screen larger than itself.
+    const history = spacer.current;
+    if (box === null || element === null || history === null) return;
     const view = new LaneXterm(element, laneKey, { cursorBlink: false });
-    view.scrollHistory({ room: box });
+    view.scrollHistory({ room: box, spacer: history });
     const { terminal } = view;
     let sized = false;
     let fontSize = view.baseFontSize;
@@ -70,8 +71,14 @@ export function LaneWatch({
 
   return (
     // The room keeps a scrollbar's gutter, so one appearing does not narrow it and shrink the font again.
-    <div ref={room} className="size-full overflow-auto [scrollbar-gutter:stable]">
-      <div ref={container} role="group" aria-label={label} className="size-full font-mono text-xs" />
+    <div ref={room} className="size-full overflow-auto [overflow-anchor:none] [scrollbar-gutter:stable]">
+      <div
+        ref={container}
+        role="group"
+        aria-label={label}
+        className="sticky top-0 min-h-full w-full font-mono text-xs [&_.xterm-scrollable-element>.scrollbar]:hidden [&_.xterm-viewport]:overflow-clip!"
+      />
+      <div ref={spacer} aria-hidden="true" />
     </div>
   );
 }

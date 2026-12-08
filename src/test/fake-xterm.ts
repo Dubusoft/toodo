@@ -20,6 +20,8 @@ export class FakeTerminal {
   disposed = false;
   #typed: (data: string) => void = () => {};
   #resized: (size: { cols: number; rows: number }) => void = () => {};
+  #scrolled: () => void = () => {};
+  #writeParsed: () => void = () => {};
   constructor(options: Record<string, unknown>) {
     this.options = { ...options };
     FakeTerminal.last = this;
@@ -34,9 +36,18 @@ export class FakeTerminal {
   onResize(listener: (size: { cols: number; rows: number }) => void) {
     this.#resized = listener;
   }
+  onScroll(listener: () => void) {
+    this.#scrolled = listener;
+    return { dispose: () => { this.#scrolled = () => {}; } };
+  }
+  onWriteParsed(listener: () => void) {
+    this.#writeParsed = listener;
+    return { dispose: () => { this.#writeParsed = () => {}; } };
+  }
   write(bytes: Uint8Array, rendered: () => void) {
     this.written.push(new TextDecoder().decode(bytes));
     rendered();
+    this.#writeParsed();
   }
   resize(cols: number, rows: number) {
     this.cols = cols;
@@ -45,6 +56,10 @@ export class FakeTerminal {
   }
   scrollLines(lines: number) {
     this.scrolled.push(lines);
+  }
+  scrollToLine(line: number) {
+    this.buffer.active.viewportY = line;
+    this.#scrolled();
   }
   dispose() {
     this.disposed = true;
