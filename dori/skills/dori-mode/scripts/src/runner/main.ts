@@ -273,6 +273,7 @@ const serveMain = async (values: { label?: string; enroll?: boolean; "enroll-onl
     const browserCheck = browserWindowCheck(platform.os, { run, clock: realClock, log });
     const runnerLanes = new RunnerLanes({
       runnerDir, run, clock: realClock, policy, publish, remote,
+      laneSandboxRoot: cleanupPaths(process.platform, process.env, homedir()).laneSandbox,
       ...(winSample ? { procs: hostProcs } : {}), ...(browserCheck ? { browserCheck } : {}),
     });
     // Every runner guards its host, the local one included: the supervisor reads its samples and kills from the board

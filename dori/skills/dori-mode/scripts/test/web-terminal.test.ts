@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   LANE_TERMINAL_DATA_MAX_BYTES, LANE_TERMINAL_SCROLLBACK_LINES, LANE_TERMINAL_WINDOW_BYTES, LANE_WATCH_MAX,
-  LANE_WATCH_MAX_PER_LANE, type LaneTerminalOutput,
+  LANE_WATCH_MAX_PER_LANE, LANE_WATCH_SCROLL_MAX_LINES, type LaneTerminalOutput,
 } from "../../../../../src/lib/api.ts";
 import { laneOps } from "../src/lane-ops.ts";
 import { Registry, type Lane } from "../src/registry.ts";
@@ -17,9 +17,12 @@ import { WebTerminals } from "../src/web-terminal.ts";
 // A first paint with history: more than the browser window and hc's initial credit, which hc sends as it is credited.
 const HISTORY_BYTES = 2 * LANE_TERMINAL_WINDOW_BYTES + 3 * 4096;
 const historyByte = (i: number) => i % 251;
+// A wheel-only attach (observe:false, history 0) reports its attach and every frame it receives to the test's socket.
 const fakeHc = `
 const mode = process.env.MODE;
 const target = process.env.TARGET;
+const report = process.env.REPORT ? await Bun.connect({ unix: process.env.REPORT, socket: { data() {} } }) : undefined;
+const tell = (message) => report?.write(JSON.stringify(message) + "\\n");
 const frame = (channel, kind, data = Buffer.alloc(0)) => {
   const header = Buffer.alloc(9);
   header.writeUInt32LE(channel, 0);
@@ -33,6 +36,7 @@ let buf = Buffer.alloc(0);
 let credit = 0;
 let size;
 let observe = false;
+let wheel = false;
 let paintTail;
 const history = Buffer.from(Array.from({length: ${HISTORY_BYTES}}, (_, i) => i % 251));
 let historySent = -1;
@@ -69,8 +73,10 @@ for await (const bytes of Bun.stdin.stream()) {
       const get = rpc.method === "terminal.get";
       if (!get) {
         observe = rpc.params.observe;
+        wheel = observe === false && rpc.params.history === 0;
         if (rpc.method !== "terminal.attach" || typeof observe !== "boolean" ||
-            rpc.params.history !== ${LANE_TERMINAL_SCROLLBACK_LINES} ||
+            rpc.params.history !== (wheel ? 0 : ${LANE_TERMINAL_SCROLLBACK_LINES}) ||
+            (wheel && rpc.params.resumed !== true) ||
             (mode === "observe-only" && !observe) ||
             (observe && (rpc.params.resize_notifications !== true || rpc.params.resumed !== true ||
               rpc.params.cols !== 80 || rpc.params.rows !== 24))) process.exit(4);
@@ -81,12 +87,17 @@ for await (const bytes of Bun.stdin.stream()) {
           observe ? {...facts, size: {cols: 99, rows: 29}} : facts, resize_notifications: observe};
       const reply = frame(0, 0, Buffer.from(JSON.stringify({jsonrpc: "2.0", id: rpc.id, result})));
       if (get) process.stdout.write(reply);
-      else if (mode === "history") {
+      else if (wheel) {
+        tell({ attach: { cols: rpc.params.cols, rows: rpc.params.rows } });
+        process.stdout.write(Buffer.concat([paint, reply]));
+      } else if (mode === "history") {
         process.stdout.write(reply);
         historySent = 0;
         sendHistory();
       } else if (observe) process.stdout.write(Buffer.concat([
         paint, reply, frame(7, 3, Buffer.from([101, 0, 33, 0])), frame(7, 0, Buffer.from("replacement")),
+        // A fullscreen agent's alternate screen switch, split across two frames.
+        ...(mode === "alt" ? [frame(7, 0, Buffer.from("\\x1b[?10")), frame(7, 0, Buffer.from("49h"))] : []),
       ]));
       else {
         const secondPaint = frame(7, 0, Buffer.from(" paint"));
@@ -95,7 +106,9 @@ for await (const bytes of Bun.stdin.stream()) {
         process.stdout.write(Buffer.concat([paint, reply, secondPaint.subarray(0, 4)]));
       }
     } else if (ch === 7) {
+      if (wheel) tell({ kind, text: data.toString() });
       if (kind === 2) process.exit(0);
+      if (wheel) continue;
       if (observe && (kind === 0 || kind === 3)) process.exit(5);
       if (kind === 1) {
         credit += data.readUInt32LE();
@@ -125,8 +138,10 @@ const attach = { op: "attach", laneKey: manual.key, lease: "lease", gen: 9, cols
 const watch = { op: "watch", laneKey: manual.key, lease: "watch", cols: 80, rows: 24 } as const;
 const dirs: string[] = [];
 const active: WebTerminals[] = [];
+const servers: { stop(force: boolean): void }[] = [];
 afterEach(() => {
   for (const terminals of active.splice(0)) terminals.closeAll();
+  for (const server of servers.splice(0)) server.stop(true);
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -146,6 +161,34 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   let connects = 0;
   const unsupported = async (): Promise<never> => { throw new Error("Unexpected runner operation"); };
   const machines: (string | undefined)[] = [];
+  // `hold` delays a connection the test is not ready for; `connections` are the opened connections in order.
+  const control: { hold?: () => Promise<void> } = {};
+  const connections: HcTerminalConnection[] = [];
+  type Report = { attach?: { cols: number; rows: number }; kind?: number; text?: string };
+  const reports: Report[] = [];
+  const reportListeners = new Set<() => void>();
+  const partial = new WeakMap<object, string>();
+  const reportPath = join(dir, "r.sock");
+  servers.push(Bun.listen({ unix: reportPath, socket: { data(socket, data) {
+    const lines = ((partial.get(socket) ?? "") + data.toString()).split("\n");
+    partial.set(socket, lines.pop() ?? "");
+    for (const line of lines) reports.push(JSON.parse(line) as Report);
+    for (const listener of reportListeners) listener();
+  } } }));
+  const reported = (predicate: (reports: Report[]) => boolean): Promise<void> => new Promise((resolve, reject) => {
+    const listener = () => {
+      if (!predicate(reports)) return;
+      clearTimeout(timer);
+      reportListeners.delete(listener);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      reportListeners.delete(listener);
+      reject(new Error("Expected hc frames were not reported"));
+    }, 1500);
+    reportListeners.add(listener);
+    listener();
+  });
   const ops = {
     ...laneOps({ call: unsupported, query: unsupported, connected: () => true }, { now: Date.now }),
     webTerminal: options.mode === "observe-only" ? unsupported :
@@ -154,13 +197,16 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
   const terminals = new WebTerminals({
     registry, ops, now: options.now ?? Date.now, hcMachine: () => options.binding,
     laneEnded: options.laneEnded ?? (async () => false),
-    connect: (machine) => {
+    connect: async (machine) => {
       connects++;
       machines.push(machine);
-      return HcTerminalConnection.open({
+      await control.hold?.();
+      const connection = await HcTerminalConnection.open({
         hcPath: command, env: { ...process.env, BUN_BIN: process.execPath, FAKE_HC: script,
-          MODE: options.mode, TARGET: options.binding ? `mini/${address}` : address },
+          MODE: options.mode, TARGET: options.binding ? `mini/${address}` : address, REPORT: reportPath },
       });
+      connections.push(connection);
+      return connection;
     },
     post: (event) => { output.push(event); for (const listener of listeners) listener(event); },
   });
@@ -197,7 +243,10 @@ const setup = async (options: { lane?: Lane; mode?: string; binding?: string; no
     expect(result.ok).toBe(true);
     return await joined;
   };
-  return { terminals, registry, ops, output, next, paint, open, input, machines, connects: () => connects };
+  return {
+    terminals, registry, ops, output, next, paint, open, input, machines, connects: () => connects, control, connections,
+    reports, reported,
+  };
 };
 const text = (event: LaneTerminalOutput) => event.type === "data" ? new TextDecoder().decode(event.bytes) : "";
 
@@ -539,4 +588,92 @@ test("the periodic watch recheck ends the lease when the lane closes", async () 
   } finally {
     timer.mockRestore();
   }
+});
+
+const wheelUp = "\x1b[<64;1;1M";
+const wheelDown = "\x1b[<65;1;1M";
+const scroll = (lines: number, lease: string = watch.lease) => ({ op: "scroll", lease, lines } as const);
+type Setup = Awaited<ReturnType<typeof setup>>;
+// Opens a watch and waits until it has shown the fullscreen agent's switch to the alternate screen.
+const watchAlternate = async (f: Setup, request: Omit<typeof watch, "lease"> & { readonly lease: string } = watch): Promise<void> => {
+  let seen = "";
+  const shown = f.next((event) => {
+    if (event.type === "data" && event.lease === request.lease) seen += text(event);
+    return seen.includes("\x1b[?1049h");
+  });
+  expect(await f.terminals.handle(request)).toEqual({ ok: true });
+  await shown;
+};
+const wheelData = (reports: Setup["reports"]) => reports.filter((report) => report.kind === 0).map((report) => report.text);
+
+test("scrolls a watch switched to the alternate screen across two chunks through one wheel-only attach at the pane size", async () => {
+  const f = await setup({ mode: "alt" });
+  await watchAlternate(f);
+  expect(await f.terminals.handle(scroll(-3))).toEqual({ ok: true });
+  expect(await f.terminals.handle(scroll(2))).toEqual({ ok: true });
+  await f.reported((reports) => wheelData(reports).length === 2);
+  expect(wheelData(f.reports)).toEqual([wheelUp.repeat(3), wheelDown.repeat(2)]);
+  // Attached once, at the size hc last notified (not the browser's 80x24), and never resized.
+  expect(f.reports.filter((report) => report.attach)).toEqual([{ attach: { cols: 101, rows: 33 } }]);
+  expect(f.reports.some((report) => report.kind === 3)).toBe(false);
+  expect(f.connects()).toBe(2);
+});
+
+test("refuses to scroll a watch whose pane shows the main screen", async () => {
+  const f = await setup();
+  const painted = f.next((event) => text(event) === "replacement");
+  expect(await f.terminals.handle(watch)).toEqual({ ok: true });
+  await painted;
+  expect(await f.terminals.handle(scroll(-1))).toMatchObject({ ok: false, code: "not-eligible" });
+  expect(f.connects()).toBe(1);
+});
+
+test("a lane's manual writer turns the wheel for its watches, and a writer lease cannot scroll", async () => {
+  const f = await setup({ mode: "alt" });
+  await f.open();
+  await watchAlternate(f);
+  expect(await f.terminals.handle(scroll(1, attach.lease))).toMatchObject({ ok: false, code: "stale" });
+  const echo = f.next((event) => event.type === "data" && event.lease === attach.lease);
+  expect(await f.terminals.handle(scroll(-2))).toEqual({ ok: true });
+  expect(JSON.parse(text(await echo)).text).toBe(wheelUp.repeat(2));
+  expect(f.connects()).toBe(2);
+});
+
+test.each([0, 1.5, Number.NaN, LANE_WATCH_SCROLL_MAX_LINES + 1, -LANE_WATCH_SCROLL_MAX_LINES - 1])(
+  "refuses a scroll of %p lines as unavailable", async (lines) => {
+    const f = await setup({ mode: "alt" });
+    await watchAlternate(f);
+    expect(await f.terminals.handle(scroll(lines))).toMatchObject({ ok: false, code: "unavailable" });
+    expect(f.connects()).toBe(1);
+  },
+);
+
+test("refuses a scroll as busy while the lane's scroller is still opening", async () => {
+  const f = await setup({ mode: "alt" });
+  await watchAlternate(f);
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  f.control.hold = () => { entered.resolve(); return gate.promise; };
+  const first = f.terminals.handle(scroll(-LANE_WATCH_SCROLL_MAX_LINES));
+  await entered.promise;
+  expect(await f.terminals.handle(scroll(-1))).toMatchObject({ ok: false, code: "busy" });
+  gate.resolve();
+  expect(await first).toEqual({ ok: true });
+  await f.reported((reports) => wheelData(reports).length === 1);
+  expect(wheelData(f.reports)).toEqual([wheelUp.repeat(LANE_WATCH_SCROLL_MAX_LINES)]);
+});
+
+test("closes the lane's scroller when its last watch ends", async () => {
+  const f = await setup({ mode: "alt" });
+  await watchAlternate(f);
+  await watchAlternate(f, { ...watch, lease: "second" });
+  expect(await f.terminals.handle(scroll(-1))).toEqual({ ok: true });
+  const scroller = f.connections[2];
+  if (!scroller) throw new Error("The scroll opened no hc connection");
+  let ended = false;
+  scroller.onEnd(() => { ended = true; });
+  expect(await f.terminals.handle({ op: "close", lease: watch.lease })).toEqual({ ok: true });
+  expect(ended).toBe(false);
+  expect(await f.terminals.handle({ op: "close", lease: "second" })).toEqual({ ok: true });
+  expect(ended).toBe(true);
 });

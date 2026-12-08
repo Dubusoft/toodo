@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const iPhone =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
 
-/** A fresh copy of the module with its listeners, since it keeps the browser's install event. */
-async function freshInstall() {
+/** A fresh copy of the module, since it keeps the browser's install event, with its listeners unless `watch` is false. */
+async function freshInstall({ watch = true } = {}) {
   vi.resetModules();
   const install = await import("@/web/install");
-  install.watchInstallOffer();
+  if (watch) install.watchInstallOffer();
   return install;
 }
 
@@ -65,6 +65,14 @@ describe("installOffer", () => {
     expect(install.installOffer()).toBe("home-screen");
 
     install.dismissInstall();
+
+    expect(install.installOffer()).toBe("none");
+  });
+
+  it("offers nothing where it never watched for the browser's install events, as in a native shell", async () => {
+    standalone(false);
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: iPhone });
+    const install = await freshInstall({ watch: false });
 
     expect(install.installOffer()).toBe("none");
   });

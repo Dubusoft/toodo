@@ -136,8 +136,11 @@ const FINAL_KEEP = /^protected|is not the merged head|at another commit than the
  * - A queued path git lists no worktree at any more (git removed or pruned it, and omo wrote its config back) is
  *   removed under that root only while omo's own files are all it holds (`lane.git leftover-remove`); one holding
  *   anything else, outside the root, or not queued stays.
- * - What stays because it cannot be proven safe is one LANE_WATCH_WARN line per lane naming every such path and why,
- *   sent only when a path is newly held or held for another reason than on the last pass (`receipt.queue.held`), never
+ * - The lane's own directory (`cwd`, `remoteCwd`) or a recorded worktree under the root that git lists no worktree at
+ *   (an empty lane directory, as autopilot makes when it creates no worktree) goes the same way: removed while it is
+ *   empty or holds only omo's files, held with the runner's reason otherwise.
+ * - What stays because it cannot be proven safe, or whose removal failed, is one LANE_WATCH_WARN line per lane naming
+ *   every such path and why, sent only when a path is newly held or held for another reason than on the last pass (`receipt.queue.held`), never
  *   again each hour.
  * - Every removal and delete is a recorded operation with a read-back (operations.ts), so a crash mid-sweep is resumed by
  *   the next pass without repeating an effect; what is done is marked in the receipt's queue, so an operation row pruned
@@ -203,7 +206,7 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
         if (wasThere) removed.push(wt);
         if (wasThere && gitRoot !== wt) pruneRoots.add(gitRoot);
       } else if (step.state === "ambiguous") ambiguousOnce(step, before);
-      else out.push(`LANE_WATCH_WARN ${lane.key} worktree ${wt} not removed: ${(step.err || step.out).slice(0, 160)}`);
+      else held.set(wt, `not removed: ${(step.err || step.out).replace(/\s+/g, " ").slice(0, 160)}`);
     };
     /** A queued path git lists no worktree at: removed only while omo's files are all it holds (the runner checks). */
     const removeLeftover = async (wt: string, repoRoot: string): Promise<void> => {
@@ -237,7 +240,10 @@ export const closedWorktreeSweep = async (deps: FlowDeps, lane: Lane): Promise<s
       // A remote worktree, and one found from the lane's record, is removed from inside itself: its repository is not known here.
       const v = await verdict(wt);
       if (v === "clean") await remove(wt, lane.machine || own.includes(wt) ? wt : repo, true);
-      else if (v === "unlisted") held.set(wt, `${UNLISTED}, and the close did not queue it`);
+      else if (v === "unlisted") {
+        if (own.includes(wt)) await removeLeftover(wt, repo);
+        else held.set(wt, `${UNLISTED}, and the close did not queue it`);
+      }
     }
     // A leftover removed without `git worktree remove`, or a worktree deleted by hand, leaves a stale record in the repo's
     // .git/worktrees; prune drops only records whose directory is gone. A failed prune is a warning, never a failed close.

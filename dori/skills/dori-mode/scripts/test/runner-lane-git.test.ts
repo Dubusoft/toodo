@@ -368,6 +368,105 @@ test("omo's config migration and its backups alone leave a worktree clean and re
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
 
+test("worktree-add names the repo's omo memory in every new worktree, excluded from git, unless the repo tracks its own config", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lane-git-memory-"));
+  try {
+    /** A repo with origin `origin` (none when undefined) and `files` committed on main. */
+    const repo = async (name: string, origin: string | undefined, files: Record<string, string>) => {
+      const path = join(dir, name);
+      await realGit("init", "-q", "-b", "main", path);
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(join(path, file, ".."), { recursive: true });
+        writeFileSync(join(path, file), text);
+      }
+      await realGit("-C", path, "add", "-A");
+      await realGit("-C", path, "commit", "-q", "-m", "init");
+      if (origin) await realGit("-C", path, "remote", "add", "origin", origin);
+      return path;
+    };
+    const add = (root: string, name: string) => laneGit(realRun, { key: name, op: "worktree-add", root, path: join(dir, name), ref: "main" });
+    const config = (wt: string) => readFileSync(join(wt, ".omo/omo.jsonc"), "utf8");
+
+    const plain = await repo("plain", "git@github.com:Acme/Web-App.git", { a: "a" });
+    const named = [await add(plain, "plain-k1"), await add(plain, "plain-k2")];
+    for (const [i, r] of named.entries()) {
+      const wt = join(dir, `plain-k${i + 1}`);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain(`OMO_MEMORY_NAME acme-web-app ${wt}`);
+      expect(Bun.JSONC.parse(config(wt))).toEqual({ memory: { agent: "acme-web-app" } });
+      expect(await realGit("-C", wt, "status", "--porcelain", "--untracked-files=all")).toBe("");
+    }
+    const exclude = readFileSync(join(plain, ".git/info/exclude"), "utf8");
+    expect(exclude.split("\n").filter((l) => l.startsWith("/.omo/"))).toEqual(["/.omo/omo.jsonc", "/.omo/omo.jsonc.bak.*"]);
+    // omo migrates the config and backs it up at its first start: still clean, still removable.
+    const migrated = join(dir, "plain-k1");
+    writeFileSync(join(migrated, ".omo/omo.jsonc.bak.2026-12-08T00-00-00-000Z"), config(migrated));
+    writeFileSync(join(migrated, ".omo/omo.jsonc"), '{"memory":{"agent":"acme-web-app"},"_migrations":["m1"]}\n');
+    expect((await worktreeState(realRun, { path: migrated }, existsSync)).dirty).toBe(false);
+    expect((await laneGit(realRun, { key: "k", op: "worktree-remove", root: plain, path: migrated }, dir)).code).toBe(0);
+    expect(existsSync(migrated)).toBe(false);
+
+    const ownConfig = '{ "memory": { "agent": "web" } }\n';
+    const tracking = await repo("tracking", "https://github.com/acme/web.git", { ".omo/omo.jsonc": ownConfig });
+    const kept = await add(tracking, "tracking-k");
+    expect(kept.code).toBe(0);
+    expect(kept.out).not.toContain("OMO_MEMORY_NAME");
+    expect(config(join(dir, "tracking-k"))).toBe(ownConfig);
+    expect(readFileSync(join(tracking, ".git/info/exclude"), "utf8")).not.toContain(".omo");
+
+    const reincluding = await repo("reincluding", "https://github.com/acme/api.git", { ".gitignore": ".omo/*\n!.omo/omo.jsonc\n" });
+    const skipped = await add(reincluding, "reincluding-k");
+    expect(skipped.code).toBe(0);
+    expect(skipped.err).toContain("OMO_MEMORY_NAME_FAILED");
+    expect(existsSync(join(dir, "reincluding-k", ".omo/omo.jsonc"))).toBe(false);
+    expect(await realGit("-C", join(dir, "reincluding-k"), "status", "--porcelain", "--untracked-files=all")).toBe("");
+
+    const local = await repo("local", undefined, { a: "a" });
+    const bare = await add(local, "local-k");
+    expect(bare.code).toBe(0);
+    expect(existsSync(join(dir, "local-k", ".omo"))).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
+test("worktreeState refreshes origin before counting unpushed commits, so a merged and deleted remote branch is not ahead", async () => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "lane-git-stale-"));
+  try {
+    const origin = join(dir, "origin.git");
+    const a = join(dir, "a");
+    const b = join(dir, "b");
+    const c = join(dir, "c");
+    const noOrigin = join(dir, "none");
+    await realGit("init", "-q", "--bare", "-b", "main", origin);
+    await realGit("clone", "-q", origin, a);
+    writeFileSync(join(a, "a"), "a");
+    await realGit("-C", a, "add", "a");
+    await realGit("-C", a, "commit", "-qm", "a");
+    await realGit("-C", a, "push", "-q", "origin", "HEAD:main");
+    // The lane clone pushes its branch, then the branch is merged into main and deleted remotely.
+    await realGit("clone", "-q", origin, b);
+    await realGit("-C", b, "checkout", "-q", "-b", "lane");
+    await realGit("-C", b, "commit", "-qm", "lane work", "--allow-empty");
+    await realGit("-C", b, "push", "-q", "origin", "lane");
+    await realGit("-C", a, "fetch", "-q");
+    await realGit("-C", a, "merge", "-q", "--no-ff", "-m", "merge lane", "origin/lane");
+    await realGit("-C", a, "push", "-q", "origin", "HEAD:main", ":lane");
+    // B's refs are stale: it never saw the merge, and its remote-tracking ref of the branch is gone.
+    await realGit("-C", b, "update-ref", "-d", "refs/remotes/origin/lane");
+    expect(await realGit("-C", b, "rev-list", "--count", "HEAD", "--not", "--remotes")).toBe("1");
+    expect((await worktreeState(realRun, { path: b }, existsSync)).ahead).toBe(0);
+
+    // A genuinely unpushed commit stays counted after the refresh.
+    await realGit("clone", "-q", origin, c);
+    await realGit("-C", c, "commit", "-qm", "local only", "--allow-empty");
+    expect((await worktreeState(realRun, { path: c }, existsSync)).ahead).toBe(1);
+
+    // No origin: the first count stands and nothing fails.
+    await realGit("init", "-q", "-b", "main", noOrigin);
+    await realGit("-C", noOrigin, "commit", "-qm", "first", "--allow-empty");
+    expect(await worktreeState(realRun, { path: noOrigin }, existsSync)).toMatchObject({ dirty: false, ahead: 1 });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);
+
 test("a branch delete refuses when the worktree list cannot be read, without running the delete", async () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   const { run, calls } = recording((argv) => argv.includes("worktree") ? { code: 128, out: "", err: "fatal: permission denied" } : ok());

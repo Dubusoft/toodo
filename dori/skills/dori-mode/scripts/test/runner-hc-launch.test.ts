@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Ran } from "../src/run.ts";
+import { laneDagFile } from "../src/lane-dag.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { fakeClock } from "./fakes.ts";
 import { closes, hcAnswer, launchLines, newHcWorld } from "./runner-hc-world.ts";
@@ -32,7 +33,7 @@ const setup = (agent = ["omo", "--model", "{model}", "{prompt}"], platform: Node
       return hcAnswer(world, argv) ?? ({ code: 0, out: "", err: "" } as Ran);
     },
   });
-  return { lanes, calls, world };
+  return { lanes, calls, world, bridge: join(runnerDir, "bin", "omo-dag-bridge.js") };
 };
 
 const typed = (calls: string[][]): string => launchLines(calls)[0] ?? "";
@@ -47,14 +48,14 @@ test("the lane record stores the terminal's shell pid", async () => {
 test("the hc launch line preserves spaces, quotes and literal dollar signs in agent arguments", async () => {
   const t = setup(["omo", "a b", "x'y", 'say "hi"', "$HOME", "{prompt}"]);
   await t.lanes.start(START);
-  expect(typed(t.calls)).toContain(`; omo 'a b' 'x'\\''y' 'say "hi"' '$HOME' `);
+  expect(typed(t.calls)).toContain(`; omo --extension ${t.bridge} 'a b' 'x'\\''y' 'say "hi"' '$HOME' `);
 });
 
 test("a POSIX terminal exports its environment and pulls secrets", async () => {
   const posix = setup();
   await posix.lanes.start(START);
-  expect(typed(posix.calls)).toStartWith("export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_TOKEN_FILE=");
-  expect(typed(posix.calls)).toContain(" secret env)\"; omo --model m1 ");
+  expect(typed(posix.calls)).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=`);
+  expect(typed(posix.calls)).toContain(` secret env)"; omo --extension ${posix.bridge} --model m1 `);
 });
 
 const decode = (line: string): string => {
@@ -68,8 +69,8 @@ test("a Windows runner types a nested Windows PowerShell command with the lane e
   await t.lanes.start({ ...START, heavySlots: 2 });
   const tokenFile = t.lanes.tokenPath("lane-a").replace(/'/g, "''");
   const script = decode(typed(t.calls));
-  expect(script).toStartWith(`$env:DO_NOT_TRACK='1'; $env:DORI_LANE_KEY='lane-a'; $env:DORI_LANE_TOKEN_FILE='${tokenFile}'; $env:DORI_LANE_OUT='`);
-  expect(script).toContain("; $env:DORI_HEAVY_SLOTS='2'; $env:PSExecutionPolicyPreference='Bypass'; Set-Location -LiteralPath '/repo'; & 'omo' '--model' 'm1' 'x''y' '");
+  expect(script).toStartWith(`$env:DO_NOT_TRACK='1'; $env:DORI_LANE_KEY='lane-a'; $env:DORI_LANE_DAG='${laneDagFile("lane-a")}'; $env:DORI_LANE_TOKEN_FILE='${tokenFile}'; $env:DORI_LANE_OUT='`);
+  expect(script).toContain(`; $env:DORI_HEAVY_SLOTS='2'; $env:PSExecutionPolicyPreference='Bypass'; Set-Location -LiteralPath '/repo'; & 'omo' '--extension' '${t.bridge}' '--model' 'm1' 'x''y' '`);
   expect(script).toEndWith("'; exit $LASTEXITCODE");
   expect(script).not.toContain("secret env");
   expect(t.lanes.records()["lane-a"]?.pane).toBe("hc:t1");

@@ -7,9 +7,10 @@ android {
         applicationId "com.dubusoft.toodo"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // CI sets these (.github/workflows/android.yml): Play needs an increasing versionCode for every upload.
+        // CI sets the versionCode (.github/workflows/android.yml): Play needs an increasing one for every upload.
         versionCode Integer.parseInt(System.getenv("TOODO_ANDROID_VERSION_CODE") ?: "1")
-        versionName System.getenv("TOODO_ANDROID_VERSION_NAME") ?: "1.0"
+        // The app version both stores show is mobile/package.json's, shared with iOS (mobile/ios/scripts/testflight.sh).
+        versionName new groovy.json.JsonSlurper().parse(file("../../package.json")).version
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

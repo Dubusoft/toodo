@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname } from "node:path";
+
+import { LANE_DAG_MAX_BYTES, laneDagFile } from "../src/lane-dag.ts";
 
 import type { Ran, Runner } from "../src/run.ts";
 import type { RunnerControlBodies } from "../src/runner/protocol.ts";
 import { LaneFileError, treeDigest } from "../src/lane-file-contract.ts";
 import {
-  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
+  laneInspect, observeMachine, queryDispatcher, type QueryDeps, queryLaneDag, queryProcess, queryScreen, queryStat, SCREEN_MAX_LINES,
   answerQuery,
 } from "../src/runner/queries.ts";
 import { fakeClock, fakeRunner, newWorld, WT } from "./fakes.ts";
@@ -40,6 +45,28 @@ test("q.lane.files preserves complete typed errors and sizes the complete succes
   });
   const tree = { directories: [], files: [] }, files = { run: { id: "00000000-0000-4000-8000-000000000001", requiredReport: false }, revision: 1, tree, sha256: treeDigest(tree) };
   expect((await ask(() => files, "x".repeat(786432))).detail).toStartWith("LANE_FILES_FRAME_TOO_LARGE lane-a:");
+});
+
+test("q.lane.dag reads the lane's DAG file; a missing, malformed or oversized file is no dag, and a bad key is refused", async () => {
+  const home = mkdtempSync(`${tmpdir()}/lane-dag-`);
+  const put = (key: string, text: string) => {
+    mkdirSync(dirname(laneDagFile(key, home)), { recursive: true });
+    writeFileSync(laneDagFile(key, home), text);
+  };
+  const run = {
+    runId: "dag_1", name: "probe", status: "completed", createdAt: "2026-12-08T01:06:13.112Z", updatedAt: "2026-12-08T01:06:43.464Z",
+    completedAt: "2026-12-08T01:06:43.464Z", counts: { total: 1, completed: 1 },
+    nodes: [{ id: "a", state: "completed", dependsOn: [], attempt: 1 }], waves: [["a"]],
+  };
+  put("lane-a", JSON.stringify({ v: 1, session: "s1", at: T0, runs: [run] }));
+  put("lane-b", "{not json");
+  put("lane-c", JSON.stringify({ v: 2, session: "s1", at: T0, runs: [] }));
+  put("lane-d", JSON.stringify({ v: 1, session: "s1", at: T0, runs: [], pad: "x".repeat(LANE_DAG_MAX_BYTES) }));
+  expect(await queryLaneDag({ home }, { key: "lane-a" })).toEqual({ dag: { at: T0, runs: [run] } });
+  for (const key of ["lane-missing", "lane-b", "lane-c", "lane-d"]) expect(await queryLaneDag({ home }, { key })).toEqual({});
+  await expect(queryLaneDag({ home }, { key: "../lane-a" })).rejects.toThrow("RUNNER_LANE_KEY_INVALID");
+  expect(await answerQuery(depsOf(fakeRunner(newWorld()), { home }), frame("q.lane.dag", { qid: "q1", key: "lane-a" }) as Parameters<typeof answerQuery>[1]))
+    .toEqual({ dag: { at: T0, runs: [run] } });
 });
 
 const inspectWorld = () => {

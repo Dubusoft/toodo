@@ -20,7 +20,7 @@ export const detailsSheet = "[data-details-sheet]";
  * the focus; a later pointer press in the sheet or a focus moved into it brings the sheet to the
  * front, and one inside the chat brings the chat back. On a phone opening a task closes the
  * chat, so the two never meet there. On desktop widths dragging its left edge resizes it leftward.
- * A lane working on the task shows with it (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
+ * The task's open lane shows with it until it closes (`TaskWithLane` in `lane-view.tsx`): from `lg` up in a
  * full view of its own left of the sheet, layered with it, while the sheet docks against the
  * window's right edge at full height (`lane-view-open` in `src/index.css`); below `lg` in a Lane
  * tab beside the Task tab in the sheet.
@@ -112,12 +112,14 @@ export function DetailsSheet({
       }}
       className={cn(
         "fixed z-40 flex flex-col overflow-hidden border bg-card shadow-xl",
-        "max-md:inset-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pb-[env(safe-area-inset-bottom)]",
-        "md:inset-y-4 md:right-4 md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
+        "max-md:inset-0 max-md:border-0 max-md:pt-[env(safe-area-inset-top)] max-md:pr-[env(safe-area-inset-right)] max-md:pb-[env(safe-area-inset-bottom)] max-md:pl-[env(safe-area-inset-left)]",
+        // Floating, it keeps its margin from the status bar, the home indicator and, held sideways, the notch.
+        "md:top-[calc(1rem+env(safe-area-inset-top))] md:right-[calc(1rem+env(safe-area-inset-right))] md:bottom-[calc(1rem+env(safe-area-inset-bottom))] md:w-[var(--details-alone-width,var(--sheet-width))] md:rounded-xl",
         // Beside a lane's full view, docked against the window's right edge at full height.
-        "lg:lane-view-open:inset-y-0 lg:lane-view-open:right-0 lg:lane-view-open:rounded-none lg:lane-view-open:border-y-0 lg:lane-view-open:border-r-0 lg:lane-view-open:shadow-none",
+        "lg:lane-view-open:inset-y-0 lg:lane-view-open:right-0 lg:lane-view-open:pt-[env(safe-area-inset-top)] lg:lane-view-open:pb-[env(safe-area-inset-bottom)] lg:lane-view-open:rounded-none lg:lane-view-open:border-y-0 lg:lane-view-open:border-r-0 lg:lane-view-open:shadow-none",
         // A full sheet is the view itself, right of the sidebar.
-        full && "lg:inset-y-0 lg:right-0 lg:left-(--sidebar-width) lg:w-auto lg:rounded-none lg:border-0 lg:shadow-none",
+        full &&
+          "lg:inset-y-0 lg:right-0 lg:left-(--sidebar-width) lg:w-auto lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)] lg:rounded-none lg:border-0 lg:shadow-none",
       )}
       style={{ "--sheet-width": width } as CSSProperties}
     >

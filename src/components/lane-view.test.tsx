@@ -8,9 +8,9 @@ import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import { useStartTask } from "@/lib/queries";
-import type { SupervisorLane, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorLane, SupervisorLaneStatus, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
-import { FakeTerminal } from "@/test/fake-xterm";
+import { FakeTerminal, FakeWebglAddon } from "@/test/fake-xterm";
 import { useSupervisorStatus } from "@/web/supervisor-status";
 
 /** While `on`, a lane's watch attaches at once, as one the supervisor serves does; otherwise the real watch runs. */
@@ -30,6 +30,7 @@ vi.mock("@/components/lane-watch", async (importOriginal) => {
 
 vi.mock("@xterm/xterm", async () => ({ Terminal: (await import("@/test/fake-xterm")).FakeTerminal }));
 vi.mock("@xterm/addon-fit", async () => ({ FitAddon: (await import("@/test/fake-xterm")).FakeFitAddon }));
+vi.mock("@xterm/addon-webgl", async () => ({ WebglAddon: (await import("@/test/fake-xterm")).FakeWebglAddon }));
 
 /** Renders `ui` with a query client of its own, which a task's lane view reads the task's Starts from. */
 function render(ui: ReactElement) {
@@ -71,6 +72,12 @@ const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()):
   ],
   machines: [{ label: "mac-mini", state: "connected", version: null, sample: null }],
 });
+
+/** `snapshot()` with lane ap-7-1 listed `status`, its screen unread, as the supervisor reads only a working lane's. */
+function listed(status: SupervisorLaneStatus): SupervisorStatusSnapshot {
+  const shown = snapshot();
+  return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, status, screen: null } : lane)) };
+}
 
 /**
  * Serves the status stream with `snapshot(screen)`, and refuses to let a lane be watched live, as a server that cannot
@@ -239,6 +246,34 @@ describe("TaskWithLane", () => {
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(screen.getByRole("tabpanel", { name: "Task" })).toHaveTextContent("task 7 details");
     expect(screen.getByText("task 9 details")).toBeVisible();
+  });
+
+  it("keeps the lane's view beside its task while the lane is claimed done, and closes it once the lane closes", async () => {
+    const server = serveStart();
+    server.publish(snapshot());
+    render(<Details task={7} />);
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-7-1" });
+    const lane = within(panel).getByRole("region", { name: "Lane ap-7-1" });
+    expect(within(lane).getByText(en.app.machines.laneStatus.working)).toBeInTheDocument();
+
+    server.publish(listed("done-claimed"));
+    expect(await within(lane).findByText(en.app.machines.laneStatus["done-claimed"])).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Lane ap-7-1" })).toBe(panel);
+    expect(within(lane).getByText("writing the view")).toBeInTheDocument();
+
+    server.publish(listed("closed"));
+    await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(screen.getByText("task details")).toBeVisible();
+  });
+
+  it("watches the terminal of a lane claimed done live", async () => {
+    liveWatch.on = true;
+    serveStart().publish(listed("done-claimed"));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("region", { name: "Lane ap-7-1" }));
+    expect(lane.getByText(en.app.machines.laneStatus["done-claimed"])).toBeInTheDocument();
+    expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.getByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
   });
 });
 
@@ -665,23 +700,277 @@ describe("LaneView status line", () => {
 });
 
 describe("LaneWatch history", () => {
-  it("keeps a scrollback and scrolls it with the wheel, taking the wheel from xterm", () => {
+  it("leaves the wheel to the room and maps the room's scroll position to scrollback", () => {
     localStorage.setItem("toodo-server-token", "secret");
     followStatusRecordingPaths();
     render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
-    const terminal = FakeTerminal.last!;
+    const terminal = FakeTerminal.last;
     const view = screen.getByRole("group", { name: "Live screen" });
+    const room = view.parentElement;
+    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
     expect(terminal.options.scrollback).toBe(LANE_SCROLLBACK);
 
+    const terminalScreen = document.createElement("div");
+    terminalScreen.className = "xterm-screen";
+    vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
+    const innerWheel = vi.fn();
+    terminalScreen.addEventListener("wheel", innerWheel);
+    view.append(terminalScreen);
     terminal.buffer.active.baseY = 40;
     terminal.buffer.active.viewportY = 40;
-    expect(fireEvent.wheel(view, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(false);
-    expect(terminal.scrolled).toEqual([-3]);
+    terminal.write(new Uint8Array(), () => {});
+    expect(room.scrollTop).toBe(400);
 
-    // At the bottom of the history the wheel goes on to the room.
-    terminal.buffer.active.viewportY = 40;
-    expect(fireEvent.wheel(view, { deltaY: 3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
-    expect(terminal.scrolled).toEqual([-3]);
+    expect(fireEvent.wheel(terminalScreen, { deltaY: -3, deltaMode: WheelEvent.DOM_DELTA_LINE })).toBe(true);
+    expect(innerWheel).not.toHaveBeenCalled();
+    room.scrollTop = 374;
+    fireEvent.scroll(room);
+    expect(terminal.buffer.active.viewportY).toBe(37);
+    expect(room.scrollTop).toBe(374);
+
+    room.scrollTop = 450;
+    fireEvent.scroll(room);
+    expect(terminal.buffer.active.viewportY).toBe(40);
+    terminal.buffer.active.baseY = 42;
+    terminal.buffer.active.viewportY = 42;
+    terminal.write(new Uint8Array(), () => {});
+    expect(room.scrollTop).toBe(470);
+  });
+
+  it("measures its cell again once its font loaded, unless it was closed first", async () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    const loads: { face: string; loaded: () => void }[] = [];
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: {
+        check: () => false,
+        load: (face: string) => new Promise<void>((loaded) => loads.push({ face, loaded })),
+      },
+    });
+    try {
+      const shown = (key: string) => {
+        const rendered = render(<LaneWatch laneKey={key} label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+        const terminal = FakeTerminal.last;
+        if (terminal === undefined) throw new Error("Missing live terminal");
+        return { terminal, family: terminal.options.fontFamily, unmount: rendered.unmount };
+      };
+      const closed = shown("ap-8-1");
+      closed.unmount();
+      const open = shown("ap-7-1");
+      expect(loads.map((load) => load.face.startsWith("bold "))).toEqual([false, true, false, true]);
+      // The closed terminal's font loads first, so it has been left alone by the time the open one measured again.
+      for (const load of loads) load.loaded();
+      await vi.waitFor(() => expect(open.terminal.options.fontFamily).toBe(`${String(open.family)}, monospace`));
+      expect(closed.terminal.options.fontFamily).toBe(closed.family);
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
+  });
+
+  it("draws with WebGL until its context is lost", () => {
+    localStorage.setItem("toodo-server-token", "secret");
+    followStatusRecordingPaths();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+    const webgl = FakeTerminal.last?.addons.find((addon) => addon instanceof FakeWebglAddon);
+    if (webgl === undefined) throw new Error("Missing WebGL addon");
+    expect(webgl.disposed).toBe(false);
+    webgl.loseContext();
+    expect(webgl.disposed).toBe(true);
+  });
+});
+
+describe("LaneWatch font", () => {
+  it("draws the lane's screen in the largest font that fits the room's width, growing past its own font", async () => {
+    const { streams, send } = serveWatches();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={() => {}} />);
+    const terminal = FakeTerminal.last;
+    const view = screen.getByRole("group", { name: "Live screen" });
+    const room = view.parentElement;
+    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
+    Object.defineProperty(room, "clientWidth", { configurable: true, value: 656 });
+    // A cell is a whole number of pixels, three fifths of the font, as a monospace font draws at one device pixel per CSS pixel.
+    const terminalScreen = document.createElement("div");
+    terminalScreen.className = "xterm-screen";
+    vi.spyOn(terminalScreen, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, 0, terminal.cols * Math.floor(0.6 * Number(terminal.options.fontSize)), 240),
+    );
+    view.append(terminalScreen);
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+
+    send({ type: "size", cols: 82, rows: 24 });
+    await vi.waitFor(() => expect(terminal.cols).toBe(82));
+    // 8-pixel cells fill the 656 pixels; the 9-pixel cells of a 15-pixel font would overflow them.
+    expect(terminal.options.fontSize).toBe(14.75);
+
+    send({ type: "size", cols: 200, rows: 50 });
+    await vi.waitFor(() => expect(terminal.cols).toBe(200));
+    expect(terminal.options.fontSize).toBe(7);
+  });
+});
+
+describe("LaneWatch on the alternate screen", () => {
+  /**
+   * Shows lane ap-7-1's watch with a drawn screen of ten-pixel lines once its lease is granted, its scroll actions
+   * answered by `reply`; returns the terminal, its screen and room, the lines of each scroll posted, and how often the
+   * watch ended.
+   */
+  async function watchScrolls(reply: () => Response | Promise<Response> = () => new Response(null, { status: 204 })) {
+    localStorage.setItem("toodo-server-token", "secret");
+    const scrolls: number[] = [];
+    let streams = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (path: string, init: RequestInit = {}) => {
+        if (path.startsWith("/api/supervisor/status")) return streamOf(snapshot());
+        if (path.endsWith("/watch")) return Response.json({ id: "watch-1", ticket: "ticket-1", expiresAt: 1_800_000_000_000 });
+        if (path.endsWith("/actions")) {
+          const action = JSON.parse(String(init.body)) as { type: string; lines?: number };
+          if (action.type !== "scroll") return new Response(null, { status: 204 });
+          scrolls.push(action.lines ?? 0);
+          return reply();
+        }
+        streams += 1;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")));
+          },
+        });
+        return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    const onEnd = vi.fn();
+    render(<LaneWatch laneKey="ap-7-1" label="Live screen" onReady={() => {}} onEnd={onEnd} />);
+    const terminal = FakeTerminal.last;
+    const view = screen.getByRole("group", { name: "Live screen" });
+    const room = view.parentElement;
+    if (terminal === undefined || room === null) throw new Error("Missing live terminal room");
+    const terminalScreen = document.createElement("div");
+    terminalScreen.className = "xterm-screen";
+    vi.spyOn(terminalScreen, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 400, 240));
+    view.append(terminalScreen);
+    // The stream is asked for once the lease was granted, and so its session exists.
+    await vi.waitFor(() => expect(streams).toBe(1));
+    return { terminal, terminalScreen, room, scrolls, onEnd };
+  }
+
+  const wheel = (target: Element, deltaY: number, deltaX = 0) =>
+    fireEvent.wheel(target, { deltaY, deltaX, deltaMode: WheelEvent.DOM_DELTA_LINE });
+
+  /** Drags one finger on `target` from `from` to each of `to`, in client y, and lifts it. */
+  const drag = (target: Element, from: number, to: number[]) => {
+    const at = (y: number) => [{ identifier: 1, clientX: 50, clientY: y }];
+    fireEvent.touchStart(target, { touches: at(from), changedTouches: at(from) });
+    for (const y of to) fireEvent.touchMove(target, { touches: at(y), changedTouches: at(y) });
+    fireEvent.touchEnd(target, { touches: [], changedTouches: at(to.at(-1) ?? from) });
+  };
+
+  it("scrolls the agent's history with the wheel through the watch, and leaves the main screen's wheel to the room", async () => {
+    const { terminal, terminalScreen, scrolls } = await watchScrolls();
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(scrolls).toEqual([]);
+
+    terminal.switchBuffer("alternate");
+    expect(wheel(terminalScreen, -3)).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
+    // A trackpad's smooth movement carries its fractions: 15 pixels is a line and a half.
+    expect(fireEvent.wheel(terminalScreen, { deltaY: 15, deltaMode: WheelEvent.DOM_DELTA_PIXEL })).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3, 1]));
+    fireEvent.wheel(terminalScreen, { deltaY: 5, deltaMode: WheelEvent.DOM_DELTA_PIXEL });
+    await vi.waitFor(() => expect(scrolls).toEqual([-3, 1, 1]));
+    expect(wheel(terminalScreen, 0, 4)).toBe(true);
+
+    terminal.switchBuffer("normal");
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(scrolls).toEqual([-3, 1, 1]);
+  });
+
+  it("lets the room reveal a screen taller than it before the wheel scrolls the agent's history", async () => {
+    const { terminal, terminalScreen, room, scrolls } = await watchScrolls();
+    Object.defineProperty(room, "clientHeight", { configurable: true, value: 200 });
+    Object.defineProperty(room, "scrollHeight", { configurable: true, value: 300 });
+    terminal.switchBuffer("alternate");
+
+    room.scrollTop = 40;
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(wheel(terminalScreen, 3)).toBe(true);
+    expect(scrolls).toEqual([]);
+
+    room.scrollTop = 0;
+    expect(wheel(terminalScreen, 3)).toBe(true);
+    expect(wheel(terminalScreen, -3)).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
+
+    room.scrollTop = 100;
+    expect(wheel(terminalScreen, -3)).toBe(true);
+    expect(wheel(terminalScreen, 3)).toBe(false);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3, 3]));
+  });
+
+  it("gathers the wheel's steps while a scroll is out, dropping those queued the other way on a turn", async () => {
+    const replies: ((response: Response) => void)[] = [];
+    const { terminal, terminalScreen, scrolls } = await watchScrolls(() => new Promise((resolve) => replies.push(resolve)));
+    terminal.switchBuffer("alternate");
+    wheel(terminalScreen, -2);
+    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    wheel(terminalScreen, -30);
+    wheel(terminalScreen, -30);
+    replies[0]?.(new Response(null, { status: 204 }));
+    await vi.waitFor(() => expect(replies).toHaveLength(2));
+    expect(scrolls).toEqual([-2, -50]);
+
+    wheel(terminalScreen, -4);
+    wheel(terminalScreen, 3);
+    replies[1]?.(new Response(null, { status: 204 }));
+    await vi.waitFor(() => expect(replies).toHaveLength(3));
+    expect(scrolls).toEqual([-2, -50, 3]);
+    replies[2]?.(new Response(null, { status: 204 }));
+  });
+
+  it("scrolls the agent's history with a finger dragging up and down, leaving a sideways drag to the room", async () => {
+    const { terminal, terminalScreen, scrolls } = await watchScrolls();
+    terminal.switchBuffer("alternate");
+    drag(terminalScreen, 100, [70]);
+    await vi.waitFor(() => expect(scrolls).toEqual([3]));
+    drag(terminalScreen, 100, [125]);
+    await vi.waitFor(() => expect(scrolls).toEqual([3, -2]));
+
+    const at = (x: number, y: number) => [{ identifier: 2, clientX: x, clientY: y }];
+    fireEvent.touchStart(terminalScreen, { touches: at(50, 100), changedTouches: at(50, 100) });
+    expect(fireEvent.touchMove(terminalScreen, { touches: at(90, 90), changedTouches: at(90, 90) })).toBe(true);
+    expect(fireEvent.touchMove(terminalScreen, { touches: at(90, 40), changedTouches: at(90, 40) })).toBe(true);
+    fireEvent.touchEnd(terminalScreen, { touches: [], changedTouches: at(90, 40) });
+    expect(scrolls).toEqual([3, -2]);
+  });
+
+  it("leaves the wheel and a finger to the room once the server refused a scroll as unknown, watching on", async () => {
+    const { terminal, terminalScreen, scrolls, onEnd } = await watchScrolls(
+      () => new Response("Toodo API: unknown action.\n", { status: 400 }),
+    );
+    terminal.switchBuffer("alternate");
+    expect(wheel(terminalScreen, -3)).toBe(false);
+    await vi.waitFor(() => expect(wheel(terminalScreen, -3)).toBe(true));
+    drag(terminalScreen, 100, [40]);
+    expect(scrolls).toEqual([-3]);
+    expect(onEnd).not.toHaveBeenCalled();
+  });
+
+  it("keeps scrolling after a scroll refused for now, watching on", async () => {
+    let status = 409;
+    const { terminal, terminalScreen, scrolls, onEnd } = await watchScrolls(
+      () => (status === 409 ? new Response("Toodo API: busy.\n", { status }) : new Response(null, { status })),
+    );
+    terminal.switchBuffer("alternate");
+    wheel(terminalScreen, -3);
+    await vi.waitFor(() => expect(scrolls).toEqual([-3]));
+    status = 204;
+    // Steps given while the refused scroll is still out gather into the next, so each later one is positive.
+    await vi.waitFor(() => {
+      wheel(terminalScreen, 1);
+      expect(scrolls.length).toBeGreaterThan(1);
+    });
+    expect(scrolls.slice(1).every((lines) => lines > 0)).toBe(true);
+    expect(onEnd).not.toHaveBeenCalled();
   });
 });
 
@@ -715,7 +1004,9 @@ function serveWatches() {
     watches,
     streams,
     /** Writes `event` to the stream opened last, as the server sends it. */
-    send(event: { type: "ready" } | { type: "closed"; reason: LaneTerminalCloseReason }) {
+    send(
+      event: { type: "ready" } | { type: "size"; cols: number; rows: number } | { type: "closed"; reason: LaneTerminalCloseReason },
+    ) {
       streams.at(-1)?.enqueue(new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`));
     },
   };

@@ -54,5 +54,5 @@ export function ManualTerminal({
     return () => view.dispose();
   }, [laneKey]);
 
-  return <div ref={container} role="group" aria-label={label} className="size-full font-mono text-xs" />;
+  return <div ref={container} role="group" aria-label={label} className="size-full font-terminal text-xs" />;
 }

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 
 import { closeOwnerDecision, type DecisionContext, openLaneDecision, openOwnerDecision } from "../src/owner-decisions.ts";
 import { type DirectRouting } from "../src/decision-inbound.ts";
-import { readDecisions, type TargetLane } from "../src/decision-store.ts";
+import { patchOne, readDecisions, type TargetLane } from "../src/decision-store.ts";
 import { SqliteLaneMessages } from "../src/lane-messages.ts";
 import { ToodoChat, type ToodoChatMessage } from "../src/messenger/toodo-chat.ts";
 import { serializeDecisionText, serializeRequestText } from "../src/runner/decision-text.ts";
@@ -14,13 +14,14 @@ afterEach(() => { for (const done of cleanups.splice(0)) done(); });
 
 const choices = { question: "Which path?", options: ["Keep", "Replace", "Drop"], recommend: 2, reason: "smaller", waiting: "the choice", blocking: true };
 
-type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[] };
+type Posted = { id: number; threadId: number | null; body: string; actions: { key: string; label: string; style?: string }[]; handles: number[]; changeable: boolean };
 
 /** toodo-server's chat tools as Dori calls them, in memory: task threads, posts, the waiting marks, receipts. */
 const fakeToodo = () => {
   const threads: { id: number; taskId: number; status: string; awaitingAt: number | null }[] = [];
   const events: string[] = [];
-  const fail = { mark: false };
+  const fail = { mark: false, close: false };
+  const closed: number[] = [];
   const posts: Posted[] = [];
   const awaiting = new Map<number, boolean>();
   const receipts: string[] = [];
@@ -31,7 +32,7 @@ const fakeToodo = () => {
         case "list_threads": return args.task_id === undefined ? threads : threads.filter((t) => t.taskId === args.task_id);
         case "create_thread": { const t = { id: threads.length + 1, taskId: args.task_id as number, status: "open", awaitingAt: null }; threads.push(t); return t; }
         case "reply_in_chat": {
-          const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[] };
+          const post: Posted = { id: ++ids, threadId: (args.thread_id as number | undefined) ?? null, body: args.body as string, actions: (args.actions as Posted["actions"] | undefined) ?? [], handles: args.handles as number[], changeable: args.changeable === true };
           posts.push(post);
           events.push("reply");
           return { id: post.id, channelId: 1, threadId: post.threadId, author: "agent", body: post.body, attachments: [] };
@@ -48,6 +49,7 @@ const fakeToodo = () => {
           }
           return {};
         }
+        case "close_chat_actions": if (fail.close) throw new Error("close failed"); closed.push(args.id as number); return {};
         case "ack_chat": receipts.push(`ack ${String(args.ids)}`); return [];
         case "mark_chat_handled": receipts.push(`handled ${String(args.id)} reply ${String(args.reply_id)}`); return {};
         default: throw new Error(`unexpected tool ${name}`);
@@ -56,7 +58,7 @@ const fakeToodo = () => {
     uploadAttachment: async () => { throw new Error("unexpected upload"); },
     attachment: async () => { throw new Error("unexpected download"); },
   });
-  return { chat, threads, posts, awaiting, receipts, events, fail };
+  return { chat, threads, posts, awaiting, receipts, events, fail, closed };
 };
 
 /** Lane decisions opened as the supervisor opens them. */
@@ -103,7 +105,9 @@ test("each open decision gets one card in its task's thread: a question's number
     { key: "d1:1", label: "1. Keep", style: "default" }, { key: "d1:2", label: "2. Replace", style: "primary" }, { key: "d1:3", label: "3. Drop", style: "default" },
   ]);
   expect(card?.body.split("\n\n").slice(0, 3)).toEqual(["[결정 d1] · Toodo #1731 · 레인 ap-1731-1", "질문: Which path?", "1. Keep\n2. Replace ← 추천\n3. Drop"]);
+  expect(card?.changeable).toBe(true);
   expect(request?.actions).toEqual([]);
+  expect(request?.changeable).toBe(false);
   expect(request?.body.split("\n\n")[1]).toBe("필요한 것: the 2FA code");
   expect(w.decision(question.id)?.toodo).toEqual({ place: "toodo:thread/1", message: card?.id ?? 0, awaiting: true });
   expect([...w.toodo.awaiting]).toEqual([[1, true], [2, true]]);
@@ -324,4 +328,52 @@ test("the tick clears a server mark when no decision in the thread waits any mor
   thread.awaitingAt = 1;
   await w.tick();
   expect(thread.awaitingAt).toBeNull();
+});
+
+/** Marks `id`'s newest revision acked by its lane, as the delivery round records the lane's ack. */
+const ackNewest = (dir: string, id: string) => patchOne(dir, id, (x) => ({
+  ...x, revisions: x.revisions?.map((r, i, all) => (i === all.length - 1 ? { ...r, delivery: { ...r.delivery, state: "acked" as const } } : r)),
+}));
+
+test("a card stays changeable until the lane acks the answer, then the tick locks it once", async () => {
+  const w = world();
+  const d = await w.ask("ap-1731-1", 1731);
+  const card = w.toodo.posts[0]!;
+  await w.route(w.say(1, "2. Replace", { message: card.id, key: `${d.id}:2` }));
+  await w.tick();
+  expect(w.toodo.closed).toEqual([]);
+  ackNewest(w.dir, d.id);
+  await w.tick();
+  await w.tick();
+  expect(w.toodo.closed).toEqual([card.id]);
+  expect(w.decision(d.id)?.toodo?.actionsClosed).toBe(true);
+});
+
+test("closing or cancelling a decision locks its card once; a request card has no buttons to lock", async () => {
+  const w = world();
+  const { decision } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
+  const cancelled = await w.ask("ap-1731-1", 1731);
+  await w.ask("ap-1732-1", 1732, serializeRequestText({ need: "the 2FA code", reason: "login", waiting: "deploy", blocking: true }));
+  const [first, second] = w.toodo.posts;
+  await closeOwnerDecision(w.ctx, decision.id, { text: "Go with the replacement.", choice: 2 });
+  await closeOwnerDecision(w.ctx, cancelled.id, { text: "Not needed.", cancel: true });
+  await closeOwnerDecision(w.ctx, "d3", { text: "Got it." });
+  await w.tick();
+  await w.tick();
+  expect(w.toodo.closed.sort()).toEqual([first!.id, second!.id].sort());
+});
+
+test("a failed lock is logged and retried next round", async () => {
+  const w = world();
+  const { decision } = await openOwnerDecision(w.ctx, { ...choices, source: "lead", task: 7 });
+  await closeOwnerDecision(w.ctx, decision.id, { text: "Go with the replacement.", choice: 2 });
+  w.toodo.fail.close = true;
+  await w.tick();
+  expect(w.logs.some((l) => l.startsWith(`TOODO_DECISION_LOCK_FAILED ${decision.id}`))).toBe(true);
+  expect(w.decision(decision.id)?.toodo?.actionsClosed).toBeUndefined();
+  w.toodo.fail.close = false;
+  await w.tick();
+  await w.tick();
+  expect(w.toodo.closed).toEqual([w.toodo.posts[0]!.id]);
+  expect(w.decision(decision.id)?.toodo?.actionsClosed).toBe(true);
 });

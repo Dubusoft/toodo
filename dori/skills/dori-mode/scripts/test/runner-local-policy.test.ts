@@ -8,6 +8,7 @@ import { prepareLeadLaneBrief } from "../src/launch.ts";
 import type { Lane } from "../src/registry.ts";
 import type { Ran } from "../src/run.ts";
 import { RunnerCalls, type RunnerCall } from "../src/runner/call.ts";
+import { laneDagFile } from "../src/lane-dag.ts";
 import { manualAgentArgv } from "../src/runner/lane-launch.ts";
 import { RunnerLanes } from "../src/runner/lanes.ts";
 import { localPolicy, localRunnerPolicy } from "../src/runner/local-policy.ts";
@@ -117,7 +118,7 @@ test("acceptance: a local RunnerLanes over localPolicy(cfg) starts a lane with t
   const started = await lanes.start(start);
   expect(started.result).toEqual({ pane: "hc:t1", tab: "", startup: { verdict: "ok", detail: "ready" }, cwd: start.cwd, model: start.model });
   const command = launchLines(calls)[0] ?? "";
-  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --model m1 --thinking medium --permission-preset full-access --no-ask-user=true 'ulw set goal and work. Read and execute the lane brief at `);
+  expect(command).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; lane-sandbox omo --extension ${join(runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --permission-preset full-access --no-ask-user=true --tui-mode fullscreen 'ulw set goal and work. Read and execute the lane brief at `);
   expect(lanes.records()["lane-a"]?.profile).toBe("sandboxed");
   // The wrapper's check ran before anything else of the launch.
   expect(calls[0]).toEqual(["lane-sandbox", "--check"]);
@@ -168,6 +169,29 @@ test("a local runner-config.json with reposRoot/worktreeRoot layers them and add
   expect(localRunnerPolicy(dir, cfg, env)).toEqual({ ...local, reposRoot: "/srv/src", worktreeRoot: "/data/wt", allowedRoots: [...local.allowedRoots, "/srv/src"] });
 });
 
+test("a whole-policy runner-config.json inherits the config's worktree root and the sandbox repos root unless it sets its own", () => {
+  const home = scratch(), dir = scratch();
+  mkdirSync(join(home, ".toodo"));
+  writeFileSync(join(home, ".toodo", ".layout"), "");
+  const cfg = { ...defaultConfig(home), leadCwd: join(home, "dori"), worktreeRoot: join(home, "wt") };
+  const env = { home, tmp: home };
+  const local = localPolicy(cfg, env);
+  expect(local.sandboxReposRoot).toBe(join(home, ".toodo", "repos"));
+  const whole = { agents: { default: ["omo", "{prompt}"] }, allowedRoots: ["/srv"], sandbox: "optional" };
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify(whole));
+  const inherited = localRunnerPolicy(dir, cfg, env);
+  expect(inherited).toMatchObject({ agents: whole.agents, sandbox: "optional", worktreeRoot: join(home, "wt"), sandboxReposRoot: local.sandboxReposRoot });
+  expect(inherited.allowedRoots).toContain(join(home, "wt"));
+  expect(inherited.reposRoot).toBeUndefined();
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ ...whole, worktreeRoot: "/srv/wt" }));
+  expect(localRunnerPolicy(dir, cfg, env)).toMatchObject({ worktreeRoot: "/srv/wt", sandboxReposRoot: local.sandboxReposRoot });
+  writeFileSync(join(dir, POLICY_FILE), JSON.stringify({ ...whole, reposRoot: "/srv/src" }));
+  const own = localRunnerPolicy(dir, cfg, env);
+  expect(own).toMatchObject({ reposRoot: "/srv/src" });
+  expect(own.worktreeRoot).toBeUndefined();
+  expect(own.sandboxReposRoot).toBeUndefined();
+});
+
 /** A local RunnerLanes over the scripted hc world, with the sandboxed profile and a web-manual start body for it. */
 const manualSetup = (psArgs?: string) => {
   const home = scratch();
@@ -204,9 +228,9 @@ test("a web-manual lane.start leaves out the prompt, checks the secret env loade
   const started = await t.lanes.start(t.start);
   expect(started.result.startup).toEqual({ verdict: "ok", detail: "idle" });
   expect(launchLines(t.calls)).toEqual([
-    `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")}; `
+    `export DO_NOT_TRACK=1 DORI_LANE_KEY=wm-1 DORI_LANE_DAG=${laneDagFile("wm-1")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("wm-1")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "wm-1.out")}; `
       + `__dori_secret_env="$(DORI_SECRET_ENV_LOAD=1 dori secret env)" || exit 1; eval "$__dori_secret_env"; unset __dori_secret_env; `
-      + "exec lane-sandbox omo --model m1 --thinking medium",
+      + `exec lane-sandbox omo --extension ${join(t.runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --tui-mode fullscreen`,
   ]);
   expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 1, sandbox: true });
   expect(t.lanes.records()["wm-1"]).not.toHaveProperty("keywords");
@@ -251,7 +275,8 @@ test("a web-manual start fails closed: unproven process, a working agent, unsand
 
   const values = { model: "m1", brief: "/b.md" };
   const agents = (argv: string[]) => ({ ...policy, agents: { p: argv } });
-  expect(manualAgentArgv(agents(["omo", "--model", "{model}", "{prompt}"]), "p", values)).toEqual(["omo", "--model", "m1"]);
+  expect(manualAgentArgv(agents(["omo", "--model", "{model}", "{prompt}"]), "p", values)).toEqual(["omo", "--model", "m1", "--tui-mode", "fullscreen"]);
+  expect(manualAgentArgv(agents(["omo", "--tui-mode=fullscreen", "{prompt}"]), "p", values)).toEqual(["omo", "--tui-mode=fullscreen"]);
   for (const argv of [["omo", "say {prompt}"], ["omo", "{prompt}", "{prompt}"], ["omo"], ["omo", "--no-ask-user=true", "{prompt}"], ["omo", "--permission-preset", "full-access", "{prompt}"], ["omo", "--resume", "{prompt}"]]) {
     expect(() => manualAgentArgv(agents(argv), "p", values)).toThrow("RUNNER_LANE_MANUAL_TEMPLATE");
   }
@@ -287,7 +312,7 @@ test("the runner never steers a web-manual lane: send, pause and resume are refu
   const recovered = await t.lanes.recover("wm-1", "sess-1", "# brief\n", FILES);
   expect(recovered.result).toMatchObject({ relaunched: true, resumed: false });
   const line = sentTo(t.calls, "hc:t2")[0] ?? "";
-  expect(line).toEndWith("; exec lane-sandbox omo --model m1 --thinking medium");
+  expect(line).toEndWith(`; exec lane-sandbox omo --extension ${join(t.runnerDir, "bin", "omo-dag-bridge.js")} --model m1 --thinking medium --tui-mode fullscreen`);
   expect(t.lanes.records()["wm-1"]).toMatchObject({ webManual: true, gen: 2, pane: "hc:t2" });
 });
 

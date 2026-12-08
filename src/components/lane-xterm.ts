@@ -1,5 +1,6 @@
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import {
   LANE_TERMINAL_MAX_SIZE,
@@ -91,8 +92,8 @@ export type LeaseEvents = {
 /**
  * xterm.js in `element` showing a lease of lane `laneKey`'s terminal: what the writer (`ManualTerminal`) and the
  * watcher (`LaneWatch`) share. It draws in the recent screen's colors and the font the element's classes give it (the
- * app's monospace text), takes no input until a writer turns it on, fits itself to a room, and runs the lease from its
- * opening to its end, writing the stream's output into the terminal and crediting it once xterm rendered it.
+ * owner's terminal font, `font-terminal`), measuring its cell again once that font loaded, takes no input until a
+ * writer turns it on, fits itself to a room, and runs the lease from its opening to its end, writing the stream's output into the terminal and crediting it once xterm rendered it.
  */
 export class LaneXterm {
   readonly terminal: Terminal;
@@ -105,6 +106,7 @@ export class LaneXterm {
   #over = false;
   #unobserve = () => {};
   #unscroll = () => {};
+  #settle = () => this.fitToRoom();
 
   constructor(
     element: HTMLElement,
@@ -112,18 +114,60 @@ export class LaneXterm {
     options: { readonly cursorBlink: boolean },
   ) {
     this.#element = element;
-    const font = getComputedStyle(element);
-    this.baseFontSize = parseFloat(font.fontSize);
+    const { fontFamily, fontSize } = getComputedStyle(element);
+    this.baseFontSize = parseFloat(fontSize);
     this.terminal = new Terminal({
       ...options,
       scrollback: LANE_SCROLLBACK,
       disableStdin: true,
-      fontFamily: font.fontFamily,
+      fontFamily,
       fontSize: this.baseFontSize,
       theme,
     });
     this.terminal.loadAddon(this.#fit);
     this.terminal.open(element);
+    this.#drawWithWebgl();
+    void this.#measureOnceFontLoads(fontFamily);
+  }
+
+  /**
+   * Measures the terminal's cell again once `family` has loaded, then settles the terminal in its room as a new room
+   * size does. xterm.js measures the cell only as it opens and when `fontFamily` or `fontSize` changes, and the bundled
+   * font may still be loading then, leaving the cell, and the glyphs WebGL keeps in its atlas, the fallback's. Both
+   * weights are loaded, as WebGL draws each bold glyph into its atlas once too. They are loaded even when
+   * `document.fonts.check` passes, as it does for an installed font while its bold face is still unloaded. A terminal
+   * whose lease or view ended meanwhile is left alone.
+   */
+  async #measureOnceFontLoads(family: string): Promise<void> {
+    // jsdom has no font set.
+    const fonts = document.fonts as FontFaceSet | undefined;
+    const faces = [`${this.baseFontSize}px ${family}`, `bold ${this.baseFontSize}px ${family}`];
+    if (fonts === undefined) return;
+    try {
+      await Promise.all(faces.map((face) => fonts.load(face)));
+    } catch (error) {
+      console.warn("toodo: the lane terminal's font did not load", error);
+      return;
+    }
+    if (this.#controller.signal.aborted) return;
+    // xterm.js measures again only for a new option value: a generic fallback appended changes no glyph, but makes
+    // `CharSizeService` measure the cell and the WebGL renderer draw into a new atlas, keyed by the font family.
+    this.terminal.options.fontFamily = `${family}, monospace`;
+    this.#settle();
+  }
+
+  /**
+   * Draws the terminal with WebGL, which the terminal disposes of with itself. Without WebGL2, or once its context is
+   * lost, xterm.js draws with the DOM.
+   */
+  #drawWithWebgl(): void {
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => webgl.dispose());
+      this.terminal.loadAddon(webgl);
+    } catch (error) {
+      console.warn("toodo: the lane terminal draws without WebGL", error);
+    }
   }
 
   get session(): LaneTerminalSession | null {
@@ -144,8 +188,12 @@ export class LaneXterm {
     if (cols !== this.terminal.cols || rows !== this.terminal.rows) this.terminal.resize(cols, rows);
   }
 
-  /** Calls `settle` each time `room` has settled at a new size, until this is disposed of. */
+  /**
+   * Calls `settle` each time `room` has settled at a new size, and once the terminal's font loaded (in place of fitting
+   * the terminal to its room), until this is disposed of.
+   */
   observeRoom(room: Element, settle: () => void): void {
+    this.#settle = settle;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -161,15 +209,16 @@ export class LaneXterm {
   /**
    * Lets the wheel and the trackpad scroll the terminal's history (xterm.js would turn a wheel over a terminal that takes
    * no input into dropped arrow keys). Whole lines scroll, the rest of a trackpad's smooth movement carried to the next
-   * event. With a `room` (a scrolling element around the terminal, as the watch has), the history sits above the screen:
-   * the wheel always stays away from xterm.js, scrolls the room while it is not at its top going up, then the history,
-   * and going down the history before the room. Without one (a writer), only the shift key, or an app that did not ask
-   * for mouse reports, scrolls the history, and only where it can scroll; otherwise the app keeps the wheel. A finger
-   * dragging up and down follows the same rules (dragging down goes back as the wheel going up does) and glides on once
-   * flung; see `#scrollHistoryOnTouch`.
+   * event. In the watch, the room scrolls natively through a spacer for the history, then through the overflow of the
+   * newest screen. Without a room (a writer), only the shift key, or an app that did not ask for mouse reports, scrolls
+   * the history, and only where it can scroll; otherwise the app keeps the wheel. A finger can drag and fling a
+   * writer's history when the app has not asked for mouse reports; see `#scrollHistoryOnTouch`.
    */
-  scrollHistory(options: { readonly room?: HTMLElement } = {}): void {
-    const { room } = options;
+  scrollHistory(watch?: { readonly room: HTMLElement; readonly spacer: HTMLElement }): void {
+    if (watch !== undefined) {
+      this.#scrollRoomHistory(watch);
+      return;
+    }
     let carried = 0;
     const onWheel = (event: WheelEvent) => {
       const { terminal } = this;
@@ -177,13 +226,11 @@ export class LaneXterm {
       const up = event.deltaY < 0;
       const lines = this.#wheelLines(event);
       const canScroll = lines !== undefined && event.deltaY !== 0 && (up ? buffer.viewportY > 0 : buffer.viewportY < buffer.baseY);
-      const claims =
-        canScroll && (room === undefined ? event.shiftKey || terminal.modes.mouseTrackingMode === "none" : !up || room.scrollTop <= 0);
-      if (room !== undefined || claims) event.stopPropagation();
-      if (!claims) {
+      if (!canScroll || (!event.shiftKey && terminal.modes.mouseTrackingMode !== "none")) {
         carried = 0;
         return;
       }
+      event.stopPropagation();
       event.preventDefault();
       const total = carried + lines;
       const whole = Math.trunc(total);
@@ -191,7 +238,7 @@ export class LaneXterm {
       if (whole !== 0) terminal.scrollLines(whole);
     };
     this.#element.addEventListener("wheel", onWheel, { capture: true, passive: false });
-    const untouch = this.#scrollHistoryOnTouch(room);
+    const untouch = this.#scrollHistoryOnTouch();
     this.#unscroll = () => {
       this.#element.removeEventListener("wheel", onWheel, { capture: true });
       untouch();
@@ -199,63 +246,203 @@ export class LaneXterm {
   }
 
   /**
-   * Lets one finger dragging up and down scroll the history by the wheel's rules, and returns what stops it. A drag is
-   * told once it moved a few pixels: one going sideways, starting on xterm.js's scrollbar, or joined by a second finger
-   * is left to the browser. One going up and down is taken only if the lane can scroll that way (with a `room`, the room
-   * or the history; without one, the history of an app that did not ask for mouse reports); otherwise the browser
-   * scrolls the page around it. A taken drag moves the room and the history together in the wheel's order, the pixels
-   * one cannot take going on to the next, and a finger lifted while moving glides on, slowing down, until it stops, the
-   * lane can scroll no further, or another touch starts.
+   * Makes `room` the watch's one vertical scroller: `spacer`, below the terminal pinned at the room's top, is as tall as
+   * the history, and the room's scroll through it picks the history line the terminal shows; past it, the room reveals
+   * the rest of the newest screen. Each change of the terminal (output, its own scroll, a new line height) sizes the
+   * spacer again and keeps the room on the line shown, or, at the newest screen, as far into it as it was. The line
+   * height is measured once and again only when the screen's size changes, never per write. The wheel and a finger are
+   * kept from xterm.js, unprevented, so the room scrolls natively; see `#scrollAlternateScreen` for the alternate screen.
    */
-  #scrollHistoryOnTouch(room: HTMLElement | undefined): () => void {
+  #scrollRoomHistory({ room, spacer }: { readonly room: HTMLElement; readonly spacer: HTMLElement }): void {
+    const { terminal } = this;
+    const screen = this.#element.querySelector(".xterm-screen");
+    let lineHeight = 0;
+    /** The screen's line height as last measured: 0 while nothing is drawn, undefined until measured. */
+    let measured: number | undefined;
+    let spacerHeight = 0;
+    let scrollingTerminal = false;
+    const roomLine = (baseY: number) => Math.max(0, Math.min(baseY, Math.round(room.scrollTop / lineHeight)));
+    const fromRoom = () => {
+      if (lineHeight === 0) return;
+      const { baseY, viewportY } = terminal.buffer.active;
+      const line = roomLine(baseY);
+      if (line === viewportY) return;
+      scrollingTerminal = true;
+      terminal.scrollToLine(line);
+      scrollingTerminal = false;
+    };
+    const fromTerminal = () => {
+      if (scrollingTerminal) return;
+      measured ??= this.#lineHeight();
+      const height = measured;
+      if (height === undefined || height === 0) return;
+      const { baseY, viewportY } = terminal.buffer.active;
+      const nextSpacer = baseY * height;
+      if (height === lineHeight && nextSpacer === spacerHeight && viewportY === roomLine(baseY)) return;
+      const screenOffset = Math.max(0, room.scrollTop - spacerHeight);
+      lineHeight = height;
+      spacerHeight = nextSpacer;
+      spacer.style.height = `${spacerHeight}px`;
+      room.scrollTop = viewportY >= baseY ? spacerHeight + screenOffset : viewportY * lineHeight;
+    };
+    const observer = new ResizeObserver(([entry]) => {
+      measured = (entry?.borderBoxSize[0]?.blockSize ?? 0) / terminal.rows;
+      fromTerminal();
+    });
+    if (screen !== null) observer.observe(screen);
+    const scroll = terminal.onScroll(fromTerminal);
+    const write = terminal.onWriteParsed(fromTerminal);
+    const stop = (event: Event) => event.stopPropagation();
+    const inputs = ["wheel", "touchstart", "touchmove", "touchend", "touchcancel"] as const;
+    for (const input of inputs) this.#element.addEventListener(input, stop, { capture: true, passive: true });
+    room.addEventListener("scroll", fromRoom);
+    fromTerminal();
+    const unscrollAlternate = this.#scrollAlternateScreen(room);
+    this.#unscroll = () => {
+      unscrollAlternate();
+      room.removeEventListener("scroll", fromRoom);
+      for (const input of inputs) this.#element.removeEventListener(input, stop, true);
+      observer.disconnect();
+      scroll.dispose();
+      write.dispose();
+    };
+  }
+
+  /**
+   * Lets the wheel and one finger dragging up and down scroll the agent's own history while the watched terminal is on
+   * the alternate screen, which keeps no history of its own here, and returns what stops it. The room still moves
+   * first: a screen taller than the room (scaled to its width only) scrolls natively to reveal its overflow, and only a
+   * step the room can go no further in is taken from it (prevented) and sent as whole wheel steps through the lease's
+   * session (`LaneTerminalSession.scroll`), the rest of a trackpad's or a finger's movement carried to the next: down
+   * the wheel, or a finger going up, toward newer output. The room's scroll position is read only as the wheel or a
+   * finger moves. A drag is told once it moved a few pixels; one going sideways or joined by a second finger is left to
+   * the room, as is a mostly sideways wheel, and a finger lifted glides no further. On the main screen, before the
+   * lease is granted, and once its server refused scrolls, the room scrolls natively as ever. Which screen shows is
+   * followed as xterm.js switches buffers, never read per write.
+   */
+  #scrollAlternateScreen(room: HTMLElement): () => void {
+    const element = this.#element;
+    const { terminal } = this;
+    let carried = 0;
+    let drag: Omit<TouchDrag, "samples"> | null = null;
+    const forwarding = () => this.#session?.scrollable === true;
+    /** Whether the room can still scroll toward the newer output (down), or the older (up). */
+    const roomMoves = (newer: boolean) =>
+      newer ? room.scrollTop + room.clientHeight < room.scrollHeight - 1 : room.scrollTop > 0;
+    /** Sends `lines` unless the room can still move that way, and tells whether it took them from the room. */
+    const scrollBy = (lines: number) => {
+      if (lines === 0 || roomMoves(lines > 0)) {
+        carried = 0;
+        return false;
+      }
+      const total = carried + lines;
+      const whole = Math.trunc(total);
+      carried = total - whole;
+      if (whole !== 0) this.#session?.scroll(whole);
+      return true;
+    };
+    const onWheel = (event: WheelEvent) => {
+      const lines = this.#wheelLines(event);
+      if (!forwarding() || lines === undefined || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) {
+        carried = 0;
+        return;
+      }
+      if (scrollBy(lines)) event.preventDefault();
+    };
+    const onStart = (event: TouchEvent) => {
+      carried = 0;
+      const touch = event.touches.length === 1 ? event.touches[0] : undefined;
+      drag =
+        touch === undefined || !forwarding()
+          ? null
+          : { id: touch.identifier, startX: touch.clientX, startY: touch.clientY, y: touch.clientY, claimed: false };
+    };
+    const onMove = (event: TouchEvent) => {
+      if (drag === null) return;
+      if (event.touches.length !== 1) {
+        drag = null;
+        return;
+      }
+      const id = drag.id;
+      const touch = Array.from(event.changedTouches).find((changed) => changed.identifier === id);
+      if (touch === undefined) return;
+      if (!drag.claimed) {
+        const dx = touch.clientX - drag.startX;
+        const dy = touch.clientY - drag.startY;
+        if (Math.hypot(dx, dy) < TOUCH_SLOP) return;
+        if (!event.cancelable || Math.abs(dy) <= Math.abs(dx) || !forwarding()) {
+          drag = null;
+          return;
+        }
+        drag.claimed = true;
+      }
+      const height = this.#lineHeight();
+      if (height !== undefined && scrollBy((drag.y - touch.clientY) / height)) event.preventDefault();
+      drag.y = touch.clientY;
+    };
+    const onEnd = () => {
+      drag = null;
+    };
+    const passive = { capture: true, passive: true };
+    const active = { capture: true, passive: false };
+    /** Takes the wheel and the finger while the alternate screen shows, leaving the room alone on the main screen. */
+    const follow = (type: "normal" | "alternate") => {
+      carried = 0;
+      drag = null;
+      element.removeEventListener("wheel", onWheel, true);
+      element.removeEventListener("touchstart", onStart, true);
+      element.removeEventListener("touchmove", onMove, true);
+      element.removeEventListener("touchend", onEnd, true);
+      element.removeEventListener("touchcancel", onEnd, true);
+      if (type !== "alternate") return;
+      element.addEventListener("wheel", onWheel, active);
+      element.addEventListener("touchstart", onStart, passive);
+      element.addEventListener("touchmove", onMove, active);
+      element.addEventListener("touchend", onEnd, passive);
+      element.addEventListener("touchcancel", onEnd, passive);
+    };
+    follow(terminal.buffer.active.type);
+    const buffers = terminal.buffer.onBufferChange((buffer) => follow(buffer.type));
+    return () => {
+      buffers.dispose();
+      follow("normal");
+    };
+  }
+
+  /**
+   * Lets one finger dragging up and down scroll a writer's history, and returns what stops it. A drag is
+   * told once it moved a few pixels: one going sideways, starting on xterm.js's scrollbar, or joined by a second finger
+   * is left to the browser. One going up and down is taken only if the history can scroll that way and the app did not
+   * ask for mouse reports. A finger lifted while moving glides on until it stops, the history can scroll no further,
+   * or another touch starts.
+   */
+  #scrollHistoryOnTouch(): () => void {
     const element = this.#element;
     const { terminal } = this;
     let carried = 0;
     let drag: TouchDrag | null = null;
     let fling = 0;
-    /** How many pixels `room` can scroll toward its top (`older`) or its bottom. */
-    const roomSpace = (older: boolean) => {
-      if (room === undefined) return 0;
-      const space = older ? room.scrollTop : room.scrollHeight - room.clientHeight - room.scrollTop;
-      return space >= 1 ? space : 0;
-    };
     /** How many lines the history can scroll toward its oldest output (`older`) or its newest. */
     const historySpace = (older: boolean) => {
       const buffer = terminal.buffer.active;
       if (this.#lineHeight() === undefined) return 0;
       return older ? buffer.viewportY : buffer.baseY - buffer.viewportY;
     };
-    const canScroll = (older: boolean) =>
-      room === undefined
-        ? terminal.modes.mouseTrackingMode === "none" && historySpace(older) > 0
-        : roomSpace(older) > 0 || historySpace(older) > 0;
-    const scrollRoom = (pixels: number) => {
-      if (room === undefined) return pixels;
-      const taken = Math.sign(pixels) * Math.min(Math.abs(pixels), roomSpace(pixels < 0));
-      room.scrollTop += taken;
-      return pixels - taken;
-    };
-    const scrollLines = (pixels: number) => {
+    const canScroll = (older: boolean) => terminal.modes.mouseTrackingMode === "none" && historySpace(older) > 0;
+    const scrollBy = (pixels: number) => {
+      if (pixels === 0) return true;
       const height = this.#lineHeight();
       if (height === undefined || historySpace(pixels < 0) === 0) {
         carried = 0;
-        return pixels;
+        return false;
       }
       const buffer = terminal.buffer.active;
       const lines = carried + pixels / height;
       const whole = Math.max(-buffer.viewportY, Math.min(buffer.baseY - buffer.viewportY, Math.trunc(lines)));
       if (whole !== 0) terminal.scrollLines(whole);
-      if (whole !== Math.trunc(lines)) {
-        carried = 0;
-        return (lines - whole) * height;
-      }
-      carried = lines - whole;
-      return 0;
-    };
-    /** Scrolls by `pixels` (negative toward older output) in the wheel's order, returning the pixels nothing took. */
-    const scrollBy = (pixels: number) => {
-      const order = pixels < 0 ? [scrollRoom, scrollLines] : [scrollLines, scrollRoom];
-      return order.reduce((left, scroll) => (left === 0 ? 0 : scroll(left)), pixels);
+      const tookAll = whole === Math.trunc(lines);
+      carried = tookAll ? lines - whole : 0;
+      return tookAll;
     };
     const stopFling = () => {
       cancelAnimationFrame(fling);
@@ -267,9 +454,9 @@ export class LaneXterm {
       const step = (now: number) => {
         const elapsed = Math.max(0, now - last);
         last = now;
-        const left = canScroll(velocity < 0) ? scrollBy(velocity * elapsed) : velocity;
+        const tookAll = canScroll(velocity < 0) && scrollBy(velocity * elapsed);
         velocity *= Math.exp(-elapsed / FLING_DECAY_MS);
-        fling = left === 0 && Math.abs(velocity) >= FLING_MIN_SPEED ? requestAnimationFrame(step) : 0;
+        fling = tookAll && Math.abs(velocity) >= FLING_MIN_SPEED ? requestAnimationFrame(step) : 0;
       };
       if (Math.abs(velocity) >= FLING_MIN_SPEED) fling = requestAnimationFrame(step);
     };

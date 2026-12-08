@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import type { Ran } from "../src/run.ts";
 import { laneCliMain } from "../src/runner/lane-cli.ts";
+import { laneDagFile } from "../src/lane-dag.ts";
 import { agentArgv, outsideDenyRules } from "../src/runner/lane-launch.ts";
 import { RunnerLanes, type RunnerLanesDeps, serveLaneSocket } from "../src/runner/lanes.ts";
 import type { RunnerPolicy } from "../src/runner/policy.ts";
@@ -18,6 +19,8 @@ import { fakeClock } from "./fakes.ts";
 import { closes, hcAnswer, type HcPane, launchLines, newHcWorld, opens, sentTo } from "./runner-hc-world.ts";
 
 const T0 = 1_800_000_000_000;
+/** The DAG bridge a runner at `runnerDir` starts omo lanes with. */
+const bridgeOf = (runnerDir: string): string => join(runnerDir, "bin", "omo-dag-bridge.js");
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
@@ -363,7 +366,7 @@ test("the lane token is never on the hc command line; the lane CLI authenticates
   const t = setup();
   await t.lanes.start(START);
   const file = t.lanes.tokenPath("lane-a");
-  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --model m1 `);
+  expect(launchLines(t.calls)[0]).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${file} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")}; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 `);
   expect(t.calls.flat().join("\n")).not.toContain("tok-1");
   expect(readFileSync(file, "utf8")).toBe("tok-1");
   expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -449,26 +452,27 @@ test("lane.start carries keywords and heavy env into the launch line, and a reco
   expect(started.detail).toBe("started pane=hc:t1");
   expect(started.result.startup.verdict).toBe("unconfirmed");
   const first = launchLines(t.calls)[0] ?? "";
-  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --model m1 --permission-preset full-access --no-ask-user=true 'ulw set goal and work. Read and execute`);
+  expect(first).toStartWith(`export DO_NOT_TRACK=1 DORI_LANE_KEY=lane-a DORI_LANE_DAG=${laneDagFile("lane-a")} DORI_LANE_TOKEN_FILE=${t.lanes.tokenPath("lane-a")} DORI_LANE_OUT=${join(t.runnerDir, "briefs", "lane-a.out")} DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --no-ask-user=true --tui-mode fullscreen 'ulw set goal and work. Read and execute`);
   t.world.panes = [];
   const recovered = await t.lanes.recover("lane-a", "ses_123", "# fresh brief\n", FILES);
   expect(recovered.result).toMatchObject({ pane: "hc:t2", tab: "", relaunched: true, resumed: true });
   const second = launchLines(t.calls).at(-1) ?? "";
-  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --model m1 --permission-preset full-access --no-ask-user=true --session ses_123 'ulw set goal and work.`);
+  expect(second).toContain(`DORI_HEAVY_SLOTS=2 DORI_HEAVY_MAX_LOAD=40; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(t.runnerDir)} --model m1 --permission-preset full-access --no-ask-user=true --tui-mode fullscreen --session ses_123 'ulw set goal and work.`);
 });
 
 test("agentArgv runs every lane under omo's full-access preset unless its profile already names a preset, and without omo's question tool", () => {
   const values = { prompt: "go", model: "m1", brief: "/b.md" };
   const policy = (template: readonly string[]) => ({ agents: { p: template }, allowedRoots: [], sandbox: "optional", jobs: "allow" }) as unknown as RunnerPolicy;
   const sandboxed = ["env", "V=1", "lane-sandbox", "omo", "--model", "{model}", "{prompt}"];
-  expect(agentArgv(policy(sandboxed), "p", values)).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--no-ask-user=true", "go"]);
-  expect(agentArgv(policy(sandboxed), "p", values, "ses_1")).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--no-ask-user=true", "--session", "ses_1", "go"]);
-  expect(agentArgv(policy(["omo", "--permission-preset", "workspace", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset", "workspace", "--no-ask-user=true", "go"]);
-  expect(agentArgv(policy(["omo", "--permission-preset=ask", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset=ask", "--no-ask-user=true", "go"]);
-  expect(agentArgv(policy(["omo", "--no-ask-user=true", "{prompt}"]), "p", values)).toEqual(["omo", "--no-ask-user=true", "--permission-preset", "full-access", "go"]);
+  expect(agentArgv(policy(sandboxed), "p", values)).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--no-ask-user=true", "--tui-mode", "fullscreen", "go"]);
+  expect(agentArgv(policy(sandboxed), "p", values, "ses_1")).toEqual(["env", "V=1", "lane-sandbox", "omo", "--model", "m1", "--permission-preset", "full-access", "--no-ask-user=true", "--tui-mode", "fullscreen", "--session", "ses_1", "go"]);
+  expect(agentArgv(policy(["omo", "--permission-preset", "workspace", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset", "workspace", "--no-ask-user=true", "--tui-mode", "fullscreen", "go"]);
+  expect(agentArgv(policy(["omo", "--permission-preset=ask", "{prompt}"]), "p", values)).toEqual(["omo", "--permission-preset=ask", "--no-ask-user=true", "--tui-mode", "fullscreen", "go"]);
+  expect(agentArgv(policy(["omo", "--no-ask-user=true", "{prompt}"]), "p", values)).toEqual(["omo", "--no-ask-user=true", "--permission-preset", "full-access", "--tui-mode", "fullscreen", "go"]);
+  expect(agentArgv(policy(["omo", "--tui-mode", "fullscreen", "{prompt}"]), "p", values)).toEqual(["omo", "--tui-mode", "fullscreen", "--permission-preset", "full-access", "--no-ask-user=true", "go"]);
   expect(agentArgv(policy(["omo", "--model", "{model}"]), "p", values)).toEqual(["omo", "--model", "m1"]);
   // A lane without a sandbox also gets the rules that refuse every outside path but the allowed ones.
-  expect(agentArgv(policy(["omo", "{prompt}"]), "p", values, undefined, "external_directory=deny")).toEqual(["omo", "--permission-preset", "full-access", "--permission", "external_directory=deny", "--no-ask-user=true", "go"]);
+  expect(agentArgv(policy(["omo", "{prompt}"]), "p", values, undefined, "external_directory=deny")).toEqual(["omo", "--permission-preset", "full-access", "--permission", "external_directory=deny", "--no-ask-user=true", "--tui-mode", "fullscreen", "go"]);
   expect(outsideDenyRules(["C:\\Users\\u\\.dori\\runner", "C:\\a,b", "C:\\x=y", "", "C:\\Users\\u\\.dori\\runner"], win32.join))
     .toBe("external_directory=deny,external_directory:C:\\Users\\u\\.dori\\runner=allow,external_directory:C:\\Users\\u\\.dori\\runner\\*=allow");
 });
@@ -480,20 +484,20 @@ test("a lane.start without a sandbox refuses outside paths but its cwd, the runn
   const line = launchLines(bare.calls)[0] ?? "";
   const rules = [START.cwd, bare.runnerDir, "/srv/repos", "/srv/repos/worktrees", tmpdir(), join(homedir(), ".omo")]
     .flatMap((dir) => [`external_directory:${dir}=allow`, `external_directory:${dir}/*=allow`]);
-  expect(line).toContain(` omo --permission-preset full-access --permission '${["external_directory=deny", ...rules].join(",")}' --no-ask-user=true 'ulw`);
+  expect(line).toContain(` omo --extension ${bridgeOf(bare.runnerDir)} --permission-preset full-access --permission '${["external_directory=deny", ...rules].join(",")}' --no-ask-user=true --tui-mode fullscreen 'ulw`);
   const boxed = setup({ policy });
   await boxed.lanes.start(START);
-  expect(launchLines(boxed.calls)[0]).toContain(" omo --permission-preset full-access --no-ask-user=true 'ulw");
+  expect(launchLines(boxed.calls)[0]).toContain(` omo --extension ${bridgeOf(boxed.runnerDir)} --permission-preset full-access --no-ask-user=true --tui-mode fullscreen 'ulw`);
 });
 
 test("lane.start hands the policy's repos and worktree roots to the lane sandbox, the worktree root defaulting under the repos root", async () => {
   const policy = { agents: { omo: ["omo", "--model", "{model}", "{prompt}"] }, allowedRoots: ["/repo"], sandbox: "optional", jobs: "allow", sandboxCheck: ["lane-sandbox", "--check"] } as const;
   const both = setup({ policy: { ...policy, reposRoot: "/Users/u/work/repos", worktreeRoot: "/Users/u/work/worktrees" } });
   await both.lanes.start(START);
-  expect(launchLines(both.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/worktrees; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --model m1 `);
+  expect(launchLines(both.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/worktrees; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(both.runnerDir)} --model m1 `);
   const repos = setup({ policy: { ...policy, reposRoot: "/Users/u/work/repos" } });
   await repos.lanes.start(START);
-  expect(launchLines(repos.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/repos/worktrees; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --model m1 `);
+  expect(launchLines(repos.calls)[0]).toContain(` LANE_SANDBOX_REPOS=/Users/u/work/repos LANE_SANDBOX_WORKTREES=/Users/u/work/repos/worktrees; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(repos.runnerDir)} --model m1 `);
 });
 
 test("lane.adopt takes an existing hc terminal with a token file; keyForPane maps it; recover refuses to relaunch it", async () => {
@@ -563,6 +567,38 @@ test("send refuses while a question shows when asked to, guarded mode answers se
   await t.lanes.start({ ...START, key: "lane-b" });
   t.world.panes = [];
   expect((await t.lanes.close("lane-b")).result).toEqual({ closed: "none", gone: true });
+});
+
+test("close deletes only the closed lane's sandbox TMPDIR, and only once its pane is gone", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lane-sandbox-root-"));
+  dirs.push(root);
+  for (const key of ["lane-a", "lane-b"]) { mkdirSync(join(root, key, "sub"), { recursive: true }); writeFileSync(join(root, key, "sub", "f.txt"), key); }
+  const t = setup({ laneSandboxRoot: root });
+  await t.lanes.start(START);
+  await t.lanes.start({ ...START, key: "lane-b" });
+  t.world.panes = [{ pane_id: "hc:t1", agent: "omo", agent_status: "idle" }];
+  expect((await t.lanes.close("lane-a")).result.gone).toBe(false);
+  expect(existsSync(join(root, "lane-a", "sub", "f.txt"))).toBe(true);
+  t.world.panes = [];
+  const closed = await t.lanes.close("lane-a");
+  expect(closed.result.gone).toBe(true);
+  expect(closed.detail).toContain("sandbox removed");
+  expect(existsSync(join(root, "lane-a"))).toBe(false);
+  expect(readFileSync(join(root, "lane-b", "sub", "f.txt"), "utf8")).toBe("lane-b");
+  expect(existsSync(root)).toBe(true);
+});
+
+test("a failed sandbox removal is reported in the detail and does not fail the close", async () => {
+  const root = mkdtempSync(join(tmpdir(), "lane-sandbox-root-"));
+  dirs.push(root);
+  const t = setup({ laneSandboxRoot: join(root, "file")});
+  writeFileSync(join(root, "file"), "not a dir");
+  await t.lanes.start(START);
+  t.world.panes = [];
+  const closed = await t.lanes.close("lane-a");
+  expect(closed.result).toEqual({ closed: "none", gone: true });
+  expect(closed.detail).toContain("sandbox not removed");
+  expect(t.lanes.records()["lane-a"]).toBeUndefined();
 });
 
 test("pause and resume run the lane-control sequences on the lane's pane; a recover keeps the lane's notice", async () => {
@@ -639,7 +675,7 @@ test("lane.start hands a lane's grants to the sandbox as LANE_SANDBOX_RW/RO and 
   } as const;
   const granted = setup({ policy });
   await granted.lanes.start({ ...START, grants: ["blog-topic"] });
-  expect(launchLines(granted.calls)[0]).toContain(` LANE_SANDBOX_RW=/srv/blog-writer/runs LANE_SANDBOX_RO=/srv/notes:/srv/more; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --model m1 `);
+  expect(launchLines(granted.calls)[0]).toContain(` LANE_SANDBOX_RW=/srv/blog-writer/runs LANE_SANDBOX_RO=/srv/notes:/srv/more; eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"; omo --extension ${bridgeOf(granted.runnerDir)} --model m1 `);
   expect(granted.lanes.records()["lane-a"]?.grants).toEqual(["blog-topic"]);
 
   const plain = setup({ policy });

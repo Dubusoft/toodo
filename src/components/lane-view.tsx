@@ -28,11 +28,13 @@ import { endManualLane } from "@/web/lane-terminal";
 import { openUrl } from "@/web/opener";
 import { SessionClosed } from "@/lib/relay/session";
 import { ApiFailure } from "@/web/session";
-import { useSupervisorStatus } from "@/web/supervisor-status";
+import { openLanes, useSupervisorStatus } from "@/web/supervisor-status";
 
 // xterm.js loads with the first lane terminal shown live or taken control of.
 const LaneWatch = lazy(() => import("@/components/lane-watch").then((module) => ({ default: module.LaneWatch })));
 const ManualTerminal = lazy(() => import("@/components/manual-terminal").then((module) => ({ default: module.ManualTerminal })));
+// React Flow loads with the first lane workflow shown.
+const LaneDag = lazy(() => import("@/components/lane-dag").then((module) => ({ default: module.LaneDag })));
 
 /** The live terminal's height: the share of the window a lane's recent screen may take (`terminal-screen.tsx`). */
 const LIVE_TERMINAL_HEIGHT = "60dvh";
@@ -126,7 +128,7 @@ function endFailedText(failure: EndFailure, m: Messages): string {
 }
 
 /**
- * The screen of a lane the owner started from the web app (`webManual`): `children`, its screen as every working lane
+ * The screen of a lane the owner started from the web app (`webManual`): `children`, its screen as every open lane
  * shows it (`LiveLaneScreen`), and Take control, which puts the lane's terminal in its place to type into, closing
  * that screen's watch. Only that click takes control, or `takeControl`, which its view passes once for a lane the owner
  * just started there; never a render, a reconnect or a view that does not show, and the server decides each attempt.
@@ -332,10 +334,10 @@ type WatchState = {
 };
 
 /**
- * A working lane's screen: its terminal live and watch-only (`LaneWatch`), marked Live; or else `recent`, the screen
- * the status snapshot read, with `updated`, how old that is. While the watch connects its terminal lies hidden over
- * the recent screen, laid out so xterm.js can measure its room. Live, the stream has no age to state, so only
- * `warning`, the stale or error line when there is one, shows beside the badge.
+ * An open lane's screen: its terminal live and watch-only (`LaneWatch`), marked Live; or else `recent`, the screen
+ * the status snapshot read, or why it read none, with `updated`, how old that is. While the watch connects its
+ * terminal lies hidden over the recent screen, laid out so xterm.js can measure its room. Live, the stream has no age
+ * to state, so only `warning`, the stale or error line when there is one, shows beside the badge.
  * A watch that ends for a reason that may pass (`TransientReason`: a dropped stream, one that fell behind, a server
  * that could not answer, or no `ready` within `WATCH_READY_MS`) is asked for anew, with a fresh terminal, after
  * `WATCH_RETRY_MS` and at once when the page shows again or the browser comes back online; meanwhile the recent screen
@@ -457,7 +459,8 @@ function LiveLaneScreen({
 
 /**
  * One lane as the Dori status snapshot shows it: its live status, machine, model and age, its last
- * progress line, its thread and pull request, and its terminal, live while it works (`LiveLaneScreen`).
+ * progress line, its thread and pull request, its workflow runs while it works (`LaneDag`), and its terminal, live
+ * until the lane closes (`LiveLaneScreen`), though the snapshot reads its recent screen only while it works.
  * The terminal's status line says how old the snapshot is: of the screen it read when that is what shows, of the
  * status otherwise; a stale snapshot or an error shows in its place, and beside the Live badge too, which states
  * no age.
@@ -504,7 +507,8 @@ export function LaneView({
   const machine = snapshot.machines?.find((candidate) => candidate.label === lane.machine);
   const stale = now - snapshot.at > STALE_AFTER_MS;
   const panel = m.settings.supervisorPanel;
-  const working = laneStatus(lane) === "working";
+  const status = laneStatus(lane);
+  const working = status === "working";
   const snapshotAge = age(now - snapshot.at, panel);
   const statusLine = (label: string | null) => (
     <p role="status" className={cn("text-xs", stale ? "text-destructive" : "text-muted-foreground")}>
@@ -512,31 +516,32 @@ export function LaneView({
     </p>
   );
   const recentScreen = working && lane.screen !== null && !("error" in lane.screen);
+  // A working lane's workflow runs, once its omo reported any; a read that failed shows nothing.
+  const dag =
+    working && lane.dag !== undefined && lane.dag !== null && !("error" in lane.dag) && lane.dag.runs.length > 0
+      ? lane.dag
+      : null;
   const updated = statusLine(stale ? panel.stale(snapshotAge) : (recentScreen ? t.screenAge : t.statusAge)(snapshotAge));
   const warning = stale || error !== null ? statusLine(stale ? panel.stale(snapshotAge) : null) : null;
-  const screen = working ? (
-    <LiveLaneScreen
-      key={lane.key}
-      laneKey={lane.key}
-      updated={updated}
-      warning={warning}
-      recent={
-        lane.screen === null ? (
-          <p className="text-muted-foreground">{panel.readingScreen}</p>
-        ) : "error" in lane.screen ? (
-          <p role="alert" className="break-words-keep text-destructive">
-            {panel.screenFailure(lane.screen.error)}
-          </p>
-        ) : (
-          <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
-        )
-      }
-    />
+  // The snapshot reads the screen of a working lane only.
+  const recent = !working ? (
+    <p className="text-muted-foreground">{t.noScreen}</p>
+  ) : lane.screen === null ? (
+    <p className="text-muted-foreground">{panel.readingScreen}</p>
+  ) : "error" in lane.screen ? (
+    <p role="alert" className="break-words-keep text-destructive">
+      {panel.screenFailure(lane.screen.error)}
+    </p>
   ) : (
-    <ScreenSection status={updated}>
-      <p className="text-muted-foreground">{t.noScreen}</p>
-    </ScreenSection>
+    <TerminalScreen screen={lane.screen} label={panel.screenOf(lane.key)} />
   );
+  // Its terminal can be watched live until the lane closes.
+  const screen =
+    status === "closed" ? (
+      <ScreenSection status={updated}>{recent}</ScreenSection>
+    ) : (
+      <LiveLaneScreen key={lane.key} laneKey={lane.key} updated={updated} warning={warning} recent={recent} />
+    );
   return (
     <section role="region" aria-label={t.label(lane.key)} className="flex grow flex-col gap-4 text-sm">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -572,6 +577,11 @@ export function LaneView({
           {lane.model !== null && <Fact label={t.model}>{lane.model}</Fact>}
         </dl>
       </details>
+      {dag !== null && (
+        <Suspense fallback={null}>
+          <LaneDag dag={dag} />
+        </Suspense>
+      )}
       {working && lane.webManual === true ? (
         <ManualLaneScreen key={lane.key} laneKey={lane.key} task={lane.task} takeControl={takeControl}>
           {screen}
@@ -658,9 +668,9 @@ function LaneStartFailed({ error }: { error: Error }) {
 }
 
 /**
- * A task's details, `children` (the task's row in a task details sheet's list), with the lane
- * working on the task. While no lane for `task` is working, and no Start of it from this app is under way or failed,
- * it is the details alone.
+ * A task's details, `children` (the task's row in a task details sheet's list), with the task's lane from the moment
+ * it opens until it closes: a working lane, else another open one (paused, claimed done, verified or not done). While
+ * `task` has no open lane, and no Start of it from this app is under way or failed, it is the details alone.
  *
  * From `lg` up the lane is a full view of its own: it fills the window from the navigation sidebar's
  * edge to the details sheet, top to bottom, covering the list or timeline, and its terminal grows to
@@ -675,12 +685,13 @@ function LaneStartFailed({ error }: { error: Error }) {
  *
  * A Start that opens a manual lane (`useStartTask`) shows in the lane's place at once, whichever row started it: the
  * lane is brought into view once per Start (the view undismissed, or the Lane tab selected), says it is starting
- * until the status lists the lane working (a Resume's lane may still be listed paused), then shows the lane taking
- * control of its terminal, once, as Take control does. A Start that opened no lane (the server runs no supervisor, so
- * only the status changed) leaves the details alone once answered. A Start that failed says why there instead, and one
- * whose lane closed or finished before it worked says the lane is no longer open. Only a Start this view opens, or one
- * it sees pending, drives it: a settled one an earlier view opened, which the mutation cache still keeps, does not
- * reopen the lane area of details opened later.
+ * until the status lists the lane working (a Resume's lane may still be listed paused), in place of any open lane of
+ * the task that is not working, then shows the lane taking control of its terminal, once, as Take control does. A
+ * Start that opened no lane (the server runs no supervisor, so only the status changed) leaves the details alone once
+ * answered. A Start that failed says why there instead, above the task's open lane when it has one, and one whose lane
+ * closed or finished before it worked says the lane is no longer open while the task has no open lane to show. Only a
+ * Start this view opens, or one it sees pending, drives it: a settled one an earlier view opened, which the mutation
+ * cache still keeps, does not reopen the lane area of details opened later.
  *
  * The status is followed with `watch` only while the lane is shown, so the supervisor reads the
  * lane's screen just then. Callers key it by task, so another task opens on the Task tab, and a view
@@ -717,8 +728,11 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   const starting =
     start?.state.status === "pending" || (start?.state.status === "success" && startedKey !== null && !arrived && !ended);
   const startError = start?.state.status === "error" ? start.state.error : null;
-  const working = snapshot?.lanes.find((lane) => lane.task === task && laneStatus(lane) === "working");
-  const area = working !== undefined || starting || ended || startError !== null;
+  const lanes = snapshot === null ? [] : openLanes(snapshot).filter((lane) => lane.task === task);
+  const working = lanes.find((lane) => laneStatus(lane) === "working");
+  // The lane shown until it closes: a working one, else another open one, though not in place of a Start under way.
+  const shownLane = working ?? (starting ? undefined : lanes[0]);
+  const area = shownLane !== undefined || starting || ended || startError !== null;
   const shown = area && (narrow ? laneTab : !dismissed);
   const takeControl = shown && working !== undefined && working.key === startedKey && seen?.controlled !== true;
   if (watching !== shown) setWatching(shown);
@@ -736,10 +750,10 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
   if (!area) return children;
   const failure = startError !== null && <LaneStartFailed error={startError} />;
   const lane =
-    working !== undefined ? (
+    shownLane !== undefined ? (
       <div className="flex grow flex-col gap-4">
         {failure}
-        <LaneView laneKey={working.key} snapshot={snapshot} error={error} takeControl={takeControl} />
+        <LaneView laneKey={shownLane.key} snapshot={snapshot} error={error} takeControl={takeControl} />
       </div>
     ) : starting ? (
       <LaneStarting laneKey={startedKey} />
@@ -748,7 +762,7 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
     ) : (
       failure
     );
-  const laneLabel = working !== undefined ? t.label(working.key) : startedKey !== null ? t.label(startedKey) : m.details.sheet.laneTitle;
+  const laneLabel = shownLane !== undefined ? t.label(shownLane.key) : startedKey !== null ? t.label(startedKey) : m.details.sheet.laneTitle;
   if (narrow) {
     const taskPanel = `${id}-task`;
     const lanePanel = `${id}-lane`;
@@ -794,8 +808,9 @@ export function TaskWithLane({ task, children }: { task: TaskId; children: React
             onFocus={() => bringToFront("details")}
             className={cn(
               "fixed z-40 flex flex-col overflow-hidden bg-card max-lg:hidden",
-              // From the sidebar's edge to the details sheet, which docks against the window's right edge beside it.
-              "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width))",
+              // From the sidebar's edge to the details sheet, which docks against the window's right edge beside it, top to
+              // bottom, keeping clear of the status bar and the home indicator.
+              "lg:inset-y-0 lg:left-(--sidebar-width) lg:right-(--details-alone-width,var(--details-width)) lg:pt-[env(safe-area-inset-top)] lg:pb-[env(safe-area-inset-bottom)]",
             )}
           >
             <div className="flex shrink-0 items-center justify-between border-b px-4 py-2">

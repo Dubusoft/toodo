@@ -829,13 +829,27 @@ test("working, not-done and paused lanes keep their worktrees even after their P
   expect(removals()).toHaveLength(0);
 });
 
-test("the root comes from config, a path outside it is never removed, and a failed removal is a LANE_WATCH_WARN", async () => {
+test("a closed lane's own empty directory under the root, where git lists no worktree, is removed by leftover-remove; one the runner refuses is held with its reason", async () => {
+  const EMPTY = "/data/repos/worktrees/demo-empty";
+  await at(T0).registry.write({ ...lane, cwd: EMPTY, worktrees: [], done: "merged acme/app#1", status: "closed", closedAt: new Date(T0).toISOString(), receipt: { cleanup: [] } });
+  world.inspection = { git: { worktrees: [] } };
+  const base = at(T0);
+  const refusal = `RUNNER_LANE_GIT_REFUSED ${EMPTY} is no worktree and holds report.md`;
+  const holding: FlowDeps = { ...base, ops: { ...base.ops, git: async (l, op, o) => (op.op === "leftover-remove" ? { code: 1, out: "", err: refusal } : base.ops.git(l, op, o)) } };
+  expect(await watchTick(holding)).toEqual([`LANE_WATCH_WARN demo-lane kept 1 worktree it cannot prove safe to remove: ${EMPTY} (git lists no worktree there, not removed: ${refusal})`]);
+  expect(await watchTick(base)).toEqual([`WORKTREE_CLEANED demo-lane ${EMPTY}`]);
+  expect(world.ops.filter((e) => e.op === "git" && (e.args as { op: string }).op === "leftover-remove").map((e) => (e.args as { path: string }).path)).toEqual([EMPTY]);
+  expect(removals()).toEqual([]);
+});
+
+test("the root comes from config, a path outside it is never removed, and a failed removal is held and reported once, not on every pass", async () => {
   await at(T0).registry.write(closedKept(["/repo/.wt/other", "/data/repos/worktrees/../escape"]));
   expect(await watchTick(at(T0))).toEqual([]);
   facts(["/repo/.wt/other"], false);
   const custom = depsFor(world, fakeClock(T0), state.dir, { worktreeRoot: "/repo/.wt" });
   const failing = { ...custom, ops: { ...custom.ops, git: async () => ({ code: 128, out: "", err: "fatal: locked" }) } };
-  expect(await watchTick(failing)).toEqual(["LANE_WATCH_WARN demo-lane worktree /repo/.wt/other not removed: fatal: locked"]);
+  expect(await watchTick(failing)).toEqual(["LANE_WATCH_WARN demo-lane kept 1 worktree it cannot prove safe to remove: /repo/.wt/other (not removed: fatal: locked)"]);
+  expect(await watchTick(failing)).toEqual([]);
   expect(await watchTick(custom)).toEqual(["WORKTREE_CLEANED demo-lane /repo/.wt/other"]);
 });
 

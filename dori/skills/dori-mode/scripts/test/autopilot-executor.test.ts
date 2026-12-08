@@ -43,7 +43,9 @@ const harness = (initial = task(), attempt = 1) => {
   let crashed = false;
   let mutateOnStart = false;
   let worktreeRoot: string | undefined = "/wt/";
+  let worktreeError: Error | undefined;
   const dirs: string[] = [];
+  const worktrees: { repo: string; base: string; machine?: string }[] = [];
   const calls = { start: 0, brief: 0, admit: 0, launch: 0, blocker: 0, pause: 0, notify: 0, reserve: 0 };
   const notes: { kind: string; body: string }[] = [];
   const startReasons: (string | undefined)[] = [];
@@ -127,14 +129,21 @@ const harness = (initial = task(), attempt = 1) => {
     writeBrief: async (path, brief) => { checkpoint(); calls.brief++; files.set(path, brief); },
     worktreeRoot: (label) => { expect(label).toBe("local"); return worktreeRoot; },
     makeLaneDir: async (path) => { checkpoint(); dirs.push(path); },
+    // No crash point: the executor turns a failed worktree into its fallback, which would swallow it.
+    makeWorktree: async (input, placed, repo, base) => {
+      worktrees.push({ repo, base, ...(placed.machine ? { machine: placed.machine } : {}) });
+      if (worktreeError) throw worktreeError;
+      return `${placed.machine ? "/remote/wt" : "/wt"}/${repo.split("/").pop()}-${input.key}`;
+    },
     // No crash point: the read-back would swallow it.
     readBrief: async (path) => files.get(path),
     notify: (id, line) => { checkpoint(); calls.notify++; notices.set(id, line); },
     repoFacts: async (repo) => { factsAsked.push(repo); return facts; },
   });
   return {
-    fresh, calls, lanes, files, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs,
+    fresh, calls, lanes, files, notices, notes, startReasons, pauseReasons, logs, inputs, placements, dirs, worktrees,
     worktreeRoot: (value: string | undefined) => { worktreeRoot = value; },
+    failWorktree: (error: Error) => { worktreeError = error; },
     task: (patch: Partial<ToodoTask>) => { current = { ...current, ...patch }; },
     held: (value: boolean) => { held = value; }, remote: () => { remote = true; },
     observe: (value: Observed) => { observed = value; }, startup: (value: string) => { startup = value; },
@@ -158,7 +167,8 @@ test("ready contract reserves, starts, writes, launches and settles exactly once
   expect(h.startReasons).toEqual([`Autopilot ${KEY}: mode mass-ulw, mode:mass-ulw ref`]);
   expect(h.inputs[0]!.cwd).toBe(`/wt/repo-${KEY}`);
   expect(h.inputs[0]!.cwd!.startsWith(dir)).toBe(false);
-  expect(h.dirs).toEqual([`/wt/repo-${KEY}`]);
+  expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/dev" }]);
+  expect(h.dirs).toEqual([]);
   expect([...h.files.keys()][0]).toBe(join(dir, "autopilot", KEY, "brief.md"));
   expect([...h.files.values()][0]).toContain("origin/dev");
   expect(ledgerRows(store)[0]?.state).toBe("verified");
@@ -201,6 +211,7 @@ test("a task with no repo anywhere launches repo-less in <root>/<key> with its r
   const report = join(dirname(dir), "research", KEY, "report.md");
   expect(h.inputs[0]).toMatchObject({ done: `file ${JSON.stringify(report)}`, cwd: `/wt/${KEY}` });
   expect(h.dirs).toEqual([`/wt/${KEY}`]);
+  expect(h.worktrees).toEqual([]);
   expect([...h.files.values()][0]).toContain("- deliverable: report");
   expect(ledgerRows(store)[0]?.state).toBe("verified");
 });
@@ -235,6 +246,7 @@ test("a repo without the merge base launches from its default branch, and its br
   h.repoFacts(facts({ hasMergeBase: false, hasCi: false }));
   expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(h.factsAsked[0]).toBe("owner/repo");
+  expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/main" }]);
   const brief = [...h.files.values()][0]!;
   expect(brief).toContain("origin/main에서 브랜치 autopilot/12를 만들어 main 브랜치로 PR을 연다");
   expect(brief).toContain("이 저장소에는 CI 워크플로가 없어");
@@ -255,19 +267,37 @@ test("unreadable repo facts keep the configured base", async () => {
   expect(JSON.parse(row("execute").data!).contract.ci).toBeUndefined();
 });
 
-test("remote placement drops its declared checkout and lets the runner create its per-key cwd", async () => {
+test("remote placement drops its declared checkout and starts in the worktree made on that machine", async () => {
   const h = harness(); h.remote();
   await runExecutor(h.fresh(), [12]);
-  expect(h.inputs[0]!.machine).toBe("remote");
+  expect(h.worktrees).toEqual([{ repo: "owner/repo", base: "origin/dev", machine: "remote" }]);
+  expect(h.inputs[0]).toMatchObject({ machine: "remote", cwd: `/remote/wt/repo-${KEY}` });
+  expect(h.placements[0]!.cwd).toBe(`/remote/wt/repo-${KEY}`);
+  expect(JSON.parse(row("admit").data!).input.cwd).toBe(`/remote/wt/repo-${KEY}`);
+});
+
+test("a local worktree that cannot be made falls back to the empty lane directory and says why", async () => {
+  const h = harness();
+  h.failWorktree(new Error("LAUNCH_WORKTREE_NO_CHECKOUT ap-12-1: no checkout of owner/repo"));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
+  expect(h.inputs[0]!.cwd).toBe(`/wt/repo-${KEY}`);
+  expect(h.dirs).toEqual([`/wt/repo-${KEY}`]);
+  expect(h.logs).toContain(`AUTOPILOT_WORKTREE_FALLBACK ${KEY}: LAUNCH_WORKTREE_NO_CHECKOUT ap-12-1: no checkout of owner/repo`);
+});
+
+test("a remote worktree that cannot be made falls back to the runner's per-key cwd", async () => {
+  const h = harness(); h.remote();
+  h.failWorktree(new Error("LAUNCH_WORKTREE_FAILED ap-12-1: git fetch failed"));
+  expect(await runExecutor(h.fresh(), [12])).toEqual([{ taskId: 12, laneKey: KEY, kind: "launched" }]);
   expect(h.inputs[0]!.cwd).toBeUndefined();
   expect(h.placements[0]!.cwd).toBeUndefined();
-  expect(JSON.parse(row("admit").data!).input.cwd).toBeUndefined();
+  expect(h.dirs).toEqual([]);
 });
 
 test("local placement without a known worktree root goes to review before any lane directory or admission", async () => {
   const h = harness(); h.worktreeRoot(undefined);
   expect((await runExecutor(h.fresh(), [12]))[0]).toMatchObject({ kind: "review", reasons: ["worktree-root-missing"] });
-  expect([h.calls.admit, h.dirs.length]).toEqual([0, 0]);
+  expect([h.calls.admit, h.dirs.length, h.worktrees.length]).toEqual([0, 0, 0]);
   expect(ledgerRows(store)[0]?.state).toBe("failed");
   expect([h.calls.start, h.calls.pause]).toEqual([1, 1]);
   expect(h.pauseReasons).toEqual([`Autopilot ${KEY} did not start: worktree-root-missing`]);

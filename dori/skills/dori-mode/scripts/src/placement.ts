@@ -27,15 +27,15 @@ export type Placement = {
   readonly machine: string;
   /**
    * `runner`: a runner declares the workspace; `workspace`: a workspace task while no runner declares any (this host);
-   * `workspace-machine`: the machine the task's Toodo workspace names, chosen among several declaring runners or, for a
-   * launch with no repo, because its connected runner declares the workspace's repository.
+   * `workspace-machine`: the machine the task's Toodo workspace names, chosen among several declaring runners, for a
+   * launch with no repo because its runner is connected, or for a repo no runner declares but that machine's runner detects.
    */
   readonly source: "flag" | "runner" | "workspace" | "workspace-machine" | "default";
-  /** source runner or workspace-machine: the owner/repo the chosen runner declares. */
+  /** source runner or workspace-machine: the owner/repo the chosen runner declares or detects. */
   readonly rule?: string;
   /** Only a default or a repo-less workspace-machine placement may move to a fallback machine. */
   readonly movable: boolean;
-  /** source runner: the checkout the owning runner declared for the repo. */
+  /** source runner or workspace-machine with a repo: the checkout the chosen runner reported for the repo. */
   readonly cwd?: string;
   /** source runner: false when the owning runner (every candidate, when there are several) is not connected, so the launch holds for it. */
   readonly online?: boolean;
@@ -110,26 +110,40 @@ const preferred = <T extends { readonly machine: string }>(candidates: readonly 
 const candidateSource = (machine: string, home: string | undefined): Placement["source"] => (machine === home ? "workspace-machine" : "runner");
 
 /**
- * A repo-less launch's workspace machine: its runner is connected and declares the workspace's repository (the
- * repository text names the declared owner/repo, as lane-toodo's laneWorkspace matches it); else undefined.
+ * A repo-less launch's workspace machine: the machine the task's workspace names while its runner is connected; a
+ * repo-less lane needs no checkout, so the workspace needs no repository. `repo` is set only when the repository text
+ * names an owner/repo that runner declares or detects (as lane-toodo's laneWorkspace matches it).
  */
-const workspaceMachine = (home: WorkspaceHome | undefined, reports: readonly RunnerPlacement[]): { machine: string; repo: string } | undefined => {
-  const repository = home?.repository?.toLowerCase();
-  if (!home || !repository) return undefined;
-  const report = reports.find((r) => r.machine === home.machine && r.online);
-  const entry = report?.declared.find((e) => repository.includes(e.repo.toLowerCase()));
-  return entry ? { machine: home.machine, repo: entry.repo } : undefined;
+const workspaceMachine = (home: WorkspaceHome | undefined, reports: readonly RunnerPlacement[]): { machine: string; repo?: string } | undefined => {
+  const report = home && reports.find((r) => r.machine === home.machine && r.online);
+  if (!home || !report) return undefined;
+  const repository = home.repository?.toLowerCase();
+  const entry = repository ? [...report.declared, ...report.detected].find((e) => repository.includes(e.repo.toLowerCase())) : undefined;
+  return { machine: home.machine, ...(entry ? { repo: entry.repo } : {}) };
+};
+
+/** The workspace's machine when its connected runner has a checkout (declared or detected) of one of `repos`: the first repo in Done order. */
+const detectedAtHome = (repos: readonly string[], home: WorkspaceHome | undefined, reports: readonly RunnerPlacement[]): { machine: string; repo: string; cwd: string } | undefined => {
+  const report = home && reports.find((r) => r.machine === home.machine && r.online);
+  if (!report) return undefined;
+  const entries = [...report.declared, ...report.detected];
+  for (const repo of repos) {
+    const entry = entries.find((e) => e.repo.toLowerCase() === repo.toLowerCase());
+    if (entry) return { machine: report.machine, repo: entry.repo, cwd: entry.path };
+  }
+  return undefined;
 };
 
 const filled = (s: string | undefined): s is string => typeof s === "string" && s.trim() !== "";
 
 /**
  * --machine wins. Once any runner declares workspaces, a workspace task goes to the runner that declares it (held while
- * that runner is offline) and an undeclared one to `defaultMachine`. When several runners declare it, all are
- * `candidates` and the preferred online one (the task's workspace machine first, then defaultMachine, else candidate
- * order) is placed; planLaunch picks. Before that, a workspace task stays on this host. A launch with no repo goes to
- * its task's workspace machine when that machine's runner is connected and declares the workspace's repository, else
- * (like anything else) to `defaultMachine`.
+ * that runner is offline) and an undeclared one to `defaultMachine`, unless the task's workspace machine has a connected
+ * runner that detects one of its Done repos: then it goes there, in that checkout (`workspace-machine`, not movable).
+ * When several runners declare it, all are `candidates` and the preferred online one (the task's workspace machine
+ * first, then defaultMachine, else candidate order) is placed; planLaunch picks. Before that, a workspace task stays on
+ * this host. A launch with no repo goes to its task's workspace machine whenever that machine's runner is connected
+ * (its repository is not needed), else (like anything else) to `defaultMachine`.
  */
 export const resolvePlacement = (input: PlacementInput, placement: PlacementConfig, reports: readonly RunnerPlacement[] = []): Placement => {
   if (filled(input.machine)) return { machine: input.machine.trim(), source: "flag", movable: false };
@@ -150,11 +164,13 @@ export const resolvePlacement = (input: PlacementInput, placement: PlacementConf
         cwd: lead.cwd, online: lead.online, candidates, ...(home !== undefined ? { home } : {}),
       };
     }
+    const detected = detectedAtHome(repos, input.home, reports);
+    if (detected) return { machine: detected.machine, source: "workspace-machine", rule: detected.repo, movable: false, cwd: detected.cwd, online: true };
   } else if (workspaceTask) {
     return { machine: LOCAL_MACHINE, source: "workspace", movable: false };
   } else {
     const home = workspaceMachine(input.home, reports);
-    if (home) return { machine: home.machine, source: "workspace-machine", rule: home.repo, movable: true };
+    if (home) return { machine: home.machine, source: "workspace-machine", ...(home.repo !== undefined ? { rule: home.repo } : {}), movable: true };
   }
   return { machine: placement.defaultMachine, source: "default", movable: true };
 };

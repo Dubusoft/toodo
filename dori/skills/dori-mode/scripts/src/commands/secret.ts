@@ -10,7 +10,7 @@ export const secretCommand: CliCommand = {
   run: async ({ flags }) => {
     const [action, name, ...extra] = flags.positionals;
     const usage = "usage: dori secret add NAME | dori secret update NAME | dori secret list [--json] | dori secret delete NAME";
-    if (action === "env") die("SECRET_ENV_LANE_ONLY dori secret env runs inside a lane", 2);
+    if (action === "env" || action === "names") die(`SECRET_ENV_LANE_ONLY dori secret ${action} runs inside a lane`, 2);
     if (extra.length || Object.keys(flags.values).some((flag) => flag !== "json" || action !== "list")) die(usage, 2);
     const store = new SecretStore();
     try {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatAttachmentId, FIRST_CHANNEL } from "../domain/chat.ts";
-import { postAgentMessage, postUserMessage } from "../storage/chat.ts";
+import { closeChatActions, postAgentMessage, postUserMessage } from "../storage/chat.ts";
 import { AGENT, startTestServer, type TestServer, WEB } from "./http-fixtures.ts";
 import { READY } from "./event-log.ts";
 
@@ -67,7 +67,7 @@ describe("chat", () => {
     const { storage } = server.services;
     const asked = postAgentMessage(
       storage.db,
-      { place: null, body: "Deploy?", handles: [], actions: [{ key: "go", label: "Go", style: "primary" }], attachments: [] },
+      { place: null, body: "Deploy?", handles: [], actions: [{ key: "go", label: "Go", style: "primary" }], changeable: false, attachments: [] },
       storage.now(),
     );
     const stream = server.services.events.stream(null);
@@ -81,6 +81,38 @@ describe("chat", () => {
     const events = stream.ready();
     expect(events.map((event) => event.name)).toEqual([READY, "chat-action-chosen", "chat-changed"]);
     expect(JSON.parse(events[1]!.data)).toMatchObject({ messageId: asked.id, key: "go", label: "Go", choiceId: chosen.body.id });
+  });
+
+  test("a changeable choice changes until the agent closes the actions", async () => {
+    const server = await start();
+    const { storage } = server.services;
+    const actions = [
+      { key: "a", label: "A", style: "default" as const },
+      { key: "b", label: "B", style: "default" as const },
+    ];
+    const asked = postAgentMessage(
+      storage.db,
+      { place: null, body: "Which?", handles: [], actions, changeable: true, attachments: [] },
+      storage.now(),
+    );
+    const stream = server.services.events.stream(null);
+    const choose = (key: string, client: string) =>
+      server.send("POST", "/api/rpc/choose_chat_action", WEB, { messageId: asked.id, key, clientId: client });
+    const first = await choose("a", "k1");
+    const second = await choose("b", "k2");
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(second.body.id).not.toBe(first.body.id);
+    const chosen = stream.ready().filter((event) => event.name === "chat-action-chosen").map((event) => JSON.parse(event.data).key);
+    expect(chosen).toEqual(["a", "b"]);
+    const listed = await server.send("POST", "/api/rpc/list_chat", WEB, { place: { channel: FIRST_CHANNEL }, before: null });
+    const offered = (listed.body.messages as { id: number; choices: { key: string }[]; changeable: boolean }[])
+      .find((m) => m.id === asked.id);
+    expect(offered?.changeable).toBe(true);
+    expect(offered?.choices.map((c) => c.key)).toEqual(["a", "b"]);
+    closeChatActions(storage.db, asked.id, storage.now());
+    const refused = await choose("a", "k3");
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ kind: "rejected", code: "rejected" });
   });
 
   test("setting the App language announces each language set", async () => {

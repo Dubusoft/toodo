@@ -1,11 +1,14 @@
 import { existsSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { platform } from "node:os";
 
 import { omoSessionsDir } from "../config.ts";
 import { isRecord } from "../guards.ts";
 import { type HostSample, sampleHost } from "../host-guard.ts";
+import { LANE_DAG_MAX_BYTES, laneDagFile, parseLaneDag } from "../lane-dag.ts";
 import { listPanes, type Pane, readScreen } from "../panes.ts";
 import { readProviderAccounts } from "../provider-login.ts";
+import { LANE_KEY } from "../registry.ts";
 import type { Clock, Runner } from "../run.ts";
 import { hcPaneAbsent } from "../runtime/hc.ts";
 import { type ObserveSpawn, plainRow, readStyled, spawnObserve } from "../runtime/hc-paint.ts";
@@ -63,6 +66,8 @@ export type QueryDeps = {
   readonly profiles?: readonly string[];
   /** The runner's tool jobs, read by `q.tool.job`; with them `q.machine.observe` with `tools` reports `toolJobs`. */
   readonly toolJobs?: Pick<RunnerToolJobs, "read">;
+  /** The home directory `q.lane.dag` reads lane DAG files under (lane-dag.ts laneDagFile; default the runner user's). */
+  readonly home?: string;
 };
 
 /** Default agent session directory on a host (omo's own). */
@@ -142,6 +147,26 @@ export const laneInspect = async (deps: QueryDeps, body: Body<"q.lane.inspect">)
 };
 
 /**
+ * `q.lane.dag`: lane `key`'s workflow runs as its DAG bridge last wrote them (lane-dag.ts); none for a lane without a
+ * DAG file, or with one over LANE_DAG_MAX_BYTES or of another shape. A key that is no lane key is refused.
+ */
+export const queryLaneDag = async (deps: Pick<QueryDeps, "home">, body: Body<"q.lane.dag">): Promise<QueryResults["q.lane.dag"]> => {
+  if (!LANE_KEY.test(body.key)) throw new Error(`RUNNER_LANE_KEY_INVALID ${JSON.stringify(body.key)}`);
+  const file = laneDagFile(body.key, deps.home);
+  let text: string;
+  try {
+    if ((await stat(file)).size > LANE_DAG_MAX_BYTES) return {};
+    text = await readFile(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw e;
+  }
+  // The bridge may have rewritten the file between the two reads.
+  const dag = Buffer.byteLength(text) > LANE_DAG_MAX_BYTES ? undefined : parseLaneDag(text);
+  return dag ? { dag } : {};
+};
+
+/**
  * `q.lane.web-terminal`: lane `key`'s launch generation and live hc terminal (`currentPane`: the record's hc instance and
  * terminal identity), only for a lane this runner started web-manual. Only a successful hc list proving the recorded
  * pane is absent answers GONE; a recycled address, changed record or failed read is a refusal.
@@ -200,6 +225,7 @@ export const answerQuery = async (deps: QueryDeps, query: AnySupervisorControl):
         const files = deps.files((body as Body<"q.lane.files">).key);
         return files ? { files } : {};
       }
+      case "q.lane.dag": return queryLaneDag(deps, body as Body<"q.lane.dag">);
       case "q.panes": return queryPanes(deps);
       case "q.screen": return queryScreen(deps, body as Body<"q.screen">);
       case "q.process": return queryProcess(deps, body as Body<"q.process">);

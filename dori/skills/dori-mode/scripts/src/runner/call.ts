@@ -1,7 +1,7 @@
 import type {
   AnyRunnerEvent, CommandResults, CommandStatusState, DurableCommandType, QueryBodies, QueryResults, QueryType, RunnerControl, SupervisorCommandBodies,
 } from "./protocol.ts";
-import { STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
+import { LANE_DAG_PROTO, STYLED_SCREEN_PROTO, WEB_MANUAL_PROTO } from "./protocol.ts";
 import type { RunnerAccept } from "./serve.ts";
 import { checkLaneFilesBody } from "../lane-file-contract.ts";
 
@@ -16,7 +16,7 @@ import { checkLaneFilesBody } from "../lane-file-contract.ts";
  * `outdated`: a file operation for a label whose hello proto is not known yet, a `styled` screen for a runner
  * older than STYLED_SCREEN_PROTO (which would drop the query unanswered), or a web-manual `lane.start` or
  * `q.lane.web-terminal` for a runner older than WEB_MANUAL_PROTO (which would start an automated lane or drop the
- * query). `lost`: the CLI relay
+ * query), or a `q.lane.dag` for a runner older than LANE_DAG_PROTO (which would drop it unanswered). `lost`: the CLI relay
  * closed after the request was sent, so the command may have reached the runner.
  */
 export type CallWhy = "disconnected" | "timeout" | "outdated" | "lost";
@@ -192,6 +192,9 @@ export class RunnerCalls implements RunnerCall {
       throw new RunnerUnavailable(label, "outdated", `a styled screen needs proto ${STYLED_SCREEN_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
     }
     if (type === "q.lane.web-terminal") this.gateWebManual(label, "q.lane.web-terminal");
+    if (type === "q.lane.dag" && (this.deps.proto(label) ?? 0) < LANE_DAG_PROTO) {
+      throw new RunnerUnavailable(label, "outdated", `q.lane.dag needs proto ${LANE_DAG_PROTO}, the runner speaks ${this.deps.proto(label) ?? "an unknown one"}`);
+    }
     this.n += 1;
     const qid = `q:${this.deps.now()}:${this.n}`;
     const timeoutMs = opts.timeoutMs ?? QUERY_TIMEOUT_MS;

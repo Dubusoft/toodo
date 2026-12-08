@@ -1,6 +1,7 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { repoFromRemoteUrl } from "../git-remote.ts";
 import type { Runner } from "../run.ts";
 import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies } from "./protocol.ts";
 
@@ -9,7 +10,7 @@ import type { CommandResults, LaneGitOp, LaneInspection, SupervisorCommandBodies
  * worktree's dirty/ahead state, the checkout's toplevel/origin/branch, local and remote branch presence, and the
  * `lane.git` ops (`worktree-remove`, `worktree-prune`, `branch-delete`, `remote-branch-delete`) with their output capped at 4 KiB.
  * Discovery and the unpushed-work reads are copied from done-flow.ts (`discoverWorktrees`, `unpushedWorkIn`).
- * None of these reach GitHub: `gh` stays on the lead.
+ * Only git reaches origin (the `ahead` read's refresh fetch, `fetch-branch` and `remote-branch-delete`); `gh` stays on the lead.
  */
 
 /** `lane.git` output (`out`, `err`) is capped at this many bytes each. */
@@ -17,6 +18,8 @@ export const GIT_OUTPUT_CAP = 4096;
 /** A single git read; a `push` (remote delete) gets `GIT_PUSH_TIMEOUT_MS`. */
 export const GIT_TIMEOUT_MS = 30_000;
 export const GIT_PUSH_TIMEOUT_MS = 60_000;
+/** The `git fetch` that refreshes a worktree's stale remote-tracking refs. */
+export const GIT_FETCH_TIMEOUT_MS = 120_000;
 
 /** `text` cut to at most `GIT_OUTPUT_CAP` UTF-8 bytes (never inside a character). */
 export const capOutput = (text: string): string => {
@@ -108,14 +111,22 @@ export type WorktreeFacts = LaneInspection extends { readonly git?: infer G } ? 
 
 /**
  * One worktree's state: `dirty` (tracked changes or untracked files, gitignored ones excluded: a close would delete
- * them with the worktree; omo's own config migration and its backups (`omoNoise`) are not work) and `ahead` (commits on HEAD that no remote has). A missing worktree is `exists: false`; an
+ * them with the worktree; omo's own config migration and its backups (`omoNoise`) are not work) and `ahead` (commits on HEAD that no remote has: when the local remote-tracking refs claim some, origin is fetched first (no prune, so
+ * it only adds reachability) and they are recounted; a failed fetch keeps the first count). A missing worktree is `exists: false`; an
  * unreadable one carries `error`.
  */
 export const worktreeState = async (run: Runner, wt: ListedWorktree, exists: (path: string) => boolean): Promise<WorktreeFacts> => {
   const base = { path: wt.path, ...(wt.branch ? { branch: wt.branch } : {}), ...(wt.head ? { head: wt.head } : {}) };
   if (!exists(wt.path)) return { ...base, exists: false };
   const dirty = await run(["git", "-C", wt.path, "status", "--porcelain", "--untracked-files=normal"], { timeoutMs: GIT_TIMEOUT_MS });
-  const ahead = await run(["git", "-C", wt.path, "rev-list", "--count", "HEAD", "--not", "--remotes"], { timeoutMs: GIT_TIMEOUT_MS });
+  const countAhead = () => run(["git", "-C", wt.path, "rev-list", "--count", "HEAD", "--not", "--remotes"], { timeoutMs: GIT_TIMEOUT_MS });
+  let ahead = await countAhead();
+  if (dirty.code === 0 && ahead.code === 0 && Number(ahead.out.trim()) > 0
+    && (await run(["git", "-C", wt.path, "remote", "get-url", "origin"], { timeoutMs: GIT_TIMEOUT_MS })).code === 0
+    && (await run(["git", "-C", wt.path, "fetch", "--quiet", "--no-tags", "origin"], { timeoutMs: GIT_FETCH_TIMEOUT_MS })).code === 0) {
+    const refreshed = await countAhead();
+    if (refreshed.code === 0) ahead = refreshed;
+  }
   const count = Number(ahead.out.trim());
   if (dirty.code !== 0 || ahead.code !== 0 || !Number.isSafeInteger(count)) {
     const why = (dirty.code !== 0 ? dirty.err || dirty.out : ahead.err || ahead.out).trim().slice(0, 160) || "git state unreadable";
@@ -328,7 +339,56 @@ export const laneGit = async (run: Runner, body: GitBody, worktreeRoot?: string)
     if (held) return { code: 1, out: "", err: capOutput(held) };
   }
   const r = await run(argv, { timeoutMs: body.op === "remote-branch-delete" ? GIT_PUSH_TIMEOUT_MS : GIT_TIMEOUT_MS });
+  if (body.op === "worktree-add" && body.path && r.code === 0) {
+    const named = await writeMemoryName(run, body.path);
+    return { code: 0, out: capOutput([r.out.trimEnd(), named.out].filter(Boolean).join("\n")), err: capOutput([r.err.trimEnd(), named.err].filter(Boolean).join("\n")) };
+  }
   return { code: r.code, out: capOutput(r.out), err: capOutput(r.err) };
+};
+
+/** The omo memory name of a repository with origin `url`: `<owner>-<repo>`, lowercased; undefined for a local path. */
+export const memoryNameOf = (url: string): string | undefined => repoFromRemoteUrl(url)?.replace("/", "-").toLowerCase();
+
+/** What `writeMemoryName` puts in `info/exclude`: the config and omo's migration backups of it, at the worktree top. */
+const MEMORY_EXCLUDES = [`/${OMO_CONFIG}`, `/${OMO_CONFIG}.bak.*`];
+
+/**
+ * Names the omo memory of the worktree `worktree-add` just made at `path`, so every lane of one repository shares a
+ * memory whatever its path: omo derives a memory from the cwd path unless `.omo/omo.jsonc` names one. A repository that
+ * tracks that file keeps it (its own name wins), and an existing file is never overwritten. Otherwise the file gets
+ * `memory.agent` = memoryNameOf(origin), after its path and omo's backups of it go into the repository's shared
+ * `info/exclude`, so the worktree stays clean (worktreeState) and the file is never committed. No origin URL writes
+ * nothing, and neither does a repository whose `.gitignore` re-includes the file (it would not be ignored). The worktree was made either way: a failure is an `OMO_MEMORY_NAME_FAILED` line in `err`, never a failed op.
+ */
+const writeMemoryName = async (run: Runner, path: string): Promise<{ readonly out?: string; readonly err?: string }> => {
+  const git = (...args: string[]) => run(["git", "-C", path, ...args], { timeoutMs: GIT_TIMEOUT_MS });
+  const failed = (why: string) => ({ err: `OMO_MEMORY_NAME_FAILED ${path}: ${why.trim()}` });
+  const tracked = await git("ls-files", "--", OMO_CONFIG);
+  if (tracked.code !== 0) return failed(tracked.err || tracked.out);
+  if (tracked.out.trim() !== "" || existsSync(join(path, OMO_CONFIG))) return {};
+  const origin = await git("remote", "get-url", "origin");
+  const name = origin.code === 0 ? memoryNameOf(origin.out) : undefined;
+  if (!name) return {};
+  const common = await git("rev-parse", "--git-common-dir");
+  if (common.code !== 0 || !common.out.trim()) return failed(common.err || "git rev-parse --git-common-dir printed nothing");
+  try {
+    const exclude = resolve(path, common.out.trim(), "info", "exclude");
+    const lines = existsSync(exclude) ? readFileSync(exclude, "utf8").split("\n") : [];
+    const missing = MEMORY_EXCLUDES.filter((line) => !lines.includes(line));
+    if (missing.length) {
+      mkdirSync(dirname(exclude), { recursive: true });
+      const lead = lines.length > 0 && lines.at(-1) !== "" ? "\n" : "";
+      appendFileSync(exclude, `${lead}${missing.join("\n")}\n`);
+    }
+    // A .gitignore pattern such as `!.omo/omo.jsonc` beats info/exclude: the file would then leave the worktree dirty.
+    const ignored = await git("check-ignore", "-q", "--", OMO_CONFIG);
+    if (ignored.code !== 0) return failed(`${OMO_CONFIG} is not ignored there (a .gitignore re-includes it), so it is not written`);
+    mkdirSync(join(path, ".omo"), { recursive: true });
+    writeFileSync(join(path, OMO_CONFIG), `${JSON.stringify({ memory: { agent: name } }, null, 2)}\n`, { flag: "wx" });
+  } catch (e) {
+    return failed(e instanceof Error ? e.message : String(e));
+  }
+  return { out: `OMO_MEMORY_NAME ${name} ${path}` };
 };
 
 /** Restores omo's migrated config to HEAD and deletes its backups in worktree `path`, when they are its only changes. */

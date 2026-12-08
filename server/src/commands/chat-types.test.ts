@@ -69,6 +69,9 @@ describe("chat shapes", () => {
       dueAt: null,
       actions: [{ key: "ok", label: "OK", style: "primary" }],
       chosen: { key: "ok", at: 6, choiceId: chatMessageId(4) },
+      choices: [{ key: "ok", at: 6, choiceId: chatMessageId(4) }],
+      changeable: true,
+      actionsClosed: { at: 8 },
       choiceOf: null,
       attachments: [{
         id: chatAttachmentId(7),
@@ -87,6 +90,9 @@ describe("chat shapes", () => {
       handledTaskId: null, overdue: false,
       actions: [{ key: "ok", label: "OK", style: "primary" }],
       chosen: { key: "ok", at: 6, choiceId: 4 },
+      choices: [{ key: "ok", at: 6, choiceId: 4 }],
+      changeable: true,
+      actionsClosed: { at: 8 },
       choiceOf: null,
       attachments: [{ id: 7, name: "log.txt", contentType: "text/plain", size: 12 }],
     });

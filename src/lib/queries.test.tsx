@@ -95,7 +95,7 @@ test.each([
   const message: ChatMessage = {
     id: 18, body: "New reply", channelId: 2, threadId: place.thread ?? null, author: "agent", at: 2,
     deliveredAt: null, ackedAt: null, handledAt: null, handledReplyId: null, handledTaskId: null,
-    overdue: false, actions: [], chosen: null, choiceOf: null, attachments: [],
+    overdue: false, actions: [], chosen: null, choices: [], changeable: false, actionsClosed: null, choiceOf: null, attachments: [],
   };
   const page: ChatView = {
     agent: { name: "Agent", avatarUrl: null }, messages: [message], hasEarlier: false, typingUntil: null,

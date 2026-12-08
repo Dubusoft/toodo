@@ -9,7 +9,11 @@
 // every push with how many panels follow it, and between pushes the pass asks it (`GET`). A push while none is open
 // carries the shared cache file as it stands (no usage call), so a panel that opens shows usage from the snapshot the
 // core replays, and the pass that hears of the panel pushes a full snapshot at once, off the usual schedule.
-import type { SupervisorLane, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
+//
+// The working lanes' workflow runs (`dag`, read from their runners with `q.lane.dag`) ride with their screens. So that a
+// graph follows its lane within one pass, a watched pass that is not otherwise due reads them again and pushes at once
+// when any lane's runs differ from what the last push carried (the runs alone: a rewrite with the same runs is no change).
+import type { SupervisorLane, SupervisorLaneDag, SupervisorMachine, SupervisorScreen, SupervisorStatusSnapshot, SupervisorStatusWatchers } from "../../../../../src/lib/supervisor-status.ts";
 import { quotaAccounts, quotaReportText, type UsageLookup } from "./claude-quota.ts";
 import type { QuotaPeek } from "./quota-cache.ts";
 import type { RunnerView, Status } from "./status.ts";
@@ -38,6 +42,8 @@ export type StatusPanelDeps = {
   readonly cachedQuota: QuotaPeek;
   /** The last STATUS_PANEL_SCREEN_LINES lines of a working lane's terminal, with their colors when its runner reads them. */
   readonly screen: (key: string) => Promise<SupervisorScreen>;
+  /** A working lane's workflow runs (lane-ops.ts `dag`), undefined when it has none; without it no lane carries `dag`. */
+  readonly dag?: (key: string) => Promise<SupervisorLaneDag | undefined>;
   /**
    * The runners' labels, read each pass: when they differ from the last push's, the pass pushes at once, so the app's
    * navigation shows a machine that just joined or left within one pass rather than at the next scheduled push.
@@ -48,6 +54,14 @@ export type StatusPanelDeps = {
 };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** A lane's dag as the snapshot carries it: null when it has none, the error when the read failed. */
+const readDag = (dag: NonNullable<StatusPanelDeps["dag"]>, key: string): Promise<NonNullable<SupervisorLane["dag"]> | null> =>
+  dag(key).then((value) => value ?? null, (e: unknown) => ({ error: message(e) }));
+
+/** What a push's dags are compared by: each working lane's runs, without the time they were written or a read's error. */
+const dagPrint = (lanes: readonly (readonly [string, SupervisorLane["dag"]])[]): string =>
+  JSON.stringify(lanes.map(([key, dag]) => [key, dag && "runs" in dag ? dag.runs : null]));
 
 /** A runner as the panel shows it: its state, version and last machine sample. */
 const panelMachine = (runner: RunnerView): SupervisorMachine => {
@@ -71,8 +85,8 @@ const panelMachine = (runner: RunnerView): SupervisorMachine => {
 
 /**
  * The snapshot of now: the status pages, every open lane with its status, and the runner machines always; the quota
- * as last cached (null while nothing is) when not `watched`, and a live quota read and the working lanes' screens,
- * taken together, when it is.
+ * as last cached (null while nothing is) when not `watched`, and a live quota read and the working lanes' screens and
+ * dags, taken together, when it is.
  */
 export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Promise<SupervisorStatusSnapshot> => {
   const status = await deps.status();
@@ -83,20 +97,28 @@ export const collectPanel = async (deps: StatusPanelDeps, watched: boolean): Pro
   const quota = !watched ? Promise.resolve(peeked === undefined ? null : panelQuota(peeked))
     : deps.quota(AbortSignal.timeout(QUOTA_TIMEOUT_MS)).then(panelQuota, (e: unknown) => ({ error: message(e) }));
   const open = [...status.lanes.map((lane) => ({ ...lane, status: "working" as const })), ...(status.otherLanes ?? [])];
-  const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => ({
-    key: lane.key,
-    status: lane.status,
-    task: lane.task ?? null,
-    machine: lane.machine ?? "local",
-    model: lane.model ?? null,
-    ageMin: lane.ageMin,
-    progress: lane.progress ?? null,
-    ...(lane.report ? { report: { kind: lane.report.kind, text: lane.report.text, at: lane.report.at } } : {}),
-    // A repo guessed from a worktree directory is no owner/name, so it makes no link.
-    ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
-    ...(lane.webManual ? { webManual: true as const } : {}),
-    screen: !watched || lane.status !== "working" ? null : await deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })),
-  })));
+  const lanes = Promise.all(open.map(async (lane): Promise<SupervisorLane> => {
+    const live = watched && lane.status === "working";
+    const [screen, dag] = await Promise.all([
+      live ? deps.screen(lane.key).catch((e: unknown) => ({ error: message(e) })) : null,
+      live && deps.dag ? readDag(deps.dag, lane.key) : null,
+    ]);
+    return {
+      key: lane.key,
+      status: lane.status,
+      task: lane.task ?? null,
+      machine: lane.machine ?? "local",
+      model: lane.model ?? null,
+      ageMin: lane.ageMin,
+      progress: lane.progress ?? null,
+      ...(lane.report ? { report: { kind: lane.report.kind, text: lane.report.text, at: lane.report.at } } : {}),
+      // A repo guessed from a worktree directory is no owner/name, so it makes no link.
+      ...(lane.repo?.includes("/") && lane.pr !== undefined ? { prUrl: `https://github.com/${lane.repo}/pull/${lane.pr}` } : {}),
+      ...(lane.webManual ? { webManual: true as const } : {}),
+      screen,
+      ...(deps.dag ? { dag } : {}),
+    };
+  }));
   return { at, status: statusPages(status), quota: await quota, lanes: await lanes, machines: (status.runners ?? []).map(panelMachine) };
 };
 
@@ -109,6 +131,9 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
   let lastPush = Number.NEGATIVE_INFINITY;
   let pushedMachines: string | undefined;
   let pushedWatched = false;
+  // The working lanes of the last watched push and their dags' print; undefined after an unwatched push or without `dag`.
+  let dagLanes: readonly string[] = [];
+  let pushedDags: string | undefined;
   let failure: string | undefined;
 
   const call = async (token: string, method: "GET" | "PUT", body?: string): Promise<number> => {
@@ -125,6 +150,14 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
     return reply.watchers;
   };
 
+  /** Whether a working lane's runs changed since the last watched push (a failed read counts as none). */
+  const dagsMoved = async (): Promise<boolean> => {
+    const dag = deps.dag;
+    if (!dag || watchers === 0 || pushedDags === undefined) return false;
+    const read = await Promise.all(dagLanes.map(async (key) => [key, await dag(key).then((value) => value ?? null, () => null)] as const));
+    return dagPrint(read) !== pushedDags;
+  };
+
   return async () => {
     const now = deps.now();
     try {
@@ -135,13 +168,17 @@ export const statusPanelPass = (deps: StatusPanelDeps): (() => Promise<void>) =>
       const every = watchers > 0 ? STATUS_PANEL_WATCHED_MS : STATUS_PANEL_IDLE_MS;
       // A panel that opened since the last push, which was unwatched, waits for no schedule.
       const opened = (): boolean => watchers > 0 && !pushedWatched;
-      if (!moved && !opened() && now - lastPush < every) return;
+      if (!moved && !opened() && now - lastPush < every && !(await dagsMoved())) return;
       const push = async (): Promise<void> => {
         // Counted as pushed before it is sent: a core that is down is tried again on the same schedule, not every pass.
         lastPush = now;
         pushedMachines = machines;
         pushedWatched = watchers > 0;
-        watchers = await call(token, "PUT", JSON.stringify(await collectPanel(deps, pushedWatched)));
+        const snapshot = await collectPanel(deps, pushedWatched);
+        const working = snapshot.lanes.filter((lane) => lane.status === "working");
+        dagLanes = working.map((lane) => lane.key);
+        pushedDags = pushedWatched && deps.dag ? dagPrint(working.map((lane) => [lane.key, lane.dag])) : undefined;
+        watchers = await call(token, "PUT", JSON.stringify(snapshot));
       };
       await push();
       // The core's answer to an unwatched push names a panel that opened meanwhile: it gets its full snapshot now.

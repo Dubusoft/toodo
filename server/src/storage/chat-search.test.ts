@@ -27,7 +27,7 @@ test("every word must match and short words match as substrings", () => {
   say(db, GENERAL, "Deploy the server tonight", "c1");
   postAgentMessage(
     db,
-    { place: null, body: "The deploy finished; \uBC30\uD3EC \uC644\uB8CC", handles: [], actions: [], attachments: [] },
+    { place: null, body: "The deploy finished; \uBC30\uD3EC \uC644\uB8CC", handles: [], actions: [], changeable: false, attachments: [] },
     100,
   );
   say(db, GENERAL, "Unrelated", "c2");

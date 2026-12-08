@@ -40,6 +40,7 @@ import * as rpc from "./rpc.ts";
 import type { Services } from "./services.ts";
 import * as setup from "./setup.ts";
 import * as schedules from "./supervisor-schedules.ts";
+import * as serverUpdate from "./server-update.ts";
 import { SupervisorStatusFeed } from "./supervisor-status.ts";
 
 /** The sign-ins one address may start per minute. */
@@ -67,6 +68,8 @@ export type RouterOptions = {
   readonly serverAddresses?: () => readonly string[];
   /** Manual lanes and their web terminals, when the supervisor runs beside the core (the host); without it those routes are 503. */
   readonly lanes?: LaneBridge;
+  /** The server's own update through the supervisor (the host); without it `/api/server-update` says it is unsupported. */
+  readonly serverUpdate?: serverUpdate.ServerUpdateBridge;
   /** Remote access through toodo.dev, which the host runs; without it `/api/remote` is 404. */
   readonly remote?: remote.RemoteBridge;
   /** The host's status for `/api/host` behind the gate, where relayed requests reach it: the host's
@@ -205,6 +208,7 @@ export function createHandler(options: RouterOptions): Handler {
   const machineBridge = options.machines ?? null;
   const machineJobs = options.machineJobs ?? new machines.MachineJobFeed();
   const remoteBridge = options.remote ?? null;
+  const serverUpdateBridge = options.serverUpdate ?? null;
   const hostStatus = options.hostStatus ?? null;
   const lanes = new LaneRoutes(services, options.lanes ?? null);
   const laneKey = (raw: string, run: (key: string) => Promise<Response>) => {
@@ -248,6 +252,9 @@ export function createHandler(options: RouterOptions): Handler {
       const decoded = segment(label!);
       return decoded === null ? NOT_FOUND() : machines.config(machineBridge, decoded);
     }],
+    ["GET", /^\/api\/server-update$/, () => serverUpdate.status(serverUpdateBridge)],
+    ["POST", /^\/api\/server-update$/, async (request) =>
+      serverUpdate.start(serverUpdateBridge, await smallBody(request, serverUpdate.START_BODY_LIMIT))],
     ["GET", /^\/api\/host$/, () => hostStatus === null ? NOT_FOUND() : Response.json(hostStatus())],
     ["GET", /^\/api\/remote$/, () => remote.state(remoteBridge)],
     ["POST", /^\/api\/remote$/, (request, caller, _params, connection) => remote.change(remoteBridge, caller, connection.local, request)],

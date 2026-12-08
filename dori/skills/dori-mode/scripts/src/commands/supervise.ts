@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 
+import type { AutoUpdate } from "../auto-update.ts";
 import { configPath } from "../config.ts";
 import type { FlowDeps } from "../done-flow.ts";
 import { supervise, SUPERVISE_STOP_DEADLINE_MS } from "../supervise-loop.ts";
@@ -7,11 +8,11 @@ import { refreshLaneSandbox } from "../lane-sandbox-install.ts";
 import { type CliCommand } from "./context.ts";
 
 /** The supervisor until `signal` aborts, as `dori supervise` and the host's supervisor Worker both run it. */
-export const runSupervisor = async (deps: FlowDeps, signal: AbortSignal): Promise<void> => {
+export const runSupervisor = async (deps: FlowDeps, signal: AbortSignal, options: { readonly onAutoUpdate?: (autoUpdate: AutoUpdate) => void } = {}): Promise<void> => {
   // dori update runs the code it started with, so the supervisor it restarts installs the new checkout's sandbox.
   try { const line = refreshLaneSandbox(homedir()); if (line) console.log(line); }
   catch (e) { console.error(`WARN lane sandbox: ${e instanceof Error ? e.message : String(e)}`); }
-  await supervise(deps, signal, { configFile: configPath() });
+  await supervise(deps, signal, { configFile: configPath(), ...options });
 };
 
 /** `dori supervise`: own inbound, sweeps and the lead lifecycle until stopped. */

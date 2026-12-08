@@ -79,7 +79,7 @@ Protocol 3 adds, all optional on existing frames:
 | `lane.recover` | `session` (resume that agent session when relaunching) |
 | `lane.send` | `mode` (`verified` or `guarded`), `refuseWhileAsking` |
 | `lane.notify {key, status, objection?: {at, reasons}, claim?: {at, evidence}}` | new command: the lane's status as the supervisor holds it |
-| `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns) |
+| `lane.git {key, op, root, path?, branch?, remote?}` | new command: `worktree-remove`, `branch-delete` or `remote-branch-delete` in `root`; later `fetch-branch`, `worktree-add`, `leftover-remove`, and `worktree-prune` (`git worktree prune` in `root`, after the closed-lane cleanup removed a worktree; a runner that predates it refuses the op and the sweep only warns). After a successful `worktree-add` the runner names the repo's omo memory in the new worktree: unless the repository tracks `.omo/omo.jsonc` (or the file is already there), it lists `/.omo/omo.jsonc` and `/.omo/omo.jsonc.bak.*` in the repository's shared `info/exclude` and writes `.omo/omo.jsonc` with `memory.agent` = `<owner>-<repo>` of `origin`, lowercased, adding `OMO_MEMORY_NAME <name> <path>` to `out`. No origin URL writes nothing; a repository whose `.gitignore` re-includes the file (`!.omo/omo.jsonc`, which beats `info/exclude`) gets no file either, since it would leave the worktree dirty; that and any other failure add `OMO_MEMORY_NAME_FAILED <path>: <why>` to `err` and the op still succeeds. The file is ignored, so the worktree stays clean for the closed-lane cleanup |
 
 Protocol 7 adds the command `lane.attach {key, tree}` (`dori attach`): the runner validates `tree` like a `lane.start`
 input tree, writes it into the running lane's existing `briefs/<key>.files` directory under the next free `a<NNNN>`
@@ -110,6 +110,7 @@ all, and an answer whose connection has closed is dropped: the caller times out 
 | `q.stat` | `{qid, paths}` | `{exists}`, one boolean per path |
 | `q.lane.inspect` | `{qid, key, cwd?, git?, roots?, branches?, done?, doneCwd?, session?, sessionsDir?}` | `{status, pane?, process?, cwd, cwdExists, git?, done?, session?}` |
 | `q.machine.observe` | `{qid, tools?}` | `{os, sampledAt, sample, panes, guard?, profiles?}`; with `tools`, also `tools {hc, omo}` (`null`: not installed), and `toolJobs: true` and `accounts` (the providers omo lists, each `{id, name, authType, configured, source, envName, accounts, blocked}`; `null` when omo cannot be asked) from a runner that carries out `tool.job` |
+| `q.lane.dag` | `{qid, key}` | `{dag?}`: lane `key`'s workflow runs as its DAG bridge last wrote them (`~/.cache/dori/lane-dag/<key>.json`, `src/lane-dag.ts`), since protocol 14; absent when the lane has no readable file |
 | `q.tool.job` | `{qid, job}` | `{state: running\|succeeded\|failed\|cancelled, log, signIn, exitCode, version}` of tool job `job` |
 
 A `q.result` must fit one frame (1 MiB). `ok: false` carries the reason in `detail`.
@@ -733,7 +734,7 @@ a day.
 
 | Target | Root (Linux/macOS; Windows) | Action |
 |---|---|---|
-| lane sandbox TMPDIRs | `~/.cache/omo-tmp/lane-sandbox/<key>`; `%USERPROFILE%\.cache\omo-tmp\lane-sandbox` | files older than 3 days, then empty dirs |
+| lane sandbox TMPDIRs | `~/.cache/omo-tmp/lane-sandbox/<key>`; `%USERPROFILE%\.cache\omo-tmp\lane-sandbox` | files older than 3 days, then empty dirs; the runner also deletes a lane's folder when it closes the lane (`lane.close`, `lane.stop`, once its pane is gone), so the sweep covers what a close left |
 | lane build temp | `~/.cache/omo-tmp`; `%USERPROFILE%\.cache\omo-tmp` | same, 3 days |
 | system temp | `/tmp` (macOS also `$TMPDIR`); `%TEMP%` (else `%TMP%`, `%LOCALAPPDATA%\Temp`) | the user's own files older than 2 days |
 | `/var/tmp` | Linux only | the user's own files older than 30 days |
@@ -876,18 +877,20 @@ in the schema and bump `PROTO`. The hub accepts runners at its own protocol vers
 so a supervisor can be upgraded before its runners. An older runner never sends the new field, and code reading it
 must handle its absence. On disk, new hub columns are added with `ALTER TABLE` and read back as optional.
 
-The current protocol is 12, so a supervisor accepts runners at 12 and 11 (`checkProto`). Any other runner is refused at
-hello with `RUNNER_PROTO_MISMATCH`: one at 10 or below as too old (`dori runner update` upgrades it), one at 13 or
-above as newer than the supervisor. Protocol 12 adds the `styled` source of `q.screen`; the supervisor asks a proto 11
+The current protocol is 14, so a supervisor accepts runners at 14 and 13 (`checkProto`). Any other runner is refused at
+hello with `RUNNER_PROTO_MISMATCH`: one at 12 or below as too old (`dori runner update` upgrades it), one at 15 or
+above as newer than the supervisor. Protocol 14 adds `q.lane.dag`; the supervisor shows a proto 13 runner's lanes
+without their workflow graphs (`RUNNER_UNAVAILABLE outdated` from the call, see `LANE_DAG_PROTO`). Protocol 13 added
+the web-manual lane (`lane.start` `webManual`, `q.lane.web-terminal`). Protocol 12 added the `styled` source of `q.screen`; the supervisor asks a proto 11
 runner for the plain `recent` screen instead (`RUNNER_UNAVAILABLE outdated` from the call, see `STYLED_SCREEN_PROTO`),
 since that runner would drop the query unanswered. Protocol 11 added `cmdAck` to the heartbeat. Protocol 10 added `toodo.read` / `toodo.read.result`. Protocol 9 added
 `lanes.closed` / `lanes.closed.result` (the cleanup sweep's closed lanes). Protocol 8 added `secret.put` (since
 removed; the protocol number stays).
 
-**Upgrade the supervisor before its runners**: a proto 11 runner still connects to a proto 12 supervisor, but a proto 12
-runner is refused by a proto 11 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
-to the supervisor's version before the next bump: a supervisor at protocol 13 would accept 13 and 12 and refuse a
-runner still at 11.
+**Upgrade the supervisor before its runners**: a proto 13 runner still connects to a proto 14 supervisor, but a proto 14
+runner is refused by a proto 13 supervisor (`RUNNER_PROTO_MISMATCH`, newer than the supervisor). Bring every runner
+to the supervisor's version before the next bump: a supervisor at protocol 15 would accept 15 and 14 and refuse a
+runner still at 13.
 
 Historical note (runners below protocol 8 can no longer connect): protocol 3 added the queries, the `cmd.result`
 `result` and the other protocol 3 fields above, and the runner's `state.sqlite` gained the nullable
@@ -1036,7 +1039,7 @@ accepted report in its outbox as `lane.report`. `heavy` takes the host's `~/.too
 the supervisor's scheduled heavy jobs use, so there's one heavy count per machine.
 
 **Secrets.** The lane socket also takes `secret`: `{"kind": "secret", "key": "<key>", "token": "<token>"}`,
-sent by the lane's `dori secret env` (the launch line's, which prints the values; any other call prints only the names). It carries no names and means every store value; the token is checked
+sent by the lane's `dori secret env` (the launch line's, which exports only the `LAUNCH_ENV_SECRETS` values, `GH_TOKEN` and `GITHUB_TOKEN`; any other call prints only the names). It carries no names and means every store value; the token is checked
 first. A grant replies `{"ok": true, "values": {"NPM_TOKEN": "...", ...}}`;
 a refusal replies `{"ok": false, "code": "RUNNER_SECRET_DENIED", "detail": "..."}` (or `RUNNER_SECRET_FAILED`). The
 local runner answers from its own store. A remote runner asks the supervisor over the link (below). The lane reply is never journaled,

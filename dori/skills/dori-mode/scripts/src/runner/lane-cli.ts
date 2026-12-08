@@ -16,7 +16,7 @@ import type { Connector, Transport } from "./transport.ts";
 
 /**
  * The `dori` a lane runs on a worker machine (design 3.4): the runner bundle in lane mode, set by `DORI_LANE_KEY`. It
- * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret env|exec|run` (run alias `host <op>`) and the read-only
+ * takes only `report` (and `report ack <id>`), `claim-done`, `lane status`, `heavy`, `secret names|env|exec|run` (run alias `host <op>`) and the read-only
  * `toodo get|search|guidelines`, and only for the lane's own
  * key; any other subcommand exits 2 with `DORI_CLI_LANE_ONLY <cmd>`. A report goes to the runner's lane socket with the lane's token, read from
  * the file `DORI_LANE_TOKEN_FILE` names (or, for a lane an older runner started, `DORI_LANE_TOKEN` itself), so the
@@ -30,8 +30,15 @@ export const LANE_CLI_COMMANDS = ["report", "claim-done", "lane", "heavy", "secr
  * The variable only the launch line sets, as a prefix of its one `eval "$(DORI_SECRET_ENV_LOAD=1 dori secret env)"` and
  * never exported, so the agent and its shells do not inherit it. Without it `secret env` prints the stored names and no
  * value: an agent shell's stdout is a pipe the TTY check cannot see, and its output lands in the session transcript.
+ * Even then it exports only LAUNCH_ENV_SECRETS.
  */
 export const SECRET_ENV_LOAD = "DORI_SECRET_ENV_LOAD";
+
+/**
+ * The only stored values the launch line puts into the agent's environment: gh and git push https://... read them there.
+ * Every other secret reaches a process only through `secret exec`, so no shell command (env, printenv, echo) can print it.
+ */
+export const LAUNCH_ENV_SECRETS = ["GH_TOKEN", "GITHUB_TOKEN"] as const;
 
 /** How long a request keeps retrying a missing or refusing lane socket (a supervisor/runner restart), and how often. */
 export const LANE_SOCKET_RETRY_MS = 60_000;
@@ -152,7 +159,7 @@ const checkedGrant = async (deps: LaneCliDeps, key: string, exec: boolean): Prom
   }
 };
 
-const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret env|exec|run (run alias host <op>) and toodo get|search|guidelines";
+const LANE_ONLY_TEXT = "inside a lane dori takes only report, claim-done, report ack, lane status and heavy, plus secret names|env|exec|run (run alias host <op>) and toodo get|search|guidelines";
 const SECRET_EXEC_USAGE = "usage: dori secret exec -- <command> [<arg> ...]";
 
 const TOODO_USAGE = "usage: dori toodo get [<task id>] | dori toodo search <query> | dori toodo guidelines (read-only: Toodo writes go through dori report)";
@@ -178,8 +185,10 @@ const LANE_HELP: Record<(typeof LANE_CLI_COMMANDS)[number], string> = {
     "usage: dori secret run <op>",
     SECRET_EXEC_USAGE,
     "  secret exec runs the command in the lane with fresh store values and redacts its output",
-    "  every stored secret is already in this lane's environment under its own name (the launch line loaded it): use $NAME",
-    "  in commands and never print it; GH_TOKEN supplies GitHub access directly",
+    "usage: dori secret names",
+    "  only GH_TOKEN and GITHUB_TOKEN are in this lane's environment (the launch line loaded them; gh and git push read them):",
+    "  never print them. Run anything needing another secret as dori secret exec -- <command>; dori secret names lists the",
+    "  stored names, one per line, and prints no value",
     "  dori secret env lists the stored names on stderr and prints no value (values go only to the launch line)",
     "  production deploys and host work use dori secret run <op> or dori host <op>",
   ].join("\n"),
@@ -267,9 +276,17 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
       try { return await laneSecretExec([file, ...argv], deps.env, result.grant); }
       catch { deps.err("RUNNER_SECRET_EXEC_FAILED"); return 1; }
     }
-    if (rest.length !== 1 || rest[0] !== "env") { deps.err("usage: dori secret env | dori secret exec -- <command> | dori secret run <op>"); return 2; }
+    const usage = "usage: dori secret names | dori secret env | dori secret exec -- <command> | dori secret run <op>";
+    if (rest[0] === "names") {
+      if (rest.length !== 1) { deps.err(usage); return 2; }
+      const result = await checkedGrant(deps, own, false);
+      if (!result.ok) { deps.err(result.message); return 1; }
+      for (const name of Object.keys(result.grant.values).sort()) deps.out(name);
+      return 0;
+    }
+    if (rest.length !== 1 || rest[0] !== "env") { deps.err(usage); return 2; }
     if (deps.stdoutIsTTY === true) {
-      deps.err("SECRET_ENV_TTY_REFUSED dori secret env prints every secret in plain text, so it refuses a terminal: use eval \"$(dori secret env)\" (the values are already in the lane environment)");
+      deps.err("SECRET_ENV_TTY_REFUSED dori secret env prints secrets in plain text, so it refuses a terminal: GH_TOKEN and GITHUB_TOKEN are already in the lane environment, run anything needing another secret as dori secret exec -- <command>, and list the names with dori secret names");
       return 2;
     }
     const result = await checkedGrant(deps, own, false);
@@ -277,11 +294,12 @@ export const laneCliMain = async (args: readonly string[], deps: LaneCliDeps): P
     const { values } = result.grant;
     const names = Object.keys(values);
     if (deps.env[SECRET_ENV_LOAD] !== "1") {
-      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; every stored secret is already in this environment under its own name, so use $NAME and never print it. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
+      deps.err(`SECRET_ENV_VALUES_WITHHELD dori secret env prints values only for the lane's launch line; only GH_TOKEN and GITHUB_TOKEN are in this environment (never print them); run anything needing another secret as dori secret exec -- <command>. Stored names: ${names.length ? names.join(", ") : "(none)"}`);
       return 2;
     }
-    for (const [name, value] of Object.entries(values)) deps.out(`export ${name}=${shellQuote(value)}`);
-    deps.out(`export ${SECRET_NAMES_ENV}=${shellQuote(names.join(","))}`);
+    const exported = Object.entries(values).filter(([name]) => (LAUNCH_ENV_SECRETS as readonly string[]).includes(name));
+    for (const [name, value] of exported) deps.out(`export ${name}=${shellQuote(value)}`);
+    deps.out(`export ${SECRET_NAMES_ENV}=${shellQuote(exported.map(([name]) => name).join(","))}`);
     return 0;
   }
   if (sub === "heavy") {

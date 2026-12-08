@@ -23,7 +23,7 @@ import { ATTACHMENT_COLUMNS, type AttachmentRow, storedAttachment } from "./chat
 import { StorageError } from "./errors.ts";
 
 const COLUMNS = `id, author, body, at, delivered_at, acked_at, handled_at,
-  handled_reply_id, handled_task_id, due_at, channel_id, thread_id, client_id`;
+  handled_reply_id, handled_task_id, due_at, channel_id, thread_id, client_id, changeable, actions_closed_at`;
 
 /** The most messages one page of the chat holds. */
 export const CHAT_PAGE_LIMIT = 200;
@@ -42,6 +42,8 @@ interface MessageRow {
   due_at: number | null;
   channel_id: number;
   thread_id: number | null;
+  changeable: number;
+  actions_closed_at: number | null;
 }
 
 function message(row: MessageRow): ChatMessage {
@@ -65,6 +67,9 @@ function message(row: MessageRow): ChatMessage {
     dueAt: row.due_at,
     actions: [],
     chosen: null,
+    choices: [],
+    changeable: row.changeable === 1,
+    actionsClosed: row.actions_closed_at === null ? null : { at: row.actions_closed_at },
     choiceOf: null,
     attachments: [],
   };
@@ -74,6 +79,7 @@ function message(row: MessageRow): ChatMessage {
 interface Decoration {
   actions: ChatAction[];
   chosen: ChatChoice | null;
+  choices: ChatChoice[];
   choiceOf: ChoiceOf | null;
   attachments: ChatAttachment[];
 }
@@ -86,7 +92,7 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
   const ids = JSON.stringify(messages.map((m) => m.id));
   const decorations = new Map<number, Decoration>();
   for (const m of messages) {
-    decorations.set(m.id, { actions: [], chosen: null, choiceOf: null, attachments: [] });
+    decorations.set(m.id, { actions: [], chosen: null, choices: [], choiceOf: null, attachments: [] });
   }
   const actions = db
     .query<{ message_id: number; key: string; label: string; style: string }, [string]>(
@@ -105,13 +111,16 @@ function decorate(db: Database, messages: ChatMessage[]): ChatMessage[] {
     .query<{ message_id: number; key: string; choice_id: number; at: number }, [string]>(
       `SELECT message_id, key, choice_id, at FROM chat_choices
        WHERE message_id IN (SELECT value FROM json_each(?1))
-          OR choice_id IN (SELECT value FROM json_each(?1))`,
+          OR choice_id IN (SELECT value FROM json_each(?1))
+       ORDER BY id`,
     )
     .all(ids);
   for (const row of choices) {
     const offered = decorations.get(row.message_id);
     if (offered !== undefined) {
-      offered.chosen = { key: row.key, at: row.at, choiceId: chatMessageId(row.choice_id) };
+      const made = { key: row.key, at: row.at, choiceId: chatMessageId(row.choice_id) };
+      offered.choices.push(made);
+      offered.chosen = made;
     }
     const choice = decorations.get(row.choice_id);
     if (choice !== undefined) {

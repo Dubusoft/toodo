@@ -47,7 +47,7 @@ import {
   useTriggerMenuAboveComposer,
   type Upload,
 } from "@/components/chat/composer";
-import { type ChatChannelId, type ChatMessage, type ChatPlace, type Task, type TaskId } from "@/lib/bindings";
+import { type ChatChannelId, type ChatMessage, type ChatPlace, type ChatThread, type Task, type TaskId } from "@/lib/bindings";
 import { chatOutbox, queueChatMessage, samePlace, subscribeChatOutbox } from "@/lib/chat-outbox";
 import { randomId } from "@/lib/random-id";
 import {
@@ -63,11 +63,8 @@ import { useI18n, useMessages } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { setVoiceAutoSend, useVoiceAutoSend, useVoiceInput } from "@/lib/voice";
 
-/**
- * Opens the chat on `channel` with a finished task's number started in its composer, as the task's
- * thread in the chat does. Null where the app provides no chat.
- */
-export const MentionInChannel = createContext<((id: TaskId, channel: ChatChannelId) => void) | null>(null);
+/** Opens the chat with `thread` selected. Null where the app provides no chat. */
+export const ShowThreadInChat = createContext<((thread: ChatThread) => void) | null>(null);
 
 /**
  * The messages of one channel or thread with a composer, which a closed thread replaces

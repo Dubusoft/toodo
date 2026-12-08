@@ -47,7 +47,8 @@ export type ChatAction = {
   readonly style: ActionStyle;
 };
 
-/** The action a person chose on the agent's message: once chosen, the others are closed. */
+/** An action a person chose on the agent's message. A message takes one choice unless it is
+ * changeable, which takes a new one until the agent closes its actions. */
 export type ChatChoice = {
   readonly key: string;
   readonly at: number;
@@ -178,8 +179,14 @@ export type ChatMessage = {
   readonly dueAt: number | null;
   /** The choices the agent offers on its message, in order. */
   readonly actions: readonly ChatAction[];
-  /** The action a person chose among them. */
+  /** The action a person chose among them: the newest of `choices`. */
   readonly chosen: ChatChoice | null;
+  /** Every choice made on the agent's message, oldest first. */
+  readonly choices: readonly ChatChoice[];
+  /** Whether a person may change the choice until the agent closes the actions. */
+  readonly changeable: boolean;
+  /** When the agent closed the actions; a closed message takes no choice. */
+  readonly actionsClosed: { readonly at: number } | null;
   /** On a person's message that records a choice: what it chose. */
   readonly choiceOf: ChoiceOf | null;
   readonly attachments: readonly ChatAttachment[];

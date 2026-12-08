@@ -31,9 +31,10 @@ for (const [name, screen, hooks] of [
     await deps(T0).registry.write(lane);
     world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "working" }];
     world.screen = screen;
-    expect(await freshnessTick(deps(T0 + 10 * MIN, hooks))).toEqual([]);
-    expect((await freshnessTick(deps(T0 + 16 * MIN, hooks))).map((a) => a.kind)).toEqual(["no-progress"]);
-    expect(await freshnessTick(deps(T0 + 17 * MIN, hooks))).toEqual([]);
+    expect(await freshnessTick(deps(T0 + 9 * MIN, hooks))).toEqual([]);
+    expect((await freshnessTick(deps(T0 + 10 * MIN, hooks))).map((a) => a.kind)).toEqual(["no-progress"]);
+    expect(await freshnessTick(deps(T0 + 11 * MIN, hooks))).toEqual([]);
+    expect(await freshnessTick(deps(T0 + 20 * MIN, hooks))).toEqual([]);
     expect(await freshnessTick(deps(T0 + 40 * MIN, hooks))).toEqual([]);
     expect(posts()).toEqual([]);
     expect(sent(world)).toEqual([]);
@@ -44,7 +45,7 @@ test("a done-claimed lane idle and silent while its PR waits for the supervisor'
   const at = new Date(T0).toISOString();
   await deps(T0).registry.write({ ...lane, status: "done-claimed", claim: { at, evidence: "PR green", emitted: true, pulls: [] } });
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }];
-  for (const min of [16, 50, 120, 300]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
+  for (const min of [10, 20, 40, 50, 120, 300]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
   expect(sent(world)).toEqual([]);
   expect(posts()).toEqual([]);
 });
@@ -94,10 +95,10 @@ for (const agent_status of ["idle", "working"] as const) {
     await deps(T0).registry.write(lane);
     world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status }];
     decisions(decision());
-    for (const min of [16, 50, 120, 300]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
+    for (const min of [10, 20, 40, 50, 120, 300]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
     decisions(decision({ state: "closed", closedAt: T0 + 300 * MIN }));
-    expect(await freshnessTick(deps(T0 + 314 * MIN))).toEqual([]);
-    expect((await freshnessTick(deps(T0 + 316 * MIN))).map((a) => a.kind)).toEqual([agent_status === "idle" ? "nudged" : "no-progress"]);
+    expect(await freshnessTick(deps(T0 + 309 * MIN))).toEqual([]);
+    expect((await freshnessTick(deps(T0 + 310 * MIN))).map((a) => a.kind)).toEqual([agent_status === "idle" ? "nudged" : "no-progress"]);
     expect(sent(world)).toHaveLength(agent_status === "idle" ? 1 : 0);
   });
 }
@@ -114,8 +115,8 @@ test("a direct answer queued for the lane ends its wait and restarts its silence
   world.panes = [{ pane_id: "w:p7", workspace_id: "w", agent: "omo", agent_status: "idle" }];
   const delivery = { id: "decision-d1-r1", state: "queued", updatedAt: T0 + 100 * MIN } as const;
   decisions(decision({ state: "answered", revisions: [{ rev: 1, channel: "c", message: "m", edit: 0, hash: "h", choice: 1, target: { lane: "busy-lane", runner: "local", generation: 0 }, at: T0 + 100 * MIN, delivery }] }));
-  expect(await freshnessTick(deps(T0 + 114 * MIN))).toEqual([]);
-  expect((await freshnessTick(deps(T0 + 116 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
+  expect(await freshnessTick(deps(T0 + 109 * MIN))).toEqual([]);
+  expect((await freshnessTick(deps(T0 + 110 * MIN))).map((a) => a.kind)).toEqual(["nudged"]);
 });
 
 for (const state of ["queued", "acked"] as const) {
@@ -127,7 +128,7 @@ for (const state of ["queued", "acked"] as const) {
       { rev: 1, channel: "c", message: "m", edit: 0, hash: "h1", choice: 1, target, at: T0 + 10 * MIN, delivery: { id: "decision-d1-r1", state: "superseded", updatedAt: T0 + 20 * MIN } },
       { rev: 2, channel: "c", message: "m", edit: 1, hash: "h2", target, at: T0 + 20 * MIN, delivery: { id: "decision-d1-r2", state, updatedAt: T0 + 20 * MIN } },
     ] }));
-    for (const min of [16, 40, 120]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
+    for (const min of [10, 20, 40, 120]) expect(await freshnessTick(deps(T0 + min * MIN))).toEqual([]);
     expect(sent(world)).toEqual([]);
   });
 }

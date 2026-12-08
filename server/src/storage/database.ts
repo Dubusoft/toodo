@@ -342,6 +342,24 @@ export const MIGRATIONS: readonly string[] = [
         deleted_at INTEGER NOT NULL,
         taken_at INTEGER
     );`,
+  // 76: the agent may post a message whose choice a person can change (changeable) until the
+  // agent closes its actions (actions_closed_at). A message keeps every choice made on it, so
+  // chat_choices gets a row ID of its own and holds several rows per message, newest last.
+  `ALTER TABLE chat_messages ADD COLUMN changeable INTEGER NOT NULL DEFAULT 0 CHECK (changeable IN (0, 1));
+  ALTER TABLE chat_messages ADD COLUMN actions_closed_at INTEGER;
+  CREATE TABLE chat_choices_rebuilt (
+        id INTEGER PRIMARY KEY,
+        message_id INTEGER NOT NULL REFERENCES chat_messages (id) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        choice_id INTEGER NOT NULL UNIQUE REFERENCES chat_messages (id) ON DELETE CASCADE,
+        at INTEGER NOT NULL,
+        FOREIGN KEY (message_id, key) REFERENCES chat_actions (message_id, key)
+    );
+  INSERT INTO chat_choices_rebuilt (message_id, key, choice_id, at)
+    SELECT message_id, key, choice_id, at FROM chat_choices ORDER BY choice_id;
+  DROP TABLE chat_choices;
+  ALTER TABLE chat_choices_rebuilt RENAME TO chat_choices;
+  CREATE INDEX chat_choices_message ON chat_choices (message_id, id);`,
 ];
 
 /** The schema version this server reads and writes. */

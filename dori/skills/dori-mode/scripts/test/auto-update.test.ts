@@ -2,11 +2,12 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { ServerUpdateStatus } from "../../../../../src/lib/api.ts";
 import { eventClass } from "../src/event-policy.ts";
 import type { Ran, Runner } from "../src/run.ts";
 import {
-  AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
-  readAutoUpdateState, RELEASE_CHECK_MS, RELEASE_UPDATE_INTERVAL_MS, releaseUpdates, writeUpdateResult,
+  AUTO_UPDATE_LAST, AUTO_UPDATE_LOG, AUTO_UPDATE_RESULT, AUTO_UPDATE_SCRIPT, AUTO_UPDATE_TASK, AUTO_UPDATE_UNIT, AutoUpdate, type AutoUpdateDeps, noteDevMerge,
+  readAutoUpdateState, readServerUpdateStatus, RELEASE_CHECK_MS, RELEASE_UPDATE_INTERVAL_MS, releaseUpdates, writeUpdateResult,
 } from "../src/auto-update.ts";
 
 let dir = "";
@@ -67,6 +68,10 @@ const release = (platform = "linux"): AutoUpdate => auto({ PATH: "/usr/bin", HOM
     },
   },
 });
+/** systemd-run's properties that send the unit's output to the log file. */
+const logProperties = (): string[] => [
+  `--property=StandardOutput=append:${join(dir, AUTO_UPDATE_LOG)}`, `--property=StandardError=append:${join(dir, AUTO_UPDATE_LOG)}`,
+];
 /** The unit finished: it wrote its result and exited. */
 const finish = (code: number, lines: string[]): void => {
   writeUpdateResult(join(dir, AUTO_UPDATE_RESULT), { at: ++now, code, lines });
@@ -110,7 +115,7 @@ test("the supervisor's GitHub tokens reach the update unit by name, never by val
   noteDevMerge(dir, "Dubusoft/dori-mode#7");
   await auto({ PATH: "/usr/bin", HOME: "/home/u", GH_TOKEN: "gho_secret", GITHUB_TOKEN: "" }).tick(emit);
   expect(starts()).toEqual([[
-    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u", "--setenv=GH_TOKEN",
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...logProperties(), "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u", "--setenv=GH_TOKEN",
     "--", "/bin/bun", "/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT),
   ]]);
 });
@@ -122,7 +127,7 @@ test("a dev merge starts one detached update unit on the next tick; exit 0 is a 
   noteDevMerge(dir, "Dubusoft/dori-mode#5");
   await a.tick(emit);
   expect(starts()).toEqual([[
-    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...logProperties(), "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
     "--", "/bin/bun", "/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT),
   ]]);
   // Still running: nothing is started again or reported.
@@ -209,7 +214,7 @@ test("a unit that ended without a result, or could not start, wakes the lead", a
   await auto().tick(emit);
   unit = "failed";
   await auto().tick(emit);
-  expect(events.map(([, l]) => l)).toEqual([`AUTO_UPDATE_FAILED after Dubusoft/dori-mode#5: unit ${AUTO_UPDATE_UNIT} ended without a result; log: journalctl --user -u ${AUTO_UPDATE_UNIT}; run dori update --dev by hand`]);
+  expect(events.map(([, l]) => l)).toEqual([`AUTO_UPDATE_FAILED after Dubusoft/dori-mode#5: unit ${AUTO_UPDATE_UNIT} ended without a result; log: ${join(dir, AUTO_UPDATE_LOG)}; run dori update --dev by hand`]);
   expect(eventClass(events[0]![1])).toBe("lead-urgent");
   startCode = 1;
   noteDevMerge(dir, "Dubusoft/dori-mode#6");
@@ -228,7 +233,7 @@ test("a corrupt result is moved aside and its run ends as AUTO_UPDATE_FAILED ins
     unit = "failed";
     await auto().tick(emit);
     await auto().tick(emit);
-    expect(events.map(([, l]) => l)).toEqual([`AUTO_UPDATE_FAILED after Dubusoft/dori-mode#5: unit ${AUTO_UPDATE_UNIT} ended without a result; log: journalctl --user -u ${AUTO_UPDATE_UNIT}; run dori update --dev by hand`]);
+    expect(events.map(([, l]) => l)).toEqual([`AUTO_UPDATE_FAILED after Dubusoft/dori-mode#5: unit ${AUTO_UPDATE_UNIT} ended without a result; log: ${join(dir, AUTO_UPDATE_LOG)}; run dori update --dev by hand`]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toStartWith(`AUTO_UPDATE_RESULT_CORRUPT moved ${join(dir, AUTO_UPDATE_RESULT)} to `);
     expect(existsSync(join(dir, AUTO_UPDATE_RESULT))).toBe(false);
@@ -239,7 +244,7 @@ test("a state file left by an older supervisor with lanes recorded as blockers s
   writeFileSync(join(dir, "auto-update.json"), JSON.stringify({ pending: ["Dubusoft/dori-mode#5"], blocked: { "lane-a": { since: 1, escalated: true } } }));
   await auto().tick(emit);
   expect(starts()).toHaveLength(1);
-  expect(readAutoUpdateState(dir)).toEqual({ pending: [], running: { at: 1_000, merges: ["Dubusoft/dori-mode#5"] } });
+  expect(readAutoUpdateState(dir)).toEqual({ pending: [], running: { at: 1_000, merges: ["Dubusoft/dori-mode#5"], trigger: "auto" } });
 });
 
 test("a release install starts dori update --dev once the dev channel has a newer release, and tries each version once", async () => {
@@ -253,13 +258,13 @@ test("a release install starts dori update --dev once the dev channel has a newe
   now += RELEASE_CHECK_MS;
   await a.tick(emit);
   expect(starts()).toEqual([[
-    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...logProperties(), "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
     "--", "/bin/bun", "/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT),
   ]]);
   finish(1, ["UPDATE_FAILED npm install -g @dubusoft/toodo@2.0.1-dev.292 exited 243: npm error code EACCES"]);
   await release().tick(emit);
   expect(events.map(([, l]) => l)).toEqual([
-    `AUTO_UPDATE_FAILED exit 1 after @dubusoft/toodo@2.0.1-dev.292: UPDATE_FAILED npm install -g @dubusoft/toodo@2.0.1-dev.292 exited 243: npm error code EACCES; log: journalctl --user -u ${AUTO_UPDATE_UNIT}; run toodo update by hand once fixed`,
+    `AUTO_UPDATE_FAILED exit 1 after @dubusoft/toodo@2.0.1-dev.292: UPDATE_FAILED npm install -g @dubusoft/toodo@2.0.1-dev.292 exited 243: npm error code EACCES; log: ${join(dir, AUTO_UPDATE_LOG)}; run toodo update by hand once fixed`,
   ]);
   expect(eventClass(events[0]![1])).toBe("lead-urgent");
   // The version that failed is not tried again; the next one is.
@@ -372,4 +377,81 @@ test("on macOS a job that ended without a result points at its log file", async 
   unit = "inactive";
   await release("darwin").tick(emit);
   expect(events.map(([, l]) => l)).toEqual([`AUTO_UPDATE_FAILED after @dubusoft/toodo@2.0.1-dev.292: unit ${AUTO_UPDATE_UNIT} ended without a result; log: ${join(dir, AUTO_UPDATE_LOG)}; run toodo update by hand`]);
+});
+
+test("a manual start runs the automatic update's command now, and a second one while it runs starts nothing", async () => {
+  writeFileSync(join(dir, AUTO_UPDATE_LOG), "the previous run's output\n");
+  expect(await auto().startManual()).toBe("started");
+  expect(starts()).toEqual([[
+    "systemd-run", "--user", "--unit", AUTO_UPDATE_UNIT, "--collect", "--quiet", ...logProperties(), "--setenv=PATH=/usr/bin", "--setenv=HOME=/home/u",
+    "--", "/bin/bun", "/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT),
+  ]]);
+  expect(readFileSync(join(dir, AUTO_UPDATE_LOG), "utf8")).toBe("");
+  expect(readAutoUpdateState(dir)).toEqual({ pending: [], running: { at: 1_000, merges: [], trigger: "manual" } });
+  expect(await auto().startManual()).toBe("running");
+  // A unit that runs without a record (started just before a crash) is not started again either.
+  writeFileSync(join(dir, "auto-update.json"), JSON.stringify({ pending: [] }));
+  expect(await auto().startManual()).toBe("running");
+  expect(starts()).toHaveLength(1);
+});
+
+test("a manual start and the sweep's pass never start two runs at once", async () => {
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  const a = auto();
+  const [, outcome] = await Promise.all([a.tick(emit), a.startManual()]);
+  expect(outcome).toBe("running");
+  expect(starts()).toHaveLength(1);
+});
+
+test("the update's status is read from the state dir, so a restarted supervisor serves the same", async () => {
+  expect(readServerUpdateStatus(dir)).toEqual({ supported: true, state: "idle", trigger: null, startedAt: null, endedAt: null, exitCode: null, log: "" });
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  expect(await auto().startManual()).toBe("started");
+  // The manual run covers the pending merge, so the sweep starts no second run after it.
+  expect(readAutoUpdateState(dir).running).toEqual({ at: 1_000, merges: ["Dubusoft/dori-mode#5"], trigger: "manual" });
+  writeFileSync(join(dir, AUTO_UPDATE_LOG), `${"x".repeat(40_000)}UPDATED dev 1111111..2222222\n`);
+  const running = readServerUpdateStatus(dir);
+  expect(running).toMatchObject({ supported: true, state: "running", trigger: "manual", startedAt: 1_000, endedAt: null, exitCode: null });
+  expect(running.log).toHaveLength(32_000);
+  expect(running.log).toEndWith("UPDATED dev 1111111..2222222\n");
+  // Finished but not yet reported: the result is the run's end.
+  finish(0, ["UPDATED dev 1111111..2222222", "UPDATE_SUMMARY changed: checkout 1111111..2222222; failed: none"]);
+  const ended: ServerUpdateStatus = { supported: true, state: "succeeded", trigger: "manual", startedAt: 1_000, endedAt: 1_001, exitCode: 0, log: "UPDATED dev 1111111..2222222\nUPDATE_SUMMARY changed: checkout 1111111..2222222; failed: none" };
+  expect(readServerUpdateStatus(dir)).toEqual(ended);
+  // The restarted supervisor reports it to the lead and keeps it.
+  await auto().tick(emit);
+  expect(events.map(([, l]) => l)).toEqual(["AUTO_UPDATE_DONE after a manual start from the app covering Dubusoft/dori-mode#5: UPDATED dev 1111111..2222222; UPDATE_SUMMARY changed: checkout 1111111..2222222; failed: none"]);
+  expect(existsSync(join(dir, AUTO_UPDATE_RESULT))).toBe(false);
+  expect(JSON.parse(readFileSync(join(dir, AUTO_UPDATE_LAST), "utf8"))).toMatchObject({ at: 1_001, code: 0, startedAt: 1_000, trigger: "manual" });
+  expect(readServerUpdateStatus(dir)).toEqual(ended);
+  expect(starts()).toHaveLength(1);
+});
+
+test("a run that ended without a result is kept as failed with exit -1", async () => {
+  noteDevMerge(dir, "Dubusoft/dori-mode#5");
+  await auto().tick(emit);
+  unit = "failed";
+  now = 5_000;
+  await auto().tick(emit);
+  expect(readServerUpdateStatus(dir)).toEqual({
+    supported: true, state: "failed", trigger: "auto", startedAt: 1_000, endedAt: 5_000, exitCode: -1, log: "ended without a result",
+  });
+});
+
+test("a release's manual start follows the installed version's channel and waits for no newer release", async () => {
+  expect(await release().startManual()).toBe("started");
+  expect(starts()[0]!.slice(-5)).toEqual(["/dori/src/cli.ts", "update", "--dev", "--result", join(dir, AUTO_UPDATE_RESULT)]);
+  expect(checks).toBe(0);
+  finish(0, ["UP_TO_DATE release v2.0.1-dev.290"]);
+  await release().tick(emit);
+  installed = "2.0.1";
+  expect(await release().startManual()).toBe("started");
+  expect(starts()[1]!.slice(-4)).toEqual(["/dori/src/cli.ts", "update", "--result", join(dir, AUTO_UPDATE_RESULT)]);
+});
+
+test("a manual start the launcher refuses ends at once as a failed run", async () => {
+  startCode = 1;
+  expect(await auto().startManual()).toBe("started");
+  expect(readAutoUpdateState(dir).running).toBeUndefined();
+  expect(readServerUpdateStatus(dir)).toMatchObject({ state: "failed", trigger: "manual", exitCode: 1, log: "systemd-run exit 1: Failed to connect to bus" });
 });

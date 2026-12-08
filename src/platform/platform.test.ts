@@ -133,6 +133,18 @@ describe("tauri platform", () => {
     expect(internals.invoke).toHaveBeenCalledWith("shell_set_texts", { texts });
   });
 
+  it("reads the app status and runs the app update through the shell commands", async () => {
+    const status = { version: "2.0.1", latest: "2.0.2", error: null };
+    const internals = fakeTauri();
+    internals.invoke.mockImplementation((async (cmd: string) => (cmd === "desktop_app_status" ? status : undefined)) as never);
+    const { appUpdate } = createTauriPlatform(internals);
+
+    await expect(appUpdate?.status()).resolves.toEqual(status);
+    await appUpdate?.update?.();
+
+    expect(internals.invoke).toHaveBeenCalledWith("desktop_app_update", undefined);
+  });
+
   /** A shell that launched the app with `launch` and hands each `deep-link` event to the handlers the page registered. */
   function deepLinkShell(launch: string[] | null) {
     const handlers: ((message: unknown) => void)[] = [];

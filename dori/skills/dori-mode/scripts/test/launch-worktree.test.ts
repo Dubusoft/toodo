@@ -41,3 +41,10 @@ test("--worktree refuses an existing path before any git runs", async () => {
   await expect(createLaunchWorktree(deps, input, placed, { repo: "acme/app", base: "origin/dev" })).rejects.toThrow("LAUNCH_WORKTREE_EXISTS k1: /wt/app-k1 already exists");
   expect(w.ops.some((o) => o.op === "git")).toBe(false);
 });
+
+test("--worktree with reuse returns an existing path as the worktree without running git", async () => {
+  const { w, deps } = world(true);
+  const made = await createLaunchWorktree(deps, input, placed, { repo: "acme/app", base: "origin/dev", reuse: true });
+  expect(made).toEqual({ path: "/wt/app-k1", checkout: "/repos/app", line: "WORKTREE_REUSED k1 /wt/app-k1 (checkout /repos/app)" });
+  expect(w.ops.some((o) => o.op === "git")).toBe(false);
+});

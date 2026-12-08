@@ -43,20 +43,48 @@ const socket = (secrets?: LaneSocketLanes["secrets"], secretRun?: LaneSocketLane
   return { connect, published, logs };
 };
 
-test("env exports every value with POSIX quoting and no names in the request", async () => {
+test("env exports only GH_TOKEN and GITHUB_TOKEN with POSIX quoting and no names in the request", async () => {
   const calls: string[] = [];
-  const values = { API_TOKEN: VALUE, QUOTED: "it's $safe;\nsecond line" };
+  const CANARY = "dori-test-canary-not-exported-456";
+  const values = { GH_TOKEN: VALUE, GITHUB_TOKEN: "it's $safe;\nsecond line", API_TOKEN: CANARY };
   const sock = socket(async (key) => { calls.push(key); return { ok: true, values }; });
   const r = io();
   expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
   expect(calls).toEqual(["lane-a"]);
-  expect(r.out).toEqual([`export API_TOKEN='${VALUE}'`, "export QUOTED='it'\\''s $safe;\nsecond line'", "export DORI_SECRET_NAMES='API_TOKEN,QUOTED'"]);
+  expect(r.out).toEqual([`export GH_TOKEN='${VALUE}'`, "export GITHUB_TOKEN='it'\\''s $safe;\nsecond line'", "export DORI_SECRET_NAMES='GH_TOKEN,GITHUB_TOKEN'"]);
+  expect(r.out.join("\n").includes(CANARY)).toBe(false);
   expect(r.err).toEqual([]);
   expect(sock.published).toEqual([]);
   expect(sock.logs).toEqual([]);
-  const child = Bun.spawn(["sh", "-c", r.out.join("\n") + '; printf "%s" "$QUOTED"'], { env: process.env, stdout: "pipe", stderr: "pipe" });
-  expect(await new Response(child.stdout).text()).toBe(values.QUOTED);
+  const child = Bun.spawn(["sh", "-c", r.out.join("\n") + '; printf "%s" "$GITHUB_TOKEN"'], { env: process.env, stdout: "pipe", stderr: "pipe" });
+  expect(await new Response(child.stdout).text()).toBe(values.GITHUB_TOKEN);
   expect(await child.exited).toBe(0);
+  // The launch line's eval leaves no other value for env in the agent's shell to list (compared as booleans only).
+  const shell = Bun.spawn(["sh", "-c", 'eval "$1"; test -z "${API_TOKEN+x}" || exit 99; env', "sh", r.out.join("\n")], { env: { PATH: process.env.PATH ?? "/bin" }, stdout: "pipe", stderr: "pipe" });
+  const listed = await new Response(shell.stdout).text();
+  expect(await shell.exited).toBe(0);
+  expect(listed.includes(CANARY)).toBe(false);
+  expect(listed.includes(VALUE)).toBe(true);
+});
+
+test("names lists every stored name on stdout and no value", async () => {
+  const sock = socket(async () => ({ ok: true, values: { OTHER_KEY: `${VALUE}-2`, API_TOKEN: VALUE } }));
+  const r = io();
+  expect(await laneCliMain(["secret", "names"], { env, connect: sock.connect, ...r.deps })).toBe(0);
+  expect(r.out).toEqual(["API_TOKEN", "OTHER_KEY"]);
+  expect(r.err).toEqual([]);
+  expect([...r.out, ...r.err].join("\n").includes(VALUE)).toBe(false);
+  expect(sock.published).toEqual([]);
+  expect(sock.logs).toEqual([]);
+  let connects = 0;
+  const counting: Connector = async () => { connects++; throw new Error("unused"); };
+  for (const args of [["secret", "names", "A"], ["secret", "names", "env"]]) {
+    const u = io();
+    expect(await laneCliMain(args, { env, connect: counting, ...u.deps })).toBe(2);
+    expect(u.out).toEqual([]);
+    expect(u.err[0]).toStartWith("usage: dori secret names");
+  }
+  expect(connects).toBe(0);
 });
 
 test("env refusals and failures print only code and detail to stderr", async () => {
@@ -199,12 +227,13 @@ test("env pulls a local store through the granter without publishing values", as
   try {
     const store = new SecretStore({ dir: state.dir + "/secrets" });
     await store.add("LOCAL_TOKEN", "local throwaway");
+    await store.add("GH_TOKEN", "gh throwaway");
     const masked: string[] = [];
     const sock = socket(secretGranter({ store, onGranted: (values) => { masked.push(...values); } }));
     const r = io();
     expect(await laneCliMain(["secret", "env"], { env: launch, connect: sock.connect, ...r.deps })).toBe(0);
-    expect(r.out).toEqual(["export LOCAL_TOKEN='local throwaway'", "export DORI_SECRET_NAMES='LOCAL_TOKEN'"]);
-    expect(masked).toEqual(["local throwaway"]);
+    expect(r.out).toEqual(["export GH_TOKEN='gh throwaway'", "export DORI_SECRET_NAMES='GH_TOKEN'"]);
+    expect(masked.sort()).toEqual(["gh throwaway", "local throwaway"]);
     expect(sock.published).toEqual([]);
     expect(sock.logs).toEqual([]);
   } finally { state.done(); }

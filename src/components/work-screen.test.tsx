@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe("WorkScreen", () => {
-  it("shows a tab for each working lane, named by its task, and the first lane's live terminal while none is named", async () => {
+  it("shows a tab for each open lane, named by its task, and the first lane's live terminal while none is named", async () => {
     show(null);
     const tabs = screen.getByRole("tablist", { name: t.lanes });
     expect(within(tabs).getAllByRole("tab")).toHaveLength(3);
@@ -106,10 +106,28 @@ describe("WorkScreen", () => {
     showLane("solo");
     expect(within(details).getByText(t.noTask)).toBeInTheDocument();
 
-    // A lane that no longer works gives way to the first working one.
+    // A closed lane gives way to the first open one.
     showLane("ap-9-1");
     expect(screen.getByRole("tab", { name: "#7 Add the work page" })).toHaveAttribute("aria-selected", "true");
     expect(within(details).getByText("Add the work page")).toBeInTheDocument();
+  });
+
+  it("keeps the tab of a lane claimed done, with its live terminal, until the lane closes", async () => {
+    const claimed = lane("ap-8-1", { status: "done-claimed", task: 8 });
+    const { showLane } = show("ap-8-1", { snapshot: snapshot([lane("ap-7-1", { task: 7 }), claimed]) });
+    expect(screen.getByRole("tab", { name: "#8 Fix login" })).toHaveAttribute("aria-selected", "true");
+    const view = screen.getByRole("region", { name: "Lane ap-8-1" });
+    expect(within(view).getByText(en.app.machines.laneStatus["done-claimed"])).toBeInTheDocument();
+    expect(await within(view).findByRole("group", { name: "Live screen of ap-8-1" })).toBeInTheDocument();
+
+    vi.mocked(useSupervisorStatus).mockReturnValue({
+      snapshot: snapshot([lane("ap-7-1", { task: 7 }), { ...claimed, status: "closed" }]),
+      error: null,
+    });
+    showLane("ap-8-1");
+    expect(screen.queryByRole("tab", { name: "#8 Fix login" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "#7 Add the work page" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("region", { name: "Lane ap-8-1" })).toBeNull();
   });
 
   it("folds the details away and brings them back", () => {
