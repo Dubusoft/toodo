@@ -228,6 +228,9 @@ export const details = {
       attempt: (n: number) => `Attempt ${n}`,
       paused: "Paused",
       after: (steps: string) => `after ${steps}`,
+      wave: (n: number) => `Wave ${n}`,
+      now: "Now",
+      waveProgress: (n: number, total: number) => `Wave ${n} of ${total}`,
       runStatus: {
         running: "Running",
         paused: "Paused",
