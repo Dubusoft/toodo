@@ -26,7 +26,7 @@
  * pointer press or the focus since (`data-front-panel="details"` on the root, set by
  * `src/lib/front-panel.ts`). `--details-width` is set by the open sheet.
  *
- * From `lg` up, while a lane works on the task shown, its view (`TaskWithLane` in `lane-view.tsx`,
+ * From `lg` up, while the task shown has an open lane, its view (`TaskWithLane` in `lane-view.tsx`,
  * `data-lane-panel="view"`) fills the window from the sidebar's edge (`--sidebar-width`) to the
  * details, top to bottom, covering the list or timeline. The details then float no more
  * (`lane-view-open`): they dock against the window's right edge at full height, keeping their

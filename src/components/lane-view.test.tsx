@@ -8,7 +8,7 @@ import { LoneLane, TaskWithLane } from "@/components/lane-view";
 import { commands, type LaneTerminalCloseReason, type ManualLaneEndReply, type ManualLaneStartReply, type Task, type TaskId } from "@/lib/bindings";
 import { belowLg } from "@/lib/narrow";
 import { useStartTask } from "@/lib/queries";
-import type { SupervisorLane, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
+import type { SupervisorLane, SupervisorLaneStatus, SupervisorScreen, SupervisorStatusSnapshot } from "@/lib/supervisor-status";
 import { en } from "@/locales/en";
 import { FakeTerminal, FakeWebglAddon } from "@/test/fake-xterm";
 import { useSupervisorStatus } from "@/web/supervisor-status";
@@ -72,6 +72,12 @@ const snapshot = (screen: LaneScreen = { text: "$ npm test" }, at = Date.now()):
   ],
   machines: [{ label: "mac-mini", state: "connected", version: null, sample: null }],
 });
+
+/** `snapshot()` with lane ap-7-1 listed `status`, its screen unread, as the supervisor reads only a working lane's. */
+function listed(status: SupervisorLaneStatus): SupervisorStatusSnapshot {
+  const shown = snapshot();
+  return { ...shown, lanes: shown.lanes.map((lane) => (lane.key === "ap-7-1" ? { ...lane, status, screen: null } : lane)) };
+}
 
 /**
  * Serves the status stream with `snapshot(screen)`, and refuses to let a lane be watched live, as a server that cannot
@@ -240,6 +246,34 @@ describe("TaskWithLane", () => {
     expect(screen.getAllByRole("tablist")).toHaveLength(1);
     expect(screen.getByRole("tabpanel", { name: "Task" })).toHaveTextContent("task 7 details");
     expect(screen.getByText("task 9 details")).toBeVisible();
+  });
+
+  it("keeps the lane's view beside its task while the lane is claimed done, and closes it once the lane closes", async () => {
+    const server = serveStart();
+    server.publish(snapshot());
+    render(<Details task={7} />);
+    const panel = await screen.findByRole("complementary", { name: "Lane ap-7-1" });
+    const lane = within(panel).getByRole("region", { name: "Lane ap-7-1" });
+    expect(within(lane).getByText(en.app.machines.laneStatus.working)).toBeInTheDocument();
+
+    server.publish(listed("done-claimed"));
+    expect(await within(lane).findByText(en.app.machines.laneStatus["done-claimed"])).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Lane ap-7-1" })).toBe(panel);
+    expect(within(lane).getByText("writing the view")).toBeInTheDocument();
+
+    server.publish(listed("closed"));
+    await vi.waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(screen.getByText("task details")).toBeVisible();
+  });
+
+  it("watches the terminal of a lane claimed done live", async () => {
+    liveWatch.on = true;
+    serveStart().publish(listed("done-claimed"));
+    render(<Details task={7} />);
+    const lane = within(await screen.findByRole("region", { name: "Lane ap-7-1" }));
+    expect(lane.getByText(en.app.machines.laneStatus["done-claimed"])).toBeInTheDocument();
+    expect(await lane.findByText("Live")).toBeInTheDocument();
+    expect(lane.getByRole("group", { name: "Live screen of ap-7-1" })).toBeInTheDocument();
   });
 });
 
