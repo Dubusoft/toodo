@@ -195,7 +195,7 @@ const cliWorld = () => {
 
 test("dori launch on a HOLD machine queues the launch with machine=<label> and exits 4", async () => {
   const w = cliWorld();
-  const r = await w.cli(["launch", "big-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1", "--machine", "big"]);
+  const r = await w.cli(["launch", "big-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1", "--cwd", "/scratch", "--machine", "big"]);
   expect(r.code).toBe(4);
   expect(r.out).toContain("PLACEMENT machine=big source=flag");
   // The reason is checkMachine's (placement.test.ts): big has no runner to observe it.

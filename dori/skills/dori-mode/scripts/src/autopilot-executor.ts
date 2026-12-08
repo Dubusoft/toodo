@@ -34,13 +34,12 @@ import { ToodoClient, ToodoWriter } from "./toodo-client.ts";
  * the lane starts by createLaunchWorktree (`dori launch --worktree`'s runner ops, reused when a resumed launch already
  * made it): the runner names the repo's omo memory in it, and omo binds a session's memory from its cwd at start, so
  * lanes of one repo share a memory only when they start inside a worktree that names it. When no worktree can be made
- * (no checkout on that machine, a failed fetch) the launch goes on as below, with an AUTOPILOT_WORKTREE_FALLBACK line.
- * Remote placement deliberately drops the runner's declared checkout: launchLane without cwd lets the runner create
- * its own lanes/<key> directory, and the standard footer creates the worktree under that runner's reported root.
- * Local lanes cannot omit cwd (launchLane falls back to leadCwd) and cannot start under stateDir (the lane sandbox
- * hides it), so they start in an empty <local worktree root>/<repo name>-<key>, the exact path the footer tells the lane
- * to create its worktree at (git accepts an existing empty directory); a repo-less lane's work folder is
- * <local worktree root>/<key>. The runner refuses a missing explicit cwd, so
+ * (no checkout on that machine, a failed fetch) nothing is admitted or launched: an AUTOPILOT_WORKTREE_FAILED line is
+ * logged and the task goes to review with `worktree-failed: <why>`, never to the shared checkout or a cwd-less start.
+ * Remote placement deliberately drops the runner's declared checkout; the lane starts in the worktree made on that machine.
+ * A local repo-less lane cannot start under stateDir (the lane sandbox hides it) and gets a work folder the owner can
+ * find, so it starts in an empty <local worktree root>/<key>. The runner refuses a
+ * missing explicit cwd, so
  * the directory is created first (parents recursively, then the leaf by ensureRunnerSubdir: idempotent, refuses a
  * symlink). No known root is review, never a launch.
  * The brief stays under stateDir: only the lead reads it; the runner writes the lane's own copy from briefText.
@@ -348,10 +347,12 @@ const resume = async (deps: ExecutorDeps, row: Operation, prepared = false): Pro
   let worktree: string | undefined;
   if (repo !== null) {
     try { worktree = await deps.makeWorktree(input, placement, repo, `origin/${data.contract.base}`); } catch (e) {
-      deps.out(`AUTOPILOT_WORKTREE_FALLBACK ${data.laneKey}: ${e instanceof Error ? e.message : String(e)}`);
+      const why = e instanceof Error ? e.message : String(e);
+      deps.out(`AUTOPILOT_WORKTREE_FAILED ${data.laneKey}: ${why}`);
+      return stop(deps, row, "review", [`worktree-failed: ${why}`]);
     }
   }
-  const localCwd = worktree === undefined && localRoot ? join(localRoot, repo === null ? data.laneKey : `${repo.split("/").pop()}-${data.laneKey}`) : undefined;
+  const localCwd = repo === null && localRoot ? join(localRoot, data.laneKey) : undefined;
   const placed = { ...placement, cwd: worktree ?? localCwd };
   const launch = { ...input, machine: placed.machine, cwd: placed.cwd };
   data = save(deps, row, { input: launch, placed });

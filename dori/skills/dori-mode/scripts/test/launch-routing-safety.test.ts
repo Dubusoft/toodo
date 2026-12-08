@@ -302,7 +302,7 @@ test("dori launch refuses an existing key before a host HOLD can enqueue it", as
 });
 
 test("dori launch atomically queues a valid launch with its host HOLD", async () => {
-  const r = await cli(["launch", "held-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1"], true);
+  const r = await cli(["launch", "held-lane", "--title", "t", "--brief", "/b.md", "--done", "merged acme/app#1", "--cwd", "/scratch"], true);
   expect(r.code).toBe(4);
   expect(launchQueue(state.dir).map((q) => q.key)).toEqual(["held-lane"]);
   expect(launchHeld(state.dir)).toBe(true);
